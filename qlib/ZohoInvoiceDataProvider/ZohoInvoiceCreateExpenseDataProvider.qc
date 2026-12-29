@@ -67,7 +67,8 @@ public class ZohoInvoiceCreateExpenseDataProvider inherits ZohoInvoiceDataProvid
 
     #! Makes a request and returns the response
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        hash<auto> response = doPost("/expenses", req);
+        string org_id = getRequiredOrganizationId(getOrganizationIdFromReq(\req));
+        hash<auto> response = doPost("/expenses", req, org_id);
         return response.expense;
     }
 

@@ -18,9 +18,6 @@ class ShippedSchemaDocumentsBase inherits QUnit::Test {
         /** A document that can be loaded after a change of the loader or of the document is removed from here
         */
         const NotLoaded = {
-            # refused: the reference "#/$defs/SpeechStreamEventTypes", which the document does not define at that place;
-            # it is the source of the import that makes mistral-openapi.json, which MistralDataProvider loads
-            "MistralDataProvider/mistral-openapi-source.yaml": "INVALID-REFERENCE",
             # refused: the empty "required" list of the schema "RankingOptions", which OpenAPI 3.0 does not allow;
             # OpenAiRestClient loads openai-swagger-2.0.yaml
             "OpenAiDataProvider/openai.yaml": "INVALID-FIELD-FORMAT",

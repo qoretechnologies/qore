@@ -33,7 +33,7 @@ public class QoreSoftSignedByteOrNothingDataType inherits QoreIntDataTypeBase {
 
     #! returns the type name
     string getName() {
-        return "*softbyte";
+        return or_nothing_type ? "*softbyte" : "softbyte";
     }
 }
 }

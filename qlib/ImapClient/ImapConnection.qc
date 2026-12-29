@@ -205,6 +205,34 @@ public class ImapConnection inherits ConnectionProvider::AbstractConnectionWithI
         return "imap";
     }
 
+    #! returns @ref True as this connection returns a data provider with the @ref getDataProvider() method
+    bool hasDataProvider() {
+        return True;
+    }
+
+    #! returns a data provider object for this connection
+    /** No connection is made: the client connects when the first request needs it
+
+        @param constructor_options any additional constructor options for the data provider
+
+        @return a \c ImapClientDataProvider object for this connection
+    */
+    DataProvider::AbstractDataProvider getDataProvider(*hash<auto> constructor_options) {
+        # to avoid circular dependencies, this object loads the ImapClientDataProvider module and creates the data
+        # provider object dynamically
+        # the data provider is created from the connection's members: for restricted code that was lent the connection,
+        # from its creator's members, and with options that cannot change the target (qore#7327)
+        getLentDataProviderSource(constructor_options);
+        load_module("ImapClientDataProvider");
+        return create_object("ImapClientDataProvider::ImapClientDataProvider", getAsync(False));
+    }
+
+    #! Sets child data provider capabilities
+    private setChildCapabilities() {
+        children_can_support_apis = True;
+        children_can_support_observers = True;
+    }
+
     #! returns @ref True, since this connection type supports the polling API
     bool supportsPollingApi() {
         return True;
@@ -216,9 +244,17 @@ public class ImapConnection inherits ConnectionProvider::AbstractConnectionWithI
         @return a socket poll operation object that will allow the connection goal to be reached with
         polling
 
+        @throw APP-SANDBOX-ACCESS-DENIED the caller is sandboxed, and the connection's module registers an app with
+        I/O that the sandbox does not control; see
+        @ref ConnectionProvider::AbstractConnection::checkSandboxAccess() "AbstractConnection::checkSandboxAccess()"
+
         @see supportsPollingApi()
     */
     Qore::AbstractPollOperation startPollConnect(*Logger::LoggerInterface logger) {
+        # the common path is one call: only a sandboxed caller is checked
+        if (SandboxManager::isRestricted()) {
+            checkSandboxAccess(True);
+        }
         # the client is created from the connection's members, which restricted code that was lent the connection can
         # change: for such code, from a private copy with its creator's target (qore#7327)
         return new ImapPingPollOperation(cast<ImapConnection>(getLentTargetSource()).getImpl(False));

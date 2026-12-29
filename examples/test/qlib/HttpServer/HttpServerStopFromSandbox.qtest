@@ -1,0 +1,872 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - HTTP/1.1, HTTP/2 and HTTP/3 connection draining and closing over sockets on server stops
+
+/*  HttpServerStopFromSandbox.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a copy
+    of this software and associated documentation files (the "Software"), to deal
+    in the Software without restriction, including without limitation the rights
+    to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+    copies of the Software, and to permit persons to whom the Software is
+    furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+    SOFTWARE.
+*/
+
+# Tests the stops of a server and of its listeners that the code of a sandboxed Program asks for, and that the server
+# of the host then makes, when the Program is interrupted meanwhile (qore#10329)
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires Util
+%requires Logger
+%requires QUnit
+%requires HttpServerUtil
+%requires HttpServerAsyncIo
+%requires HttpServer
+%requires HttpClientIo
+%requires ../../LoaderWarnings.qm
+%requires ../../TestCertificates.qm
+%requires ../../TestInterpreter.qm
+
+%exec-class HttpServerStopFromSandboxTest
+
+#! the longest wait for an event that a correct server always produces
+const HangGuard = 30s;
+#! the time limit of a drain: a stop that waits for it is reported by HangGuard
+const DrainTimeout = 4 * HangGuard;
+
+#! more than the socket buffers hold, so that the answer is being sent until the client reads it
+const LargeSize = 32 * 1024 * 1024;
+
+#! loads the module with a restriction that refuses the calls with which it leaves the sandbox of its callers
+const RestrictedLoad = "%modern
+load_module_masked(\"HttpServer\", 0, PO_NO_UNCONTROLLED_APIS);
+Program p(PO_NEW_STYLE);
+p.loadModule(\"HttpServer\");
+p.parse(\"int sub stop() {
+    HttpServer server(<HttpServerOptionInfo>{});
+    server.stopNoWait();
+    return server.waitStop(30s);
+}\", \"host\");
+printf(\"stopped: %d\\n\", p.callFunction(\"stop\"));";
+
+class AnswerHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! a request for "/held" has its handler
+        Counter held(1);
+        #! ends the request for "/held"
+        Counter release(1);
+        #! run by the request for "/held" when it ends
+        *code<nothing()> at_end;
+        #! True when the request for "/held" has ended
+        bool ended = False;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data b) {
+        if (hdr.path =~ /held/) {
+            held.dec();
+            release.waitForZero();
+            if (at_end) {
+                (remove at_end)();
+            }
+            ended = True;
+        }
+        return makeResponse(200, hdr.path =~ /large/ ? strmul("x", LargeSize) : "ok", {"Content-Type": "text/plain"});
+    }
+}
+
+#! Reports the start of a drain, which is logged when the connections have been counted for it
+class DrainAppender inherits LoggerAppender {
+    public {
+        Counter started(1);
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG && params =~ /^Async HTTP drain .*started:/ && started.getCount()) {
+            started.dec();
+        }
+    }
+
+    auto serializeImpl(LoggerEvent event) {
+        return event.getMessage();
+    }
+}
+
+#! Counts the threads that stop the listener, which wait until they are released
+class CountedStopListener inherits HttpListener {
+    public {
+        Counter first(1);
+        #! decremented by the second stop
+        Counter second(1);
+        Counter release(1);
+        Sequence calls(0);
+
+        #! the first stop raises an exception
+        bool fail = False;
+
+        #! the thread of the first stop
+        int first_tid;
+    }
+
+    constructor(HttpServer server, code handle_request, int id, Sequence sessions,
+            hash<HttpListenerOptionInfo> info) : HttpListener(server, handle_request, id, sessions, info) {
+    }
+
+    stop(*bool silent) {
+        bool is_first = !calls.next();
+        if (is_first) {
+            first_tid = gettid();
+            first.dec();
+        } else if (second.getCount()) {
+            second.dec();
+        }
+        release.waitForZero();
+        if (is_first && fail) {
+            throw "STOP-ERROR", "the stop fails";
+        }
+        HttpListener::stop(silent);
+    }
+
+    stopLocked() {
+        AutoLock al(m);
+        stopNoWait();
+    }
+}
+
+#! Makes a listener that counts its stops
+class CountedStopServer inherits HttpServer {
+    public {
+        *CountedStopListener listener;
+    }
+
+    constructor(hash<HttpServerOptionInfo> opts) : HttpServer(opts) {
+    }
+
+    private HttpListener getListener(HttpServer server, int id, hash<HttpListenerOptionInfo> info) {
+        return listener = new CountedStopListener(server, \handleRequest(), id, seqSessions, info);
+    }
+}
+
+#! Gives the test the object of its listener
+class ListenerServer inherits HttpServer {
+    public {
+        *HttpListener listener;
+    }
+
+    constructor(hash<HttpServerOptionInfo> opts) : HttpServer(opts) {
+    }
+
+    private HttpListener getListener(HttpServer server, int id, hash<HttpListenerOptionInfo> info) {
+        return listener = HttpServer::getListener(server, id, info);
+    }
+}
+
+class HttpServerStopFromSandboxTest inherits QUnit::Test {
+    private {
+        #! the unexpected errors of the stop that startStop() started
+        Queue errors();
+
+        #! the Programs that declare classes: the thread that stops a server of such a class can end after the case
+        list<Program> programs = ();
+
+        const Stops = {
+            "stop()": sub (HttpServer s, int id) { s.stop(); },
+            "stopImmediate()": sub (HttpServer s, int id) { s.stopImmediate(); },
+            "stopNoWait()": sub (HttpServer s, int id) { s.stopNoWait(); },
+            "stopListenerID()": sub (HttpServer s, int id) { s.stopListenerID(id); },
+            "stopListenerIDNoWait()": sub (HttpServer s, int id) { s.stopListenerIDNoWait(id); },
+        };
+    }
+
+    constructor() : QUnit::Test("HttpServerStopFromSandbox", "1.0") {
+        foreach hash<auto> i in (Stops.pairIterator()) {
+            foreach bool interrupt in ((False, True)) {
+                string label = i.key + (interrupt ? " for an interrupted Program" : " for a Program");
+                addTestCase(label, \stopTest(), (i.value, interrupt));
+            }
+        }
+        foreach bool interrupt in ((False, True)) {
+            string label = interrupt ? "an interrupted Program" : "a Program";
+            addTestCase("the drain of a listener for " + label + " ends with its last answer", \drainTest(),
+                (interrupt, False));
+            addTestCase("the drain of a server for " + label + " ends with its last answer", \drainTest(),
+                (interrupt, True));
+        }
+        foreach bool interrupt in ((False, True)) {
+            string label = interrupt ? "an interrupted Program" : "a Program";
+            foreach string proto in (("h2", "h3")) {
+                addTestCase(proto + ": the drain of a listener for " + label + " ends with its last request",
+                    \protocolDrainTest(), (proto, interrupt, False));
+                addTestCase(proto + ": the drain of a server for " + label + " ends with its last request",
+                    \protocolDrainTest(), (proto, interrupt, True));
+            }
+            addTestCase("a listener stops itself for " + label, \listenerTest(), interrupt);
+        }
+        foreach string key in (("stopNoWait()", "stopListenerIDNoWait()")) {
+            addTestCase(key + " starts the stop if the Program is interrupted in the call", \claimedTest(), Stops{key});
+        }
+        foreach string key in (("stopListenerID()", "stopListenerIDNoWait()")) {
+            foreach bool interrupt in ((False, True)) {
+                addTestCase("the host waits for a stop with " + key + " for "
+                    + (interrupt ? "an interrupted Program" : "a Program"), \joinTest(), (Stops{key}, interrupt));
+            }
+        }
+        foreach hash<auto> i in (Stops.pairIterator()) {
+            if (i.key != "stopImmediate()") {
+                addTestCase(i.key + " drains the listener of another isolation domain", \domainDrainTest(), i.value);
+            }
+            addTestCase(i.key + " calls the notification of another isolation domain", \notificationTest(), i.value);
+        }
+        foreach bool interrupt in ((False, True)) {
+            string label = interrupt ? "an interrupted Program" : "a Program";
+            addTestCase("a stop for " + label + " waits for the handler that runs", \handlerTest(), interrupt);
+            addTestCase("a handler deletes the server while it stops for " + label, \deleteTest(), interrupt);
+        }
+        addTestCase("the server of a sandboxed Program stops in its sandbox", \ownServerTest());
+        addTestCase("the server and the listener of a class of sandboxed code stop in its sandbox", \ownClassTest());
+        foreach bool sandbox in ((False, True)) {
+            foreach bool host in ((False, True)) {
+                addTestCase(sprintf("%s stops the server and the listener of a class of a Program without thread "
+                    + "control %s a sandbox", host ? "the host" : "the Program", sandbox ? "with" : "without"),
+                    \noThreadControlTest(), (sandbox, host));
+            }
+        }
+        addTestCase("the calls of a Program that stop a listener share a thread", \oneThreadTest());
+        foreach bool host in ((False, True)) {
+            addTestCase((host ? "the host" : "a Program") + " asks for the stop of a listener again after a failed one",
+                \failedStopTest(), host);
+        }
+        addTestCase("a repeated stop is made without another thread if none can be started", \noThreadTest());
+        addTestCase("a repeated stop is made if the thread of the first one is cancelled", \cancelledStopTest());
+        addTestCase("the module is loaded with restrictions, without the calls of its own", \restrictedLoadTest());
+        foreach bool sandbox in ((False, True)) {
+            addTestCase("a listener stops itself with its lock held for " + (sandbox ? "a Program" : "the host"),
+                \lockedTest(), sandbox);
+        }
+        addTestCase("a Program that waits for the stop of another listener can be interrupted", \waitTest());
+        set_return_value(main());
+    }
+
+    #! Returns a sandboxed Program that calls the code given to its function "run"
+    /** Its function "getCallback" returns a closure of the Program that saves whether it is called in a sandbox;
+        "getCalled" waits for the call and returns that
+    */
+    private Program getTenant(SandboxManager sm, string domain = "group", bool network = False) {
+        Program p(PO_NEW_STYLE);
+        p.parse("class Called { public { static *bool sandboxed; static Counter calls(1); } }
+            auto sub run(code c) { return c(); }
+            code sub getCallback() { return sub (string name) {
+                Called::sandboxed = SandboxManager::isSandboxed();
+                Called::calls.dec();
+            }; }
+            *bool sub getCalled(timeout t) { Called::calls.waitForZero(t); return Called::sandboxed; }", "tenant");
+        sm.setFilesystemDefaultPolicy(False);
+        sm.setNetworkDefaultPolicy(network);
+        sm.setNetworkBindDefaultPolicy(network);
+        sm.setIsolationDomain(domain);
+        p.setSandboxManager(sm);
+        return p;
+    }
+
+    private HttpServer getServer(*LoggerInterface logger, *AnswerHandler handler) {
+        HttpServer rv(<HttpServerOptionInfo>{"drain_timeout": DrainTimeout, "logger": logger});
+        rv.setDefaultHandler("answer", handler ?? new AnswerHandler());
+        return rv;
+    }
+
+    private hash<auto> startListener(HttpServer s, *hash<auto> opts) {
+        hash<HttpListenerOptionInfo> info = <HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0, "name": "test"};
+        info += opts;
+        return s.addListener(info);
+    }
+
+    #! Makes a stop in the sandbox of a Program, as the code of the host does that the Program calls
+    /** The Program is interrupted before the stop, which the host completes; returns the Counter of the call's end
+    */
+    private Counter startStop(HttpServer server, int id, code stop, bool interrupt) {
+        SandboxManager sm();
+        errors = new Queue();
+        Program tenant = getTenant(sm);
+        Counter rv(1);
+        background sub () {
+            on_exit rv.dec();
+            try {
+                tenant.callFunction("run", sub () {
+                    if (interrupt) {
+                        sm.requestInterrupt();
+                    }
+                    defer_thread_cancel(sub () { stop(server, id); });
+                });
+            } catch (hash<ExceptionInfo> ex) {
+                # the interruption can be raised in the calling code after the stop
+                if (!interrupt || ex.err != "PROGRAM-INTERRUPTED") {
+                    errors.push(ex.err + ": " + ex.desc);
+                }
+            }
+        }();
+        return rv;
+    }
+
+    #! Waits for the end of a call that startStop() started
+    private checkEnd(Counter ended, string msg = "the call returns") {
+        assertEq(0, ended.waitForZero(HangGuard), msg);
+        assertEq(NOTHING, errors.size() ? errors.get() : NOTHING, "the call raises no error");
+    }
+
+    #! Checks that the server no longer listens
+    /** Another process can listen at the port meanwhile, so the listener is looked up in the server
+    */
+    private checkClosed(HttpServer server, int id) {
+        assertFalse(server.getListeners().hasKey(string(id)), "the server has no such listener any more");
+    }
+
+    #! The Program is interrupted when its call has claimed the stop, before the thread of the stop is started
+    private claimedTest(code stop) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library to interrupt the Program at this point");
+        }
+        HttpServer server = getServer();
+        hash<auto> l = startListener(server);
+        # another listener, so that the stop of one is not that of the last
+        startListener(server);
+        SandboxManager sm();
+        Program tenant = getTenant(sm);
+        Counter claimed(1);
+        # by name: a release build of the library has no such method
+        call_static_method("HttpServer", "dbgSetStopClaimedHook", sub (HttpServer s) {
+            sm.requestInterrupt();
+            claimed.dec();
+        });
+        {
+            on_exit call_static_method("HttpServer", "dbgSetStopClaimedHook");
+            try {
+                tenant.callFunction("run", sub () { stop(server, l.id); });
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("PROGRAM-INTERRUPTED", ex.err);
+            }
+        }
+        assertEq(0, claimed.getCount(), "the Program was interrupted in the call");
+        # the host can stop the server and delete it: each call waits for the stop that runs
+        Counter ended(1);
+        Queue unexpected();
+        background sub () {
+            on_exit ended.dec();
+            try {
+                server.stopListenerID(l.id);
+            } catch (hash<ExceptionInfo> ex) {
+                # the stop that the Program started can have ended before
+                if (ex.err != "INVALID-LISTENER-ERROR") {
+                    unexpected.push(ex.err + ": " + ex.desc);
+                }
+            }
+        }();
+        assertEq(0, ended.waitForZero(HangGuard), "the host's stop of the listener returns");
+        assertEq(NOTHING, unexpected.size() ? unexpected.get() : NOTHING, "the host's stop raises no error");
+        checkClosed(server, l.id);
+        Counter deleted(1);
+        background sub () {
+            on_exit deleted.dec();
+            delete server;
+        }();
+        assertEq(0, deleted.waitForZero(HangGuard), "the server can be deleted");
+    }
+
+    #! The host stops a listener that is being stopped for the Program: it waits for that stop
+    private joinTest(code stop, bool interrupt) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library to see that the host waits");
+        }
+        AnswerHandler handler();
+        DrainAppender drain();
+        drain.open();
+        Logger logger("test", LoggerLevel::getLevelInfo());
+        logger.addAppender(drain);
+        HttpServer server = getServer(logger, handler);
+        hash<auto> l = startListener(server);
+        Counter client = startHeldRequest(handler, l.port);
+        Counter ended = startStop(server, l.id, stop, interrupt);
+        assertEq(0, drain.started.waitForZero(HangGuard), "the drain has started");
+        Counter waits(1);
+        call_static_method("HttpServer", "dbgSetListenerStopWaitHook",
+            *bool sub (HttpServer s, int id) { waits.dec(); });
+        on_exit call_static_method("HttpServer", "dbgSetListenerStopWaitHook");
+        Queue result();
+        background sub () {
+            try {
+                server.stopListenerID(l.id);
+                result.push(handler.ended ? "stopped" : "returned before the request had ended");
+            } catch (hash<ExceptionInfo> ex) {
+                result.push(ex.err + ": " + ex.desc);
+            }
+        }();
+        assertEq(0, waits.waitForZero(HangGuard), "the host waits for the stop");
+        handler.release.dec();
+        assertEq("stopped", result.get(HangGuard), "the host's call returns when the listener is stopped");
+        checkEnd(ended);
+        assertEq(0, client.waitForZero(HangGuard));
+    }
+
+    private stopTest(code stop, bool interrupt) {
+        HttpServer server = getServer();
+        hash<auto> l = startListener(server);
+        # the handler pool and a connection are in use
+        HTTPClient client({"url": "http://127.0.0.1:" + l.port});
+        assertEq("ok", client.get("/"));
+        Counter ended = startStop(server, l.id, stop, interrupt);
+        checkEnd(ended);
+        assertEq(0, server.waitStop(HangGuard), "the listener is stopped");
+        checkClosed(server, l.id);
+    }
+
+    private drainTest(bool interrupt, bool all) {
+        drain(all ? Stops."stop()" : Stops."stopListenerID()", interrupt);
+    }
+
+    #! The Program that asks for the stop and the one that opened the listener have different isolation domains
+    private domainDrainTest(code stop) {
+        SandboxManager sm();
+        drain(stop, False, getTenant(sm, "other", True));
+    }
+
+    #! Stops a server or a listener while an answer is being sent
+    /** @param stop the stop
+        @param interrupt the Program that asks for the stop is interrupted
+        @param owner the Program that opens the listener; if not given, the host does
+    */
+    private drain(code stop, bool interrupt, *Program owner) {
+        DrainAppender drain();
+        drain.open();
+        Logger logger("test", LoggerLevel::getLevelInfo());
+        logger.addAppender(drain);
+        HttpServer server = getServer(logger);
+        hash<auto> l = owner
+            ? owner.callFunction("run", hash<auto> sub () { return startListener(server); })
+            : startListener(server);
+        Socket client();
+        client.connect("127.0.0.1:" + l.port, HangGuard);
+        # the server waits for the client's close after such an answer, and updates the connection for that
+        client.sendHTTPMessage("GET", "/large", "1.1", {"Host": "127.0.0.1", "Connection": "close"});
+        hash<auto> hdr = client.readHTTPHeader(HangGuard);
+        assertEq(LargeSize, hdr."content-length".toInt());
+        Counter ended = startStop(server, l.id, stop, interrupt);
+        # the thread that stops the server counts the connection for the drain while the answer is being sent
+        assertEq(0, drain.started.waitForZero(HangGuard), "the drain has started");
+        assertEq(LargeSize, client.recv(LargeSize, HangGuard).size(), "the client gets the whole answer");
+        client.close();
+        # not the time limit of the drain
+        checkEnd(ended, "the stop ends with the answer");
+        assertEq(0, server.waitStop(HangGuard), "the listener is stopped");
+    }
+
+    #! The drain of an HTTP/2 or HTTP/3 connection whose request is being handled
+    private protocolDrainTest(string proto, bool interrupt, bool all) {
+        if (proto == "h3" && !Option::HAVE_HTTP3) {
+            testSkip("HTTP/3 is not available");
+        }
+        DrainAppender drain();
+        drain.open();
+        Logger logger("test", LoggerLevel::getLevelInfo());
+        logger.addAppender(drain);
+        AnswerHandler handler();
+        HttpServer server = getServer(logger, handler);
+        hash<HttpListenerOptionInfo> opts = <HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "name": "test",
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+        };
+        hash<auto> l = proto == "h3" ? server.addQuicListener(opts) : server.addListener(opts);
+        HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+            "protocol": proto,
+            "accept_all_certs": True,
+            "request_timeout": DrainTimeout,
+        });
+        on_exit mgr.closeAll();
+        Queue answer();
+        background sub () {
+            try {
+                answer.push(mgr.request("https://127.0.0.1:" + l.port, "GET", "/held").status_code);
+            } catch (hash<ExceptionInfo> ex) {
+                answer.push(ex.err + ": " + ex.desc);
+            }
+        }();
+        assertEq(0, handler.held.waitForZero(HangGuard), "the request has its handler");
+        Counter ended = startStop(server, l.id, all ? Stops."stop()" : Stops."stopListenerID()", interrupt);
+        assertEq(0, drain.started.waitForZero(HangGuard), "the drain has started");
+        handler.release.dec();
+        assertEq(200, answer.get(HangGuard), "the request is answered");
+        checkEnd(ended, "the stop ends with the request");
+        assertEq(0, server.waitStop(HangGuard), "the listener is stopped");
+    }
+
+    #! HttpListener::stopNoWait()
+    private listenerTest(bool interrupt) {
+        ListenerServer server(<HttpServerOptionInfo>{"drain_timeout": DrainTimeout});
+        Counter stopped(1);
+        hash<auto> l = startListener(server, {"stopc": sub (string name) { stopped.dec(); }});
+        Counter ended = startStop(server, l.id, sub (HttpServer s, int id) { server.listener.stopNoWait(); },
+            interrupt);
+        checkEnd(ended);
+        assertEq(0, stopped.waitForZero(HangGuard), "the listener is stopped");
+        checkClosed(server, l.id);
+    }
+
+    #! A closure of another isolation domain than that of the Program that asks for the stop
+    private notificationTest(code stop) {
+        SandboxManager sm();
+        Program owner = getTenant(sm, "other");
+        HttpServer server = getServer();
+        hash<auto> l = startListener(server, {"stopc": owner.callFunction("getCallback")});
+        Counter ended = startStop(server, l.id, stop, False);
+        checkEnd(ended);
+        assertEq(0, server.waitStop(HangGuard), "the listener is stopped");
+        assertTrue(owner.callFunction("getCalled", HangGuard), "the notification runs in its sandbox");
+    }
+
+    #! Makes a request whose handler runs until it is released; the client does not get the answer of a stopped server
+    private Counter startHeldRequest(AnswerHandler handler, int port) {
+        Counter rv(1);
+        background sub () {
+            on_exit rv.dec();
+            try {
+                new HTTPClient({"url": "http://127.0.0.1:" + port, "timeout": DrainTimeout}).get("/held");
+            } catch (hash<ExceptionInfo> ex) {
+                # the server closes the connection
+            }
+        }();
+        assertEq(0, handler.held.waitForZero(HangGuard), "the request has its handler");
+        return rv;
+    }
+
+    #! The stop returns when the handler has returned, not before
+    private handlerTest(bool interrupt) {
+        AnswerHandler handler();
+        HttpServer server = getServer(NOTHING, handler);
+        hash<auto> l = startListener(server);
+        Counter client = startHeldRequest(handler, l.port);
+        bool handler_ended;
+        Counter ended = startStop(server, l.id, sub (HttpServer s, int id) {
+            s.stopImmediate();
+            handler_ended = handler.ended;
+        }, interrupt);
+        # a stop that does not wait for the handler ends here
+        ended.waitForZero(1s);
+        handler.release.dec();
+        checkEnd(ended);
+        assertTrue(handler_ended, "the handler has returned before the stop ends");
+        assertEq(0, client.waitForZero(HangGuard));
+    }
+
+    #! A request that waits for the stop releases it from waiting for the request's own thread
+    private deleteTest(bool interrupt) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library to see that the stop waits for the handler pool");
+        }
+        AnswerHandler handler();
+        HttpServer server = getServer(NOTHING, handler);
+        hash<auto> l = startListener(server);
+        Counter client = startHeldRequest(handler, l.port);
+        Counter waits(1);
+        # called by name, as a release build of the library has no such method
+        call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetStopPhaseHook",
+            sub (HttpAsyncSocketIoController ctrl, string phase) {
+                if (phase == "pool-thread-tried" && waits.getCount()) {
+                    waits.dec();
+                }
+            });
+        on_exit call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetStopPhaseHook");
+        Queue errors();
+        handler.at_end = sub () {
+            try {
+                delete server;
+            } catch (hash<ExceptionInfo> ex) {
+                errors.push(ex.err);
+            }
+        };
+        Counter ended = startStop(server, l.id, Stops."stopImmediate()", interrupt);
+        assertEq(0, waits.waitForZero(HangGuard), "the stop waits for the handler pool");
+        handler.release.dec();
+        assertEq(0, client.waitForZero(HangGuard), "the request ends");
+        checkEnd(ended);
+        assertEq(0, errors.size(), "the server is deleted");
+    }
+
+    #! A server that sandboxed code made is stopped by a thread that counts for the limits of that code, as before
+    private ownServerTest() {
+        SandboxManager sm();
+        Program tenant = getTenant(sm);
+        HttpServer server = tenant.callFunction("run", HttpServer sub () { return getServer(); });
+        assertTrue(SandboxManager::isGovernedObject(server));
+        # the thread that makes the call is the one that the limit allows
+        sm.setMaxThreads(1);
+        assertThrows("THREAD-CREATION-FAILURE", sub () {
+            tenant.callFunction("run", sub () { server.stopNoWait(); });
+        });
+        sm.setMaxThreads(0);
+        tenant.callFunction("run", sub () { server.stopNoWait(); });
+        assertEq(0, server.waitStop(HangGuard));
+        assertEq(0, server.getListeners().size());
+    }
+
+    #! Returns a Program that declares a server class and a listener class, and makes a server of them
+    private Program getClassProgram(int parse_options, string code = "") {
+        Program p(PO_NEW_STYLE | parse_options);
+        p.loadModule("HttpServer");
+        p.parse("class OwnListener inherits HttpServer::HttpListener {
+                constructor(HttpServer::HttpServer server, code handle_request, int id, Sequence sessions,
+                        hash<HttpServer::HttpListenerOptionInfo> info)
+                        : HttpServer::HttpListener(server, handle_request, id, sessions, info) {
+                }
+            }
+            class OwnServer inherits HttpServer::HttpServer {
+                public { *object listener; }
+                constructor() : HttpServer(<HttpServer::HttpServerOptionInfo>{}) {
+                }
+                private HttpServer::HttpListener getListener(HttpServer::HttpServer server, int id,
+                        hash<HttpServer::HttpListenerOptionInfo> info) {
+                    return listener = new OwnListener(server, \\handleRequest(), id, seqSessions, info);
+                }
+            }
+            object sub getServer() { return new OwnServer(); }
+            sub stopNoWait(object obj) { obj.stopNoWait(); }
+" + code, "classes");
+        push programs, p;
+        return p;
+    }
+
+    private SandboxManager getNetworkSandbox() {
+        SandboxManager sm();
+        sm.setNetworkDefaultPolicy(True);
+        sm.setNetworkBindDefaultPolicy(True);
+        return sm;
+    }
+
+    #! The Program has no sandbox yet when it makes the server: the objects are not governed, but their classes are
+    private ownClassTest() {
+        Program p = getClassProgram(0, "class Held { public { static Counter release(1); } }
+            sub holdThread() { background Held::release.waitForZero(); }
+            sub releaseThread() { Held::release.dec(); }");
+        object server = p.callFunction("getServer");
+        startListener(server);
+        SandboxManager sm = getNetworkSandbox();
+        p.setSandboxManager(sm);
+        assertFalse(SandboxManager::isGovernedObject(server));
+        # the Program has all the threads that the limit allows
+        p.callFunction("holdThread");
+        on_exit p.callFunction("releaseThread");
+        sm.setMaxThreads(1);
+        assertThrows("THREAD-CREATION-FAILURE", sub () { p.callFunction("stopNoWait", server.listener); });
+        assertThrows("THREAD-CREATION-FAILURE", sub () { p.callFunction("stopNoWait", server); });
+        sm.setMaxThreads(0);
+        p.callFunction("stopNoWait", server.listener);
+        assertEq(0, server.waitStop(HangGuard), "the listener is stopped");
+        p.callFunction("stopNoWait", server);
+        server.stop();
+        assertEq(0, server.getListeners().size());
+    }
+
+    #! The thread is started by the code of the module, not by that of the class
+    private noThreadControlTest(bool sandbox, bool host) {
+        Program p = getClassProgram(PO_NO_THREAD_CONTROL);
+        if (sandbox) {
+            p.setSandboxManager(getNetworkSandbox());
+        }
+        foreach bool all in ((False, True)) {
+            object server = p.callFunction("getServer");
+            startListener(server);
+            object target = all ? server : server.listener;
+            if (host) {
+                target.stopNoWait();
+            } else {
+                p.callFunction("stopNoWait", target);
+            }
+            assertEq(0, server.waitStop(HangGuard), (all ? "the server" : "the listener") + " is stopped");
+            server.stop();
+        }
+    }
+
+    #! No limit counts the threads that stop a listener of the host, so there is only one
+    private oneThreadTest() {
+        CountedStopServer server(<HttpServerOptionInfo>{});
+        startListener(server);
+        CountedStopListener listener = server.listener;
+        SandboxManager sm();
+        Program tenant = getTenant(sm);
+        sm.setMaxThreads(1);
+        tenant.callFunction("run", sub () {
+            for (int i = 0; i < 20; ++i) {
+                listener.stopNoWait();
+            }
+        });
+        assertEq(0, listener.first.waitForZero(HangGuard), "the thread stops the listener");
+        listener.release.dec();
+        assertEq(0, server.waitStop(HangGuard), "the listener is stopped");
+        server.stop();
+        # the calls that were made while the first stop waited are answered by one more, which can run later than this
+        assertLe(2, listener.calls.getCurrent(), "the calls share a thread");
+    }
+
+    #! A stop that raises an exception does not keep the next one from being made
+    private failedStopTest(bool host) {
+        CountedStopServer server(<HttpServerOptionInfo>{});
+        startListener(server);
+        CountedStopListener listener = server.listener;
+        listener.fail = True;
+        SandboxManager sm();
+        Program tenant = getTenant(sm);
+        tenant.callFunction("run", sub () { listener.stopNoWait(); });
+        assertEq(0, listener.first.waitForZero(HangGuard), "the first stop is made");
+        # asked for while the first one runs or after it: a stop follows in both cases
+        if (host) {
+            listener.stopNoWait();
+        } else {
+            tenant.callFunction("run", sub () { listener.stopNoWait(); });
+        }
+        listener.release.dec();
+        assertEq(0, server.waitStop(HangGuard), "the listener is stopped");
+        server.stop();
+    }
+
+    #! A stop that sandboxed code has asked for is made also if the thread for it cannot be started
+    private noThreadTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build");
+        }
+        CountedStopServer server(<HttpServerOptionInfo>{});
+        startListener(server);
+        CountedStopListener listener = server.listener;
+        listener.fail = True;
+        SandboxManager sm();
+        Program tenant = getTenant(sm);
+        tenant.callFunction("run", sub () { listener.stopNoWait(); });
+        assertEq(0, listener.first.waitForZero(HangGuard), "the first stop is made");
+        # asked for while the first one runs, which then fails
+        tenant.callFunction("run", sub () { listener.stopNoWait(); });
+        call_function("dbg_fail_next_system_thread_starts", 1);
+        on_exit call_function("dbg_fail_next_system_thread_starts", 0);
+        listener.release.dec();
+        assertEq(0, server.waitStop(HangGuard), "the listener is stopped");
+        assertEq(2, listener.calls.getCurrent(), "the number of stops");
+        server.stop();
+    }
+
+    #! The thread that stops a listener for sandboxed code can be cancelled: the next stop is made anyway
+    private cancelledStopTest() {
+        CountedStopServer server(<HttpServerOptionInfo>{});
+        startListener(server);
+        CountedStopListener listener = server.listener;
+        on_exit if (listener.release.getCount()) {
+            listener.release.dec();
+        }
+        SandboxManager sm();
+        Program tenant = getTenant(sm);
+        tenant.callFunction("run", sub () { listener.stopNoWait(); });
+        assertEq(0, listener.first.waitForZero(HangGuard), "the first stop is made");
+        # asked for while the first one runs, whose wait then ends with the cancellation
+        tenant.callFunction("run", sub () { listener.stopNoWait(); });
+        cancel_thread(listener.first_tid);
+        assertEq(0, listener.second.waitForZero(HangGuard), "the second stop is made");
+        listener.release.dec();
+        assertEq(0, server.waitStop(HangGuard), "the listener is stopped");
+        assertEq(2, listener.calls.getCurrent(), "the number of stops");
+        server.stop();
+    }
+
+    #! The calls that the module makes for itself cannot be made if it is loaded with restrictions, but it is loaded
+    private restrictedLoadTest() {
+        # the mask is for a module that is not loaded yet: in a process of its own
+        int rc;
+        # the child loads the modules as this process does
+        string module_dir = normalize_dir(get_script_dir() + "/../../../../qlib");
+        if (ENV.QORE_MODULE_DIR) {
+            module_dir += PathSep + ENV.QORE_MODULE_DIR;
+        }
+        string out = LoaderWarnings::strip_loader_warnings(backquote(sprintf(
+            "QORE_MODULE_DIR='%s' '%s' %s -ne '%s' 2>&1", module_dir, TestInterpreter::qore_interpreter(),
+            TestInterpreter::quoted_child_interpreter_options(get_script_path()), RestrictedLoad), \rc));
+        assertEq("stopped: 0\n", out);
+        assertEq(0, rc);
+    }
+
+    #! A subclass can call stopNoWait() with the lock of the listener held
+    private lockedTest(bool sandbox) {
+        CountedStopServer server(<HttpServerOptionInfo>{});
+        startListener(server);
+        CountedStopListener listener = server.listener;
+        listener.release.dec();
+        if (sandbox) {
+            SandboxManager sm();
+            getTenant(sm).callFunction("run", sub () { listener.stopLocked(); });
+        } else {
+            listener.stopLocked();
+        }
+        assertEq(0, server.waitStop(HangGuard), "the listener is stopped");
+        server.stop();
+    }
+
+    #! stopListenerIDNoWait() waits while a stop of the server calls a notification
+    private waitTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library to see that the Program waits");
+        }
+        HttpServer server = getServer();
+        Counter notified(1);
+        Counter release(1);
+        code stopc = sub (string name) {
+            if (notified.getCount()) {
+                notified.dec();
+            }
+            release.waitForZero();
+        };
+        startListener(server, {"stopc": stopc});
+        # the listeners are stopped in the order of their IDs
+        hash<auto> other = startListener(server, {"stopc": stopc});
+        Counter stopped(1);
+        background sub () {
+            on_exit stopped.dec();
+            server.stop();
+        }();
+        assertEq(0, notified.waitForZero(HangGuard), "the stop calls the notification");
+        SandboxManager sm();
+        Program tenant = getTenant(sm);
+        Queue tid();
+        Queue result();
+        background sub () {
+            try {
+                tenant.callFunction("run", sub () {
+                    tid.push(gettid());
+                    server.stopListenerIDNoWait(other.id);
+                });
+                result.push("returned");
+            } catch (hash<ExceptionInfo> ex) {
+                result.push(ex.err);
+            }
+        }();
+        assertTrue(call_function("dbg_wait_for_cancellable_wait", tid.get(HangGuard), HangGuard.durationMilliseconds()),
+            "the Program waits for the stop");
+        sm.requestInterrupt();
+        string res;
+        try {
+            res = result.get(HangGuard);
+        } catch (hash<ExceptionInfo> ex) {
+            res = "still waiting";
+        }
+        release.dec();
+        assertEq("PROGRAM-INTERRUPTED", res, "the interruption ends the wait");
+        assertEq(0, stopped.waitForZero(HangGuard), "the server is stopped");
+    }
+}

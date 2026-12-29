@@ -60,7 +60,7 @@ class CMakeGenericRebuildTest inherits CMakeBuildHelpersTestBase::GenericQccObje
             "module replacement republishes the script object group");
 
         write(sibling_const_consumer, read(sibling_const_consumer)
-            + "# force incremental sibling const_ref resolution\n");
+            + "/* force incremental sibling const_ref resolution */\n");
         string sibling_const_incremental = runBuild(project.root, buildCommand(build_dir));
         assertTrue(sibling_const_incremental.find("compiling 1 stale component(s)") != -1
                 && sibling_const_incremental.find("siblingconstconsumer_qc.qo") != -1,
@@ -106,7 +106,7 @@ class CMakeGenericRebuildTest inherits CMakeBuildHelpersTestBase::GenericQccObje
             "existing current object tree is adopted without recompiling the batch: " + adopted);
 
         unlink(bootstrap_stamp);
-        write(provider, read(provider) + "# force stale-tree detection\n");
+        write(provider, read(provider) + "/* force stale-tree detection */\n");
         string stale_adoption = runBuild(project.root, buildCommand(build_dir));
         assertTrue(stale_adoption.find("qcc: script-context .qo") != -1,
             "existing stale object tree is batch rebuilt instead of adopted: " + stale_adoption);

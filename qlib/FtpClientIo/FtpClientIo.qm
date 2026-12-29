@@ -25,7 +25,7 @@
 %modern
 
 module FtpClientIo {
-    version = "1.0";
+    version = "1.1";
     desc = "Async FTP client I/O via poll operations";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -54,6 +54,16 @@ module FtpClientIo {
 
     - @ref FtpClientIo::FtpClientPollOperation "FtpClientPollOperation" — composite
       orchestrator for complete FTP operations (connect + login + data transfer)
+
+    @section ftpclientio_relnotes Release Notes
+
+    @subsection ftpclientio_1_1 FtpClientIo 1.1
+    - @ref FtpClientIo::FtpClientPollOperation "FtpClientPollOperation" takes a trust store with the CA certificates
+      that the server is verified against
+      (<a href="https://github.com/qoretechnologies/qore/issues/10227">issue 10227</a>)
+
+    @subsection ftpclientio_1_0 FtpClientIo 1.0
+    - initial release
 */
 
 public namespace FtpClientIo {

@@ -67,7 +67,7 @@ auto sub run(string op, string path) {
             \descriptorDirTest());
         addTestCase("a descriptor of a removed file is not reported as the file that has its name now",
             \removedDescriptorTest());
-        addTestCase("a link whose text is longer than a path is not reported as a shorter one", \longLinkTest());
+        addTestCase("a link with a long text is reported with its whole text, never with a part of it", \longLinkTest());
         set_return_value(main());
     }
 
@@ -125,10 +125,14 @@ auto sub run(string op, string path) {
         return path == dir || path.equalPartial(dir + "/");
     }
 
-    #! returns a Program whose sandbox allows every file but the given path
-    private Program denyingSandbox(string denied) {
+    #! returns a Program whose sandbox allows every file but the given path and those of the proc file system, which
+    #! only a path in it allows (/dev/fd is a link to /proc/self/fd on Linux)
+    private Program denyingSandbox(string denied, *string proc_path) {
         SandboxManager manager();
         manager.setFilesystemDefaultPolicy(True);
+        if (proc_path) {
+            manager.addFilesystemAllowedPath(proc_path, QSEC_READ);
+        }
         manager.addFilesystemDeniedPath(denied);
         Program p(PO_MODERN);
         p.setSandboxManager(manager);
@@ -273,7 +277,7 @@ auto sub run(string op, string path) {
         string denied_id = fileId(hstat(denied_file));
         string inside_id = fileId(hstat(inside_file));
 
-        Program p = denyingSandbox(denied_dir);
+        Program p = denyingSandbox(denied_dir, "/dev/fd");
         hash<auto> l = p.callFunction("run", "listInfo", "/dev/fd");
         list<string> ids = map fileId($1), l.iterator();
         assertFalse(ids.contains(denied_id), "the status of the file of a descriptor that the policy denies "
@@ -305,7 +309,7 @@ auto sub run(string op, string path) {
         File inside_f();
         inside_f.open2(inside_file);
 
-        Program p = denyingSandbox(dir + DirSep + "outside-dir");
+        Program p = denyingSandbox(dir + DirSep + "outside-dir", "/dev/fd");
         hash<auto> l = p.callFunction("run", "listInfo", "/dev/fd");
         list<string> ids = map fileId($1), l.iterator();
         assertFalse(ids.contains(decoy_id), "the file that has the name of the removed file is not reported");
@@ -327,8 +331,8 @@ auto sub run(string op, string path) {
     }
 
     longLinkTest() {
-        # link texts of QORE_PATH_MAX (1024) + 1 bytes, whose first QORE_PATH_MAX bytes name an entry that exists;
-        # a text cut short there is not taken for the link's text (macOS holds at most 1023 bytes)
+        # link texts of QORE_PATH_MAX (1024) + 1 bytes, whose first QORE_PATH_MAX bytes name an entry that exists:
+        # the whole text is the link's text (macOS holds at most 1023 bytes)
         string sub_dir = allowed + DirSep + "sub";
         mkdir(sub_dir);
         on_exit rmdir(sub_dir);
@@ -340,12 +344,14 @@ auto sub run(string op, string path) {
         makeLongLink(text, long_link);
         {
             on_exit unlink(long_link);
-            assertFalse(sandbox.callFunction("run", "list full", allowed).hasKey("long"), "list full: the link to the "
-                "directory is left out");
-            assertFalse(sandbox.callFunction("run", "listInfo", allowed).hasKey("long"), "listInfo: the link to the "
-                "directory is left out");
-            assertFalse(sandbox.callFunction("run", "listDirs", allowed).contains("long"), "listDirs: the link to the "
-                "directory is left out");
+            foreach string op in ("list full", "listInfo") {
+                hash<auto> l = sandbox.callFunction("run", op, allowed);
+                assertTrue(l.hasKey("long"), op + ": the link to the directory is reported");
+                assertEq(text, l."long".link, op + ": with its whole text");
+                assertEq("DIRECTORY", l."long".type, op + ": and the type of its target");
+            }
+            assertTrue(sandbox.callFunction("run", "listDirs", allowed).contains("long"), "listDirs: the link to the "
+                "directory is reported");
         }
 
         # the text names a file that does not exist; the text cut short names one that does

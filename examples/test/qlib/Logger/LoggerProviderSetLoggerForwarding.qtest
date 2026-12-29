@@ -1,0 +1,1303 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# Proves that the data provider classes repaired in qore#10282 (RestSchemaActions, the 51 other in-scope modules,
+# PdfCo/Salesforce/CustomerIo/Unstructured lazy clients, GoogleDocumentAi retained source_rest, and the 15 classes
+# converted from separate setLoggerOf() calls to LoggerWrapper::setLoggerAndGiveTo()) forward setLogger() to their
+# REST client(s) all-or-nothing under LoggerWrapper owner and access rules.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires ../../LiveProviderTest.qm
+%requires Logger
+%requires reflection
+%requires json
+%requires OpenApi3
+%requires Swagger
+%requires SwaggerDataProvider
+%requires RestSchemaActions
+%requires AssemblyAiDataProvider
+%requires AwsTextractDataProvider
+%requires AzureDocumentIntelligenceDataProvider
+%requires BaseLinkerDataProvider
+%requires BflDataProvider
+%requires BgeM3FastApiDataProvider
+%requires BitbucketDataProvider
+%requires BitlyDataProvider
+%requires CdsRestDataProvider
+%requires ChromaDataProvider
+%requires CircleDataProvider
+%requires ClickFunnelsDataProvider
+%requires CohereDataProvider
+%requires ConfluenceDataProvider
+%requires CustomerIoDataProvider
+%requires DeepSeekDataProvider
+%requires DeepgramDataProvider
+%requires ElevenLabsDataProvider
+%requires ExaDataProvider
+%requires FhirRestDataProvider
+%requires FireworksDataProvider
+%requires FreshsalesDataProvider
+%requires GeminiDataProvider
+%requires GitHubDataProvider
+%requires GitLabDataProvider
+%requires GoogleDocumentAiDataProvider
+%requires GorgiasDataProvider
+%requires GroqDataProvider
+%requires InsightlyDataProvider
+%requires IntercomDataProvider
+%requires JinaDataProvider
+%requires KatanaDataProvider
+%requires KlaviyoDataProvider
+%requires LlamaParseDataProvider
+%requires MewsRestDataProvider
+%requires MilvusDataProvider
+%requires MistralDataProvider
+%requires OllamaDataProvider
+%requires PaddleDataProvider
+%requires PdfCoDataProvider
+%requires PerplexityDataProvider
+%requires PineconeDataProvider
+%requires SGLangDataProvider
+%requires SalesforceRestDataProvider
+%requires SegmentDataProvider
+%requires SmartSheetDataProvider
+%requires StabilityAiDataProvider
+%requires StripeDataProvider
+%requires SystemeIoDataProvider
+%requires TavilyDataProvider
+%requires TogetherDataProvider
+%requires UnstructuredDataProvider
+%requires VoyageDataProvider
+%requires WeaviateDataProvider
+%requires XeroDataProvider
+
+%exec-class LoggerProviderSetLoggerForwardingTest
+
+#! (module, provider class, client class, client options, member name)
+const Rows = (
+    ("AssemblyAiDataProvider", "AssemblyAiDataProviderCommon", "AssemblyAiRestClient::AssemblyAiRestClientIo",
+        {"apikey": "k"}, "rest"),
+    ("AwsTextractDataProvider", "AwsTextractDataProviderCommon", "AwsTextractRestClient::AwsTextractRestClientIo",
+        {"aws_keyid": "k", "aws_secret": "s", "aws_region": "us-east-1"}, "rest"),
+    ("AzureDocumentIntelligenceDataProvider", "AzureDocumentIntelligenceDataProviderCommon",
+        "AzureDocumentIntelligenceRestClient::AzureDocumentIntelligenceRestClientIo",
+        {"apikey": "k"}, "rest"),
+    ("BaseLinkerDataProvider", "BaseLinkerDataProviderBase", "RestClientIo::RestClientIo", {}, "rest"),
+    ("BflDataProvider", "BflDataProviderCommon", "BflRestClient::BflRestClientIo",
+        {"apikey": "k", "url": "https://api.eu.bfl.ai"}, "rest"),
+    ("BgeM3FastApiDataProvider", "BgeM3FastApiDataProviderCommon", "RestClientIo::RestClientIo", {}, "rest"),
+    ("BitbucketDataProvider", "BitbucketEventsDataProvider", "BitbucketRestClient::BitbucketRestClientIo",
+        {"oauth2_client_id": "i", "oauth2_client_secret": "s", "token": "t"}, "rest"),
+    ("BitbucketDataProvider", "BitbucketWatchDataProviderBase", "BitbucketRestClient::BitbucketRestClientIo",
+        {"oauth2_client_id": "i", "oauth2_client_secret": "s", "token": "t"}, "rest"),
+    ("BitlyDataProvider", "BitlyDataProviderBase", "RestClientIo::RestClientIo", {}, "rest"),
+    ("CdsRestDataProvider", "CdsEventsDataProvider", "CdsRestClient::CdsRestClientIo",
+        {"oauth2_client_id": "i", "oauth2_client_secret": "s", "token": "t"}, "rest"),
+    ("CdsRestDataProvider", "CdsEntityWatchDataProviderBase", "CdsRestClient::CdsRestClientIo",
+        {"oauth2_client_id": "i", "oauth2_client_secret": "s", "token": "t"}, "rest"),
+    ("ChromaDataProvider", "ChromaDataProviderCommon", "RestClientIo::RestClientIo", {}, "rest"),
+    ("CircleDataProvider", "CircleDataProviderBase", "RestClientIo::RestClientIo", {}, "rest"),
+    ("ClickFunnelsDataProvider", "ClickFunnelsDataProviderBase", "ClickFunnelsRestClient::ClickFunnelsRestClientIo",
+        {"token": "t", "subdomain": "test", "workspace_id": "ws1"}, "rest"),
+    ("CohereDataProvider", "CohereDataProviderCommon", "RestClientIo::RestClientIo", {}, "rest"),
+    ("ConfluenceDataProvider", "ConfluenceEventsDataProvider", "ConfluenceRestClient::ConfluenceRestClientIo",
+        {"oauth2_client_id": "i", "oauth2_client_secret": "s", "token": "t"}, "rest"),
+    ("ConfluenceDataProvider", "ConfluenceWatchDataProviderBase", "ConfluenceRestClient::ConfluenceRestClientIo",
+        {"oauth2_client_id": "i", "oauth2_client_secret": "s", "token": "t"}, "rest"),
+    ("DeepSeekDataProvider", "DeepSeekDataProviderCommon", "RestClientIo::RestClientIo", {}, "rest"),
+    ("DeepgramDataProvider", "DeepgramDataProviderCommon", "RestClientIo::RestClientIo", {}, "rest"),
+    ("ElevenLabsDataProvider", "ElevenLabsDataProviderBase", "RestClientIo::RestClientIo", {}, "rest"),
+    ("ExaDataProvider", "ExaDataProviderCommon", "RestClientIo::RestClientIo", {}, "rest"),
+    ("FhirRestDataProvider", "FhirRestDataProviderBase", "FhirRestClient::FhirRestClientIo", {}, "fhir"),
+    ("FireworksDataProvider", "FireworksDataProviderCommon", "RestClientIo::RestClientIo", {}, "rest"),
+    ("FreshsalesDataProvider", "FreshsalesDataProviderBase", "RestClientIo::RestClientIo", {}, "rest"),
+    ("GeminiDataProvider", "GeminiDataProviderBase", "RestClientIo::RestClientIo", {}, "rest"),
+    ("GitHubDataProvider", "GitHubEventsDataProvider", "GitHubRestClient::GitHubRestClientIo",
+        {"token": "t"}, "rest"),
+    ("GitHubDataProvider", "GitHubBaseEventDataProvider", "GitHubRestClient::GitHubRestClientIo",
+        {"token": "t"}, "rest"),
+    ("GitLabDataProvider", "GitLabEventsDataProvider", "GitLabRestClient::GitLabRestClientIo",
+        {"token": "t"}, "rest"),
+    ("GitLabDataProvider", "GitLabWatchDataProviderBase", "GitLabRestClient::GitLabRestClientIo",
+        {"token": "t"}, "rest"),
+    ("GitLabDataProvider", "GitLabProjectIdByUrlDataProvider", "GitLabRestClient::GitLabRestClientIo",
+        {"token": "t"}, "rest"),
+    ("GorgiasDataProvider", "GorgiasDataProviderBase", "RestClientIo::RestClientIo", {}, "rest"),
+    ("GroqDataProvider", "GroqDataProviderCommon", "RestClientIo::RestClientIo", {}, "rest"),
+    ("InsightlyDataProvider", "InsightlyDataProviderBase", "RestClientIo::RestClientIo", {}, "rest"),
+    ("IntercomDataProvider", "IntercomEventsDataProvider", "IntercomRestClient::IntercomRestClientIo",
+        {"token": "t"}, "rest"),
+    ("IntercomDataProvider", "IntercomWatchDataProviderBase", "IntercomRestClient::IntercomRestClientIo",
+        {"token": "t"}, "rest"),
+    ("JinaDataProvider", "JinaDataProviderCommon", "RestClientIo::RestClientIo", {}, "rest"),
+    ("KatanaDataProvider", "KatanaDataProviderBase", "RestClientIo::RestClientIo", {}, "rest"),
+    ("KlaviyoDataProvider", "KlaviyoEventsDataProvider", "KlaviyoRestClient::KlaviyoRestClientIo",
+        {"apikey": "k"}, "rest"),
+    ("KlaviyoDataProvider", "KlaviyoWatchDataProviderBase", "KlaviyoRestClient::KlaviyoRestClientIo",
+        {"apikey": "k"}, "rest"),
+    ("LlamaParseDataProvider", "LlamaParseDataProviderCommon", "LlamaParseRestClient::LlamaParseRestClientIo",
+        {"apikey": "k"}, "rest"),
+    ("LlamaParseDataProvider", "LlamaParseUploadFileDataProvider", "LlamaParseRestClient::LlamaParseRestClientIo",
+        {"apikey": "k"}, "rest"),
+    ("MilvusDataProvider", "MilvusDataProviderCommon", "RestClientIo::RestClientIo", {}, "rest"),
+    ("MistralDataProvider", "MistralDataProviderCommon", "RestClientIo::RestClientIo", {}, "rest"),
+    ("OllamaDataProvider", "OllamaDataProviderCommon", "RestClientIo::RestClientIo", {}, "rest"),
+    ("PaddleDataProvider", "PaddleEventsDataProvider", "PaddleRestClient::PaddleRestClientIo",
+        {"apikey": "k"}, "rest"),
+    ("PaddleDataProvider", "PaddleBaseEventDataProvider", "PaddleRestClient::PaddleRestClientIo",
+        {"apikey": "k"}, "rest"),
+    ("PerplexityDataProvider", "PerplexityDataProviderCommon", "RestClientIo::RestClientIo", {}, "rest"),
+    ("PineconeDataProvider", "PineconeDataProvider", "RestClientIo::RestClientIo", {}, "rest"),
+    ("SGLangDataProvider", "SGLangDataProviderCommon", "RestClientIo::RestClientIo", {}, "rest"),
+    ("SegmentDataProvider", "SegmentDataProviderBase", "RestClientIo::RestClientIo", {}, "rest"),
+    ("SmartSheetDataProvider", "SmartSheetDataProviderBase", "RestClientIo::RestClientIo", {}, "rest"),
+    ("StabilityAiDataProvider", "StabilityAiDataProviderCommon", "StabilityAiRestClient::StabilityAiRestClientIo",
+        {"apikey": "k", "url": "https://api.stability.ai"}, "rest"),
+    ("StripeDataProvider", "StripeEventsDataProvider", "StripeRestClient::StripeRestClientIo",
+        {"api_key": "k"}, "rest"),
+    ("StripeDataProvider", "StripeBaseEventDataProvider", "StripeRestClient::StripeRestClientIo",
+        {"api_key": "k"}, "rest"),
+    ("SystemeIoDataProvider", "SystemeIoDataProviderBase", "RestClientIo::RestClientIo", {}, "rest"),
+    ("TavilyDataProvider", "TavilyDataProviderCommon", "RestClientIo::RestClientIo", {}, "rest"),
+    ("TogetherDataProvider", "TogetherDataProviderCommon", "RestClientIo::RestClientIo", {}, "rest"),
+    ("UnstructuredDataProvider", "UnstructuredDataProviderCommon",
+        "UnstructuredRestClient::UnstructuredRestClientIo", {"apikey": "k"}, "rest"),
+    ("UnstructuredDataProvider", "UnstructuredPlatformEventsDataProvider",
+        "UnstructuredRestClient::UnstructuredPlatformRestClientIo",
+        {"apikey": "k", "platform_url": "http://127.0.0.1:1"}, "rest"),
+    ("UnstructuredDataProvider", "UnstructuredJobWatchDataProvider",
+        "UnstructuredRestClient::UnstructuredPlatformRestClientIo",
+        {"apikey": "k", "platform_url": "http://127.0.0.1:1"}, "rest"),
+    ("VoyageDataProvider", "VoyageDataProviderCommon", "RestClientIo::RestClientIo", {}, "rest"),
+    ("WeaviateDataProvider", "WeaviateDataProviderCommon", "RestClientIo::RestClientIo", {}, "rest"),
+    ("XeroDataProvider", "XeroDataProvider", "XeroRestClient::XeroRestClientIo",
+        {"oauth2_client_id": "i", "oauth2_client_secret": "s", "token": "t"}, "rest"),
+    ("XeroDataProvider", "XeroEventsDataProvider", "XeroRestClient::XeroRestClientIo",
+        {"oauth2_client_id": "i", "oauth2_client_secret": "s", "token": "t"}, "rest"),
+    ("XeroDataProvider", "XeroWatchDataProviderBase", "XeroRestClient::XeroRestClientIo",
+        {"oauth2_client_id": "i", "oauth2_client_secret": "s", "token": "t"}, "rest"),
+);
+
+const MinimalOpenApiSpec = '{
+    "openapi": "3.0.3",
+    "info": {"title": "Test", "version": "1.0"},
+    "paths": {
+        "/items": {
+            "get": {
+                "operationId": "listItems",
+                "responses": {
+                    "200": {
+                        "description": "ok",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "array",
+                                    "items": {
+                                        "type": "object",
+                                        "properties": {
+                                            "id": {"type": "string"}
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}';
+
+const EmptySwaggerSpec = '{"swagger": "2.0", "info": {"title": "t", "version": "1"}, "basePath": "/", "paths": {}}';
+
+const Governed = ("qorus-portable-group", "sandboxed", "tenant");
+const Controls = ("unrestricted", "PO_NO_FILESYSTEM");
+
+class MockSalesforceClient inherits SalesforceRestClient::SalesforceRestClientIo {
+    public {
+        *code hook;
+    }
+
+    private {
+        SalesforceRestClient::SalesforceRestClientIo mock_api;
+    }
+
+    constructor(hash<auto> opts, SalesforceRestClient::SalesforceRestClientIo mock_api)
+            : SalesforceRestClient::SalesforceRestClientIo(opts) {
+        self.mock_api = mock_api;
+    }
+
+    setLogger(*LoggerInterface logger) {
+        if (hook) {
+            hook();
+        }
+        SalesforceRestClient::SalesforceRestClientIo::setLogger(logger);
+    }
+
+    SalesforceRestClient::SalesforceRestClientIo getApiClient() {
+        return mock_api;
+    }
+}
+
+class HookPdfCoClient inherits PdfCoRestClient::PdfCoRestClientIo {
+    public {
+        *code hook;
+    }
+
+    constructor(hash<auto> opts, *HttpClientIo::HttpClientConnectionManager shared_mgr)
+            : PdfCoRestClient::PdfCoRestClientIo(opts, shared_mgr) {
+    }
+
+    setLogger(*LoggerInterface logger) {
+        if (hook) {
+            hook();
+        }
+        PdfCoRestClient::PdfCoRestClientIo::setLogger(logger);
+    }
+}
+
+class HookCustomerIoClient inherits CustomerIoRestClient::CustomerIoRestClientIo {
+    public {
+        *code hook;
+    }
+
+    constructor(hash<auto> opts) : CustomerIoRestClient::CustomerIoRestClientIo(opts) {
+    }
+
+    setLogger(*LoggerInterface logger) {
+        if (hook) {
+            hook();
+        }
+        CustomerIoRestClient::CustomerIoRestClientIo::setLogger(logger);
+    }
+}
+
+class HookUnstructuredClient inherits UnstructuredRestClient::UnstructuredRestClientIo {
+    public {
+        *code hook;
+    }
+
+    constructor(hash<auto> opts) : UnstructuredRestClient::UnstructuredRestClientIo(opts) {
+    }
+
+    setLogger(*LoggerInterface logger) {
+        if (hook) {
+            hook();
+        }
+        UnstructuredRestClient::UnstructuredRestClientIo::setLogger(logger);
+    }
+}
+
+class ThrowingSalesforceClient inherits SalesforceRestClient::SalesforceRestClientIo {
+    public {
+        bool should_throw = False;
+    }
+
+    constructor(hash<auto> opts) : SalesforceRestClient::SalesforceRestClientIo(opts) {
+    }
+
+    setLogger(*LoggerInterface logger) {
+        if (should_throw) {
+            throw "TEST-LOGGER-ERROR", "simulated failure on second target";
+        }
+        SalesforceRestClient::SalesforceRestClientIo::setLogger(logger);
+    }
+}
+
+class ThrowingSwaggerDataProvider inherits SwaggerDataProvider::SwaggerDataProvider {
+    public {
+        bool should_throw = False;
+    }
+
+    constructor(Swagger::SwaggerSchema schema, RestClient::AbstractRestClient rest)
+            : SwaggerDataProvider::SwaggerDataProvider(schema, rest) {
+    }
+
+    setLogger(*LoggerInterface logger) {
+        if (should_throw) {
+            throw "TEST-LOGGER-ERROR", "simulated failure on sdp";
+        }
+        SwaggerDataProvider::SwaggerDataProvider::setLogger(logger);
+    }
+}
+
+class TestSalesforceProvider inherits SalesforceRestDataProvider::SalesforceRestDataProviderBase {
+    constructor(SalesforceRestClient::SalesforceRestClientIo rest)
+            : SalesforceRestDataProvider::SalesforceRestDataProviderBase(rest) {
+    }
+
+    RestClientIo::RestClientIo exposeApiRest() {
+        return getApiRest();
+    }
+
+    string getName() {
+        return "sf";
+    }
+
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return <DataProviderInfo>{"name": "sf", "type": "TestSalesforceProvider"};
+    }
+}
+
+class TestPdfCoProvider inherits PdfCoDataProvider::PdfCoDataProviderBase {
+    constructor(PdfCoRestClient::PdfCoRestClientIo rest)
+            : PdfCoDataProvider::PdfCoDataProviderBase(rest) {
+    }
+
+    PdfCoRestClient::PdfCoRestClientIo exposeV2() {
+        return getRestClientV2();
+    }
+
+    string getName() {
+        return "pdfco";
+    }
+
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return <DataProviderInfo>{"name": "pdfco", "type": "TestPdfCoProvider"};
+    }
+}
+
+class TestMewsProvider inherits MewsRestDataProvider::MewsRestDataProviderBase {
+    constructor(RestClient::AbstractRestClient rest, SwaggerDataProvider::SwaggerDataProvider sdp)
+            : MewsRestDataProvider::MewsRestDataProviderBase(rest, sdp) {
+    }
+
+    string getName() {
+        return "mews";
+    }
+
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return <DataProviderInfo>{"name": "mews", "type": "TestMewsProvider"};
+    }
+}
+
+class TestGoogleDocAiProvider inherits GoogleDocumentAiDataProvider::GoogleDocumentAiDataProviderCommon {
+    constructor(GoogleDocumentAiRestClient::GoogleDocumentAiRestClientIo rest, string project_id,
+            *string region, *string sa_json_path)
+            : GoogleDocumentAiDataProvider::GoogleDocumentAiDataProviderCommon(rest, project_id, region, sa_json_path) {
+    }
+
+    string getName() {
+        return "docai";
+    }
+
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return <DataProviderInfo>{"name": "docai", "type": "TestGoogleDocAiProvider"};
+    }
+}
+
+class TestUnstructuredProvider inherits UnstructuredDataProvider::UnstructuredDataProviderCommon {
+    constructor(*hash<auto> options) : UnstructuredDataProvider::UnstructuredDataProviderCommon(options) {
+    }
+
+    string getName() {
+        return "unstructured";
+    }
+
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return <DataProviderInfo>{"name": "unstructured", "type": "TestUnstructuredProvider"};
+    }
+}
+
+class TestCustomerIoProvider inherits CustomerIoDataProvider::CustomerIoDataProviderBase {
+    constructor(CustomerIoRestClient::CustomerIoRestClientIo rest)
+            : CustomerIoDataProvider::CustomerIoDataProviderBase(rest) {
+    }
+
+    string getName() {
+        return "cio";
+    }
+
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return <DataProviderInfo>{"name": "cio", "type": "TestCustomerIoProvider"};
+    }
+}
+
+public class LoggerProviderSetLoggerForwardingTest inherits QUnit::Test {
+    private {
+        Logger logger("host", LoggerLevel::getLevelInfo());
+        hash<string, Program> pgms;
+        Program host(PO_NO_CHILD_PO_RESTRICTIONS);
+    }
+
+    constructor() : QUnit::Test("LoggerProviderSetLoggerForwarding", "1.0", \ARGV) {
+        string code = header() + join("", map providerCode($1), Rows);
+        host.parse(code, "host");
+        pgms = programs(code);
+
+        addTestCase("RestSchemaActions 4 classes forward logger and enforce owner rules", \restSchemaActionsTest());
+        addTestCase("AssemblyAiActionDataProvider forwards atomically to rest, req_dp, and root_client",
+            \assemblyAiActionTest());
+        addTestCase("repaired providers forward setLogger() and clear on host", \hostTableTest());
+        addTestCase("repaired providers refuse governed code and allow unrestricted/PO_NO_FILESYSTEM",
+            \refusedTableTest());
+        addTestCase("governed code sets logger of its own repaired providers", \ownTableTest());
+        addTestCase("GoogleDocumentAi updates rest without mutating retained source_rest", \googleDocumentAiTest());
+        addTestCase("lazy clients (PdfCo, Salesforce, Unstructured, CustomerIo) sync logger", \lazyClientsTest());
+        addTestCase("lazy client created during setLogger() set and clear (Salesforce, PdfCo, CustomerIo, Unstructured)",
+            \lazyClientCreatedDuringSetLoggerTest());
+        addTestCase("lent provider lazy client first call from sandbox (Salesforce, CustomerIo, Unstructured, PdfCo)",
+            \lentLazyClientFirstCallTest());
+        addTestCase("atomic rollback on failure (Mews, Salesforce, RestSchemaActionDataProvider)",
+            \atomicRollbackTest());
+        set_return_value(main());
+    }
+
+    private static string header() {
+        hash<string, bool> mods;
+        foreach list<auto> row in (Rows) {
+            mods{row[0]} = True;
+            mods{(row[2].split("::"))[0]} = True;
+        }
+        return "%modern\n%requires Logger\n%requires DataProvider\n%requires json\n"
+            + join("", map sprintf("%%requires %s\n", $1), keys mods) + "
+*string sub set_logger(object o) {
+    try {
+        o.setLogger(new Logger(\"other\"));
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+object sub make_client(string cls_expr, string opts_json) {
+    return call_function(\"make_client_\" + cls_expr, opts_json);
+}
+";
+    }
+
+    private static string providerCode(list<auto> row) {
+        string base = row[0] + "::" + row[1];
+        hash<auto> opts = {"url": "http://127.0.0.1:1"} + row[3];
+        # Classes that already implement abstract DataProvider methods or need getStaticInfoImpl/getName
+        string extra = "";
+        if (row[1] == "BitbucketWatchDataProviderBase" || row[1] == "ConfluenceWatchDataProviderBase"
+                || row[1] == "GitLabWatchDataProviderBase" || row[1] == "XeroWatchDataProviderBase") {
+            extra = "
+    private list<hash<auto>> fetchRecords(date since) { return (); }
+    private string getRecordId(hash<auto> record) { return \"1\"; }
+    private string getEventName() { return \"e\"; }
+    private string getEventSourceAction() { return \"e\"; }
+    private AbstractDataProviderType getEventDataType() { return AbstractDataProviderType::get(AutoHashType); }
+";
+        } else if (row[1] == "IntercomWatchDataProviderBase") {
+            extra = "
+    private list<hash<auto>> fetchRecords(date since) { return (); }
+    private string getRecordId(hash<auto> record) { return \"1\"; }
+    private string getEventName() { return \"e\"; }
+    private string getEventSourceAction() { return \"e\"; }
+    private string getSearchPath() { return \"/s\"; }
+    private string getEventEnvelope() { return \"data\"; }
+    private AbstractDataProviderType getEventDataType() { return AbstractDataProviderType::get(AutoHashType); }
+";
+        } else if (row[1] == "KlaviyoWatchDataProviderBase") {
+            extra = "
+    private list<hash<auto>> fetchRecords(date since) { return (); }
+    private string getRecordId(hash<auto> record) { return \"1\"; }
+    private string getEventName() { return \"e\"; }
+    private string getEventSourceAction() { return \"e\"; }
+    private string getPollPath() { return \"/p\"; }
+    private AbstractDataProviderType getEventDataType() { return AbstractDataProviderType::get(AutoHashType); }
+";
+        } else if (row[1] == "CdsEntityWatchDataProviderBase") {
+            extra = "
+    private string getEntitySetName() { return \"e\"; }
+    private string getEntityLogicalName() { return \"e\"; }
+    private string getEventName() { return \"e\"; }
+    private AbstractDataProviderType getEventDataType() { return AbstractDataProviderType::get(AutoHashType); }
+";
+        } else if (row[1] == "GitHubBaseEventDataProvider") {
+            extra = "
+    private string getGitHubEvent() { return \"push\"; }
+    private AbstractDataProviderType getEventType() { return AbstractDataProviderType::get(AutoHashType); }
+    private *string getEventAction() { return NOTHING; }
+    private string getEventId() { return \"e\"; }
+    private string getEventDesc() { return \"e\"; }
+";
+        } else if (row[1] == "PaddleBaseEventDataProvider") {
+            extra = "
+    private string getPaddleEventType() { return \"e\"; }
+    private string getEventId() { return \"e\"; }
+    private string getEventDesc() { return \"e\"; }
+    private hash<auto> getExampleObject() { return {}; }
+";
+        } else if (row[1] == "StripeBaseEventDataProvider") {
+            extra = "
+    private string getStripeEventType() { return \"e\"; }
+    private string getEventId() { return \"e\"; }
+    private string getEventDesc() { return \"e\"; }
+    private hash<auto> getExampleObject() { return {}; }
+";
+        }
+        string ctor_sig = row[2] + " rest";
+        return sprintf("class Prov_%s inherits %s {
+    constructor(%s) : %s(rest) {
+    }
+%s
+    string getName() {
+        return \"p\";
+    }
+
+    *string getDesc() {
+        return \"p\";
+    }
+
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return <DataProviderInfo>{\"name\": \"p\", \"type\": \"Prov_%s\"};
+    }
+}
+
+object sub provider_%s() {
+    return new Prov_%s(new %s(parse_json(%y)));
+}
+", row[1], base, ctor_sig, base, extra, row[1], row[1], row[1], row[2], make_json(opts));
+    }
+
+    private hash<string, Program> programs(string code) {
+        hash<string, Program> rv;
+        {
+            Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+            SandboxManager sm();
+%ifdef QORE_HAVE_SANDBOX_ENFORCEMENT_LEVEL
+            sm.setEnforcementLevel(QSEL_TENANT_ISOLATION);
+%endif
+            sm.setRawDatasourcePolicy(False);
+            sm.setFilesystemDefaultPolicy(False);
+            sm.setNetworkDefaultPolicy(True);
+            sm.blockPrivateNetworks();
+            sm.setIsolationDomain("logger-fwd-group-" + gettid());
+            p.setSandboxManager(sm);
+            rv."qorus-portable-group" = p;
+        }
+        {
+            Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+            p.setSandboxManager(new SandboxManager());
+            rv.sandboxed = p;
+        }
+        {
+            Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+            SandboxManager sm();
+            sm.setUncontrolledApiPolicy(True);
+            sm.setIsolationDomain("logger-fwd-tenant-" + gettid());
+            p.setSandboxManager(sm);
+            rv.tenant = p;
+        }
+        rv.unrestricted = new Program(PO_NO_CHILD_PO_RESTRICTIONS);
+        rv.PO_NO_FILESYSTEM = new Program(PO_NO_FILESYSTEM | PO_NO_CHILD_PO_RESTRICTIONS);
+        foreach hash<auto> i in (rv.pairIterator()) {
+            i.value.parse(code, "code-" + i.key);
+        }
+        return rv;
+    }
+
+    private static auto loggerOf(object o) {
+        return cast<Reflection::NormalMember>(Reflection::Class::forName("Logger::LoggerWrapper").getMember("logger"))
+            .getValue(o);
+    }
+
+    private static auto logsWith(auto l) {
+        return l instanceof RestrictedLogger
+            ? cast<Reflection::NormalMember>(Reflection::Class::forName("Logger::RestrictedLogger").getMember("logger"))
+                .getValue(l)
+            : l;
+    }
+
+    private static auto memberOf(object o, string cls_name, string member_name) {
+        return cast<Reflection::NormalMember>(Reflection::Class::forName(cls_name).getMember(member_name))
+            .getValue(o);
+    }
+
+    private static RestSchemaActions::RestSchemaActionSet makeActionSet() {
+        OpenApi3::OpenApi3Schema schema = OpenApi3::OpenApi3Loader::fromString(MinimalOpenApiSpec);
+        list<hash<RestSchemaActions::RestSchemaActionInfo>> manifest = (
+            <RestSchemaActions::RestSchemaActionInfo>{
+                "action": "list-items",
+                "display_name": "List Items",
+                "short_desc": "List items",
+                "desc": "List items",
+                "method": "GET",
+                "path": "/items",
+            },
+        );
+        return new RestSchemaActions::RestSchemaActionSet(schema, manifest);
+    }
+
+    private static hash<RestSchemaActions::RestSchemaRecordTableInfo> makeTableInfo() {
+        return <RestSchemaActions::RestSchemaRecordTableInfo>{
+            "name": "items",
+            "list_action": "list-items",
+            "id_field": "id",
+            "paging": <RestSchemaActions::RestSchemaRecordPagingInfo>{
+                "mode": RestSchemaActions::RSRP_NONE,
+            },
+        };
+    }
+
+    restSchemaActionsTest() {
+        RestSchemaActions::RestSchemaActionSet aset = makeActionSet();
+        RestSchemaActions::RestSchemaActionOperation op = aset.getOperationEx("list-items");
+        hash<RestSchemaActions::RestSchemaRecordTableInfo> tinfo = makeTableInfo();
+
+        RestClientIo::RestClientIo rest1({"url": "http://127.0.0.1:1"});
+        RestSchemaActions::RestSchemaActionDataProvider adp(aset, op, rest1);
+        object req_dp = memberOf(adp, "RestSchemaActions::RestSchemaActionDataProvider", "req_dp");
+        adp.setLogger(logger);
+        assertTrue(loggerOf(adp) === logger, "RestSchemaActionDataProvider keeps logger");
+        assertTrue(rest1.getLogger() === logger, "RestSchemaActionDataProvider forwards to rest");
+        assertTrue(loggerOf(req_dp) === logger, "RestSchemaActionDataProvider forwards to req_dp");
+        adp.setLogger();
+        assertEq(NOTHING, loggerOf(adp), "RestSchemaActionDataProvider clears logger");
+        assertEq(NOTHING, rest1.getLogger(), "RestSchemaActionDataProvider clears rest");
+        assertEq(NOTHING, loggerOf(req_dp), "RestSchemaActionDataProvider clears req_dp");
+
+        RestClientIo::RestClientIo rest2({"url": "http://127.0.0.1:1"});
+        RestSchemaActions::RestSchemaActionSetDataProvider asdp(aset, rest2);
+        asdp.setLogger(logger);
+        assertTrue(loggerOf(asdp) === logger, "RestSchemaActionSetDataProvider keeps logger");
+        assertTrue(rest2.getLogger() === logger, "RestSchemaActionSetDataProvider forwards to rest");
+        # child provider inherits logger via AbstractDataProvider::getChildProvider()
+        *AbstractDataProvider child = asdp.getChildProvider("list-items");
+        assertTrue(exists child, "action child exists");
+        assertTrue(loggerOf(child) === logger, "action child gets parent logger");
+        asdp.setLogger();
+        assertEq(NOTHING, loggerOf(asdp), "RestSchemaActionSetDataProvider clears logger");
+        assertEq(NOTHING, rest2.getLogger(), "RestSchemaActionSetDataProvider clears rest");
+
+        RestClientIo::RestClientIo rest3({"url": "http://127.0.0.1:1"});
+        RestSchemaActions::RestSchemaTableDataProvider tdp(aset, tinfo, rest3);
+        tdp.setLogger(logger);
+        assertTrue(loggerOf(tdp) === logger, "RestSchemaTableDataProvider keeps logger");
+        assertTrue(rest3.getLogger() === logger, "RestSchemaTableDataProvider forwards to rest");
+        tdp.setLogger();
+        assertEq(NOTHING, loggerOf(tdp), "RestSchemaTableDataProvider clears logger");
+        assertEq(NOTHING, rest3.getLogger(), "RestSchemaTableDataProvider clears rest");
+
+        RestClientIo::RestClientIo rest4({"url": "http://127.0.0.1:1"});
+        RestSchemaActions::RestSchemaTablesDataProvider tsdp("tables", aset, (tinfo,), rest4);
+        tsdp.setLogger(logger);
+        assertTrue(loggerOf(tsdp) === logger, "RestSchemaTablesDataProvider keeps logger");
+        assertTrue(rest4.getLogger() === logger, "RestSchemaTablesDataProvider forwards to rest");
+        *AbstractDataProvider tchild = tsdp.getChildProvider("items");
+        assertTrue(exists tchild, "table child exists");
+        assertTrue(loggerOf(tchild) === logger, "table child gets parent logger");
+        tsdp.setLogger();
+        assertEq(NOTHING, loggerOf(tsdp), "RestSchemaTablesDataProvider clears logger");
+        assertEq(NOTHING, rest4.getLogger(), "RestSchemaTablesDataProvider clears rest");
+
+        # Governed code cannot change logger on host RestSchemaActions providers
+        foreach object p in ((adp, asdp, tdp, tsdp)) {
+            p.setLogger(logger);
+            foreach string kind in (Governed) {
+                assertEq("SANDBOX-OBJECT-ACCESS-ERROR", pgms{kind}.callFunction("set_logger", p),
+                    sprintf("%s refused on %s", kind, p.className()));
+                assertTrue(loggerOf(p) === logger, sprintf("%s keeps logger after %s refusal", p.className(), kind));
+            }
+        }
+    }
+
+    assemblyAiActionTest() {
+        hash<string, RestSchemaActions::RestSchemaActionSet> sets =
+            AssemblyAiDataProvider::AssemblyAiSchema::getActionSets();
+        # Pick an action from a secondary service document if available so svc_rest != root_client
+        *string doc = (select keys sets, AssemblyAiDataProvider::AssemblyAiSchema::Services{$1}.val())[0]
+            ?? (keys sets)[0];
+        RestSchemaActions::RestSchemaActionSet aset = sets{doc};
+        RestSchemaActions::RestSchemaActionOperation op = aset.getOperationEx(aset.getActionNames()[0]);
+        AssemblyAiRestClient::AssemblyAiRestClientIo root_client({"url": "https://api.assemblyai.com", "apikey": "k"});
+        AssemblyAiDataProvider::AssemblyAiActionDataProvider dp(aset, op, root_client);
+        object svc_rest = memberOf(dp, "RestSchemaActions::RestSchemaActionDataProvider", "rest");
+        object req_dp = memberOf(dp, "RestSchemaActions::RestSchemaActionDataProvider", "req_dp");
+
+        dp.setLogger(logger);
+        assertTrue(loggerOf(dp) === logger, "AssemblyAiActionDataProvider keeps logger");
+        assertTrue(svc_rest.getLogger() === logger, "AssemblyAiActionDataProvider forwards to rest");
+        assertTrue(loggerOf(req_dp) === logger, "AssemblyAiActionDataProvider forwards to req_dp");
+        assertTrue(root_client.getLogger() === logger, "AssemblyAiActionDataProvider forwards to root_client");
+
+        foreach string kind in (Governed) {
+            assertEq("SANDBOX-OBJECT-ACCESS-ERROR", pgms{kind}.callFunction("set_logger", dp),
+                kind + " refused on AssemblyAiActionDataProvider");
+            assertTrue(root_client.getLogger() === logger, "root_client keeps host logger");
+        }
+
+        dp.setLogger();
+        assertEq(NOTHING, loggerOf(dp), "AssemblyAiActionDataProvider clears logger");
+        assertEq(NOTHING, svc_rest.getLogger(), "AssemblyAiActionDataProvider clears rest");
+        assertEq(NOTHING, loggerOf(req_dp), "AssemblyAiActionDataProvider clears req_dp");
+        assertEq(NOTHING, root_client.getLogger(), "AssemblyAiActionDataProvider clears root_client");
+    }
+
+    hostTableTest() {
+        foreach list<auto> row in (Rows) {
+            object prov = host.callFunction("provider_" + row[1]);
+            object client = memberOf(prov, row[0] + "::" + row[1], row[4]);
+            prov.setLogger(logger);
+            assertTrue(loggerOf(prov) === logger, row[0] + "::" + row[1] + ": keeps logger");
+            assertTrue(client.getLogger() === logger, row[0] + "::" + row[1] + ": client gets logger");
+            prov.setLogger();
+            assertEq(NOTHING, loggerOf(prov), row[0] + "::" + row[1] + ": clears logger");
+            assertEq(NOTHING, client.getLogger(), row[0] + "::" + row[1] + ": clears client logger");
+        }
+    }
+
+    refusedTableTest() {
+        foreach list<auto> row in (Rows) {
+            foreach string kind in (Governed + Controls) {
+                string label = sprintf("%s: %s::%s", kind, row[0], row[1]);
+                object prov = host.callFunction("provider_" + row[1]);
+                object client = memberOf(prov, row[0] + "::" + row[1], row[4]);
+                prov.setLogger(logger);
+                *string err = pgms{kind}.callFunction("set_logger", prov);
+                if (Governed.contains(kind)) {
+                    assertEq("SANDBOX-OBJECT-ACCESS-ERROR", err, label + ": refused");
+                    assertTrue(loggerOf(prov) === logger, label + ": provider keeps host logger");
+                    assertTrue(client.getLogger() === logger, label + ": client keeps host logger");
+                } else {
+                    assertEq(NOTHING, err, label + ": allowed");
+                    auto l = loggerOf(prov);
+                    assertTrue(l instanceof Logger && l !== logger, label + ": provider has code logger");
+                    assertTrue(client.getLogger() === l, label + ": client has code logger");
+                }
+            }
+        }
+    }
+
+    ownTableTest() {
+        foreach list<auto> row in (Rows) {
+            foreach string kind in (Governed) {
+                string label = sprintf("%s: %s::%s", kind, row[0], row[1]);
+                object prov = pgms{kind}.callFunction("provider_" + row[1]);
+                object client = memberOf(prov, row[0] + "::" + row[1], row[4]);
+                assertEq(NOTHING, pgms{kind}.callFunction("set_logger", prov), label + ": allowed");
+                auto l = loggerOf(prov);
+                assertTrue(l instanceof Logger && l !== logger, label + ": provider keeps code logger");
+                assertTrue(logsWith(client.getLogger()) === l, label + ": client gets code logger");
+            }
+        }
+    }
+
+    googleDocumentAiTest() {
+        GoogleDocumentAiRestClient::GoogleDocumentAiRestClientIo orig({
+            "url": "https://us-documentai.googleapis.com",
+        });
+        Logger orig_logger("orig", LoggerLevel::getLevelInfo());
+        orig.setLogger(orig_logger);
+
+        # Direct client without recreation
+        TestGoogleDocAiProvider dp1(orig, "proj", "us");
+        dp1.setLogger(logger);
+        assertTrue(loggerOf(dp1) === logger, "DocAI direct: provider keeps logger");
+        assertTrue(orig.getLogger() === logger, "DocAI direct: rest gets logger");
+        dp1.setLogger();
+        assertEq(NOTHING, orig.getLogger(), "DocAI direct: clears rest");
+
+        # Recreated client: source_rest is retained only for the shared connection manager and keeps its logger
+        orig.setLogger(orig_logger);
+        TestGoogleDocAiProvider dp2(orig, "proj", "us", "/nonexistent-sa-not-read-in-ctor.json");
+        object recreated = memberOf(dp2, "GoogleDocumentAiDataProvider::GoogleDocumentAiDataProviderCommon", "rest");
+        object retained = memberOf(dp2, "GoogleDocumentAiDataProvider::GoogleDocumentAiDataProviderCommon",
+            "source_rest");
+        assertTrue(retained === orig, "DocAI recreated: source_rest is orig");
+        assertTrue(recreated !== orig, "DocAI recreated: rest is a new client");
+        dp2.setLogger(logger);
+        assertTrue(loggerOf(dp2) === logger, "DocAI recreated: provider keeps logger");
+        assertTrue(recreated.getLogger() === logger, "DocAI recreated: rest gets logger");
+        assertTrue(orig.getLogger() === orig_logger, "DocAI recreated: retained source_rest keeps its own logger");
+    }
+
+    lazyClientsTest() {
+        Logger next("next", LoggerLevel::getLevelInfo());
+        Logger other("other", LoggerLevel::getLevelInfo());
+
+        # PdfCo: rest_v2 created after setLogger() picks up provider logger, and later setLogger() updates/clears both
+        PdfCoRestClient::PdfCoRestClientIo pdf_rest({"url": "http://127.0.0.1:1/v1", "apikey": "k"});
+        TestPdfCoProvider pdf_dp(pdf_rest);
+        pdf_dp.setLogger(logger);
+        pdf_rest.setLogger(other);
+        PdfCoRestClient::PdfCoRestClientIo v2 = pdf_dp.exposeV2();
+        assertTrue(v2.getLogger() === logger, "PdfCo: lazy rest_v2 gets provider logger");
+        pdf_dp.setLogger(next);
+        assertTrue(pdf_rest.getLogger() === next, "PdfCo: rest gets next logger");
+        assertTrue(v2.getLogger() === next, "PdfCo: rest_v2 gets next logger");
+        pdf_dp.setLogger();
+        assertEq(NOTHING, pdf_rest.getLogger(), "PdfCo: rest cleared");
+        assertEq(NOTHING, v2.getLogger(), "PdfCo: rest_v2 cleared");
+
+        # Salesforce: api_rest created after setLogger() picks up provider logger, and later setLogger() updates both
+        SalesforceRestClient::SalesforceRestClientIo sf_api({
+            "url": "http://127.0.0.1:1/services/data/v60.0",
+            "oauth2_client_id": "i", "oauth2_client_secret": "s", "token": "t",
+        });
+        MockSalesforceClient sf_rest({
+            "url": "http://127.0.0.1:1",
+            "oauth2_client_id": "i", "oauth2_client_secret": "s", "token": "t",
+        }, sf_api);
+        TestSalesforceProvider sf_dp(sf_rest);
+        sf_dp.setLogger(logger);
+        sf_rest.setLogger(other);
+        RestClientIo::RestClientIo got_api = sf_dp.exposeApiRest();
+        assertTrue(got_api === sf_api, "Salesforce: mock api_rest returned");
+        assertTrue(sf_api.getLogger() === logger, "Salesforce: lazy api_rest gets provider logger");
+        sf_dp.setLogger(next);
+        assertTrue(sf_rest.getLogger() === next, "Salesforce: rest gets next logger");
+        assertTrue(sf_api.getLogger() === next, "Salesforce: api_rest gets next logger");
+        sf_dp.setLogger();
+        assertEq(NOTHING, sf_rest.getLogger(), "Salesforce: rest cleared");
+        assertEq(NOTHING, sf_api.getLogger(), "Salesforce: api_rest cleared");
+
+        # Unstructured: lazy platform_rest created after setLogger() gets provider logger, updated & cleared after
+        TestUnstructuredProvider un_dp({"url": "http://127.0.0.1:1", "platform_url": "http://127.0.0.1:1",
+            "apikey": "k"});
+        object un_rest = memberOf(un_dp, "UnstructuredDataProvider::UnstructuredDataProviderCommon", "rest");
+        un_dp.setLogger(logger);
+        assertTrue(un_rest.getLogger() === logger, "Unstructured: rest gets logger");
+        UnstructuredRestClient::UnstructuredPlatformRestClientIo plat = un_dp.getPlatformClient();
+        assertTrue(plat.getLogger() === logger, "Unstructured: lazy platform_rest gets provider logger");
+        un_dp.setLogger(next);
+        assertTrue(un_rest.getLogger() === next, "Unstructured: rest gets next logger");
+        assertTrue(plat.getLogger() === next, "Unstructured: platform_rest gets next logger");
+        un_dp.setLogger();
+        assertEq(NOTHING, un_rest.getLogger(), "Unstructured: rest cleared");
+        assertEq(NOTHING, plat.getLogger(), "Unstructured: platform_rest cleared");
+
+        # CustomerIo: lazy track_rest created after setLogger(), updated & cleared
+        CustomerIoRestClient::CustomerIoRestClientIo cio_rest({"url": "http://127.0.0.1:1"});
+        TestCustomerIoProvider cio_dp(cio_rest);
+        cio_dp.setTrackApiCredentials("site", "key", "us");
+        cio_dp.setLogger(logger);
+        RestClientIo::RestClientIo track = cio_dp.getTrackRestClient();
+        assertTrue(track.getLogger() === logger, "CustomerIo: lazy track_rest gets logger");
+        cio_dp.setLogger(next);
+        assertTrue(cio_rest.getLogger() === next, "CustomerIo: rest gets next");
+        assertTrue(track.getLogger() === next, "CustomerIo: track_rest gets next");
+        cio_dp.setLogger();
+        assertEq(NOTHING, cio_rest.getLogger(), "CustomerIo: rest cleared");
+        assertEq(NOTHING, track.getLogger(), "CustomerIo: track_rest cleared");
+    }
+
+    lazyClientCreatedDuringSetLoggerTest() {
+        Logger log_a("A", LoggerLevel::getLevelInfo());
+        Logger log_b("B", LoggerLevel::getLevelInfo());
+
+        # 1. Salesforce: api_rest created inside root setLogger(B) and inside root setLogger() (clear)
+        {
+            SalesforceRestClient::SalesforceRestClientIo sf_api({
+                "url": "http://127.0.0.1:1/services/data/v60.0",
+                "oauth2_client_id": "i", "oauth2_client_secret": "s", "token": "t",
+            });
+            MockSalesforceClient sf_rest({
+                "url": "http://127.0.0.1:1",
+                "oauth2_client_id": "i", "oauth2_client_secret": "s", "token": "t",
+            }, sf_api);
+            TestSalesforceProvider sf_dp(sf_rest);
+            sf_dp.setLogger(log_a);
+            sf_rest.hook = sub () { sf_dp.exposeApiRest(); };
+            sf_dp.setLogger(log_b);
+            delete sf_rest.hook;
+            assertTrue(loggerOf(sf_dp) === log_b, "Salesforce race set: provider has B");
+            assertTrue(sf_rest.getLogger() === log_b, "Salesforce race set: rest has B");
+            assertTrue(sf_api.getLogger() === log_b, "Salesforce race set: lazy api_rest has B");
+        }
+        {
+            SalesforceRestClient::SalesforceRestClientIo sf_api({
+                "url": "http://127.0.0.1:1/services/data/v60.0",
+                "oauth2_client_id": "i", "oauth2_client_secret": "s", "token": "t",
+            });
+            MockSalesforceClient sf_rest({
+                "url": "http://127.0.0.1:1",
+                "oauth2_client_id": "i", "oauth2_client_secret": "s", "token": "t",
+            }, sf_api);
+            TestSalesforceProvider sf_dp(sf_rest);
+            sf_dp.setLogger(log_a);
+            sf_rest.hook = sub () { sf_dp.exposeApiRest(); };
+            sf_dp.setLogger();
+            delete sf_rest.hook;
+            assertEq(NOTHING, loggerOf(sf_dp), "Salesforce race clear: provider cleared");
+            assertEq(NOTHING, sf_rest.getLogger(), "Salesforce race clear: rest cleared");
+            assertEq(NOTHING, sf_api.getLogger(), "Salesforce race clear: lazy api_rest cleared");
+        }
+
+        # 2. PdfCo: rest_v2 created inside root setLogger(B) and inside root setLogger() (clear)
+        {
+            HookPdfCoClient pdf_rest({"url": "http://127.0.0.1:1/v1", "apikey": "k"});
+            TestPdfCoProvider pdf_dp(pdf_rest);
+            pdf_dp.setLogger(log_a);
+            *PdfCoRestClient::PdfCoRestClientIo v2;
+            pdf_rest.hook = sub () { v2 = pdf_dp.exposeV2(); };
+            pdf_dp.setLogger(log_b);
+            delete pdf_rest.hook;
+            assertTrue(exists v2, "PdfCo race set: v2 created");
+            assertTrue(loggerOf(pdf_dp) === log_b, "PdfCo race set: provider has B");
+            assertTrue(pdf_rest.getLogger() === log_b, "PdfCo race set: rest has B");
+            assertTrue(v2.getLogger() === log_b, "PdfCo race set: lazy rest_v2 has B");
+        }
+        {
+            HookPdfCoClient pdf_rest({"url": "http://127.0.0.1:1/v1", "apikey": "k"});
+            TestPdfCoProvider pdf_dp(pdf_rest);
+            pdf_dp.setLogger(log_a);
+            *PdfCoRestClient::PdfCoRestClientIo v2;
+            pdf_rest.hook = sub () { v2 = pdf_dp.exposeV2(); };
+            pdf_dp.setLogger();
+            delete pdf_rest.hook;
+            assertTrue(exists v2, "PdfCo race clear: v2 created");
+            assertEq(NOTHING, loggerOf(pdf_dp), "PdfCo race clear: provider cleared");
+            assertEq(NOTHING, pdf_rest.getLogger(), "PdfCo race clear: rest cleared");
+            assertEq(NOTHING, v2.getLogger(), "PdfCo race clear: lazy rest_v2 cleared");
+        }
+
+        # 3. CustomerIo: track_rest created inside root setLogger(B) and inside root setLogger() (clear)
+        {
+            HookCustomerIoClient cio_rest({"url": "http://127.0.0.1:1"});
+            TestCustomerIoProvider cio_dp(cio_rest);
+            cio_dp.setTrackApiCredentials("site", "key", "us");
+            cio_dp.setLogger(log_a);
+            *RestClientIo::RestClientIo track;
+            cio_rest.hook = sub () { track = cio_dp.getTrackRestClient(); };
+            cio_dp.setLogger(log_b);
+            delete cio_rest.hook;
+            assertTrue(exists track, "CustomerIo race set: track_rest created");
+            assertTrue(loggerOf(cio_dp) === log_b, "CustomerIo race set: provider has B");
+            assertTrue(cio_rest.getLogger() === log_b, "CustomerIo race set: rest has B");
+            assertTrue(track.getLogger() === log_b, "CustomerIo race set: lazy track_rest has B");
+        }
+        {
+            HookCustomerIoClient cio_rest({"url": "http://127.0.0.1:1"});
+            TestCustomerIoProvider cio_dp(cio_rest);
+            cio_dp.setTrackApiCredentials("site", "key", "us");
+            cio_dp.setLogger(log_a);
+            *RestClientIo::RestClientIo track;
+            cio_rest.hook = sub () { track = cio_dp.getTrackRestClient(); };
+            cio_dp.setLogger();
+            delete cio_rest.hook;
+            assertTrue(exists track, "CustomerIo race clear: track_rest created");
+            assertEq(NOTHING, loggerOf(cio_dp), "CustomerIo race clear: provider cleared");
+            assertEq(NOTHING, cio_rest.getLogger(), "CustomerIo race clear: rest cleared");
+            assertEq(NOTHING, track.getLogger(), "CustomerIo race clear: lazy track_rest cleared");
+        }
+
+        # 4. Unstructured: platform_rest created inside root setLogger(B) and inside root setLogger() (clear)
+        {
+            HookUnstructuredClient un_rest({"url": "http://127.0.0.1:1", "apikey": "k"});
+            TestUnstructuredProvider un_dp({
+                "restclient": un_rest,
+                "url": "http://127.0.0.1:1",
+                "platform_url": "http://127.0.0.1:1",
+                "apikey": "k",
+            });
+            un_dp.setLogger(log_a);
+            *UnstructuredRestClient::UnstructuredPlatformRestClientIo plat;
+            un_rest.hook = sub () { plat = un_dp.getPlatformClient(); };
+            un_dp.setLogger(log_b);
+            delete un_rest.hook;
+            assertTrue(exists plat, "Unstructured race set: platform_rest created");
+            assertTrue(loggerOf(un_dp) === log_b, "Unstructured race set: provider has B");
+            assertTrue(un_rest.getLogger() === log_b, "Unstructured race set: rest has B");
+            assertTrue(plat.getLogger() === log_b, "Unstructured race set: lazy platform_rest has B");
+        }
+        {
+            HookUnstructuredClient un_rest({"url": "http://127.0.0.1:1", "apikey": "k"});
+            TestUnstructuredProvider un_dp({
+                "restclient": un_rest,
+                "url": "http://127.0.0.1:1",
+                "platform_url": "http://127.0.0.1:1",
+                "apikey": "k",
+            });
+            un_dp.setLogger(log_a);
+            *UnstructuredRestClient::UnstructuredPlatformRestClientIo plat;
+            un_rest.hook = sub () { plat = un_dp.getPlatformClient(); };
+            un_dp.setLogger();
+            delete un_rest.hook;
+            assertTrue(exists plat, "Unstructured race clear: platform_rest created");
+            assertEq(NOTHING, loggerOf(un_dp), "Unstructured race clear: provider cleared");
+            assertEq(NOTHING, un_rest.getLogger(), "Unstructured race clear: rest cleared");
+            assertEq(NOTHING, plat.getLogger(), "Unstructured race clear: lazy platform_rest cleared");
+        }
+
+        # 5. Refusal during the post-step surfaces the exact error rather than silently leaving stale A on api_rest
+        {
+            ThrowingSalesforceClient bad_api({
+                "url": "http://127.0.0.1:1/services/data/v60.0",
+                "oauth2_client_id": "i", "oauth2_client_secret": "s", "token": "t",
+            });
+            MockSalesforceClient sf_rest({
+                "url": "http://127.0.0.1:1",
+                "oauth2_client_id": "i", "oauth2_client_secret": "s", "token": "t",
+            }, bad_api);
+            TestSalesforceProvider sf_dp(sf_rest);
+            sf_dp.setLogger(log_a);
+            sf_rest.hook = sub () {
+                sf_dp.exposeApiRest();
+                # allow initial sync to A during getter, then fail the post-step update to B
+                bad_api.should_throw = True;
+            };
+            assertThrows("TEST-LOGGER-ERROR", \sf_dp.setLogger(), (log_b,));
+            delete sf_rest.hook;
+            assertTrue(loggerOf(sf_dp) === log_b, "post-step refusal: provider has B from initial atomic step");
+            assertTrue(sf_rest.getLogger() === log_b, "post-step refusal: rest has B from initial atomic step");
+            assertTrue(bad_api.getLogger() === log_a, "post-step refusal: rejected lazy client keeps A");
+        }
+    }
+
+    #! Unwraps RestrictedLogger if present to compare the underlying LoggerInterface
+    private *LoggerInterface unwrapLogger(*LoggerInterface l) {
+        if (l instanceof RestrictedLogger) {
+            return cast<NormalMember>(Class::forName("Qore::Logger::RestrictedLogger").getMember("logger")).getValue(l);
+        }
+        return l;
+    }
+
+    lentLazyClientFirstCallTest() {
+        Logger host_log("host-prov", LoggerLevel::getLevelInfo());
+        Logger api_log("host-api", LoggerLevel::getLevelInfo());
+        Logger log_1("prov-1", LoggerLevel::getLevelInfo());
+        Logger log_2("prov-2", LoggerLevel::getLevelInfo());
+
+        # Governed sandbox Program that exercises lent host providers directly
+        Program sb(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
+        SandboxManager sm();
+        sb.setSandboxManager(sm);
+        sb.parse("
+%modern
+object sub call_sf(object p) { return p.exposeApiRest(); }
+object sub call_cio(object p) { return p.getTrackRestClient(); }
+sub call_cio_v2(object p) { p.doTrackV2Post(\"/x\", {}); }
+object sub call_unstr(object p) { return p.getPlatformClient(); }
+object sub call_pdfco(object p) { return p.exposeV2(); }
+", "lent-lazy-sandbox");
+        sb.run();
+
+        # 1a. Salesforce: host provider (with host_log) + cached host api_client (with api_log) lent to sandbox
+        {
+            SalesforceRestClient::SalesforceRestClientIo host_api({
+                "url": "http://127.0.0.1:1/services/data/v60.0",
+                "oauth2_client_id": "i", "oauth2_client_secret": "s", "token": "t",
+            });
+            host_api.setLogger(api_log);
+            MockSalesforceClient sf_rest({
+                "url": "http://127.0.0.1:1",
+                "oauth2_client_id": "i", "oauth2_client_secret": "s", "token": "t",
+            }, host_api);
+            TestSalesforceProvider sf_dp(sf_rest);
+            sf_dp.setLogger(host_log);
+
+            object got = sb.callFunction("call_sf", sf_dp);
+            assertTrue(got === host_api, "Salesforce lent (with prov_log): first call from sandbox returns cached api");
+            assertTrue(host_api.getLogger() === api_log,
+                "Salesforce lent (with prov_log): host api_client keeps its logger");
+        }
+
+        # 1b. Salesforce: host provider (without logger) + cached host api_client (with api_log) lent to sandbox
+        {
+            SalesforceRestClient::SalesforceRestClientIo host_api({
+                "url": "http://127.0.0.1:1/services/data/v60.0",
+                "oauth2_client_id": "i", "oauth2_client_secret": "s", "token": "t",
+            });
+            host_api.setLogger(api_log);
+            MockSalesforceClient sf_rest({
+                "url": "http://127.0.0.1:1",
+                "oauth2_client_id": "i", "oauth2_client_secret": "s", "token": "t",
+            }, host_api);
+            TestSalesforceProvider sf_dp(sf_rest);
+
+            object got = sb.callFunction("call_sf", sf_dp);
+            assertTrue(got === host_api, "Salesforce lent (no prov_log): first call from sandbox returns cached api");
+            assertTrue(host_api.getLogger() === api_log,
+                "Salesforce lent (no prov_log): host api_client keeps its logger");
+        }
+
+        # 1c. Salesforce: two host providers sharing one SalesforceRestClientIo; provider 1 resolves api_client first,
+        #     provider 2 has another logger and is lent to sandbox
+        {
+            SalesforceRestClient::SalesforceRestClientIo shared_api({
+                "url": "http://127.0.0.1:1/services/data/v60.0",
+                "oauth2_client_id": "i", "oauth2_client_secret": "s", "token": "t",
+            });
+            MockSalesforceClient shared_rest({
+                "url": "http://127.0.0.1:1",
+                "oauth2_client_id": "i", "oauth2_client_secret": "s", "token": "t",
+            }, shared_api);
+            TestSalesforceProvider prov1(shared_rest);
+            prov1.setLogger(log_1);
+            assertTrue(prov1.exposeApiRest() === shared_api, "Salesforce shared: prov1 resolves api_client");
+            assertTrue(shared_api.getLogger() === log_1, "Salesforce shared: shared_api has log_1 from prov1");
+
+            TestSalesforceProvider prov2(shared_rest);
+            prov2.setLogger(log_2);
+            # prov2.setLogger() updated shared_rest to log_2, while shared_api still belongs to host with log_1
+            assertTrue(shared_api.getLogger() === log_1, "Salesforce shared: shared_api still has log_1 before sandbox call");
+
+            object got = sb.callFunction("call_sf", prov2);
+            assertTrue(got === shared_api, "Salesforce shared: first sandbox call on prov2 succeeds");
+            assertTrue(shared_api.getLogger() === log_1,
+                "Salesforce shared: shared_api keeps log_1 after sandbox call on prov2");
+        }
+
+        # 2a. CustomerIo: host provider (no logger) + host App API client with logger, lent to sandbox
+        {
+            CustomerIoRestClient::CustomerIoRestClientIo rc({"app_api_key": "k"});
+            rc.setLogger(api_log);
+            TestCustomerIoProvider cio_dp(rc);
+            cio_dp.setTrackApiCredentials("site", "tkey", "us");
+
+            object tc = sb.callFunction("call_cio", cio_dp);
+            assertTrue(exists tc, "CustomerIo lent (app_log only): first getTrackRestClient() from sandbox succeeds");
+            assertTrue(rc.getLogger() === api_log, "CustomerIo lent (app_log only): host App API client keeps api_log");
+            assertNothing(cast<RestClientIo::RestClientIo>(tc).getLogger(),
+                "CustomerIo lent (app_log only): track client keeps NOTHING when mayGiveLoggerTo() is False");
+
+            # doTrackV2Post() builds a fresh Track v2 client via getTrackV2RestClient(); with the guard it skips
+            # setLoggerOf() instead of failing with SANDBOX-OBJECT-ACCESS-ERROR, reaching the sandbox network policy
+            assertThrows("NETWORK-ACCESS-DENIED", \sb.callFunction(), ("call_cio_v2", cio_dp));
+            assertTrue(rc.getLogger() === api_log,
+                "CustomerIo lent (app_log only): host App API client still keeps api_log after doTrackV2Post()");
+        }
+
+        # 2b. CustomerIo: host provider WITH host_log lent to sandbox -> fresh track client gets RestrictedLogger(host_log)
+        {
+            CustomerIoRestClient::CustomerIoRestClientIo rc({"app_api_key": "k"});
+            TestCustomerIoProvider cio_dp(rc);
+            cio_dp.setTrackApiCredentials("site", "tkey", "us");
+            cio_dp.setLogger(host_log);
+
+            object tc = sb.callFunction("call_cio", cio_dp);
+            assertTrue(unwrapLogger(cast<RestClientIo::RestClientIo>(tc).getLogger()) === host_log,
+                "CustomerIo lent (with prov_log): fresh track client inherits host_log");
+        }
+
+        # 3a. Unstructured: host provider (no logger) + host partition client with logger, lent to sandbox
+        {
+            UnstructuredDataProvider::UnstructuredDataProvider un_dp({
+                "url": "http://127.0.0.1:1",
+                "platform_url": "http://127.0.0.1:1",
+                "apikey": "k",
+            });
+            object un_rest = cast<NormalMember>(
+                Class::forName("UnstructuredDataProvider::UnstructuredDataProvider").getMember("rest")).getValue(un_dp);
+            cast<RestClientIo::RestClientIo>(un_rest).setLogger(api_log);
+
+            object pc = sb.callFunction("call_unstr", un_dp);
+            assertTrue(exists pc, "Unstructured lent (rest_log only): first getPlatformClient() from sandbox succeeds");
+            assertTrue(cast<RestClientIo::RestClientIo>(un_rest).getLogger() === api_log,
+                "Unstructured lent (rest_log only): host partition client keeps api_log");
+            assertNothing(cast<RestClientIo::RestClientIo>(pc).getLogger(),
+                "Unstructured lent (rest_log only): platform client keeps NOTHING when mayGiveLoggerTo() is False");
+        }
+
+        # 3b. Unstructured: host provider WITH host_log lent to sandbox -> fresh platform client gets RestrictedLogger(host_log)
+        {
+            UnstructuredDataProvider::UnstructuredDataProvider un_dp({
+                "url": "http://127.0.0.1:1",
+                "platform_url": "http://127.0.0.1:1",
+                "apikey": "k",
+            });
+            un_dp.setLogger(host_log);
+
+            object pc = sb.callFunction("call_unstr", un_dp);
+            assertTrue(unwrapLogger(cast<RestClientIo::RestClientIo>(pc).getLogger()) === host_log,
+                "Unstructured lent (with prov_log): fresh platform client inherits host_log");
+        }
+
+        # 4. PdfCo: host provider (no logger) + host v1 client with logger, lent to sandbox
+        {
+            PdfCoRestClient::PdfCoRestClientIo pc_rest({"url": "http://127.0.0.1:1/v1", "apikey": "k"});
+            pc_rest.setLogger(api_log);
+            TestPdfCoProvider pc_dp(pc_rest);
+
+            object v2 = sb.callFunction("call_pdfco", pc_dp);
+            assertTrue(exists v2, "PdfCo lent (v1_log only): first getRestClientV2() from sandbox succeeds");
+            assertTrue(pc_rest.getLogger() === api_log, "PdfCo lent (v1_log only): host v1 client keeps api_log");
+        }
+
+        # 5. Post-setLogger() step keeps raising SANDBOX-OBJECT-ACCESS-ERROR when a host-owned lazy client appears
+        #    during a sandbox's setLogger() call on its own provider
+        {
+            SalesforceRestClient::SalesforceRestClientIo host_api({
+                "url": "http://127.0.0.1:1/services/data/v60.0",
+                "oauth2_client_id": "i", "oauth2_client_secret": "s", "token": "t",
+            });
+            host_api.setLogger(api_log);
+
+            Program sb2(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
+            SandboxManager sm2();
+            sb2.setSandboxManager(sm2);
+            sb2.parse("
+%modern
+%requires Logger
+%requires SalesforceRestClient
+%requires SalesforceRestDataProvider
+sub run_post_step_refusal(code make_prov, object host_api) {
+    object prov = make_prov(host_api);
+    Logger sb_log(\"sb\", LoggerLevel::getLevelInfo());
+    prov.setLogger(sb_log);
+}
+", "post-step-sandbox");
+            sb2.run();
+
+            # Create the provider and its mock rest client inside the sandboxed call context so both are sandbox-owned,
+            # while host_api remains host-owned; the hook publishes host_api during setLoggerAndGiveTo()
+            code make_prov = object sub (SalesforceRestClient::SalesforceRestClientIo hapi) {
+                MockSalesforceClient sfc({
+                    "url": "http://127.0.0.1:1",
+                    "oauth2_client_id": "i", "oauth2_client_secret": "s", "token": "t",
+                }, hapi);
+                TestSalesforceProvider dp(sfc);
+                sfc.hook = sub () {
+                    dp.exposeApiRest();
+                };
+                return dp;
+            };
+            assertThrows("SANDBOX-OBJECT-ACCESS-ERROR", \sb2.callFunction(),
+                ("run_post_step_refusal", make_prov, host_api));
+            assertTrue(host_api.getLogger() === api_log,
+                "post-step refusal: host-owned api_client keeps api_log when setLogger() post-step refuses");
+        }
+    }
+
+    atomicRollbackTest() {
+        Logger initial("initial", LoggerLevel::getLevelInfo());
+        Logger bad("bad", LoggerLevel::getLevelInfo());
+
+        # 1. MewsRestDataProviderBase: if sdp.setLogger() throws, both rest and provider roll back to initial
+        Swagger::SwaggerSchema sw = Swagger::SwaggerLoader::fromString(EmptySwaggerSpec, True);
+        MewsRestClient::MewsRestClient mews_rest({
+            "url": "http://127.0.0.1:1",
+            "client_token": "c",
+            "access_token": "a",
+            "validator": sw,
+        }, True);
+        ThrowingSwaggerDataProvider bad_sdp(sw, mews_rest);
+        TestMewsProvider mews_dp(mews_rest, bad_sdp);
+        mews_dp.setLogger(initial);
+        assertTrue(mews_rest.getLogger() === initial, "Mews: initial on rest");
+        assertTrue(loggerOf(bad_sdp) === initial, "Mews: initial on sdp");
+        bad_sdp.should_throw = True;
+        assertThrows("TEST-LOGGER-ERROR", \mews_dp.setLogger(), (bad,));
+        assertTrue(loggerOf(mews_dp) === initial, "Mews rollback: provider keeps initial logger");
+        assertTrue(mews_rest.getLogger() === initial, "Mews rollback: rest keeps initial logger");
+
+        # 2. SalesforceRestDataProviderBase: if api_rest.setLogger() throws, both rest and provider roll back
+        ThrowingSalesforceClient bad_api({
+            "url": "http://127.0.0.1:1/services/data/v60.0",
+            "oauth2_client_id": "i", "oauth2_client_secret": "s", "token": "t",
+        });
+        MockSalesforceClient sf_rest({
+            "url": "http://127.0.0.1:1",
+            "oauth2_client_id": "i", "oauth2_client_secret": "s", "token": "t",
+        }, bad_api);
+        TestSalesforceProvider sf_dp(sf_rest);
+        sf_dp.exposeApiRest();
+        sf_dp.setLogger(initial);
+        assertTrue(sf_rest.getLogger() === initial, "Salesforce: initial on rest");
+        assertTrue(bad_api.getLogger() === initial, "Salesforce: initial on api_rest");
+        bad_api.should_throw = True;
+        assertThrows("TEST-LOGGER-ERROR", \sf_dp.setLogger(), (bad,));
+        assertTrue(loggerOf(sf_dp) === initial, "Salesforce rollback: provider keeps initial logger");
+        assertTrue(sf_rest.getLogger() === initial, "Salesforce rollback: rest keeps initial logger");
+    }
+}

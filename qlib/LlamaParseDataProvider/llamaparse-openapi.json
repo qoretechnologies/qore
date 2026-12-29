@@ -214,6 +214,114 @@
         }
       }
     },
+    "/api/v1/files/{id}/page_screenshots/{page_index}/presigned_url": {
+      "post": {
+        "tags": [
+          "Page Screenshots"
+        ],
+        "summary": "Generate File Page Screenshot Presigned Url",
+        "description": "Returns a short-lived presigned URL to read a page screenshot; treat the URL as sensitive while it is valid.",
+        "operationId": "generate_file_page_screenshot_presigned_url_api_v1_files__id__page_screenshots__page_index__presigned_url_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Id"
+            }
+          },
+          {
+            "name": "page_index",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Page Index"
+            }
+          },
+          {
+            "name": "project_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "organization_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Organization Id"
+            }
+          },
+          {
+            "name": "session",
+            "in": "cookie",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Session"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PresignedUrl"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/files/{id}/page-figures": {
       "get": {
         "tags": [
@@ -429,6 +537,238 @@
         }
       }
     },
+    "/api/v1/files/{id}/page-figures/{page_index}/{figure_name}": {
+      "get": {
+        "tags": [
+          "Page Figures"
+        ],
+        "summary": "Get File Page Figure",
+        "description": "Get a specific figure from a page of a file.",
+        "operationId": "get_file_page_figure_api_v1_files__id__page_figures__page_index___figure_name__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Id"
+            }
+          },
+          {
+            "name": "page_index",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Page Index"
+            }
+          },
+          {
+            "name": "figure_name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Figure Name"
+            }
+          },
+          {
+            "name": "project_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "organization_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Organization Id"
+            }
+          },
+          {
+            "name": "session",
+            "in": "cookie",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Session"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/files/{id}/page-figures/{page_index}/{figure_name}/presigned_url": {
+      "post": {
+        "tags": [
+          "Page Figures"
+        ],
+        "summary": "Generate File Page Figure Presigned Url",
+        "description": "Returns a short-lived presigned URL to read a page figure; treat the URL as sensitive while it is valid.",
+        "operationId": "generate_file_page_figure_presigned_url_api_v1_files__id__page_figures__page_index___figure_name__presigned_url_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Id"
+            }
+          },
+          {
+            "name": "page_index",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Page Index"
+            }
+          },
+          {
+            "name": "figure_name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Figure Name"
+            }
+          },
+          {
+            "name": "project_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "organization_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Organization Id"
+            }
+          },
+          {
+            "name": "session",
+            "in": "cookie",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Session"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PresignedUrl"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/parsing/supported_file_extensions": {
       "get": {
         "tags": [
@@ -461,7 +801,7 @@
           "Split"
         ],
         "summary": "Create Split Job",
-        "description": "Create a document split job.",
+        "description": "Create a split job.\n\n## Document input\n\nSet `file_input` to a file ID or a completed parse job ID (`pjb-...`). Supplying a parse job reuses its output instead of reading the document again.\n\n## Page selection\n\n`configuration.target_pages` selects which pages of a supplied parse job to split (1-based; `1-50`, `1,3,5-7`). Pages are read in ascending document order, and each segment's `pages` are the parse job's own page numbers, so segments map straight back to the original document. Requires a parse job as `file_input`; passing it with a file ID returns 400.\n\n## Parse settings\n\n`configuration.parse_tier` and `configuration.parse_config_id` control how the document is read before splitting; both are ignored when a parse job is supplied. A parse configuration restricted to a page subset (`target_pages` or `max_pages`) is rejected, since split results always number pages relative to the full document.\n\nThe job runs asynchronously. Poll `GET /split/jobs/{split_job_id}` or register a webhook to monitor completion.",
         "operationId": "create_split_job_api_v1_split_jobs_post",
         "security": [
           {
@@ -653,7 +993,8 @@
             "schema": {
               "anyOf": [
                 {
-                  "type": "integer"
+                  "type": "integer",
+                  "minimum": 1
                 },
                 {
                   "type": "null"
@@ -859,7 +1200,7 @@
           "Split"
         ],
         "summary": "Delete Split Job",
-        "description": "Delete a split job and its results.",
+        "description": "Delete a split job and its results. A job that is not in a terminal state is refused with 409; cancel it first.",
         "operationId": "delete_split_job_api_v1_split_jobs__split_job_id__delete",
         "security": [
           {
@@ -933,6 +1274,152 @@
             "content": {
               "application/json": {
                 "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/split/jobs/{split_job_id}/completion": {
+      "get": {
+        "tags": [
+          "Split"
+        ],
+        "summary": "Get Split Job Completion",
+        "description": "Get a split job once it reaches a status (long-polling).\n\nThe request stays open until the job reaches `condition` or `timeout_seconds` passes, then returns the job as `GET /split/jobs/{split_job_id}` does. `terminal` (the default) waits for completed, failed or cancelled; `processing` returns once the job has started or finished.\n\nThe `X-Wait-Outcome` header says why the request ended: `met` when the job reached the condition, `timeout` when the wait ended before the job got there (send the request again to keep waiting), and `skipped` when the server answered without waiting (pause a second or two before asking again).",
+        "operationId": "get_split_job_completion_api_v1_split_jobs__split_job_id__completion_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "split_job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Split Job Id"
+            }
+          },
+          {
+            "name": "timeout_seconds",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Longest time to hold the request, in seconds. The server may answer sooner.",
+              "title": "Timeout Seconds"
+            },
+            "description": "Longest time to hold the request, in seconds. The server may answer sooner."
+          },
+          {
+            "name": "condition",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "processing",
+                "terminal"
+              ],
+              "type": "string",
+              "description": "How far along the job must be for the request to answer.",
+              "default": "terminal",
+              "title": "Condition"
+            },
+            "description": "How far along the job must be for the request to answer."
+          },
+          {
+            "name": "project_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "organization_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Organization Id"
+            }
+          },
+          {
+            "name": "session",
+            "in": "cookie",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Session"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SplitJobResponse"
+                }
+              }
+            },
+            "headers": {
+              "X-Wait-Outcome": {
+                "description": "Why the request ended: `met`, `timeout` or `skipped`.",
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "met",
+                    "timeout",
+                    "skipped"
+                  ]
+                }
               }
             }
           },
@@ -1613,7 +2100,7 @@
           "Directories"
         ],
         "summary": "Create Directory",
-        "description": "Create a new directory within the specified project.",
+        "description": "Create a new directory within the specified project.\n\nA connector subscription syncs into at most one directory. Creating a second one for the same\nsubscription returns `409` with the existing directory's id in `detail.directory_id`. A\nsubscription that is not in the project returns `404`.",
         "operationId": "create_directory_api_v1_beta_directories_post",
         "security": [
           {
@@ -1689,6 +2176,26 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/DirectoryResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The connector subscription is not in this project. 'detail.directory_id' is null.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DirectoryConflictResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A directory with this name already exists, or the connector subscription already syncs into a directory. For the latter, 'detail.directory_id' names the existing directory.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DirectoryConflictResponse"
                 }
               }
             }
@@ -1838,7 +2345,8 @@
             "schema": {
               "anyOf": [
                 {
-                  "type": "integer"
+                  "type": "integer",
+                  "minimum": 1
                 },
                 {
                   "type": "null"
@@ -2115,7 +2623,7 @@
           "Directories"
         ],
         "summary": "Delete Directory",
-        "description": "Permanently delete a directory.",
+        "description": "Permanently delete a directory, and the files in it that no other directory or index uses.",
         "operationId": "delete_directory_api_v1_beta_directories__directory_id__delete",
         "security": [
           {
@@ -2470,7 +2978,8 @@
             "schema": {
               "anyOf": [
                 {
-                  "type": "integer"
+                  "type": "integer",
+                  "minimum": 1
                 },
                 {
                   "type": "null"
@@ -2578,6 +3087,115 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/DirectoryFileQueryResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/beta/directories/{directory_id}/files/upload": {
+      "post": {
+        "tags": [
+          "Beta",
+          "Directory Files"
+        ],
+        "summary": "Upload File To Directory",
+        "description": "Upload a file and create its directory entry in one call; `unique_id` / `display_name` default to values derived from file metadata.",
+        "operationId": "upload_file_to_directory_api_v1_beta_directories__directory_id__files_upload_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "directory_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Directory Id"
+            }
+          },
+          {
+            "name": "project_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "organization_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Organization Id"
+            }
+          },
+          {
+            "name": "session",
+            "in": "cookie",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Session"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_upload_file_to_directory_api_v1_beta_directories__directory_id__files_upload_post"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DirectoryFileResponse"
                 }
               }
             }
@@ -2848,7 +3466,7 @@
           "Directory Files"
         ],
         "summary": "Delete Directory File",
-        "description": "Delete a directory file by `directory_file_id`; to resolve from `unique_id`, list with a filter first.",
+        "description": "Delete a directory file by `directory_file_id`; to resolve from `unique_id`, list with a filter first.\n\nThe uploaded file is deleted with it unless another directory or index still uses it.",
         "operationId": "delete_directory_file_api_v1_beta_directories__directory_id__files__directory_file_id__delete",
         "security": [
           {
@@ -2949,7 +3567,7 @@
           "Directory Files"
         ],
         "summary": "Bulk Delete Directory Files",
-        "description": "Delete up to 100 files from the specified directory; all must belong to it.",
+        "description": "Delete up to 100 files from the specified directory; all must belong to it.\n\nEach uploaded file is deleted with it unless another directory or index still uses it.",
         "operationId": "bulk_delete_directory_files_api_v1_beta_directories__directory_id__files_bulk_delete_post",
         "security": [
           {
@@ -3131,6 +3749,12 @@
                 }
               }
             }
+          },
+          "400": {
+            "description": "Invalid configuration parameters, such as an invalid Extract data_schema. Also returned when a masked credential (**********) could not be matched to a saved value: re-enter the fields named in the error. Changing a webhook URL or copying a webhook can cause this, as can deleting look-alike webhooks from a save that leaves out their id. A vendor API key also has to be re-entered after a change to the model's vendor, parse mode, tier, version or auto mode."
+          },
+          "409": {
+            "description": "The configuration changed after it was read, and the save sent masked credentials back. Reload it and save again."
           },
           "422": {
             "description": "Validation Error",
@@ -3526,6 +4150,12 @@
               }
             }
           },
+          "400": {
+            "description": "Invalid configuration parameters, such as an invalid Extract data_schema. Also returned when a masked credential (**********) could not be matched to a saved value: re-enter the fields named in the error. Changing a webhook URL or copying a webhook can cause this, as can deleting look-alike webhooks from a save that leaves out their id. A vendor API key also has to be re-entered after a change to the model's vendor, parse mode, tier, version or auto mode."
+          },
+          "409": {
+            "description": "Another configuration of this product already has the new name, or the configuration changed after it was read. Choose another name, or reload it and save again."
+          },
           "422": {
             "description": "Validation Error",
             "content": {
@@ -3545,7 +4175,7 @@
           "Configurations"
         ],
         "summary": "Delete Configuration",
-        "description": "Delete a product configuration.",
+        "description": "Delete a product configuration.\n\nReturns 409 and deletes nothing while the configuration is in use; the response lists what uses it.",
         "operationId": "delete_configuration_api_v1_beta_configurations__config_id__delete",
         "security": [
           {
@@ -3617,12 +4247,141 @@
           "204": {
             "description": "Successful Response"
           },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfigurationInUseResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
           "422": {
             "description": "Validation Error",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v2/parse/upload": {
+      "post": {
+        "tags": [
+          "V2",
+          "Parse"
+        ],
+        "summary": "Upload File Multipart",
+        "description": "Upload and parse a file using multipart/form-data.\n\nSend the file as a `file` field and parsing configuration as a\n`configuration` JSON string field.\n\nThe job runs asynchronously. Poll `GET /parse/{job_id}` with\n`expand` to retrieve results.",
+        "operationId": "upload_file_multipart_api_v2_parse_upload_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "organization_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Organization Id"
+            }
+          },
+          {
+            "name": "session",
+            "in": "cookie",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Session"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ParseJobResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "configuration",
+                  "file"
+                ],
+                "properties": {
+                  "file": {
+                    "type": "string",
+                    "format": "binary",
+                    "contentMediaType": "application/octet-stream",
+                    "title": "File",
+                    "description": "The file to upload and parse."
+                  },
+                  "configuration": {
+                    "type": "string",
+                    "title": "Configuration",
+                    "description": "JSON-serialized parse configuration. Accepts the same options as `POST /api/v2/parse`, except `file_id` and `source_url`.",
+                    "example": "{\"tier\": \"agentic\", \"version\": \"latest\"}"
+                  }
                 }
               }
             }
@@ -4092,6 +4851,292 @@
             }
           }
         }
+      },
+      "delete": {
+        "tags": [
+          "V2",
+          "Parse"
+        ],
+        "summary": "Delete Parse Job",
+        "description": "Delete a parse job and its results.\n\nThe job must be in a terminal state (COMPLETED, FAILED, CANCELLED). Cancel a job that is still running before deleting it.\n\nReturns the identifiers of the deleted job.",
+        "operationId": "delete_parse_job_api_v2_parse__job_id__delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Job Id"
+            }
+          },
+          {
+            "name": "project_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "organization_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Organization Id"
+            }
+          },
+          {
+            "name": "session",
+            "in": "cookie",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Session"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ParseJobDeleteResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The job is still running.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ParseJobDeleteConflictResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v2/parse/{job_id}/completion": {
+      "get": {
+        "tags": [
+          "V2",
+          "Parse"
+        ],
+        "summary": "Get Parse Job Completion",
+        "description": "Retrieve a parse job once it reaches a status (long-polling).\n\nThe request stays open until the job reaches `condition` or `timeout_seconds` passes, then returns the job as `GET /parse/{job_id}` does, `expand` included. `terminal` (the default) waits for COMPLETED, FAILED or CANCELLED; `running` returns once the job has started or finished.\n\nThe `X-Wait-Outcome` header says why the request ended: `met` when the job reached the condition, `timeout` when the wait ended before the job got there (send the request again to keep waiting), and `skipped` when the server answered without waiting (pause a second or two before asking again).",
+        "operationId": "get_parse_job_completion_api_v2_parse__job_id__completion_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Job Id"
+            }
+          },
+          {
+            "name": "timeout_seconds",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Longest time to hold the request, in seconds. The server may answer sooner.",
+              "title": "Timeout Seconds"
+            },
+            "description": "Longest time to hold the request, in seconds. The server may answer sooner."
+          },
+          {
+            "name": "condition",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "running",
+                "terminal"
+              ],
+              "type": "string",
+              "description": "How far along the job must be for the request to answer.",
+              "default": "terminal",
+              "title": "Condition"
+            },
+            "description": "How far along the job must be for the request to answer."
+          },
+          {
+            "name": "expand",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Fields to include: text, markdown, items, metadata, forms, job_metadata, usage, text_content_metadata, markdown_content_metadata, items_content_metadata, metadata_content_metadata, forms_content_metadata, raw_words_content_metadata, xlsx_content_metadata, output_pdf_content_metadata, images_content_metadata. Metadata fields include presigned URLs.",
+              "title": "Expand"
+            },
+            "description": "Fields to include: text, markdown, items, metadata, forms, job_metadata, usage, text_content_metadata, markdown_content_metadata, items_content_metadata, metadata_content_metadata, forms_content_metadata, raw_words_content_metadata, xlsx_content_metadata, output_pdf_content_metadata, images_content_metadata. Metadata fields include presigned URLs."
+          },
+          {
+            "name": "image_filenames",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter to specific image filenames (optional). Example: image_0.png,image_1.jpg",
+              "title": "Image Filenames"
+            },
+            "description": "Filter to specific image filenames (optional). Example: image_0.png,image_1.jpg"
+          },
+          {
+            "name": "project_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "organization_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Organization Id"
+            }
+          },
+          {
+            "name": "session",
+            "in": "cookie",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Session"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ParseResultResponse"
+                }
+              }
+            },
+            "headers": {
+              "X-Wait-Outcome": {
+                "description": "Why the request ended: `met`, `timeout` or `skipped`.",
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "met",
+                    "timeout",
+                    "skipped"
+                  ]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/v2/parse/{job_id}/cancel": {
@@ -4200,7 +5245,7 @@
           "Classify"
         ],
         "summary": "Create Classify Job",
-        "description": "Create a classify job.\n\nClassifies a document against a set of rules. Set `file_input`\nto a file ID (`dfl-...`) or parse job ID (`pjb-...`), and provide\neither inline `configuration` with rules or a `configuration_id`\nreferencing a saved preset.\n\nEach rule has a `type` (the label to assign) and a `description`\n(natural language criteria). The classifier returns the best\nmatching rule with a confidence score.\n\nThe job runs asynchronously. Poll `GET /classify/{job_id}` to\ncheck status and retrieve results.",
+        "description": "Create a classify job.\n\nClassifies a document against a set of rules. Set `file_input`\nto a file ID (`dfl-...`) or a completed parse job ID (`pjb-...`), and provide\neither inline `configuration` with rules or a `configuration_id`\nreferencing a saved preset.\n\nEach rule has a `type` (the label to assign) and a `description`\n(natural language criteria). The classifier returns the best\nmatching rule with a confidence score.\n\nThe job runs asynchronously. Poll `GET /classify/{job_id}` to\ncheck status and retrieve results.",
         "operationId": "create_classify_job_api_v2_classify_post",
         "security": [
           {
@@ -4531,8 +5576,119 @@
           "Classify"
         ],
         "summary": "Get Classify Job",
-        "description": "Get a classify job by ID.\n\nReturns the job status, configuration, and classify result\nwhen complete. The result includes the matched document type,\nconfidence score, and reasoning.",
+        "description": "Get a classify job by ID.\n\nReturns the job status, configuration, and classify result\nwhen complete. The result includes the matched document type,\nconfidence score, and reasoning.\nUse `expand=usage` for credits billed against the job.",
         "operationId": "get_classify_job_api_v2_classify__job_id__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Job Id"
+            }
+          },
+          {
+            "name": "expand",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Additional fields to include: usage",
+              "title": "Expand"
+            },
+            "description": "Additional fields to include: usage"
+          },
+          {
+            "name": "project_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "organization_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Organization Id"
+            }
+          },
+          {
+            "name": "session",
+            "in": "cookie",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Session"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClassifyV2JobResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "V2",
+          "Classify"
+        ],
+        "summary": "Delete Classify Job",
+        "description": "Delete a classify job and its result.\n\nThe job must be in a terminal state (COMPLETED, FAILED, CANCELLED). Cancel a job that is still running before deleting it.\n\nReturns the identifiers of the deleted job.",
+        "operationId": "delete_classify_job_api_v2_classify__job_id__delete",
         "security": [
           {
             "HTTPBearer": []
@@ -4605,7 +5761,168 @@
             "content": {
               "application/json": {
                 "schema": {
+                  "$ref": "#/components/schemas/ClassifyV2JobDeleteResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v2/classify/{job_id}/completion": {
+      "get": {
+        "tags": [
+          "V2",
+          "Classify"
+        ],
+        "summary": "Get Classify Job Completion",
+        "description": "Get a classify job once it reaches a status (long-polling).\n\nThe request stays open until the job reaches `condition` or `timeout_seconds` passes, then returns the job as `GET /classify/{job_id}` does, `expand` included. `terminal` (the default) waits for COMPLETED, FAILED or CANCELLED; `running` returns once the job has started or finished.\n\nThe `X-Wait-Outcome` header says why the request ended: `met` when the job reached the condition, `timeout` when the wait ended before the job got there (send the request again to keep waiting), and `skipped` when the server answered without waiting (pause a second or two before asking again).",
+        "operationId": "get_classify_job_completion_api_v2_classify__job_id__completion_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Job Id"
+            }
+          },
+          {
+            "name": "timeout_seconds",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Longest time to hold the request, in seconds. The server may answer sooner.",
+              "title": "Timeout Seconds"
+            },
+            "description": "Longest time to hold the request, in seconds. The server may answer sooner."
+          },
+          {
+            "name": "condition",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "running",
+                "terminal"
+              ],
+              "type": "string",
+              "description": "How far along the job must be for the request to answer.",
+              "default": "terminal",
+              "title": "Condition"
+            },
+            "description": "How far along the job must be for the request to answer."
+          },
+          {
+            "name": "expand",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Additional fields to include: usage",
+              "title": "Expand"
+            },
+            "description": "Additional fields to include: usage"
+          },
+          {
+            "name": "project_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "organization_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Organization Id"
+            }
+          },
+          {
+            "name": "session",
+            "in": "cookie",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Session"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
                   "$ref": "#/components/schemas/ClassifyV2JobResponse"
+                }
+              }
+            },
+            "headers": {
+              "X-Wait-Outcome": {
+                "description": "Why the request ended: `met`, `timeout` or `skipped`.",
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "met",
+                    "timeout",
+                    "skipped"
+                  ]
                 }
               }
             }
@@ -4993,7 +6310,7 @@
           "Extract"
         ],
         "summary": "List Extract Jobs",
-        "description": "List extraction jobs with optional filtering and pagination.\n\nFilter by `configuration_id`, `status`, `file_input`,\nor creation date range. Results are returned newest-first.\nUse `expand=configuration` to include the full configuration used,\nand `expand=extract_metadata` for per-field metadata.",
+        "description": "List extraction jobs with optional filtering and pagination.\n\nFilter by `configuration_id`, `status`, `file_input`, `review_status`,\nor creation date range. Results are returned newest-first.\n`review_status=pending` lists completed jobs waiting for review,\nunless `status` names another. A review stays pending when its job\nfails or is cancelled, so pass that `status` to list those.\nUse `expand=configuration` to include the full configuration used,\nand `expand=extract_metadata` for per-field metadata.",
         "operationId": "list_extract_jobs_api_v2_extract_get",
         "security": [
           {
@@ -5155,6 +6472,30 @@
               "title": "Expand"
             },
             "description": "Additional fields to include: configuration, extract_metadata"
+          },
+          {
+            "name": "review_status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "pending",
+                    "approved",
+                    "rejected",
+                    "none"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter by review status; none is a job without a review",
+              "title": "Review Status"
+            },
+            "description": "Filter by review status; none is a job without a review"
           },
           {
             "name": "project_id",
@@ -5408,7 +6749,7 @@
           "Extract"
         ],
         "summary": "Delete Extract Job",
-        "description": "Delete an extraction job and its results.",
+        "description": "Delete an extraction job and its results. A non-terminal job is refused; cancel it first, or pass force=true to delete a job whose workflow is gone.",
         "operationId": "delete_extract_job_api_v2_extract__job_id__delete",
         "security": [
           {
@@ -5423,6 +6764,16 @@
             "schema": {
               "type": "string",
               "title": "Job Id"
+            }
+          },
+          {
+            "name": "force",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Force"
             }
           },
           {
@@ -5482,6 +6833,167 @@
             "content": {
               "application/json": {
                 "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v2/extract/{job_id}/completion": {
+      "get": {
+        "tags": [
+          "V2",
+          "Extract"
+        ],
+        "summary": "Get Extract Job Completion",
+        "description": "Get an extraction job once it reaches a status (long-polling).\n\nThe request stays open until the job reaches `condition` or `timeout_seconds` passes, then returns the job as `GET /extract/{job_id}` does, `expand` included. `terminal` (the default) waits for COMPLETED, FAILED or CANCELLED; `running` returns once the job has started or finished.\n\nThe `X-Wait-Outcome` header says why the request ended: `met` when the job reached the condition, `timeout` when the wait ended before the job got there (send the request again to keep waiting), and `skipped` when the server answered without waiting (pause a second or two before asking again).",
+        "operationId": "get_extract_job_completion_api_v2_extract__job_id__completion_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Job Id"
+            }
+          },
+          {
+            "name": "timeout_seconds",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Longest time to hold the request, in seconds. The server may answer sooner.",
+              "title": "Timeout Seconds"
+            },
+            "description": "Longest time to hold the request, in seconds. The server may answer sooner."
+          },
+          {
+            "name": "condition",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "running",
+                "terminal"
+              ],
+              "type": "string",
+              "description": "How far along the job must be for the request to answer.",
+              "default": "terminal",
+              "title": "Condition"
+            },
+            "description": "How far along the job must be for the request to answer."
+          },
+          {
+            "name": "expand",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Additional fields to include: configuration, extract_metadata, usage",
+              "title": "Expand"
+            },
+            "description": "Additional fields to include: configuration, extract_metadata, usage"
+          },
+          {
+            "name": "project_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "organization_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Organization Id"
+            }
+          },
+          {
+            "name": "session",
+            "in": "cookie",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Session"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExtractV2Job"
+                }
+              }
+            },
+            "headers": {
+              "X-Wait-Outcome": {
+                "description": "Why the request ended: `met`, `timeout` or `skipped`.",
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "met",
+                    "timeout",
+                    "skipped"
+                  ]
+                }
               }
             }
           },
@@ -5645,13 +7157,30 @@
             }
           },
           {
+            "name": "external_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "External Id"
+            }
+          },
+          {
             "name": "page_size",
             "in": "query",
             "required": false,
             "schema": {
               "anyOf": [
                 {
-                  "type": "integer"
+                  "type": "integer",
+                  "minimum": 1
                 },
                 {
                   "type": "null"
@@ -5845,7 +7374,8 @@
             "schema": {
               "anyOf": [
                 {
-                  "type": "integer"
+                  "type": "integer",
+                  "minimum": 1
                 },
                 {
                   "type": "null"
@@ -5894,6 +7424,72 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/OrganizationQueryResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v2/organizations/{organization_id}": {
+      "get": {
+        "tags": [
+          "V2",
+          "Organizations"
+        ],
+        "summary": "Get Organization",
+        "description": "Get an organization by ID.",
+        "operationId": "get_organization_api_v2_organizations__organization_id__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "organization_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Organization Id"
+            }
+          },
+          {
+            "name": "session",
+            "in": "cookie",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Session"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrganizationResponse"
                 }
               }
             }
@@ -6065,7 +7661,8 @@
             "schema": {
               "anyOf": [
                 {
-                  "type": "integer"
+                  "type": "integer",
+                  "minimum": 1
                 },
                 {
                   "type": "null"
@@ -6691,6 +8288,38 @@
             "title": "Page Contains At Most N Images",
             "description": "Trigger if page has fewer than N images"
           },
+          "document_longer_than_n_pages": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Document Longer Than N Pages",
+            "description": "Match every page when the document has more than N pages",
+            "examples": [
+              5
+            ]
+          },
+          "document_shorter_than_n_pages": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Document Shorter Than N Pages",
+            "description": "Match every page when the document has fewer than N pages",
+            "examples": [
+              5
+            ]
+          },
           "page_contains_at_least_n_tables": {
             "anyOf": [
               {
@@ -6921,6 +8550,23 @@
             ],
             "title": "Layout Element In Page Confidence Threshold",
             "description": "Confidence threshold for layout element detection"
+          },
+          "min_complexity": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "low",
+                  "medium",
+                  "high"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Complexity",
+            "description": "Minimum page complexity that sends a page to the escalation tier. Lower levels escalate more pages: low escalates the most, high only the most complex pages."
           }
         },
         "additionalProperties": false,
@@ -7076,8 +8722,9 @@
                 "type": "string",
                 "enum": [
                   "latest",
-                  "2026-08-19",
-                  "2026-06-15"
+                  "2026-12-15",
+                  "2026-12-14",
+                  "2026-11-30"
                 ],
                 "x-enum-order-preserved": true
               },
@@ -7089,7 +8736,7 @@
               }
             ],
             "title": "Version",
-            "description": "Version for the override tier. Required when `tier` is set. Use `latest`, or pin one of that tier's dated versions.\n\nCurrent `latest` by tier:\n- `fast`: `2026-06-15`\n- `cost_effective`: `2026-08-19`\n- `agentic`: `2026-08-19`\n- `agentic_plus`: `2026-08-19`\n\nFull list: `GET /api/v2/parse/versions`."
+            "description": "Version for the override tier. Required when `tier` is set. Use `latest`, or pin one of that tier's dated versions.\n\nCurrent `latest` by tier:\n- `fast`: `2026-11-30`\n- `cost_effective`: `2026-12-15`\n- `agentic`: `2026-12-15`\n- `agentic_plus`: `2026-12-14`\n\nFull list: `GET /api/v2/parse/versions`."
           },
           "custom_prompt": {
             "anyOf": [
@@ -7399,6 +9046,18 @@
             ],
             "title": "Label",
             "description": "Label for the bounding box"
+          },
+          "image_filename": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Filename",
+            "description": "Filename of the saved layout image cut from this region; equals `filename` of an `images_content_metadata` entry."
           }
         },
         "type": "object",
@@ -7733,6 +9392,156 @@
         "title": "BatchResult",
         "description": "Result projection for one source directory file in a batch.\n\nExample:\n    {\n        \"source_directory_file_id\": \"dfl-aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee\",\n        \"job_reference\": {\n            \"type\": \"parse_v2\",\n            \"id\": \"pjb-aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee\"\n        },\n        \"error_message\": null\n    }\n\nThis is a projection of directory-sync state, not a separate child\nresource that callers need to create. The source directory file ID is the\nstable correlation key. Underlying job progress and failures should be\nresolved through the referenced product job endpoint."
       },
+      "Body_upload_file_to_directory_api_v1_beta_directories__directory_id__files_upload_post": {
+        "properties": {
+          "upload_file": {
+            "type": "string",
+            "format": "binary",
+            "contentMediaType": "application/octet-stream",
+            "title": "Upload File"
+          },
+          "unique_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unique Id"
+          },
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
+          },
+          "external_file_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "External File Id"
+          },
+          "metadata": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Metadata",
+            "description": "User metadata as a JSON object string.",
+            "examples": [
+              "{\"source\": \"web\", \"priority\": 1}"
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "upload_file"
+        ],
+        "title": "Body_upload_file_to_directory_api_v1_beta_directories__directory_id__files_upload_post"
+      },
+      "ClassifyConfigurationWarning": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "catch_all_rule",
+              "near_duplicate_type",
+              "near_duplicate_description"
+            ],
+            "title": "Code",
+            "description": "Rule that produced the warning."
+          },
+          "message": {
+            "type": "string",
+            "title": "Message",
+            "description": "What is ambiguous and how to fix it."
+          },
+          "rule_types": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Rule Types",
+            "description": "Types of the classify rules the warning concerns."
+          }
+        },
+        "type": "object",
+        "required": [
+          "code",
+          "message",
+          "rule_types"
+        ],
+        "title": "ClassifyConfigurationWarning",
+        "description": "Advisory finding about classify rules; the job still runs."
+      },
+      "ClassifyUsage": {
+        "properties": {
+          "credits": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Credits",
+            "description": "Total credits billed against this job. Null until billing has recorded it.",
+            "examples": [
+              30
+            ]
+          },
+          "classify_credits": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Classify Credits",
+            "description": "Credits billed for the classification itself. 0 when not charged; null until recorded.",
+            "examples": [
+              3
+            ]
+          },
+          "parse_credits": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parse Credits",
+            "description": "Credits billed against the parse job Classify ran on the input file",
+            "examples": [
+              3
+            ]
+          }
+        },
+        "type": "object",
+        "title": "ClassifyUsage",
+        "description": "Usage recorded against a classify job.\n\nA job on a file input totals the classification and the parse job Classify\nran; ``credits`` stays null until both are recorded. A job run on a parse job\nyou created bills only the classification: ``parse_credits`` is null."
+      },
       "ClassifyV2Configuration": {
         "properties": {
           "rules": {
@@ -7772,6 +9581,22 @@
       },
       "ClassifyV2JobCreateRequest": {
         "properties": {
+          "transaction_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 255
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Transaction Id",
+            "description": "Idempotency key scoped to the project. Reusing a key returns the original job; the new request body is ignored.",
+            "examples": [
+              "tx-unique-idempotency-key"
+            ]
+          },
           "webhook_configuration_ids": {
             "anyOf": [
               {
@@ -7882,27 +9707,44 @@
             "examples": [
               "pjb-aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
             ]
-          },
-          "transaction_id": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 255
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Transaction Id",
-            "description": "Idempotency key scoped to the project. Reusing a key returns the original job; the new request body is ignored.",
-            "examples": [
-              "tx-unique-idempotency-key"
-            ]
           }
         },
         "type": "object",
         "title": "ClassifyV2JobCreateRequest",
         "description": "Request to create a classify job."
+      },
+      "ClassifyV2JobDeleteResponse": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id",
+            "description": "Identifier of the deleted classify job",
+            "examples": [
+              "clj-aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+            ]
+          },
+          "project_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Id",
+            "description": "Project the deleted job belonged to",
+            "examples": [
+              "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "title": "ClassifyV2JobDeleteResponse",
+        "description": "Identifiers for a deleted classify job."
       },
       "ClassifyV2JobQueryResponse": {
         "properties": {
@@ -8028,6 +9870,14 @@
             "$ref": "#/components/schemas/ClassifyV2Configuration",
             "description": "Classify configuration used for this job"
           },
+          "warnings": {
+            "items": {
+              "$ref": "#/components/schemas/ClassifyConfigurationWarning"
+            },
+            "type": "array",
+            "title": "Warnings",
+            "description": "Advisory findings about the rules this job uses; empty when none."
+          },
           "result": {
             "anyOf": [
               {
@@ -8086,6 +9936,17 @@
             ],
             "title": "Parse Job Id",
             "description": "Associated parse job ID"
+          },
+          "usage": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ClassifyUsage"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Usage recorded against this job. Requires `expand=usage`; null while the job is running."
           }
         },
         "type": "object",
@@ -8220,6 +10081,18 @@
             ],
             "title": "Type",
             "description": "Matched rule type, or null if no rule matched"
+          },
+          "truncated": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Truncated",
+            "description": "True if the document was too long to read in full. Null if not recorded."
           }
         },
         "type": "object",
@@ -8313,6 +10186,18 @@
             ],
             "title": "Language",
             "description": "Programming language identifier"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description",
+            "description": "Agentic Max: a short generated description of the Mermaid diagram this code block holds, when no image item surrounds it. Model-written, not printed on the page; absent when not generated"
           }
         },
         "type": "object",
@@ -8375,6 +10260,43 @@
         "title": "ConfigurationCreateRequest",
         "description": "Request body for creating a product configuration."
       },
+      "ConfigurationInUseDetail": {
+        "properties": {
+          "message": {
+            "type": "string",
+            "title": "Message",
+            "description": "The resources that use the configuration, and what to do."
+          },
+          "references": {
+            "items": {
+              "$ref": "#/components/schemas/ConfigurationReference"
+            },
+            "type": "array",
+            "title": "References",
+            "description": "Resources that use a version of the configuration."
+          }
+        },
+        "type": "object",
+        "required": [
+          "message",
+          "references"
+        ],
+        "title": "ConfigurationInUseDetail",
+        "description": "Why a configuration could not be deleted, and what still uses it."
+      },
+      "ConfigurationInUseResponse": {
+        "properties": {
+          "detail": {
+            "$ref": "#/components/schemas/ConfigurationInUseDetail"
+          }
+        },
+        "type": "object",
+        "required": [
+          "detail"
+        ],
+        "title": "ConfigurationInUseResponse",
+        "description": "Body of the 409 returned when a configuration is still in use."
+      },
       "ConfigurationQueryResponse": {
         "properties": {
           "items": {
@@ -8416,6 +10338,64 @@
         ],
         "title": "ConfigurationQueryResponse",
         "description": "Paginated list of product configurations."
+      },
+      "ConfigurationReference": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "sync_config",
+              "batch",
+              "configuration"
+            ],
+            "title": "Kind",
+            "description": "A directory sync, an in-progress batch, or another saved configuration."
+          },
+          "id": {
+            "type": "string",
+            "title": "Id",
+            "description": "ID of the resource."
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name",
+            "description": "Name of the resource; null for a batch, or an index or sync whose source directory was deleted."
+          },
+          "product_type": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "split_v1",
+                  "extract_v2",
+                  "classify_v2",
+                  "parse_v2",
+                  "spreadsheet_v1",
+                  "unknown"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Product Type",
+            "description": "Product type, when the resource is a configuration."
+          }
+        },
+        "type": "object",
+        "required": [
+          "kind",
+          "id"
+        ],
+        "title": "ConfigurationReference",
+        "description": "A resource that uses a version of a configuration."
       },
       "ConfigurationResponse": {
         "properties": {
@@ -8582,6 +10562,49 @@
         "type": "object",
         "title": "ConfigurationUpdateRequest",
         "description": "Request body for updating a product configuration."
+      },
+      "DirectoryConflictDetail": {
+        "properties": {
+          "message": {
+            "type": "string",
+            "title": "Message",
+            "description": "What conflicted and how to resolve it."
+          },
+          "directory_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Directory Id",
+            "description": "The directory the connector subscription already syncs into. Null for a name conflict or a subscription outside the project.",
+            "examples": [
+              "dir-abc123"
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "message"
+        ],
+        "title": "DirectoryConflictDetail",
+        "description": "Why a directory create was refused."
+      },
+      "DirectoryConflictResponse": {
+        "properties": {
+          "detail": {
+            "$ref": "#/components/schemas/DirectoryConflictDetail"
+          }
+        },
+        "type": "object",
+        "required": [
+          "detail"
+        ],
+        "title": "DirectoryConflictResponse",
+        "description": "Body of the 409 or 404 returned when a directory create is refused."
       },
       "DirectoryCreateRequest": {
         "properties": {
@@ -9174,6 +11197,22 @@
               10
             ]
           },
+          "effort": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "max"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effort",
+            "description": "Use 'max' for additional processing effort on agentic_plus. Priced by the processing each document needs, with the page price as the minimum. Omit or set to null for the tier's default behavior.",
+            "examples": [
+              "max"
+            ]
+          },
           "tier": {
             "type": "string",
             "enum": [
@@ -9183,7 +11222,7 @@
               "turbo"
             ],
             "title": "Tier",
-            "description": "Extract tier: cost_effective (5 credits/page), agentic (15 credits/page), agentic_plus (50 credits/page), or turbo (35 credits/page)",
+            "description": "Extract tier: cost_effective (5 credits/page), agentic (15 credits/page), agentic_plus (50 credits/page), or turbo (10 credits/page)",
             "default": "cost_effective",
             "examples": [
               "cost_effective",
@@ -9195,10 +11234,11 @@
           "version": {
             "type": "string",
             "title": "Version",
-            "description": "Use 'latest' for the latest release for the selected tier or a date string (YYYY-MM-DD format) to pin to the nearest release at or before that date. Job responses always report the concrete resolved version the job runs, fixed at job creation; saved configurations keep the value as provided.",
+            "description": "Extract version name, such as '2.5'. Use 'latest' for the newest compatible release for the selected tier. Dates (YYYY-MM-DD) are also supported, which will use the latest version on or before the specified date.",
             "default": "latest",
             "examples": [
-              "latest"
+              "latest",
+              "2.5"
             ]
           },
           "disable_cache": {
@@ -9250,13 +11290,9 @@
               "per_table_row"
             ],
             "title": "Extraction Target",
-            "description": "Granularity of extraction: per_doc returns one object per document, per_page returns one object per page, per_table_row returns one object per table row",
+            "description": "Deprecated. Define repeating items as an array in data_schema instead of using per_page or per_table_row.",
             "default": "per_doc",
-            "examples": [
-              "per_doc",
-              "per_page",
-              "per_table_row"
-            ]
+            "deprecated": true
           },
           "system_prompt": {
             "anyOf": [
@@ -9285,10 +11321,19 @@
             "description": "Include confidence scores in results. Returned under `extract_metadata` (auto-included when set).",
             "default": false
           },
+          "advanced_citations": {
+            "type": "boolean",
+            "title": "Advanced Citations",
+            "description": "More precise citation bounding boxes. Set to false for faster extraction with less precise boxes.",
+            "default": true,
+            "examples": [
+              false
+            ]
+          },
           "spreadsheet_mode": {
             "type": "boolean",
             "title": "Spreadsheet Mode",
-            "description": "Beta. When true, extract structured data directly from a spreadsheet workbook (.xlsx/.xls/.csv) — the agent reads cells straight from the workbook instead of the standard document path. Off by default (spreadsheets keep the standard path). Requires the agentic_plus tier. Billed on the standard per-page extract rate, against a page count derived from workbook size. Citations and confidence scores are not available in this mode.",
+            "description": "Extract structured data directly from spreadsheet cells (.xlsx/.xls/.csv). Billed at the standard per-page Extract rate, with page count derived from workbook size.",
             "default": false,
             "examples": [
               true
@@ -9313,6 +11358,23 @@
                 "Sheet 1",
                 "Q4 Summary"
               ]
+            ]
+          },
+          "max_credits_per_page": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 100000,
+                "minimum": 50
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Credits Per Page",
+            "description": "The most Extract credits a Max effort job may bill per page, page price included. Requires effort 'max' on agentic_plus.",
+            "examples": [
+              300
             ]
           },
           "parse_tier": {
@@ -9475,7 +11537,7 @@
               }
             ],
             "title": "Parse Credits",
-            "description": "Credits billed against the parse job backing this extract job",
+            "description": "Credits billed for the parse this job ran; 0 when it reused an earlier job's parse",
             "examples": [
               30
             ]
@@ -9483,7 +11545,7 @@
         },
         "type": "object",
         "title": "ExtractUsage",
-        "description": "Usage recorded against an extract job.\n\nA parse job can back several extract jobs, so each of them reports that\nsame parse cost in its total."
+        "description": "Usage recorded against an extract job.\n\nA parse reused from an earlier job is billed once, on that job, so a job\nthat reuses it reports 0 parse credits."
       },
       "ExtractV2Job": {
         "properties": {
@@ -9627,7 +11689,7 @@
               }
             ],
             "title": "Extract Result",
-            "description": "Extracted data conforming to the data_schema. Returns a single object for per_doc, or an array for per_page / per_table_row."
+            "description": "Extracted data conforming to the data_schema. Returns a single object by default, or an array for deprecated per_page / per_table_row targets."
           },
           "extract_metadata": {
             "anyOf": [
@@ -9906,6 +11968,22 @@
               10
             ]
           },
+          "effort": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "max"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effort",
+            "description": "Use 'max' for additional processing effort on agentic_plus. Priced by the processing each document needs, with the page price as the minimum. Omit or set to null for the tier's default behavior.",
+            "examples": [
+              "max"
+            ]
+          },
           "tier": {
             "type": "string",
             "enum": [
@@ -9915,7 +11993,7 @@
               "turbo"
             ],
             "title": "Tier",
-            "description": "Extract tier: cost_effective (5 credits/page), agentic (15 credits/page), agentic_plus (50 credits/page), or turbo (35 credits/page)",
+            "description": "Extract tier: cost_effective (5 credits/page), agentic (15 credits/page), agentic_plus (50 credits/page), or turbo (10 credits/page)",
             "default": "cost_effective",
             "examples": [
               "cost_effective",
@@ -9927,10 +12005,11 @@
           "version": {
             "type": "string",
             "title": "Version",
-            "description": "Use 'latest' for the latest release for the selected tier or a date string (YYYY-MM-DD format) to pin to the nearest release at or before that date. Job responses always report the concrete resolved version the job runs, fixed at job creation; saved configurations keep the value as provided.",
+            "description": "Extract version name, such as '2.5'. Use 'latest' for the newest compatible release for the selected tier. Dates (YYYY-MM-DD) are also supported, which will use the latest version on or before the specified date.",
             "default": "latest",
             "examples": [
-              "latest"
+              "latest",
+              "2.5"
             ]
           },
           "disable_cache": {
@@ -9982,13 +12061,9 @@
               "per_table_row"
             ],
             "title": "Extraction Target",
-            "description": "Granularity of extraction: per_doc returns one object per document, per_page returns one object per page, per_table_row returns one object per table row",
+            "description": "Deprecated. Define repeating items as an array in data_schema instead of using per_page or per_table_row.",
             "default": "per_doc",
-            "examples": [
-              "per_doc",
-              "per_page",
-              "per_table_row"
-            ]
+            "deprecated": true
           },
           "system_prompt": {
             "anyOf": [
@@ -10017,10 +12092,19 @@
             "description": "Include confidence scores in results. Returned under `extract_metadata` (auto-included when set).",
             "default": false
           },
+          "advanced_citations": {
+            "type": "boolean",
+            "title": "Advanced Citations",
+            "description": "More precise citation bounding boxes. Set to false for faster extraction with less precise boxes.",
+            "default": true,
+            "examples": [
+              false
+            ]
+          },
           "spreadsheet_mode": {
             "type": "boolean",
             "title": "Spreadsheet Mode",
-            "description": "Beta. When true, extract structured data directly from a spreadsheet workbook (.xlsx/.xls/.csv) — the agent reads cells straight from the workbook instead of the standard document path. Off by default (spreadsheets keep the standard path). Requires the agentic_plus tier. Billed on the standard per-page extract rate, against a page count derived from workbook size. Citations and confidence scores are not available in this mode.",
+            "description": "Extract structured data directly from spreadsheet cells (.xlsx/.xls/.csv). Billed at the standard per-page Extract rate, with page count derived from workbook size.",
             "default": false,
             "examples": [
               true
@@ -10045,6 +12129,23 @@
                 "Sheet 1",
                 "Q4 Summary"
               ]
+            ]
+          },
+          "max_credits_per_page": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 100000,
+                "minimum": 50
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Credits Per Page",
+            "description": "The most Extract credits a Max effort job may bill per page, page price included. Requires effort 'max' on agentic_plus.",
+            "examples": [
+              300
             ]
           },
           "parse_tier": {
@@ -10465,7 +12566,8 @@
               }
             ],
             "title": "Page Metadata",
-            "description": "Per-page metadata when extraction_target is per_page"
+            "description": "Deprecated. Per-page metadata when extraction_target is per_page.",
+            "deprecated": true
           },
           "row_metadata": {
             "anyOf": [
@@ -10507,7 +12609,8 @@
               }
             ],
             "title": "Row Metadata",
-            "description": "Per-row metadata when extraction_target is per_table_row"
+            "description": "Deprecated. Per-row metadata when extraction_target is per_table_row.",
+            "deprecated": true
           }
         },
         "type": "object",
@@ -10671,6 +12774,22 @@
             "description": "Optional ID for correlating with an external system",
             "examples": [
               "ext-12345"
+            ]
+          },
+          "file_size": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "File Size",
+            "description": "Recorded file size in bytes. Null means no size was recorded.",
+            "examples": [
+              482113
             ]
           },
           "file_type": {
@@ -10853,6 +12972,9 @@
                 },
                 {
                   "$ref": "#/components/schemas/FormTable"
+                },
+                {
+                  "$ref": "#/components/schemas/FormText"
                 }
               ],
               "discriminator": {
@@ -10860,13 +12982,14 @@
                 "mapping": {
                   "field": "#/components/schemas/FormField",
                   "section": "#/components/schemas/FormSection",
-                  "table": "#/components/schemas/FormTable"
+                  "table": "#/components/schemas/FormTable",
+                  "text": "#/components/schemas/FormText"
                 }
               }
             },
             "type": "array",
             "title": "Json",
-            "description": "Structured representation: an ordered tree of sections, fields, and tables"
+            "description": "Structured representation: an ordered tree of sections, fields, tables, and text"
           },
           "list": {
             "$ref": "#/components/schemas/FormListItem",
@@ -10883,6 +13006,17 @@
       },
       "FormField": {
         "properties": {
+          "grounding": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FormFieldGrounding"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional source-backed grounding for enriched Forms text"
+          },
           "type": {
             "type": "string",
             "const": "field",
@@ -10966,6 +13100,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/FormTable"
+                    },
+                    {
+                      "$ref": "#/components/schemas/FormText"
                     }
                   ],
                   "discriminator": {
@@ -10973,7 +13110,8 @@
                     "mapping": {
                       "field": "#/components/schemas/FormField",
                       "section": "#/components/schemas/FormSection",
-                      "table": "#/components/schemas/FormTable"
+                      "table": "#/components/schemas/FormTable",
+                      "text": "#/components/schemas/FormText"
                     }
                   }
                 },
@@ -11000,6 +13138,50 @@
             ],
             "title": "Bbox",
             "description": "Bounding boxes of the field's fillable area on the page."
+          },
+          "markdown_span": {
+            "anyOf": [
+              {
+                "prefixItems": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "integer"
+                  }
+                ],
+                "type": "array",
+                "maxItems": 2,
+                "minItems": 2
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Markdown Span",
+            "description": "`[start, end)` UTF-8 byte offsets of the field's value in its page's `markdown` string, on some Agentic Plus jobs from version 2026-11-19. A checkbox covers its `[x]` or `[ ]`, and a blank table cell covers the whole cell. Absent on other jobs and when the value has no place in the markdown"
+          },
+          "label_markdown_span": {
+            "anyOf": [
+              {
+                "prefixItems": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "integer"
+                  }
+                ],
+                "type": "array",
+                "maxItems": 2,
+                "minItems": 2
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label Markdown Span",
+            "description": "`[start, end)` UTF-8 byte offsets of the field's printed caption (a table cell's column header) in its page's `markdown` string, on some Agentic Plus jobs from version 2026-11-19. Absent on other jobs and when it has no place in the markdown"
           }
         },
         "type": "object",
@@ -11008,6 +13190,46 @@
         ],
         "title": "FormField",
         "description": "One labeled form entry: a text input, checkbox, select group, or signature line."
+      },
+      "FormFieldGrounding": {
+        "properties": {
+          "id": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FormTextGrounding"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Printed identifier grounding"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FormTextGrounding"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Printed label grounding"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FormTextGrounding"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "String value grounding"
+          }
+        },
+        "type": "object",
+        "title": "FormFieldGrounding",
+        "description": "Optional grounding for a field's printed text; boolean states have no text spans."
       },
       "FormListItem": {
         "properties": {
@@ -11083,6 +13305,17 @@
       },
       "FormSection": {
         "properties": {
+          "grounding": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FormSectionGrounding"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional source-backed grounding for enriched Forms text"
+          },
           "type": {
             "type": "string",
             "const": "section",
@@ -11125,6 +13358,9 @@
                 },
                 {
                   "$ref": "#/components/schemas/FormTable"
+                },
+                {
+                  "$ref": "#/components/schemas/FormText"
                 }
               ],
               "discriminator": {
@@ -11132,13 +13368,36 @@
                 "mapping": {
                   "field": "#/components/schemas/FormField",
                   "section": "#/components/schemas/FormSection",
-                  "table": "#/components/schemas/FormTable"
+                  "table": "#/components/schemas/FormTable",
+                  "text": "#/components/schemas/FormText"
                 }
               }
             },
             "type": "array",
             "title": "Items",
             "description": "Child form nodes in reading order"
+          },
+          "markdown_span": {
+            "anyOf": [
+              {
+                "prefixItems": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "integer"
+                  }
+                ],
+                "type": "array",
+                "maxItems": 2,
+                "minItems": 2
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Markdown Span",
+            "description": "`[start, end)` UTF-8 byte offsets of the section heading in its page's `markdown` string, on some Agentic Plus jobs from version 2026-11-19. Absent on other jobs and when it has no place in the markdown"
           }
         },
         "type": "object",
@@ -11148,8 +13407,48 @@
         "title": "FormSection",
         "description": "A grouping of form content, in the form's reading order."
       },
+      "FormSectionGrounding": {
+        "properties": {
+          "id": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FormTextGrounding"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Printed identifier grounding"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FormTextGrounding"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Printed label grounding"
+          }
+        },
+        "type": "object",
+        "title": "FormSectionGrounding",
+        "description": "Optional grounding for printed identifiers and headings."
+      },
       "FormTable": {
         "properties": {
+          "grounding": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FormTableGrounding"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional source-backed grounding for enriched Forms text"
+          },
           "type": {
             "type": "string",
             "const": "table",
@@ -11231,6 +13530,40 @@
             ],
             "title": "Bbox",
             "description": "Bounding boxes of the table's fillable regions on the page."
+          },
+          "html": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Html",
+            "description": "HTML representation of the table, as a regular table item has."
+          },
+          "markdown_span": {
+            "anyOf": [
+              {
+                "prefixItems": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "integer"
+                  }
+                ],
+                "type": "array",
+                "maxItems": 2,
+                "minItems": 2
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Markdown Span",
+            "description": "`[start, end)` UTF-8 byte offsets of the table caption in its page's `markdown` string, on some Agentic Plus jobs from version 2026-11-19. Absent on other jobs and when it has no place in the markdown"
           }
         },
         "type": "object",
@@ -11253,6 +13586,9 @@
                 },
                 {
                   "$ref": "#/components/schemas/FormTable"
+                },
+                {
+                  "$ref": "#/components/schemas/FormText"
                 }
               ],
               "discriminator": {
@@ -11260,7 +13596,8 @@
                 "mapping": {
                   "field": "#/components/schemas/FormField",
                   "section": "#/components/schemas/FormSection",
-                  "table": "#/components/schemas/FormTable"
+                  "table": "#/components/schemas/FormTable",
+                  "text": "#/components/schemas/FormText"
                 }
               }
             },
@@ -11275,6 +13612,145 @@
         ],
         "title": "FormTableCellItems",
         "description": "A table cell holding its own form nodes (e.g. a checkbox column)."
+      },
+      "FormTableGrounding": {
+        "properties": {
+          "id": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FormTextGrounding"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Printed identifier grounding"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FormTextGrounding"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Printed label grounding"
+          },
+          "columns": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/FormTextGrounding"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Columns",
+            "description": "Column text grounding in source order; blank slots have empty lines"
+          },
+          "rows": {
+            "anyOf": [
+              {
+                "items": {
+                  "items": {
+                    "$ref": "#/components/schemas/FormTextGrounding"
+                  },
+                  "type": "array"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rows",
+            "description": "Scalar cell text grounding aligned with rows; blank and structured slots have empty lines. Structured children carry their own grounding."
+          }
+        },
+        "type": "object",
+        "title": "FormTableGrounding",
+        "description": "Scalar text grounding aligned with the table's columns and ragged rows."
+      },
+      "FormText": {
+        "properties": {
+          "grounding": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FormFieldGrounding"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional source-backed grounding for the printed text"
+          },
+          "type": {
+            "type": "string",
+            "const": "text",
+            "title": "Type",
+            "description": "Form text node",
+            "default": "text"
+          },
+          "value": {
+            "type": "string",
+            "title": "Value",
+            "description": "The printed text, verbatim"
+          },
+          "bbox": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/BBox"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bbox",
+            "description": "Bounding boxes of the text on the page, if attributed."
+          }
+        },
+        "type": "object",
+        "required": [
+          "value"
+        ],
+        "title": "FormText",
+        "description": "Printed text that is not part of a field, section heading or table: a title, an\ninstruction, a note. With it the form JSON holds every printed word of its region."
+      },
+      "FormTextGrounding": {
+        "properties": {
+          "lines": {
+            "items": {
+              "$ref": "#/components/schemas/GroundedLine"
+            },
+            "type": "array",
+            "title": "Lines",
+            "description": "Supported lines. Word requests include supported words; gaps are valid. Boxes use final page coordinates and optional local rotation r."
+          },
+          "bbox": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BBox"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Single box around all lines; omitted when no reliable box exists"
+          }
+        },
+        "type": "object",
+        "required": [
+          "lines"
+        ],
+        "title": "FormTextGrounding",
+        "description": "Supported text with half-open UTF-8 byte spans into the complete property string."
       },
       "FormsResult": {
         "properties": {
@@ -11299,7 +13775,7 @@
           "pages"
         ],
         "title": "FormsResult",
-        "description": "Per-page form analysis results (one entry per page)."
+        "description": "Beta: per-page form analysis results; node types the calling SDK predates are left out."
       },
       "FormsResultPage": {
         "properties": {
@@ -11332,6 +13808,21 @@
             "title": "Page Height",
             "description": "Height of the page in points"
           },
+          "detected_form_types": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detected Form Types",
+            "description": "Form types detected on the page (e.g. 'w2', 'other'), or null if not a form"
+          },
           "forms": {
             "items": {
               "$ref": "#/components/schemas/Form"
@@ -11355,6 +13846,139 @@
         ],
         "title": "FormsResultPage",
         "description": "Forms found on one page. Pages without form content have an empty forms list."
+      },
+      "GroundedChar": {
+        "properties": {
+          "span": {
+            "prefixItems": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "integer"
+              }
+            ],
+            "type": "array",
+            "maxItems": 2,
+            "minItems": 2,
+            "title": "Span",
+            "description": "`[start, end)` UTF-8 byte span in the complete source property string"
+          },
+          "bbox": {
+            "$ref": "#/components/schemas/BBox",
+            "description": "Character bounding box"
+          }
+        },
+        "type": "object",
+        "required": [
+          "span",
+          "bbox"
+        ],
+        "title": "GroundedChar",
+        "description": "One grounded character: a `[start, end)` span in the source text and its bbox."
+      },
+      "GroundedLine": {
+        "properties": {
+          "span": {
+            "prefixItems": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "integer"
+              }
+            ],
+            "type": "array",
+            "maxItems": 2,
+            "minItems": 2,
+            "title": "Span",
+            "description": "`[start, end)` UTF-8 byte span in the complete source property string"
+          },
+          "bbox": {
+            "$ref": "#/components/schemas/BBox",
+            "description": "Line bounding box"
+          },
+          "words": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/GroundedWord"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Words",
+            "description": "Per-word grounding within the line, when available"
+          }
+        },
+        "type": "object",
+        "required": [
+          "span",
+          "bbox"
+        ],
+        "title": "GroundedLine",
+        "description": "One grounded line of text with an optional per-word breakdown."
+      },
+      "GroundedWord": {
+        "properties": {
+          "span": {
+            "prefixItems": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "integer"
+              }
+            ],
+            "type": "array",
+            "maxItems": 2,
+            "minItems": 2,
+            "title": "Span",
+            "description": "`[start, end)` UTF-8 byte span in the complete source property string"
+          },
+          "bbox": {
+            "$ref": "#/components/schemas/BBox",
+            "description": "Word bounding box"
+          },
+          "chars": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/GroundedChar"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chars",
+            "description": "Per-character grounding within the word, present when `granular_bboxes` includes 'char' (Agentic Plus only). Boxes follow the glyph advances when available, otherwise they divide the word box evenly."
+          },
+          "char_geometry": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "glyph_advances"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Char Geometry",
+            "description": "Set to 'glyph_advances' when supplied glyph advances positioned every character box. An absent marker leaves the positioning method unknown. Older outputs can omit it, and joined words can combine glyph-positioned and interpolated boxes."
+          }
+        },
+        "type": "object",
+        "required": [
+          "span",
+          "bbox"
+        ],
+        "title": "GroundedWord",
+        "description": "One grounded word: a `[start, end)` span in the source text and its bbox."
       },
       "HTTPValidationError": {
         "properties": {
@@ -11534,6 +14158,18 @@
             "type": "string",
             "title": "Url",
             "description": "URL to the image"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description",
+            "description": "Agentic Max: a short generated description of the chart or diagram this image holds. Model-written, not printed on the page; absent when not generated"
           }
         },
         "type": "object",
@@ -11620,6 +14256,33 @@
               }
             ],
             "description": "Bounding box of the image on its page"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label",
+            "description": "Layout class of the region a layout image was cut from: 'chart', 'table', 'image' or 'seal'. Null for other images."
+          },
+          "sublabels": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sublabels",
+            "description": "Figure classes of the region a layout image was cut from, e.g. ['line_chart'] or ['logo']; empty when the region has no figure classification. Null for other images."
           }
         },
         "type": "object",
@@ -11920,11 +14583,18 @@
         "description": "Crop box boundaries for processing only a portion of each page.\n\nAll values are ratios from 0 to 1, where (0,0) is the top-left corner and (1,1) is\nthe bottom-right corner. For example, to process only the top half of each page,\nset bottom=0.5 (keeping top=0, left=0, right=1)."
       },
       "LlamaParseFastOptions": {
-        "properties": {},
+        "properties": {
+          "preserve_typographic_punctuation": {
+            "type": "boolean",
+            "title": "Preserve Typographic Punctuation",
+            "description": "Keep curly quotes, dashes and minus signs from the PDF text layer instead of ASCII forms.",
+            "default": false
+          }
+        },
         "additionalProperties": false,
         "type": "object",
         "title": "LlamaParseFastOptions",
-        "description": "Options for fast tier parsing (rule-based, no AI).\n\nFast tier uses deterministic algorithms for text extraction without AI enhancement.\nIt's the fastest and most cost-effective option, best suited for simple documents\nwith standard layouts. Currently has no configurable options but reserved for\nfuture expansion."
+        "description": "Options for fast tier parsing (rule-based, no AI).\n\nFast tier uses deterministic algorithms for text extraction without AI enhancement.\nIt's the fastest and most cost-effective option, best suited for simple documents\nwith standard layouts."
       },
       "LlamaParseHtmlOptions": {
         "properties": {
@@ -12184,7 +14854,34 @@
               }
             ],
             "title": "Inline Images",
-            "description": "Embed images directly in markdown as base64 data URIs instead of extracting them as separate files. Useful for self-contained markdown output"
+            "description": "Include Markdown image tags that reference the saved image files. The files are saved as `layout` images; get their download URLs with `expand=images_content_metadata`"
+          },
+          "diagrams_as_images": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Diagrams As Images",
+            "description": "Show transcribed diagrams as Markdown images with their descriptions as alt text",
+            "examples": [
+              true
+            ]
+          },
+          "charts_as_images": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Charts As Images",
+            "description": "Show each chart as a Markdown image of its `layout` crop, with its description as alt text"
           }
         },
         "additionalProperties": false,
@@ -12241,6 +14938,26 @@
             "title": "Extract Printed Page Number",
             "description": "Extract the printed page number as it appears in the document (e.g., 'Page 5 of 10', 'v', 'A-3'). Useful for referencing original page numbers"
           },
+          "watermark_handling": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "move_to_end",
+                  "move_to_start",
+                  "remove"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Watermark Handling",
+            "description": "What to do with watermark text stamped across the page (e.g., 'CONFIDENTIAL', 'DRAFT'): 'move_to_end' (default) keeps it as the last block of the page's markdown, 'move_to_start' as the first block, and 'remove' drops it. The text output follows the same choice where the watermark is a line of its own in the PDF text layer. In every mode the detected text is reported in the page's `watermark` metadata. Requires version 2026-09-28 or later on the cost_effective, agentic, and agentic_plus tiers; ignored otherwise",
+            "examples": [
+              "remove"
+            ]
+          },
           "images_to_save": {
             "anyOf": [
               {
@@ -12282,12 +14999,13 @@
               "enum": [
                 "cell",
                 "line",
-                "word"
+                "word",
+                "char"
               ]
             },
             "type": "array",
             "title": "Granular Bboxes",
-            "description": "Bounding-box granularity levels to compute for the parse. 'word' computes one bounding box per detected word; 'line' computes one per text line; 'cell' computes one per table cell. Multiple levels can be requested. Empty list (default) disables granular bboxes — only item-level layout boxes are returned on the result. When set, the computed boxes are not inlined on the result items; they are written to a separate `grounded_items` sidecar (JSONL, one row per page) and exposed as `result_content_metadata.grounded_items` (a presigned download URL) on the parse result. Each row matches the `GroundedJsonItem` shape.",
+            "description": "Bounding-box granularity levels to compute for the parse. 'word' computes one bounding box per detected word; 'line' computes one per text line; 'cell' computes one per table cell; 'char' adds one box per character inside each grounded word (`chars` on each word), available on the `agentic_plus` tier only. Multiple levels can be requested. Empty list (default) disables granular bboxes — only item-level layout boxes are returned on the result. When set, the computed boxes are not inlined on the result items; they are written to a separate `grounded_items` sidecar (JSONL, one row per page) and exposed as `result_content_metadata.grounded_items` (a presigned download URL) on the parse result. Each row matches the `GroundedJsonItem` shape.",
             "examples": [
               [
                 "word",
@@ -12307,6 +15025,22 @@
             ],
             "title": "Save Output Pdf",
             "description": "Save a PDF copy of the parsed document, retrievable via `expand=output_pdf_content_metadata`. Not produced for spreadsheet, plain-text, or audio inputs"
+          },
+          "max_rows_per_table": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 10
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Rows Per Table",
+            "description": "Most rows in one table of a sheet, its repeated header row included. A longer sheet comes back split across consecutive pages, each starting with the sheet's first row as its header. Applies to spreadsheet inputs (CSV, TSV, XLSX)",
+            "examples": [
+              50
+            ]
           }
         },
         "additionalProperties": false,
@@ -12355,6 +15089,21 @@
       },
       "LlamaParsePresentationOptions": {
         "properties": {
+          "include_hidden_slides": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Include Hidden Slides",
+            "description": "Include hidden PPTX slides in the output. Omitted or false skips hidden slides.",
+            "examples": [
+              true
+            ]
+          },
           "out_of_bounds_content": {
             "anyOf": [
               {
@@ -12600,6 +15349,18 @@
             ],
             "title": "Include Hidden Sheets",
             "description": "Parse hidden sheets in addition to visible ones. By default, hidden sheets are skipped"
+          },
+          "extract_cell_styles": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Extract Cell Styles",
+            "description": "Keep cell styling from .xlsx, .xlsm and .xls sheets. Bold, italic, strikethrough and underline are marked in table cells: &lt;b&gt;, &lt;i&gt;, &lt;s&gt;, &lt;u&gt; in HTML tables, which also carry text and background colors as the cell's style, and **, *, ~~, &lt;u&gt; in Markdown tables. Every styled cell is also listed on table items as cell_styles"
           }
         },
         "additionalProperties": false,
@@ -12857,7 +15618,7 @@
               }
             ],
             "title": "Base In Seconds",
-            "description": "Base timeout for the job in seconds (max 7200 = 2 hours). This is the minimum time allowed regardless of document size"
+            "description": "Base timeout for the job in seconds (max 7200 = 2 hours). This is the minimum time allowed regardless of document size. A value below 120 is treated as 120"
           },
           "extra_time_per_page_in_seconds": {
             "anyOf": [
@@ -12871,7 +15632,7 @@
               }
             ],
             "title": "Extra Time Per Page In Seconds",
-            "description": "Additional timeout per page in seconds (max 300 = 5 minutes). Total timeout = base + (this value × page count)"
+            "description": "Additional timeout per page in seconds (max 300 = 5 minutes). Total timeout = base + (this value × page count). Applies only when base_in_seconds is set"
           }
         },
         "additionalProperties": false,
@@ -13237,6 +15998,18 @@
             "title": "Printed Page Number",
             "description": "Printed page number as it appears in the document"
           },
+          "watermark": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Watermark",
+            "description": "Watermark text detected on the page (e.g., 'CONFIDENTIAL'). Only reported on version 2026-09-28 or later of the cost_effective, agentic, and agentic_plus tiers"
+          },
           "original_orientation_angle": {
             "anyOf": [
               {
@@ -13529,6 +16302,68 @@
         ],
         "title": "ParseConcernItem"
       },
+      "ParseJobDeleteConflictDetail": {
+        "properties": {
+          "reason": {
+            "type": "string",
+            "const": "job_running",
+            "title": "Reason",
+            "description": "`job_running`: cancel the job, then delete it."
+          },
+          "message": {
+            "type": "string",
+            "title": "Message",
+            "description": "The same, in words, naming the job's status where it helps."
+          }
+        },
+        "type": "object",
+        "required": [
+          "reason",
+          "message"
+        ],
+        "title": "ParseJobDeleteConflictDetail",
+        "description": "Why a parse job could not be deleted, and what to do about it."
+      },
+      "ParseJobDeleteConflictResponse": {
+        "properties": {
+          "detail": {
+            "$ref": "#/components/schemas/ParseJobDeleteConflictDetail"
+          }
+        },
+        "type": "object",
+        "required": [
+          "detail"
+        ],
+        "title": "ParseJobDeleteConflictResponse",
+        "description": "Body of the 409 returned when a parse job can't be deleted."
+      },
+      "ParseJobDeleteResponse": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id",
+            "description": "Identifier of the deleted parse job",
+            "examples": [
+              "pjb-aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+            ]
+          },
+          "project_id": {
+            "type": "string",
+            "title": "Project Id",
+            "description": "Project the deleted job belonged to",
+            "examples": [
+              "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "project_id"
+        ],
+        "title": "ParseJobDeleteResponse",
+        "description": "Confirmation that a parse job was deleted.\n\nA deleted job can no longer be fetched, so the response echoes back what it\nwas rather than pointing at it. Returning the identifiers instead of an\nempty body lets a caller assert on the delete it just made without a\nfollow-up request."
+      },
       "ParseJobQueryResponse": {
         "properties": {
           "items": {
@@ -13659,6 +16494,61 @@
             ],
             "title": "Error Message",
             "description": "Error details when status is FAILED"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "UNSUPPORTED_FILE_TYPE",
+                  "PDF_IS_PROTECTED",
+                  "PDF_IS_BROKEN",
+                  "OFFICE_FILE_IS_BROKEN",
+                  "SPREADSHEET_PROCESSING_ERROR",
+                  "FILE_IS_CORRUPT",
+                  "UNSUPPORTED_IMAGE_FORMAT",
+                  "FILE_IS_EMPTY",
+                  "DOCUMENT_CONVERSION_ERROR",
+                  "DOCUMENT_CONVERSION_TIMEOUT",
+                  "NO_DATA_FOUND_IN_FILE",
+                  "INVALID_PAGE_RANGE",
+                  "INPUT_FILE_NOT_FOUND",
+                  "DOCUMENT_TOO_LARGE",
+                  "PROCESSING_SIZE_LIMIT_EXCEEDED",
+                  "PAGE_FAILURE_TOLERANCE_EXCEEDED",
+                  "TIMEOUT",
+                  "JOB_EXPIRE",
+                  "CONTENT_POLICY_REFUSAL",
+                  "WORKER_CRASH",
+                  "INVALID_TIER_VERSION_COMBINATION",
+                  "AUTO_MODE_AND_COST_OPTIMIZER_CONFLICT",
+                  "URL_BAD_REQUEST",
+                  "URL_NOT_FOUND",
+                  "URL_GONE",
+                  "URL_ACCESS_FORBIDDEN",
+                  "URL_REQUIRES_AUTH",
+                  "URL_CLIENT_ERROR",
+                  "URL_TLS_ERROR",
+                  "URL_FETCH_TIMEOUT",
+                  "URL_DNS_ERROR",
+                  "URL_CONNECTION_ERROR",
+                  "URL_SERVER_ERROR",
+                  "URL_RATE_LIMITED",
+                  "INTERNAL_ERROR"
+                ]
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Code",
+            "description": "Machine-readable failure reason when status is FAILED; null if it has no code",
+            "examples": [
+              "PDF_IS_PROTECTED"
+            ]
           },
           "name": {
             "anyOf": [
@@ -13817,8 +16707,9 @@
                 "type": "string",
                 "enum": [
                   "latest",
-                  "2026-08-19",
-                  "2026-06-15"
+                  "2026-12-15",
+                  "2026-12-14",
+                  "2026-11-30"
                 ],
                 "x-enum-order-preserved": true
               },
@@ -13827,7 +16718,7 @@
               }
             ],
             "title": "Version",
-            "description": "Version for the selected tier. Use `latest`, or pin one of that tier's dated versions.\n\nCurrent `latest` by tier:\n- `fast`: `2026-06-15`\n- `cost_effective`: `2026-08-19`\n- `agentic`: `2026-08-19`\n- `agentic_plus`: `2026-08-19`\n\nFull list: `GET /api/v2/parse/versions`."
+            "description": "Version for the selected tier. Use `latest`, or pin one of that tier's dated versions.\n\nCurrent `latest` by tier:\n- `fast`: `2026-11-30`\n- `cost_effective`: `2026-12-15`\n- `agentic`: `2026-12-15`\n- `agentic_plus`: `2026-12-14`\n\nFull list: `GET /api/v2/parse/versions`."
           },
           "client_name": {
             "anyOf": [
@@ -13873,7 +16764,7 @@
             },
             "type": "array",
             "title": "Webhook Configurations",
-            "description": "Webhook endpoints for job status notifications. Multiple webhooks can be configured for different events or services"
+            "description": "Webhook endpoints for job notifications. Maximum 10 total, including webhook_configuration_ids."
           },
           "input_options": {
             "$ref": "#/components/schemas/LlamaParseInputOptions",
@@ -14041,7 +16932,7 @@
                 "type": "null"
               }
             ],
-            "description": "Form analysis result (if requested; jobs with forms=enrich only)"
+            "description": "Beta: form analysis result (if requested; jobs with forms=enrich only)"
           },
           "markdown_full": {
             "anyOf": [
@@ -14152,8 +17043,9 @@
                 "type": "string",
                 "enum": [
                   "latest",
-                  "2026-08-19",
-                  "2026-06-15"
+                  "2026-12-15",
+                  "2026-12-14",
+                  "2026-11-30"
                 ],
                 "x-enum-order-preserved": true
               },
@@ -14162,7 +17054,7 @@
               }
             ],
             "title": "Version",
-            "description": "Version for the selected tier. Use `latest`, or pin one of that tier's dated versions.\n\nCurrent `latest` by tier:\n- `fast`: `2026-06-15`\n- `cost_effective`: `2026-08-19`\n- `agentic`: `2026-08-19`\n- `agentic_plus`: `2026-08-19`\n\nFull list: `GET /api/v2/parse/versions`."
+            "description": "Version for the selected tier. Use `latest`, or pin one of that tier's dated versions.\n\nCurrent `latest` by tier:\n- `fast`: `2026-11-30`\n- `cost_effective`: `2026-12-15`\n- `agentic`: `2026-12-15`\n- `agentic_plus`: `2026-12-14`\n\nFull list: `GET /api/v2/parse/versions`."
           },
           "client_name": {
             "anyOf": [
@@ -14204,11 +17096,11 @@
           },
           "webhook_configurations": {
             "items": {
-              "$ref": "#/components/schemas/LlamaParseWebhookConfiguration"
+              "$ref": "#/components/schemas/StoredParseWebhookConfiguration"
             },
             "type": "array",
             "title": "Webhook Configurations",
-            "description": "Webhook endpoints for job status notifications. Multiple webhooks can be configured for different events or services"
+            "description": "Webhook endpoints for job notifications. Maximum 10 total, including webhook_configuration_ids."
           },
           "input_options": {
             "$ref": "#/components/schemas/LlamaParseInputOptions",
@@ -14264,6 +17156,8 @@
             "items": {
               "type": "string",
               "enum": [
+                "2026-11-30",
+                "2026-11-12",
                 "2026-06-15",
                 "2025-12-11"
               ],
@@ -14277,6 +17171,17 @@
             "items": {
               "type": "string",
               "enum": [
+                "2026-12-15",
+                "2026-12-10",
+                "2026-12-07",
+                "2026-12-01",
+                "2026-11-30",
+                "2026-11-24",
+                "2026-11-22",
+                "2026-11-09",
+                "2026-11-05",
+                "2026-10-30",
+                "2026-09-28",
                 "2026-08-19",
                 "2026-08-11",
                 "2026-08-08",
@@ -14303,6 +17208,23 @@
             "items": {
               "type": "string",
               "enum": [
+                "2026-12-15",
+                "2026-12-10",
+                "2026-12-07",
+                "2026-12-01",
+                "2026-11-30",
+                "2026-11-22",
+                "2026-11-09",
+                "2026-11-05",
+                "2026-10-30",
+                "2026-10-16",
+                "2026-10-15",
+                "2026-09-29",
+                "2026-09-28",
+                "2026-09-24",
+                "2026-09-13",
+                "2026-09-09",
+                "2026-09-07",
                 "2026-08-19",
                 "2026-07-24",
                 "2026-07-23",
@@ -14357,6 +17279,26 @@
             "items": {
               "type": "string",
               "enum": [
+                "2026-12-14",
+                "2026-12-12",
+                "2026-12-11",
+                "2026-11-30",
+                "2026-11-27",
+                "2026-11-26",
+                "2026-11-19",
+                "2026-11-18",
+                "2026-11-17",
+                "2026-11-16",
+                "2026-11-11",
+                "2026-11-10",
+                "2026-11-07",
+                "2026-11-02",
+                "2026-10-28",
+                "2026-10-26",
+                "2026-10-20",
+                "2026-09-28",
+                "2026-09-24",
+                "2026-09-11",
                 "2026-08-19",
                 "2026-07-08",
                 "2026-06-18",
@@ -14637,6 +17579,18 @@
             "title": "Organization Id",
             "description": "The organization the project belongs to."
           },
+          "external_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "External Id",
+            "description": "Caller-assigned external tenant ID, unique within the organization."
+          },
           "is_default": {
             "type": "boolean",
             "title": "Is Default",
@@ -14904,11 +17858,80 @@
             "maxItems": 500,
             "minItems": 1,
             "title": "Categories",
-            "description": "Categories to split documents into."
+            "description": "Categories to split documents into. Names must be unique; 'uncategorized' is reserved unless allow_uncategorized is 'forbid'."
           },
           "splitting_strategy": {
             "$ref": "#/components/schemas/SplitStrategy",
             "description": "Strategy for splitting documents."
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version",
+            "description": "Split version to run. Omit for the current release. Preview versions are selectable by name and never resolved automatically.",
+            "examples": [
+              "latest",
+              "1.1.0"
+            ]
+          },
+          "parse_tier": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "fast",
+                  "cost_effective",
+                  "agentic",
+                  "agentic_plus"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parse Tier",
+            "description": "Parse tier used to read the document before splitting. Defaults to fast. Ignored when a completed parse job is supplied as file_input.",
+            "examples": [
+              "fast",
+              "cost_effective"
+            ]
+          },
+          "parse_config_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parse Config Id",
+            "description": "Saved parse configuration ID to control how the document is parsed before splitting. Takes precedence over parse_tier. Configurations that restrict pages (`target_pages` or `max_pages` on the parse configuration) are rejected: split results number pages relative to the full document. Ignored when a completed parse job is supplied as file_input.",
+            "examples": [
+              "cfg-11111111-2222-3333-4444-555555555555"
+            ]
+          },
+          "target_pages": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Pages",
+            "description": "Comma-separated page numbers or ranges to split (1-based). Pages are split in the order listed. Omit to split all pages. Requires a completed parse job as file_input.",
+            "examples": [
+              "1,3,5-7",
+              "1-3,8-10"
+            ]
           }
         },
         "type": "object",
@@ -14917,6 +17940,42 @@
         ],
         "title": "SplitConfiguration",
         "description": "Split configuration with categories and splitting strategy."
+      },
+      "SplitConfigurationWarning": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "catch_all_category",
+              "missing_description",
+              "near_duplicate_name",
+              "near_duplicate_description"
+            ],
+            "title": "Code",
+            "description": "Rule that produced the warning."
+          },
+          "message": {
+            "type": "string",
+            "title": "Message",
+            "description": "What is ambiguous and how to fix it."
+          },
+          "category_names": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Category Names",
+            "description": "Names of the categories the warning concerns."
+          }
+        },
+        "type": "object",
+        "required": [
+          "code",
+          "message",
+          "category_names"
+        ],
+        "title": "SplitConfigurationWarning",
+        "description": "Advisory finding about split categories; the job still runs."
       },
       "SplitCreateRequest": {
         "properties": {
@@ -15154,6 +18213,58 @@
             "$ref": "#/components/schemas/SplitStrategy",
             "description": "Strategy used for splitting."
           },
+          "warnings": {
+            "items": {
+              "$ref": "#/components/schemas/SplitConfigurationWarning"
+            },
+            "type": "array",
+            "title": "Warnings",
+            "description": "Advisory findings about the categories this job uses; empty when none."
+          },
+          "parse_tier": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parse Tier",
+            "description": "Parse tier requested for this job, if any."
+          },
+          "parse_config_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parse Config Id",
+            "description": "Saved parse configuration ID requested for this job, if any."
+          },
+          "target_pages": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Pages",
+            "description": "Page selection requested for this job, if any."
+          },
+          "version": {
+            "type": "string",
+            "title": "Version",
+            "description": "Split version used for this job.",
+            "examples": [
+              "1.1.0"
+            ]
+          },
           "status": {
             "type": "string",
             "title": "Status",
@@ -15191,6 +18302,7 @@
           "user_id",
           "document_input_type",
           "categories",
+          "version",
           "status"
         ],
         "title": "SplitJobResponse",
@@ -15227,7 +18339,7 @@
             },
             "type": "array",
             "title": "Pages",
-            "description": "1-indexed page numbers in this split."
+            "description": "Page numbers in this segment, as numbered by the input document. For PPTX, hidden slides are skipped unless the parse config or parse job sets `input_options.presentation.include_hidden_slides`."
           },
           "confidence_category": {
             "type": "string",
@@ -15279,6 +18391,22 @@
             "examples": [
               "Start a new segment at every signature page."
             ]
+          },
+          "segment_boundary": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "document",
+                  "category"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Segment Boundary",
+            "description": "Where a new segment starts: document at each new document, category wherever the category changes. Unset means document. category requires version 1.3.0 or later."
           }
         },
         "type": "object",
@@ -15295,11 +18423,80 @@
             "maxItems": 500,
             "minItems": 1,
             "title": "Categories",
-            "description": "Categories to split documents into."
+            "description": "Categories to split documents into. Names must be unique; 'uncategorized' is reserved unless allow_uncategorized is 'forbid'."
           },
           "splitting_strategy": {
             "$ref": "#/components/schemas/SplitStrategy",
             "description": "Strategy for splitting documents."
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version",
+            "description": "Split version to run. Omit for the current release. Preview versions are selectable by name and never resolved automatically.",
+            "examples": [
+              "latest",
+              "1.1.0"
+            ]
+          },
+          "parse_tier": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "fast",
+                  "cost_effective",
+                  "agentic",
+                  "agentic_plus"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parse Tier",
+            "description": "Parse tier used to read the document before splitting. Defaults to fast. Ignored when a completed parse job is supplied as file_input.",
+            "examples": [
+              "fast",
+              "cost_effective"
+            ]
+          },
+          "parse_config_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parse Config Id",
+            "description": "Saved parse configuration ID to control how the document is parsed before splitting. Takes precedence over parse_tier. Configurations that restrict pages (`target_pages` or `max_pages` on the parse configuration) are rejected: split results number pages relative to the full document. Ignored when a completed parse job is supplied as file_input.",
+            "examples": [
+              "cfg-11111111-2222-3333-4444-555555555555"
+            ]
+          },
+          "target_pages": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Pages",
+            "description": "Comma-separated page numbers or ranges to split (1-based). Pages are split in the order listed. Omit to split all pages. Requires a completed parse job as file_input.",
+            "examples": [
+              "1,3,5-7",
+              "1-3,8-10"
+            ]
           },
           "product_type": {
             "type": "string",
@@ -15365,13 +18562,15 @@
             "type": "boolean",
             "title": "Generate Additional Metadata",
             "description": "Deprecated: controlled by `tier`. Whether to generate additional metadata (title, description) for each extracted region. Honored only on `agentic`.",
-            "default": true
+            "default": true,
+            "deprecated": true
           },
           "use_experimental_processing": {
             "type": "boolean",
             "title": "Use Experimental Processing",
             "description": "Deprecated: controlled by `tier`. Enables experimental processing. Honored only on `agentic`.",
-            "default": false
+            "default": false,
+            "deprecated": true
           },
           "flatten_hierarchical_tables": {
             "type": "boolean",
@@ -15387,7 +18586,8 @@
             ],
             "title": "Table Merge Sensitivity",
             "description": "Deprecated: controlled by `tier`. Influences how likely similar-looking regions are merged into a single table. Honored only on `agentic`.",
-            "default": "strong"
+            "default": "strong",
+            "deprecated": true
           },
           "specialization": {
             "anyOf": [
@@ -15399,7 +18599,8 @@
               }
             ],
             "title": "Specialization",
-            "description": "Deprecated: controlled by `tier`. Optional specialization mode for domain-specific extraction. Supported values: 'financial-standard', 'financial-enhanced', 'financial-precise'. Default None uses the general-purpose pipeline. Honored only on `agentic`."
+            "description": "Deprecated: controlled by `tier`. Optional specialization mode for domain-specific extraction. Supported values: 'financial-standard', 'financial-enhanced', 'financial-precise'. Default None uses the general-purpose pipeline. Honored only on `agentic`.",
+            "deprecated": true
           },
           "product_type": {
             "type": "string",
@@ -15414,6 +18615,107 @@
         ],
         "title": "SpreadsheetV1Parameters",
         "description": "Typed parameters for a *spreadsheet v1* product configuration."
+      },
+      "StoredParseWebhookConfiguration": {
+        "properties": {
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id",
+            "description": "Webhook ID, set by the server. Send it back unchanged so a masked credential keeps this webhook's saved value.",
+            "examples": [
+              "cwh-8f3k2m9q1x7v4b6n0p5r2t8y1w3z6"
+            ]
+          },
+          "webhook_url": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^https?:"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Webhook Url",
+            "description": "HTTPS URL to receive webhook POST requests. Must be publicly accessible"
+          },
+          "webhook_headers": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Webhook Headers",
+            "description": "Custom HTTP headers to include in webhook requests. Use for authentication tokens or custom routing. Example: {'Authorization': 'Bearer xyz'}"
+          },
+          "webhook_signing_secret": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Webhook Signing Secret",
+            "description": "Shared signing secret used to sign webhook deliveries. When set, each request includes an HMAC-SHA256 signature of the request body in the 'LC-Signature' header (value 'sha256=<hex>'). Recompute the HMAC over the raw request body with this secret to verify the delivery is authentic."
+          },
+          "webhook_events": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Webhook Events",
+            "description": "Events that trigger this webhook. Options: 'parse.success' (job completed), 'parse.error' (job failed), 'parse.partial_success' (some pages failed), 'parse.pending', 'parse.running', 'parse.cancelled'. If not specified, webhook fires for all events",
+            "examples": [
+              [
+                "parse.success",
+                "parse.error"
+              ]
+            ]
+          },
+          "webhook_output_format": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "string",
+                  "json"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Webhook Output Format",
+            "description": "Format of the webhook payload body. 'string' (default) sends the payload as a JSON-encoded string; 'json' sends it as a JSON object.",
+            "examples": [
+              "json"
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "StoredParseWebhookConfiguration",
+        "description": "A webhook endpoint kept in a saved Parse configuration."
       },
       "StructuredResult": {
         "properties": {
@@ -15521,6 +18823,21 @@
             "title": "Revisions",
             "description": "Extracted revisions and comments on the page"
           },
+          "parse_concerns": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ParseConcernItem"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parse Concerns",
+            "description": "Quality concerns about page content outside any table (e.g. struck_text_not_marked, page_rows_not_in_output); absent when none were found"
+          },
           "success": {
             "type": "boolean",
             "const": true,
@@ -15538,6 +18855,108 @@
         ],
         "title": "StructuredResultPage",
         "description": "Successfully parsed page in structured items output."
+      },
+      "TableCellStyle": {
+        "properties": {
+          "cell": {
+            "type": "string",
+            "title": "Cell",
+            "description": "Cell address in the sheet, e.g. 'B3'"
+          },
+          "bold": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bold",
+            "description": "Bold text"
+          },
+          "italic": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Italic",
+            "description": "Italic text"
+          },
+          "underline": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Underline",
+            "description": "Underlined text"
+          },
+          "strikethrough": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Strikethrough",
+            "description": "Struck-through text"
+          },
+          "color": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Color",
+            "description": "Text color as lowercase #rrggbb, when not the default black"
+          },
+          "background_color": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Background Color",
+            "description": "Cell fill color as lowercase #rrggbb, when the cell is filled"
+          },
+          "runs": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/TableTextRun"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Runs",
+            "description": "A rich-text cell's runs, in order, when parts of its text differ in look"
+          }
+        },
+        "type": "object",
+        "required": [
+          "cell"
+        ],
+        "title": "TableCellStyle",
+        "description": "A styled spreadsheet cell: the facts that differ from Excel's default look."
       },
       "TableItem": {
         "properties": {
@@ -15643,6 +19062,33 @@
             ],
             "title": "Parse Concerns",
             "description": "Quality concerns detected during table extraction, indicating the table may have issues"
+          },
+          "cell_styles": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/TableCellStyle"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cell Styles",
+            "description": "Spreadsheet tables with input_options.spreadsheet.extract_cell_styles: each styled cell by address, with its text and background colors"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description",
+            "description": "Agentic Max: a short generated description of the table or of the chart it was transcribed from. Model-written, not printed on the page; absent when not generated"
           }
         },
         "type": "object",
@@ -15653,6 +19099,81 @@
           "csv"
         ],
         "title": "TableItem"
+      },
+      "TableTextRun": {
+        "properties": {
+          "text": {
+            "type": "string",
+            "title": "Text",
+            "description": "The run's text"
+          },
+          "bold": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bold",
+            "description": "Bold text"
+          },
+          "italic": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Italic",
+            "description": "Italic text"
+          },
+          "underline": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Underline",
+            "description": "Underlined text"
+          },
+          "strikethrough": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Strikethrough",
+            "description": "Struck-through text"
+          },
+          "color": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Color",
+            "description": "Text color as lowercase #rrggbb, when not the default black"
+          }
+        },
+        "type": "object",
+        "required": [
+          "text"
+        ],
+        "title": "TableTextRun",
+        "description": "One run of a rich-text spreadsheet cell: its text and the font it shows."
       },
       "TextItem": {
         "properties": {
@@ -15849,6 +19370,7 @@
                   "type": "string",
                   "enum": [
                     "extract.pending",
+                    "extract.running",
                     "extract.success",
                     "extract.error",
                     "extract.partial_success",
@@ -15880,6 +19402,11 @@
                     "batch.success",
                     "batch.error",
                     "batch.cancelled",
+                    "verify.pending",
+                    "verify.running",
+                    "verify.success",
+                    "verify.error",
+                    "verify.cancelled",
                     "unmapped_event"
                   ]
                 },

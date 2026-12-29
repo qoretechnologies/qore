@@ -103,8 +103,35 @@ public class A2aConnection inherits ConnectionProvider::HttpBasedConnection {
         return "a2a";
     }
 
+    #! returns @ref True as this connection returns a data provider with the @ref getDataProvider() method
+    bool hasDataProvider() {
+        return True;
+    }
+
+    #! returns a data provider object for this connection
+    /** No request is made: the client reads the agent card, which gives the protocol version of the agent, before its
+        first call
+
+        @param constructor_options any additional constructor options for the data provider
+
+        @return a \c A2aClientDataProvider object for this connection
+    */
+    DataProvider::AbstractDataProvider getDataProvider(*hash<auto> constructor_options) {
+        # to avoid circular dependencies, this object loads the A2aClientDataProvider module and creates the data
+        # provider object dynamically
+        load_module("A2aClientDataProvider");
+        return create_object("A2aClientDataProvider::A2aClientDataProvider", getAsync(False));
+    }
+
+    #! Sets child data provider capabilities
+    private setChildCapabilities() {
+        children_can_support_apis = True;
+        children_can_support_observers = True;
+    }
+
     #! returns an @ref A2aClient object
-    /** @param connect if \c True, then the agent card is fetched on connection
+    /** @param connect if \c True, then the agent card is fetched on connection; if not, the client fetches it before
+        its first call, as it gives the protocol version of the agent
         @param rtopts this connection type does not accept any runtime options, so this parameter is ignored
 
         @return an @ref A2aClient object
@@ -120,6 +147,7 @@ public class A2aConnection inherits ConnectionProvider::HttpBasedConnection {
 
         hash<auto> client_opts = real_opts - "url";
         client_opts.url = http_url;
+        client_opts.detect_version = True;
 
         A2aClient client(http_url, client_opts);
 
@@ -131,7 +159,8 @@ public class A2aConnection inherits ConnectionProvider::HttpBasedConnection {
     }
 
     #! Returns an A2A client backed by HttpClientIo
-    /** @param connect if \c True, then the agent card is fetched before returning
+    /** @param connect if \c True, then the agent card is fetched before returning; if not, the client fetches it
+        before its first call, as it gives the protocol version of the agent
         @param rtopts this connection type does not accept runtime options
 
         @return an async-I/O-capable @ref A2aClient object

@@ -34,6 +34,39 @@ consumer on the `Socket` waits with a timeout.
 A cancelled request that is not a tunnel is noted only for its datagrams (`cancelled_requests_`, see below); its
 dispatch releases it when it returns.
 
+## The end of a request body on a server
+
+`QoreSocketObjectQuicStreamDataPollOperation::checkData()` decides what a reader of a request body gets: the data that
+has arrived, or the end, for which `getStreamBodyIncompleteReason()` tells whether the body is complete. A body ends
+with the client's FIN, and before it when the client resets the stream (`takeStreamData()`) or the connection closes,
+which `checkData()` tests before it takes the data, so that all data is read first. ngtcp2 reports the close of a reset
+stream only once the client has acknowledged the server's own reset, and never if the connection closes first, so a
+reader is not left to wait for it (qore#9817):
+
+- `streamResetCallback()` wakes the readers when the client's reset arrives.
+- `SocketQuicServerPollOperation::reportSessionClose()` is the one place where the listener's operation ends what waits
+  for a connection that it sees closed, whatever closed it: tunnels, datagrams, readers, InputStreams.  The pass that
+  calls it runs after the packets of the poll cycle have been read; writing packets does not close a connection, and the
+  idle timeout, which a write can find, wakes the readers itself (`markClosed()`).
+- The operations that send a response read the packets of every connection of the listener in its place, so they end the
+  reads of a connection that closed as well (`endDispatch()`).  `QuicSession::endReads()` wakes the readers once for
+  each connection, whoever calls it first.
+
+A connection closed by its idle timeout reads no more packets: ngtcp2 does not change its state then, and a late packet
+could add data to a body that was reported as incomplete.  The exception's argument tells who ended the body, so that a
+server answers 400 for a client that ended it, and 503 if it stops itself.  A drain (`drainSessions()`) closes a
+connection without marking its bodies as ended by the server (as `abort()` of the listener's operation does before it
+closes its connections, also after an error of its own), and needs no such mark: it closes only a connection that
+has no stream left in `streams_`, and `getStreamBodyIncompleteReason()` names the connection only for a stream in it.
+
+A socket that is closed while a thread reads from it aborts the read's operation before it can test the stream again.
+The thread tests the stream itself then (`QoreSocketObjectQuicStreamDataPollOperation::takeOutput()`), so that a body
+that was cut off does not end as a complete one.
+
+A reader registers before it looks at the state for the last time, and the state changes before the wake-up, so no
+wake-up is lost. The waiters are kept by the I/O identity hash of their socket and not by a reference: a session wakes
+them with its lock held, where the last reference to a reader's object must not be released.
+
 ## Datagrams
 
 Datagrams (RFC 9221, RFC 9297) have no flow control, so the receiver bounds what it keeps and drops the rest, as the

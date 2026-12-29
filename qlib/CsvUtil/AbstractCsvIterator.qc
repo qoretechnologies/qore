@@ -66,7 +66,7 @@ public namespace CsvUtil {
             not a collision even with \c "tolwr") (@since %CsvUtil 1.14)
         |\c "timezone"|@ref string_type "string"|the timezone to use when parsing dates (will be passed to @ref Qore::TimeZone::constructor())
         |\c "tolwr"|\c bool|if @ref True "True" then all header names will be converted to lower case letters
-        |\c "verify_columns"|\c bool|if @ref True "True" (the default is @ref False "False") then if a line is parsed with a different column or field count than other lines, a \c CSVFILEITERATOR-DATA-ERROR exception is thrown
+        |\c "verify_columns"|\c bool|if @ref True "True" (the default is @ref False "False") then a line that does not have the number of columns of the header or of a record type raises \c ABSTRACTCSVITERATOR-ERROR; an empty field after a separator at the end of a line counts as a column, with or without quotes, so that a header line that ends with a separator has a last column without a name, which each line must have
 
         <b>AbstractCsvIterator Single-type-only Options </b>
         |!Option|!Data Type|!Description
@@ -96,8 +96,8 @@ public namespace CsvUtil {
         \c FIELD-VALUE-ERROR names the field, its type and the line.
 
         |!Name|!Description
-        |\c "bool"|the value will be unconditionally converted to a \c bool using the @ref Qore::parse_boolean() function
-        |\c "*bool"|the value will be converted to @ref nothing if empty, otherwise it will be converted to a \c bool using the @ref Qore::parse_boolean() function
+        |\c "bool"|the value will be converted to a \c bool: the texts that @ref Util::parse_boolean_strict() "parse_boolean_strict()" takes (\c "true", \c "on", \c "yes", \c "y" and \c "enable" or \c "false", \c "off", \c "no", \c "n" and \c "disable", in upper or lower case), or a whole number in a form that \c "int" takes, where \c 0 is @ref False "False"; any other value, also an empty value, raises \c FIELD-VALUE-ERROR
+        |\c "*bool"|the value will be converted to @ref nothing if empty, otherwise it will be converted to a \c bool as for \c "bool"
         |\c "int"|the value will be converted to an @ref integer "integer" using the @ref Qore::int() function; a value that is not an integer, also an empty value, raises \c FIELD-VALUE-ERROR
         |\c "*int"|the value will be converted to @ref nothing if empty, otherwise it will be converted to an @ref integer "integer" using the @ref Qore::int() function
         |\c "float"|the value will be converted to a @ref float "floating-point value" using the @ref Qore::float() function; a value that is not a number, also an empty value, raises \c FIELD-VALUE-ERROR
@@ -106,7 +106,7 @@ public namespace CsvUtil {
         |\c "*number"|the value will be converted to @ref nothing if empty, otherwise it will be converted to an @ref number "arbitrary-precision number value" using the @ref Qore::number() function
         |\c "string"|(the default) the value remains a string; no transformation is done on the input data
         |\c "*string"|the value will be converted to @ref nothing if empty, otherwise, it remains a string
-        |\c "date"|an empty value is \c 1970-01-01Z; otherwise dates are parsed directly with the @ref Qore::date() function (and therefore are tagged automatically with the current @ref time_zones "time zone"); to specify another date format, use the @ref abstractcsviterator_option_field_hash "hash format" documented below
+        |\c "date"|an empty value raises \c FIELD-VALUE-ERROR; otherwise dates are parsed directly with the @ref Qore::date() function (and therefore are tagged automatically with the current @ref time_zones "time zone"); to specify another date format, use the @ref abstractcsviterator_option_field_hash "hash format" documented below
         |\c "*date"|the value will be converted to @ref nothing if empty, otherwise dates are parsed directly with the @ref Qore::date() function (and therefore are tagged automatically with the current @ref time_zones "time zone"); to specify another date format, use the @ref abstractcsviterator_option_field_hash "hash format" documented below
 
         @subsection abstractcsviterator_option_field_hash Option Field Hash
@@ -165,6 +165,16 @@ public namespace CsvUtil {
                 "verify_columns": C_OPT1|C_OPT2,
             };
 
+            #! the usual texts of boolean values, so that most values need no regular expression
+            const hash<string, bool> BoolValues = {
+                "true": True,
+                "false": False,
+                "True": True,
+                "False": False,
+                "1": True,
+                "0": False,
+            };
+
             # field separator
             string separator = ",";
 
@@ -189,7 +199,7 @@ public namespace CsvUtil {
             # the @ref Qore::TimeZone to use when parsing dates (default: current time zone)
             *TimeZone timezone;
 
-            # verify the column count for every row; if a row does not match, then throw a \c CSVFILEITERATOR-DATA-ERROR exception
+            # verify the column count for every row; a row that does not match raises \c ABSTRACTCSVITERATOR-ERROR
             bool checkElementCounts = False;
 
             # getRecord/getValue returns extended hash
@@ -228,6 +238,14 @@ public namespace CsvUtil {
             # fake specs based on the first non-header row
             bool fakeHeaderNames;
 
+            #! The number of columns if the header line ends with a separator, so that the last one has no name, or 0
+            /** set only if the column counts are verified (qore#10409)
+            */
+            int unnamed_column = 0;
+
+            #! The offset of the last characters of a line, as many as the separator has
+            int separator_offset = -1;
+
             #! the eol marker, if any
             *string eol;
 
@@ -243,6 +261,7 @@ public namespace CsvUtil {
             @throw ABSTRACTCSVITERATOR-ERROR invalid or unknown option; invalid data type for option;
             \c "header-names" is @ref True "True" \c "headers" is also present; unknown field type; a header name
             given with the \c "headers" option has a NUL character
+            @throw TZINFO-ERROR a \c "timezone" option or field attribute is an integer UTC offset of a day or more
          */
         constructor(AbstractLineIterator li, *hash<auto> opts): CsvHelper("ABSTRACTCSVITERATOR-ERROR") {
             lineIterator = li;
@@ -265,6 +284,8 @@ public namespace CsvUtil {
             @param li source line iterator
             @param spec a hash of field and type definition; see @ref abstractcsviterator_option_field_hash for more information
             @param opts a hash of optional options; see @ref abstractcsviterator_options for more information
+
+            @throw TZINFO-ERROR a \c "timezone" option or field attribute is an integer UTC offset of a day or more
          */
         # NOTE: when declared as *hash then always calls this constructor
         constructor(AbstractLineIterator li, hash<auto> spec, hash<auto> opts): CsvHelper("ABSTRACTCSVITERATOR-ERROR") {
@@ -324,6 +345,8 @@ public namespace CsvUtil {
                             throw errname, sprintf("expecting a string value to option %s; got %s (type %s) instead", DataProvider::AbstractDataProvider::getErrorName(i.key), DataProvider::AbstractDataProvider::getErrorValue(i.value), i.value.type());
                         if (key == "number_format") {
                             checkNumberFormat(i.value, "option \"number_format\"");
+                        } else if (key == "separator") {
+                            separator_offset = -i.value.length();
                         }
                         self{key} = i.value;
                         break;
@@ -449,14 +472,18 @@ public namespace CsvUtil {
             # add missing m_specs from headers
             string k = m_specs.firstKey();
             if (m_specs{k}) {
-                m_resolve_by_count{m_specs{k}.size()} = select m_resolve_by_count{m_specs{k}.size()}, $1 != k;
+                # the count is that of the fields, or one more for the last column of a header read before
+                foreach string cnt in (keys m_resolve_by_count) {
+                    m_resolve_by_count{cnt} = select m_resolve_by_count{cnt}, $1 != k;
+                }
             }
             m_resolve_by_idx{k} = adjustFieldsFromHeaders(k, headers, True);
 
-            if (!m_resolve_by_count{headers.size()}) {
-                m_resolve_by_count{headers.size()} = ();
+            int cnt = unnamed_column ? unnamed_column : headers.size();
+            if (!m_resolve_by_count{cnt}) {
+                m_resolve_by_count{cnt} = ();
             }
-            push m_resolve_by_count{headers.size()}, k;
+            push m_resolve_by_count{cnt}, k;
             checkSourceRowCollision();
         }
 
@@ -482,9 +509,17 @@ public namespace CsvUtil {
                         if (!lineIterator.next())
                             return False;
 
+                        record_start_line = lineIterator.index();
+                        unnamed_column = 0;
                         list<*string> l = getLineAndSplit();
                         if (!l)
                             return False;
+                        # the column after a separator at the end of the header line is counted, but it has no name
+                        # and is no field
+                        if (checkElementCounts && endsWithSeparator()) {
+                            unnamed_column = l.size();
+                            pop l;
+                        }
                         prepareFieldsFromHeaders(l);
                     }
                     # skip the rest of the header rows
@@ -791,6 +826,25 @@ while (i.next()) {
             return val;
         }
 
+        #! Returns the value of a \c "bool" field
+        /** @param type the field type for the exception
+            @param val the value; a text that is no boolean value is not taken as @ref False "False", and a whole number
+            is read in every form that \c "int" takes
+
+            @throw FIELD-VALUE-ERROR the value is no boolean value
+        */
+        private static bool parseBool(string type, string val) {
+            *bool b = parse_boolean_strict(val);
+            if (exists b) {
+                return b;
+            }
+            if (!is_int(val)) {
+                throw "FIELD-VALUE-ERROR", sprintf("invalid %s value: %s", type,
+                    DataProvider::AbstractDataProvider::getErrorValue(val));
+            }
+            return number(val) != 0;
+        }
+
         private auto handleType(hash<auto> fh, *string val) {
             auto rv;
             string type = fh.type;
@@ -807,8 +861,9 @@ while (i.next()) {
             }
 
             # an empty value, and the fields after the last value of a line with fewer values than the fields, have
-            # no value; a numeric field that is not optional needs one (qore#7935)
-            if (val.empty() && (type == "int" || type == "float" || type == "number")) {
+            # no value; a field of these types that is not optional needs one (qore#7935, qore#10410, qore#10411)
+            if (val.empty() && (type == "int" || type == "float" || type == "number" || type == "date"
+                || type == "bool")) {
                 throw "FIELD-VALUE-ERROR", sprintf("no %s value", type);
             }
 
@@ -878,24 +933,20 @@ while (i.next()) {
                     break;
                 }
                 case "date": {
-                    if (val.empty())
-                        rv = 1970-01-01Z;
-                    else {
-                        TimeZone tz;
-                        if (fh.timezone)
-                            tz = fh.timezone;
-                        else if (timezone)
-                            tz = timezone;
-                        *string fmt = fh.format ?? date_format;
-                        if (fmt)
-                            rv = tz ? tz.date(val, fmt) : date(val, fmt);
-                        else
-                            rv = tz ? tz.date(val) : date(val);
-                    }
+                    TimeZone tz;
+                    if (fh.timezone)
+                        tz = fh.timezone;
+                    else if (timezone)
+                        tz = timezone;
+                    *string fmt = fh.format ?? date_format;
+                    if (fmt)
+                        rv = tz ? tz.date(val, fmt) : date(val, fmt);
+                    else
+                        rv = tz ? tz.date(val) : date(val);
                     break;
                 }
                 case "bool": {
-                    rv = parse_boolean(val);
+                    rv = BoolValues{val} ?? parseBool(type, val);
                     break;
                 }
                 default:
@@ -915,9 +966,6 @@ while (i.next()) {
         */
         private auto handleMask(hash<auto> fh, string type, *string val) {
             if (type == "date") {
-                if (val.empty()) {
-                    return 1970-01-01Z;
-                }
                 *TimeZone tz = fh.timezone ?? timezone;
                 *date rv = tz
                     ? ValueMask::parseDate(val, fh.mask, tz, fh.mask_kind)
@@ -947,8 +995,40 @@ while (i.next()) {
         }
 
         #! Read line split by separator/quote into list
+        /** An empty field after a separator at the end of the line is in the list only if the column counts are
+            verified: the split drops it, and a line without it has the wrong count (qore#10409)
+        */
         private list<*string> getLineAndSplit() {
-            return lineIterator.getSplitLine(separator, quote, eol, ignoreWhitespace, quote_escape);
+            if (!checkElementCounts) {
+                return lineIterator.getSplitLine(separator, quote, eol, ignoreWhitespace, quote_escape);
+            }
+            list<*string> l = lineIterator.getSplitLine(separator, quote, eol, ignoreWhitespace, quote_escape);
+            if (lineIterator.getValue().substr(separator_offset) == separator && endsWithSeparator()) {
+                push l, "";
+            }
+            if (unnamed_column && l.size() == unnamed_column && !l.last().empty()) {
+                throw errname, sprintf("The last column on line %d has a value, but no name in the header (record: %s)",
+                    lineNumber(), DataProvider::AbstractDataProvider::getErrorValue(l));
+            }
+            return l;
+        }
+
+        #! Returns True if the current record ends with a separator, so that an empty field without quotes follows it
+        private bool endsWithSeparator() {
+            string line = lineIterator.getValue();
+            if (line.substr(separator_offset) != separator) {
+                return False;
+            }
+            if (separator_offset == -1) {
+                return True;
+            }
+            # the end of the line can be the end of a field and a part of a separator: with ";;", the line "1;;;" has
+            # the fields "1" and ";"; the last line of a record with several lines starts in a quoted field
+            if (lineIterator.index() != record_start_line) {
+                line = quote + line;
+            }
+            return line.split(separator, quote, ignoreWhitespace, True, quote_escape).size()
+                > line.split(separator, quote, ignoreWhitespace, False, quote_escape).size();
         }
 
         #! Returns cached split fields for the current record, splitting once on demand

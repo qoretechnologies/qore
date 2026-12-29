@@ -910,6 +910,9 @@ constexpr uint16_t QORE_AOT_BATCH_AOT8_VERSION = 59;
 //!        untyped initializer must produce a value even when evaluated again at startup (qore#10189)
 //! The shared format version for the changes of the AOT9 batch (see v60 above).
 constexpr uint16_t QORE_AOT_BATCH_AOT9_VERSION = 60;
+//! v61 stores class hashes made from the declarations of constants.  The same source in an earlier image
+//! can have another hash depending on which initializer was resolved first (qore#10212).
+constexpr uint16_t QORE_AOT_CLASS_CONSTANT_SIGNATURE_VERSION = 61;
 //! First format version whose IR and native code check the limits of sandboxed code between the elements of an operator
 //! (see v60 above, qore#10192)
 constexpr uint16_t QORE_AOT_ELEMENT_LIMITS_VERSION = QORE_AOT_BATCH_AOT9_VERSION;
@@ -1034,10 +1037,10 @@ constexpr uint16_t QORE_AOT_TYPED_RELEASE_OWNED_TEMP_VERSION = QORE_AOT_BATCH_AO
 //! initial_assignment byte of the defining write of a read-only local (qore#9952)
 //! Old compiled artifacts must be rebuilt (see v59 above): the reader refuses v58 and older images the same way; the
 //! CAST_CLASS records of a v59 image can have the path of the cast's type
-//! Old compiled artifacts must be rebuilt (see v60 above): the reader refuses v59 and older images the same way; the
+//! Rebuild v60 and older images for the new class signatures (v61, qore#10212).  The
 //! code of a v59 image can iterate the elements of a buffer that is the source of map or select,
 //! and does not check the limits of sandboxed code between the elements of its operators (qore#10192)
-constexpr uint16_t QORE_AOT_BINARY_MIN_VERSION = QORE_AOT_BATCH_AOT9_VERSION;
+constexpr uint16_t QORE_AOT_BINARY_MIN_VERSION = QORE_AOT_CLASS_CONSTANT_SIGNATURE_VERSION;
 //! Member-flags bit of an instance member of a CLASSES record: the member's initialization expression needs an object
 //! (it refers to self, a member or a method of the object, or starts a background expression in its context; see
 //! QoreParseObjectUseRecorder, qore#8987)
@@ -1251,7 +1254,7 @@ static_assert(QORE_AOT_TEMP_SCOPES_VERSION == QORE_AOT_BATCH_AN_VERSION,
 constexpr uint16_t QORE_AOT_LOCAL_UNWIND_LOCATIONS_VERSION = 51;
 static_assert(QORE_AOT_LOCAL_UNWIND_LOCATIONS_VERSION == QORE_AOT_BATCH_AO_VERSION,
     "the format changes of batch AO share one format version (v51)");
-constexpr uint16_t QORE_AOT_BINARY_VERSION = QORE_AOT_BATCH_AOT9_VERSION;
+constexpr uint16_t QORE_AOT_BINARY_VERSION = QORE_AOT_CLASS_CONSTANT_SIGNATURE_VERSION;
 static_assert(QORE_AOT_EXIT_RESTORE_VERSION == QORE_AOT_BATCH_AOT_IDENTITY2_VERSION
     && QORE_AOT_TYPED_RELEASE_OWNED_TEMP_VERSION == QORE_AOT_BATCH_AOT_IDENTITY2_VERSION,
     "the format changes of the second AOT-identity batch share one format version (v53)");
@@ -1276,10 +1279,11 @@ static_assert(QORE_AOT_CLOSURE_IMPLICIT_ARGS_VERSION == QORE_AOT_BATCH_AOT7_VERS
     && QORE_AOT_LVPATH_INITIAL_ASSIGNMENT_VERSION == QORE_AOT_BATCH_AOT7_VERSION,
     "the format changes of the AOT7 batch share one format version (v58)");
 static_assert(QORE_AOT_ELEMENT_LIMITS_VERSION == QORE_AOT_BATCH_AOT9_VERSION
-    && QORE_AOT_CONST_UNTYPED_INIT_VERSION == QORE_AOT_BATCH_AOT9_VERSION
-    && QORE_AOT_BINARY_MIN_VERSION == QORE_AOT_BATCH_AOT9_VERSION
-    && QORE_AOT_BINARY_VERSION == QORE_AOT_BATCH_AOT9_VERSION,
-    "the format changes of the AOT9 batch share one format version (v60), which the reader requires");
+    && QORE_AOT_CONST_UNTYPED_INIT_VERSION == QORE_AOT_BATCH_AOT9_VERSION,
+    "the format changes of the AOT9 batch share one format version (v60)");
+static_assert(QORE_AOT_BINARY_MIN_VERSION == QORE_AOT_CLASS_CONSTANT_SIGNATURE_VERSION
+    && QORE_AOT_BINARY_VERSION == QORE_AOT_CLASS_CONSTANT_SIGNATURE_VERSION,
+    "rebuild images whose class hashes depend on constant initialization order");
 
 //! The tag of the runtime location of a serialized IR instruction (QORE_AOT_STATEMENT_LOCATIONS_VERSION)
 enum class QoreAOTStmtLocTag : uint8_t {
@@ -1460,8 +1464,11 @@ constexpr uint64_t QORE_AOT_SUPPORTED_FEATURES   = 0xFFFFFFFFFFFFFFFFULL;
 //! value (QoreIRLValuePathInstruction::getTernaryByte(), qore#9944): a reader that does not know them takes another
 //! operation; set only on an image with such a record
 constexpr uint64_t QORE_AOT_FEAT2_LVPATH_OPERANDS_GIVEN = 1ULL << 0;
+//! OnBlockExit records check the stack left and have an exception target
+constexpr uint64_t QORE_AOT_FEAT2_EXIT_BLOCK_STACK = 1ULL << 1;
 //! Mask of all currently supported features of the second word
-constexpr uint64_t QORE_AOT_SUPPORTED_FEATURES2  = QORE_AOT_FEAT2_LVPATH_OPERANDS_GIVEN;
+constexpr uint64_t QORE_AOT_SUPPORTED_FEATURES2  = QORE_AOT_FEAT2_LVPATH_OPERANDS_GIVEN
+    | QORE_AOT_FEAT2_EXIT_BLOCK_STACK;
 
 //! Section type IDs
 enum class QoreAOTSectionType : uint16_t {

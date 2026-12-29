@@ -11,8 +11,60 @@
 %requires QoreRagTypes
 %requires QoreRagUtils
 %requires LlamaParseRestClient
+%requires LlamaParseDataProvider
+%requires HttpServer
+%requires json
 
 %exec-class LlamaParseRestClientTest
+
+#! A server with the paths of the parse API; any other path is not found
+class ParseServer inherits AbstractHttpRequestHandler {
+    public {
+        #! The requests that parse a document
+        const Expected = (
+            "POST /api/v2/parse", "GET /api/v2/parse/job1", "GET /api/v2/parse/job1?expand=markdown",
+        );
+
+        list<string> requests = ();
+    }
+
+    private {
+        HttpServer server(<HttpServerOptionInfo>{"idle_threads": 1});
+        string url;
+    }
+
+    constructor() {
+        server.setDefaultHandler("parse", self);
+        url = sprintf("http://127.0.0.1:%d",
+            server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port);
+    }
+
+    stop() {
+        server.stop();
+    }
+
+    string getUrl() {
+        return url;
+    }
+
+    hash<HttpHandlerResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        string request = hdr.method + " /" + regex_subst(cx.raw_path, "^/+", "");
+        push requests, request;
+        *hash<auto> rv = {
+            "POST /api/v2/parse": {"id": "job1", "status": "PENDING"},
+            "GET /api/v2/parse/job1": {"job": {"id": "job1", "status": "COMPLETED"}},
+            "GET /api/v2/parse/job1?expand=markdown": {
+                "job": {"id": "job1", "status": "COMPLETED"},
+                "markdown": {"pages": ({"page_number": 1, "markdown": "# Bikes\n\nTwo wheels."},)},
+            },
+        }{request};
+        return <HttpHandlerResponseInfo>{
+            "code": rv ? 200 : 404,
+            "hdr": {"Content-Type": "application/json"},
+            "body": make_json(rv ?? {"detail": "Not Found"}),
+        };
+    }
+}
 
 #! Drives the v2 submit -> poll -> read lifecycle deterministically:
 #! - POST /api/v2/parse returns {id: "job1"}
@@ -218,11 +270,15 @@ public class LlamaParseRestClientTest inherits QUnit::Test {
         addTestCase("chunker factory registered",         \chunkerFactoryTest());
         addTestCase("parseDocument runs upload-poll-fetch lifecycle",
             \parseDocumentTest());
+        addTestCase("parseDocument sends the parsing options", \parsingOptionsTest());
         addTestCase("parseDocument honors result_type",   \resultTypeTest());
         addTestCase("pollUntilDone respects job_timeout", \pollTimeoutTest());
         addTestCase("chunker splits markdown at section boundaries",
             \chunkerInlineTest());
         addTestCase("chunker rejects URL without api_key", \chunkerNoApiKeyTest());
+        addTestCase("chunker requests the paths of the parse API", \chunkerPathTest());
+        addTestCase("only the legacy path at the end of a URL is removed", \legacyPathTest());
+        addTestCase("data provider requests the paths of the parse API", \dataProviderPathTest());
         addTestCase("ping never probes other regions for custom/self-hosted deployments",
             \pingSelfHostedDoesNotProbeOtherRegionsTest());
         addTestCase("ping adopts working region when configured region is known",
@@ -298,6 +354,27 @@ public class LlamaParseRestClientTest inherits QUnit::Test {
         assertEq(2, fake.sleep_calls);
     }
 
+    #! The request body has strings, the hashes of the parsing options and the extra options (qore#10172)
+    private parsingOptionsTest() {
+        FakeLlamaParseClient fake();
+        hash<auto> result = fake.parseDocument("https://example.com/doc.pdf", {
+            "poll_interval_ms": 1ms,
+            "tier": "agentic",
+            "parsing_instruction": "keep the tables",
+            "language": "de",
+            "extra": {"disable_cache": True},
+        });
+        assertEq("COMPLETED", result.status);
+        assertEq({
+            "source_url": "https://example.com/doc.pdf",
+            "tier": "agentic",
+            "version": "latest",
+            "agentic_options": {"parsing_instruction": "keep the tables"},
+            "processing_options": {"languages": ("de",)},
+            "disable_cache": True,
+        }, fake.calls[0].body);
+    }
+
     private resultTypeTest() {
         FakeLlamaParseClient fake();
         # text result type
@@ -349,6 +426,109 @@ public class LlamaParseRestClientTest inherits QUnit::Test {
             # URL but no api_key — throws
             c.chunk("https://example.com/doc.pdf");
         });
+    }
+
+    #! The API's paths start at the root of the host: neither the default URL nor the one of old configurations is added
+    private chunkerPathTest() {
+        string default_path = parse_url(QoreRagUtils::LlamaParseChunker::DefaultUrl).path ?? "";
+        foreach string path in (default_path, "", "/api/parsing", "/api/parsing/") {
+            ParseServer server();
+            on_exit server.stop();
+            QoreRagUtils::LlamaParseChunker c(<QoreRagUtils::ChunkerConfig>{
+                "strategy": "llama-parse",
+                "options": {"api_key": "k", "url": server.getUrl() + path, "poll_interval_ms": 1},
+            });
+            list<hash<QoreRagUtils::ChunkInfo>> chunks = c.chunk("https://example.com/doc.pdf");
+            assertEq(("Two wheels.",), (map $1.content, chunks), path);
+            assertEq(ParseServer::Expected, server.requests, path);
+        }
+        assertEq("https://api.cloud.llamaindex.ai", QoreRagUtils::LlamaParseChunker::DefaultUrl);
+        # without a URL, the client has the default one
+        QoreRagUtils::LlamaParseChunker c(<QoreRagUtils::ChunkerConfig>{
+            "strategy": "llama-parse",
+            "options": {"api_key": "k"},
+        });
+        assertEq("https://api.cloud.llamaindex.ai", c.getRestClient().getUrl().toString());
+    }
+
+    private legacyPathTest() {
+        hash<string, string> removed = {
+            "https://h/api/parsing": "https://h",
+            "https://h/api/parsing/": "https://h",
+            "llamaparse://h:8443/api/parsing": "llamaparse://h:8443",
+            "https://user:pw@h:8443/api/parsing/?a=1&b=/x#f": "https://user:pw@h:8443?a=1&b=/x#f",
+            "h:8000/api/parsing": "h:8000",
+            "https://[::1]:8443/api/parsing": "https://[::1]:8443",
+            # the API's root behind a proxy
+            "https://h/tenant/api/parsing": "https://h/tenant",
+            "https://h/api/parsing/api/parsing": "https://h/api/parsing",
+        };
+        map assertEq($1.value, LlamaParseRestConnection::normalizeUrl($1.key), $1.key), removed.pairIterator();
+        # each of these is an address of its own
+        foreach string u in (
+            "https://h",
+            "https://h/",
+            "https://h/api",
+            "https://h/api/parsing-proxy",
+            "https://h/api/parsing.v2/",
+            "https://h/api/parsings",
+            "https://h/api/parsing/v3",
+            "https://h/tenant/api/parsing/v3",
+            "https://h/my-api/parsing",
+            "https://h/API/Parsing",
+            "https://h/api/parsing//",
+            "https://api/parsing",
+            "https://h/x?next=/api/parsing",
+            "https://h?next=/api/parsing",
+            "https://h/x#/api/parsing",
+            "https://user:pw@h:8443/api/parsing-proxy?a=/api/parsing#f",
+        ) {
+            assertEq(u, LlamaParseRestConnection::normalizeUrl(u), u);
+        }
+
+        # the chunker and the data provider ask at such an address
+        foreach string path in ("/api/parsing-proxy", "/tenant/api/parsing/v3", "/tenant") {
+            string legacy = path == "/tenant" ? "/api/parsing" : "";
+            ParseServer server();
+            on_exit server.stop();
+            QoreRagUtils::LlamaParseChunker c(<QoreRagUtils::ChunkerConfig>{
+                "strategy": "llama-parse",
+                "options": {"api_key": "k", "url": server.getUrl() + path + legacy},
+            });
+            assertThrows("REST-RESPONSE-ERROR", \c.chunk(), "https://example.com/doc.pdf");
+            hash<auto> opts = {"apikey": "k", "url": server.getUrl() + path + legacy};
+            LlamaParseDataProvider::LlamaParseDataProvider prov(opts);
+            LlamaParseDataProvider::LlamaParseDocumentDataProvider action(opts);
+            hash<auto> req = {"url": "https://example.com/doc.pdf"};
+            assertThrows("REST-RESPONSE-ERROR", sub () { prov.getChildProviderEx("parse-document").doRequest(req); });
+            assertThrows("REST-RESPONSE-ERROR", sub () { action.doRequest(req); });
+            assertEq((map "POST " + path + "/api/v2/parse", xrange(3)), server.requests, path);
+        }
+    }
+
+    private dataProviderPathTest() {
+        string default_url =
+            LlamaParseDataProvider::LlamaParseDataProviderCommon::ConstructorOptions.url.default_value;
+        foreach string path in (parse_url(default_url).path ?? "", "", "/api/parsing") {
+            ParseServer server();
+            on_exit server.stop();
+            LlamaParseDataProvider::LlamaParseDataProvider prov({"apikey": "k", "url": server.getUrl() + path});
+            hash<auto> result = prov.getChildProviderEx("parse-document").doRequest({
+                "url": "https://example.com/doc.pdf",
+            });
+            assertEq("# Bikes\n\nTwo wheels.", result.content, path);
+            assertEq(ParseServer::Expected, server.requests, path);
+
+            # the action's own provider
+            LlamaParseDataProvider::LlamaParseDocumentDataProvider action(
+                {"apikey": "k", "url": server.getUrl() + path});
+            server.requests = ();
+            action.doRequest({"url": "https://example.com/doc.pdf"});
+            assertEq(ParseServer::Expected, server.requests, path);
+        }
+        # without a URL, there is the default one
+        LlamaParseDataProvider::LlamaParseDocumentDataProvider action({"apikey": "k"});
+        assertEq("LlamaParseDocumentDataProvider", action.className());
     }
 
     #! Custom/self-hosted or look-alike URLs must never probe hosted LlamaParse regions (qore#9001)

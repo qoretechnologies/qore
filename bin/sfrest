@@ -29,6 +29,7 @@
 
 %requires SalesforceRestClient
 %requires Util
+%requires CommandLineValues
 %requires ConnectionProvider
 
 %try-module yaml >= 0.5
@@ -169,7 +170,7 @@ class SfRestClient {
         }
 
         if (exists body)
-            body = parse_to_qore_value(body);
+            body = evaluate_command_line_value(body);
 
         if (opt.data) {
             if (!RestClient::DataSerializationOptions{opt.data})

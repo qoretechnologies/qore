@@ -42,6 +42,7 @@ public class InstantlyDataProviderBase inherits DataProvider::AbstractDataProvid
                 "type": AbstractDataProviderType::get(AutoHashType),
                 "desc": "Options for creating an `InstantlyRestClientIo` object if one is not provided "
                     "directly",
+                "sensitive_entries": SensitiveOptionEntries::ClientOptionEntries,
             },
             "apikey": <DataProviderOptionInfo>{
                 "display_name": "API key",

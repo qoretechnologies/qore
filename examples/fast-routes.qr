@@ -27,12 +27,13 @@
     A service with a readiness check, a status document and a health check, served three ways, from the cheapest to
     the most general (see "Choosing How a Request Is Dispatched" in the HttpServer module documentation):
 
-    - fast routes (HttpServer::addFastRoute()): answered on the async I/O thread, without a hand-off to another thread and
-      without calling Qore code.  A FastCell (a number that any thread sets) selects the answer of /ready, and a
+    - fast routes (HttpServer::addFastRoute()): answered in C++ on the async I/O thread, without a hand-off to another
+      thread; no Qore code runs there.  A FastCell (a number that any thread sets) selects the answer of /ready, and a
       FastResponseSlot (a complete response that any thread replaces) holds the document of /status.  /ping is a fixed
       response
-    - an inline handler (/health): Qore code that runs on the thread that read the request headers, in place of a
-      handler thread; for a handler that only builds a response from the request headers and never blocks
+    - an inline handler (/health): Qore code that runs on the callback worker that gets the request from the I/O
+      thread, without a hand-off to a handler thread; for a handler that only builds a response from the request headers
+      and never blocks
     - an ordinary handler (everything else): the full path, with the request context, authentication and logging
 
     A fast route is answered without authentication and logging, so use it only for what may be public.  The cell has
@@ -62,8 +63,8 @@ class HelloHandler inherits AbstractHttpRequestHandler {
     }
 }
 
-#! An inline handler: it answers on the thread that read the request headers
-/** It must be quick and must never block, as a handler that waits stalls the thread for every other connection.  It
+#! An inline handler: it answers on the callback worker that gets the request from the I/O thread
+/** It must be quick and must never block, as the callback worker also serves other connections.  It
     gets only the peer information in its context, no request body (a request with a body takes the normal path) and
     must return the message body as a string or binary value.  It is not asked to authenticate, so it must not need to.
 */
@@ -82,7 +83,7 @@ class HealthHandler inherits AbstractHttpRequestHandler {
     }
 }
 
-#! The ordinary handler of /ready: the answer when the fast route does not answer
+#! The ordinary handler of /ready and /status: the answer when their fast route does not answer
 /** A fast route whose cell is stale does not answer and the request takes the normal path.  Without a handler for the
     path, the default handler would answer 200, so a readiness check would report "ready" exactly when the code that
     keeps the cell current has stopped; this handler reports not ready instead.
@@ -144,8 +145,9 @@ class FastRoutesExample {
         # the response is whatever the slot holds, and changes whenever updateStatus() sets it
         hs.addFastRoute("/status", {"public": True, "response": status});
 
-        # the fallback of /ready: used when the fast route does not answer (the cell is stale)
+        # used when the fast route does not answer, as the cell or the slot is stale
         hs.setHandler("not-ready", "/ready", NOTHING, new NotReadyHandler());
+        hs.setHandler("no-status", "/status", NOTHING, new NotReadyHandler());
         hs.setHandler("health", "/health", NOTHING, new HealthHandler());
         hs.setDefaultHandler("hello", new HelloHandler());
 
@@ -254,6 +256,10 @@ class FastRoutesExample {
             problems += "the /ready route was not removed";
         }
         check("/ready", 503, "not ready");
+        if (!hs.removeFastRoute("/status")) {
+            problems += "the /status route was not removed";
+        }
+        check("/status", 503, "not ready");
 
         # the heartbeat ends when the program is told to exit, as the signal handler does
         startHeartbeat();

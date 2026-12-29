@@ -1,0 +1,394 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+/** The header fields that the server's own error responses take from the request context, and
+    HttpServer::getErrorResponseContextHeaders(), with which a server class decides them, over HTTP/1.1, HTTP/2 and
+    HTTP/3
+*/
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
+%requires Logger
+%requires QUnit
+%requires HttpClientIo
+%requires HttpServer
+%requires HttpServerUtil
+%requires ../../TestCertificates.qm
+
+%exec-class HttpServerErrorContextHeadersTest
+
+#! The bound on every blocking wait: a hang guard only
+const Guard = 60s;
+
+#! What getErrorResponseContextHeaders() does
+enum Mode {
+    #! the server's class does not override it
+    Default = 0,
+    #! the override gives no field
+    None = 1,
+    #! the override gives fields of its own
+    Own = 2,
+    #! the override raises an exception
+    Raise = 3,
+    #! the override gives a field with a line break in its value
+    BadValue = 4,
+    #! the override gives a field with a line break in one of its values
+    BadListValue = 5,
+    #! the override gives a field with an invalid name
+    BadName = 6,
+    #! the override gives a field whose name ends with a line feed
+    BadNameEnd = 7,
+    #! the override gives a value in UTF-16, whose bytes cannot be sent over HTTP/1.x
+    BadEncoding = 8,
+    #! the override gives a list of values and a value that is not valid in its encoding, which can be sent
+    ValidValues = 9,
+    #! the override gives a value with a NEL character
+    BadNel = 10,
+}
+
+#! Fields of the framing and of the connection, with values that do not match any response of this test
+const Framing = {
+    "content-length": "3",
+    "date": "x-planted",
+    "content-type": "x-planted/x-planted",
+    "Content-Encoding": "gzip",
+    "Transfer-Encoding": "chunked",
+    "CONNECTION": "x-planted",
+    "Keep-Alive": "timeout=1",
+    "Proxy-Connection": "close",
+    "TE": "trailers",
+    "Trailer": "x-planted",
+    "Upgrade": "x-planted",
+};
+
+#! The fields that the handler leaves in the request context
+const ContextFields = {"X-Context": "context", "x-server": "context"} + Framing;
+
+#! The fields that the override gives
+const OwnFields = {"X-Own": "own", "X-Server": "own"} + Framing;
+
+class ErrorFieldServer inherits HttpServer {
+    public {
+        #! the calls of the method, with whether they had the handler's fields
+        Queue calls();
+    }
+    private {
+        Mode mode;
+    }
+
+    constructor(hash<HttpServerOptionInfo> opts, Mode mode) : HttpServer(opts) {
+        self.mode = mode;
+        # a field of every response of the server, which a field of the context with the same name replaces
+        hdr."X-Server" = "server";
+    }
+
+    *hash<auto> getErrorResponseContextHeaders(hash<auto> cx) {
+        calls.push(cx."error-response-headers"."X-Context" == "context");
+        switch (mode) {
+            case Mode::Default: return HttpServer::getErrorResponseContextHeaders(cx);
+            case Mode::None: return;
+            case Mode::Own: return OwnFields;
+            case Mode::Raise: throw "OVERRIDE-ERROR", "invalid state";
+            case Mode::BadValue: return {"X-Own": "own\r\nX-Injected: 1"};
+            case Mode::BadListValue: return {"X-Own": ("own", "own\nX-Injected: 1")};
+            case Mode::BadName: return {"X-Own": "own", "X-Injected: 1\r\nX-Bad": "bad"};
+            case Mode::BadNameEnd: return {"X-Own": "own", "X-Injected\n": "secret-value"};
+            case Mode::BadEncoding: return {"X-Own": convert_encoding("own", "UTF-16LE")};
+            case Mode::BadNel: return {"X-Own": "own\u0085"};
+            case Mode::ValidValues:
+                return {"X-Own": ("own", "a\tb"), "X-Bytes": force_encoding(binary_to_string(<ff41>), "UTF-8"),
+                    # the bytes of a NEL character in UTF-8, which are two other characters here
+                    "X-Windows": force_encoding(binary_to_string(<c285>), "WINDOWS-1252")};
+        }
+    }
+}
+
+class ErrorFieldHandler inherits AbstractHttpRequestHandler {
+    private {
+        # not a reference that keeps the server
+        code<nothing(HttpListenerInterface, hash<auto>, Socket, *string, *InputStream)> send_error;
+    }
+
+    constructor(code<nothing(HttpListenerInterface, hash<auto>, Socket, *string, *InputStream)> send_error) {
+        self.send_error = send_error;
+    }
+
+    *hash<HttpResponseInfo> preprocessRequest(HttpListenerInterface listener, reference<hash<auto>> hdr,
+            reference<hash<auto>> cx) {
+        cx."error-response-headers" = hdr.path =~ /no-hash/ ? "text" : ContextFields;
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
+        switch (cx.raw_path) {
+            case "/ok": return <HttpResponseInfo>{"code": 200, "body": "ok"};
+            case "/returned": return <HttpResponseInfo>{"code": 403, "body": "returned"};
+            case "/raise": throw "HANDLER-ERROR", "raised";
+            case "/no-hash": throw "HANDLER-ERROR", "raised";
+            case "/invalid": return <HttpResponseInfo>{"code": 999, "body": "invalid"};
+            case "/none": return <HttpResponseInfo>{"reply_sent": True};
+            case "/send":
+                send_error(listener, cx, s, "sent", NOTHING);
+                return <HttpResponseInfo>{"code": 403, "reply_sent": True};
+            case "/stream":
+                send_error(listener, cx, s, NOTHING, new BinaryInputStream(binary("sent")));
+                return <HttpResponseInfo>{"code": 403, "reply_sent": True};
+        }
+        return <HttpResponseInfo>{"code": 404};
+    }
+}
+
+class LogAppender inherits LoggerAppender {
+    public {
+        Queue messages();
+    }
+
+    constructor() : LoggerAppender() {
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG) {
+            messages.push(params);
+        }
+    }
+
+    auto serializeImpl(LoggerEvent event) {
+        return event.getMessage();
+    }
+}
+
+public class HttpServerErrorContextHeadersTest inherits QUnit::Test {
+    private {
+        const Protocols = ("h1", "h2", "h3");
+        const Modes = {
+            "the default": Mode::Default,
+            "an override that gives nothing": Mode::None,
+            "an override that gives its own fields": Mode::Own,
+            "an override that raises an exception": Mode::Raise,
+            "an override that gives an invalid value": Mode::BadValue,
+            "an override that gives an invalid value in a list": Mode::BadListValue,
+            "an override that gives an invalid name": Mode::BadName,
+            "an override that gives a name with a line feed at its end": Mode::BadNameEnd,
+            "an override that gives a value in UTF-16": Mode::BadEncoding,
+            "an override that gives a value with a NEL character": Mode::BadNel,
+            "an override that gives a list and bytes that are not valid UTF-8": Mode::ValidValues,
+        };
+        #! the requests that the server answers with an error of its own: the status, and a part of the body
+        const ServerErrors = {
+            "/raise": (500, "HANDLER-ERROR"),
+            "/invalid": (500, "invalid response"),
+            "/none": (500, "without sending a response|sent no response"),
+            "/send": (403, "sent"),
+            "/stream": (403, "sent"),
+            "/too-large": (413, "HTTP-BODY-TOO-LARGE"),
+        };
+
+        *ErrorFieldServer server;
+        *HttpClientConnectionManager mgr;
+        LogAppender appender();
+        string url;
+    }
+
+    constructor() : Test("HttpServerErrorContextHeaders", "1.0", \ARGV) {
+        foreach string protocol in (Protocols) {
+            foreach hash<auto> i in (Modes.pairIterator()) {
+                addTestCase(protocol + ": " + i.key, \fieldsTest(), (protocol, i.value));
+            }
+            addTestCase(protocol + ": no handler", \noHandlerTest(), protocol);
+            addTestCase(protocol + ": a response filter", \filterTest(), protocol);
+            addTestCase(protocol + ": a context without a hash", \noHashTest(), protocol);
+        }
+        set_return_value(main());
+    }
+
+    tearDown() {
+        teardownServer();
+    }
+
+    private teardownServer() {
+        if (mgr) {
+            mgr.closeAll();
+            delete mgr;
+        }
+        if (server) {
+            server.stop();
+            delete server;
+        }
+    }
+
+    private start(string protocol, Mode mode, bool with_handler = True) {
+        appender.messages.clear();
+        Logger logger("server", LoggerLevel::getLevelError());
+        logger.addAppender(appender);
+        server = new ErrorFieldServer(<HttpServerOptionInfo>{"logger": logger}, mode);
+        server.setMaxDecodedBodySize(1000);
+        if (with_handler) {
+            server.setDefaultHandler("error", new ErrorFieldHandler(nothing sub (HttpListenerInterface listener,
+                    hash<auto> cx, Socket s, *string msg, *InputStream stream) {
+                server.sendHttpError(listener, cx, s, 403, msg, stream, {"Content-Type": "text/plain"}, NOTHING, False);
+            }));
+        }
+        hash<HttpListenerOptionInfo> opts = <HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0};
+        if (protocol != "h1") {
+            opts += {"cert": new SSLCertificate(CertPem), "key": new SSLPrivateKey(KeyPem)};
+        }
+        int port = protocol == "h3" ? server.addQuicListener(opts).port : server.addListener(opts).port;
+        server.waitForAsyncIo();
+        url = sprintf("%s://127.0.0.1:%d", protocol == "h1" ? "http" : "https", port);
+        mgr = new HttpClientConnectionManager(<HttpClientConnectionManagerOptions>{
+            "protocol": protocol,
+            "accept_all_certs": True,
+            "request_timeout": Guard,
+            "connect_timeout": Guard,
+        });
+    }
+
+    private hash<auto> request(string path) {
+        HttpClientStreamHandle sh = mgr.acquireStream(url);
+        if (path == "/too-large") {
+            return sh.request("POST", path, {"Content-Type": "text/plain", "Content-Encoding": "gzip"},
+                gzip(binary(strmul("a", 2000))));
+        }
+        return sh.request("GET", path);
+    }
+
+    #! the framing is that of the server: the body has arrived whole, and no field of the context replaced one
+    private checkFraming(string protocol, string path, hash<auto> response) {
+        *hash<auto> hdr = response.headers;
+        foreach string name in (keys Framing) {
+            # a chunked response has this value itself; it is checked below
+            if (name != "Transfer-Encoding") {
+                assertNeq(Framing{name}, hdr{name.lwr()}, sprintf("%s: %s is not that of the context", path, name));
+            }
+        }
+        if (protocol == "h1" && path == "/stream") {
+            assertEq("chunked", hdr."transfer-encoding", path);
+            assertEq(NOTHING, hdr."content-length", path);
+        } else {
+            assertEq(NOTHING, hdr."transfer-encoding", path);
+            # an HTTP/2 or HTTP/3 response can be sent without it
+            if (protocol == "h1" || exists hdr."content-length") {
+                assertEq(string(response.body.size()), hdr."content-length", path);
+            }
+        }
+        if (protocol != "h1") {
+            assertEq(NOTHING, hdr.connection, path);
+        }
+    }
+
+    fieldsTest(string protocol, Mode mode) {
+        start(protocol, mode);
+        foreach hash<auto> i in (ServerErrors.pairIterator()) {
+            hash<auto> response = request(i.key);
+            assertEq(i.value[0], response.status_code, i.key);
+            assertRegex(i.value[1], response.body.typeCode() == NT_BINARY ? response.body.toString() : response.body,
+                i.key);
+            *hash<auto> hdr = response.headers;
+            assertEq(mode == Mode::Default ? "context" : NOTHING, hdr."x-context", i.key);
+            assertEq(mode == Mode::Own ? "own" : (mode == Mode::ValidValues ? ("own", "a\tb") : NOTHING), hdr."x-own",
+                i.key);
+            assertEq(mode == Mode::ValidValues, exists hdr."x-bytes", i.key);
+            assertEq(mode == Mode::ValidValues, exists hdr."x-windows", i.key);
+            assertEq(NOTHING, hdr."x-injected", i.key);
+            assertEq(mode == Mode::Default ? "context" : (mode == Mode::Own ? "own" : "server"), hdr."x-server",
+                i.key + ": a field replaces the server's of the same name");
+            checkFraming(protocol, i.key, response);
+            assertTrue(server.calls.get(Guard), i.key + ": the method gets the request context");
+            assertEq(0, server.calls.size(), i.key + ": the method is called once");
+        }
+        # the errors of the override are logged, one for each response
+        bool fails = mode != Mode::Default && mode != Mode::None && mode != Mode::Own && mode != Mode::ValidValues;
+        string error = mode == Mode::Raise ? "OVERRIDE-ERROR" : "HTTP-HEADER-ERROR";
+        int logged = 0;
+        while (appender.messages.size()) {
+            string msg = appender.messages.get();
+            assertEq(-1, msg.find("X-Injected"), "a name that is not valid is not logged");
+            assertEq(-1, msg.find("secret-value"), "a value is not logged");
+            if (msg =~ /without the header fields of the request context/ && msg.find(error) >= 0) {
+                ++logged;
+            }
+        }
+        assertEq(fails ? ServerErrors.size() : 0, logged, "the logged errors of the override");
+
+        # a response that the handler returns, also an error, does not take the fields
+        foreach string path in (("/returned", "/ok")) {
+            hash<auto> response = request(path);
+            assertEq(path == "/ok" ? 200 : 403, response.status_code);
+            assertEq("server", response.headers."x-server", path);
+            assertEq(NOTHING, response.headers."x-context", path);
+        }
+        assertEq(0, server.calls.size(), "the method is not called for a response of the handler");
+    }
+
+    #! the response to a request without a handler
+    noHandlerTest(string protocol) {
+        foreach hash<auto> i in ({
+            "own": Mode::Own,
+            "none": Mode::None,
+            "raise": Mode::Raise,
+        }.pairIterator()) {
+            start(protocol, i.value, False);
+            hash<auto> response = request("/unknown");
+            assertEq(501, response.status_code, i.key);
+            assertRegex("no handler has been registered", response.body, i.key);
+            assertEq(i.key == "own" ? "own" : NOTHING, response.headers."x-own", i.key);
+            checkFraming(protocol, "/unknown", response);
+            assertEq(1, server.calls.size(), i.key);
+            teardownServer();
+        }
+    }
+
+    private setFilter() {
+        server.setResponseFilter(hash<HttpResponseInfo> sub (hash<auto> cx, hash<auto> hdr, hash<HttpResponseInfo> rv,
+                *AbstractHttpRequestHandler handler) {
+            rv.hdr."X-Filter" = "filter";
+            return rv;
+        });
+    }
+
+    #! an error response that the response filter gets does not take the fields
+    filterTest(string protocol) {
+        start(protocol, Mode::Own);
+        setFilter();
+        hash<auto> response = request("/raise");
+        assertEq(500, response.status_code);
+        assertEq("filter", response.headers."x-filter");
+        assertEq("server", response.headers."x-server");
+        assertEq(NOTHING, response.headers."x-own");
+        assertEq(0, server.calls.size());
+        # the filter does not get a response of sendHttpError()
+        response = request("/send");
+        assertEq(403, response.status_code);
+        assertEq(NOTHING, response.headers."x-filter");
+        assertEq("own", response.headers."x-own");
+        teardownServer();
+
+        # the response to a request without a handler goes to the filter
+        start(protocol, Mode::Own, False);
+        setFilter();
+        response = request("/unknown");
+        assertEq(501, response.status_code);
+        assertEq("filter", response.headers."x-filter");
+        assertEq(NOTHING, response.headers."x-own");
+        assertEq(0, server.calls.size());
+    }
+
+    #! a value of the key that is not a hash is ignored
+    noHashTest(string protocol) {
+        start(protocol, Mode::Default);
+        hash<auto> response = request("/no-hash");
+        assertEq(500, response.status_code);
+        assertRegex("HANDLER-ERROR", response.body);
+        assertEq("server", response.headers."x-server");
+        assertFalse(server.calls.get(Guard));
+        while (appender.messages.size()) {
+            assertEq(-1, appender.messages.get().find("header fields of the request context"), "this is not an error");
+        }
+    }
+}

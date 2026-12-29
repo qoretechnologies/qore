@@ -1,0 +1,19 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o. SPDX-License-Identifier: MIT
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+
+%include ActionSensitiveFields.qc
+
+%exec-class ActionSensitiveFieldsPart4
+
+#! runs part 4 of 4 of the cases of ActionSensitiveFieldsBase
+class ActionSensitiveFieldsPart4 inherits ActionSensitiveFieldsBase {
+    constructor() : ActionSensitiveFieldsBase("ActionSensitiveFieldsPart4", 4) {
+    }
+}

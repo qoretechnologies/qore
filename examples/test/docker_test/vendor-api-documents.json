@@ -1,0 +1,327 @@
+{
+  "hosts": [
+    "api.cloud.llamaindex.ai",
+    "api.exa.ai",
+    "api.jina.ai",
+    "developer.atlassian.com",
+    "docs.fireworks.ai",
+    "docs.mistral.ai",
+    "docs.together.ai",
+    "gitlab.com",
+    "platform-api.transform.unstructured.io",
+    "raw.githubusercontent.com",
+    "www.assemblyai.com"
+  ],
+  "documents": [
+    {
+      "module": "AssemblyAiDataProvider",
+      "url": "https://www.assemblyai.com/docs/api-reference/specs/agents.yaml",
+      "spec": "assemblyai-import.json",
+      "actions": "AssemblyAiSchema::getActionSets(){\"agents\"}"
+    },
+    {
+      "module": "AssemblyAiDataProvider",
+      "url": "https://www.assemblyai.com/docs/api-reference/specs/dictation.yaml",
+      "spec": "assemblyai-import.json",
+      "actions": "AssemblyAiSchema::getActionSets(){\"dictation\"}"
+    },
+    {
+      "module": "AssemblyAiDataProvider",
+      "url": "https://www.assemblyai.com/docs/api-reference/specs/llm-gateway.yaml",
+      "spec": "assemblyai-import.json",
+      "actions": "AssemblyAiSchema::getActionSets(){\"llm-gateway\"}"
+    },
+    {
+      "module": "AssemblyAiDataProvider",
+      "url": "https://www.assemblyai.com/docs/api-reference/specs/streaming-token.yaml",
+      "spec": "assemblyai-import.json",
+      "actions": "AssemblyAiSchema::getActionSets(){\"streaming-token\"}"
+    },
+    {
+      "module": "AssemblyAiDataProvider",
+      "url": "https://www.assemblyai.com/docs/api-reference/specs/sync-api.yaml",
+      "spec": "assemblyai-import.json",
+      "actions": "AssemblyAiSchema::getActionSets(){\"sync-api\"}"
+    },
+    {
+      "module": "AssemblyAiDataProvider",
+      "url": "https://www.assemblyai.com/docs/api-reference/specs/voice-agent-token.yaml",
+      "spec": "assemblyai-import.json",
+      "actions": "AssemblyAiSchema::getActionSets(){\"voice-agent-token\"}"
+    },
+    {
+      "module": "AssemblyAiDataProvider",
+      "url": "https://www.assemblyai.com/docs/api-reference/specs/webhooks.yaml",
+      "spec": "assemblyai-import.json",
+      "actions": "AssemblyAiSchema::getActionSets(){\"webhooks\"}"
+    },
+    {
+      "module": "AssemblyAiDataProvider",
+      "url": "https://www.assemblyai.com/docs/openapi.json",
+      "spec": "assemblyai-import.json",
+      "actions": "AssemblyAiSchema::getActionSets(){\"transcripts\"}"
+    },
+    {
+      "module": "AwsTextractDataProvider",
+      "url": "https://raw.githubusercontent.com/boto/botocore/HEAD/botocore/data/textract/2018-06-27/service-2.json",
+      "checksum_only": "an AWS service model, not an OpenAPI document: compare it by hand"
+    },
+    {
+      "module": "AzureDocumentIntelligenceDataProvider",
+      "url": "https://raw.githubusercontent.com/Azure/azure-rest-api-specs/HEAD/specification/ai/data-plane/DocumentIntelligence/stable/2024-11-30/DocumentIntelligence.json",
+      "checksum_only": "imported with a tool of its own: compare it by hand"
+    },
+    {
+      "module": "AzureOpenAiDataProvider",
+      "url": "https://raw.githubusercontent.com/Azure/azure-rest-api-specs/HEAD/specification/ai/data-plane/OpenAI.v1/azure-v1-preview-generated.json",
+      "spec": "azure-openai-import.yaml",
+      "actions": "AzureOpenAiSchema::getActionSets()[0]"
+    },
+    {
+      "module": "AzureOpenAiDataProvider",
+      "url": "https://raw.githubusercontent.com/Azure/azure-rest-api-specs/HEAD/specification/cognitiveservices/data-plane/OpenAIInference/preview/2025-04-01-preview/inference.json",
+      "spec": "azure-openai-import.yaml",
+      "actions": "AzureOpenAiSchema::getActionSets()[1]"
+    },
+    {
+      "module": "BedrockDataProvider",
+      "url": "https://raw.githubusercontent.com/boto/botocore/HEAD/botocore/data/bedrock-runtime/2023-09-30/service-2.json",
+      "checksum_only": "an AWS service model, not an OpenAPI document: compare it by hand"
+    },
+    {
+      "module": "BedrockDataProvider",
+      "url": "https://raw.githubusercontent.com/boto/botocore/HEAD/botocore/data/bedrock/2023-04-20/service-2.json",
+      "checksum_only": "an AWS service model, not an OpenAPI document: compare it by hand"
+    },
+    {
+      "module": "BitbucketDataProvider",
+      "url": "https://developer.atlassian.com/cloud/bitbucket/swagger.v3.json",
+      "spec": "bitbucket-import.yaml",
+      "actions": "BitbucketSchema::getActionSet()"
+    },
+    {
+      "module": "CohereDataProvider",
+      "url": "https://raw.githubusercontent.com/cohere-ai/cohere-developer-experience/HEAD/cohere-openapi.yaml",
+      "spec": "cohere-import.yaml",
+      "actions": "CohereSchema::getActionSet()"
+    },
+    {
+      "module": "ConfluenceDataProvider",
+      "url": "https://developer.atlassian.com/cloud/confluence/openapi-v2.v3.json",
+      "spec": "confluence-import.yaml",
+      "actions": "ConfluenceSchema::getActionSet()"
+    },
+    {
+      "module": "ExaDataProvider",
+      "url": "https://api.exa.ai/openapi.json",
+      "spec": "exa-import.yaml",
+      "actions": "ExaSchema::getActionSet()"
+    },
+    {
+      "module": "FireworksDataProvider",
+      "url": "https://docs.fireworks.ai/anthropic-messages.openapi.json",
+      "spec": "fireworks-import.yaml",
+      "actions": "FireworksSchema::getActionSets()[4]"
+    },
+    {
+      "module": "FireworksDataProvider",
+      "url": "https://docs.fireworks.ai/gateway-extra.openapi.yaml",
+      "spec": "fireworks-import.yaml",
+      "actions": "FireworksSchema::getActionSets()[1]"
+    },
+    {
+      "module": "FireworksDataProvider",
+      "url": "https://docs.fireworks.ai/gateway.openapi.yaml",
+      "spec": "fireworks-import.yaml",
+      "actions": "FireworksSchema::getActionSets()[0]"
+    },
+    {
+      "module": "FireworksDataProvider",
+      "url": "https://docs.fireworks.ai/responses.openapi.yaml",
+      "spec": "fireworks-import.yaml",
+      "actions": "FireworksSchema::getActionSets()[3]"
+    },
+    {
+      "module": "FireworksDataProvider",
+      "url": "https://docs.fireworks.ai/text-completion.openapi.yaml",
+      "spec": "fireworks-import.yaml",
+      "actions": "FireworksSchema::getActionSets()[2]"
+    },
+    {
+      "module": "GitHubDataProvider",
+      "url": "https://raw.githubusercontent.com/github/rest-api-description/main/descriptions/api.github.com/api.github.com.json",
+      "spec": "github-import.yaml",
+      "actions": "GitHubSchema::getActionSet()"
+    },
+    {
+      "module": "GitLabDataProvider",
+      "url": "https://gitlab.com/gitlab-org/gitlab/-/raw/master/doc/api/openapi/openapi_v3.yaml",
+      "manifest": "GitLabManifest::Manifest",
+      "actions": "GitLabSchema::getActionSet()"
+    },
+    {
+      "module": "IntercomDataProvider",
+      "url": "https://raw.githubusercontent.com/intercom/Intercom-OpenAPI/HEAD/descriptions/2.16/api.intercom.io.yaml",
+      "spec": "intercom-import.yaml",
+      "actions": "IntercomSchema::getActionSet()"
+    },
+    {
+      "module": "JinaDataProvider",
+      "url": "https://api.jina.ai/openapi.json",
+      "spec": "jina-import.yaml",
+      "actions": "JinaSchema::getActionSet()"
+    },
+    {
+      "module": "KlaviyoDataProvider",
+      "url": "https://raw.githubusercontent.com/klaviyo/openapi/HEAD/openapi/stable.json",
+      "spec": "klaviyo-import.yaml",
+      "actions": "KlaviyoSchema::getActionSet()"
+    },
+    {
+      "module": "LlamaParseDataProvider",
+      "url": "https://api.cloud.llamaindex.ai/api/openapi.json",
+      "manifest": "LlamaParseManifest::Manifest",
+      "actions": "LlamaParseSchema::getActionSet()"
+    },
+    {
+      "module": "MistralDataProvider",
+      "url": "https://docs.mistral.ai/openapi.yaml",
+      "spec": "mistral-import.yaml",
+      "actions": "MistralSchema::getActionSet()"
+    },
+    {
+      "module": "PaddleDataProvider",
+      "url": "https://raw.githubusercontent.com/PaddleHQ/paddle-openapi/HEAD/v1/openapi.yaml",
+      "spec": "paddle-import.yaml",
+      "actions": "PaddleSchema::getActionSet()"
+    },
+    {
+      "module": "PineconeDataProvider",
+      "url": "https://raw.githubusercontent.com/pinecone-io/pinecone-api/HEAD/2026-07/admin_2026-07.oas.yaml",
+      "spec": "pinecone-import.yaml",
+      "actions": "PineconeSchema::getAdminActionSet()"
+    },
+    {
+      "module": "PineconeDataProvider",
+      "url": "https://raw.githubusercontent.com/pinecone-io/pinecone-api/HEAD/2026-07/db_control_2026-07.oas.yaml",
+      "spec": "pinecone-import.yaml",
+      "actions": "PineconeSchema::getControlActionSet()"
+    },
+    {
+      "module": "PineconeDataProvider",
+      "url": "https://raw.githubusercontent.com/pinecone-io/pinecone-api/HEAD/2026-07/db_data_2026-07.oas.yaml",
+      "spec": "pinecone-import.yaml",
+      "actions": "PineconeSchema::getDataActionSet()"
+    },
+    {
+      "module": "PineconeDataProvider",
+      "url": "https://raw.githubusercontent.com/pinecone-io/pinecone-api/HEAD/2026-07/inference_2026-07.oas.yaml",
+      "spec": "pinecone-import.yaml",
+      "actions": "PineconeSchema::getInferenceActionSet()"
+    },
+    {
+      "module": "StripeDataProvider",
+      "url": "https://raw.githubusercontent.com/stripe/openapi/HEAD/openapi/spec3.json",
+      "spec": "stripe-import.yaml",
+      "actions": "StripeSchema::getActionSet()"
+    },
+    {
+      "module": "TogetherDataProvider",
+      "url": "https://docs.together.ai/openapi.yaml",
+      "spec": "together-import.json",
+      "actions": [
+        "TogetherSchema::getActionSets()[0]",
+        "TogetherSchema::getActionSets()[1]"
+      ]
+    },
+    {
+      "module": "UnstructuredDataProvider",
+      "url": "https://platform-api.transform.unstructured.io/openapi.json",
+      "manifest": "UnstructuredPlatformManifest::Manifest",
+      "actions": "UnstructuredPlatformSchema::getActionSet()"
+    },
+    {
+      "module": "XeroDataProvider",
+      "url": "https://raw.githubusercontent.com/XeroAPI/Xero-OpenAPI/HEAD/xero-projects.yaml",
+      "spec": "xero-import.yaml",
+      "actions": "XeroSchema::getProjectsActionSet()"
+    },
+    {
+      "module": "XeroDataProvider",
+      "url": "https://raw.githubusercontent.com/XeroAPI/Xero-OpenAPI/HEAD/xero_accounting.yaml",
+      "spec": "xero-import.yaml",
+      "actions": "XeroSchema::getAccountingActionSet()"
+    }
+  ],
+  "reviewed": [
+    {
+      "module": "CohereDataProvider",
+      "url": "https://raw.githubusercontent.com/cohere-ai/cohere-developer-experience/HEAD/cohere-openapi.yaml",
+      "sha256": "0f61b2775ea6233bcef93bd6e5ea8ed4262283d46a963b850c81478424e9e4fd",
+      "differences": [
+        "transcribe: the output fields changed; removed: [\"text\"], added: null"
+      ],
+      "recorded": "6f64ec87c66df5857f14283d43c816da5d6a729ca98edd25f23807cd4989a599",
+      "date": "2026-12-27",
+      "owner": "qore#10251 part 2",
+      "reason": "found when this check was introduced; not decided yet, to be settled with the next import of the module"
+    },
+    {
+      "module": "ExaDataProvider",
+      "url": "https://api.exa.ai/openapi.json",
+      "sha256": "e032d2fefc1a082f3eaa528845ed946937c65941d195ecf75951977f34488d9a",
+      "differences": [
+        "answer: userLocation: option \"userLocation\" changed type from \"*softstring\" to \"*string|*userLocationAnyOfOneOf|*userLocationAnyOfOneOf\"",
+        "create-agent-run: \"POST /agent/runs\" no longer resolves: allowed_values offers \"max\", which the schema does not accept (TYPE-VALUE-ERROR: type \"*softstring\" does not accept value \"max\"; accepted values: [\"minimal\", \"low\", \"medium\", \"high\", \"xhigh\", \"auto\", \"ultra\"]); an action may offer a narrower choice than the API, never a wider one (while applying the overlay for body value \"effort\") (while building action \"create-agent-run\" from \"POST /agent/runs\")",
+        "create-monitor: outputSchema: option \"outputSchema\" changed type from \"*SearchMonitorOutputSchemaAnyOfOneOf|*SearchMonitorOutputSchemaAnyOfOneOf\" to \"*OutputSchemaText|*OutputSchemaObject\"",
+        "create-monitor: search: option \"search\" changed type from \"SearchMonitorSearch\" to \"*SearchMonitorSearch\"",
+        "create-monitor: the output fields changed; removed: [\"createdAt\", \"id\", \"metadata\", \"name\", \"nextRunAt\", \"outputSchema\", \"search\", \"status\", \"trigger\", \"updatedAt\", \"webhook\", \"webhookSecret\"], added: null",
+        "delete-monitor: the output fields changed; removed: [\"createdAt\", \"id\", \"metadata\", \"name\", \"nextRunAt\", \"outputSchema\", \"search\", \"status\", \"trigger\", \"updatedAt\", \"webhook\"], added: null",
+        "get-monitor-run: the output fields changed; removed: [\"cancelledAt\", \"completedAt\", \"createdAt\", \"durationMs\", \"failReason\", \"failedAt\", \"id\", \"monitorId\", \"output\", \"startedAt\", \"status\", \"updatedAt\"], added: null",
+        "get-monitor: the output fields changed; removed: [\"createdAt\", \"id\", \"metadata\", \"name\", \"nextRunAt\", \"outputSchema\", \"search\", \"status\", \"trigger\", \"updatedAt\", \"webhook\"], added: null",
+        "search: outputSchema: option \"outputSchema\" changed type from \"*outputSchemaAnyOfOneOf|*outputSchemaAnyOfOneOf\" to \"*OutputSchemaText|*OutputSchemaObject\"",
+        "search: type: option \"type\" changed type from \"*softstring\" to \"*string|*string|*string|*string|*string|*string|*string|*string\"",
+        "search: userLocation: option \"userLocation\" changed type from \"*softstring\" to \"*string|*userLocationAnyOfOneOf|*userLocationAnyOfOneOf\"",
+        "stop-agent-run: Exa-Beta: option \"Exa-Beta\" is no longer declared",
+        "update-monitor: name: option \"name\" changed type from \"*softstring\" to \"*softstring|*softstring|*softstring|*softstring\"",
+        "update-monitor: outputSchema: option \"outputSchema\" changed type from \"*SearchMonitorOutputSchemaAnyOfOneOf|*SearchMonitorOutputSchemaAnyOfOneOf\" to \"*OutputSchemaText|*OutputSchemaObject\"",
+        "update-monitor: the output fields changed; removed: [\"createdAt\", \"id\", \"metadata\", \"name\", \"nextRunAt\", \"outputSchema\", \"search\", \"status\", \"trigger\", \"updatedAt\", \"webhook\"], added: null",
+        "update-monitor: trigger: option \"trigger\" changed type from \"*triggerAnyOf\" to \"*triggerAnyOf|*SearchMonitorTrigger|*SearchMonitorTrigger|*SearchMonitorTrigger\""
+      ],
+      "recorded": "3ff2f0fdc6d9f483e8e416bfa6addba79d1a542d017ec45beb672dbb6b908c62",
+      "date": "2026-12-27",
+      "owner": "qore#10251 part 2",
+      "reason": "found when this check was introduced; not decided yet, to be settled with the next import of the module"
+    },
+    {
+      "module": "PineconeDataProvider",
+      "url": "https://raw.githubusercontent.com/pinecone-io/pinecone-api/HEAD/2026-07/db_data_2026-07.oas.yaml",
+      "sha256": "6f3d0a87e4b4ec1629eddee8653fd3cea9b598ac036e9909a43771efafbd750a",
+      "differences": [
+        "create-namespace: schema: option \"schema\" changed type from \"*schema\" to \"*MetadataSchema\"",
+        "search-documents: \"POST /namespaces/{namespace}/documents/search\" no longer resolves: cannot override fields of body value \"score_by\": type \"score_by\" has no fields (while applying the overlay for body value \"score_by\") (while building action \"search-documents\" from \"POST /namespaces/{namespace}/documents/search\")"
+      ],
+      "recorded": "de555d09663b998350701196302f86d80119ba37e39de3eda889ee406d01dcc1",
+      "date": "2026-12-27",
+      "owner": "qore#10251 part 2",
+      "reason": "found when this check was introduced; not decided yet, to be settled with the next import of the module"
+    },
+    {
+      "module": "UnstructuredDataProvider",
+      "url": "https://platform-api.transform.unstructured.io/openapi.json",
+      "sha256": "453e769725c2ea5a44cb2bdba664e8b200398dffcbecc34c29624c6c65c5d3a4",
+      "differences": [
+        "create-destination: config: option \"config\" changed type from \"AstraDBConnectorConfigInput|CouchbaseDestinationConnectorConfigInput|DatabricksVolumesConnectorConfigInput|DatabricksVDTDestinationConnectorConfigInput|DeltaTableConnectorConfigInput|ElasticsearchConnectorConfigInput|GCSDestinationConnectorConfigInput|KafkaCloudDestinationConnectorConfigInput|MilvusDestinationConnectorConfigInput|MongoDBConnectorConfigInput|Neo4jDestinationConnectorConfigInput|OneDriveDestinationConnectorConfigInput|PineconeDestinationConnectorConfigInput|PostgresDestinationConnectorConfigInput|RedisDestinationConn... [3571079f59b18c48]",
+        "create-source: config: option \"config\" changed type from \"AstraDBConnectorConfigInput|BoxSourceConnectorConfigInput|ConfluenceSourceConnectorConfigInput|CouchbaseSourceConnectorConfigInput|DatabricksVolumesConnectorConfigInput|DropboxSourceConnectorConfigInput|ElasticsearchConnectorConfigInput|GCSSourceConnectorConfigInput|GoogleDriveSourceConnectorConfigInput|KafkaCloudSourceConnectorConfigInput|MongoDBConnectorConfigInput|OneDriveSourceConnectorConfigInput|OutlookSourceConnectorConfigInput|PostgresSourceConnectorConfigInput|SalesforceSourceConnectorConfigInput|SharePointSourceConnectorConfig... [7d9b80994c64dcb9]",
+        "download-job-output: node_id: option \"node_id\" changed type from \"*uuid\" to \"*softstring\"",
+        "list-sources: \"GET /api/v1/sources/\" no longer resolves: allowed_values offers \"box\", which the schema does not accept (TYPE-VALUE-ERROR: type \"*softstring\" does not accept value \"box\"; accepted values: [\"airtable\", \"astradb\", \"confluence\", \"couchbase\", \"databricks_volumes\", \"dropbox\", \"elasticsearch\", \"github\", \"gitlab\", \"google_drive\", \"kafka-cloud\", \"local\", \"mongodb\", \"onedrive\", \"outlook\", \"postgres\", \"salesforce\", \"sftp\", \"sharepoint\", \"slack\", \"snowflake\", \"teradata\", \"vastdb\", \"jira\", \"zendesk\", \"s3\", \"azure\", \"gcs\"]); an action may offer a narrower choice than the API, never a wider o... [abd8e61efaf724e2]",
+        "update-destination: config: option \"config\" changed type from \"AstraDBConnectorConfigInput|CouchbaseDestinationConnectorConfigInput|DatabricksVolumesConnectorConfigInput|DatabricksVDTDestinationConnectorConfigInput|DeltaTableConnectorConfigInput|ElasticsearchConnectorConfigInput|GCSDestinationConnectorConfigInput|KafkaCloudDestinationConnectorConfigInput|MilvusDestinationConnectorConfigInput|MongoDBConnectorConfigInput|Neo4jDestinationConnectorConfigInput|OneDriveDestinationConnectorConfigInput|PineconeDestinationConnectorConfigInput|PostgresDestinationConnectorConfigInput|RedisDestinationConn... [b1b6237965299049]",
+        "update-source: config: option \"config\" changed type from \"AstraDBConnectorConfigInput|BoxSourceConnectorConfigInput|ConfluenceSourceConnectorConfigInput|CouchbaseSourceConnectorConfigInput|DatabricksVolumesConnectorConfigInput|DropboxSourceConnectorConfigInput|ElasticsearchConnectorConfigInput|GCSSourceConnectorConfigInput|GoogleDriveSourceConnectorConfigInput|KafkaCloudSourceConnectorConfigInput|MongoDBConnectorConfigInput|OneDriveSourceConnectorConfigInput|OutlookSourceConnectorConfigInput|PostgresSourceConnectorConfigInput|SalesforceSourceConnectorConfigInput|SharePointSourceConnectorConfig... [5d33699e80da70f3]"
+      ],
+      "recorded": "9b28b84bb2178a284fece364fd5dda6d833fd46e3436757709e4b93eda3b36cc",
+      "date": "2026-12-27",
+      "owner": "qore#10251 part 2",
+      "reason": "found when this check was introduced; not decided yet, to be settled with the next import of the module"
+    }
+  ]
+}

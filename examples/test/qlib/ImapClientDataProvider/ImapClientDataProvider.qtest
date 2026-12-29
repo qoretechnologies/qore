@@ -270,6 +270,28 @@ class MockImapDpServer {
     }
 }
 
+#! Collects the events of a trigger
+class EventCollector inherits DataProvider::Observer {
+    private {
+        Queue events();
+    }
+
+    update(string event_id, hash<auto> data_) {
+        events.push(data_ + {"event_id": event_id});
+    }
+
+    #! Returns the next event, or nothing if there is none for the given time
+    *hash<auto> next(timeout wait) {
+        try {
+            return events.get(wait);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "QUEUE-TIMEOUT") {
+                rethrow;
+            }
+        }
+    }
+}
+
 #! Watch provider that fails for one UID only, to prove that a sweep stops rather than skips
 class SelectiveFailWatchDataProvider inherits ImapClientDataProvider::ImapWatchDataProviderBase {
     public {
@@ -382,6 +404,10 @@ public class ImapClientDataProviderTest inherits QUnit::Test {
         addTestCase("action catalog registration", \actionCatalogTests());
         addTestCase("watch provider options", \watchOptionTests());
         addTestCase("action paths resolve", \actionPathResolutionTests());
+        addTestCase("the data provider of a connection", \connectionTests());
+        addTestCase("the triggers use the values of their forms", \triggerFormTests());
+        addTestCase("the triggers of attachments use the values of their form", \attachmentTriggerFormTests());
+        addTestCase("the data provider of a connection that restricted code was lent", \lentConnectionTests());
         addTestCase("event provider contract", \eventProviderTests());
         addTestCase("watch failure and logging semantics", \watchSemanticsTests());
         addTestCase("watch checkpoint semantics", \watchCheckpointTests());
@@ -706,6 +732,179 @@ public class ImapClientDataProviderTest inherits QUnit::Test {
         foreach string name in (("set-flags", "move-messages")) {
             assertTrue(exists by_action{name}.options.uids,
                 sprintf("action %y takes message UIDs", name));
+        }
+    }
+
+    #! Every action of the application starts at the data provider of a connection, which does not connect itself
+    connectionTests() {
+        MockImapDpServer server(binary(TestBody));
+        server.start();
+        on_exit server.wait();
+
+        ImapConnection conn({
+            "name": "test",
+            "desc": "test",
+            "url": server.getUrl(),
+            "opts": {"username": "user@test.com", "password": "secret"},
+        });
+        assertTrue(conn.hasDataProvider());
+        AbstractDataProvider prov = conn.getDataProvider();
+        assertEq("ImapClientDataProvider", prov.className());
+        on_exit cast<ImapClientDataProvider>(prov).getImapClient().disconnect();
+        list<hash<DataProviderActionInfo>> actions = DataProviderActionCatalog::getActions("IMAP");
+        assertEq(9, actions.size());
+        foreach hash<DataProviderActionInfo> action in (actions) {
+            AbstractDataProvider p = prov.getChildProviderPath(action.path);
+            assertTrue(action.action_code == DPAT_EVENT ? p.supportsObservable() : p.supportsRequest(),
+                action.action);
+        }
+        assertEq((), server.getReceivedCommands(), "no command is sent for it");
+        assertEq((101, 102), prov.getChildProviderPath("/search").doRequest({
+            "mailbox": "INBOX",
+            "criteria": "UNSEEN",
+        }).uids);
+        assertNothing(server.getServerError());
+    }
+
+    #! Starts a trigger as an application does it, and returns the trigger and its events
+    /** The values of the form are the context of the thread that gets the data provider and starts it.  The stored
+        checkpoint is below the two messages of the server, so both are new
+
+        @param server the server
+        @param name the name of the action
+        @param form the values of the form
+        @param count how many events to wait for
+
+        @return a hash with \c source, \c events, \c identity, and \c commands
+    */
+    private hash<auto> runTrigger(MockImapDpServer server, string name, hash<auto> form, int count) {
+        ImapConnection conn({
+            "name": "test",
+            "desc": "test",
+            "url": server.getUrl(),
+            "opts": {"username": "user@test.com", "password": "secret"},
+        });
+        hash<DataProviderActionInfo> action = DataProviderActionCatalog::getAppActionEx("IMAP", name);
+        assertEq((), keys (form - keys action.options), "the form has every value");
+        # "auto!": the hash gets values of other types
+        hash<auto!> rv = {"events": ()};
+        EventCollector collector();
+        {
+            # the context can have values that are no options of the trigger
+            DataProviderDataContextHelper dch(form + {"url": "imap://127.0.0.1:1", "uid": 7, "other": "x"});
+            rv.source = conn.getDataProvider().getChildProviderPath(action.path);
+            rv.source.setCheckpointPersistence({"version": 1, "uidvalidity": 12345, "last_uid": 100},
+                sub (hash<auto> checkpoint) {});
+            rv.source.registerObserver(collector);
+            rv.source.observersReady();
+        }
+        on_exit rv.source.stopEvents();
+        while (rv.events.size() < count) {
+            *hash<auto> event = collector.next(20s);
+            if (!event) {
+                break;
+            }
+            rv.events += event;
+        }
+        # no other event
+        if (*hash<auto> event = collector.next(300ms)) {
+            rv.events += event;
+        }
+        rv.identity = rv.source.getWatchStreamIdentity();
+        rv.commands = map regex_subst($1, "^\\S+ ", ""), server.getReceivedCommands();
+        return rv;
+    }
+
+    #! A trigger watches the mailbox of its form for the messages of its form, and does with them what the form says
+    triggerFormTests() {
+        # an empty form: the values that it shows
+        {
+            MockImapDpServer server(binary(TestBody));
+            server.start();
+            on_exit server.wait();
+            hash<auto> rv = runTrigger(server, "watch", {}, 2);
+            assertEq((101, 102), (map $1.uid, rv.events));
+            assertEq(("INBOX", "INBOX"), (map $1.mailbox, rv.events));
+            assertEq({"mailbox": "INBOX", "criteria": "ALL"}, rv.identity);
+            assertEq(60, rv.source.getPollIntervalSeconds());
+            assertEq((), (map $1, rv.commands, $1 =~ /STORE|EXPUNGE/));
+        }
+
+        MockImapDpServer server(binary(TestBody));
+        server.start();
+        on_exit server.wait();
+        string criteria = "UNSEEN FROM \"orders@example.com\"";
+        hash<auto> rv = runTrigger(server, "watch", {
+            "mailbox": "Support",
+            "criteria": criteria,
+            "poll_interval": 7,
+            "mark_seen": True,
+            "delete_messages": True,
+        }, 2);
+        assertEq((101, 102), (map $1.uid, rv.events));
+        assertEq(("Support", "Support"), (map $1.mailbox, rv.events));
+        assertEq({"mailbox": "Support", "criteria": criteria}, rv.identity);
+        assertEq(7, rv.source.getPollIntervalSeconds());
+        # only the mailbox of the form is opened, and only messages that fit the form are asked for
+        assertEq(("SELECT Support",), (map regex_subst($1, "\"", "", RE_Global), rv.commands, $1 =~ /^SELECT /));
+        assertEq(("UID SEARCH UID 101:* " + criteria,), (map $1, rv.commands, $1 =~ /^UID SEARCH/));
+        assertEq((
+            "UID STORE 101 +FLAGS (\\Seen)",
+            "UID STORE 101 +FLAGS (\\Deleted)",
+            "UID STORE 102 +FLAGS (\\Seen)",
+            "UID STORE 102 +FLAGS (\\Deleted)",
+            "EXPUNGE",
+        ), (map $1, rv.commands, $1 =~ /STORE|EXPUNGE/));
+        assertNothing(server.getServerError(), "no server errors");
+    }
+
+    #! A trigger for attachments has the filter for their names and the content of its form, too
+    attachmentTriggerFormTests() {
+        # the message has the attachment "report.csv"
+        foreach hash<auto> i in (
+                {"form": {}, "found": True, "content": True},
+                {"form": {"attachment_glob": "*.csv"}, "found": True, "content": True},
+                {"form": {"attachment_glob": "*.txt"}, "found": False},
+                {"form": {"attachment_glob": "REPORT.*"}, "found": True, "content": True},
+                {"form": {"attachment_glob": "REPORT.*", "ignore_case": False}, "found": False},
+                {"form": {"retrieve_attachments": False}, "found": True, "content": False},
+            ) {
+            MockImapDpServer server(binary(TestBody));
+            server.start();
+            on_exit server.wait();
+            string label = sprintf("%y", i.form);
+            hash<auto> rv = runTrigger(server, "watch-attachment", i.form + {"mailbox": "Support"}, i.found ? 2 : 0);
+            assertEq({"mailbox": "Support", "criteria": "ALL"}, rv.identity, label);
+            assertEq(i.found ? (101, 102) : (), (map $1.uid, rv.events), label);
+            foreach hash<auto> event in (rv.events) {
+                assertEq(("Support", "report.csv"), (event.mailbox, event.name), label);
+                assertEq(i.content ? "a,b,c\n" : NOTHING, event.data, label);
+            }
+            assertNothing(server.getServerError(), "no server errors");
+        }
+    }
+
+    #! Code that is restricted from the network and was lent a connection gets its data provider, but no other target
+    lentConnectionTests() {
+        ImapConnection conn({
+            "name": "test",
+            "desc": "test",
+            "url": "imap://127.0.0.1:1",
+            "opts": {"username": "user@test.com", "password": "secret"},
+        });
+        Program p(PO_NEW_STYLE | PO_NO_NETWORK);
+        p.parse("string sub try_provider(object conn, *hash<auto> opts) {
+    try {
+        return conn.getDataProvider(opts).className();
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + \": \" + ex.desc;
+    }
+}
+", "imap-lent-connection");
+        assertEq("ImapClientDataProvider", p.callFunction("try_provider", conn));
+        foreach hash<auto> opts in ({"url": "imap://127.0.0.1:2"}, {"username": "other"}, {"password": "other"}) {
+            assertRegex("^PERMISSION-DENIED: .*data provider option", p.callFunction("try_provider", conn, opts),
+                (keys opts)[0]);
         }
     }
 

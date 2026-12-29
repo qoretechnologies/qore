@@ -851,6 +851,7 @@ void Http3ClientConnection::closeConnection(ExceptionSink* xsink) {
         cancel_xsink.clear();
     } else if (!isClosed()) {
         // Not submitted to the I/O controller — abort directly.
+        QuicReleaseScope release_scope;
         op->abort(xsink);
     }
 

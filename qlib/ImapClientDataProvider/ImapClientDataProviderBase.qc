@@ -144,6 +144,8 @@ public class ImapClientDataProviderBase inherits DataProvider::AbstractDataProvi
     #! Creates the object from constructor options
     constructor(*hash<auto> options,
             hash<string, hash<DataProviderOptionInfo>> con_opts = ConstructorOptions) {
+        # a borrower of the provider changes its public members only with data: the client is used for all users
+        SandboxManager::restrictBorrowedMemberChanges(self);
         checkOptions("CONSTRUCTOR-ERROR", con_opts, options);
         constructing = True;
         on_exit constructing = False;
@@ -152,6 +154,8 @@ public class ImapClientDataProviderBase inherits DataProvider::AbstractDataProvi
 
     #! Creates the object from an existing IMAP client
     constructor(ImapClient::ImapClient imap) {
+        # a borrower of the provider changes its public members only with data: the client is used for all users
+        SandboxManager::restrictBorrowedMemberChanges(self);
         self.imap = imap;
     }
 

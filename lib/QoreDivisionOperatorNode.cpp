@@ -97,7 +97,7 @@ int QoreDivisionOperatorNode::parseInitIntern(const char* name, QoreValue& val, 
     // see if both arguments are constants, then eval immediately and substitute this node with the result
     if (!err && right.isValue()) {
         if (left.isValue()) {
-            SimpleRefHolder<QoreDivisionOperatorNode> del(this);
+            ParseNodeReplaceHolder del(this, val);
             ParseExceptionSink xsink;
             val = doDivision(left, right, *xsink);
             if (!**xsink) {

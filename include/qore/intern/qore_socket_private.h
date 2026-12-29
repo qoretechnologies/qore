@@ -224,6 +224,16 @@ DLLLOCAL int qore_socket_object_h2_check_stream_send_rate(QoreSocketObject* s, i
 DLLLOCAL int qore_socket_object_quic_check_stream_send_rate(QoreSocketObject* s, int64_t session_id,
     int64_t stream_id, bool waiting, int64_t min_rate, int64_t window_ms, ExceptionSink* xsink);
 DLLLOCAL int64_t qore_socket_object_h2_stream_taken(QoreSocketObject* s, int64_t stream_id, ExceptionSink* xsink);
+//! Checks if a server's WebSocket stream over HTTP/2 had no data to read for a time; see HttpClientIdleCheck
+/** Wakes the connection if it must read again before this can be said.
+
+    @return true, false, or nothing if it cannot be said yet; nothing also with an exception raised
+*/
+DLLLOCAL QoreValue qore_socket_object_h2_stream_idle(QoreSocketObject* s, int64_t stream_id, int64_t since_us,
+    int64_t idle_us, ExceptionSink* xsink);
+//! The same as qore_socket_object_h2_stream_idle() for a stream of a QUIC session
+DLLLOCAL QoreValue qore_socket_object_quic_stream_idle(QoreSocketObject* s, int64_t session_id, int64_t stream_id,
+    int64_t since_us, int64_t idle_us, ExceptionSink* xsink);
 //! Returns the minimum send rate of the HTTP/2 connection in bytes per second (0: none), or its check interval in
 //! milliseconds (-1: no rate) with \a check_interval (qore#7280)
 /** @return the value, or -1 with an exception raised (no HTTP/2 session)
@@ -247,6 +257,16 @@ DLLLOCAL int64_t qore_socket_object_quic_client_stream_acked(QoreSocketObject* s
 /** @return the byte count, -1 if the stream has no data record or the session is gone, or if an exception was raised
 */
 DLLLOCAL int64_t qore_socket_object_quic_stream_acked(QoreSocketObject* s, int64_t session_id, int64_t stream_id,
+        ExceptionSink* xsink);
+
+//! Returns the bytes that wait in the send buffer of an HTTP/2 stream
+/** @return the byte count, -1 if the stream or the session is gone, or if an exception was raised
+*/
+DLLLOCAL int64_t qore_socket_object_h2_stream_buffered(QoreSocketObject* s, int64_t stream_id, ExceptionSink* xsink);
+//! Returns the bytes of a server-side HTTP/3 stream's data that the peer has not acknowledged
+/** @return the byte count, -1 if the stream has no data record or the session is gone, or if an exception was raised
+*/
+DLLLOCAL int64_t qore_socket_object_quic_stream_buffered(QoreSocketObject* s, int64_t session_id, int64_t stream_id,
         ExceptionSink* xsink);
 
 DLLLOCAL int qore_socket_object_wait_stream_flushed(QoreSocketObject* s, bool http2, int64_t stream_id, int timeout_ms,
@@ -2105,6 +2125,17 @@ public:
         return !static_cast<bool>(*this);
     }
 
+    //! Returns the result of a test of the session, false without one
+    /** For a caller that must not hold a reference, as the last one destroys the session: \a test runs with the lock
+        held, and must not lock anything.  A registration check that must not wait calls this too: the lock is held only
+        while the pointer is copied or replaced and by such a test, never while anything is waited for or released
+    */
+    template <typename F>
+    DLLLOCAL bool test(F test) const {
+        std::lock_guard<std::mutex> lck(m);
+        return p && test(*p);
+    }
+
     DLLLOCAL H2SessionHolder& operator=(Http2SessionPtr n) {
         // the previous session and records are released after the lock
         Http2SessionPtr old;
@@ -2462,7 +2493,7 @@ struct qore_socket_private : public QoreReferenceCounter {
     };
 
     using CloseWakes = std::vector<std::shared_ptr<std::function<void()>>>;
-    //! Waits on a socket without a descriptor (e.g. during DNS resolution), protected by close_m.
+    //! Waits on a socket without a descriptor (e.g. during DNS resolution), or for no event; protected by close_m.
     CloseWakes generation_wakes;
 #ifdef DEBUG
     //! A single allocation failure in the registration of this socket's next generation wake.
@@ -2478,7 +2509,13 @@ struct qore_socket_private : public QoreReferenceCounter {
 
     //! Registers a one-shot wake for the next close if the socket still has no descriptor.
     //! Releasing the returned hold unregisters it.
-    DLLLOCAL std::shared_ptr<void> holdGenerationWake(std::function<void()> wake);
+    /** @param wake the function that the close runs
+        @param open if true, the wake is registered only if the socket has a descriptor instead; the hold does not keep
+        the descriptor open
+
+        @return the hold, or nullptr if the socket is not in the state given
+    */
+    DLLLOCAL std::shared_ptr<void> holdGenerationWake(std::function<void()> wake, bool open = false);
 
     //! the wakes that a close that gave the descriptor up while it was held runs once @ref close_m is released
     CloseWakes pending_close_wakes;
@@ -2675,6 +2712,8 @@ struct qore_socket_private : public QoreReferenceCounter {
     //! The CA locations read into @ref ssl_ca_trust_store, for reporting only
     std::string ssl_ca_file_read;
     std::string ssl_ca_path_read;
+    //! Generation counter bumped on every TLS or assumed-encoding setting change (qore#9674)
+    std::atomic<uint64_t> tls_settings_gen{0};
 
     //! Sets the in-memory trust store; takes a reference to the new one and releases the old one
     DLLLOCAL void setSslTrustStore(QoreSSLTrustStore* ts) {
@@ -2685,6 +2724,7 @@ struct qore_socket_private : public QoreReferenceCounter {
             ssl_trust_store->deref();
         }
         ssl_trust_store = ts;
+        tls_settings_gen.fetch_add(1, std::memory_order_acq_rel);
     }
 
     //! Sets the trust store of CA locations read under a sandbox policy, or clears it with nullptr (qore#7518)
@@ -2707,6 +2747,7 @@ struct qore_socket_private : public QoreReferenceCounter {
             ssl_ca_file.clear();
             ssl_ca_path.clear();
         }
+        tls_settings_gen.fetch_add(1, std::memory_order_acq_rel);
     }
 
     //! Returns the trust store that verifies peer certificates, if any: the one set, otherwise that of the CA
@@ -3249,7 +3290,13 @@ public:
         is a single-threaded working copy used only from the I/O thread.
     */
     std::unordered_map<int64_t, std::shared_ptr<QuicSession>> quic_sessions;
-    //! Lock ordering: QoreSocketObject::priv->m → quic_sessions_lock → QuicSession::mtx_ (never reverse)
+    //! Protects @ref quic_sessions; taken after QoreSocketObject::priv->m, never before it
+    /** No thread waits for the lock of a session (QuicSession::mtx_) while it holds this lock: code can run with the
+        lock of a session held that waits for this lock, such as a registration check of the socket
+        (getQuicValuesForCheck(); qore#9742): the session reads the input stream of a module with its lock held.
+        Take the sessions out of the map, or references to them, with the lock held, and use them after it.  Only the
+        locks of a session's queues are taken with this lock held, under which no code runs.
+    */
     mutable QoreThreadLock quic_sessions_lock;
 
     //! Add a QUIC session to the session map
@@ -3277,8 +3324,7 @@ public:
     }
 
     //! Get a QUIC session by session ID
-    /** Acquires quic_sessions_lock internally; caller may hold priv->m (safe per
-        lock ordering: priv->m → quic_sessions_lock → QuicSession::mtx_).
+    /** Acquires quic_sessions_lock internally; caller may hold priv->m (see @ref quic_sessions_lock)
     */
     DLLLOCAL std::shared_ptr<QuicSession> getQuicSession(int64_t session_id) {
         AutoLocker al(quic_sessions_lock);
@@ -3349,14 +3395,7 @@ public:
     }
 
     DLLLOCAL ~qore_socket_private() {
-        // Clear dispatcher references in all QUIC sessions before destroying the dispatcher
-        {
-            AutoLocker al(quic_sessions_lock);
-            for (auto& [id, session] : quic_sessions) {
-                session->clearDispatcher();
-            }
-        }
-
+        // also clears the references of the QUIC sessions to the dispatcher, which is destroyed after them
         close_internal();
 
         // Free the shared server SSL_CTX after all sessions are destroyed
@@ -4000,20 +4039,26 @@ public:
         // closes this socket again.
 
         // QUIC sessions and HTTP/2 stream callbacks are released before the descriptor is closed; clear dispatcher
-        // references before the sessions go away to avoid dangling pointers
+        // references before the sessions go away to avoid dangling pointers, but after quic_sessions_lock, as this
+        // waits for the lock of a session (see there); the dispatcher lives as long as this object
         {
             std::unordered_map<int64_t, std::shared_ptr<QuicSession>> old_quic_sessions;
             {
                 AutoLocker al(quic_sessions_lock);
-                for (auto& [id, session] : quic_sessions) {
-                    session->clearDispatcher();
-                }
                 old_quic_sessions.swap(quic_sessions);
+            }
+            for (auto& [id, session] : old_quic_sessions) {
+                session->clearDispatcher();
             }
             // a thread waiting for the peer's SETTINGS (Socket::waitForQuicSettings()) is woken by the close;
             // release half-read body InputStream thread assignments immediately so a foreign shared_ptr
             // cannot keep them assigned to the I/O thread past socket close (qore#9115)
             for (auto& [id, session] : old_quic_sessions) {
+                // the server ends the request bodies that are still being read, not the client or the connection;
+                // shutdownStreamReads() leaves those that have ended
+                if (session->isServer()) {
+                    session->shutdownStreamReads();
+                }
                 session->markClosed();
                 session->cleanupStreamInputStreams();
                 session->releaseSettingsWaiters();
@@ -7099,6 +7144,7 @@ public:
             ssl_verify_mode_set = true;
             mname = "setSslVerifyMode";
         }
+        tls_settings_gen.fetch_add(1, std::memory_order_acq_rel);
         // an established session applies the settings as a connection set up now would (qore#8721)
         if (SslRef s = getSsl()) {
             return s->reapplyVerifyMode(xsink, mname);
@@ -7126,6 +7172,7 @@ public:
     */
     DLLLOCAL void setSslPinnedCert(std::string der) {
         ssl_pinned_cert_der = std::move(der);
+        tls_settings_gen.fetch_add(1, std::memory_order_acq_rel);
     }
 
     //! Copies the verification settings of another socket, keeping a mode that is not set unset
@@ -7184,6 +7231,7 @@ public:
 
     DLLLOCAL int acceptAllCertificates(bool accept_all = true, ExceptionSink* xsink = nullptr) {
         ssl_accept_all_certs = accept_all;
+        tls_settings_gen.fetch_add(1, std::memory_order_acq_rel);
         // an established session applies the settings as a connection set up now would (qore#8721)
         if (SslRef s = getSsl()) {
             return s->reapplyVerifyMode(xsink, "acceptAllCertificates");
@@ -7235,9 +7283,17 @@ public:
 
     DLLLOCAL static QoreListNode* poll(const QoreListNode* poll_list, int timeout_ms, ExceptionSink* xsink);
 
-    //! returns the Qore values held by the socket (event queue/arg, warning queue/arg) for the sandbox trusted-value
-    //! check, or nullptr if a lock is contended or allocation fails
+    //! returns the Qore values held by the socket (event queue/arg, warning queue/arg, and the values in the queues of
+    //! its QUIC sessions) for the sandbox trusted-value check, or nullptr if a lock is contended, allocation fails, or
+    //! a stream that an HTTP/2 or QUIC session sends can hold values that are not known (qore#9742)
     DLLLOCAL QoreListNode* getValuesForCheck() const;
+
+    //! adds the values in the queues of the socket's QUIC sessions to \a values (qore#9742)
+    /** @return 0 if all values were given, -1 if they cannot be read; see getValuesForCheck()
+
+        @throw std::bad_alloc is handled by the caller
+    */
+    DLLLOCAL int getQuicValuesForCheck(QoreListNode& values) const;
 };
 
 DLLLOCAL QoreListNode* qore_socket_check_values(AbstractPrivateData* pd);

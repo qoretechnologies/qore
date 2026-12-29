@@ -32,11 +32,15 @@
 %requires(reexport) HttpServerUtil
 
 module AsyncSocketIo {
-    version = "3.5";
+    version = "3.10";
     desc    = "API for async socket I/O";
     author  = "David Nichols <david@qore.org>";
     url     = "http://qore.org";
     license = "MIT";
+    # the threads that deliver events to applications end before the module is deleted
+    del = sub () {
+        Priv::DeliveryPools::stop();
+    };
     # the module's own code sets the process-wide callback worker limit (AsyncSocketIoController::setMaxCallbackWorkers()
     # declares PROCESS, so a restricted caller cannot) and schedules timers and tasks; for a sandboxed caller, the
     # scheduling builtins refuse the caller's own code and timers (MODULE_OWNED)
@@ -85,6 +89,24 @@ module AsyncSocketIo {
     @endcode
 
     @section asyncsocketiorelnotes Release Notes
+
+    @subsection asyncsocketio_3_10 AsyncSocketIo 3.10
+    - added @ref AsyncSocketIo::ApplicationDelivery "ApplicationDelivery", which delivers the events of an event source
+      on threads of its application, apart from the threads that the whole process uses
+    - added the \a started argument to
+      @ref AsyncSocketIo::AsyncSocketIoController::waitForNotifier() "AsyncSocketIoController::waitForNotifier()", with
+      which another thread can end the wait
+    - added @ref AsyncSocketIo::AbstractStreamContext::isIdle() "AbstractStreamContext::isIdle()", which tells an idle
+      WebSocket stream from one whose data waits unread
+      (<a href="https://github.com/qoretechnologies/qore/issues/10351">issue 10351</a>)
+
+    @subsection asyncsocketio_3_7 AsyncSocketIo 3.7
+    - added @ref AsyncSocketIo::AbstractStreamContext::hasUnreadFrames() "AbstractStreamContext::hasUnreadFrames()":
+      whether decoded WebSocket frames of a stream wait for the handler to read them
+
+    @subsection asyncsocketio_3_6 AsyncSocketIo 3.6
+    - added @ref AsyncSocketIo::AbstractStreamContext::getBufferedBytes() "AbstractStreamContext::getBufferedBytes()",
+      the number of bytes of a stream that wait for the peer
 
     @subsection asyncsocketio_3_5 AsyncSocketIo 3.5
     - added @ref AsyncSocketIo::AbstractStreamContext::endSendWaits() "AbstractStreamContext::endSendWaits()": the end

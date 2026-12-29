@@ -183,6 +183,7 @@ public class GoogleCloudStorageDataProviderBase inherits DataProvider::AbstractD
                 }),
                 "desc": "Options to the GoogleCloudStorageRestClientIo constructor; only used if a "
                     "client object is created for a call",
+                "sensitive_entries": SensitiveOptionEntries::ClientOptionEntries,
             },
         };
 
@@ -442,11 +443,12 @@ public class GoogleCloudStorageDataProviderBase inherits DataProvider::AbstractD
         @param body the request body, sent verbatim
         @param content_type the content type of \a body
         @param hdr any additional headers
+        @param call_opts options of the REST client for this request only
 
         @return the REST response
     */
     private hash<auto> doGcsRawRequest(string method, string path, *hash<auto> query, data body,
-            string content_type, *hash<auto> hdr) {
+            string content_type, *hash<auto> hdr, *hash<auto> call_opts) {
         string full_path = GoogleCloudStorageDataProviderBase::addQuery(path, query);
         hdr = (hdr ?? {}) + {"Content-Type": content_type};
         int retries = 0;
@@ -455,7 +457,7 @@ public class GoogleCloudStorageDataProviderBase inherits DataProvider::AbstractD
                 if (isDebugEnabled()) {
                     debug("GCS (raw) %s %y %d byte(s) %y", method, http_mask_url(full_path), body.size(), content_type);
                 }
-                return rest.restDoRawRequest(method, full_path, body, getGcsHeaders(hdr));
+                return rest.restDoRawRequestWithOptions(method, full_path, body, getGcsHeaders(hdr), call_opts);
             } catch (hash<ExceptionInfo> ex) {
                 if (retry(ex, \retries)) {
                     continue;

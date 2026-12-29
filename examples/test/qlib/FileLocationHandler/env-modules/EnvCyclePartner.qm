@@ -1,0 +1,34 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# looks up a scheme while the module that loads it waits, for FileLocationHandlerEnvModules.qtest (qore#7002)
+
+%modern
+
+%requires FileLocationHandler
+
+module EnvCyclePartner {
+    version = "1.0";
+    desc = "looks up a scheme (tests of the handler modules of the environment)";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+    domains = "THREAD_CONTROL,EXTERNAL_PROCESS";
+    init = sub () { EnvCyclePartner::Lookup::init(); };
+}
+
+public namespace EnvCyclePartner {
+public class Lookup {
+    #! Looks up a scheme when the thread that loads EnvCycleModule waits for this module
+    static init() {
+        setenv("ENV_CYCLE_STARTED", "1");
+        # debug-builtin-guard: the test case is skipped without library debugging
+        call_function("dbg_module_load_waiters", get_script_dir() + "/EnvCyclePartner.qm", 1, 30000);
+        try {
+            setenv("ENV_CYCLE_LOOKUP", FileLocationHandler::FileLocationHandler::isSchemeSupported("envcycle")
+                ? "known" : "unknown");
+        } catch (hash<ExceptionInfo> ex) {
+            setenv("ENV_CYCLE_LOOKUP", ex.err);
+        }
+    }
+}
+}

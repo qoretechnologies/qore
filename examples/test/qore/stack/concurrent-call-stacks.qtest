@@ -62,18 +62,38 @@ public class ConcurrentCallStacksTest inherits QUnit::Test {
         Counter release(1);
         Counter done(1);
         int tid;
+        *hash<ExceptionInfo> failure;
         background sub () {
             on_exit done.dec();
-            tid = gettid();
-            chainOuter(sub () {
-                parked.dec();
-                release.waitForZero();
-            });
+            bool announced = False;
+            try {
+                tid = gettid();
+                chainOuter(sub () {
+                    announced = True;
+                    parked.dec();
+                    release.waitForZero();
+                });
+            } catch (hash<ExceptionInfo> ex) {
+                failure = ex;
+                if (!announced) {
+                    parked.dec();
+                }
+            }
         }();
-        parked.waitForZero();
-        hash<string, list<hash<CallStackInfo>>> stacks = get_all_thread_call_stacks();
-        release.dec();
-        done.waitForZero();
+        hash<string, list<hash<CallStackInfo>>> stacks;
+        {
+            on_exit {
+                release.dec();
+                done.waitForZero();
+            }
+            parked.waitForZero();
+            if (!failure) {
+                stacks = get_all_thread_call_stacks();
+            }
+        }
+        if (failure) {
+            throw failure.err, failure.desc, failure.arg;
+        }
 
         *list<hash<CallStackInfo>> stack = stacks{tid};
         assertEq(True, exists stack, "the parked thread's stack is reported");

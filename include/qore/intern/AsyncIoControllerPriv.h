@@ -150,6 +150,152 @@ DLLLOCAL int qore_async_io_deadline_to_poll_timeout_ms(int64 deadline_us, int64 
 class AsyncIoControllerPriv;  // forward declaration for DT_CONTINUE_POLL
 
 class AsyncIoSyncRelease;
+class QoreSandboxContext;
+
+//! The sandbox context of the thread that submitted a poll operation
+/** Captured by AsyncIoControllerPriv::submit() and applied with QoreSandboxContextHelper around every step of the
+    operation that runs on a callback worker, so that the operation, and any connection it makes there, is governed by
+    the sandbox of the code that submitted it and not by the context of the worker; empty if no sandbox applies and the
+    operation is not work that the module cleanup hands over (QoreSandboxContext::module_cleanup_delegate), whose
+    callbacks can enter the Programs of the modules while the cleanup has closed them (QoreModuleCleanupDelegateHelper).
+*/
+typedef std::shared_ptr<const QoreSandboxContext> AsyncIoSandboxContext;
+
+struct QoreReceiverLocationView;
+
+//! An exception of a poll operation, kept for the code of the operation's object, which converts it where it runs
+/** The onComplete() of the operation's object runs on a callback worker in the Program of the object's code, with the
+    sandbox and the caller restrictions of the submitter applied, as the steps of the operation do: the exception of
+    the operation's result is converted there, for that code (QoreException::makeExceptionObject()), and not with the
+    view of the submitter, which the other receivers of the result get (see AsyncIoReceiverView; qore#9181).
+
+    The copy can hold the last references to the values of the exception (an object given as its argument, whose
+    destructor runs Qore code), so it is released explicitly (release()), where the references of the operation are
+    released: by the callback worker in the cleanup of its item, before the thread's local data is cleared and while it
+    is in the Program, and off the async I/O thread with the other references that the I/O thread drops
+    (AsyncIoDeferredRelease::op_ex), with the sandbox context of the operation's submitter kept with it.  Its
+    references (AsyncIoExceptionRef) are moved from holder to holder: one holder has it at a time (but for the moment
+    in which it is queued, when both sides have a reference), and the holder that drops it releases it.
+
+    It is kept only once a sandbox or a restriction of a Program has been seen: before that, every receiver sees the
+    same.  The exception of a step made on a callback worker is also kept for an operation without onComplete(), as
+    other code can submit the operation again while the step runs, and the result is then converted for that code.
+
+    One case differs: a work item that carries it and that the dispatcher discards because it is stopping, or
+    because the Program of the item is being torn down, or module cleanup work that no worker can start, is released
+    on the thread that queues it
+    (QoreCallDispatcher::enqueue(), QoreCallDispatcher::releaseWorkItem()), which can be an async I/O thread, as the
+    item's other references (its result hash and the operation's object) are.
+*/
+class AsyncIoHeldException {
+public:
+    //! Makes an exception that could not be copied, for which onComplete() gets an allocation error
+    DLLLOCAL AsyncIoHeldException() = default;
+
+    //! Copies the exception and the exceptions chained to it
+    /** @param e the exception
+        @param op_pgm the Program of the operation's object, in which the copy is released, or nullptr (a dependency
+        reference is taken)
+        @param op_ctx the sandbox context of the operation's submitter, whose restrictions the release runs with
+        @param rv the view that the exception of the result was converted for (see convertedFor())
+
+        @throw std::bad_alloc if memory cannot be allocated
+    */
+    DLLLOCAL AsyncIoHeldException(const QoreException& e, QoreProgram* op_pgm, AsyncIoSandboxContext op_ctx,
+        std::shared_ptr<const QoreReceiverLocationView> rv);
+
+    //! The copy must have been released (or abandoned) by then, unless the process has forked since it was made,
+    //! as a forked child leaves the references of the parent's work unreleased
+    DLLLOCAL ~AsyncIoHeldException();
+
+    AsyncIoHeldException(const AsyncIoHeldException&) = delete;
+    AsyncIoHeldException& operator=(const AsyncIoHeldException&) = delete;
+
+    //! Returns the hash<ExceptionInfo> of the exception for the code running on the current thread
+    /** For an exception that could not be copied, that of an allocation error; if the thread does not run in the
+        Program of the operation's object, as it could not be entered, no location and no host path is given
+
+        @throw std::bad_alloc if memory cannot be allocated
+    */
+    DLLLOCAL QoreHashNode* makeExceptionObject() const;
+
+    //! Returns true if the exception of the result was converted for a receiver with the view \a rv
+    /** The view of a submitter (AsyncIoReceiverView), which changes if other code submits the same operation again
+        while its step runs; false for a restricted view if the exception could not be copied
+    */
+    DLLLOCAL bool convertedFor(const std::shared_ptr<const QoreReceiverLocationView>& rv) const;
+
+    //! Returns the hash<ExceptionInfo> of the exception for a receiver with the view \a rv
+    /** For an exception that could not be copied, that of an allocation error
+
+        @throw std::bad_alloc if memory cannot be allocated
+    */
+    DLLLOCAL QoreHashNode* makeExceptionObjectFor(const std::shared_ptr<const QoreReceiverLocationView>& rv) const;
+
+    //! Releases the copy of the exception and the dependency reference to its Program
+    /** Runs the destructors of the values whose last references the copy holds, in the context of the calling thread
+    */
+    DLLLOCAL void release(ExceptionSink* xsink);
+
+    //! Gives up the copy without releasing it, when it cannot be released where it is (memory cannot be allocated to
+    //! hand it to another thread): its values are left unreleased
+    DLLLOCAL void abandon();
+
+    //! Returns the Program of the operation's object, in which the copy is released, or nullptr
+    DLLLOCAL QoreProgram* getProgram() const {
+        return pgm;
+    }
+
+    //! Returns the sandbox context of the operation's submitter, whose restrictions the release runs with
+    DLLLOCAL const AsyncIoSandboxContext& getSandboxContext() const {
+        return ctx;
+    }
+
+private:
+    //! the copy of the exception (owned), or nullptr
+    QoreException* ex = nullptr;
+    //! the Program of the operation's object (a dependency reference), or nullptr
+    QoreProgram* pgm = nullptr;
+    //! the sandbox context of the operation's submitter
+    AsyncIoSandboxContext ctx;
+    //! the view that the exception of the result was converted for (see AsyncIoReceiverView)
+    std::shared_ptr<const QoreReceiverLocationView> receiver_view;
+    //! the fork generation when the copy was made
+    unsigned fork_generation = 0;
+};
+
+//! A reference to an exception of an operation kept for the code of the operation's object; see AsyncIoHeldException
+typedef std::shared_ptr<AsyncIoHeldException> AsyncIoExceptionRef;
+
+//! Returns a reference to a copy of the exception for the code of the operation's object (see AsyncIoHeldException)
+/** Does not throw: if memory cannot be allocated for the copy, the reference is to an exception that could not be
+    copied, for which onComplete() gets an allocation error and not the exception as the submitter sees it
+
+    @param e the exception
+    @param pgm the Program of the operation's object, or nullptr
+    @param ctx the sandbox context of the operation's submitter
+    @param rv the view that the exception of the result is converted for
+*/
+DLLLOCAL AsyncIoExceptionRef async_io_hold_exception(const QoreException& e, QoreProgram* pgm,
+        const AsyncIoSandboxContext& ctx, const std::shared_ptr<const QoreReceiverLocationView>& rv) noexcept;
+
+//! Releases the exception of \a op_ex on the current thread, if any, and clears the reference
+DLLLOCAL void async_io_release_exception(AsyncIoExceptionRef& op_ex, ExceptionSink* xsink);
+
+//! Returns the result of an operation for its onComplete(), with its exception converted for the code running on the
+//! current thread, which runs the code of the operation's object (see AsyncIoHeldException)
+/** @param result the result (referenced; ownership transferred), which can be shared with the result queue: it is
+    not changed
+    @param op_ex the exception of the result, or empty if it has none; not released
+    @param xsink for the errors of the result's copy, which are added to it (an exception already in it does not
+    change the outcome)
+
+    @return the result to pass to onComplete() (referenced): \a result itself if it has no exception, otherwise a copy
+    with the \c ex key replaced; nullptr if the copy failed, in which case an exception is raised in \a xsink and
+    \a result is released
+*/
+DLLLOCAL QoreHashNode* async_io_result_for_op(QoreHashNode* result, const AsyncIoExceptionRef& op_ex,
+        ExceptionSink* xsink);
 
 //! References to be released by a callback worker instead of the async I/O thread
 /** Releasing the last reference to a Qore value runs its destructors, and Qore code must not run on the I/O
@@ -173,6 +319,9 @@ struct AsyncIoDeferredRelease {
     SocketPollOperationBase* spop_base = nullptr;    //!< C++ poll operation (referenced, or nullptr)
     AbstractAsyncAction* action = nullptr;           //!< Action of an asynchronous request (referenced, or nullptr)
     QoreValue udata;                                 //!< Timer user data, e.g. a callback (referenced)
+    //! The exception of an operation kept for its onComplete(), released after the other references (see
+    //! AsyncIoHeldException), or empty
+    AsyncIoExceptionRef op_ex;
     //! True if the references belong to work that the module cleanup handed over
     //! (QoreSandboxContext::module_cleanup_delegate): release() then runs with the delegation, wherever it runs (a
     //! callback worker, a synchronous caller, the thread that ends a debug hold), as releasing them can run the
@@ -211,7 +360,7 @@ struct AsyncIoDeferredRelease {
     //! Returns True if no references are held
     DLLLOCAL bool empty() const {
         return !sock_obj && !sock && !spop_obj && !poll_info && !other && !queue && !queue_obj && !state_queue
-            && !state_queue_obj && !spop_base && !action && !udata.hasNode();
+            && !state_queue_obj && !spop_base && !action && !udata.hasNode() && !op_ex;
     }
 
     //! Returns the program the released objects belong to, if known
@@ -376,23 +525,45 @@ public:
 DLLLOCAL bool qore_set_async_io_thread_for_test(bool value);
 #endif
 
-class QoreSandboxContext;
-
-//! The sandbox context of the thread that submitted a poll operation
-/** Captured by AsyncIoControllerPriv::submit() and applied with QoreSandboxContextHelper around every step of the
-    operation that runs on a callback worker, so that the operation, and any connection it makes there, is governed by
-    the sandbox of the code that submitted it and not by the context of the worker; empty if no sandbox applies and the
-    operation is not work that the module cleanup hands over (QoreSandboxContext::module_cleanup_delegate), whose
-    callbacks can enter the Programs of the modules while the cleanup has closed them (QoreModuleCleanupDelegateHelper).
-*/
-typedef std::shared_ptr<const QoreSandboxContext> AsyncIoSandboxContext;
-
 //! The run-time parse options of the code that registered a callback that is not run in a Program (a timer's), which
 //! the callback runs with; empty if none were captured (qore#6208)
 /** A callback that is a call reference to builtin code sets no options of its own; one that module code registered
     for a sandboxed caller would otherwise lose the caller's restrictions
 */
 typedef std::shared_ptr<const QoreThreadRuntimeParseOptions> AsyncIoRuntimeOptions;
+
+struct QoreReceiverLocationView;
+
+//! The view of the call-stack locations of the code that submitted a poll operation, which receives the results of
+//! the operation on its side (see QoreReceiverLocationView; qore#9181, qore#9255)
+/** Captured by AsyncIoControllerPriv::submit() with the submission: the exceptions of the operation's steps, of its
+    state checks and of the refusal of the submission are converted on the async I/O thread or a callback worker, with
+    the view of that code (QoreException::makeExceptionObjectForReceiver()) and not with the view of the converting
+    thread, for the receivers of the submitter: the result queue (also the one that submit() returns and the one that
+    a synchronous exec() waits on, whose callers raise the exception again in the submitting thread) and the C++
+    completion of a C++ operation (SocketPollOperationBase::handleCompletion()).  The onComplete() of the operation's
+    object is not such a receiver: it gets the exception as the code of the object sees it (AsyncIoExceptionRef).
+    Empty for code that sees every location and is not restricted from external information, whose exceptions are
+    converted with every location (QoreException::makeExceptionObjectFor())
+*/
+typedef std::shared_ptr<const QoreReceiverLocationView> AsyncIoReceiverView;
+
+//! Captures the view of the code running on the current thread for the exceptions of an operation that it submits
+/** @return the view, or an empty pointer if the code sees every location and is not restricted from external
+    information (also, without a lookup, while no Program has had a restriction and no sandbox exists)
+
+    @throw std::bad_alloc if memory cannot be allocated
+*/
+DLLLOCAL AsyncIoReceiverView capture_async_io_receiver_view();
+
+//! Returns the hash<ExceptionInfo> of an exception of an operation for the receivers of the code that submitted it
+//! (see AsyncIoReceiverView)
+/** @param e the exception
+    @param rv the view of the submitter, or empty for one that sees every location
+
+    @throw std::bad_alloc if memory cannot be allocated
+*/
+DLLLOCAL QoreHashNode* async_io_exception_hash(const QoreException& e, const AsyncIoReceiverView& rv);
 
 //! Returns true if \a ctx belongs to work that the module cleanup handed over
 //! (QoreSandboxContext::module_cleanup_delegate)
@@ -545,6 +716,12 @@ public:
             are that code's: they are released in its context, while the callback runs in the host's (qore#7010)
         */
         AsyncIoSandboxContext release_ctx;
+        //! For DT_CONTINUE_POLL: the view of the operation's submitter, for which the exceptions of the step are
+        //! converted (see AsyncIoReceiverView)
+        AsyncIoReceiverView receiver_view;
+        //! For DT_ON_COMPLETE: the exception of the result, converted for onComplete() where it runs (see
+        //! AsyncIoHeldException), or empty
+        AsyncIoExceptionRef op_ex;
         //! For DT_CONTINUE_POLL: read the operation's state after continuePoll() for its state events
         bool read_state = false;
         //! For DT_CONTINUE_POLL: call getAndClearDataReadyStreams() after a step that leaves the operation pending
@@ -618,7 +795,7 @@ public:
     */
     DLLLOCAL void dispatchOnCompleteAsync(QoreObject* spop_obj, QoreHashNode* result,
         const std::string& owner = std::string(), AsyncIoSandboxContext sandbox_ctx = AsyncIoSandboxContext(),
-        qore_program_id_t app_pgm_id = 0);
+        qore_program_id_t app_pgm_id = 0, AsyncIoExceptionRef op_ex = AsyncIoExceptionRef());
 
     //! Dispatch a code callback asynchronously (for timer events)
     /** @param callback the callback code (referenced — ownership transferred)
@@ -646,11 +823,14 @@ public:
         @param data_ready_streams if true, the worker calls getAndClearDataReadyStreams() after a step that leaves the
         operation pending and dispatches onStreamData() for the streams that it returns (see
         AsyncIoControllerPriv::PollInfo::hasDataReadyStreams())
+        @param receiver_view the view of the operation's submitter, for which the exceptions of the step are converted
+        (see AsyncIoReceiverView)
     */
     DLLLOCAL void dispatchContinuePollAsync(QoreObject* spop_obj,
         AsyncIoControllerPriv* controller, const std::string& key, uint64_t op_id, int thread_idx,
         const std::string& owner = std::string(), AsyncIoSandboxContext sandbox_ctx = AsyncIoSandboxContext(),
-        bool read_state = false, qore_program_id_t app_pgm_id = 0, bool data_ready_streams = false);
+        bool read_state = false, qore_program_id_t app_pgm_id = 0, bool data_ready_streams = false,
+        AsyncIoReceiverView receiver_view = AsyncIoReceiverView());
 
     //! Dispatch onStreamData(stream_key) asynchronously (fire-and-forget)
     /** Called by the I/O thread after stream data arrives.
@@ -1577,6 +1757,12 @@ public:
     */
     DLLLOCAL bool inCallback() const;
 
+    //! Returns true if the calling thread is a callback worker that processes an item, also a poll step or a release
+    DLLLOCAL static bool onCallbackWorker();
+
+    //! Returns true if the calling thread runs a task of submitTask(), or releases what the task held
+    DLLLOCAL static bool onTaskWorker();
+
     //! Returns true if the calling thread is an I/O thread of this controller or runs a continuePoll() of it
     /** The calling thread then keeps the poll operations of this controller that are written in Qore from making
         progress, so it cannot wait for one of them; see SocketSyncPoll::onIoExecutionPath() for the check that is
@@ -2115,6 +2301,8 @@ private:
         int64_t timer_id = 0;           //!< For AddTimer/CancelTimer: timer ID
         QoreHashNode* continue_poll_result = nullptr;  //!< For ContinuePollResult: new poll info (or nullptr)
         QoreHashNode* continue_poll_ex = nullptr;      //!< For ContinuePollResult: exception (or nullptr)
+        //! For ContinuePollResult: the exception for the code of the operation's object (see AsyncIoHeldException)
+        AsyncIoExceptionRef continue_poll_op_ex;
         bool continue_poll_completed = false;           //!< For ContinuePollResult: true if completed
         //! For ContinuePollResult: true if the worker read the operation's state for its state events
         bool continue_poll_has_state = false;
@@ -2155,6 +2343,7 @@ private:
         std::string submit_route_sock_hash;              //!< Submit-time wake route/object mapping, if published
         int submit_route_thread_idx = -1;                //!< I/O thread for submit_route_sock_hash
         AsyncIoSandboxContext submit_sandbox_ctx;        //!< For SubmitOp: the submitter's sandbox context
+        AsyncIoReceiverView submit_receiver_view;        //!< For SubmitOp: the submitter's view (AsyncIoReceiverView)
         //! For SubmitOp: the references taken by the synchronous exec() call that waits for the operation, or empty
         std::shared_ptr<AsyncIoSyncRelease> submit_sync_release;
         //! For SubmitOp: work that the module cleanup handed over submitted the operation, not the cleanup itself
@@ -2268,11 +2457,27 @@ private:
         //! completion when this is still false at teardown so a waiting
         //! Queue::get() can never block forever on a lost completion.
         bool completion_delivered;
+        //! True if module cleanup woke this operation's socket before the cleanup deadline (qore#10187)
+        /** Holds until the end of the cleanup wait (cancelModuleCleanupUncounted()) in which the wake was
+            made, and is kept uncounted while the operation continues polling so a long-lived connection woken
+            to send data is not waited for by an earlier module's cleanup drain.  Promoted to
+            QoreSandboxContext::ModuleCleanupWork::Submitted only when the operation actually completes before
+            that wait ends.
+        */
+        bool module_cleanup_woken = false;
 #ifdef DEBUG
         //! Debug-only: true if the operation is counted for its socket's debug hook (dbgNoteControllerOp())
         bool dbg_counted = false;
 #endif
         bool continue_poll_in_flight;   //!< True when continuePoll() dispatched to worker
+        //! True if the operation was woken while its step ran on a worker (continue_poll_in_flight)
+        /** Set for a wake of its socket (a WakeSocket command, a close wake), which cannot queue the operation then;
+            the result of the step queues it once more if it still waits, and clears it.  A step that wakes its own
+            operation thus gets one further step, not more: the mark is not counted.  A wake of another object than
+            the one that the operation waited for last (one that its step starts to wait for) finds no operation, and
+            is lost as before, unless the result of the step finds the object ready
+        */
+        bool woken_in_flight = false;
         bool socket_async_io;           //!< True if this operation owns a Socket async I/O claim
         int64 poll_timeout_deadline_us; //!< Absolute deadline for protocol-level poll timeout (QUIC)
         //! The earliest deadline of this operation's entries in the timeout heap; 0 if it has none
@@ -2313,6 +2518,9 @@ private:
         uint64_t op_id = 0;
         //! The sandbox context of the submitter, applied to the operation's steps on callback workers
         AsyncIoSandboxContext sandbox_ctx;
+        //! The view of the submitter, for which the exceptions of the operation are converted (see
+        //! AsyncIoReceiverView)
+        AsyncIoReceiverView receiver_view;
         //! The references taken by the synchronous exec() call that waits for the operation, or empty
         std::shared_ptr<AsyncIoSyncRelease> sync_release;
         //! the callers of the CancelByProgram commands that wait until the operation's cancellation, deferred until the
@@ -2535,6 +2743,8 @@ private:
         std::shared_ptr<AsyncIoSyncRelease> sync_release;
         //! the application of the operation (qore#7010)
         qore_program_id_t app_pgm_id = 0;
+        //! the exception of the result for onComplete() (see AsyncIoHeldException), or empty
+        AsyncIoExceptionRef op_ex;
     };
 
     //! Delivers the result of an operation whose abort() runs on a callback worker, after abort() has returned
@@ -2962,6 +3172,13 @@ private:
         //! IDs of the operations needing their first continuePoll (empty cached_sock_hash)
         std::vector<uint64_t> new_entry_ids;
 
+        //! IDs of the operations that were woken while their step ran on a worker, and still wait (see
+        //! PollInfo::woken_in_flight): queued again as for a wake of their socket
+        std::vector<uint64_t> woken_op_ids;
+        //! True if an operation could not be added to woken_op_ids: Phase 1 then queues every operation whose mark
+        //! (PollInfo::woken_in_flight) is set while its step is no longer in flight
+        bool woken_op_scan = false;
+
         //! Timeout min-heap entry
         struct TimeoutEntry {
             int64 deadline_us;
@@ -2980,6 +3197,11 @@ private:
         std::unordered_map<uint64_t, QoreObject*> registered_sockets;
         //! Descriptorless waits on native sockets, indexed by operation ID (qore#7371).
         std::unordered_map<uint64_t, std::shared_ptr<void>> generation_holds;
+        //! The close wakes of operations that wait for no event of their open native socket, by operation ID
+        /** Such an operation waits only for a wake or a timer. Its wait does not register the descriptor, whose hold
+            would have the wake for a close that bypasses the controller (see holdOpenSocketWake()).
+        */
+        std::unordered_map<uint64_t, std::shared_ptr<void>> open_socket_holds;
         //! The hash each operation in @ref registered_sockets is registered under
         /** Recorded with the registration, because the object cannot be asked when the registration is removed: a
             deleted object has no private data, and without the hash the registration of its descriptor would stay
@@ -3687,6 +3909,21 @@ private:
     */
     DLLLOCAL void releaseOpPollInfo(PollInfo& pinfo, ExceptionSink* xsink);
 
+    //! Releases the exception of an operation kept for its onComplete() that is not delivered, off the I/O thread
+    /** Releasing it can run the destructors of its values (see AsyncIoHeldException): on an I/O thread it is handed to
+        a callback worker, which releases it in the Program of the operation's object; on another thread it is
+        released at once
+
+        @param op_ex the exception, or empty; empty on return
+        @param ctx the sandbox context of the operation's submitter, whose restrictions the release runs with; if
+        empty, the one kept with the exception (AsyncIoHeldException::getSandboxContext())
+        @param xsink exception sink for immediate releases
+        @param module_cleanup_delegate true if the exception belongs to work that the module cleanup handed over (see
+        Command::module_cleanup_delegate), whose release runs with the delegation
+    */
+    DLLLOCAL void releaseHeldException(AsyncIoExceptionRef& op_ex, const AsyncIoSandboxContext& ctx,
+            ExceptionSink* xsink, bool module_cleanup_delegate = false);
+
 #ifdef DEBUG
 public:
     //! Debug-only: holds the references that the I/O threads of every controller release off the I/O thread
@@ -3962,7 +4199,9 @@ public:
     //! Debug-only: the held test-hook work that the drain of the module cleanup releases (QDMCDP_* flags, qore#7027)
     /** QDMCDP_BEFORE_CANCEL_ROUND: the step results held by dbg_async_io_hold_step_results(), before the drain's cancel
         round; QDMCDP_WAIT_AFTER_CANCEL: the same, when the drain waits after a cancel round; QDMCDP_AFTER_TIMER_SCAN:
-        the timer callbacks held by dbg_async_io_hold_timer_callbacks(), after the round's scan of the timers
+        the timer callbacks held by dbg_async_io_hold_timer_callbacks(), after the round's scan of the timers;
+        QDMCDP_MODULE_CLASS_RELEASE: the same, when the Program of a module that is deleted is about to release its
+        classes; QDMCDP_USER_MODULES_DELETED: the same, after the user modules have been deleted
     */
     DLLLOCAL static void dbgModuleCleanupDrainReleases(int flags);
 
@@ -3987,7 +4226,8 @@ private:
     /** The references of @p new_poll_info and @p ex_hash are taken over when it is held
     */
     DLLLOCAL bool dbgHoldStepResult(const std::string& key, uint64_t op_id, int thread_idx,
-            QoreHashNode* new_poll_info, QoreHashNode* ex_hash, bool completed, const std::string* state);
+            QoreHashNode* new_poll_info, QoreHashNode* ex_hash, bool completed, const std::string* state,
+            const AsyncIoExceptionRef& op_ex);
 #endif
 
     //! Start the I/O thread (caller must hold lock)
@@ -4040,6 +4280,25 @@ private:
     */
     DLLLOCAL void applyModuleCleanupCancel(PollInfo& pinfo);
 
+    //! Notes that module cleanup woke \a sock_hash before the cleanup deadline (qore#10187)
+    /** Only marks matching operations with PollInfo::module_cleanup_woken without promoting their sandbox context
+        yet, so a long-lived operation woken to send data is not counted as work of the waking module's cleanup drain.
+        When a marked operation actually completes, applyModuleCleanupWokenCompletion() promotes it before its
+        completion callback is queued.
+    */
+    DLLLOCAL void noteModuleCleanupWake(IoThreadContext& t, const std::string& sock_hash);
+
+    //! Promotes a module-cleanup-woken operation to ModuleCleanupWork::Submitted when it completes (qore#10187)
+    /** Called on the I/O thread outside lock \a m right before queuing the completion callback or releasing the
+        operation's references, preserving its sandbox and restrictions while allowing its onComplete() and release
+        to enter module Programs closed by cleanup.  Does nothing once the cleanup deadline has passed (an operation
+        woken in time that completes after the deadline is refused, and a stop waiting for it ends by its own time
+        limit, as before).  C++ poll operations (such as Http3ServerPollOperation) run continuePoll() on the I/O
+        thread without entering a Qore Program; Qore-implemented poll operations that must stop during cleanup are
+        canceled via applyModuleCleanupCancel().
+    */
+    DLLLOCAL void applyModuleCleanupWokenCompletion(PollInfo& pinfo);
+
     //! Cancels the operation of \a key that the I/O thread has just admitted, if work that the module cleanup handed
     //! over submitted it (\a handed_over), the cleanup has not canceled it and the cleanup has reached its deadline
     //! (qore#7027)
@@ -4065,7 +4324,8 @@ private:
         @param cancel_ex if given, the exception that the canceled result carries (borrowed)
         @param xsink for exceptions
     */
-    DLLLOCAL void refuseSubmit(Command& cmd, QoreHashNode* cancel_ex, ExceptionSink* xsink);
+    DLLLOCAL void refuseSubmit(Command& cmd, QoreHashNode* cancel_ex, ExceptionSink* xsink,
+            AsyncIoExceptionRef op_ex = AsyncIoExceptionRef());
 
     //! Describes the operation of a SubmitOp command as it is when it is admitted; the payload of \a cmd passes to the
     //! entry, whose cleanup() releases it
@@ -4183,13 +4443,16 @@ private:
         cancels an operation of a module's Program before it destroys the module's data (qore#6510, qore#6703)
     */
     DLLLOCAL void doCancelIntern(PollInfo& pinfo, ExceptionSink* xsink, QoreHashNode* cancel_ex = nullptr,
-            bool inline_on_complete = false);
+            bool inline_on_complete = false, AsyncIoExceptionRef op_ex = AsyncIoExceptionRef());
 
     //! Delivers a deferred result and releases the references of @a dd
     DLLLOCAL void deliverDeferred(DeferredDelivery& dd, ExceptionSink* xsink);
 
     //! Returns a deferred delivery of @a result (referenced; ownership transferred) to the receivers of @a pinfo
-    DLLLOCAL DeferredDelivery makeDeferredDelivery(const std::string& key, PollInfo& pinfo, QoreHashNode* result);
+    /** @param op_ex the exception of the result for onComplete() (see AsyncIoHeldException), or empty
+    */
+    DLLLOCAL DeferredDelivery makeDeferredDelivery(const std::string& key, PollInfo& pinfo, QoreHashNode* result,
+            AsyncIoExceptionRef op_ex = AsyncIoExceptionRef());
 
     //! Deliver-exactly-once backstop: if \a pinfo owns a result queue but no
     //! terminal completion was ever committed, synthesize and deliver a
@@ -4320,6 +4583,19 @@ private:
     DLLLOCAL WaitRegistration updateEventLoopRegistration(IoThreadContext& t, uint64_t op_id,
         QoreObject* socket, const std::string& sock_hash, int events, bool force_fd_reregister,
         ExceptionSink* xsink);
+
+    //! Has a close of the open native socket wake an operation that waits for no event of the socket
+    /** A close that bypasses the controller wakes an operation that waits for events through the hold of the registered
+        descriptor; one that waits only for a wake or a timer has a wake on the socket itself. The wake of the last
+        registration is released.
+
+        @return 0 for OK, -1 if memory could not be allocated
+    */
+    DLLLOCAL int holdOpenSocketWake(IoThreadContext& t, uint64_t op_id, int ev_flags, QoreObject* socket,
+        const std::string& sock_hash, ExceptionSink* xsink);
+
+    //! Returns the native socket that the object waits for, or nullptr if it has none (an EventNotifier, a File)
+    DLLLOCAL static struct qore_socket_private* getNativePollSocket(AbstractPollableIoObjectBase* pollable);
 
     //! Changes the event loop registration of the object for the operation; see updateEventLoopRegistration()
     DLLLOCAL void updateEventLoopRegistrationIntern(IoThreadContext& t, uint64_t op_id, int ev_flags,
@@ -4626,9 +4902,12 @@ private:
         @param ex_hash the exception hash (referenced, ownership transferred) or nullptr
         @param completed true if the operation completed
         @param state the operation's state after the step, read for its state events, or nullptr
+        @param op_ex the exception of the step for the code of the operation's object and for another submitter (see
+        AsyncIoHeldException), or empty
     */
     DLLLOCAL void enqueueContinuePollResult(const std::string& key, uint64_t op_id, int thread_idx,
-        QoreHashNode* new_poll_info, QoreHashNode* ex_hash, bool completed, const std::string* state = nullptr);
+        QoreHashNode* new_poll_info, QoreHashNode* ex_hash, bool completed, const std::string* state = nullptr,
+        AsyncIoExceptionRef op_ex = AsyncIoExceptionRef());
 
     //! Sends the result of a continuePoll() step to the I/O thread; see enqueueContinuePollResult()
     /** @param module_cleanup_delegate the module cleanup delegation of the thread that made the step (see
@@ -4636,7 +4915,7 @@ private:
     */
     DLLLOCAL void enqueueContinuePollResultIntern(const std::string& key, uint64_t op_id, int thread_idx,
         QoreHashNode* new_poll_info, QoreHashNode* ex_hash, bool completed, const std::string* state,
-        bool module_cleanup_delegate);
+        bool module_cleanup_delegate, AsyncIoExceptionRef op_ex = AsyncIoExceptionRef());
 
     //! Dispatch a stream-data-ready notification from a worker thread
     /** Called by the DT_CONTINUE_POLL worker after getAndClearDataReadyStreams() to
@@ -4682,7 +4961,7 @@ private:
     DLLLOCAL void deliverResult(Queue* queue, QoreObject* queue_obj, QoreObject* spop_obj, bool has_on_complete,
         QoreHashNode* result, ExceptionSink* xsink, const std::string& owner = std::string(),
         AsyncIoSandboxContext sandbox_ctx = AsyncIoSandboxContext(), AsyncIoSyncRelease* sync_release = nullptr,
-        qore_program_id_t app_pgm_id = 0);
+        qore_program_id_t app_pgm_id = 0, AsyncIoExceptionRef op_ex = AsyncIoExceptionRef());
 
     //! Notes the state an operation with a state queue has after a step, and reports it if it changed
     /** Called on the I/O thread with the state read after each step: the first state read is always reported,

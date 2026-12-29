@@ -70,6 +70,26 @@ private:
     bool ok = false;
 };
 
+// the work of the conversions of this thread since the last check for cancellation, see check_step()
+thread_local size_t conversion_steps = 0;
+
+//! Counts a field, an element or a map entry of a conversion, and checks regularly if the thread was cancelled
+/** The work of a conversion follows the size of its result, which can be much larger than what is converted: a value
+    can be in a hash many times, and a message without data has a value for each field of its type (qore#9717)
+
+    @param size the number of bytes copied for a string or binary value
+
+    @return true for OK, false if an exception was raised
+*/
+bool check_step(ExceptionSink* xsink, size_t size = 0) {
+    conversion_steps += 1 + size / 1024;
+    if (conversion_steps < 256) {
+        return true;
+    }
+    conversion_steps = 0;
+    return !qore_check_cancel(xsink, "converting a protobuf message");
+}
+
 struct FieldContext {
     const Descriptor* msg_desc;
     const FieldDescriptor* field;
@@ -389,7 +409,7 @@ static bool convertToSignedInt(QoreValue raw_val, int64_t min_val, int64_t max_v
                 return false;
             }
             QoreStringValueHelper s(v, QCS_UTF8, xsink);
-            if (*xsink) {
+            if (*xsink || !check_step(xsink, s->size())) {
                 return false;
             }
             bool out_of_range = false;
@@ -524,7 +544,7 @@ static bool convertToUnsignedInt(QoreValue raw_val, uint64_t max_val, uint64_t& 
         }
         case NT_STRING: {
             QoreStringValueHelper s(v, QCS_UTF8, xsink);
-            if (*xsink) {
+            if (*xsink || !check_step(xsink, s->size())) {
                 return false;
             }
             bool out_of_range = false;
@@ -578,7 +598,7 @@ static bool convertToDouble(QoreValue raw_val, double& out, const FieldContext& 
         }
         case NT_STRING: {
             QoreStringValueHelper s(v, QCS_UTF8, xsink);
-            if (*xsink) {
+            if (*xsink || !check_step(xsink, s->size())) {
                 return false;
             }
             bool out_of_range = false;
@@ -656,7 +676,7 @@ static bool convertToString(QoreValue raw_val, std::string& out, const FieldCont
         return false;
     }
     out.assign(str->c_str(), str->size());
-    return true;
+    return check_step(xsink, out.size());
 }
 
 static bool convertToBytes(QoreValue raw_val, std::string& out, const FieldContext& ctx, ExceptionSink* xsink) {
@@ -674,7 +694,7 @@ static bool convertToBytes(QoreValue raw_val, std::string& out, const FieldConte
     }
     const BinaryNode* bin = v.get<const BinaryNode>();
     out.assign(static_cast<const char*>(bin->getPtr()), bin->size());
-    return true;
+    return check_step(xsink, out.size());
 }
 }
 
@@ -684,6 +704,9 @@ static bool convertToBytes(QoreValue raw_val, std::string& out, const FieldConte
 */
 static QoreStringNode* protobuf_string(const std::string& val, const FieldDescriptor* field, const char* what,
         const char* where, ExceptionSink* xsink) {
+    if (!check_step(xsink, val.size())) {
+        return nullptr;
+    }
     if (q_get_invalid_text_offset(QCS_UTF8, val.data(), val.size()) >= 0) {
         QoreString desc;
         desc.sprintf("%s '%s'", what, std::string(field->full_name()).c_str());
@@ -705,6 +728,9 @@ QoreHashNode* ProtobufHelper::messageToHash(const Message& msg, const char* wher
     ReferenceHolder<QoreHashNode> hash(new QoreHashNode(autoTypeInfo), xsink);
 
     for (int i = 0; i < desc->field_count(); ++i) {
+        if (!check_step(xsink)) {
+            return nullptr;
+        }
         const FieldDescriptor* field = desc->field(i);
 
         // a member of a oneof has a value only when it is set: with the default values of the others, the hash would
@@ -733,6 +759,9 @@ QoreHashNode* ProtobufHelper::messageToHash(const Message& msg, const char* wher
         std::vector<const FieldDescriptor*> fields;
         ref->ListFields(msg, &fields);
         for (const FieldDescriptor* field : fields) {
+            if (!check_step(xsink)) {
+                return nullptr;
+            }
             if (!field->is_extension()) {
                 continue;
             }
@@ -751,11 +780,14 @@ QoreHashNode* ProtobufHelper::messageToHash(const Message& msg, const char* wher
     return hash.release();
 }
 
-const FieldDescriptor* ProtobufHelper::findSetExtension(const Message& msg) {
+const FieldDescriptor* ProtobufHelper::findSetExtension(const Message& msg, ExceptionSink* xsink) {
     const Reflection* ref = msg.GetReflection();
     std::vector<const FieldDescriptor*> fields;
     ref->ListFields(msg, &fields);
     for (const FieldDescriptor* field : fields) {
+        if (!check_step(xsink)) {
+            return nullptr;
+        }
         if (field->is_extension()) {
             return field;
         }
@@ -765,12 +797,18 @@ const FieldDescriptor* ProtobufHelper::findSetExtension(const Message& msg) {
         // the nesting of the message was bounded when it was made from a hash
         if (field->is_repeated()) {
             for (int i = 0, e = ref->FieldSize(msg, field); i < e; ++i) {
-                if (const FieldDescriptor* rv = findSetExtension(ref->GetRepeatedMessage(msg, field, i))) {
+                const FieldDescriptor* rv = check_step(xsink)
+                    ? findSetExtension(ref->GetRepeatedMessage(msg, field, i), xsink)
+                    : nullptr;
+                if (rv || *xsink) {
                     return rv;
                 }
             }
-        } else if (const FieldDescriptor* rv = findSetExtension(ref->GetMessage(msg, field))) {
-            return rv;
+        } else {
+            const FieldDescriptor* rv = findSetExtension(ref->GetMessage(msg, field), xsink);
+            if (rv || *xsink) {
+                return rv;
+            }
         }
     }
     return nullptr;
@@ -811,6 +849,9 @@ bool ProtobufHelper::hashToMessage(const QoreHashNode* hash, Message* msg, Excep
 
     ConstHashIterator hi(hash);
     while (hi.next()) {
+        if (!check_step(xsink)) {
+            return false;
+        }
         const char* key = hi.getKey();
         const FieldDescriptor* field = desc->FindFieldByName(key);
 
@@ -905,6 +946,9 @@ QoreValue ProtobufHelper::fieldToQore(const Message& msg, const FieldDescriptor*
             std::string scratch;
             const std::string& val = ref->GetStringReference(msg, field, &scratch);
             if (field->type() == FieldDescriptor::TYPE_BYTES) {
+                if (!check_step(xsink, val.size())) {
+                    return QoreValue();
+                }
                 {
                     SimpleRefHolder<BinaryNode> bin(new BinaryNode);
                     bin->append(val.data(), val.size());
@@ -937,6 +981,9 @@ QoreListNode* ProtobufHelper::repeatedFieldToList(const Message& msg,
     ReferenceHolder<QoreListNode> list(new QoreListNode(autoTypeInfo), xsink);
 
     for (int i = 0; i < count; ++i) {
+        if (!check_step(xsink)) {
+            return nullptr;
+        }
         ValueHolder val(repeatedElementToQore(msg, field, ref, i, where, xsink), xsink);
         if (*xsink || list->push(val.release(), xsink)) {
             return nullptr;
@@ -967,6 +1014,9 @@ QoreValue ProtobufHelper::repeatedElementToQore(const Message& msg,
             std::string scratch;
             const std::string& val = ref->GetRepeatedStringReference(msg, field, index, &scratch);
             if (field->type() == FieldDescriptor::TYPE_BYTES) {
+                if (!check_step(xsink, val.size())) {
+                    return QoreValue();
+                }
                 {
                     SimpleRefHolder<BinaryNode> bin(new BinaryNode);
                     bin->append(val.data(), val.size());
@@ -1117,6 +1167,9 @@ bool ProtobufHelper::setRepeatedFieldFromList(Message* msg, const FieldDescripto
     ctx.val_field = field;
 
     for (size_t i = 0; i < list->size(); ++i) {
+        if (!check_step(xsink)) {
+            return false;
+        }
         ctx.elem_index = static_cast<int64_t>(i);
         QoreValue val = list->retrieveEntry(i);
 
@@ -1284,6 +1337,10 @@ QoreHashNode* ProtobufHelper::mapFieldToHash(const Message& msg, const FieldDesc
                 return nullptr;
         }
 
+        if (!check_step(xsink, key_str.size())) {
+            return nullptr;
+        }
+
         // Get value
         ValueHolder val(fieldToQore(entry, value_field, entry_ref, where, xsink), xsink);
         if (*xsink) {
@@ -1332,6 +1389,9 @@ bool ProtobufHelper::setMapFieldFromHash(Message* msg, const FieldDescriptor* fi
     while (hi.next()) {
         // Parse and validate key before adding the map entry
         const char* key = hi.getKey();
+        if (!check_step(xsink, strlen(key))) {
+            return false;
+        }
         std::string key_utf8;
         int64_t key_i64 = 0;
         uint64_t key_u64 = 0;

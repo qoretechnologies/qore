@@ -3328,11 +3328,20 @@ BinaryNode* QoreProtobufSchema::encode(const char* type, const QoreHashNode* dat
         return nullptr;
     }
 
+    // protobuf's own functions cannot be interrupted: the thread is checked before and after the call
+    if (qore_check_cancel(xsink, "serializing a protobuf message")) {
+        return nullptr;
+    }
+
     // SerializeToString() would check the required fields again in some builds of protobuf
     std::string serialized;
     if (!msg->SerializePartialToString(&serialized)) {
         xsink->raiseException("PROTOBUF-ENCODE-ERROR", "failed to serialize message of type '%s'",
             type);
+        return nullptr;
+    }
+
+    if (qore_check_cancel(xsink, "encoding a protobuf message")) {
         return nullptr;
     }
 
@@ -3379,7 +3388,12 @@ QoreHashNode* QoreProtobufSchema::decode(const char* type, const BinaryNode* dat
         return nullptr;
     }
 
-    return ProtobufHelper::messageToHash(*msg, "ProtobufSchema::decode()", xsink);
+    ReferenceHolder<QoreHashNode> rv(ProtobufHelper::messageToHash(*msg, "ProtobufSchema::decode()", xsink), xsink);
+    // a small message is converted without a check
+    if (*xsink || qore_check_cancel(xsink, "decoding a protobuf message")) {
+        return nullptr;
+    }
+    return rv.release();
 }
 
 QoreStringNode* QoreProtobufSchema::toJson(const char* type, const QoreHashNode* data,
@@ -3402,16 +3416,23 @@ QoreStringNode* QoreProtobufSchema::toJson(const char* type, const QoreHashNode*
 
 #ifndef QORE_PROTOBUF_V22_PLUS
     // the JSON support of protobuf before v22 leaves extension fields out of the output without an error
-    if (const google::protobuf::FieldDescriptor* ext = ProtobufHelper::findSetExtension(*msg)) {
+    if (const google::protobuf::FieldDescriptor* ext = ProtobufHelper::findSetExtension(*msg, xsink)) {
         xsink->raiseException("PROTOBUF-JSON-ERROR", "extension field '%s' cannot be converted to JSON: the "
             "protobuf library that the module was built with (before v22) does not support extension fields in JSON",
             ProtobufHelper::extensionKey(ext).c_str());
+        return nullptr;
+    }
+    if (*xsink) {
         return nullptr;
     }
 #endif
 
     if (check_required(*msg, info->required, "PROTOBUF-JSON-ERROR", type, xsink)
             || prepareJson(*msg, *info, xsink)) {
+        return nullptr;
+    }
+
+    if (qore_check_cancel(xsink, "writing a protobuf message as JSON")) {
         return nullptr;
     }
 
@@ -3431,6 +3452,10 @@ QoreStringNode* QoreProtobufSchema::toJson(const char* type, const QoreHashNode*
     if (!status.ok()) {
         xsink->raiseException("PROTOBUF-JSON-ERROR", "failed to convert message to JSON: %s",
             status.ToString().c_str());
+        return nullptr;
+    }
+
+    if (qore_check_cancel(xsink, "returning a protobuf message as JSON")) {
         return nullptr;
     }
 
@@ -4136,7 +4161,12 @@ QoreHashNode* QoreProtobufSchema::fromJson(const char* type, const QoreString& j
         return nullptr;
     }
 
-    return ProtobufHelper::messageToHash(*msg, "ProtobufSchema::fromJson()", xsink);
+    ReferenceHolder<QoreHashNode> rv(ProtobufHelper::messageToHash(*msg, "ProtobufSchema::fromJson()", xsink), xsink);
+    // a small message is converted without a check
+    if (*xsink || qore_check_cancel(xsink, "converting JSON to a protobuf message")) {
+        return nullptr;
+    }
+    return rv.release();
 }
 
 google::protobuf::Message* CustomOptions::getMessage(google::protobuf::FileDescriptorProto& file, int32_t node) const {

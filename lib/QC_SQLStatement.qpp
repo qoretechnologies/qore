@@ -790,7 +790,17 @@ ColumnarResult SQLStatement::fetchColumnar(softint rows = -1) [flags=NAMED_ARGS]
 
 //! Describes columns in the statement result.
 /**
-    @return a hash with (<i>column_name</i>: <i>description_hash</i>) format, where each <i>description_hash</i> has the following keys:
+    A prepared statement is described without executing it. You can call describe() repeatedly and then call
+    exec() with the usual bind values. A driver can require values to infer parameter types. After execution,
+    describe() reads the metadata of the current result.
+
+    The freetds and sybase drivers require explicit execution before description. Older drivers without
+    \c QDBI_METHOD_STMT_EXEC_DESCRIBE have the same restriction. ODBC and JDBC depend on the underlying
+    driver's support for prepared statement metadata. JDBC returns an empty hash for null metadata.
+
+    @throw SQLSTATEMENT-DESCRIBE-ERROR the driver has no metadata operation for prepared statements
+
+    @return an empty hash for a statement without result columns, otherwise a hash with (<i>column_name</i>: <i>description_hash</i>) format, where each <i>description_hash</i> has the following keys:
     - \c "name": (string) the column name
     - \c "type": (integer) the column type code (as returned by <value>::typeCode())
     - \c "maxsize": (integer) the maximum size of the column

@@ -136,10 +136,13 @@ public class AssemblyAiRestClientTest inherits QUnit::Test {
         AssemblyAiRestClientIo client({"apikey": "fixture", "region": "eu", "timeout": 12s,
             "headers": {"X-Trace-Id": "fixture-trace"}});
         assertEq("https://api.eu.assemblyai.com", client.getUrl().toString());
-        foreach string service in ("llm-gateway", "streaming", "agents", "sync", "dictation") {
+        foreach string service in ("llm-gateway", "streaming", "agents", "sync", "dictation", "token", "agents-token") {
             AssemblyAiRestClientIo copy = client.getServiceClient(service);
-            string expected = service == "agents" ? "https://agents.assemblyai.com"
-                : "https://" + service + ".eu.assemblyai.com";
+            string expected = {
+                "agents": "https://agents.assemblyai.com",
+                "agents-token": "https://token.assemblyai.com",
+                "llm-gateway": "https://llmgw.eu.assemblyai.com",
+            }{service} ?? ("https://" + service + ".eu.assemblyai.com");
             assertEq(expected, copy.getUrl().toString());
             assertEq("fixture", copy.getDefaultHeaders().Authorization);
             assertEq("fixture-trace", copy.getDefaultHeaders()."X-Trace-Id");
@@ -151,6 +154,11 @@ public class AssemblyAiRestClientTest inherits QUnit::Test {
         assertEq("https://sync.eu.assemblyai.com", copied.getServiceClient("sync").getUrl().toString());
         assertEq("https://sync.eu.assemblyai.com",
             client.getServiceClient("agents").getServiceClient("sync").getUrl().toString());
+        assertEq("https://token.eu.assemblyai.com",
+            client.getServiceClient("agents-token").getServiceClient("token").getUrl().toString());
+        AssemblyAiRestClientIo us({"apikey": "fixture"});
+        assertEq("https://token.us.assemblyai.com", us.getServiceClient("token").getUrl().toString());
+        assertEq("https://llmgw.us.assemblyai.com", us.getServiceClient("llm-gateway").getUrl().toString());
         assertThrows("ASSEMBLYAI-CONFIG-ERROR", sub () { client.getServiceClient("unknown"); });
         AssemblyAiRestClient sync({"apikey": "fixture", "region": "eu"}, True);
         assertEq("fixture", sync.getDefaultHeaders().Authorization);

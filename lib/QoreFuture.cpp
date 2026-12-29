@@ -58,11 +58,11 @@ struct QoreFutureGuardObjects {
         }
     }
 
-    //! checks and marks \a val for each object; returns -1 with the refusal raised in \a xs if refused (qore#6948)
-    int check(const QoreValue& val, bool* was, const char* what, ExceptionSink& xs) const {
+    //! checks and marks the values for each object; returns -1 with the refusal raised in \a xs if refused (qore#6948)
+    int check(const QoreFutureStoreValues& vals, bool* was, const char* what, ExceptionSink& xs) const {
         for (unsigned i = 0; i < 2; ++i) {
             was[i] = objs[i] && qore_object_is_registered(objs[i]);
-            if (objs[i] && val.hasNode() && qore_registered_object_store(objs[i], QRCK_DATA, &val, 1, what, &xs)) {
+            if (objs[i] && vals.n && qore_registered_object_store(objs[i], QRCK_DATA, vals.v, vals.n, what, &xs)) {
                 return -1;
             }
         }
@@ -81,22 +81,23 @@ struct QoreFutureGuardObjects {
 };
 }
 
-void qore_future_private::storeChecked(QoreValue val, const char* err, const char* desc, bool host_origin,
+void qore_future_private::storeChecked(QoreValue val, const QoreFutureRejection* rej, bool host_origin,
         ExceptionSink* xsink) {
     QoreFutureGuardObjects g;
     getGuardObjects(g.objs);
     const QoreObject* objs[2] = {g.objs[0], g.objs[1]};
+    const QoreFutureStoreValues vals(val, rej);
     while (true) {
         bool was[2];
         ExceptionSink refusal;
-        if (g.check(val, was, err ? "reject" : "resolve", refusal)) {
+        if (g.check(vals, was, rej ? "reject" : "resolve", refusal)) {
             // the value is not stored: the future is rejected with the refusal, as a writer in the background cannot
             // make the store again, and the state would otherwise stay pending
             val.discard(xsink);
             setException(refusal);
             return;
         }
-        if (!setGuarded(val.refSelf(), err, desc, host_origin, objs, was, 2, xsink)) {
+        if (!setGuarded(val.refSelf(), rej, host_origin, objs, was, 2, xsink)) {
             val.discard(xsink);
             return;
         }
@@ -132,11 +133,11 @@ void qore_dbg_set_promise_store_hook(ResolvedCallReferenceNode* hook) {
 }
 #endif
 
-int qore_future_private::setGuarded(QoreValue val, const char* err, const char* desc, bool host_origin,
+int qore_future_private::setGuarded(QoreValue val, const QoreFutureRejection* rej, bool host_origin,
         const QoreObject* const* objs, const bool* was, size_t n, ExceptionSink* xsink) {
     // as in setError(), not under the lock
     qore_program_id_t n_err_pgm_id = 0;
-    const bool n_err_sandboxed = err ? qore_code_origin_sandboxed(&n_err_pgm_id) : false;
+    const bool n_err_sandboxed = rej ? qore_code_origin_sandboxed(&n_err_pgm_id) : false;
     State old_state;
     {
         AutoLocker al(&lock);
@@ -148,9 +149,15 @@ int qore_future_private::setGuarded(QoreValue val, const char* err, const char* 
         }
         old_state = state;
         if (state == PENDING) {
-            if (err) {
-                err_code = err;
-                err_desc = desc;
+            if (rej) {
+                if (rej->values) {
+                    err_code_val = rej->err_val.refSelf();
+                    err_desc_val = rej->desc_val.refSelf();
+                    err_values = true;
+                } else {
+                    err_code = rej->err;
+                    err_desc = rej->desc;
+                }
                 err_arg = val;
                 err_sandboxed = n_err_sandboxed;
                 err_pgm_id = n_err_pgm_id;
@@ -184,8 +191,18 @@ void qore_future_private::setException(ExceptionSink& xs) {
     // the text is stored as it was raised and scrubbed for the code that receives it from get() (qore#9181)
     bool n_err_host_origin = qore_exception_host_origin(xs);
     std::string n_err_code, n_err_desc;
-    bool has_code = false, has_desc = false;
+    // a code or a description that is not text: both are stored as they are (qore#9945)
+    bool n_err_values = false;
+    QoreValue n_err_code_val, n_err_desc_val;
     QoreValue n_err_arg;
+    auto release_values = [&] () {
+        ExceptionSink discard_xsink;
+        for (QoreValue* v : {&n_err_arg, &n_err_code_val, &n_err_desc_val}) {
+            v->discard(&discard_xsink);
+            v->clear();
+        }
+        discard_xsink.clear();
+    };
     // Store the exception info from the sink
     auto read_exception = [&] (ExceptionSink& sink) {
         QoreHashNode* ex = qore_exception_take_raw_info(sink);
@@ -193,62 +210,59 @@ void qore_future_private::setException(ExceptionSink& xs) {
             QoreValue errv = ex->getKeyValue("err");
             QoreValue descv = ex->getKeyValue("desc");
             QoreValue argv = ex->getKeyValue("arg");
-            if (errv.getType() == NT_STRING) {
+            n_err_values = errv.getType() != NT_STRING || descv.getType() != NT_STRING;
+            if (n_err_values) {
+                n_err_code_val = errv.refSelf();
+                n_err_desc_val = descv.refSelf();
+            } else {
                 QoreStringValueHelper err(errv);
                 n_err_code = err->c_str();
-                has_code = true;
-            }
-            if (descv.getType() == NT_STRING) {
                 QoreStringValueHelper desc(descv);
                 n_err_desc = desc->c_str();
-                has_desc = true;
             }
             n_err_arg = argv.refSelf();
             ex->deref(nullptr);
         }
     };
     read_exception(xs);
-    // the argument is handed out by get() as the result is: it is checked and marked for the Promise and the Future
+    // the values are handed out by get() as the result is: they are checked and marked for the Promise and the Future
     // objects that hand the state out, either of which a process-wide registration can have accepted (qore#6948)
     QoreFutureGuardObjects g;
     getGuardObjects(g.objs);
     while (true) {
         bool was[2];
         ExceptionSink refusal;
-        if (g.check(n_err_arg, was, "reject", refusal)) {
+        QoreFutureRejection rej(n_err_code_val, n_err_desc_val);
+        if (g.check(QoreFutureStoreValues(n_err_arg, &rej), was, "reject", refusal)) {
             // the refusal is stored in place of the exception: it has no argument
-            ExceptionSink discard_xsink;
-            n_err_arg.discard(&discard_xsink);
-            discard_xsink.clear();
-            n_err_arg = QoreValue();
-            has_code = has_desc = false;
+            release_values();
+            n_err_values = false;
             n_err_sandboxed = false;
             n_err_pgm_id = 0;
             n_err_host_origin = qore_exception_host_origin(refusal);
             read_exception(refusal);
             refusal.clear();
-            if (n_err_arg) {
-                n_err_arg.discard(&discard_xsink);
-                discard_xsink.clear();
-                n_err_arg = QoreValue();
-            }
+            n_err_arg.discard(&refusal);
+            n_err_arg.clear();
+            refusal.clear();
         }
         {
             AutoLocker al(&lock);
-            // registered after the check: the argument is checked again (see setGuarded())
-            if (n_err_arg && g.registeredMeanwhile(was)) {
+            // registered after the check: the values are checked again (see setGuarded())
+            if ((n_err_arg || n_err_values) && g.registeredMeanwhile(was)) {
                 continue;
             }
             if (state == PENDING) {
                 err_sandboxed = n_err_sandboxed;
                 err_pgm_id = n_err_pgm_id;
                 err_host_origin = n_err_host_origin;
-                if (has_code) {
-                    err_code = std::move(n_err_code);
-                }
-                if (has_desc) {
-                    err_desc = std::move(n_err_desc);
-                }
+                err_code = std::move(n_err_code);
+                err_desc = std::move(n_err_desc);
+                err_values = n_err_values;
+                err_code_val = n_err_code_val;
+                n_err_code_val.clear();
+                err_desc_val = n_err_desc_val;
+                n_err_desc_val.clear();
                 err_arg = n_err_arg;
                 n_err_arg.clear();
                 state = REJECTED;
@@ -257,12 +271,8 @@ void qore_future_private::setException(ExceptionSink& xs) {
         }
         break;
     }
-    // an argument that was not stored and the exception are released after the lock
-    if (n_err_arg) {
-        ExceptionSink discard_xsink;
-        n_err_arg.discard(&discard_xsink);
-        discard_xsink.clear();
-    }
+    // values that were not stored and the exception are released after the lock
+    release_values();
     xs.clear();
 }
 
@@ -335,7 +345,12 @@ QoreValue qore_future_private::get(int64 timeout_ms, ExceptionSink* xsink) {
     --waiting;
 
     if (state == REJECTED) {
-        xsink->raiseExceptionArg(err_code.c_str(), err_arg.refSelf(), "%s", err_desc.c_str());
+        if (err_values) {
+            // as they were given, which can be with any type, as in a throw statement (qore#9945)
+            qore_raise_exception_values(*xsink, err_code_val.refSelf(), err_desc_val.refSelf(), err_arg.refSelf());
+        } else {
+            xsink->raiseExceptionArg(err_code.c_str(), err_arg.refSelf(), "%s", err_desc.c_str());
+        }
         // text that sandboxed code chose is reported marked, whoever gets the result (qore#7139)
         if (err_sandboxed) {
             qore_mark_last_exception_sandboxed(*xsink, err_pgm_id);
@@ -438,8 +453,10 @@ QoreListNode* qore_future_private::getValuesForCheck() const {
         if (result) {
             rv->push(result.refSelf(), nullptr);
         }
-        if (err_arg) {
-            rv->push(err_arg.refSelf(), nullptr);
+        for (const QoreValue* v : {&err_arg, &err_code_val, &err_desc_val}) {
+            if (*v) {
+                rv->push(v->refSelf(), nullptr);
+            }
         }
         return rv.release();
     } catch (std::bad_alloc&) {

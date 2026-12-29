@@ -414,8 +414,18 @@ public class GmailMessageWatchDataProviderBase inherits GoogleDataProvider::Goog
 
     #! Retrieves and normalizes one message in full
     private hash<auto> getFullMessage(string message_id) {
-        hash<auto> msg = rest.restGet(sprintf("gmail/v1/users/me/messages/%s", message_id)).body;
+        return normalizeMessage(retrieveMessage(message_id));
+    }
 
+    #! Retrieves one message in full as Gmail returns it
+    private hash<auto> retrieveMessage(string message_id) {
+        return rest.restGet(sprintf("gmail/v1/users/me/messages/%s", message_id)).body;
+    }
+
+    #! Converts a message as Gmail returns it to the message of the event
+    /** @throw TYPE-VALUE-ERROR the message does not have the structure of the event type
+    */
+    private hash<auto> normalizeMessage(hash<auto> msg) {
         # try to decode body as base64 if there is a Content-Transfer-Encoding header
         # do not allow message bodies to be re-encoded as base64
         processHeaders(\msg.payload, GmailMessageEventDataType::Fields,
@@ -482,7 +492,9 @@ public class GmailMessageWatchDataProviderBase inherits GoogleDataProvider::Goog
                 # payload, so a message that is about to be collapsed away costs almost nothing
                 msg = rest.restGet(sprintf("gmail/v1/users/me/messages/%s?format=minimal", minfo.id)).body;
             } else {
-                msg = getFullMessage(minfo.id);
+                # normalized when the message is dispatched: one that is refused is then a dispatch failure, which is
+                # reported as the item that blocks the feed and does not hold the messages before it (qore#10402)
+                msg = retrieveMessage(minfo.id);
             }
             hash<WatchItemInfo> item = <WatchItemInfo>{
                 "id": msg.id,
@@ -518,7 +530,7 @@ public class GmailMessageWatchDataProviderBase inherits GoogleDataProvider::Goog
 
     #! Retrieves the message payload, including attachment data when requested
     private auto fetchWatchItemPayload(hash<WatchItemInfo> item) {
-        hash<auto> msg = item.data ?? getFullMessage(item.id);
+        hash<auto> msg = normalizeMessage(item.data ?? retrieveMessage(item.id));
         if (retrieve_attachments) {
             msg = addAttachments(msg);
             LoggerWrapper::info("Gmail: matched message %y attachments: %d", msg.id, msg.attachments.size());
@@ -531,7 +543,15 @@ public class GmailMessageWatchDataProviderBase inherits GoogleDataProvider::Goog
     #! Retrieves and attaches the message's attachment data
     private hash<auto> addAttachments(hash<auto> msg) {
         msg.attachments = ();
-        foreach hash<auto> part in (msg.payload.parts) {
+        addPartAttachments(\msg, msg.payload.parts);
+        return msg;
+    }
+
+    #! Retrieves and attaches the attachment data of the given parts and of the parts of multipart parts
+    /** The attachments of an attached message (\c message/rfc822) belong to that message and are not added
+    */
+    private addPartAttachments(reference<hash<auto>> msg, *list<auto> parts) {
+        foreach hash<auto> part in (parts) {
             if (*string aid = part.body.attachmentId) {
                 # retrieve attachment; skip on error to preserve the message event
                 string atturi = sprintf("gmail/v1/users/me/messages/%s/attachments/%s", msg.id, aid);
@@ -543,8 +563,10 @@ public class GmailMessageWatchDataProviderBase inherits GoogleDataProvider::Goog
                         aid, msg.id, http_get_masked_exception_string(att_ex));
                 }
             }
+            if (part.mimeType =~ /^multipart\//i) {
+                addPartAttachments(\msg, part.parts);
+            }
         }
-        return msg;
     }
 
     #! Raises the event for one message
@@ -683,7 +705,7 @@ public class GmailMessageWatchDataProviderBase inherits GoogleDataProvider::Goog
 
     #! Get header value
     private static auto getHeaderValue(string val, hash<auto> f) {
-        if (f.type == AbstractDataProviderTypeMap."date") {
+        if (f.type == AbstractDataProviderTypeMap."*date" || f.type == AbstractDataProviderTypeMap."date") {
             # a value that is not valid in its encoding (message data) cannot be parsed (qore#6553)
             if (!val.isEncodingValid()) {
                 return;

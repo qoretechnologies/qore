@@ -39,6 +39,7 @@
 #include "qore/intern/StaticClassVarRefNode.h"
 #include "qore/intern/qore_program_private.h"
 #include "qore/intern/QoreAmbientDateLiteral.h"
+#include "qore/intern/QoreArithmeticParseType.h"
 #include "qore/intern/typed_hash_decl_private.h"
 
 //! Returns false if the type of a value surely names no user declaration
@@ -106,7 +107,7 @@ QoreParseHashNode* QoreParseHashNode::copyBackground(const QoreParseHashNode& ol
     return node;
 }
 
-static bool qore_parse_hash_literal_value_may_be_nothing(const QoreValue& v) {
+bool qore_parse_hash_literal_value_may_be_nothing(const QoreValue& v) {
     if (v.getType() == NT_VARREF) {
         const VarRefNode* vr = v.get<const VarRefNode>();
         qore_var_t vt = vr->getType();
@@ -246,6 +247,12 @@ int QoreParseHashNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_con
         vtypes[i] = parse_context.typeInfo;
         typed_varref_may_be_nothing = typed_varref_may_be_nothing
             || qore_parse_hash_literal_value_may_be_nothing(values[i]);
+        // an operator that may give no value, such as a fold or ?: with a fold as operand, has the type of a call that
+        // returns the value or nothing: the type found by the parser stays the type of the value, whatever type the
+        // value has when the code runs
+        if (vtypes[i] && !typed_varref_may_be_nothing && qore_operator_may_give_nothing(values[i])) {
+            vtypes[i] = get_or_nothing_type_check(vtypes[i]);
+        }
 
         // a date of the other subtype than the value type of the hash that the literal is stored in is a parse
         // error, as for an assignment (issue #5782)
@@ -353,7 +360,7 @@ int QoreParseHashNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_con
     if (qore_type_contains_type_parameter(vtype)) {
         // the hash that a literal in a generic callable creates has the type argument of the call in place of the
         // type parameter, so it cannot be created here; other literals keep their code path (issue #5872)
-        ReferenceHolder<> holder(this, nullptr);
+        ParseNodeReplaceHolder holder(this, val);
         QoreParseHashNode* generic_hash = getSemanticPolicy().needsFilter()
             ? static_cast<QoreParseHashNode*>(new QoreGenericParseHashNode<true>(*this))
             : new QoreGenericParseHashNode<false>(*this);
@@ -367,7 +374,7 @@ int QoreParseHashNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_con
     }
 
     // evaluate immediately
-    SimpleRefHolder<QoreParseHashNode> holder(this);
+    ParseNodeReplaceHolder holder(this, val);
     ExceptionSink xsink;
     ValueEvalOptimizedRefHolder rv(this, &xsink);
     if (xsink) {

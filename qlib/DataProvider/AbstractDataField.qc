@@ -867,7 +867,7 @@ public class AbstractDataField inherits Qore::Serializable {
         information
     */
     hash<DataFieldInfo> getInputInfo() {
-        on_error rethrow $1.err, sprintf("%s (while reading field %s %s)", $1.desc, getType().getName(), getName());
+        on_error rethrow $1.err, Priv::get_read_error_desc($1, "field", getType().getName(), getName());
         return <DataFieldInfo>{
             "name": getName(),
             "display_name": getDisplayName(),
@@ -882,7 +882,7 @@ public class AbstractDataField inherits Qore::Serializable {
 
     #! returns information about the field
     hash<DataFieldInfo> getInfo() {
-        on_error rethrow $1.err, sprintf("%s (while reading field %s %s)", $1.desc, getType().getName(), getName());
+        on_error rethrow $1.err, Priv::get_read_error_desc($1, "field", getType().getName(), getName());
         return getLocalInfo() + <DataFieldInfo>{
             "type": getType().getInfo(),
         };
@@ -890,7 +890,7 @@ public class AbstractDataField inherits Qore::Serializable {
 
     #! Returns information about the field without calling AbstractDataProviderType::getInfo() on the type
     hash<DataFieldInfo> getLocalInfo() {
-        on_error rethrow $1.err, sprintf("%s (while reading field %s %s)", $1.desc, getType().getName(), getName());
+        on_error rethrow $1.err, Priv::get_read_error_desc($1, "field", getType().getName(), getName());
         return <DataFieldInfo>{
             "name": getName(),
             "display_name": getDisplayName(),
@@ -952,7 +952,7 @@ public class AbstractDataField inherits Qore::Serializable {
 
     #! returns information about the field
     hash<DataFieldInfo> getConfigInfo() {
-        on_error rethrow $1.err, sprintf("%s (while reading field %s %s)", $1.desc, getType().getName(), getName());
+        on_error rethrow $1.err, Priv::get_read_error_desc($1, "field", getType().getName(), getName());
         return getLocalInfo() + <DataFieldInfo>{
             "type": getType().getConfigInfo(),
         };

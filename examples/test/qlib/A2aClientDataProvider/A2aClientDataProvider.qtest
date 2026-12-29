@@ -16,6 +16,7 @@
 %requires A2aClient
 %requires A2aServerHandler
 %requires A2aClientDataProvider
+%requires ../../A2aStandInAgent.qm
 %exec-class A2aClientDataProviderTest
 
 class TestA2aServer inherits A2aServerHandler {
@@ -45,6 +46,17 @@ class TestA2aServer inherits A2aServerHandler {
     }
 }
 
+#! Counts the events that it gets
+class TriggerEvents inherits Observer {
+    public {
+        hash<string, int> events = {};
+    }
+
+    update(string event_id, hash<auto> data_) {
+        events{event_id} = (events{event_id} ?? 0) + 1;
+    }
+}
+
 class A2aClientDataProviderTest inherits QUnit::Test {
     private {
         Logger logger;
@@ -63,9 +75,12 @@ class A2aClientDataProviderTest inherits QUnit::Test {
         addTestCase("task get test", \taskGetTest());
         addTestCase("task cancel test", \taskCancelTest());
         addTestCase("event provider test", \eventProviderTest());
+        addTestCase("a trigger says that it cannot receive events", \taskTriggersTest());
         addTestCase("list tasks test", \listTasksTest());
         addTestCase("push notification providers test", \pushNotificationProvidersTest());
         addTestCase("type verification test", \typeVerificationTest());
+        addTestCase("the data provider of a connection", \connectionTest());
+        addTestCase("the action that sends a message", \sendMessageActionTest());
 
         set_return_value(main());
     }
@@ -237,6 +252,37 @@ class A2aClientDataProviderTest inherits QUnit::Test {
         client.close();
     }
 
+    #! A trigger cannot receive events and says so; code can still use the event provider with its own client
+    taskTriggersTest() {
+        A2aConnection conn({"name": "test", "desc": "test", "url": "a2a://127.0.0.1:1"});
+        foreach string name in ("task-status-update", "task-artifact-update", "task-message-update") {
+            hash<DataProviderActionInfo> action = DataProviderActionCatalog::getAppActionEx("A2A", name);
+            assertEq(DPAT_EVENT, action.action_code);
+            AbstractDataProvider trigger = conn.getDataProvider().getChildProviderPath(action.path);
+            assertTrue(trigger.getInfo().supports_observable, name);
+            assertTrue(exists trigger.getEventTypes(){action.action_val}, name);
+            TriggerEvents events();
+            trigger.registerObserver(events);
+            assertThrows("A2A-TRIGGER-ERROR", "cannot receive events yet",
+                \cast<DelayedObservable>(trigger).observersReady(), (), name);
+            assertEq({}, events.events, name);
+            # a trigger that was not started can be stopped
+            cast<DelayedObservable>(trigger).stopEvents();
+        }
+
+        A2aClient::A2aClient client(base_url);
+        on_exit client.close();
+        AbstractDataProvider provider = new A2aClientDataProvider::A2aClientDataProvider(client)
+            .getChildProviderEx("events");
+        TriggerEvents events();
+        provider.registerObserver(events);
+        cast<DelayedObservable>(provider).observersReady();
+        assertEq({EVENT_A2A_CONNECTED: 1}, events.events);
+        cast<A2aEventDataProvider>(provider).emitTaskStatusUpdate("t7", {"state": "completed"});
+        assertEq({EVENT_A2A_CONNECTED: 1, EVENT_A2A_TASK_STATUS_UPDATE: 1}, events.events);
+        cast<DelayedObservable>(provider).stopEvents();
+    }
+
     listTasksTest() {
         A2aClient::A2aClient client(base_url);
         A2aClientDataProvider::A2aClientDataProvider provider(client);
@@ -349,6 +395,79 @@ class A2aClientDataProviderTest inherits QUnit::Test {
         fields = A2aTaskResultDataType.getFields();
         assertTrue(exists fields.id, "Task result should have id field");
         assertTrue(exists fields.status, "Task result should have status field");
+    }
+
+    #! Every action of the application starts at the data provider of a connection, which makes no request itself
+    connectionTest() {
+        foreach string version in ("0.3", "1.0") {
+            A2aStandInAgent agent(version);
+            on_exit agent.stop();
+            A2aConnection conn({"name": "test", "desc": "test", "url": "a2a://" + agent.host});
+            assertTrue(conn.hasDataProvider());
+            AbstractDataProvider prov = conn.getDataProvider();
+            assertEq("A2aClientDataProvider", prov.className());
+            list<hash<DataProviderActionInfo>> actions = DataProviderActionCatalog::getActions("A2A");
+            assertEq(13, actions.size());
+            foreach hash<DataProviderActionInfo> action in (actions) {
+                AbstractDataProvider p = prov.getChildProviderPath(action.path);
+                assertTrue(action.action_code == DPAT_EVENT ? p.supportsObservable() : p.supportsRequest(),
+                    action.action);
+            }
+            assertEq((0, ()), (agent.getCardCount(), agent.takeCalls()), "no request for the data provider");
+
+            # the first request reads the version of the agent
+            hash<auto> task = prov.getChildProviderPath("/tasks/get").doRequest({"id": "t7"});
+            assertEq(version == "1.0" ? "GetTask" : "tasks/get", agent.takeCalls()[0].method, version);
+            assertEq(("t7", "completed"), (task.id, task.status.state), version);
+            assertEq(1, agent.getCardCount());
+        }
+    }
+
+    #! The action sends the values of its form as the protocol has them, and returns a task or a message
+    sendMessageActionTest() {
+        hash<DataProviderActionInfo> action = DataProviderActionCatalog::getAppActionEx("A2A", "send-message");
+        hash<auto> req = {
+            "role": "user",
+            "parts": action.options.parts.example_value,
+            "messageId": "m7",
+            "contextId": "c7",
+            "metadata": {"a": 1},
+            "configuration": {"historyLength": 2},
+        };
+        assertEq((), keys (req - keys action.options), "the form has every value");
+        A2aStandInAgent agent("0.3");
+        on_exit agent.stop();
+        A2aConnection conn({"name": "test", "desc": "test", "url": "a2a://" + agent.host});
+        AbstractDataProvider prov = conn.getDataProvider().getChildProviderPath(action.path);
+        hash<auto> rv = prov.doRequest(req);
+        assertEq({
+            "message": {
+                "kind": "message",
+                "role": "user",
+                "messageId": "m7",
+                "contextId": "c7",
+                "metadata": {"a": 1},
+                "parts": ({"kind": "text", "text": "Hello, agent!"},),
+            },
+            "configuration": {"historyLength": 2},
+        }, agent.takeCalls()[0].params);
+        AbstractDataProviderType output = action.output_type;
+        assertEq(("task", "t7", "completed"), (rv.kind, rv.id, rv.status.state));
+        assertEq(rv, output.acceptsValue(rv) - (map $1.key, output.getFields().pairIterator(), !exists rv{$1.key}));
+
+        hash<auto> message = {
+            "kind": "message",
+            "role": "agent",
+            "messageId": "a7",
+            "parts": ({"kind": "text", "text": "hello"},),
+        };
+        agent.setResult(message);
+        rv = prov.doRequest(req);
+        assertEq(message, rv);
+        assertEq("message", output.acceptsValue(rv).kind);
+        # an agent with a new kind of answer is no error
+        agent.setResult({"kind": "message", "role": "agent", "parts": (), "new": 1});
+        assertEq(1, output.acceptsValue(prov.doRequest(req)).new);
     }
 
     #! the actions that only read declare it, and the catalogue reports them as read-only (qore#7454)

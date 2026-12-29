@@ -296,7 +296,7 @@ class QdiffApp {
             # not YAML
         }
 %endif
-        # Fall back to evaluating as Qore data
+        # Fall back to reading a plain Qore value: the text is the content of a file
         try {
             return parse_to_qore_value(s);
         } catch () {

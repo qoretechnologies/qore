@@ -1283,6 +1283,12 @@ bool qore_ir_find_local_reads_overwritten_before_use(const QoreIRFunction& func,
             const QoreIRInstruction* inst = insts[i].get();
             bool forwards = inst->opcode == QoreIROpcode::GuardType || inst->opcode == QoreIROpcode::GuardNotNothing
                 || inst->opcode == QoreIROpcode::Phi;
+            // a compound assignment releases the cached values of the variable that it changes before it uses its
+            // operand, so that a container is changed in place: an operand read from the same variable (x += x) is
+            // released with them if only the cache holds it, as an int that does not fit in an inline value, which
+            // each read of the variable makes anew (qore#9670)
+            const LocalVar* changed_before_use = inst->opcode == QoreIROpcode::LValuePathCompound
+                ? qore_ir_get_written_local(inst) : nullptr;
             if (!qore_ir_visit_value_operands(*inst, [&](QoreIRValue operand) {
                         // the use of a guard or a Phi is counted at the uses of its value
                         if (forwards) {
@@ -1293,7 +1299,11 @@ bool qore_ir_find_local_reads_overwritten_before_use(const QoreIRFunction& func,
                             return;
                         }
                         for (uint32_t r : it->second) {
-                            reads[r].uses.push_back({b, i});
+                            Read& read = reads[r];
+                            read.uses.push_back({b, i});
+                            if (changed_before_use && read.local == changed_before_use) {
+                                result.insert(r);
+                            }
                         }
                     }, &check_count, operation)) {
                 goto cancelled;
@@ -1500,9 +1510,37 @@ cancelled:
     return false;
 }
 
+// documented in QoreIRAnalysis.h
+bool qore_ir_instruction_runs_local_writing_ast(const QoreIRInstruction* inst) {
+    QoreIROpcode op = inst->opcode;
+    if (op == QoreIROpcode::Invoke) {
+        op = static_cast<const QoreIRInvokeInstruction*>(inst)->invoke_opcode;
+    }
+    switch (op) {
+        // the expressions are evaluated as AST and can assign any variable
+        case QoreIROpcode::Find:
+        case QoreIROpcode::Context:
+        case QoreIROpcode::Summarize:
+        // the reference expression of a foreach loop over a reference
+        case QoreIROpcode::RefForeachInit:
+            return true;
+        // without an operand, the AST interpreter evaluates the arguments of a buffer (sized or filled) and of the
+        // construction of a declared variable, and the construction runs a constructor
+        case QoreIROpcode::NewComplexBuffer:
+        case QoreIROpcode::VrnConstruct:
+            return inst->operands.empty();
+        default:
+            return false;
+    }
+}
+
 bool qore_ir_instruction_may_invalidate_caller_caches(
         const QoreIRFunction& func, const QoreIRInstruction* inst) {
     if (!inst) {
+        return true;
+    }
+    // code of the AST interpreter that can assign any local that it names
+    if (qore_ir_instruction_runs_local_writing_ast(inst)) {
         return true;
     }
     switch (inst->opcode) {
@@ -1538,10 +1576,8 @@ bool qore_ir_instruction_may_invalidate_caller_caches(
         case QoreIROpcode::ReleaseHandedOverReturn:
         case QoreIROpcode::HandlerAbandonReturn:
         case QoreIROpcode::Backquote:
-        // the expressions are evaluated as AST and can assign any variable, and the release of the data of a context
-        // can run a destructor (qore#9905)
-        case QoreIROpcode::Find:
-        case QoreIROpcode::Context:
+        // the release of the data of a context can run a destructor (qore#9905); Find, Context, Summarize and the
+        // other instructions that run code of the AST interpreter are counted above
         case QoreIROpcode::ContextDestroy:
             return true;
 
@@ -1606,6 +1642,15 @@ bool qore_ir_instruction_may_invalidate_caller_caches(
             return qore_ir_lvalue_path_may_invalidate_caller_caches(
                 func, static_cast<const QoreIRLValuePathInstruction*>(inst));
         default:
+#ifdef DEBUG
+            // an instruction whose expression the AST interpreter evaluates can assign a local: it must be listed in
+            // qore_ir_instruction_runs_local_writing_ast()
+            if (const char* name = qore_ir_ast_expression_may_write_local(inst)) {
+                fprintf(stderr, "qore_ir_instruction_may_invalidate_caller_caches(): %s evaluates an expression that "
+                    "can assign a local and is not listed in qore_ir_instruction_runs_local_writing_ast()\n", name);
+                assert(false);
+            }
+#endif
             return false;
     }
 }
@@ -4189,6 +4234,22 @@ size_t qore_ir_get_pass_work(const QoreIRFunction& func, size_t limit) {
     return work;
 }
 
+//! Removes the marks of the operation at \a index, its load and its store when it is no generic += anymore
+/** The marks (see qore_ir_mark_auto_string_appends()) are for the generic operation, which can work through a reference
+    that the local holds; the operation that replaced it is one of numbers: its load is read as any other load, and its
+    store stores the result.
+
+    @param block the block with the operation
+    @param index the index of the operation in the block; the load is the instruction before it
+    @param store the store of the result
+*/
+static void qore_ir_clear_auto_add_marks(QoreIRBasicBlock& block, size_t index, QoreIRInstruction& store) {
+    assert(index && block.instructions[index - 1]->auto_local_string_append && store.paired_auto_add_store);
+    block.instructions[index - 1]->auto_local_string_append = false;
+    block.instructions[index]->auto_local_string_append = false;
+    store.paired_auto_add_store = false;
+}
+
 // documented in QoreIRAnalysis.h
 void qore_ir_mark_auto_string_appends(QoreIRFunction& func) {
     // the marks are always made in the whole function: an operation without its mark changes a copy of the value
@@ -4218,7 +4279,10 @@ void qore_ir_mark_auto_string_appends(QoreIRFunction& func) {
             }
             auto& load = static_cast<QoreIRLocalInstruction&>(*instructions[i - 1]);
             const auto& write = static_cast<const QoreIRLocalInstruction&>(*store);
-            if (!load.local || load.local->getTypeInfo() != autoTypeInfo || load.local->closureUse()
+            // an untyped local (auto, any or auto!), which can also hold a reference: the load of one that does gives
+            // the operation the reference itself (qore#9670)
+            if (!load.local || QoreTypeInfo::hasType(load.local->getTypeInfo())
+                    || QoreTypeInfo::isReference(load.local->getTypeInfo()) || load.local->closureUse()
                     || load.local != write.local || write.mode != AssignmentMode::Normal
                     || load.result.id != op.operands[0].id) {
                 continue;
@@ -4242,6 +4306,16 @@ void qore_ir_mark_auto_string_appends(QoreIRFunction& func) {
                 load.auto_local_string_append = true;
                 op.auto_local_string_append = true;
                 const_cast<QoreIRInstruction*>(store)->paired_auto_add_store = true;
+                // the lowering's mark is not in an AOT image (qore#9670); it is restored only for an operation that is
+                // paired here: the store of any other one converts or copies the value itself
+                if (op.add_assign_value == QoreIRAddAssignValue::None) {
+                    if (q_type_strips_complex_type(load.local->getTypeInfoForLValue())) {
+                        op.add_assign_value = QoreIRAddAssignValue::Stripped;
+                    } else if (uses[op.result.id].size() > 1) {
+                        op.add_assign_value = QoreIRAddAssignValue::Stored;
+                    }
+                    const_cast<QoreIRInstruction*>(store)->add_assign_value = op.add_assign_value;
+                }
             }
         }
     }
@@ -19121,8 +19195,12 @@ size_t qore_ir_specialize_proven_native_operations(QoreIRFunction& func,
                         invoke->element_type;
                     replacement->temp_scope_id =
                         invoke->temp_scope_id;
+                    const bool paired_add = invoke->auto_local_string_append;
                     block->instructions[inst_index] =
                         std::move(replacement);
+                    if (paired_add) {
+                        qore_ir_clear_auto_add_marks(*block, inst_index, *normal_target->instructions.front());
+                    }
 
                     auto branch =
                         std::make_unique<QoreIRBranchInstruction>();
@@ -19151,6 +19229,10 @@ size_t qore_ir_specialize_proven_native_operations(QoreIRFunction& func,
             }
             QoreIROpcode before_opcode = inst->opcode;
             specialize_instruction(inst);
+            if (inst->auto_local_string_append && before_opcode == QoreIROpcode::AddAssignAny
+                    && inst->opcode != before_opcode) {
+                qore_ir_clear_auto_add_marks(*block, inst_index, *block->instructions[inst_index + 1]);
+            }
             // an operation that a try block gave the handler as its exception target (a comparison, qore#7904) and
             // that the specialization made one that cannot raise loses the edge, as an invoke does above
             if (inst->exception_target && inst->opcode != before_opcode && late_exception_edge_elision

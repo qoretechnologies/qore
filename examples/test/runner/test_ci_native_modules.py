@@ -74,6 +74,17 @@ class NativeModuleFarmTest(unittest.TestCase):
         getconf.chmod(0o755)
         return str(directory) + os.pathsep + os.environ.get("PATH", "")
 
+    def fake_uname(self, machine):
+        """Returns a directory whose uname prints the given machine for -m, and what the host's prints otherwise"""
+        directory = self.root / "uname-bin"
+        directory.mkdir(exist_ok=True)
+        uname = directory / "uname"
+        uname.write_text("#!/bin/sh\n"
+                         f"[ \"$*\" = -m ] && {{ echo '{machine}'; exit 0; }}\n"
+                         f"exec '{shutil.which('uname')}' \"$@\"\n")
+        uname.chmod(0o755)
+        return str(directory)
+
     def module_dir(self, name, files):
         """Makes a module directory with the given (empty) files"""
         path = self.root / name
@@ -259,6 +270,49 @@ esac
                 self.assertEqual(expected, result.stdout.splitlines()[-1], result.stdout)
                 self.assertNotIn("unknown variable", result.stdout + result.stderr)
                 self.assertNotIn("unexpected arguments", result.stdout + result.stderr)
+
+    def test_gate_command_valgrind_openssl_cpu(self):
+        """when the gate command is valgrind, on x86_64, OpenSSL runs without the MOVBE bit and so without
+        gcm_ghash_avx, whose x XOR x valgrind takes for undefined; any other command, another architecture and a value
+        that the caller gives (also an empty one) are left alone"""
+        self.fake_qore("2.4\n")
+        host = self.module_dir("installed modules", ("yaml-api-2.4.qmod",))
+        (self.root / "qore-external-module-dirs.txt").write_text(str(host) + "\n")
+        # stand-ins for valgrind and for another command, which print the variable that they get
+        directory = self.root / "command-bin"
+        directory.mkdir()
+        for name in ("valgrind", "valgrind-noguard", "other"):
+            command = directory / name
+            command.write_text("#!/bin/sh\nprintf '%s: %s' \"$*\" \"${OPENSSL_ia32cap-not set}\"\n")
+            command.chmod(0o755)
+        no_movbe = "~0x40000000000000"
+        cases = [
+            # (machine, command, the caller's OPENSSL_ia32cap, expected value)
+            ("x86_64", "valgrind", None, no_movbe),
+            ("x86_64", str(directory / "valgrind"), None, no_movbe),
+            # the caller's value is kept
+            ("x86_64", "valgrind", "~0x200000200000000", "~0x200000200000000"),
+            ("x86_64", "valgrind", "", ""),
+            # another command, also one whose name only starts like valgrind's
+            ("x86_64", "other", None, "not set"),
+            ("x86_64", "valgrind-noguard", None, "not set"),
+            ("x86_64", "other", "~0x1", "~0x1"),
+            # another architecture
+            ("aarch64", "valgrind", None, "not set"),
+            ("arm64", "valgrind", None, "not set"),
+            ("aarch64", "valgrind", "~0x1", "~0x1"),
+        ]
+        for machine, command, caller, expected in cases:
+            with self.subTest(machine=machine, command=command, caller=caller):
+                env = {k: v for k, v in os.environ.items() if k not in ("VALGRIND_OPTS", "OPENSSL_ia32cap")}
+                env.update(TMPDIR=str(self.root),
+                           PATH=os.pathsep.join((str(directory), self.fake_uname(machine), os.environ["PATH"])))
+                if caller is not None:
+                    env["OPENSSL_ia32cap"] = caller
+                result = subprocess.run([ROOT / "examples/test/run-with-gate-env.sh", self.root, command, "-q", "x"],
+                                        cwd=ROOT, env=env, text=True, capture_output=True, timeout=60)
+                self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+                self.assertEqual("-q x: " + expected, result.stdout.splitlines()[-1], result.stdout)
 
     def test_only_loaded_api(self):
         mods = self.module_dir("mods", ("pgsql-api-2.0.qmod", "pgsql-api-2.1.qmod", "xml-api-2.0.qmod",

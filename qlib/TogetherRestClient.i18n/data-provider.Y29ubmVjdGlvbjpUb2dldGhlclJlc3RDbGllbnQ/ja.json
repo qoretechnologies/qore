@@ -12,8 +12,8 @@
           "message": "Together AI REST 接続"
         },
         "connection.VG9nZXRoZXJSZXN0Q2xpZW50.scheme.VG9nZXRoZXJSZXN0Q29ubmVjdGlvbg.option.Y2hhdC1tb2RlbA.desc": {
-          "source": "The Together chat model used by LLM clients when this connection is selected for chat.\n\nChat models are a separate family from embedding models and cannot be used interchangeably.\n\nExample values: `meta-llama/Llama-3.3-70B-Instruct-Turbo` (the default)",
-          "message": "この接続がチャットに選択された場合、LLM クライアントで使用される Together チャットモデル。\n\nチャットモデルは埋め込みモデルとは別系列であり、互換性がありません。\n\n例: `meta-llama/Llama-3.3-70B-Instruct-Turbo`（デフォルト）"
+          "source": "The Together chat model used by LLM clients when this connection is selected for chat.\n\nChat models are a separate family from embedding models and cannot be used interchangeably.\n\nExample values: `MiniMaxAI/MiniMax-M3.1-Flash` (the default)",
+          "message": "この接続がチャットに選択された場合、LLM クライアントで使用される Together チャットモデル。\n\nチャットモデルは埋め込みモデルとは別系列であり、互換性がありません。\n\n例: `MiniMaxAI/MiniMax-M3.1-Flash`（デフォルト）"
         },
         "connection.VG9nZXRoZXJSZXN0Q2xpZW50.scheme.VG9nZXRoZXJSZXN0Q29ubmVjdGlvbg.option.Y2hhdC1tb2RlbA.display_name": {
           "source": "Chat model",

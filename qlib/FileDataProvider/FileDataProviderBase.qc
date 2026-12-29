@@ -49,7 +49,7 @@ public class FileDataProviderBase inherits DataProvider::AbstractDataProvider {
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "Any root directory for relative paths or for sandboxing access; environment variables "
                     "(`$VAR`, `${VAR}`, `$(VAR)`) are substituted with `Util::substitute_env_vars()`, where an "
-                    "undefined variable becomes an empty string and `$` has no escape syntax",
+                    "undefined variable becomes an empty string and `$$` gives a literal dollar sign",
             },
         };
     }

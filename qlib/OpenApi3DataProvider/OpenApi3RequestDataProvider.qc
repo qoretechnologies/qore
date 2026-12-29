@@ -718,11 +718,9 @@ public class OpenApi3RequestDataProvider inherits OpenApi3DataProviderBase {
         is converted to UTC first. A date given as a string is sent unchanged regardless of the process time zone and
         \c utc_dates.
 
-        The \c label and \c matrix styles and object values are not supported in the \c path field: the request
-        validation of the schema reads a path parameter as one value in the \c simple style, so a request in another
-        style would be validated with a value that is not the one that it sends, and an object value cannot be read
-        from a path; for \c label and \c matrix parameters, give the already-serialized form in the \c path_vars
-        request option, which is inserted verbatim without additional encoding.
+        The \c label and \c matrix styles and object values are not supported in the \c path field; for \c label and
+        \c matrix parameters, give the already-serialized form in the \c path_vars request option, which is inserted
+        verbatim without additional encoding.
 
         @throw INVALID-REQUEST the parameter has a style other than \c simple, or the value is a hash
     */
@@ -737,8 +735,8 @@ public class OpenApi3RequestDataProvider inherits OpenApi3DataProviderBase {
                 op.method.upr(), self.uri_path, name, param.style);
         }
         if (value.typeCode() == NT_HASH) {
-            throw "INVALID-REQUEST", sprintf("%s %s: path parameter %y has an object value, which the request "
-                "validation of the schema cannot read from a URI path", op.method.upr(), self.uri_path, name);
+            throw "INVALID-REQUEST", sprintf("%s %s: path parameter %y has an object value, which the \"path\" field "
+                "of a request does not support", op.method.upr(), self.uri_path, name);
         }
         *string fmt = getParamFormat(param, value.typeCode() == NT_LIST);
         if (fmt == "date" || fmt == "date-time") {
@@ -869,6 +867,7 @@ public class OpenApi3RequestDataProvider inherits OpenApi3DataProviderBase {
                     "type": AbstractDataProviderTypeMap."hash",
                     "required": False,
                     "desc": "HTTP headers to send in each request",
+                    "sensitive_entries": SensitiveOptionEntries::HttpHeaderEntries,
                 },
                 "path_vars": <DataProviderOptionInfo>{
                     "display_name": "URI path variables",

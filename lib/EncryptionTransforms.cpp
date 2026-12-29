@@ -34,10 +34,13 @@
 #include "qore/intern/EncryptionTransforms.h"
 #include "qore/intern/ql_crypto.h"
 #include "qore/intern/QoreHashNodeIntern.h"
+#include "qore/intern/SharedTransform.h"
 #include "qore/intern/QoreForkHandlers.h"
 
 #include <bzlib.h>
 #include <cerrno>
+#include <climits>
+#include <cstring>
 #include <map>
 #include <string>
 #include <zlib.h>
@@ -78,32 +81,104 @@ static QoreNeverDestroyed<strmap_t> cipher_compat_aliases_storage(strmap_t{
 });
 static strmap_t& cipher_compat_aliases = cipher_compat_aliases_storage.value;
 
-class CryptoTransform : public Transform {
+//! The lengths of the nonce and the tag of an authenticated (AEAD) cipher
+struct AeadLimits {
+    //! the lengths of the nonce in bytes; 0 = the cipher has no nonce
+    size_t iv_min, iv_max;
+    //! the lengths of the tag in bytes: a bit for each length
+    unsigned tags;
+    //! the description of the lengths of the tag
+    const char* tag_desc;
+
+    DLLLOCAL bool hasTag(size_t len) const {
+        return len <= 16 && (tags & (1 << len));
+    }
+};
+
+//! Returns the lengths for an authenticated (AEAD) cipher, or nullptr if the cipher is not supported
+static const AeadLimits* get_aead_limits(const EVP_CIPHER* c, int mode) {
+    static constexpr unsigned T16 = 1 << 16;
+    // NIST SP 800-38D; the maximum length of the nonce is that of OpenSSL
+    static constexpr AeadLimits gcm = {1, 128, 1 << 4 | 1 << 8 | 1 << 12 | 1 << 13 | 1 << 14 | 1 << 15 | T16,
+        "4, 8, or 12 - 16"};
+    // NIST SP 800-38C
+    static constexpr AeadLimits ccm = {7, 13, 1 << 4 | 1 << 6 | 1 << 8 | 1 << 10 | 1 << 12 | 1 << 14 | T16,
+        "4, 6, 8, 10, 12, 14, or 16"};
+    // RFC 7253
+    static constexpr AeadLimits ocb = {1, 15, 1 << 8 | 1 << 12 | T16, "8, 12, or 16"};
+    // RFC 5297
+    static constexpr AeadLimits siv = {0, 0, T16, "16"};
+    // RFC 8452 (GCM-SIV) and RFC 8439 (ChaCha20-Poly1305)
+    static constexpr AeadLimits nonce12 = {12, 12, T16, "16"};
+
+    switch (mode) {
+        case EVP_CIPH_GCM_MODE: return &gcm;
+        case EVP_CIPH_CCM_MODE: return &ccm;
+        case EVP_CIPH_OCB_MODE: return &ocb;
+        case EVP_CIPH_SIV_MODE: return &siv;
+#ifdef EVP_CIPH_GCM_SIV_MODE
+        case EVP_CIPH_GCM_SIV_MODE: return &nonce12;
+#endif
+        default: break;
+    }
+    return EVP_CIPHER_is_a(c, "ChaCha20-Poly1305") ? &nonce12 : nullptr;
+}
+
+//! Returns true if a cipher takes all data in one call of EVP_CipherUpdate() only
+/** In OpenSSL each call with most of these ciphers processes a message of its own, so that data in parts gives another
+    result than all data (XTS and key wrapping) or an error.  The ciphers combined with an HMAC need the records of TLS;
+    some take data in parts, but they are not made for streams.  Only the mode and the flags of the cipher decide it.
+*/
+static bool needs_all_data(const EVP_CIPHER* c) {
+    switch (EVP_CIPHER_get_mode(c)) {
+        case EVP_CIPH_CCM_MODE:
+        case EVP_CIPH_SIV_MODE:
+#ifdef EVP_CIPH_GCM_SIV_MODE
+        case EVP_CIPH_GCM_SIV_MODE:
+#endif
+        case EVP_CIPH_XTS_MODE:
+        case EVP_CIPH_WRAP_MODE:
+            return true;
+        case EVP_CIPH_GCM_MODE:
+        case EVP_CIPH_OCB_MODE:
+            return false;
+        default:
+            break;
+    }
+    unsigned long flags = EVP_CIPHER_get_flags(c);
+    // CTS (ciphertext stealing), and AEAD ciphers in another mode than those above: ChaCha20-Poly1305, which takes data
+    // in parts, and the ciphers combined with an HMAC, which need the records of TLS
+    return (flags & EVP_CIPH_FLAG_CTS)
+        || ((flags & EVP_CIPH_FLAG_AEAD_CIPHER) && !EVP_CIPHER_is_a(c, "ChaCha20-Poly1305"));
+}
+
+class CryptoTransform : public SharedTransform {
 public:
-    DLLLOCAL CryptoTransform(const char* cipher, bool do_crypt, const char* key, unsigned key_len, const char* iv,
-            unsigned iv_len, const char* mac, unsigned mac_len, unsigned tag_length, const ReferenceNode* mac_ref,
-            const char* aad, unsigned aad_len, ExceptionSink* xsink) : cipher(cipher),
+    DLLLOCAL CryptoTransform(const char* cipher, bool do_crypt, const char* key, size_t key_len, const char* iv,
+            size_t iv_len, const char* mac, size_t mac_len, size_t tag_length, const ReferenceNode* mac_ref,
+            const char* aad, size_t aad_len, int64 data_len, ExceptionSink* xsink) : cipher(cipher),
             err(do_crypt ? "ENCRYPT-ERROR" : "DECRYPT-ERROR"), tag_length(tag_length),
             mac_ref(mac_ref ? mac_ref->refRefSelf() : nullptr), do_crypt(do_crypt) {
         // if encrypting, we can't send a mac
         assert(!(do_crypt && (mac || mac_len)));
-        // if decrypting, then we can't send tag or AAD
+        // if decrypting, then we can't send a tag length or reference
         assert(!(!do_crypt && (tag_length || mac_ref)));
 
-        if (findCipher(cipher, do_crypt, xsink)) {
+        if (findCipher(cipher, do_crypt, xsink)
+            || checkArguments(iv, iv_len, mac_len, aad_len, data_len, xsink)) {
             assert(*xsink);
             return;
         }
 
-        if (iv && ce.iv_len > 0 && (int)iv_len < ce.iv_len) {
+        if (iv && ce.iv_len > 0 && iv_len < static_cast<size_t>(ce.iv_len)) {
             xsink->raiseException(err, "cannot create a %scryption transformation object for algorithm '%s' with an "
-                "initialization vector of size %d; %d bytes are required", do_crypt ? "en" : "de", cipher, iv_len,
+                "initialization vector of size %zu; %d bytes are required", do_crypt ? "en" : "de", cipher, iv_len,
                 ce.iv_len);
             return;
         }
 
         if (key_len < ce.key_len) {
-            xsink->raiseException(err, "%scryption algorithm '%s' requires a key length of %d bytes; got %d byte%s",
+            xsink->raiseException(err, "%scryption algorithm '%s' requires a key length of %u bytes; got %zu byte%s",
                 do_crypt ? "en" : "de", cipher, ce.key_len, key_len, key_len == 1 ? "" : "s");
             return;
         }
@@ -113,13 +188,25 @@ public:
 
         EVP_CipherInit_ex(*ctx, ce.cipher_type, nullptr, nullptr, nullptr, do_crypt);
 
+        if (ce.aead && !limits->iv_max) {
+            // the cipher has no nonce
+            iv = nullptr;
+        }
         if (iv && ce.iv_len == -1) {
-        //if (iv && ce.gcm) {
-            //printd(5, "CryptoTransform::CryptoTransform() %s: setting iv_len: %d\n", cipher, iv_len);
+            //printd(5, "CryptoTransform::CryptoTransform() %s: setting iv_len: %zu\n", cipher, iv_len);
             assert(iv_len);
-            if (!EVP_CIPHER_CTX_ctrl(*ctx, EVP_CTRL_GCM_SET_IVLEN, iv_len, nullptr)) {
-                xsink->raiseException(err, "error setting %s initialization vector length: %d", cipher, iv_len);
+            if (!EVP_CIPHER_CTX_ctrl(*ctx, EVP_CTRL_AEAD_SET_IVLEN, static_cast<int>(iv_len), nullptr)) {
+                xsink->raiseException(err, "error setting %s initialization vector length: %zu", cipher, iv_len);
                 state = STATE_ERROR;
+                return;
+            }
+        }
+
+        // CCM and OCB calculate with the length of the tag, which must be set before the key; CCM takes the tag itself
+        // before the key when decrypting
+        if (ce.mode == EVP_CIPH_CCM_MODE || ce.mode == EVP_CIPH_OCB_MODE) {
+            bool set_mac = !do_crypt && ce.mode == EVP_CIPH_CCM_MODE;
+            if (setTag(do_crypt ? tag_length : mac_len, set_mac ? mac : nullptr, xsink)) {
                 return;
             }
         }
@@ -129,45 +216,47 @@ public:
                 key_len = EVP_MAX_KEY_LENGTH;
             }
 
-            //printd(5, "CryptoTransform::CryptoTransform() %scrypt %s: ce.key_len: %d key_len: %d\n",
+            //printd(5, "CryptoTransform::CryptoTransform() %scrypt %s: ce.key_len: %u key_len: %zu\n",
             //    do_crypt ? "en" : "de", cipher, ce.key_len, key_len);
-            if (!EVP_CIPHER_CTX_set_key_length(*ctx, key_len) || !EVP_CipherInit_ex(*ctx, nullptr, nullptr,
-                (const unsigned char*)key, (const unsigned char*)iv, -1)) {
+            if (!EVP_CIPHER_CTX_set_key_length(*ctx, static_cast<int>(key_len))
+                || !EVP_CipherInit_ex(*ctx, nullptr, nullptr, (const unsigned char*)key, (const unsigned char*)iv, -1)) {
                 bool ok = false;
                 if (ce.key_len && ce.key_len != key_len) {
                     key_len = ce.key_len;
-                    if (EVP_CIPHER_CTX_set_key_length(*ctx, key_len) && EVP_CipherInit_ex(*ctx, nullptr, nullptr,
-                        (const unsigned char*)key, (const unsigned char*)iv, -1)) {
+                    if (EVP_CIPHER_CTX_set_key_length(*ctx, static_cast<int>(key_len))
+                        && EVP_CipherInit_ex(*ctx, nullptr, nullptr, (const unsigned char*)key,
+                            (const unsigned char*)iv, -1)) {
                         ok = true;
                     }
                 }
                 if (!ok) {
                     // should not happen
-                    xsink->raiseException(err, "error setting %s key length: %d", cipher, key_len);
+                    xsink->raiseException(err, "error setting %s key length: %zu", cipher, key_len);
                     state = STATE_ERROR;
                     return;
                 }
             }
         }
 
-        // set AAD if applicable
-        if (ce.gcm) {
-            if (aad) {
-                int outlen;
-                if (!EVP_CipherUpdate(*ctx, nullptr, &outlen, (unsigned char*)aad, aad_len)) {
-                    xsink->raiseException(err, "error setting %s AAD length: %d", cipher, aad_len);
-                    state = STATE_ERROR;
-                    return;
-                }
+        if (ce.aead) {
+            if (!do_crypt && ce.mode != EVP_CIPH_CCM_MODE && setTag(mac_len, mac, xsink)) {
+                return;
             }
 
-            // set the MAC
-            if (!do_crypt && mac) {
-                if (!EVP_CIPHER_CTX_ctrl(*ctx, EVP_CTRL_GCM_SET_TAG, mac_len, (void*)mac)) {
-                    xsink->raiseException(err, "error setting %s tag (MAC) length: %d", cipher, mac_len);
-                    state = STATE_ERROR;
-                    return;
-                }
+            int outlen;
+            // CCM needs the length of the data before the AAD and the data
+            if (ce.mode == EVP_CIPH_CCM_MODE
+                && !EVP_CipherUpdate(*ctx, nullptr, &outlen, nullptr, static_cast<int>(data_len))) {
+                xsink->raiseException(err, "error setting %s data length: " QLLD, cipher, data_len);
+                state = STATE_ERROR;
+                return;
+            }
+
+            if (aad_len
+                && !EVP_CipherUpdate(*ctx, nullptr, &outlen, (const unsigned char*)aad, static_cast<int>(aad_len))) {
+                xsink->raiseException(err, "error setting %s AAD length: %zu", cipher, aad_len);
+                state = STATE_ERROR;
+                return;
             }
         }
     }
@@ -182,11 +271,24 @@ public:
 
     DLLLOCAL std::pair<int64, int64> apply(const void* src, int64 srcLen, void* dst, int64 dstLen,
             ExceptionSink* xsink) {
-        if (state == STATE_DONE)
+        if (state == STATE_DONE) {
+            if (src && srcLen) {
+                state = STATE_ERROR;
+                xsink->raiseException(err, "cannot process data after the end of the %s data", cipher.c_str());
+            }
             return std::make_pair(0, 0);
+        }
 
         if (state != STATE_OK) {
             xsink->raiseException(err, "invalid encryption stream state");
+            return std::make_pair(0, 0);
+        }
+
+        // the output of the end of the input and of the smallest part of the input can be a block long
+        if (dstLen <= EVP_MAX_BLOCK_LENGTH) {
+            assert(false);
+            xsink->raiseException(err, "an output buffer of more than %d bytes is required; got " QLLD,
+                EVP_MAX_BLOCK_LENGTH, dstLen);
             return std::make_pair(0, 0);
         }
 
@@ -194,19 +296,30 @@ public:
         if (!src) {
             // if the input is done
             int tmplen;
+            // a cipher that authenticates all data in one call needs the call also if there is no data
+            if (ce.aead && ce.one_call && !updated
+                && !EVP_CipherUpdate(*ctx, (unsigned char*)dst, &tmplen, (const unsigned char*)"", 0)) {
+                raiseDataError(xsink);
+                return std::make_pair(0, 0);
+            }
             if (!EVP_CipherFinal_ex(*ctx, (unsigned char*)dst, &tmplen)) {
-                xsink->raiseException(err, "error %scrypting final %s block", do_crypt ? "en" : "de", cipher);
+                if (ce.aead) {
+                    raiseDataError(xsink);
+                    return std::make_pair(0, 0);
+                }
+                xsink->raiseException(err, "error %scrypting final %s block", do_crypt ? "en" : "de", cipher.c_str());
                 state = STATE_ERROR;
                 return std::make_pair(0, 0);
             }
             //printd(5, "src: %p srlen: %d dst: %p dstLen: %d tmplen: %d\n", src, srcLen, dst, dstLen, tmplen);
 
-            // get mac and write to MAC reference, if any
-            if (ce.gcm && do_crypt && mac_ref && tag_length) {
+            // get the tag and write it to the MAC reference
+            if (ce.aead && do_crypt) {
                 SimpleRefHolder<BinaryNode> mac(new BinaryNode);
                 mac->preallocate(tag_length);
-                if (!EVP_CIPHER_CTX_ctrl(*ctx, EVP_CTRL_GCM_GET_TAG, tag_length, const_cast<void*>(mac->getPtr()))) {
-                    xsink->raiseException(err, "error getting %s tag (MAC) length: %d", cipher, tag_length);
+                if (!EVP_CIPHER_CTX_ctrl(*ctx, EVP_CTRL_AEAD_GET_TAG, static_cast<int>(tag_length),
+                    const_cast<void*>(mac->getPtr()))) {
+                    xsink->raiseException(err, "error getting %s tag (MAC) length: %zu", cipher.c_str(), tag_length);
                     state = STATE_ERROR;
                     return std::make_pair(0, 0);
                 }
@@ -225,15 +338,36 @@ public:
             state = STATE_DONE;
             return std::make_pair(0, tmplen);
         }
-        assert(srcLen);
+        // empty input produces no output: all output that the input taken before could give has been returned
+        if (!srcLen) {
+            return std::make_pair(0, 0);
+        }
+        assert(srcLen > 0);
 
-        // issue #3111: make sure the output buffer is at least as big as the input size
-        assert(srcLen <= dstLen);
+        // issue #3111: the output for a part of the input can be up to a block longer than the part, so only as much
+        // input is taken as the output buffer has room for; the caller gives the rest in the next call.  The lengths
+        // of the part and of its output are both int in EVP_CipherUpdate()
+        int64 len = QORE_MIN(srcLen, dstLen - EVP_MAX_BLOCK_LENGTH);
+        if (len > INT_MAX - EVP_MAX_BLOCK_LENGTH) {
+            len = INT_MAX - EVP_MAX_BLOCK_LENGTH;
+        }
+
+        // a cipher that processes all data at once cannot take it in parts
+        if (ce.one_call && (updated || len < srcLen)) {
+            xsink->raiseException(err, "the algorithm '%s' needs all data in one call", cipher.c_str());
+            state = STATE_ERROR;
+            return std::make_pair(0, 0);
+        }
+        updated = true;
 
         // issue #3111 outlen is output-only in EVP_CipherUpdate()
         int outlen;
-        if (!EVP_CipherUpdate(*ctx, (unsigned char*)dst, &outlen, (unsigned char*)src, srcLen)) {
-            xsink->raiseException(err, "error %scrypting %s block", do_crypt ? "en" : "de", cipher);
+        if (!EVP_CipherUpdate(*ctx, (unsigned char*)dst, &outlen, (const unsigned char*)src, static_cast<int>(len))) {
+            if (ce.aead) {
+                raiseDataError(xsink);
+                return std::make_pair(0, 0);
+            }
+            xsink->raiseException(err, "error %scrypting %s block", do_crypt ? "en" : "de", cipher.c_str());
             state = STATE_ERROR;
             return std::make_pair(0, 0);
         }
@@ -242,9 +376,10 @@ public:
         // issue #3111: make sure we did not overwrite our meemory buffer
         assert(outlen <= dstLen);
 
-        //printd(5, "CryptoTransform::apply() %scrypt %s: src: %p srcLen: %lld dst: %p dstLen: %lld outlen: %d "
-        //    "*xsink: %d\n", do_crypt ? "en" : "de", cipher, src, srcLen, dst, dstLen, outlen, (bool)*xsink);
-        return std::make_pair(srcLen, outlen);
+        //printd(5, "CryptoTransform::apply() %scrypt %s: src: %p srcLen: %lld len: %lld dst: %p dstLen: %lld "
+        //    "outlen: %d *xsink: %d\n", do_crypt ? "en" : "de", cipher, src, srcLen, len, dst, dstLen, outlen,
+        //    (bool)*xsink);
+        return std::make_pair(len, outlen);
     }
 
     DLLLOCAL virtual size_t outputBufferSize() {
@@ -258,7 +393,8 @@ public:
 private:
     DLLLOCAL static constexpr size_t BUFSIZE = 4096;
 
-    const char* cipher;
+    // the name is kept, as a stream uses the transform after the call that made it
+    std::string cipher;
     CryptoEntry ce;
     QoreEvpCipherCtxHelper ctx;
     const char* err;
@@ -268,8 +404,14 @@ private:
 
     State state = STATE_NOT_INIT;
 
+    // the lengths of the nonce and the tag of an AEAD cipher
+    const AeadLimits* limits = nullptr;
+
+    // true once data has been processed
+    bool updated = false;
+
     // number of bytes in MAC requested
-    unsigned tag_length;
+    size_t tag_length;
     // reference to store the MAC
     ReferenceNode* mac_ref;
 
@@ -282,7 +424,8 @@ private:
             return -1;
         }
 
-        ce.gcm = EVP_CIPHER_get_mode(ce.cipher_type) == EVP_CIPH_GCM_MODE;
+        ce.mode = EVP_CIPHER_get_mode(ce.cipher_type);
+        ce.one_call = needs_all_data(ce.cipher_type);
         unsigned long flags = EVP_CIPHER_get_flags(ce.cipher_type);
         if (flags & EVP_CIPH_CUSTOM_IV) {
             ce.iv_len = -1;
@@ -296,15 +439,120 @@ private:
         ce.randkey = flags & EVP_CIPH_RAND_KEY ? true : false;
 
         ce.key_len = EVP_CIPHER_get_key_length(ce.cipher_type);
+
         return 0;
+    }
+
+    //! Checks the arguments that depend on the cipher; returns -1 if an exception was raised
+    DLLLOCAL int checkArguments(const char* iv, size_t iv_len, size_t mac_len, size_t aad_len, int64 data_len,
+            ExceptionSink* xsink) {
+        if (ce.aead) {
+            limits = get_aead_limits(ce.cipher_type, ce.mode);
+            // the other ciphers with this flag are combined with an HMAC and process TLS records only
+            if (!limits) {
+                xsink->raiseException(err, "the algorithm '%s' is for TLS records only", cipher.c_str());
+                return -1;
+            }
+        }
+
+        if (ce.one_call) {
+            if (data_len == EncryptionTransforms::STREAM) {
+                xsink->raiseException(err, "the algorithm '%s' needs all data at once and cannot be used in a stream; "
+                    "use %s", cipher.c_str(), do_crypt ? "encrypt()" : "decrypt_to_binary() or decrypt_to_string()");
+                return -1;
+            }
+            if (data_len > INT_MAX - EVP_MAX_BLOCK_LENGTH) {
+                xsink->raiseException(err, "the algorithm '%s' needs all data at once and takes at most %d bytes; got "
+                    QLLD, cipher.c_str(), INT_MAX - EVP_MAX_BLOCK_LENGTH, data_len);
+                return -1;
+            }
+        }
+
+        if (!ce.aead) {
+            if (mac_ref || tag_length || mac_len) {
+                xsink->raiseException(err, "the algorithm '%s' has no authentication and cannot %s a tag (MAC)",
+                    cipher.c_str(), do_crypt ? "make" : "check");
+                return -1;
+            }
+            if (aad_len) {
+                xsink->raiseException(err, "the algorithm '%s' has no authentication and cannot use additional "
+                    "authenticated data", cipher.c_str());
+                return -1;
+            }
+            return 0;
+        }
+
+        // the data can be decrypted only with its tag
+        size_t len = do_crypt ? tag_length : mac_len;
+        if (!len || (do_crypt && !mac_ref)) {
+            xsink->raiseException(err, do_crypt
+                ? "the algorithm '%s' makes a tag (MAC) that is required to decrypt the data; the mac and mac_size "
+                    "arguments are required"
+                : "the tag (MAC) is missing: the algorithm '%s' requires the tag made when the data was encrypted",
+                cipher.c_str());
+            return -1;
+        }
+        if (!limits->hasTag(len)) {
+            xsink->raiseException(err, "the algorithm '%s' has a tag (MAC) of %s bytes; got %zu", cipher.c_str(),
+                limits->tag_desc, len);
+            return -1;
+        }
+
+        if (!limits->iv_max) {
+            // the default value of the argument is not a nonce
+            for (size_t i = 0; i < iv_len; ++i) {
+                if (iv[i]) {
+                    xsink->raiseException(err, "the algorithm '%s' has no initialization vector or nonce; a nonce can "
+                        "be given in the additional authenticated data", cipher.c_str());
+                    return -1;
+                }
+            }
+        } else if (iv_len < limits->iv_min || iv_len > limits->iv_max) {
+            if (limits->iv_min == limits->iv_max) {
+                xsink->raiseException(err, "the algorithm '%s' requires a nonce of %zu bytes; got %zu", cipher.c_str(),
+                    limits->iv_min, iv_len);
+            } else {
+                xsink->raiseException(err, "the algorithm '%s' requires a nonce of %zu - %zu bytes; got %zu",
+                    cipher.c_str(), limits->iv_min, limits->iv_max, iv_len);
+            }
+            return -1;
+        }
+
+        if (aad_len > INT_MAX) {
+            xsink->raiseException(err, "at most %d bytes of additional authenticated data are supported; got %zu",
+                INT_MAX, aad_len);
+            return -1;
+        }
+        return 0;
+    }
+
+    //! Sets the length of the tag, or the tag to check; returns -1 if an exception was raised
+    DLLLOCAL int setTag(size_t len, const char* tag, ExceptionSink* xsink) {
+        if (EVP_CIPHER_CTX_ctrl(*ctx, EVP_CTRL_AEAD_SET_TAG, static_cast<int>(len), const_cast<char*>(tag)) <= 0) {
+            xsink->raiseException(err, "error setting %s tag (MAC) length: %zu", cipher.c_str(), len);
+            state = STATE_ERROR;
+            return -1;
+        }
+        return 0;
+    }
+
+    //! Raises the exception for an error of an AEAD cipher with the data
+    DLLLOCAL void raiseDataError(ExceptionSink* xsink) {
+        state = STATE_ERROR;
+        if (do_crypt) {
+            xsink->raiseException(err, "error encrypting final %s block", cipher.c_str());
+        } else {
+            xsink->raiseException(err, "error decrypting final %s block: the data, the tag (MAC), the additional "
+                "authenticated data, the key or the nonce is not the one of the encryption", cipher.c_str());
+        }
     }
 };
 
 Transform* EncryptionTransforms::getCryptoTransform(const char* cipher, bool do_crypt, const char* key,
-    unsigned key_len, const char* iv, unsigned iv_len, const char* mac, unsigned mac_len, unsigned tag_length,
-    const ReferenceNode* mac_ref, const char* aad, unsigned aad_len, ExceptionSink* xsink) {
+    size_t key_len, const char* iv, size_t iv_len, const char* mac, size_t mac_len, size_t tag_length,
+    const ReferenceNode* mac_ref, const char* aad, size_t aad_len, int64 data_len, ExceptionSink* xsink) {
     ReferenceHolder<Transform> rv(new CryptoTransform(cipher, do_crypt, key, key_len, iv, iv_len, mac, mac_len,
-        tag_length, mac_ref, aad, aad_len, xsink), xsink);
+        tag_length, mac_ref, aad, aad_len, data_len, xsink), xsink);
     return *xsink ? nullptr : rv.release();
 }
 
@@ -367,7 +615,7 @@ static int md_cmp(const EVP_MD* const* a, const EVP_MD* const* b) {
 
 static void collect_digests(EVP_MD* digest, void* stack) {
     STACK_OF(EVP_MD)* digest_stack = (STACK_OF(EVP_MD)*)stack;
-    if (is_digest_fetchable(digest) && sk_EVP_MD_push(digest_stack, digest) > 0) {
+    if (is_digest_fetchable(digest) && q_digest_has_length(digest) && sk_EVP_MD_push(digest_stack, digest) > 0) {
         EVP_MD_up_ref(digest);
     }
 }
@@ -454,6 +702,12 @@ QoreHashNode* q_get_cipher_hash(const EVP_CIPHER* c) {
     return rv.release();
 }
 
+// returns true for the values of the constants CRYPTO_DIGEST_MD5, CRYPTO_DIGEST_SHA1 and CRYPTO_DIGEST_RIPEMD160: their
+// digests have OpenSSL names that sort after them ("SSL3-MD5", "SSL3-SHA1" and "RMD160")
+static bool is_digest_constant(const QoreString& name) {
+    return name == "md5" || name == "sha1" || name == "ripemd160";
+}
+
 QoreHashNode* init_digest_map_hash() {
     ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), nullptr);
     qore_hash_private* priv = qore_hash_private::get(**rv);
@@ -469,15 +723,14 @@ QoreHashNode* init_digest_map_hash() {
             STACK_OF(OPENSSL_CSTRING)* names = sk_OPENSSL_CSTRING_new(name_cmp);
             if (names && EVP_MD_names_do_all(m, collect_names, names)) {
                 sk_OPENSSL_CSTRING_sort(names);
-                // add only the last name in the list
+                // add the last name in the list, and the name of a constant
                 int len = sk_OPENSSL_CSTRING_num(names);
-                if (len) {
-                    const char* name = sk_OPENSSL_CSTRING_value(names, len - 1);
-                    assert(name);
-                    assert(!priv->existsKey(name));
-                    QoreString str(name);
+                for (int j = 0; j < len; ++j) {
+                    QoreString str(sk_OPENSSL_CSTRING_value(names, j));
                     str.tolwr();
-                    priv->setKeyValueIntern(str.c_str(), true);
+                    if (j == len - 1 || is_digest_constant(str)) {
+                        priv->setKeyValueIntern(str.c_str(), true);
+                    }
                 }
             }
             sk_OPENSSL_CSTRING_free(names);
@@ -488,7 +741,7 @@ QoreHashNode* init_digest_map_hash() {
     return rv.release();
 }
 
-// returns hash<string, hash<auto>>
+// returns hash<string, hash<auto>>; each entry describes the cipher that q_lookup_cipher() returns for its key
 QoreHashNode* init_cipher_map_hash() {
     ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoHashTypeInfo), nullptr);
     qore_hash_private* priv = qore_hash_private::get(**rv);
@@ -503,19 +756,29 @@ QoreHashNode* init_cipher_map_hash() {
             STACK_OF(OPENSSL_CSTRING)* names = sk_OPENSSL_CSTRING_new(name_cmp);
             if (names && EVP_CIPHER_names_do_all(c, collect_names, names)) {
                 sk_OPENSSL_CSTRING_sort(names);
-                // add only the last name in the list
-                int len = sk_OPENSSL_CSTRING_num(names);
-                if (len) {
-                    const char* name = sk_OPENSSL_CSTRING_value(names, len - 1);
-                    //printd(5, "init_cipher_map_hash() adding cipher %d (%d): '%s'\n", i, j, name);
-                    QoreString str(name);
+                // add only the last name in the list that is not a short name of Qore in lower case, as such a name
+                // can be that of another cipher: "AES256" is AES-256-CBC, and "aes256" is AES-256-GCM
+                for (int j = sk_OPENSSL_CSTRING_num(names) - 1; j >= 0; --j) {
+                    QoreString str(sk_OPENSSL_CSTRING_value(names, j));
                     str.tolwr();
-                    priv->setKeyValueIntern(str.c_str(), q_get_cipher_hash(c));
+                    if (cipher_compat_aliases.find(str.c_str()) == cipher_compat_aliases.end()) {
+                        //printd(5, "init_cipher_map_hash() adding cipher %d (%d): '%s'\n", i, j, str.c_str());
+                        priv->setKeyValueIntern(str.c_str(), q_get_cipher_hash(c));
+                        break;
+                    }
                 }
             }
             sk_OPENSSL_CSTRING_free(names);
         }
         sk_EVP_CIPHER_pop_free(ciphers, EVP_CIPHER_free);
+    }
+
+    // add the short names whose cipher the OpenSSL library provides
+    for (auto& i : cipher_compat_aliases) {
+        const EVP_CIPHER* c = q_lookup_cipher(i.first.c_str());
+        if (c) {
+            priv->setKeyValueIntern(i.first.c_str(), q_get_cipher_hash(c));
+        }
     }
 
     return rv.release();

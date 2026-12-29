@@ -263,9 +263,13 @@ void QoreExceptionBase::init(const char* n_err) {
         callStack = new QoreListNode(autoTypeInfo);
         // populate call stack, with the Programs that decide which code sees the location of each entry (qore#9255)
         const QoreStackLocation* w = get_runtime_stack_location();
+        const QoreStackLocation* last = qore_exit_block_call_stack_end();
         while (w) {
             frame_pids.push_back(qore_get_call_stack_frame_pids(w));
             callStack->push(QoreThreadList::getCallStackHash(*w), nullptr);
+            if (w == last) {
+                break;
+            }
             w = w->getNext();
         }
         // the location of the exception is in the code running now
@@ -423,6 +427,10 @@ QoreException* QoreException::replaceTop(const QoreListNode& new_ex, ExceptionSi
     if (new_ex.size() > 0) {
         // replacing the exception with user-supplied values clears the runtime deleted-object tag (qore#9112)
         deleted_obj = nullptr;
+        // the text is the code's own from now on: the exception is only counted as one of the stack limit
+        stack_failures = countStackLimit();
+        stack_limit = false;
+        dropped = 0;
         err.discard(&xsink);
         err = new_ex.getReferencedEntry(0);
         if (new_ex.size() > 1) {
@@ -449,6 +457,15 @@ QoreException* QoreException::rethrow() {
     QoreExceptionHolder e(new QoreException(*this));
     // Preserve runtime deleted-object identity only across rethrow (not arbitrary stored copies; qore#9112)
     e->deleted_obj = deleted_obj;
+    // the whole chain is rethrown: each of its exceptions of the stack limit counts as before for the exit blocks that
+    // run next, and can be dropped as before (see qore_exit_block_merge())
+    QoreException* copy = e.operator->();
+    for (const QoreException* c = this; c; c = c->next, copy = copy->next) {
+        assert(copy);
+        copy->stack_limit = c->stack_limit;
+        copy->dropped = c->dropped;
+        copy->stack_failures = c->stack_failures;
+    }
 
     // insert current position as a rethrow entry in the new callstack
     QoreListNode* l = e->callStack;
@@ -982,12 +999,22 @@ static bool host_path_starts_with(const std::string& path, const std::string& pr
     declares as its own (QoreSandboxComposition::ownsPathLexically()), or that is in its temporary directory, is kept;
     another one is replaced with its last component (qore_path_file_name()), the form that restricted code gets for
     the locations in its own files and in module loader messages (qore#7507; it gets no locations in code that it does
-    not see, qore#9255).  The policy and the temporary directory are looked up
-    once, for the first path found
+    not see, qore#9255).  The policy and the temporary directory of the code running on the thread are looked up
+    once, for the first path found; for a receiver that registered earlier, they are those of its view
+    (QoreReceiverLocationView), captured when it registered
 */
 class QoreHostPathScrub {
 public:
     DLLLOCAL QoreHostPathScrub() = default;
+
+    //! scrubs the text for the receiver \a rv: the paths that are its own are those of its view, not those of the
+    //! code running on the converting thread (qore#9181)
+    DLLLOCAL explicit QoreHostPathScrub(const QoreReceiverLocationView& rv) : resolved(true), tmp(rv.own_tmp) {
+        if (QoreSandboxManager* p = rv.policy.get()) {
+            p->ref();
+            sm = p;
+        }
+    }
 
     QoreHostPathScrub(const QoreHostPathScrub&) = delete;
     QoreHostPathScrub& operator=(const QoreHostPathScrub&) = delete;
@@ -1048,7 +1075,7 @@ public:
     }
 
 private:
-    //! true once the policy and the temporary directory were looked up
+    //! true once the policy and the temporary directory were looked up (or given by the receiver's view)
     bool resolved = false;
     //! the file-system policy of the receiving code, if any
     ReferenceHolder<QoreSandboxManager> sm{nullptr};
@@ -1345,7 +1372,10 @@ QoreHashNode* QoreException::makeExceptionObjectForReceiver(const QoreReceiverLo
     // the view of the code that receives the exception, not of the code running on the thread (qore#9255)
     QoreCallStackLocationView view(rv);
     QoreCallStackLocationView* vp = view.isRestricted() ? &view : nullptr;
-    return rv.no_external_info ? makeExceptionObjectImpl<true>(level, vp) : makeExceptionObjectImpl<false>(level, vp);
+    // and whether it is library code, which gets the text of trusted code unscrubbed, as captured for the receiver
+    // (qore#9181)
+    return rv.no_external_info ? makeExceptionObjectImpl<true>(level, vp, &rv)
+        : makeExceptionObjectImpl<false>(level, vp);
 }
 
 //! Gives the location of the exception \a e (as QoreException::getLocation() does) for code with the restricted
@@ -1429,7 +1459,8 @@ static QoreListNode* qore_call_stack_for_view(const QoreListNode& stack,
 // instantiated separately for code restricted from external information, so that the unrestricted case is the code it
 // was before (qore#7507)
 template <bool no_external_info>
-QoreHashNode* QoreException::makeExceptionObjectImpl(int level, QoreCallStackLocationView* view) const {
+QoreHashNode* QoreException::makeExceptionObjectImpl(int level, QoreCallStackLocationView* view,
+        const QoreReceiverLocationView* rv) const {
     QORE_TRACE("makeExceptionObject()");
 
     // ExceptionInfo initializes no member (debug builds check it in qore_exception_strings::init()), so the hash is
@@ -1479,9 +1510,10 @@ QoreHashNode* QoreException::makeExceptionObjectImpl(int level, QoreCallStackLoc
     }
     if constexpr (no_external_info) {
         // the text of trusted code names the paths of the host by their file names only (qore#9181), unless library
-        // code that runs for the restricted code receives it in its own catch blocks
-        if (host_origin && !qore_running_code_is_library()) {
-            QoreHostPathScrub scrub;
+        // code that runs for the restricted code receives it in its own catch blocks, or registered to receive it
+        // (rv: the receiver's view, not the converting thread's, also for the paths that are the receiver's own)
+        if (host_origin && !(rv ? rv->library : qore_running_code_is_library())) {
+            QoreHostPathScrub scrub = rv ? QoreHostPathScrub(*rv) : QoreHostPathScrub();
             auto text = [&scrub](const QoreValue& v) -> QoreValue {
                 bool changed = false;
                 QoreValue rv = scrub.scrubValue(v, 0, changed);
@@ -1522,7 +1554,7 @@ QoreHashNode* QoreException::makeExceptionObjectImpl(int level, QoreCallStackLoc
     // add chained exceptions with this "chain reaction" call
     if (next) {
          if (level < QORE_MAX_EXCEPTIONS) {
-             add("next", next->makeExceptionObjectImpl<no_external_info>(level + 1, view));
+             add("next", next->makeExceptionObjectImpl<no_external_info>(level + 1, view, rv));
          }
     }
 

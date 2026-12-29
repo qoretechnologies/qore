@@ -82,6 +82,7 @@ public class ElasticSearchDataProvider inherits ElasticSearchDataProviderBase {
                 "type": AbstractDataProviderTypeMap."*hash",
                 "desc": "Options to the `RestClientIo` constructor; only used if a `RestClientIo` object is created "
                     "for a call to the ElasticSearch server",
+                "sensitive_entries": SensitiveOptionEntries::ClientOptionEntries,
             },
         };
     }
@@ -103,8 +104,7 @@ public class ElasticSearchDataProvider inherits ElasticSearchDataProviderBase {
 
     #! Accepts a LoggerInterface object for logging (or clears it)
     setLogger(*LoggerInterface logger) {
-        LoggerWrapper::setLogger(logger);
-        Logger::LoggerWrapper::setLoggerOf(rest, logger, self);
+        Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (rest,));
     }
 
     static AbstractRestClient getRestConnection(*hash<auto> options) {
@@ -163,7 +163,9 @@ public class ElasticSearchDataProvider inherits ElasticSearchDataProviderBase {
     private *DataProvider::AbstractDataProvider getChildProviderImpl(string name) {
         *Class cls = ChildMap{name};
         if (!cls) {
-            return;
+            # the paths of the generic data provider for REST connections, ex: "get", which a connection had before
+            load_module("RestClientDataProvider");
+            return create_object("RestClientDataProvider::RestClientDataProvider", rest).getChildProvider(name);
         }
         return cls.newObject(rest);
     }

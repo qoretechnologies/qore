@@ -88,7 +88,8 @@ QoreValue JsonRpcClient::call(QoreStringNode* msg, QoreHashNode* info, Exception
 
     // parse JSON-RPC response
     QoreStringNodeValueHelper str(ah);
-    return parse_json(*str, xsink, "JsonRpcClient", "JSON-RPC response");
+    // the server is a peer: its response has the limit of json_peer_parse_options()
+    return parse_json(*str, xsink, "JsonRpcClient", "JSON-RPC response", JSON_PEER_MAX_NESTING_DEPTH);
 }
 
 //! The JsonRpcClient class provides easy access to JSON-RPC web services
@@ -184,7 +185,8 @@ JsonRpcClient::copy() {
     @return a data structure corresponding to the JSON data returned by the JSON-RPC server
 
     @throw JSON-SERIALIZATION-ERROR cannot serialize value passed (ex: binary, object)
-    @throw JSON-PARSE-ERROR syntax error parsing JSON string
+    @throw JSON-PARSE-ERROR syntax error parsing JSON string, or the response has more nesting levels than
+    json_peer_parse_options() allows
     @throw INVALID-ENCODING the response is not valid in its encoding (since json 3.0)
     @throw HTTP-CLIENT-TIMEOUT timeout on response from HTTP server
     @throw HTTP-CLIENT-RECEIVE-ERROR error communicating with HTTP server
@@ -216,7 +218,8 @@ hash<auto> JsonRpcClient::callArgs(string[doc] method, auto[doc] args) {
     @return a data structure corresponding to the JSON data returned by the JSON-RPC server
 
     @throw JSON-SERIALIZATION-ERROR cannot serialize value passed (ex: binary, object)
-    @throw JSON-PARSE-ERROR syntax error parsing JSON string
+    @throw JSON-PARSE-ERROR syntax error parsing JSON string, or the response has more nesting levels than
+    json_peer_parse_options() allows
     @throw INVALID-ENCODING the response is not valid in its encoding (since json 3.0)
     @throw HTTP-CLIENT-TIMEOUT timeout on response from HTTP server
     @throw HTTP-CLIENT-RECEIVE-ERROR error communicating with HTTP server
@@ -249,7 +252,8 @@ hash<auto> JsonRpcClient::call(string[doc] method, ...) {
     @return a data structure corresponding to the JSON data returned by the JSON-RPC server
 
     @throw JSON-SERIALIZATION-ERROR cannot serialize value passed (ex: binary, object)
-    @throw JSON-PARSE-ERROR syntax error parsing JSON string
+    @throw JSON-PARSE-ERROR syntax error parsing JSON string, or the response has more nesting levels than
+    json_peer_parse_options() allows
     @throw INVALID-ENCODING the response is not valid in its encoding (since json 3.0)
     @throw HTTP-CLIENT-TIMEOUT timeout on response from HTTP server
     @throw HTTP-CLIENT-RECEIVE-ERROR error communicating with HTTP server
@@ -291,7 +295,8 @@ hash<auto> JsonRpcClient::callId(auto id, string[doc] method, ...) {
     @return a data structure corresponding to the JSON data returned by the JSON-RPC server
 
     @throw JSON-SERIALIZATION-ERROR cannot serialize value passed (ex: binary, object)
-    @throw JSON-PARSE-ERROR syntax error parsing JSON string
+    @throw JSON-PARSE-ERROR syntax error parsing JSON string, or the response has more nesting levels than
+    json_peer_parse_options() allows
     @throw INVALID-ENCODING the response is not valid in its encoding (since json 3.0)
     @throw HTTP-CLIENT-TIMEOUT timeout on response from HTTP server
     @throw HTTP-CLIENT-RECEIVE-ERROR error communicating with HTTP server
@@ -335,7 +340,8 @@ hash<auto> JsonRpcClient::callArgsWithInfo(reference<auto> info, string[doc] met
     @return a data structure corresponding to the JSON data returned by the JSON-RPC server
 
     @throw JSON-SERIALIZATION-ERROR cannot serialize value passed (ex: binary, object)
-    @throw JSON-PARSE-ERROR syntax error parsing JSON string
+    @throw JSON-PARSE-ERROR syntax error parsing JSON string, or the response has more nesting levels than
+    json_peer_parse_options() allows
     @throw INVALID-ENCODING the response is not valid in its encoding (since json 3.0)
     @throw HTTP-CLIENT-TIMEOUT timeout on response from HTTP server
     @throw HTTP-CLIENT-RECEIVE-ERROR error communicating with HTTP server
@@ -380,7 +386,8 @@ hash<auto> JsonRpcClient::callIdArgsWithInfo(reference<hash<auto>> info, auto id
     @return a data structure corresponding to the JSON data returned by the JSON-RPC server
 
     @throw JSON-SERIALIZATION-ERROR cannot serialize value passed (ex: binary, object)
-    @throw JSON-PARSE-ERROR syntax error parsing JSON string
+    @throw JSON-PARSE-ERROR syntax error parsing JSON string, or the response has more nesting levels than
+    json_peer_parse_options() allows
     @throw INVALID-ENCODING the response is not valid in its encoding (since json 3.0)
     @throw HTTP-CLIENT-TIMEOUT timeout on response from HTTP server
     @throw HTTP-CLIENT-RECEIVE-ERROR error communicating with HTTP server
@@ -423,7 +430,8 @@ hash<auto> JsonRpcClient::callWithInfo(reference<hash<auto>> info, string[doc] m
     @return a data structure corresponding to the JSON data returned by the JSON-RPC server
 
     @throw JSON-SERIALIZATION-ERROR cannot serialize value passed (ex: binary, object)
-    @throw JSON-PARSE-ERROR syntax error parsing JSON string
+    @throw JSON-PARSE-ERROR syntax error parsing JSON string, or the response has more nesting levels than
+    json_peer_parse_options() allows
     @throw INVALID-ENCODING the response is not valid in its encoding (since json 3.0)
     @throw HTTP-CLIENT-TIMEOUT timeout on response from HTTP server
     @throw HTTP-CLIENT-RECEIVE-ERROR error communicating with HTTP server

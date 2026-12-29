@@ -31,6 +31,7 @@
 #include "qore/Qore.h"
 #include "qore/intern/QoreLibIntern.h"
 #include "qore/intern/Base64Transforms.h"
+#include "qore/intern/SharedTransform.h"
 
 #include <new>
 #include <string>
@@ -74,7 +75,7 @@ private:
 };
 
 //! Encodes data in base64 as make_base64_string() and make_base64_url_string() do, in blocks
-class Base64EncoderTransform : public Transform {
+class Base64EncoderTransform : public SharedTransform {
 public:
     Base64EncoderTransform(size_t max_line_length, bool url) : max_line_length(url ? 0 : max_line_length),
             url(url) {
@@ -215,7 +216,7 @@ private:
     of a group ends the data (as does the end of the input there in base64url), and any other non-base64 byte before
     the padding (including NUL) is an error; the end of the input inside a group is an error at the offset of the end
 */
-class Base64DecoderTransform : public Transform {
+class Base64DecoderTransform : public SharedTransform {
 public:
     Base64DecoderTransform(bool url) : url(url) {
     }

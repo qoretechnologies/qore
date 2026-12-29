@@ -131,15 +131,19 @@ public class McpNotificationEventDataProvider inherits McpClientDataProviderBase
         bool started;
         bool ready;
         bool callbacks_set;
+        #! registers callbacks with the client; not set if the code that created this object may not
+        *code<nothing(string, code)> callback_setter;
         Mutex m();
     }
 
     #! Creates the object with the given MCP client
     constructor(McpClient mcp) : McpClientDataProviderBase(mcp) {
+        initCallbackSetter();
     }
 
     #! Creates the object from constructor options
     constructor(*hash<auto> options) : McpClientDataProviderBase(options) {
+        initCallbackSetter();
     }
 
     #! Deletes the object
@@ -220,6 +224,13 @@ public class McpNotificationEventDataProvider inherits McpClientDataProviderBase
         }
     }
 
+    #! Gets the right to register callbacks from the code that creates this object, as other code can start it
+    private:internal initCallbackSetter() {
+        if (SandboxManager::isObjectOwnedByCaller(mcp)) {
+            callback_setter = mcp.getCallbackSetter();
+        }
+    }
+
     #! Starts the SSE listener and registers callbacks
     private start() {
         m.lock();
@@ -228,8 +239,9 @@ public class McpNotificationEventDataProvider inherits McpClientDataProviderBase
         if (started) {
             return;
         }
-        started = True;
         registerCallbacks();
+        # only now: a stop ends the listener of the client, which a refused provider must not do
+        started = True;
         try {
             initializeMcpClient();
             mcp.startSseListener();
@@ -263,13 +275,17 @@ public class McpNotificationEventDataProvider inherits McpClientDataProviderBase
             return;
         }
         @debug("McpNotificationEventDataProvider: registering callbacks");
+        # refuses a client that the sandboxed code that created this object did not own
+        code<nothing(string, code)> set_callback = callback_setter ?? mcp.getCallbackSetter();
         callbacks_set = True;
-        mcp.setCallback("onConnected", \onConnected());
-        mcp.setCallback("onDisconnected", \onDisconnected());
-        mcp.setCallback("onToolsChanged", \onToolsChanged());
-        mcp.setCallback("onResourcesChanged", \onResourcesChanged());
-        mcp.setCallback("onPromptsChanged", \onPromptsChanged());
-        mcp.setCallback("onLogMessage", \onLogMessage());
+        # a provider that did not start keeps no callback in the client
+        on_error unregisterCallbacks();
+        set_callback("onConnected", \onConnected());
+        set_callback("onDisconnected", \onDisconnected());
+        set_callback("onToolsChanged", \onToolsChanged());
+        set_callback("onResourcesChanged", \onResourcesChanged());
+        set_callback("onPromptsChanged", \onPromptsChanged());
+        set_callback("onLogMessage", \onLogMessage());
     }
 
     #! Unregisters MCP callbacks

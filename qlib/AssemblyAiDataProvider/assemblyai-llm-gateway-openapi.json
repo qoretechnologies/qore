@@ -7,7 +7,7 @@
   },
   "servers": [
     {
-      "url": "https://llm-gateway.assemblyai.com/v1",
+      "url": "https://llmgw.us.assemblyai.com/v1",
       "description": "Production Server",
       "x-fern-server-name": "Production"
     }
@@ -23,7 +23,7 @@
         "x-fern-sdk-group-name": "LLM Gateway",
         "x-fern-display-name": "Chat completions",
         "summary": "Create a chat completion",
-        "description": "\n\n<Note>To use our EU server for LLM Gateway, replace `llm-gateway.assemblyai.com` with `llm-gateway.eu.assemblyai.com`.</Note>\n\nGenerates a response from a model given a prompt or a series of messages.",
+        "description": "\n\n<Note>To use our EU server for LLM Gateway, replace `llmgw.us.assemblyai.com` with `llmgw.eu.assemblyai.com`.</Note>\n\nGenerates a response from a model given a prompt or a series of messages.",
         "operationId": "createChatCompletion",
         "requestBody": {
           "description": "Request body for creating a chat completion.",
@@ -183,7 +183,7 @@
         "x-fern-sdk-group-name": "LLM Gateway",
         "x-fern-display-name": "Speech Understanding",
         "summary": "Process speech understanding",
-        "description": "\n\n<Note>To use our EU server for LLM Gateway, replace `llm-gateway.assemblyai.com` with `llm-gateway.eu.assemblyai.com`.</Note>\n\nPerform various speech understanding tasks like [Translation](https://www.assemblyai.com/docs/speech-understanding/translation), [Speaker Identification](https://www.assemblyai.com/docs/speech-understanding/speaker-identification), and [Custom Formatting](https://www.assemblyai.com/docs/speech-understanding/custom-formatting).",
+        "description": "\n\n<Note>To use our EU server for LLM Gateway, replace `llmgw.us.assemblyai.com` with `llmgw.eu.assemblyai.com`.</Note>\n\nPerform various speech understanding tasks like [Translation](https://www.assemblyai.com/docs/speech-understanding/translation), [Speaker Identification](https://www.assemblyai.com/docs/speech-understanding/speaker-identification), and [Custom Formatting](https://www.assemblyai.com/docs/speech-understanding/custom-formatting).",
         "operationId": "createSpeechUnderstanding",
         "requestBody": {
           "description": "Request body for speech understanding tasks.",
@@ -447,7 +447,7 @@
         "x-fern-sdk-group-name": "LLM Gateway",
         "x-fern-display-name": "List available models",
         "summary": "List available models",
-        "description": "\n\n<Note>To use our EU server for LLM Gateway, replace `llm-gateway.assemblyai.com` with `llm-gateway.eu.assemblyai.com`.</Note>\n\nReturns the list of models available through LLM Gateway, including the supported parameters, context length, pricing, and regional availability of each model. This endpoint doesn't require authentication.",
+        "description": "\n\n<Note>To use our EU server for LLM Gateway, replace `llmgw.us.assemblyai.com` with `llmgw.eu.assemblyai.com`.</Note>\n\nReturns the list of models available through LLM Gateway, including the supported parameters, context length, pricing, regional availability, and benchmark performance of each model. See [Choose a model](https://www.assemblyai.com/docs/llm-gateway/choose-a-model) for how to use the performance data. This endpoint doesn't require authentication.",
         "operationId": "listAvailableModels",
         "security": [],
         "responses": {
@@ -494,7 +494,75 @@
                           "available_regions": [
                             "us",
                             "eu"
-                          ]
+                          ],
+                          "providers": [
+                            {
+                              "id": "assemblyai",
+                              "name": "AssemblyAI"
+                            }
+                          ],
+                          "default_provider": {
+                            "id": "assemblyai",
+                            "name": "AssemblyAI"
+                          },
+                          "date_added": null,
+                          "performance": {
+                            "status": "beta",
+                            "data": [
+                              {
+                                "model": "qwen3.5-4b-32k-fast",
+                                "reasoning_effort": "default",
+                                "bucket": "30s",
+                                "quality_score": 74,
+                                "total_cost_usd": 0.006874,
+                                "cost_per_quality": 9.289e-05,
+                                "hourly_prompt_tokens": 13717,
+                                "hourly_completion_tokens": 2911,
+                                "cost_per_hour_usd": 0.00262,
+                                "latency": {
+                                  "n": 100,
+                                  "min": 0.14,
+                                  "max": 0.675,
+                                  "mean": 0.33,
+                                  "p50": 0.28,
+                                  "p95": 0.573
+                                },
+                                "tokens_per_second": 186.145,
+                                "ttft": {
+                                  "n": 50,
+                                  "min": 0.058,
+                                  "max": 0.325,
+                                  "mean": 0.138,
+                                  "p50": 0.108,
+                                  "p95": 0.322
+                                },
+                                "task_quality": {
+                                  "dictation": 81,
+                                  "information_extraction": 80,
+                                  "summarization": 76,
+                                  "text_correction": 62
+                                },
+                                "task_cost_usd": {
+                                  "dictation": 0.002237,
+                                  "information_extraction": 0.001633,
+                                  "summarization": 0.001248,
+                                  "text_correction": 0.001756
+                                },
+                                "task_cost_per_quality": {
+                                  "dictation": 6.904e-05,
+                                  "information_extraction": 0.0001021,
+                                  "summarization": 8.211e-05,
+                                  "text_correction": 0.0001416
+                                },
+                                "task_cost_per_hour_usd": {
+                                  "dictation": 0.002114,
+                                  "information_extraction": 0.002742,
+                                  "summarization": 0.002768,
+                                  "text_correction": 0.003383
+                                }
+                              }
+                            ]
+                          }
                         },
                         {
                           "id": "claude-sonnet-4-6",
@@ -621,9 +689,28 @@
               "065a71ac-dc3e-4e38-9374-e54c0bea564f"
             ]
           },
+          "aai_prompt": {
+            "type": "string",
+            "description": "Optional. The name of one of your account's saved prompts. The stored prompt replaces this request, so the other request fields are ignored, except `transcript_id` and `prompt_replacements`. Returns `404` if your account has no prompt with this name. See [Saved prompts](https://www.assemblyai.com/docs/llm-gateway/saved-prompts).\n",
+            "examples": [
+              "call-summary"
+            ]
+          },
+          "prompt_replacements": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Optional. Requires `aai_prompt`. Replaces each `{{ key }}` tag in the stored prompt with its value. The key `transcript` is reserved: it's filled from `transcript_id`, and sending it returns `400`. See [Saved prompts](https://www.assemblyai.com/docs/llm-gateway/saved-prompts#fill-in-tags).\n",
+            "examples": [
+              {
+                "team": "Support"
+              }
+            ]
+          },
           "model": {
             "type": "string",
-            "description": "The ID of the model to use for this request. See [LLM Gateway Overview](https://www.assemblyai.com/docs/llm-gateway/quickstart#available-models) for available models.",
+            "description": "The ID of the model to use for this request. Required unless `aai_prompt` is set, in which case the model comes from the saved prompt. See [LLM Gateway Overview](https://www.assemblyai.com/docs/llm-gateway/quickstart#available-models) for available models.",
             "examples": [
               "claude-sonnet-4-5-20250929"
             ]
@@ -650,6 +737,13 @@
             "minimum": 0,
             "maximum": 2,
             "description": "Controls randomness. Lower values produce more deterministic results."
+          },
+          "reasoning_effort": {
+            "type": "string",
+            "description": "Optional. How much the model reasons before it answers, for models that support it, for example `none`, `low` or `high`. A lower setting is usually faster and cheaper. See [Choose a model](https://www.assemblyai.com/docs/llm-gateway/choose-a-model#reasoning-effort) for the settings each model was benchmarked with.\n",
+            "examples": [
+              "low"
+            ]
           },
           "stream": {
             "type": "boolean",
@@ -681,6 +775,17 @@
             "$ref": "#/components/schemas/FallbackConfig",
             "description": "Configuration for fallback behavior, including retry and depth settings. See [Specify fallback models](https://www.assemblyai.com/docs/llm-gateway/fallback) for more details."
           },
+          "service_tier": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "default",
+              "priority",
+              "fast",
+              "ultrafast"
+            ],
+            "description": "The processing tier to request. `auto` is the same as `default`, and `priority` the same as `fast`. If the model doesn't offer the tier, the request steps down to the fastest tier it does offer. Fallbacks use this value and can't set their own. See [Service tiers](https://www.assemblyai.com/docs/llm-gateway/service-tiers)."
+          },
           "post_processing_steps": {
             "type": "array",
             "items": {
@@ -688,10 +793,7 @@
             },
             "description": "An ordered list of post-processing steps to apply to the model's response after generation. Currently supports `json-repair`, which automatically fixes malformed JSON in LLM Gateway content responses. See [Post-processing](https://www.assemblyai.com/docs/llm-gateway/structured-outputs#post-processing) for details.\n"
           }
-        },
-        "required": [
-          "model"
-        ]
+        }
       },
       "Message": {
         "oneOf": [
@@ -735,7 +837,7 @@
                 }
               }
             ],
-            "description": "The content of the message. Can be a string or an array of content parts (for user messages)."
+            "description": "The content of the message. Can be a string or an array of content parts (for user messages). Only user messages can include `image_url` parts."
           },
           "name": {
             "type": "string",
@@ -772,8 +874,21 @@
         ]
       },
       "ContentPart": {
-        "description": "Currently only supports text content parts.",
-        "$ref": "#/components/schemas/TextContent"
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/TextContent"
+          },
+          {
+            "$ref": "#/components/schemas/ImageURLContent"
+          }
+        ],
+        "discriminator": {
+          "propertyName": "type",
+          "mapping": {
+            "text": "#/components/schemas/TextContent",
+            "image_url": "#/components/schemas/ImageURLContent"
+          }
+        }
       },
       "TextContent": {
         "type": "object",
@@ -791,6 +906,43 @@
         "required": [
           "type",
           "text"
+        ]
+      },
+      "ImageURLContent": {
+        "type": "object",
+        "description": "An image, on models that support `image_input`. See [Image inputs](/llm-gateway/image-inputs).",
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "image_url"
+            ]
+          },
+          "image_url": {
+            "type": "object",
+            "properties": {
+              "url": {
+                "type": "string",
+                "description": "A base64 data URL (`data:image/<type>;base64,<data>`) or an `https` URL."
+              },
+              "detail": {
+                "type": "string",
+                "enum": [
+                  "low",
+                  "high",
+                  "auto"
+                ],
+                "description": "Passed to OpenAI-compatible providers. Claude and Gemini models ignore it."
+              }
+            },
+            "required": [
+              "url"
+            ]
+          }
+        },
+        "required": [
+          "type",
+          "image_url"
         ]
       },
       "Tool": {
@@ -1030,6 +1182,10 @@
             "type": "integer",
             "description": "The HTTP status code of the response",
             "example": 200
+          },
+          "service_tier": {
+            "type": "string",
+            "description": "The tier that served the request, and the tier it's billed at. Echoes your value when it was served as requested. Omitted when the request didn't set `service_tier`."
           },
           "response_time": {
             "type": "integer",
@@ -1620,6 +1776,278 @@
               "type": "string"
             },
             "description": "The regions where the model is available (`us`, `eu`, and/or `global`). See [Cloud endpoints & data residency](https://www.assemblyai.com/docs/llm-gateway/cloud-endpoints-and-data-residency) for more details."
+          },
+          "providers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ModelProvider"
+            },
+            "description": "The providers that can serve the model. See [Providers](https://www.assemblyai.com/docs/llm-gateway/providers) for more details."
+          },
+          "default_provider": {
+            "$ref": "#/components/schemas/ModelProvider",
+            "description": "The provider that serves requests for this model by default."
+          },
+          "service_tiers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ModelServiceTier"
+            },
+            "description": "The faster tiers the default provider offers for this model. Omitted when it serves `default` only. See [Service tiers](https://www.assemblyai.com/docs/llm-gateway/service-tiers)."
+          },
+          "date_added": {
+            "type": "string",
+            "nullable": true,
+            "description": "The date the model was added. `null` for older models."
+          },
+          "performance": {
+            "$ref": "#/components/schemas/ModelPerformance",
+            "description": "Benchmark results for the model on voice post-processing tasks. See [Choose a model](https://www.assemblyai.com/docs/llm-gateway/choose-a-model)."
+          }
+        }
+      },
+      "ModelProvider": {
+        "type": "object",
+        "description": "A provider that serves a model.",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The provider ID.",
+            "examples": [
+              "assemblyai"
+            ]
+          },
+          "name": {
+            "type": "string",
+            "description": "The human-readable name of the provider.",
+            "examples": [
+              "AssemblyAI"
+            ]
+          },
+          "service_tiers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ModelServiceTier"
+            },
+            "description": "The faster tiers this provider offers for the model. Omitted when it serves `default` only."
+          }
+        }
+      },
+      "ModelServiceTier": {
+        "type": "object",
+        "description": "A faster tier a provider offers for a model.",
+        "properties": {
+          "tier": {
+            "type": "string",
+            "description": "The tier name.",
+            "examples": [
+              "fast"
+            ]
+          },
+          "pricing": {
+            "$ref": "#/components/schemas/ModelPricing",
+            "description": "Pricing for this tier, in USD per 1 million tokens."
+          },
+          "endpoints": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The endpoints the tier is available on.",
+            "examples": [
+              [
+                "chat_completions"
+              ]
+            ]
+          }
+        }
+      },
+      "ModelPerformance": {
+        "type": "object",
+        "description": "Benchmark results for a model on voice post-processing tasks, produced by [Voice Standard Bench](https://github.com/AssemblyAI/voice-standard-bench). `data` has one entry per audio length bucket and reasoning effort the model was measured with.\n",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "The maturity of the performance data. Currently `beta`, which means field names and values can change.",
+            "examples": [
+              "beta"
+            ]
+          },
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ModelPerformanceData"
+            },
+            "description": "The benchmark results, one entry per bucket and reasoning effort."
+          }
+        }
+      },
+      "ModelPerformanceData": {
+        "type": "object",
+        "description": "Benchmark results for one model at one audio length bucket and reasoning effort. Scores are on a 1 to 100 scale, where higher is better. A score of `0` means the benchmark has no data for it, not that the model scored poorly.\n",
+        "properties": {
+          "model": {
+            "type": "string",
+            "description": "The model ID the result is for.",
+            "examples": [
+              "qwen3.5-4b-32k-fast"
+            ]
+          },
+          "reasoning_effort": {
+            "type": "string",
+            "description": "The `reasoning_effort` the model was measured with. `default` means the benchmark didn't set the parameter. Other values, such as `none`, `low`, and `high`, are separate configurations with their own results.",
+            "examples": [
+              "default"
+            ]
+          },
+          "bucket": {
+            "type": "string",
+            "description": "The audio length of the transcripts the result is for.",
+            "enum": [
+              "30s",
+              "120s",
+              "900s",
+              "3600s"
+            ]
+          },
+          "quality_score": {
+            "type": "integer",
+            "description": "The combined quality score. It is the equal-weight average of the tasks that have data."
+          },
+          "total_cost_usd": {
+            "type": "number",
+            "format": "float",
+            "description": "The total cost in USD of the benchmark samples behind the score."
+          },
+          "cost_per_quality": {
+            "type": "number",
+            "format": "float",
+            "description": "The mean cost of one benchmark sample, in cents, divided by `quality_score`. Lower is more cost-efficient."
+          },
+          "hourly_prompt_tokens": {
+            "type": "integer",
+            "description": "The mean prompt tokens for one hour of audio, used to estimate `cost_per_hour_usd`."
+          },
+          "hourly_completion_tokens": {
+            "type": "integer",
+            "description": "The mean completion tokens for one hour of audio, used to estimate `cost_per_hour_usd`."
+          },
+          "cost_per_hour_usd": {
+            "type": "number",
+            "format": "float",
+            "description": "The estimated cost in USD to process one hour of audio. It is based on average tokens per hour, so actual cost varies with how fast speakers talk."
+          },
+          "latency": {
+            "$ref": "#/components/schemas/ModelPerformanceStats",
+            "description": "Request latency in seconds."
+          },
+          "tokens_per_second": {
+            "type": "number",
+            "format": "float",
+            "description": "The output speed, in completion tokens per second."
+          },
+          "ttft": {
+            "$ref": "#/components/schemas/ModelPerformanceStats",
+            "description": "Time to first token in seconds, measured in a separate streaming run. Values of `0` mean it wasn't measured."
+          },
+          "task_quality": {
+            "$ref": "#/components/schemas/ModelPerformanceTaskQuality",
+            "description": "The quality score for each task."
+          },
+          "task_cost_usd": {
+            "$ref": "#/components/schemas/ModelPerformanceTaskCost",
+            "description": "The total cost in USD of the benchmark samples for each task."
+          },
+          "task_cost_per_quality": {
+            "$ref": "#/components/schemas/ModelPerformanceTaskCost",
+            "description": "The `cost_per_quality` value for each task."
+          },
+          "task_cost_per_hour_usd": {
+            "$ref": "#/components/schemas/ModelPerformanceTaskCost",
+            "description": "The estimated cost in USD to process one hour of audio for each task."
+          }
+        }
+      },
+      "ModelPerformanceStats": {
+        "type": "object",
+        "description": "Summary statistics for a measurement, in seconds.",
+        "properties": {
+          "n": {
+            "type": "integer",
+            "description": "The number of samples."
+          },
+          "min": {
+            "type": "number",
+            "format": "float",
+            "description": "The minimum value."
+          },
+          "max": {
+            "type": "number",
+            "format": "float",
+            "description": "The maximum value."
+          },
+          "mean": {
+            "type": "number",
+            "format": "float",
+            "description": "The mean value."
+          },
+          "p50": {
+            "type": "number",
+            "format": "float",
+            "description": "The median value."
+          },
+          "p95": {
+            "type": "number",
+            "format": "float",
+            "description": "The 95th percentile value."
+          }
+        }
+      },
+      "ModelPerformanceTaskQuality": {
+        "type": "object",
+        "description": "A quality score, from 1 to 100, for each task. `0` means the task wasn't measured for this bucket. For example, dictation isn't measured on the `900s` and `3600s` buckets.",
+        "properties": {
+          "dictation": {
+            "type": "integer",
+            "description": "Applying spoken dictation commands such as \"comma\" and \"new paragraph\". Scored mechanically against an answer key."
+          },
+          "information_extraction": {
+            "type": "integer",
+            "description": "Extracting participants, action items, decisions, and entities from a transcript as JSON. Scored by an LLM judge."
+          },
+          "summarization": {
+            "type": "integer",
+            "description": "Summarizing a call transcript. Scored by an LLM judge."
+          },
+          "text_correction": {
+            "type": "integer",
+            "description": "Cleaning up disfluencies and errors in a transcript without changing its meaning. Scored by an LLM judge."
+          }
+        }
+      },
+      "ModelPerformanceTaskCost": {
+        "type": "object",
+        "description": "A cost measurement for each task. `0` means the task wasn't measured for this bucket.",
+        "properties": {
+          "dictation": {
+            "type": "number",
+            "format": "float",
+            "description": "The value for the dictation task."
+          },
+          "information_extraction": {
+            "type": "number",
+            "format": "float",
+            "description": "The value for the information extraction task."
+          },
+          "summarization": {
+            "type": "number",
+            "format": "float",
+            "description": "The value for the summarization task."
+          },
+          "text_correction": {
+            "type": "number",
+            "format": "float",
+            "description": "The value for the text correction task."
           }
         }
       },

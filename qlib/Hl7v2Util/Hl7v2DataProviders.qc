@@ -60,14 +60,17 @@ public namespace Hl7v2Util {
 
         #! Creates the read provider from options
         constructor(*hash<auto> opts) {
+            # a plain copy without a hashdecl, as reading a member that a typed hash does not declare raises an
+            # exception (qore#10260)
+            hash<auto> h += opts;
             string data;
-            if (opts.data) {
-                data = opts.data;
-            } else if (opts.path) {
+            if (h.data) {
+                data = h.data;
+            } else if (h.path) {
                 # the path is the creator's input (qore#7806)
                 check_creator_file_access("the 'path' option of the HL7 v2 read data provider");
                 # HL7 v2 files are often in ISO-8859-1: "latin1" reads such a file that is not valid UTF-8
-                data = File::readTextFile(opts.path, encoding_errors: opts.encoding_errors);
+                data = File::readTextFile(h.path, encoding_errors: h.encoding_errors);
             } else {
                 throw "HL7V2-READ-ERROR", "one of `path` or `data` must be provided";
             }
@@ -100,6 +103,28 @@ public namespace Hl7v2Util {
     }
 
     #! HL7 v2 write data provider
+    /** A record is a plain or a typed hash in one of the following forms:
+        - \c message: a parsed message (@ref Hl7v2MessageInfo)
+        - \c segments: a list of parsed segments (@ref Hl7v2Segment), optionally with \c delimiters
+          (@ref Hl7v2DelimiterInfo); a parsed message can therefore also be given as the record itself
+        - \c tag and \c fields: a single segment, such as a record of the @ref Hl7v2ReadDataProvider
+
+        If a record has several of them, the first one in this order is written and the others are ignored; a record
+        with none of them is refused.  The record type (@ref Hl7v2WriteRecordDataType) accepts the same records.
+
+        A message is written with its own delimiters; the default delimiters are used for segments without delimiters
+        and for a single segment.
+        The delimiters of a message given as \c message belong in that message: \c delimiters beside \c message is
+        ignored.
+
+        @par Example
+        @code{.py}
+%requires Hl7v2Util
+
+Hl7v2Message msg(text);
+hash<auto> result = new Hl7v2WriteDataProvider({"path": "out.hl7"}).createRecord(msg.getMessage());
+        @endcode
+    */
     public class Hl7v2WriteDataProvider inherits DataProvider::AbstractDataProvider {
         public {
             const RequestType = Hl7v2WriteRecordDataType;
@@ -164,35 +189,16 @@ public namespace Hl7v2Util {
         }
 
         private *hash<auto> createRecordImpl(hash<auto> rec, *hash<auto> create_options) {
-            Hl7v2Base base();
-            string text;
-            int segments;
-            if (exists rec.message) {
-                hash<Hl7v2MessageInfo> message = rec.message;
-                text = base.formatMessage(message);
-                segments = message.segments.size();
-            } else if (exists rec.segments) {
-                list<hash<Hl7v2Segment>> segment_list = rec.segments;
-                text = base.formatMessage(<Hl7v2MessageInfo>{
-                    "delimiters": base.getDelimiters().getInfo(),
-                    "segments": segment_list,
-                });
-                segments = segment_list.size();
-            } else if (exists rec.tag && exists rec.fields) {
-                text = base.formatSegment(rec) + "\r";
-                segments = 1;
-            } else {
-                throw "HL7V2-WRITE-ERROR", "record must contain `message`, `segments`, or `tag` and `fields`";
-            }
+            hash<Hl7v2WriteText> out = hl7v2_format_write_record(rec);
             # the path is the creator's input (qore#7806)
             check_creator_file_access("the 'path' option of the HL7 v2 write data provider");
             File f();
             f.open2(prepared_path == path ? output_path : path, O_CREAT | O_WRONLY | O_TRUNC);
-            f.write(text);
+            f.write(out.text);
             return {
                 "path": path,
-                "characters": text.length(),
-                "segments": segments,
+                "characters": out.text.length(),
+                "segments": out.segments,
             };
         }
     }

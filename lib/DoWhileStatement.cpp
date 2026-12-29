@@ -165,7 +165,12 @@ int DoWhileStatement::parseInitImpl(QoreParseContext& parse_context) {
         QoreParseContextFlagHelper fh0(parse_context);
         fh0.setFlags(PF_BREAK_OK | PF_CONTINUE_OK);
 
-        err = code->parseInitImpl(parse_context);
+        {
+            // a continue statement runs the condition before the end of the body
+            ParseContinueStateHelper continue_state;
+            err = code->parseInitImpl(parse_context);
+            continue_state.finishBody();
+        }
 
         if (cond) {
             parse_context.typeInfo = nullptr;

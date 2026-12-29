@@ -1,0 +1,163 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+# A line or a record that is a typed hash (hashdecl) is written like a plain hash with the same values (qore#10245):
+# reading a key that a typed hash does not declare raised INVALID-MEMBER instead of giving the field its default, or
+# the line the error for a missing key.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires FixedLengthUtil
+
+%exec-class FixedLengthWriteTypedHashTest
+
+#! a record with every field of the specification
+hashdecl FullRecord {
+    string sku;
+    int qty;
+    string unit;
+}
+
+#! a record without the field "unit", and with a field that is not in the specification
+hashdecl PartRecord {
+    string sku;
+    int qty;
+    string note = "not written";
+}
+
+#! a record with a field without a value
+hashdecl OptionalRecord {
+    string sku;
+    *int qty;
+    *string unit;
+}
+
+#! a line
+hashdecl Line {
+    string type;
+    hash<auto> record;
+}
+
+#! a line without a type
+hashdecl NoTypeLine {
+    hash<auto> record;
+}
+
+#! a line without a record
+hashdecl NoRecordLine {
+    string type;
+}
+
+public class FixedLengthWriteTypedHashTest inherits QUnit::Test {
+    public {
+        const Specs = {
+            "item": {
+                "sku": {"length": 4, "type": "string"},
+                "qty": {"length": 3, "type": "int"},
+                "unit": {"length": 2, "type": "string", "default": "pc"},
+            },
+        };
+
+        const Opts = {"eol": "\n"};
+    }
+
+    constructor() : Test("FixedLengthWriteTypedHashTest", "1.0") {
+        addTestCase("a record with every field", \fullTest());
+        addTestCase("a record without a field of the specification", \partTest());
+        addTestCase("a field without a value", \noValueTest());
+        addTestCase("a line that is a typed hash", \lineTest());
+        addTestCase("a line without a type or a record", \missingKeyTest());
+        addTestCase("the record given is not changed", \unchangedTest());
+        addTestCase("the writer to a stream", \streamTest());
+        addTestCase("the write data provider", \providerTest());
+        set_return_value(main());
+    }
+
+    #! Returns the output for the lines
+    private static string output(list<auto> lines) {
+        FixedLengthDataWriter w(Specs, Opts);
+        return w.write(lines);
+    }
+
+    #! Returns a line for the record
+    private static hash<auto> line(hash<auto> record) {
+        return {"type": "item", "record": record};
+    }
+
+    fullTest() {
+        string expected = "A-1   5kg\n";
+        assertEq(expected, output((line({"sku": "A-1", "qty": 5, "unit": "kg"}),)));
+        assertEq(expected, output((line(<FullRecord>{"sku": "A-1", "qty": 5, "unit": "kg"}),)));
+    }
+
+    partTest() {
+        string expected = "A-1   5pc\n";
+        assertEq(expected, output((line({"sku": "A-1", "qty": 5}),)));
+        assertEq(expected, output((line(<PartRecord>{"sku": "A-1", "qty": 5}),)));
+        # mixed
+        assertEq(expected + expected, output((
+            line({"sku": "A-1", "qty": 5}),
+            line(<PartRecord>{"sku": "A-1", "qty": 5}),
+        )));
+    }
+
+    noValueTest() {
+        assertEq(output((line({"sku": "A-1"}),)), output((line(<OptionalRecord>{"sku": "A-1"}),)));
+        assertEq("A-1   5pc\n", output((line(<OptionalRecord>{"sku": "A-1", "qty": 5}),)));
+    }
+
+    lineTest() {
+        assertEq("A-1   5pc\n", output((<Line>{"type": "item", "record": {"sku": "A-1", "qty": 5}},)));
+        # a typed hash in a typed hash
+        assertEq("A-1   5pc\n",
+            output((<Line>{"type": "item", "record": <PartRecord>{"sku": "A-1", "qty": 5}},)));
+        FixedLengthDataWriter w(Specs, Opts);
+        assertEq("A-1   5pc\n", w.write(<Line>{"type": "item", "record": {"sku": "A-1", "qty": 5}}));
+    }
+
+    missingKeyTest() {
+        code write = \FixedLengthWriteTypedHashTest::output();
+        assertThrows("INVALID-LINE-DATA", "missing \"type\" key", write, (({"record": {"sku": "A-1"}},),));
+        assertThrows("INVALID-LINE-DATA", "missing \"type\" key", write,
+            ((<NoTypeLine>{"record": {"sku": "A-1"}},),));
+        assertThrows("INVALID-LINE-DATA", "missing \"record\" key", write, (({"type": "item"},),));
+        assertThrows("INVALID-LINE-DATA", "missing \"record\" key", write, ((<NoRecordLine>{"type": "item"},),));
+        # an unknown type is still an error
+        assertThrows("INVALID-RECORD", "unknown record type", write,
+            ((<Line>{"type": "other", "record": {"sku": "A-1"}},),));
+    }
+
+    unchangedTest() {
+        hash<PartRecord> rec = <PartRecord>{"sku": "A-1", "qty": 5};
+        hash<Line> l = <Line>{"type": "item", "record": rec};
+        output((l,));
+        assertEq("hash<PartRecord>", rec.fullType());
+        assertEq("hash<Line>", l.fullType());
+        assertEq("hash<PartRecord>", l.record.fullType());
+        # a hash with values of one type
+        hash<string, string> narrow = {"sku": "A-1", "unit": "kg"};
+        assertEq(output((line({"sku": "A-1", "unit": "kg", "qty": NOTHING}),)), output((line(narrow),)));
+        assertEq("hash<string, string>", narrow.fullType());
+    }
+
+    streamTest() {
+        StringOutputStream s();
+        FixedLengthWriter w(s, Specs, Opts);
+        w.write(line(<PartRecord>{"sku": "A-1", "qty": 5}));
+        w.write((<Line>{"type": "item", "record": <PartRecord>{"sku": "B-2", "qty": 7}},));
+        assertEq("A-1   5pc\nB-2   7pc\n", s.getData());
+    }
+
+    providerTest() {
+        StringOutputStream s();
+        FixedLengthWriteDataProvider prov({"stream": s, "spec": Specs, "eol": "\n"});
+        prov.createRecord(<Line>{"type": "item", "record": <PartRecord>{"sku": "A-1", "qty": 5}});
+        prov.finishCreate();
+        assertEq("A-1   5pc\n", s.getData());
+    }
+}

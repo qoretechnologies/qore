@@ -58,6 +58,7 @@
 %requires HttpServerUtil
 %requires AsyncSocketIo
 %requires HttpServerAsyncIo
+%requires reflection
 
 %exec-class HttpControllerConcurrentStopsTest
 
@@ -661,6 +662,15 @@ class HttpControllerConcurrentStopsTest inherits QUnit::Test {
         Queue ran();
         ctl.submitToHandlerPool(new NoTarget(), sub () { ran.push(True); });
         assertTrue(getOrExit(ran, "a task of the kept pool"), "the kept pool runs a task");
+
+        # the stop has closed the queue of the requests that wait for a handler of their connection; it is open again
+        # when the controller starts with the kept pool
+        object places = Class::forName("HttpServerAsyncIo::HttpAsyncSocketIoController").getNormalMember("places")
+            .getValue(ctl);
+        auto closed = Class::getClass(places).getNormalMember("closed");
+        assertTrue(closed.getValue(places), "no request can wait after the stop");
+        ctl.start();
+        assertFalse(closed.getValue(places), "requests can wait again");
     }
 
     #! A task waits for the stop, which then waits for the other tasks that run, not for the stop of the pool

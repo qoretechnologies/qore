@@ -177,6 +177,7 @@ public class GenericApiCallRequestDataType inherits HashDataType {
                 "short_desc": "Extra request headers",
                 "desc": "Hash of custom headers added to the request. These override any default headers set "
                     "by `body_type` (e.g. supplying `Content-Type` here wins over the body-type default).",
+                "sensitive_entries": SensitiveOptionEntries::HttpHeaderEntries,
             },
             "expected_status": {
                 "display_name": "Expected status codes",

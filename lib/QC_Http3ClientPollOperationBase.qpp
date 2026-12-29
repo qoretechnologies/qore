@@ -343,6 +343,9 @@ QoreValue Http3ClientPollOperationPriv::getOutput() const {
 // --- continuePoll state machine (I/O thread) ---
 
 QoreHashNode* Http3ClientPollOperationPriv::continuePoll(ExceptionSink* xsink) {
+    // a call of continuePoll() on the object does not come from the shared entry of the steps, which has a scope: what
+    // the step ends is released once the locks of the operation and of its socket are free (qore#9742)
+    QuicReleaseScope release_scope;
     {
         AutoLocker al(stream_lock);
         response_dispatched = false;
@@ -360,6 +363,7 @@ QoreHashNode* Http3ClientPollOperationPriv::continuePoll(ExceptionSink* xsink) {
                 dbg_read_pass_held = QoreHttpClientDrainDebug::get().hold.load(std::memory_order_acquire);
 #endif
                 QoreHashNode* rv = handleReading(xsink);
+                idle_check.finishReadPass(*sock_obj, rv);
 #ifdef DEBUG
                 // a test checks that no pass leaves completed streams without a re-poll (issue #5839); a streaming
                 // request registered by another thread meanwhile (QuicSession::setStreamStreaming()) can add a
@@ -1028,6 +1032,8 @@ QoreHashNode* Http3ClientPollOperationPriv::handleReading(ExceptionSink* xsink,
 }
 
 void Http3ClientPollOperationPriv::abort(ExceptionSink* xsink) {
+    // what the abort ends is released once the locks of the operation and of its socket are free (qore#9742)
+    QuicReleaseScope release_scope;
     // an operation that is closed has an error, as the HTTP/2 operation does: a connection that leaves the connecting
     // state without one (closed before it connected, for example) gave a reader of the error nothing to report
     // (issue #6970)
@@ -1066,6 +1072,8 @@ void Http3ClientPollOperationPriv::abort(ExceptionSink* xsink) {
 
 bool Http3ClientPollOperationPriv::handleCompletion(bool canceled, const QoreHashNode* ex_hash,
         ExceptionSink* xsink) {
+    // the last read pass below is a step, too (qore#9742)
+    QuicReleaseScope release_scope;
     // the controller can end the operation with an error of its own, without a step or an abort(), as when the socket
     // was deleted while the operation waited for it: nothing else tells the requests in progress then (qore#9096)
     if (!canceled && ex_hash && !isClosed()) {
@@ -2992,6 +3000,18 @@ int64_t Http3ClientPollOperationPriv::getStreamLastDataUs(int64_t stream_id) {
     return 0;
 }
 
+HttpClientIdleCheck::Result Http3ClientPollOperationPriv::checkStreamIdle(int64_t stream_id, int64_t since_us,
+        int64_t idle_us) {
+    // read before the time of the last data (see HttpClientIdleCheck::check())
+    int64_t empty_time = idle_check.getEmptyUs();
+    bool open = !isClosed();
+    if (open) {
+        AutoLocker al(stream_lock);
+        open = stream_actions.find(std::to_string(stream_id)) != stream_actions.end();
+    }
+    return idle_check.check(empty_time, std::max(since_us, getStreamLastDataUs(stream_id)), idle_us, open);
+}
+
 
 void Http3ClientPollOperationPriv::setOpenState(H3State s, const char* site) {
     assert(s == H3State::READING || s == H3State::WAIT_READ);
@@ -4202,4 +4222,23 @@ nothing Http3ClientPollOperationBase::installEventStreamState(int stream_id,
 */
 int Http3ClientPollOperationBase::getStreamLastDataUs(int stream_id) [flags=RET_VALUE_ONLY] {
     return priv->getStreamLastDataUs(static_cast<int64_t>(stream_id));
+}
+
+//! Checks if a stream had no data to read for an idle period
+/** Data that has arrived and was not read yet, because the I/O thread of the connection is late, is not idle time: the
+    stream is idle only if the I/O thread has seen the socket without data after the idle period.
+
+    @param stream_id the stream ID
+    @param since_us the monotonic time in microseconds of the last activity known to the caller (same clock as
+    @ref Qore::clock_get_monotonic_us()); a later time of the last data of the stream takes its place
+    @param idle_us the idle period in microseconds
+
+    @return @ref True if the stream is idle, also if it has ended and the period has elapsed; @ref False if the period
+    has not elapsed; @ref nothing if the I/O thread has to read once more to answer: wake the socket with
+    @ref Qore::AsyncIoController::wakeSocket() "AsyncIoController::wakeSocket()" and check again later
+
+    @since %Qore 3.0
+*/
+*bool Http3ClientPollOperationBase::isStreamIdle(int stream_id, int since_us, int idle_us) {
+    return HttpClientIdleCheck::getValue(priv->checkStreamIdle(static_cast<int64_t>(stream_id), since_us, idle_us));
 }

@@ -78,12 +78,53 @@ public namespace RestSchemaActions {
     matching records are <b>collected before the first write is issued</b>, rather than being written as the
     collection is walked: a paged collection that is being modified while it is read returns a different set
     of pages, and records would be skipped or repeated.
+
+    If the record is read before such a direct write, it must have the identity that was asked for, or nothing is
+    written; see @ref restschemaactions_records_identity.
+
+    The requests are sent one after the other, and the first error ends the operation.  <b>There is no rollback</b>: the
+    records changed before it stay changed.  If more than one request was to be sent, the description of the error says
+    which one failed and how many records were confirmed as changed before it; whether the failed request had an effect
+    is not known.  A sandbox or security policy denial is raised unchanged, so it does not say how many records were
+    changed before it.
+
+    An update or delete changes every record that matches: the \c limit and \c offset options are for searches only,
+    and a write with a \c limit, or with an \c offset other than 0, is refused; use \c max_records to refuse a write to
+    too many records.
 */
 public class RestSchemaTableDataProvider inherits DataProvider::AbstractDataProvider {
     public {
         #! Search options every table accepts, beyond the collection's own
+        /** \c limit and \c offset are for searches only; an update or delete refuses a \c limit, and an \c offset
+            other than 0
+        */
         const TableSearchOptions = AbstractDataProvider::GenericRecordSearchOptions{
             ("columns", "limit", "offset", "max_records", "requires_result")
+        };
+
+        #! Search options that only give the order of the records and leave no record out
+        /** @see @ref RestSchemaActions::RestSchemaRecordTableInfo::neutral_search_options "neutral_search_options"
+
+            @since RestSchemaActions 1.12
+        */
+        const OrderOptions = {
+            "sort": True,
+            "sort_by": True,
+            "sort_direction": True,
+            "order": True,
+            "order_by": True,
+            "direction": True,
+        };
+    }
+
+    private:internal {
+        # the options of TableSearchOptions that an update or a delete accepts; every other one is refused, also one
+        # that is added later: "columns" has no influence on the records that are changed; updateRecords() and
+        # deleteRecords() carry out the others
+        const MutationOptions = {
+            "columns": True,
+            "max_records": True,
+            "requires_result": True,
         };
     }
 
@@ -136,6 +177,19 @@ public class RestSchemaTableDataProvider inherits DataProvider::AbstractDataProv
     copy() {
         remove record_type;
         record_type_lock = new Mutex();
+    }
+
+    #! Sets the logger of the data provider and of its REST client
+    /** The REST client gets the logger only if the calling code may give it to it (see
+        @ref Logger::LoggerWrapper::mayGiveLoggerTo() "LoggerWrapper::mayGiveLoggerTo()"), and keeps its logger
+        otherwise
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code tried to change the logger
+        of a data provider that its sandbox did not create (see
+        @ref Logger::LoggerWrapper::setLogger() "LoggerWrapper::setLogger()")
+    */
+    setLogger(*LoggerInterface logger) {
+        Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (rest,));
     }
 
     #! Validates a table declaration against the action set it is built on
@@ -708,20 +762,56 @@ bool known = RestSchemaTableDataProvider::hasRecordField(provider.getRecordType(
         return table.write_returns_record ? readWriteResponse(resp) : rec;
     }
 
+    #! Refuses each search option that an update or a delete does not carry out, before any request is made
+    /** An update or a delete changes every record that matches.  An option in @ref TableSearchOptions is refused
+        unless it is in @ref MutationOptions, so that an option that would select other records is never left out
+        silently.  The collection's own options are not refused, unless one has the name of a refused option.  An option
+        without a value is not given, and an offset of 0 leaves out no record
+
+        @throw SEARCH-OPTION-ERROR an option that an update or a delete does not carry out was given
+    */
+    private:internal checkMutationOptions(string what, *hash<auto> search_options) {
+        list<string> refused = getRefusedMutationOptions();
+        foreach string option in (refused) {
+            auto value = search_options{option};
+            if (value === NOTHING || value === NULL || (option == "offset" && !value)) {
+                continue;
+            }
+            throw "SEARCH-OPTION-ERROR", sprintf("%s in table %y does not support the search option %y; it would "
+                "change all matching records without regard to the option; use \"max_records\" to refuse a change of "
+                "too many records", what, table.name, option);
+        }
+    }
+
+    #! Returns the options that an update or a delete refuses
+    private:internal list<string> getRefusedMutationOptions() {
+        return keys (TableSearchOptions - keys MutationOptions);
+    }
+
+    #! Returns the options of an update action; the search options that an update refuses are not among them
+    private *hash<string, hash<ActionOptionInfo>> tryGetActionOptionsForUpdateWithOptionsImpl(
+            hash<DataProviderActionInfo> action, *hash<auto> options) {
+        return AbstractDataProvider::tryGetActionOptionsForUpdateWithOptionsImpl(action, options)
+            - getRefusedMutationOptions();
+    }
+
+    #! Returns the options of a delete action; the search options that a delete refuses are not among them
+    private *hash<string, hash<ActionOptionInfo>> tryGetActionOptionsForDeleteWithOptionsImpl(
+            hash<DataProviderActionInfo> action, *hash<auto> options) {
+        return AbstractDataProvider::tryGetActionOptionsForDeleteWithOptionsImpl(action, options)
+            - getRefusedMutationOptions();
+    }
+
     #! Updates the records matching the search criteria and returns how many were updated
     private int updateRecordsImpl(hash<auto> set, *hash<auto> where_cond, *hash<auto> search_options) {
+        checkMutationOptions("an update", search_options);
         list<hash<auto>> ids = getTargetIds(where_cond, search_options, "update");
-        int rv = 0;
-        foreach hash<auto> id in (ids) {
-            if (updateOne(id, set, search_options)) {
-                ++rv;
-            }
-        }
-        return rv;
+        return updateTargets(ids, set, search_options);
     }
 
     #! Updates the one record matching the search criteria
     private bool updateSingleRecordImpl(hash<auto> set, hash<auto> where_cond, *hash<auto> search_options) {
+        checkMutationOptions("an update", search_options);
         list<hash<auto>> ids = getTargetIds(where_cond, search_options, "update");
         if (ids.size() > 1) {
             throw "UPDATE-SINGLE-RECORD-ERROR", sprintf("%d records in table %y match the search criteria; "
@@ -730,7 +820,7 @@ bool known = RestSchemaTableDataProvider::hasRecordField(provider.getRecordType(
         if (!ids) {
             return False;
         }
-        return updateOne(ids[0], set, search_options);
+        return updateTargets(ids, set, search_options) == 1;
     }
 
     #! Deletes the records matching the search criteria and returns how many were deleted
@@ -739,19 +829,43 @@ bool known = RestSchemaTableDataProvider::hasRecordField(provider.getRecordType(
             throw "REST-SCHEMA-RECORD-ERROR", sprintf("table %y cannot delete records; the application "
                 "exports no delete action for it", table.name);
         }
+        checkMutationOptions("a delete", search_options);
         list<hash<auto>> ids = getTargetIds(where_cond, search_options, "delete");
-        int rv = 0;
+        list<hash<auto>> requests = ();
         foreach hash<auto> id in (ids) {
-            # a predicate naming an identity is written straight through without reading first, so a
-            # record that is not there is discovered here; it matched nothing and is not counted
+            hash<auto> request = getScope(search_options, "delete", table.delete_action)
+                + getActionId(table.delete_action, id);
+            push requests, request;
+        }
+        return sendWrites(table.delete_action, requests, "deleted");
+    }
+
+    #! Sends the requests of an update or a delete one after the other, and returns how many records were changed
+    /** The first error ends the operation.  With more than one request, the description of the error also says how far
+        the operation came; the code and the argument are not changed, and neither is a sandbox or security policy
+        denial
+
+        @param action the update or delete action
+        @param requests the options for each request
+        @param done what is done to a record, for the error message
+    */
+    private:internal int sendWrites(string action, list<hash<auto>> requests, string done) {
+        int rv = 0;
+        foreach hash<auto> request in (requests) {
+            # a predicate naming an identity is written straight through without reading first, so a record
+            # that is not there is discovered here; it matched nothing and is not counted
             try {
-                getLister(table.delete_action).doRequest(getScope(search_options, "delete", table.delete_action)
-                    + getActionId(table.delete_action, id));
+                getLister(action).doRequest(request);
             } catch (hash<ExceptionInfo> ex) {
                 if (get_exception_arg_hash(ex.arg).status_code == 404) {
                     continue;
                 }
-                rethrow;
+                if (requests.size() == 1 || RestSchemaRecordWriteCondition::isDenial(ex.err)) {
+                    rethrow;
+                }
+                rethrow ex.err, sprintf("%s (request %d of %d failed; confirmed before it: %d %s %s; it is not known "
+                    "if the failed request had an effect, and nothing is rolled back)", ex.desc, $# + 1,
+                    requests.size(), rv, rv == 1 ? "record" : "records", done), ex.arg;
             }
             ++rv;
         }
@@ -769,21 +883,40 @@ bool known = RestSchemaTableDataProvider::hasRecordField(provider.getRecordType(
         \c max_records is enforced by the search itself, which is what makes it a guard worth having here:
         it stops before the identities are collected, and therefore before the first write.
 
-        @throw REST-SCHEMA-RECORD-ERROR the predicate is empty, so the write would apply to the whole table
+        Each record found is compared once more with the whole predicate; see @ref restschemarecordfilter_write
+
+        @throw REST-SCHEMA-RECORD-ERROR the predicate is empty, so the write would apply to the whole table, or it has
+        a logical operator without operands at any depth; or it is an identity, and a search option was given that
+        cannot be compared with the record
+        @throw REST-SCHEMA-RECORD-ERROR the service answered the read of the record with something else than this record
+        @throw INVALID-OPERATION a list is written as a condition; see @ref restschemarecordfilter_lists
+        @throw WHERE-ERROR the predicate cannot be evaluated for an update or a delete
         @throw MAX-RECORDS-EXCEEDED more records match than \c max_records allows
     */
     private list<hash<auto>> getTargetIds(*hash<auto> where_cond, *hash<auto> search_options, string what) {
-        if (!where_cond) {
+        *hash<DataProviderExpression> exp;
+        if (where_cond) {
+            exp = where_cond instanceof hash<DataProviderExpression>
+                ? cast<hash<DataProviderExpression>>(where_cond)
+                : RestSchemaRecordFilter::getHashExpression(where_cond);
+        }
+        # a logical operator without operands is empty too: an "and" without them is true for every record
+        if (!exp || RestSchemaRecordWriteCondition::hasEmptyOperator(exp)) {
             throw "REST-SCHEMA-RECORD-ERROR", sprintf("a %s on table %y needs search criteria; without them "
                 "it would apply to every record in the table", what, table.name);
         }
         hash<RestSchemaRecordFilterSplit> split = filter.split(where_cond);
         if (exists split.id) {
-            if (table.check_write_identity && !readOne(split.id, search_options)) {
-                return ();
-            }
-            return (split.id,);
+            *RestSchemaRecordWriteCondition options = getOptionCondition(search_options, what);
+            hash<auto> id = RestSchemaRecordWriteCondition::resolveIdentity(split.id,
+                search_options.template_context);
+            return (table.check_write_identity || options)
+                && !checkTarget(id, split.id, options, search_options, what)
+                ? ()
+                : (id,);
         }
+        RestSchemaRecordWriteCondition cond(filter.getConjuncts(exp), table, getRecordTypeImpl(search_options),
+            search_options.template_context);
         list<hash<auto>> rv = ();
         # collected in full before the first write: a paged collection modified while it is read returns a
         # different set of pages, and records would be skipped or repeated
@@ -795,41 +928,81 @@ bool known = RestSchemaTableDataProvider::hasRecordField(provider.getRecordType(
             i = searchRecordsImpl(where_cond, (search_options ?? {}) - ("columns", "limit", "offset"));
         }
         while (i.next()) {
-            rv += getRecordId(i.getValue(), what);
+            hash<auto> rec = i.getValue();
+            if (cond.fits(rec)) {
+                rv += getRecordId(rec, what);
+            }
         }
         return rv;
     }
 
-    #! Updates one record by its identity
-    /** @param id the options addressing the record
+    #! Returns what the search options of the caller ask of a record that is updated or deleted by its identity
+    /** @param search_options the search options
+        @param what the operation name, for error messages
+
+        @return the condition, or @ref nothing if the options leave no record out
+
+        @throw REST-SCHEMA-RECORD-ERROR an option leaves records out and cannot be compared with a record
+    */
+    private:internal *RestSchemaRecordWriteCondition getOptionCondition(*hash<auto> search_options, string what) {
+        list<hash<DataProviderExpression>> args = ();
+        foreach string name in (keys getExplicitSearchOptions(search_options)) {
+            if (OrderOptions{name} || inlist(name, table.neutral_search_options)) {
+                continue;
+            }
+            auto value = search_options{name};
+            *hash<RestSchemaRecordFilterInfo> rule = (select table.filters, $1.option == name && $1.exact
+                && !$1.to_wire && (value.typeCode() == NT_LIST) == ($1.multi ?? False))[0];
+            if (rule) {
+                *string word = RestSchemaRecordWriteCondition::getSpecialWord(rule, value);
+                if (!exists word && table.get_action.val()) {
+                    push args, <DataProviderExpression>{
+                        "exp": rule.operator,
+                        "args": (<DataProviderFieldReference>{"field": rule.field}, value),
+                    };
+                    continue;
+                }
+                if (exists word && rule.special_values{word}) {
+                    continue;
+                }
+            }
+            throw "REST-SCHEMA-RECORD-ERROR", sprintf("search option %y cannot be used for a %s of one record of table "
+                "%y by its identity, as it cannot be compared with the record", name, what, table.name);
+        }
+        return args
+            ? new RestSchemaRecordWriteCondition(args, table, getRecordTypeImpl(search_options))
+            : NOTHING;
+    }
+
+    #! Updates records by their identities and returns how many were updated
+    /** @param ids the options addressing each record
         @param set the values to change
         @param search_options the search options, which carry the collection's scope
     */
-    private bool updateOne(hash<auto> id, hash<auto> set, *hash<auto> search_options) {
+    private:internal int updateTargets(list<hash<auto>> ids, hash<auto> set, *hash<auto> search_options) {
+        if (!ids) {
+            return 0;
+        }
         if (!table.update_action.val()) {
             throw "REST-SCHEMA-RECORD-ERROR", sprintf("table %y cannot update records; the application "
                 "exports no update action for it", table.name);
         }
-        # a predicate naming an identity is written straight through without reading first, so a record
-        # that is not there is discovered here; it matched nothing, and saying so is the honest answer
-        try {
+        # all of them are made before the first one is sent, so that an error in making them changes nothing
+        list<hash<auto>> requests = ();
+        foreach hash<auto> id in (ids) {
+            *hash<auto> request;
             if (getWriteListOption(table.update_action).val()) {
                 # a service whose writes take a list of whole documents identifies the one being changed
                 # inside the document, not beside it: there is no path variable to put it in, and the write
                 # is the same operation as a create with the identity present
-                getLister(table.update_action).doRequest(getScope(search_options, "update", table.update_action)
-                    + getWriteBody(table.update_action, set + {table.id_field: id.firstValue()}));
+                request = getWriteBody(table.update_action, set + {table.id_field: id.firstValue()});
             } else {
-                getLister(table.update_action).doRequest(getScope(search_options, "update", table.update_action)
-                    + getWriteBody(table.update_action, set) + getActionId(table.update_action, id));
+                request = getWriteBody(table.update_action, set) + getActionId(table.update_action, id);
             }
-        } catch (hash<ExceptionInfo> ex) {
-            if (get_exception_arg_hash(ex.arg).status_code == 404) {
-                return False;
-            }
-            rethrow;
+            request = getScope(search_options, "update", table.update_action) + request;
+            push requests, request;
         }
-        return True;
+        return sendWrites(table.update_action, requests, "updated");
     }
 
     #! Reads one record by its identity
@@ -846,6 +1019,138 @@ bool known = RestSchemaTableDataProvider::hasRecordField(provider.getRecordType(
         @param search_options the search options, which carry the collection's scope
     */
     private *hash<auto> readOne(hash<auto> id, *hash<auto> search_options) {
+        auto rec = readResponse(id, search_options);
+        if (rec.typeCode() == NT_LIST) {
+            rec = rec[0];
+        }
+        if (rec.typeCode() != NT_HASH) {
+            return;
+        }
+        return table.to_record ? table.to_record(rec) : rec;
+    }
+
+    #! Reads the record that an update or a delete names by its identity, and returns @ref True if it is to be written
+    /** The record that the service returned must have the identity that was asked for, so that no other record is
+        changed than the one that was compared with the options.
+
+        @param id the options addressing the record
+        @param given the same as given in the condition, where a value can be a template reference
+        @param options what the search options ask of the record, if anything
+        @param search_options the search options, which carry the collection's scope
+        @param what the operation name, for error messages
+
+        @return @ref False if there is no such record or if it does not fit the options
+
+        @throw REST-SCHEMA-RECORD-ERROR the service returned another record, a record without its identity, or a list
+        that does not have exactly one record with the identity
+    */
+    private:internal bool checkTarget(hash<auto> id, hash<auto> given, *RestSchemaRecordWriteCondition options,
+            *hash<auto> search_options, string what) {
+        auto resp = readResponse(id, search_options);
+        list<hash<auto>> records = ();
+        # an empty hash is no record
+        switch (resp.typeCode()) {
+            case NT_HASH:
+                if (resp) {
+                    push records, resp;
+                }
+                break;
+            case NT_LIST:
+                foreach auto elem in (resp) {
+                    if (elem.typeCode() == NT_HASH && elem) {
+                        push records, elem;
+                    }
+                }
+                break;
+        }
+        # as for a search: an empty answer is no record
+        if (!records) {
+            return False;
+        }
+        *hash<auto> found;
+        int count = 0;
+        foreach hash<auto> elem in (records) {
+            hash<auto> rec = table.to_record ? table.to_record(elem) : elem;
+            if (hasIdentity(id, rec)) {
+                found = rec;
+                ++count;
+            }
+        }
+        if (count != 1) {
+            throw "REST-SCHEMA-RECORD-ERROR", sprintf("nothing was written: the service was asked for the record "
+                "of table %y to %s, and returned %s with %s", table.name, what,
+                count
+                    ? sprintf("%d records", count)
+                    : "another record, or one without its identity, in place of the one",
+                RestSchemaTableDataProvider::getIdentityDesc(table, given));
+        }
+        return !options || options.fits(found);
+    }
+
+    #! Returns @ref True if the record has the identity that was asked for, in every part of a composite one
+    /** @param id the options addressing the record
+        @param rec the record, in the table's shape
+    */
+    private:internal bool hasIdentity(hash<auto> id, hash<auto> rec) {
+        hash<string, string> parts = RestSchemaTableDataProvider::getIdParts(table);
+        foreach hash<auto> i in (parts.pairIterator()) {
+            auto value = RestSchemaRecordPageIterator::followPath(rec, split(".", i.value));
+            if (table.record_is_map && i.key == parts.firstKey() && (!exists value || value === NULL)) {
+                # the record was found by the key of the map, which is the first part of the identity; the key says
+                # nothing about any other part
+                continue;
+            }
+            if (!RestSchemaTableDataProvider::isSameIdentity(id{i.key}, value)) {
+                return False;
+            }
+        }
+        return True;
+    }
+
+    #! Returns @ref True if the two values are the same identity
+    /** An identity is text or a whole number; the number 5 and the text \c "5" are the same */
+    private:internal static bool isSameIdentity(auto a, auto b) {
+        *string ta = RestSchemaTableDataProvider::getIdentityText(a);
+        *string tb = RestSchemaTableDataProvider::getIdentityText(b);
+        return exists ta && exists tb && ta == tb;
+    }
+
+    #! Returns the text of an identity, or @ref nothing if the value cannot be one
+    private:internal static *string getIdentityText(auto value) {
+        switch (value.typeCode()) {
+            case NT_STRING:
+                return value == "" || AbstractDataProvider::isEncodingInvalid(value)
+                    ? NOTHING
+                    : convert_encoding(value, "UTF-8");
+            case NT_INT:
+                return value.toString();
+            case NT_FLOAT:
+                # from 2**53 on, a float can stand for more than one whole number
+                return value > -9007199254740992.0 && value < 9007199254740992.0 && value == value.toInt()
+                    ? value.toInt().toString()
+                    : NOTHING;
+            case NT_NUMBER:
+                return value == number(value.toInt()) ? value.toInt().toString() : NOTHING;
+        }
+        return;
+    }
+
+    #! Describes the identity that was asked for in an error message
+    /** @param table the table declaration
+        @param given the identity as given in the condition; the value of a template reference is not given on
+    */
+    private:internal static string getIdentityDesc(hash<RestSchemaRecordTableInfo> table, hash<auto> given) {
+        return (map sprintf("%y %s", $1.value, given{$1.key} instanceof hash<DataProviderTemplateReference>
+            ? "as given by the template reference"
+            : AbstractDataProvider::getErrorValue(given{$1.key})),
+            RestSchemaTableDataProvider::getIdParts(table).pairIterator()).join(" and ");
+    }
+
+    #! Reads the answer of the service for one record
+    /** @return the value at @ref RestSchemaRecordTableInfo::record_path "record_path", and for a map keyed by identity
+        the record under the first part of the identity; @ref nothing if the service does not have the record
+    */
+    private:internal auto readResponse(hash<auto> id, *hash<auto> search_options) {
         auto resp;
         try {
             resp = getLister(table.get_action).doRequest(getScope(search_options, "search", table.get_action)
@@ -871,13 +1176,7 @@ bool known = RestSchemaTableDataProvider::hasRecordField(provider.getRecordType(
                     table.name, rec.type());
             }
         }
-        if (rec.typeCode() == NT_LIST) {
-            rec = rec[0];
-        }
-        if (rec.typeCode() != NT_HASH) {
-            return;
-        }
-        return table.to_record ? table.to_record(rec) : rec;
+        return rec;
     }
 
     #! Returns the record in a create or update response, as the table presents it
@@ -1094,7 +1393,11 @@ bool known = RestSchemaTableDataProvider::hasRecordField(provider.getRecordType(
 
     #! Returns a provider executing one of the table's actions
     private RestSchemaActionDataProvider getLister(string action) {
-        return new RestSchemaActionDataProvider(action_set, action_set.getOperationEx(action), rest, router);
+        RestSchemaActionDataProvider lister(action_set, action_set.getOperationEx(action), rest, router);
+        if (*LoggerInterface l = logger) {
+            Logger::LoggerWrapper::setLoggerOf(lister, l, self);
+        }
+        return lister;
     }
 
     #! Returns the search options the table accepts
@@ -1202,6 +1505,9 @@ bool known = RestSchemaTableDataProvider::hasRecordField(provider.getRecordType(
             if (exists attr{key}) {
                 rv{key} = attr{key};
             }
+        }
+        if (attr.sensitive_entries) {
+            rv.sensitive_entries = SensitiveOptionEntries::getDeclaration(attr.sensitive_entries);
         }
         # an action field says a value may also be typed by hand with "supports_custom_values"; a data
         # provider option says the same thing with "allowed_values_creatable"

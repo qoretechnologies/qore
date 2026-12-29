@@ -185,6 +185,12 @@
     qore_binary_module_two_phase_docs(krb5 "Krb5Util")
     @endcode
 
+    The API metadata of the user modules is installed in the directory of the binary module,
+    <tt>share/qore/metadata/</tt><i>module</i>, where files of the same name in two user modules replace each other (the
+    configuration warns of them).  Set \c QORE_EXTERNAL_USER_MODULE_METADATA_LAYOUT to \c per-module before the
+    \c qore_external_user_module() calls to install the metadata of each user module in a directory of its own there;
+    the file lists of the module's packages must then name these directories.
+
     A module configured against a %Qore build tree, without installing %Qore, uses the build tree's documentation
     template and language index.
 

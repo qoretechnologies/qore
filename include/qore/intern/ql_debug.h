@@ -138,6 +138,8 @@ DLLLOCAL const QoreStackLocation* qore_dbg_foreign_call_reference_frame();
 DLLLOCAL size_t qore_dbg_close_stack();
 //! restores the stack limit that qore_dbg_close_stack() returned
 DLLLOCAL void qore_dbg_restore_stack(size_t limit);
+//! returns the number of bytes from the start of the thread's stack to the stack limit in force, or 0 without one
+DLLLOCAL size_t qore_dbg_stack_limit();
 #endif
 
 //! called by ConstantEntry::setRuntimeValue() at the point where a thread copying the entry can run
@@ -193,6 +195,12 @@ DLLLOCAL extern std::atomic<qore_dbg_program_take_over_hook_t> qore_dbg_program_
 //! dbg_hold_container_free() (qore#7198)
 typedef void (*qore_dbg_container_free_hook_t)(const char* type_name);
 DLLLOCAL extern std::atomic<qore_dbg_container_free_hook_t> qore_dbg_container_free_hook;
+
+//! called by WeakHashReferenceNode::lock() with the reference that it took to the hash, before the caller reads it, so
+//! that this reference can become the last one; called with no lock held; \a type_name is "hash"; set by
+//! dbg_hold_weak_hash_read()
+typedef void (*qore_dbg_weak_hash_read_hook_t)(const char* type_name);
+DLLLOCAL extern std::atomic<qore_dbg_weak_hash_read_hook_t> qore_dbg_weak_hash_read_hook;
 
 //! called by LValueHelper::pinWeakSource() with the lvalue locked when the source of a weak assignment, a list or a
 //! hash, is about to be copied (\a type_name "list" or "hash"), or when it was found designated by weak references
@@ -383,6 +391,12 @@ DLLLOCAL extern std::atomic<int> qore_dbg_file_unnamed_mode;
 */
 DLLLOCAL void qore_dbg_fs_swap_on_open(const char* fn);
 
+//! returns the answer to the question if a file is on procfs, as dbg_fs_procfs_mode() sets it (qore#9106)
+/** @param answer the real answer
+    @param by_name true for the check of a name before the object is opened or pinned
+*/
+DLLLOCAL int qore_dbg_procfs_answer(int answer, bool by_name);
+
 //! Debug-only test hook: a reader of a StreamPipe input stream starts (\a start) or ends a wait for data (qore#8159)
 /** Called with the pipe's mutex held, right before the wait releases it and right after it took it again: a writer
     that dbg_stream_pipe_wait_readers() released takes the mutex only once the reader waits
@@ -394,6 +408,11 @@ DLLLOCAL void qore_dbg_stream_pipe_reader_waits(bool start);
 DLLLOCAL extern std::atomic<int64_t> qore_dbg_quic_stateless_resets_sent;
 
 DLLLOCAL extern std::atomic<int64_t> qore_dbg_quic_stateless_resets_received;
+
+//! see dbg_quic_read_ends()
+DLLLOCAL extern std::atomic<int64_t> qore_dbg_quic_read_ends_reset;
+//! see dbg_quic_read_ends()
+DLLLOCAL extern std::atomic<int64_t> qore_dbg_quic_read_ends_close;
 
 //! Adds to the bytes that bounded CONNECT stream Queues had no room for (negative to remove them; issue #5877)
 /** Tells the Queue that dbg_quic_connect_queue_watch() gave, once, when the bytes reach its threshold
@@ -578,6 +597,28 @@ DLLLOCAL extern std::atomic<int> qore_dbg_h2_client_tls_write_waits_read;
 
 //! adds received bytes whose stream credit was deferred, and wakes dbg_http_stream_credit_wait_deferred()
 DLLLOCAL void qore_dbg_stream_credit_deferred(int64_t bytes);
+//! adds deferred stream credit that was granted, and wakes dbg_http_stream_credit_wait_outstanding_below()
+DLLLOCAL void qore_dbg_stream_credit_credited(int64_t bytes);
+//! adds deferred stream credit that was settled with its stream, and wakes
+//! dbg_http_stream_credit_wait_outstanding_below()
+DLLLOCAL void qore_dbg_stream_credit_settled(int64_t bytes);
+
+//! a WebSocket stream frame state of a server pushed a message; n is the number of messages in its queue then, for
+//! dbg_ws_frame_state_stats()
+DLLLOCAL void qore_dbg_ws_frame_state_waiting(int64_t n);
+//! notes the bytes that wait in the decoder of a server WebSocket stream's frame state (for dbg_ws_frame_state_stats())
+DLLLOCAL void qore_dbg_ws_frame_state_buffered(int64_t n);
+//! a WebSocket stream frame state of a server stopped decoding, as the most messages that may wait are in its queue
+DLLLOCAL void qore_dbg_ws_frame_state_paused();
+//! counts an end of a server WebSocket stream that its frame state reported (dbg_ws_frame_state_stats())
+DLLLOCAL void qore_dbg_ws_frame_state_ended();
+//! counts an end of a server WebSocket stream that its frame state noted while decoding waited
+//! (dbg_ws_frame_state_stats())
+DLLLOCAL void qore_dbg_ws_frame_state_end_noted();
+//! the message in progress of a WebSocket stream of a server waits for the advance budget of its connection
+DLLLOCAL void qore_dbg_ws_advance_budget_waited();
+//! adds to the advance that the budgets of server WebSocket connections hold (for dbg_ws_frame_state_stats())
+DLLLOCAL void qore_dbg_ws_advanced(int64_t delta);
 
 class AbstractHttpPollConnectionPriv;
 class SocketPollOperationBase;
@@ -1000,6 +1041,9 @@ enum class QoreDbgHttpHoldPoint : unsigned char {
     //! a request of an HTTPClient took the client's connection manager, or managers of older settings, to retire them,
     //! and has not retired them yet (the thread of the request, with no lock of the client held; qore#9663)
     ConnMgrRetire,
+    //! ConnMgrRetirement::finish() retired the first manager in its list (e.g. xo_conn_mgr) and has not yet retired
+    //! the remaining ones (e.g. conn_mgr) (qore#9674)
+    ConnMgrRetireAfterFirst,
     //! the idle timeout of an HTTP client connection expired and does not close the connection, as it is held
     //! (HttpClientConnectionBase::setIdleCloseHold(); the I/O thread, with no lock of the connection held; the point
     //! only reports it; qore#9677)
@@ -1056,6 +1100,28 @@ enum class QoreDbgHttpHoldPoint : unsigned char {
     //! a read pass of an HTTP/2 client poll operation that has output to send is about to run (the I/O thread, with the
     //! operation's submission lock held; qore#9096)
     Http2WritePass,
+    //! a QUIC session is about to store a Queue for the datagrams of a stream (the thread that runs the registration,
+    //! with the lock of the session's datagram Queues held; qore#9742)
+    QuicDatagramQueueLock,
+    //! a QUIC session is about to store a Queue for the data of a CONNECT stream (the thread that runs the
+    //! registration, with the lock of the session's CONNECT stream Queues held; qore#9742)
+    QuicConnectQueueLock,
+    //! the registration check is about to read the QUIC sessions of a socket (the checking thread, with the lock of
+    //! the socket's sessions held; qore#9742)
+    QuicSessionsCheckLock,
+    //! a QUIC session gave data of a CONNECT stream to the frame state registered for it, and still has its reference
+    //! (the thread that runs the step, with the lock of the session held; qore#9742)
+    QuicConnectFrameData,
+    //! the registration of a frame state for a CONNECT stream of a QUIC session is about to end (the thread that runs
+    //! the enqueue operation, which has found the session, with no lock held; qore#9742)
+    QuicConnectFrameStateEnd,
+    //! an HTTP/1.1 WebSocket server poll operation found that enough received data waits to be processed and is about
+    //! to stop receiving; the flag that asks for a wake is not set yet (the I/O thread, with the operation's lock
+    //! held; armed for the operation's object)
+    WsReceiveStopping,
+    //! an HTTP/1.1 WebSocket server poll operation has stopped receiving (the I/O thread, with the operation's lock
+    //! held; armed for the operation's object; the point only reports it)
+    WsReceiveStopped,
     //! the number of hold points
     Count,
 };

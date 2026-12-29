@@ -72,8 +72,7 @@ public class LocalOnnxEmbedder inherits AbstractEmbedder, HttpClientIo::Abstract
         # the same tokens the model embeds in.  Best-effort: never block construction.
         if (config.options.tokenizer_config) {
             try {
-                setTokenCounter(new QoreTokenizerUtils::TokenCounter(
-                    config.options.tokenizer_config));
+                token_counter = new QoreTokenizerUtils::TokenCounter(config.options.tokenizer_config);
             } catch (hash<ExceptionInfo> ex) {
                 # bad tokenizer.json: fall back to the chunker heuristic
             }

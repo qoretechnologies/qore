@@ -126,7 +126,7 @@ class ClientChildrenWithoutReflectionTest inherits QUnit::Test {
 
     #! Returns a restricted Program with a sandbox that allows only the given address
     private Program makeProgram(string allowed = "127.0.0.1/32") {
-        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | Restricted);
+        Program p(PO_MODERN | PO_NO_CHILD_PO_RESTRICTIONS | Restricted);
         SandboxManager sm();
         sm.setEnforcementLevel(QSEL_TENANT_ISOLATION);
         sm.setFilesystemDefaultPolicy(False);

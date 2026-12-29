@@ -82,6 +82,7 @@ public class SGLangDataProviderCommon inherits DataProvider::AbstractDataProvide
                 }),
                 "desc": "Options to the RestClientIo constructor; only used if a RestClientIo "
                     "object is created for a call",
+                "sensitive_entries": SensitiveOptionEntries::ClientOptionEntries,
             },
             "api": <DataProviderOptionInfo>{
                 "display_name": "OpenAI-compatible API version",
@@ -137,24 +138,28 @@ public class SGLangDataProviderCommon inherits DataProvider::AbstractDataProvide
         }
     }
 
-    #! Makes a REST call and returns the response; handles rate limit and I/O errors
+    #! Makes a REST call below the API root and returns the response; handles rate limit and I/O errors
     private hash<auto> doRestCommand(string method, string path, auto body, *hash<auto> hdr) {
+        return doRestTarget(method, <RestClient::RestRequestTarget>{"path": path}, body, hdr);
+    }
+
+    #! Calls an endpoint of SGLang's native API, which is at the root of the server and not below \c /v1
+    private hash<auto> doNativeCommand(string method, string endpoint, auto body, *hash<auto> hdr) {
+        return doRestTarget(method, SGLangRestClient::SGLangRestClientBase::getNativeTarget(rest, endpoint), body,
+            hdr);
+    }
+
+    #! Makes a REST call and returns the response; handles rate limit and I/O errors
+    private:internal hash<auto> doRestTarget(string method, hash<RestClient::RestRequestTarget> target, auto body,
+            *hash<auto> hdr) {
+        string path = target.path;
         int retries = 0;
         while (True) {
             try {
                 if (isDebugEnabled()) {
                     debug("REST %y %y body: %s", method, http_mask_url(path), http_get_value_summary(body));
                 }
-                switch (method.upr()) {
-                    case "GET":
-                        return rest.restGet(path, hdr);
-                    case "POST":
-                        return rest.restPost(path, body, hdr);
-                    case "DELETE":
-                        return rest.restDel(path, body, hdr);
-                    default:
-                        return rest.restDoRequest(method, path, body, hdr);
-                }
+                return rest.restDoRequestTarget(method, target, body, hdr);
             } catch (hash<ExceptionInfo> ex) {
                 if (retry(ex, \retries)) {
                     continue;
@@ -201,6 +206,19 @@ public class SGLangDataProviderCommon inherits DataProvider::AbstractDataProvide
             return cast<SGLangRestClient::SGLangRestClientBase>(rest).getModel();
         }
         throw "SGLANG-CONFIG-ERROR", "no SGLang REST client is configured";
+    }
+
+    #! Sets the logger of the data provider and of its REST client
+    /** The REST client gets the logger only if the calling code may give it to it (see
+        @ref Logger::LoggerWrapper::mayGiveLoggerTo() "LoggerWrapper::mayGiveLoggerTo()"), and keeps its logger
+        otherwise
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code tried to change the logger
+        of a data provider that its sandbox did not create (see
+        @ref Logger::LoggerWrapper::setLogger() "LoggerWrapper::setLogger()")
+    */
+    setLogger(*LoggerInterface logger) {
+        Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (rest,));
     }
 }
 }

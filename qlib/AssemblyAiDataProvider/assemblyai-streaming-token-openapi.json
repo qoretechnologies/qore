@@ -13,16 +13,16 @@
   },
   "servers": [
     {
-      "url": "https://streaming.assemblyai.com",
-      "description": "Production server",
+      "url": "https://token.assemblyai.com",
+      "description": "Production server, nearest region. Use https://token.us.assemblyai.com or https://token.eu.assemblyai.com to mint within a data zone.",
       "x-fern-server-name": "Default"
     }
   ],
   "paths": {
-    "/v3/token": {
-      "get": {
+    "/v1/token": {
+      "post": {
         "summary": "Generate temporary streaming token",
-        "description": "Generates a temporary authentication token for use with streaming services. See [Authenticate with a temporary token](https://www.assemblyai.com/docs/streaming/authenticate-with-a-temporary-token) for more details.\n",
+        "description": "Generates a temporary authentication token for Real-time STT. Send `product` set to `streaming`. See [Authenticate with a temporary token](https://www.assemblyai.com/docs/streaming/authenticate-with-a-temporary-token) for the Real-time STT flow, and [Temporary tokens](https://www.assemblyai.com/docs/temporary-tokens) for the request, the products a token can open, and the `access` settings that narrow a token.\n",
         "operationId": "generateStreamingToken",
         "x-fern-sdk-group-name": "Streaming API",
         "x-fern-sdk-method-name": "generateStreamingToken",
@@ -31,33 +31,49 @@
             "apiKey": []
           }
         ],
-        "parameters": [
-          {
-            "name": "expires_in_seconds",
-            "in": "query",
-            "description": "Token redemption window, in seconds. The token must be used to open a WebSocket connection within this window. If the window has elapsed when the WebSocket is opened, the server rejects the session on the first frame. This does NOT cap the duration of the resulting streaming session — once the WebSocket is open the session runs for up to `max_session_duration_seconds`.\n",
-            "required": true,
-            "schema": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 600,
-              "example": 60
-            }
-          },
-          {
-            "name": "max_session_duration_seconds",
-            "in": "query",
-            "description": "Maximum duration of the streaming session started with this token, in seconds. If you need to finalize work before the session ends, run a client-side timer using the value you passed here.\n",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "minimum": 60,
-              "maximum": 10800,
-              "example": 600,
-              "default": 10800
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "product",
+                  "expires_in_seconds"
+                ],
+                "properties": {
+                  "product": {
+                    "type": "string",
+                    "description": "The product the token is minted for. Use `streaming` for Real-time STT.",
+                    "example": "streaming"
+                  },
+                  "expires_in_seconds": {
+                    "type": "integer",
+                    "description": "Token redemption window, in seconds. The token must be used to open a WebSocket connection within this window. If the window has elapsed when the WebSocket is opened, the server rejects the session on the first frame. This does NOT cap the duration of the resulting streaming session — once the WebSocket is open the session runs for up to `max_session_duration_seconds`. The token is not single-use: until this window elapses, the same token can open multiple sessions, including concurrent sessions.\n",
+                    "minimum": 1,
+                    "maximum": 600,
+                    "example": 60
+                  },
+                  "max_session_duration_seconds": {
+                    "type": "integer",
+                    "description": "Maximum duration of the streaming session started with this token, in seconds. When the limit is reached, the session closes after the current turn ends, or up to 60 seconds later, and this extra time is billed. If you need to finalize work before the session ends, run a client-side timer using the value you passed here.\n",
+                    "minimum": 60,
+                    "maximum": 10800,
+                    "example": 600,
+                    "default": 10800
+                  },
+                  "access": {
+                    "type": "object",
+                    "description": "Optional per-product settings that narrow what the token can open, keyed by product name. Products you leave out are not restricted. See [Temporary tokens](https://www.assemblyai.com/docs/temporary-tokens) for a tutorial.\n",
+                    "additionalProperties": {
+                      "$ref": "#/components/schemas/ProductAccess"
+                    }
+                  }
+                }
+              }
             }
           }
-        ],
+        },
         "x-codeSamples": [
           {
             "lang": "python",
@@ -72,17 +88,17 @@
           {
             "lang": "bash",
             "label": "cURL",
-            "source": "curl -s -G https://streaming.assemblyai.com/v3/token \\\n  -H \"authorization: $ASSEMBLYAI_API_KEY\" \\\n  -d expires_in_seconds=60 | jq -r .token\n"
+            "source": "curl -s -X POST https://token.assemblyai.com/v1/token \\\n  -H \"authorization: $ASSEMBLYAI_API_KEY\" \\\n  -H \"content-type: application/json\" \\\n  -d '{\"product\": \"streaming\", \"expires_in_seconds\": 60}' | jq -r .token\n"
           },
           {
             "lang": "python",
             "label": "Python",
-            "source": "import os\n\nimport requests\n\nheaders = {\"authorization\": os.environ[\"ASSEMBLYAI_API_KEY\"]}\n\nresponse = requests.get(\n    \"https://streaming.assemblyai.com/v3/token\",\n    headers=headers,\n    params={\"expires_in_seconds\": 60},\n)\n\nresponse.raise_for_status()\nprint(response.json()[\"token\"])\n"
+            "source": "import os\n\nimport requests\n\nheaders = {\"authorization\": os.environ[\"ASSEMBLYAI_API_KEY\"]}\n\nresponse = requests.post(\n    \"https://token.assemblyai.com/v1/token\",\n    headers=headers,\n    json={\"product\": \"streaming\", \"expires_in_seconds\": 60},\n)\n\nresponse.raise_for_status()\nprint(response.json()[\"token\"])\n"
           },
           {
             "lang": "javascript",
             "label": "JavaScript",
-            "source": "const url = new URL(\"https://streaming.assemblyai.com/v3/token\");\nurl.searchParams.set(\"expires_in_seconds\", \"60\");\n\nconst response = await fetch(url, {\n  headers: { authorization: process.env.ASSEMBLYAI_API_KEY },\n});\n\nconst { token } = await response.json();\nconsole.log(token);\n"
+            "source": "const response = await fetch(\"https://token.assemblyai.com/v1/token\", {\n  method: \"POST\",\n  headers: {\n    authorization: process.env.ASSEMBLYAI_API_KEY,\n    \"content-type\": \"application/json\",\n  },\n  body: JSON.stringify({ product: \"streaming\", expires_in_seconds: 60 }),\n});\n\nconst { token } = await response.json();\nconsole.log(token);\n"
           }
         ],
         "responses": {
@@ -166,6 +182,52 @@
       }
     },
     "schemas": {
+      "ProductAccess": {
+        "type": "object",
+        "description": "Settings for one product in the token's `access`.",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "default": true,
+            "description": "Set to `false` to stop the token from opening this product."
+          },
+          "models": {
+            "type": "object",
+            "description": "Limits per model id. Only `llm_gateway` takes `models`.",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ModelLimit"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "ModelLimit": {
+        "type": "object",
+        "description": "Limits for one LLM Gateway model. Unset limits use the defaults in the Temporary tokens tutorial.",
+        "properties": {
+          "rpm": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Requests per minute made with this token. Unset, the model gets 10."
+          },
+          "tpm": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Tokens per minute made with this token. Unset, it is derived from `rpm`."
+          },
+          "max_tokens": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "The largest `max_tokens` a request may set."
+          },
+          "max_prompt_size": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "The longest prompt, in characters. Unset, 5000."
+          }
+        },
+        "additionalProperties": false
+      },
       "Error": {
         "type": "object",
         "required": [

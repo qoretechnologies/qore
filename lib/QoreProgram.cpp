@@ -997,6 +997,8 @@ void qore_program_private::fixupAfterFork(int tid, ThreadProgramData* tpd) {
         parse_tid = -1;
         commit_entry_restricted = false;
         commit_restricted_caller = false;
+        commit_initializing = false;
+        rollback_in_progress = false;
     }
     // the other threads of the parent do not exist in the child, whose TIDs can be given to other threads
     // (erased without allocating)
@@ -1611,6 +1613,18 @@ public:
         return false;
     }
 
+    //! returns the Program with the ID \a id if the calling thread is deleting its data in an enclosing scope
+    /** The Programs of the thread's own scopes are allocated while the scopes exist
+    */
+    static QoreProgram* find(qore_program_id_t id) {
+        for (const QoreProgramTeardownScope* i = qore_program_teardown_scope; i; i = i->prev) {
+            if (i->pgm->getProgramId() == id) {
+                return const_cast<QoreProgram*>(i->pgm);
+            }
+        }
+        return nullptr;
+    }
+
     QoreProgramTeardownScope(const QoreProgramTeardownScope&) = delete;
     QoreProgramTeardownScope& operator=(const QoreProgramTeardownScope&) = delete;
 
@@ -1626,6 +1640,10 @@ private:
 
 bool qore_program_torn_down_by_current_thread(const QoreProgram* pgm) {
     return QoreProgramTeardownScope::contains(pgm);
+}
+
+QoreProgram* qore_get_program_torn_down_by_current_thread(qore_program_id_t id) {
+    return QoreProgramTeardownScope::find(id);
 }
 
 QoreProgram* qore_program_private::getReferencedProgram(const QoreProgram* p, qore_program_id_t id) {
@@ -2829,6 +2847,9 @@ int qore_program_private_base::applyModulePathDirective(bool prepend, std::strin
 
 QoreHashNode* qore_program_private::runTimeGetAllDefines() {
     AutoLocker al(plock);
+#ifdef DEBUG
+    QoreDbgProgramPlockGuard plock_guard;
+#endif
     ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), nullptr);
     qore_hash_private* ph = qore_hash_private::get(**h);
 
@@ -3509,6 +3530,9 @@ int qore_program_private_base::copyExternalData(ExceptionSink* xsink) {
 }
 
 int qore_program_private::beginParse(ExceptionSink* xsink, ParseStartGuard& guard, bool nested) {
+    if (checkPendingCodeInUse(xsink)) {
+        return -1;
+    }
     {
         // PO_ALLOW_REPARSE is read and the mark set with the write lock of the options held, which the changes of the
         // options hold as well (see checkReparseOptionChange()); the write lock before plock
@@ -3551,12 +3575,23 @@ int qore_program_private::beginParse(ExceptionSink* xsink, ParseStartGuard& guar
     return 0;
 }
 
-void qore_program_private::resumeParse() {
-    // the parse of an expression adds no code; if code is pending, nothing has been committed or rolled back
-    if (expression_mode || code_pending) {
-        return;
+qore_program_private::ParseMarks qore_program_private::holdParse() {
+    std::lock_guard<std::recursive_mutex> lock(runtime_metadata_lock);
+    std::lock_guard<std::mutex> rl(threadContainerLock());
+    ParseMarks marks{str_vec_hwm, pgmloc_hwm, str_vec.size(), pgmloc.size(), commit_serial};
+    str_vec_hwm = marks.held_str_vec_hwm;
+    pgmloc_hwm = marks.held_pgmloc_hwm;
+    return marks;
+}
+
+void qore_program_private::resumeParse(QoreParseCreatorSandbox& creator, const ParseMarks& marks) {
+    // the code that is parsed from now on has the sandbox of the code that parses it; nothing changes if the sandbox is
+    // still pending.  If it cannot be set, the parse fails with the exception and the code is rolled back
+    if (creator.sm || creator.policy || creator.restricted || creator.mark_restricted) {
+        pendCreatorSandbox(creator, parseSink);
     }
-    {
+    // the parse of an expression adds no code; if code is pending, the marks are those of holdParse() or later ones
+    if (!expression_mode && !code_pending) {
         // as in beginParse(); the commit has cleared the mark, so that the code that ran could enter the Program: it is
         // refused again while the rest of the code is parsed and pending.  Threads that are in the Program are not
         // looked for: the parse has started already and goes on.  The commit or the rollback of the rest clears the
@@ -3567,11 +3602,102 @@ void qore_program_private::resumeParse() {
         std::lock_guard<std::mutex> rl(threadContainerLock());
         str_vec_hwm = str_vec.size();
         pgmloc_hwm = pgmloc.size();
+        code_pending = true;
     }
-    code_pending = true;
+    // the marks of the running parse are set again, unless there are committed strings and locations above them, or those
+    // of an expression that was created after a rollback, which has no code pending
+    std::lock_guard<std::recursive_mutex> lock(runtime_metadata_lock);
+    if (commit_serial == marks.commit_serial && str_vec_hwm == marks.held_str_vec_hwm
+        && pgmloc_hwm == marks.held_pgmloc_hwm) {
+        str_vec_hwm = marks.str_vec_hwm;
+        pgmloc_hwm = marks.pgmloc_hwm;
+    }
+}
+
+TryModuleError::~TryModuleError() {
+    if (var) {
+        free(var);
+    }
+    if (ex) {
+        // the parse is held, as while the module is loaded
+        QoreParseResumeHelper prh(getProgram());
+        ex->del(nullptr);
+    }
+}
+
+void qore_program_private::addPendingCaseValue(CaseNode* c) {
+    if (!commit_initializing || !c->val.needsRef()) {
+        return;
+    }
+    switch (c->val.getType()) {
+        case NT_STRING:
+        case NT_NUMBER:
+        case NT_DATE:
+        case NT_BINARY:
+            return;
+        default:
+            break;
+    }
+    assert(!c->value_pgm);
+    pending_case_values.push_back(c);
+    c->value_pgm = this;
+}
+
+void qore_program_private::removePendingCaseValue(const CaseNode* c) {
+    std::vector<CaseNode*>::iterator i = std::find(pending_case_values.begin(), pending_case_values.end(), c);
+    assert(i != pending_case_values.end());
+    if (i != pending_case_values.end()) {
+        pending_case_values.erase(i);
+    }
+}
+
+void qore_program_private::commitPendingCaseValues() {
+    for (CaseNode* c : pending_case_values) {
+        c->value_pgm = nullptr;
+    }
+    pending_case_values.clear();
+}
+
+void qore_program_private::releasePendingCaseValues(ExceptionSink* xsink) {
+    std::vector<QoreValue> values;
+    // no allocation can fail once values are taken: each case has at most two
+    values.reserve(pending_case_values.size() * 2);
+    for (CaseNode* c : pending_case_values) {
+        c->value_pgm = nullptr;
+        c->takeValues(values);
+    }
+    pending_case_values.clear();
+    for (QoreValue& v : values) {
+        v.discard(xsink);
+    }
+}
+
+void qore_program_private::addPendingModuleError(QoreHashNode* h) {
+    pending_module_errors.push_back(h);
+    h->ref();
+}
+
+void qore_program_private::forgetPendingModuleErrors(ExceptionSink* xsink) {
+    std::vector<QoreHashNode*> hashes;
+    hashes.swap(pending_module_errors);
+    for (QoreHashNode* h : hashes) {
+        h->deref(xsink);
+    }
+}
+
+void qore_program_private::releasePendingModuleErrors(ExceptionSink* xsink) {
+    std::vector<QoreHashNode*> hashes;
+    hashes.swap(pending_module_errors);
+    for (QoreHashNode* h : hashes) {
+        // not the static clear(), which is for a hash with one reference: the statement holds the hash too
+        qore_hash_private::get(*h)->clear(xsink);
+        h->deref(xsink);
+    }
 }
 
 void qore_program_private::internParseRollback(ExceptionSink* xsink) {
+    // the code that the rollback runs changes no pending code
+    RollbackInProgressHelper riph(*this);
     // code that runs while the Program is parsed must not run the code of the parse (the value of an enum member
     // cannot use user code, qore#9207); should code of the parse be run and submitted to the background JIT compiler
     // before the parse is committed, the lowering would read the functions that the rollback deletes: the Program's
@@ -3597,7 +3723,7 @@ void qore_program_private::internParseRollback(ExceptionSink* xsink) {
         std::vector<QoreTypeOwner*> owners;
         qore_root_ns_private::get(*RootNS)->getRollbackTypeOwners(owners);
         QoreTypeOwnerBatch type_owner_batch(owners);
-        qore_root_ns_private::get(*RootNS)->parseRollback(xsink, true);
+        qore_root_ns_private::get(*RootNS)->parseRollback(xsink);
     }
 
     // no parse is in progress and no code is pending: the statements, strings and locations that the Program holds are
@@ -3660,6 +3786,14 @@ void qore_program_private::internParseRollback(ExceptionSink* xsink) {
         delete i.second;
     }
     statementByLabelIndex.clear();
+
+    // nor do the statements of the parse that the rollback did not delete wait for a commit
+    {
+        std::lock_guard<std::mutex> lg(dset_lock);
+        // fork() waits for the change (see recordLock())
+        std::lock_guard<std::mutex> rl(threadContainerLock());
+        deferred_switches.erase(deferred_switches.lower_bound({commit_serial, 0}), deferred_switches.end());
+    }
 
     // no code is pending any more (qore#9230)
     code_pending = false;
@@ -3915,6 +4049,9 @@ void qore_program_private::waitForTerminationAndClear(ExceptionSink* xsink) {
             constants.emplace(xsink, &const_release_list);
             {
                 AutoLocker al(plock);
+#ifdef DEBUG
+                QoreDbgProgramPlockGuard plock_guard;
+#endif
                 qore_root_ns_private::clearConstants(*RootNS, *constants);
                 ns_const = true;
             }
@@ -3974,6 +4111,7 @@ void qore_program_private::waitForTerminationAndClear(ExceptionSink* xsink) {
 
         // delete code
         // method call can be repeated
+        forgetPendingModuleErrors(xsink);
         sb.del();
         //printd(5, "QoreProgram::~QoreProgram() this: %p deleting root ns %p\n", this, RootNS);
 
@@ -4615,6 +4753,16 @@ int qore_program_private::internParseCommit(bool standard_parse) {
             // code that it calls (issue #5940)
             QoreMissingReturnCheckHelper mrch(missing_return_checks);
 
+            // code that runs from here on cannot parse in the Program; see commit_initializing
+            struct CommitInitializingHelper {
+                bool& flag;
+                const bool old;
+                ~CommitInitializingHelper() {
+                    flag = old;
+                }
+            } cih{commit_initializing, commit_initializing};
+            commit_initializing = true;
+
             // initialize new statements second (for "our" and "my" declarations)
             // also initializes namespaces, constants, etc
             sb.parseInit();
@@ -4639,6 +4787,8 @@ int qore_program_private::internParseCommit(bool standard_parse) {
             requires_exception = false;
             rc = -1;
         } else { // otherwise commit them
+            // the serial is incremented first, so that a thread that enters the Program finds the code committed
+            const uint64_t pending_serial = commit_serial++;
             // the code that the commit runs can enter the Program, other threads cannot until the commit has finished
             // (issue #6243); both flags are changed in one critical section of plock, which incThreadCount() takes
             {
@@ -4649,7 +4799,9 @@ int qore_program_private::internParseCommit(bool standard_parse) {
             // the pending code is committed now (a rollback clears the flag otherwise); code that the commit runs can
             // add pending code again with PO_ALLOW_REPARSE (qore#9230)
             code_pending = false;
-            ++commit_serial;
+            commitPendingCaseValues();
+            // the statements still hold the hashes: nothing is released here
+            forgetPendingModuleErrors(parseSink);
             // restores the restrictions of the commit whose code runs this one, or lifts them if there is none, when
             // the commit ends, also with an exception
             class CommitEntryRestrictionHelper {
@@ -4704,6 +4856,8 @@ int qore_program_private::internParseCommit(bool standard_parse) {
 #endif
             initDeferredCode();
             assert(dset.empty());
+            // the case values that can use the constants, before any code is compiled
+            commitDeferredSwitches(pending_serial);
 
             {
                 // Runtime initialization can admit threads that materialize AOT metadata.
@@ -5013,6 +5167,24 @@ void qore_program_private::runtimeImportSystemApi(ExceptionSink* xsink) {
     qore_root_ns_private::get(*RootNS)->rebuildAllIndexes();
 }
 
+//! Raises an exception if the thread cannot import declarations of the source Program now; called before the lookup
+/** Another thread than the one that holds the parse lock does not wait here until the code is committed.  What it finds
+    while code is pending could be removed by a rollback at any time, so it can import nothing.
+
+    @param pp the source Program
+    @param path the declaration to import
+    @param err the exception code of the import
+*/
+static int qore_check_import_source(const qore_program_private& pp, const char* path, const char* err,
+        ExceptionSink* xsink) {
+    if (!pp.code_pending || pp.parsingLocked()) {
+        return 0;
+    }
+    xsink->raiseException(err, "cannot import \"%s\" while the source Program has code that is not committed, in a "
+        "thread that does not hold its parse", qore_msg_text(path).c_str());
+    return -1;
+}
+
 void qore_program_private::importClass(ExceptionSink* xsink, qore_program_private& from_pgm, const char* path,
         const char* new_name, bool inject, q_setpub_t set_pub, bool reexport) {
     if (&from_pgm == this) {
@@ -5035,14 +5207,23 @@ void qore_program_private::importClass(ExceptionSink* xsink, qore_program_privat
         ProgramRuntimeParseAccessHelper rah(xsink, from_pgm.pgm);
         if (*xsink)
             return;
+        if (qore_check_import_source(from_pgm, path, "CLASS-IMPORT-ERROR", xsink)) {
+            return;
+        }
         c = qore_root_ns_private::runtimeFindClass(*from_pgm.RootNS, path, vns);
+        // a class that is not committed is not found, as a function is not; the thread that holds the parse lock writes
+        // the lists of pending names, and only it reads them here: for another thread nothing is pending (see
+        // qore_check_import_source())
+        if (c && from_pgm.parsingLocked() && vns->isPendingClass(c->getName())) {
+            c = nullptr;
+        }
 
         // resolve the injected target class for the imported copy (set via makeImportClass)
         if (inject && c) {
             const qore_ns_private* tcns = nullptr;
             const QoreClass* oc = qore_root_ns_private::runtimeFindClass(*from_pgm.RootNS,
                 new_name ? new_name : path, tcns);
-            if (oc) {
+            if (oc && !(from_pgm.parsingLocked() && tcns->isPendingClass(oc->getName()))) {
                 // A method reference can resolve names in its creator's Program. The builtin frame records
                 // the calling Program, provided a Qore call made it directly (see thread_capability_call_refusal()).
                 const QoreStackLocation* frame = get_runtime_stack_location();
@@ -5122,7 +5303,14 @@ void qore_program_private::importHashDecl(ExceptionSink* xsink, qore_program_pri
         if (*xsink) {
             return;
         }
+        if (qore_check_import_source(from_pgm, path, "HASHDECL-IMPORT-ERROR", xsink)) {
+            return;
+        }
         hd = qore_root_ns_private::runtimeFindHashDecl(*from_pgm.RootNS, path, vns);
+        // see importClass()
+        if (hd && from_pgm.parsingLocked() && vns->isPendingHashDecl(hd->getName())) {
+            hd = nullptr;
+        }
     }
 
     if (!hd) {
@@ -5431,7 +5619,14 @@ void qore_program_private::exportGlobalVariable(ExceptionSink* xsink, const char
         if (*xsink) {
             return;
         }
+        if (qore_check_import_source(*this, vname, "PROGRAM-IMPORTGLOBALVARIABLE-EXCEPTION", xsink)) {
+            return;
+        }
         v = qore_root_ns_private::runtimeFindGlobalVar(*RootNS, vname, vns);
+        // see importClass()
+        if (v && parsingLocked() && vns->isPendingGlobalVar(v->getName())) {
+            v = nullptr;
+        }
     }
 
     if (!v) {
@@ -6361,7 +6556,10 @@ void qore_program_private::giveAotWarning(ExceptionSink* xsink) {
         "may give no entry/exit events, and some of its functions cannot be stepped", label.c_str());
     ReferenceHolder<QoreHashNode> info(new QoreHashNode(autoTypeInfo), nullptr);
     info->setKeyValue("label", new QoreStringNode(label), nullptr);
-    p->onWarning(pgm, "AOT-CODE-WITHOUT-DEBUGGING", desc.c_str(), *info, xsink, dpgm_ad);
+    if (!p->onWarning(pgm, "AOT-CODE-WITHOUT-DEBUGGING", desc.c_str(), *info, xsink, dpgm_ad)) {
+        // the debugger was already being deleted: the next debugger gets the warning
+        aot_warning_given.store(false, std::memory_order_release);
+    }
 }
 
 void qore_program_private::onAttach(DebugRunStateEnum &rs, const AbstractStatement* &rts, ExceptionSink* xsink) {
@@ -6518,6 +6716,26 @@ int qore_program_private::initDeferredCode() {
         }
     }
     return err;
+}
+
+void qore_program_private::commitDeferredSwitches(uint64_t serial) {
+    while (true) {
+        // the statements are taken from the list one at a time, as in initDeferredCode(); those of a parse that code
+        // run by the commit has begun have another serial
+        SwitchStatement* s;
+        {
+            std::lock_guard<std::mutex> lg(dset_lock);
+            deferred_switch_map_t::iterator i = deferred_switches.lower_bound({serial, 0});
+            if (i == deferred_switches.end() || i->first.first != serial) {
+                break;
+            }
+            // fork() waits for the change (see recordLock())
+            std::lock_guard<std::mutex> rl(threadContainerLock());
+            s = i->second;
+            deferred_switches.erase(i);
+        }
+        s->commitCaseValues(pgm);
+    }
 }
 
 /*

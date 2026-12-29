@@ -159,7 +159,7 @@ class MapperWithoutReflectionTest inherits QUnit::Test {
     }
 
     globalSetUp() {
-        host = new Program(PO_NEW_STYLE);
+        host = new Program(PO_MODERN);
         map host.loadModule($1), ("DataProvider", "Mapper", "SqlUtil");
         host.parse(Code, "host");
         tenant = makeTenant();
@@ -170,7 +170,7 @@ class MapperWithoutReflectionTest inherits QUnit::Test {
 
     #! Returns a restricted Program with a sandbox and without code
     private static Program makeTenant() {
-        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | Restricted);
+        Program p(PO_MODERN | PO_NO_CHILD_PO_RESTRICTIONS | Restricted);
         SandboxManager sm();
         sm.setEnforcementLevel(QSEL_TENANT_ISOLATION);
         sm.setFilesystemDefaultPolicy(False);

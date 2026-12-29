@@ -77,7 +77,7 @@ public class ZohoInventoryUpdateItemGroupDataProvider inherits ZohoInventoryData
 
     #! Returns the request type
     private *AbstractDataProviderType getRequestTypeImpl() {
-        return new ZohoInventoryItemGroupUpdateDataType();
+        return new ZohoInventoryUpdateItemGroupRequestDataType();
     }
 
     #! Returns the response type
@@ -88,13 +88,9 @@ public class ZohoInventoryUpdateItemGroupDataProvider inherits ZohoInventoryData
     #! Makes a request and returns the response
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
         *string org_id = getOrganizationIdFromReq(\req);
-        string id = remove req.group_id ?? request_options.group_id ?? group_id;
-        if (!id) {
-            throw "ZOHOINVENTORY-ERROR", "group_id is required for update operation";
-        }
-        hash<auto> body = req - "group_id";
-        hash<auto> response = doPut(sprintf("/itemgroups/%s", id), body, org_id);
-        return response.item_group;
+        string id = getPathId("group_id", (remove req.group_id) ?? request_options.group_id ?? group_id, "update");
+        hash<auto> response = doPut("/itemgroups/" + id, req, org_id);
+        return getAnsweredItemGroup(response);
     }
 
     #! Returns static provider info

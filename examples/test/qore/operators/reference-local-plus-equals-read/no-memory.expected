@@ -1,0 +1,36 @@
+any: MEMORY-ALLOCATION-ERROR null
+any: failed first: 20000 20000
+any, value not used: MEMORY-ALLOCATION-ERROR null
+any, value not used: failed first: 20000
+auto!: MEMORY-ALLOCATION-ERROR null
+auto!: failed first: 20000 20000
+weak: MEMORY-ALLOCATION-ERROR null 20000
+weak: failed first: 20000 20000 20000
+weak, outside: MEMORY-ALLOCATION-ERROR
+weak, outside: failed first: 20000 20000 20000
+shared: MEMORY-ALLOCATION-ERROR 20000 20000
+shared: failed first: 40000 40000 20000
+shared auto: MEMORY-ALLOCATION-ERROR 20000 20000
+shared auto: failed first: 40000 40000 20000
+shared, value not used: MEMORY-ALLOCATION-ERROR 20000 20000
+shared, value not used: failed first: 40000 20000
+shared string: MEMORY-ALLOCATION-ERROR 200000 200000
+shared string: failed first: 400000 400000 200000
+any: MEMORY-ALLOCATION-ERROR null
+any: failed first: 20000 20000
+any, value not used: MEMORY-ALLOCATION-ERROR null
+any, value not used: failed first: 20000
+auto!: MEMORY-ALLOCATION-ERROR null
+auto!: failed first: 20000 20000
+weak: MEMORY-ALLOCATION-ERROR null 20000
+weak: failed first: 20000 20000 20000
+weak, outside: MEMORY-ALLOCATION-ERROR
+weak, outside: failed first: 20000 20000 20000
+shared: MEMORY-ALLOCATION-ERROR 20000 20000
+shared: failed first: 40000 40000 20000
+shared auto: MEMORY-ALLOCATION-ERROR 20000 20000
+shared auto: failed first: 40000 40000 20000
+shared, value not used: MEMORY-ALLOCATION-ERROR 20000 20000
+shared, value not used: failed first: 40000 20000
+shared string: MEMORY-ALLOCATION-ERROR 200000 200000
+shared string: failed first: 400000 400000 200000

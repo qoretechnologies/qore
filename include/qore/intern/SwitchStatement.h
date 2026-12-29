@@ -38,6 +38,7 @@
 
 #include <cstdint>
 #include <string>
+#include <utility>
 #include <vector>
 
 class RuntimeConfig;
@@ -151,6 +152,8 @@ private:
     DLLLOCAL bool equalsConverted(const char* case_str, size_t case_len) const;
 };
 
+class qore_program_private;
+
 class CaseNode {
 private:
     DLLLOCAL virtual bool isCaseNodeImpl() const;
@@ -164,6 +167,8 @@ public:
     uint32_t ascii_str_len = 0;
     bool def;
     bool has_ascii_str = false;
+    //! the Program that has recorded the case in pending_case_values, or nullptr
+    qore_program_private* value_pgm = nullptr;
 
     DLLLOCAL CaseNode(const QoreProgramLocation* loc, QoreValue v, StatementBlock* c, bool def = false)
             : loc(loc), val(v), code(c), def(def) {
@@ -177,7 +182,19 @@ public:
         return def;
     }
 
+    //! Moves the value to \a values; the case matches nothing afterwards
+    DLLLOCAL virtual void takeValues(std::vector<QoreValue>& values);
+
     DLLLOCAL bool isCaseNode() const;
+
+    //! Returns the value of the case; its expression if it has none yet
+    /** The value of a case that is evaluated when the parse is committed is in its QoreDeferredCaseValueNode, which
+        stays in place, as other threads can match the case: code that needs the value itself takes it from here
+    */
+    DLLLOCAL const QoreValue& getValue() const;
+
+    //! Returns true if the value of the case is computed when the parse is committed and has not been computed yet
+    DLLLOCAL bool hasPendingValue() const;
 };
 
 class SwitchStatement : public AbstractStatement {
@@ -208,6 +225,12 @@ public:
 
     DLLLOCAL virtual void parseCommit(QoreProgram* pgm);
 
+    //! Computes the case values that wait for the commit of the parse, and makes the checks that need them
+    /** Called by the commit when the constants have their values, with no lock held.  An error is added to the parse
+        exceptions of the Program; the case has no value then, and matching it evaluates its expression again
+    */
+    DLLLOCAL void commitCaseValues(QoreProgram* pgm);
+
 private:
     //! Precomputed constant ASCII string case for fast AST matching via QoreSwitchStringValue (qore#8806)
     struct StringCase {
@@ -229,6 +252,15 @@ private:
     bool has_ascii_string_cases = false;
     //! see noMatchIsPossible(); set when the statement is parse-initialized
     bool no_match_possible = false;
+    //! the Program whose commit computes the case values; nullptr if none waits for it
+    QoreProgram* commit_pgm = nullptr;
+    //! the key of the statement in the list of the Program (qore_program_private::deferSwitch())
+    std::pair<uint64_t, uint64_t> commit_key;
+    //! the type of the switch expression, if commit_pgm is set
+    const QoreTypeInfo* commit_type_info = nullptr;
+    //! the class (nullptr outside of a class) and the namespace of the code, if commit_pgm is set
+    const qore_class_private* commit_class = nullptr;
+    qore_ns_private* commit_ns = nullptr;
 
     //! Precomputes constant ASCII string case metadata after parseInitImpl() resolves case values (qore#8806)
     DLLLOCAL void buildStringCaseTable();

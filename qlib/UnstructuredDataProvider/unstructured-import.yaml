@@ -1,0 +1,9 @@
+# Copyright 2026 Qore Technologies, s.r.o.
+documents:
+  - name: UnstructuredPlatform
+    source: https://platform-api.transform.unstructured.io/openapi.json
+    output: unstructured-platform-openapi.json
+    manifest: UnstructuredDataProvider:UnstructuredPlatformManifest::Manifest
+    provenance: UnstructuredPlatformSchema.qc
+    drift: UnstructuredDataProvider:UnstructuredPlatformSchema::getActionSet()
+    json: true

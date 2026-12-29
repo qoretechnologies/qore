@@ -19,7 +19,7 @@ documents:
       - reason: >-
           Bitbucket documents "page" and "pagelen" on its shared pagination page
           (developer.atlassian.com/cloud/bitbucket/rest/intro/#pagination) rather than per endpoint, and
-          declares them on 3 of the 331 operations in this document - the three code-search endpoints.
+          omits them from the collections below.
           "GET /user/workspaces" is the same: it answers a "{values, page, pagelen, size}" envelope and
           declares neither argument.
           Every collection here accepts them. Without this repair a generated listing cannot ask for the
@@ -56,3 +56,159 @@ documents:
               type: integer
               minimum: 1
               maximum: 100
+      - reason: >-
+          On 2026-12-27 the workspace code search operation described the JSON body in prose but
+          omitted requestBody. Check the entire operation so an upstream change requires review.
+          https://developer.atlassian.com/cloud/bitbucket/rest/api-group-workspaces/#api-workspaces-workspace-codesearch-post
+        replace_values:
+          - pointer: '#/paths/~1workspaces~1{workspace}~1codesearch/post'
+            expected:
+              tags: &search_tags
+              - Workspaces
+              description: &search_description "Search code across the repositories in a workspace.\n\nResults only include repositories\
+                \ that you have access to.\n\n```\ncurl https://api.bitbucket.org/2.0/workspaces/my-workspace/codesearch\
+                \ \\\n    -u my-email:my-api-token \\\n    --request POST \\\n    --header 'Content-Type:\
+                \ application/json' \\\n    --data '{\n        \"query\": {\n            \"search_term\":\
+                \ \"logr\",\n            \"filters\": { \"attribute\": \"language\", \"eq\": \"go\" }\n  \
+                \      },\n        \"config\": {\n            \"max_results\": 10\n        }\n    }'\n```\n\
+                \n#### Request body\n\nSend the request body as JSON, with `Content-Type: application/json`.\n\
+                \n* `query.search_term` (required): the text to search for. It can't be\n  blank and can be\
+                \ up to 1024 characters.\n* `query.filters`: narrows the search. See \"Filters\".\n* `config.max_results`:\
+                \ the maximum number of results per page, as an\n  integer from 1 to 100. The default is 50.\n\
+                * `request_id` and `pagination.next_cursor`: get the next page of\n  results. See \"Pagination\"\
+                .\n\n#### Filters\n\nUse `query.filters` to narrow a search. For example, to search for\n\
+                `logr` only in Go files whose path matches `cmd/*/main.go`:\n\n```\n{\n    \"query\": {\n\
+                \        \"search_term\": \"logr\",\n        \"filters\": {\n            \"and\": [\n    \
+                \            { \"attribute\": \"language\", \"eq\": \"go\" },\n                { \"attribute\"\
+                : \"path\", \"wildcard\": \"cmd/*/main.go\" }\n            ]\n        }\n    }\n}\n```\n\n\
+                A filter names an `attribute` and exactly one operator:\n\n* `eq` matches a value. It works\
+                \ with every attribute and isn't\n  case-sensitive.\n* `wildcard` matches a pattern, and works\
+                \ only with `path` and\n  `repository`. In a pattern, `*` matches any run of characters and\n\
+                \  `?` matches one character. A pattern must match the whole value. It's\n  case-sensitive\
+                \ on `path`, but not on `repository`.\n\nThese attributes are supported:\n\n* `repository`:\
+                \ a repository slug, such as `my-repo`. Use a wildcard\n  such as `my-*` to match every slug\
+                \ that starts with `my-`.\n* `path`: with `eq`, a value such as `src/main` matches any path\
+                \ that\n  contains those folder or file names in that order, such as\n  `app/src/main/App.java`.\
+                \ Each name must match in full. With\n  `wildcard`, the pattern must match the whole file\
+                \ path, such as\n  `*/main.go`.\n* `language`: a language name, such as `go`, `python`, or\n\
+                \  `javascript`. To filter by file extension, use `extension`.\n* `extension`: a file extension\
+                \ without the dot, such as `go` or `py`.\n* `project`: a project key or name.\n* `branches`:\
+                \ by default, only the default branch is searched. Set\n  `branches` to `\"true\"` to search\
+                \ all indexed branches. `\"true\"` is\n  the only accepted value.\n* `forks`: by default,\
+                \ results include forks. Set `forks` to `\"true\"`\n  to get results from forks only, or to\
+                \ `\"false\"` to leave forks out.\n\n`branches` and `forks` must be the only filter in `query.filters`.\
+                \ You\ncan't combine them with other filters.\n\nCombine filters with `and`, `or`, and `not`,\
+                \ nested up to 3 levels\ndeep. This filter uses all 3 levels:\n\n```\n{\n    \"and\": [\n\
+                \        { \"or\": [\n            { \"not\": { \"attribute\": \"language\", \"eq\": \"python\"\
+                \ } }\n        ] },\n        { \"attribute\": \"extension\", \"eq\": \"go\" }\n    ]\n}\n\
+                ```\n\n#### Pagination\n\nTo get the next page of results, repeat the request with the same\n\
+                `query.search_term` and `query.filters`, and add:\n\n* `request_id`: the `id` from the previous\
+                \ response.\n* `pagination.next_cursor`: the `pagination.next_cursor` from the\n  previous\
+                \ response.\n\nIf `query.search_term` or `query.filters` changes, including the order\nof\
+                \ items inside `and` and `or`, the request returns `400`. You can\nchange `config.max_results`\
+                \ between pages. Repeat until\n`pagination.has_more` is `false`.\n\n```\n{\n    \"query\"\
+                : { \"search_term\": \"logr\" },\n    \"config\": { \"max_results\": 10 },\n    \"request_id\"\
+                : \"550e8400-e29b-41d4-a716-446655440000\",\n    \"pagination\": { \"next_cursor\": \"eyJlbnRyaWVzIjpbeyJsZXhpY2FsS2V5Ijoi...\"\
+                \ }\n}\n```\n\n#### Response\n\nThe response contains these fields:\n\n* `id`, `pagination.next_cursor`,\
+                \ `pagination.has_more`\n* `repositories[]`: `url`, `host`, `ns`, `name`\n* `matched_files[]`:\
+                \ `path`, `name`, `language`, `url`, `repositoryId`,\n  `version` (the commit hash), `branch_or_tag_name`,\
+                \ `is_default_branch`\n* `matched_files[].matched_chunks[]`: `source_code`, `line_range`,\n\
+                \  `matched_line_numbers`, `matched_ranges`\n* `metadata.total_count`: an approximate number\
+                \ of results. Only the\n  first page has a usable value.\n\n`branch_or_tag_name` and `is_default_branch`\
+                \ are left out when they\naren't known, and `language` can be `null`.\n\nLine numbers start\
+                \ at 1, and `line_range.end` is the last line of the\nchunk. Each `matched_ranges` entry is\
+                \ `[line, start_column,\nend_column]`, where `line` is the line number in the file, the columns\n\
+                start at 0, and `end_column` is exclusive.\n\n`matched_line_numbers` and `matched_ranges`\
+                \ mark where a search term\nappears as a whole word in the chunk. They can be empty even when\
+                \ the\nchunk matched.\n\nFields not listed here can change without notice. Treat `id` and\n\
+                `pagination.next_cursor` as opaque values."
+              summary: Search code in a workspace
+              responses: &search_responses
+                '200':
+                  description: The search results.
+                '400':
+                  description: The request body is invalid. For example, `query.search_term` is missing or
+                    blank, a filter isn't supported or is nested too deeply, or the next page was requested
+                    with a different `query.search_term` or `query.filters`.
+                  content:
+                    application/json:
+                      schema:
+                        $ref: '#/components/schemas/error'
+                '401':
+                  description: The request wasn't authenticated.
+                  content:
+                    application/json:
+                      schema:
+                        $ref: '#/components/schemas/error'
+                '403':
+                  description: You aren't a member of the workspace, the authentication method isn't supported,
+                    or the credential is missing a required scope.
+                  content:
+                    application/json:
+                      schema:
+                        $ref: '#/components/schemas/error'
+                '404':
+                  description: A workspace doesn't exist at this location.
+                  content:
+                    application/json:
+                      schema:
+                        $ref: '#/components/schemas/error'
+              security: &search_security
+              - oauth2:
+                - repository
+              - basic: []
+              - api_key: []
+              x-atlassian-oauth2-scopes: &id004
+              - state: Current
+                scheme: oauth2
+                scopes:
+                - read:repository:bitbucket
+                - read:workspace:bitbucket
+              x-atlassian-auth-types: &id005
+              - forge-oauth2
+              - api-token
+            replacement:
+              tags: *search_tags
+              description: *search_description
+              summary: Search code in a workspace
+              responses: *search_responses
+              security: *search_security
+              x-atlassian-oauth2-scopes: *id004
+              x-atlassian-auth-types: *id005
+              requestBody:
+                required: true
+                content:
+                  application/json:
+                    schema:
+                      type: object
+                      properties:
+                        query:
+                          type: object
+                          properties:
+                            search_term:
+                              type: string
+                              minLength: 1
+                              maxLength: 1024
+                              pattern: \S
+                            filters:
+                              type: object
+                              additionalProperties: true
+                          required:
+                          - search_term
+                        config:
+                          type: object
+                          properties:
+                            max_results:
+                              type: integer
+                              minimum: 1
+                              maximum: 100
+                              default: 50
+                        request_id:
+                          type: string
+                        pagination:
+                          type: object
+                          properties:
+                            next_cursor:
+                              type: string
+                      required:
+                      - query

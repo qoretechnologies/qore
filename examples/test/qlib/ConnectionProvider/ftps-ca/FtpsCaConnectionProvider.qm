@@ -1,0 +1,48 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#! connection provider of FtpsCaTrustOptions.qtest: FTPS connections for conn:// file locations
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%requires ConnectionProvider
+
+module FtpsCaConnectionProvider {
+    version = "1.0";
+    desc = "test connection provider with FTPS connections";
+    author = "Qore Technologies, s.r.o.";
+    license = "MIT";
+}
+
+#! Returns a connection to the server of the test, which gives the URL and the CA files in environment variables
+/*  The module is loaded into a Program of its own, whose ENV hash does not have a value that the running test set
+    with setenv(), so getenv() is used
+*/
+public ConnectionProvider::AbstractConnection sub get_mod_connection(string name) {
+    *hash<string, ConnectionProvider::AbstractConnection> conns = get_mod_connections();
+    *ConnectionProvider::AbstractConnection rv = conns{name};
+    if (!rv) {
+        throw "CONNECTION-ERROR", sprintf("unknown connection %y", name);
+    }
+    return rv;
+}
+
+public *hash<string, ConnectionProvider::AbstractConnection> sub get_mod_connections() {
+    *string url = getenv("FTPS_CA_TEST_URL");
+    *string ca_file = getenv("FTPS_CA_TEST_FILE");
+    *string other_file = getenv("FTPS_CA_TEST_OTHER_FILE");
+    if (!url || !ca_file || !other_file) {
+        return;
+    }
+    hash<string, hash<auto>> opts = {
+        "ca-file": {"ssl_ca_file": ca_file},
+        "ca-data": {"ssl_ca_cert_data": ReadOnlyFile::readTextFile(ca_file)},
+        "other-ca": {"ssl_ca_file": other_file},
+        "no-ca": {},
+    };
+    hash<string, ConnectionProvider::AbstractConnection> rv();
+    foreach hash<auto> i in (opts.pairIterator()) {
+        rv{i.key} = new ConnectionProvider::FtpConnection(i.key, i.key, url, {"monitor": False}, i.value);
+    }
+    return rv;
+}

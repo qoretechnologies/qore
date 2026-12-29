@@ -1,0 +1,158 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright 2026 Qore Technologies, s.r.o.
+#
+# Permission is hereby granted, free of charge, to any person obtaining a
+# copy of this software and associated documentation files (the "Software"),
+# to deal in the Software without restriction, including without limitation
+# the rights to use, copy, modify, merge, publish, distribute, sublicense,
+# and/or sell copies of the Software, and to permit persons to whom the
+# Software is furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in
+# all copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+# FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+# DEALINGS IN THE SOFTWARE.
+
+%modern
+%enable-all-warnings
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires dataframe
+
+%exec-class DataFrameWithoutReflectionTest
+
+#! The code of the host and of a tenant
+const Code = "
+hash<DataProviderExpression> sub make_condition(string op, string field, auto value) {
+    return <DataProviderExpression>{
+        'exp': op,
+        'args': (<DataProviderFieldReference>{'field': field}, value),
+    };
+}
+
+class CopyProcessor inherits AbstractDataProcessor {
+    private bool supportsBulkApiImpl() {
+        return True;
+    }
+    private auto processRecordImpl(auto rec) {
+        return rec;
+    }
+    private *hash<auto> processRecordsBulkImpl(hash<auto> records) {
+        return records;
+    }
+    private *AbstractDataProviderType getExpectedTypeImpl() {
+    }
+    private *AbstractDataProviderType getReturnTypeImpl() {
+    }
+}
+
+list<auto> sub describe(auto df) {
+    return (df.className(), df.toRecords());
+}
+
+list<auto> sub run(string what, auto df) {
+    switch (what) {
+        case 'mask':
+            return describe(ColumnarExpressionFilter::filterDataFrame(df, make_condition('==', 'id', 2)));
+        case 'buffer mask':
+            return describe(ColumnarExpressionFilter::filterDataFrame(df, make_condition('==', 'id', 2n)));
+        case 'rows':
+            return describe(ColumnarExpressionFilter::filterDataFrame(df, <DataProviderExpression>{
+                'exp': '==',
+                'args': (<DataProviderExpression>{
+                    'exp': 'length',
+                    'args': (<DataProviderFieldReference>{'field': 'name'},),
+                }, 2),
+            }));
+        case 'no rows':
+            return describe(ColumnarExpressionFilter::filterDataFrame(df, make_condition('==', 'id', 9n)));
+        case 'group': {
+            QoreGroupByProcessor group({'group_by': 'name', 'aggregates': 'last=last(id)'});
+            group.processRecordsShape(df, DataProviderShape::DataFrameBlock);
+            return describe(group.flushAndCollect()[0]);
+        }
+        case 'bulk':
+            return describe((new CopyProcessor()).processRecordsShape(df, DataProviderShape::DataFrameBlock));
+    }
+    throw 'TEST-ERROR', what;
+}
+";
+
+#! The restrictions of a Program that runs a tenant's code
+const Restricted = (PO_LOCKDOWN & ~(PO_NO_MODULES | PO_NO_THREAD_CLASSES | PO_NO_NETWORK | PO_NO_DATABASE))
+    | PO_NO_UNCONTROLLED_APIS | PO_NO_EMBEDDED_LOGIC | PO_NO_THREAD_CONTROL | PO_NO_PROCESS_CONTROL
+    | PO_NO_INHERIT_USER_CLASSES | PO_NO_INHERIT_USER_FUNC_VARIANTS | PO_NO_INHERIT_GLOBAL_VARS
+    | PO_NO_INHERIT_USER_HASHDECLS | PO_NO_INHERIT_PROGRAM_DATA;
+
+#! The library makes a DataFrame like the one that it gets, also if the host lent it to a tenant (qore#9939)
+class DataFrameWithoutReflectionTest inherits QUnit::Test {
+    private {
+        const Records = (
+            {"id": 1, "name": "x"},
+            {"id": 2, "name": "yy"},
+            {"id": 3, "name": "z"},
+        );
+
+        #! What is done with the DataFrame, and the records of the result
+        const Expected = {
+            "mask": (Records[1],),
+            "buffer mask": (Records[1],),
+            "rows": (Records[1],),
+            "no rows": (),
+            "group": ({"name": "x", "last": 1}, {"name": "yy", "last": 2}, {"name": "z", "last": 3}),
+            "bulk": Records,
+        };
+
+        Program host;
+        Program tenant;
+    }
+
+    constructor() : Test("DataFrameWithoutReflection", "1.0", \ARGV) {
+        addTestCase("a DataFrame of the host", \lentTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        host = makeProgram(0);
+        tenant = makeProgram(Restricted);
+    }
+
+    lentTest() {
+        foreach hash<auto> i in (Expected.pairIterator()) {
+            DataFrame::DataFrame df(Records);
+            list<auto> expected = ("DataFrame", i.value);
+            assertEq(expected, host.callFunction("run", i.key, df), i.key + ": host");
+            assertEq(expected, tenant.callFunction("run", i.key, df), i.key + ": tenant");
+        }
+    }
+
+    #! Returns a Program with the code, which is %modern so that it is compiled in the execution modes that compile
+    private Program makeProgram(int restrictions) {
+        Program p(PO_MODERN | PO_NO_CHILD_PO_RESTRICTIONS | restrictions);
+        if (restrictions) {
+            SandboxManager sm();
+            sm.setEnforcementLevel(QSEL_TENANT_ISOLATION);
+            sm.setFilesystemDefaultPolicy(False);
+            sm.setNetworkDefaultPolicy(False);
+            p.setSandboxManager(sm);
+        }
+        map p.loadModule($1), ("DataProvider", "dataframe");
+        if (restrictions) {
+            p.setParseOptions(PO_NO_MODULES);
+            p.disableParseOptions(PO_NO_CHILD_PO_RESTRICTIONS);
+        }
+        p.parse(Code, restrictions ? "tenant" : "host");
+        return p;
+    }
+}

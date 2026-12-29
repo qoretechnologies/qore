@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - schema action requests over loopback HTTP
 
 /** GitHubDataProvider.qtest Copyright 2026 Qore Technologies, s.r.o.
 
@@ -27,6 +28,7 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires Util
 %requires QUnit
+%requires ../../RestActionWire.qm
 %requires DataProvider
 %requires ConnectionProvider
 %requires GitHubDataProvider
@@ -280,6 +282,7 @@ public class GitHubDataProviderTest inherits QUnit::Test {
     constructor() : Test("GitHubDataProviderTest", "1.0") {
         aset = GitHubSchema::getActionSet();
 
+        addTestCase("repository and issue fields over HTTP", \vendorWireTest());
         addTestCase("provenance", \provenanceTest());
         addTestCase("drift agreement", \driftTest());
         addTestCase("action identity", \actionIdentityTest());
@@ -300,8 +303,43 @@ public class GitHubDataProviderTest inherits QUnit::Test {
         addTestCase("a record limit counts matches", \recordLimitTest());
         addTestCase("record create", \recordCreateTest());
         addTestCase("record update", \recordUpdateTest());
+        addTestCase("an issue by its number", \issueIdentityTest());
         addTestCase("a repository is named by owner and name", \repositoryTableTest());
         set_return_value(main());
+    }
+
+    private vendorWireTest() {
+        hash<auto> repo = {"owner": "sample", "repo": "demo"};
+        foreach string action in (("repos-create-for-authenticated-user", "repos-create-in-org")) {
+            hash<auto> options = {"name": "demo", "hash_algorithm": "sha256"};
+            if (action == "repos-create-in-org") {
+                options.org = "sample";
+            }
+            hash<auto> created = RestActionWire::record(aset, action, options, {"name": "demo"}, NOTHING, 201);
+            assertEq("sha256", created.body.hash_algorithm);
+        }
+        hash<auto> req = RestActionWire::record(aset, "repos-list-collaborators",
+            repo + {"permission": "moderate"}, ());
+        assertRegex("permission=moderate", req.path);
+        hash<auto> issue = repo + {"issue_number": 7};
+        hash<auto> status = {"id": 4, "name": "Todo", "category": "planned"};
+        hash<auto> result = {"number": 7, "status": status};
+        req = RestActionWire::record(aset, "issues-create",
+            repo + {"title": "Sample", "status": "Todo", "parent_issue_id": 41}, result, NOTHING, 201);
+        assertEq(41, req.body.parent_issue_id);
+        assertEq("Todo", req.body.status);
+        req = RestActionWire::record(aset, "issues-update", issue + {"status": "Todo"}, result);
+        assertEq("Todo", req.body.status);
+        req = RestActionWire::record(aset, "issues-get", issue, result);
+        assertEq(status, req.answer.status);
+        req = RestActionWire::record(aset, "issues-get", issue, {"number": 7, "status": NULL});
+        assertTrue(req.answer.hasKey("status"));
+        # JSON null decodes to NOTHING while the field remains present.
+        assertNothing(req.answer.status);
+        foreach string action in (("issues-add-assignees", "issues-remove-assignees")) {
+            req = RestActionWire::record(aset, action, issue + {"assignees": ("reader",)}, result);
+            assertEq(status, req.answer.status);
+        }
     }
 
     private provenanceTest() {
@@ -318,7 +356,7 @@ public class GitHubDataProviderTest inherits QUnit::Test {
         assertLt(p.source_size, hstat(GitHubSchema::getSchemaPath()).size,
             "the pruned schema is smaller than the document it was pruned from");
         assertLt(p.source_size / 10, hstat(GitHubSchema::getSchemaPath()).size,
-            "pruning a 12.9 MB description is what makes this module loadable");
+            "pruning a 14.7 MB description is what makes this module loadable");
     }
 
     private driftTest() {
@@ -1177,6 +1215,38 @@ public class GitHubDataProviderTest inherits QUnit::Test {
         AbstractDataProvider releases = table(rest, "releases");
         assertThrows("INVALID-OPERATION", \releases.updateRecords(), ({"name": "x"}, {"id": 1},
             {"owner": "o", "repo": "r"}));
+    }
+
+    # an issue is changed only if the service returned the issue that was asked for (qore#10169)
+    private issueIdentityTest() {
+        FakeGitHubRestClient rest();
+        AbstractDataProvider issues = table(rest, "issues");
+        hash<string, code> writes = {
+            "PATCH": int sub (hash<auto> o) { return issues.updateRecords({"title": "new"}, {"number": 42}, o); },
+        };
+        hash<auto> options = {"owner": "o", "repo": "r", "state": "open"};
+        string uri = "/repos/o/r/issues/42";
+        # with an option that is compared with the record, the record is read first
+        foreach auto id in ((42, "42")) {
+            foreach hash<auto> i in (writes.pairIterator()) {
+                string label = i.key + ": " + id.type();
+                rest.reset();
+                rest.default_response = {"body": {"number": id, "state": "open"}};
+                assertEq(1, i.value(options), label);
+                assertEq(("GET " + uri, i.key + " " + uri), (map $1.method + " " + $1.path, rest.requests), label);
+
+                # another record, which fits the option, and then the record, which does not
+                rest.reset();
+                rest.default_response = {"body": {"number": 43, "state": "open"}};
+                assertThrows("UPDATE-RECORDS-ERROR",
+                    "nothing was written.*table \"issues\".*\"number\" 42$", i.value, options, label);
+                assertEq(("GET " + uri,), (map $1.method + " " + $1.path, rest.requests), label);
+                rest.reset();
+                rest.default_response = {"body": {"number": id, "state": "closed"}};
+                assertEq(0, i.value(options), label);
+                assertEq(("GET " + uri,), (map $1.method + " " + $1.path, rest.requests), label);
+            }
+        }
     }
 
     #! The three read-only tables publish GitHub's own shape and are named by what its paths take

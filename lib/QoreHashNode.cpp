@@ -983,6 +983,12 @@ int qore_hash_private::parseInitHashInitialization(const QoreProgramLocation* lo
         return -1;
     }
 
+    if (args->hasNamedArgs()) {
+        parseException(*loc, "PARSE-TYPE-ERROR", "named arguments are not supported for typed hash initialization");
+        err = -1;
+        return -1;
+    }
+
     if (args->size() > 1) {
         parse_error(*loc, "illegal arguments to typed hash initialization; a single hash argument is expected; %d " \
             "arguments supplied instead", (int)args->size());

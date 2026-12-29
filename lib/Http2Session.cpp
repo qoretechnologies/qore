@@ -44,6 +44,7 @@
 #include "qore/intern/HttpFastRoutes.h"
 #include "qore/intern/AsyncIoControllerPriv.h"
 #include "qore/intern/QC_SocketPollOperation.h"
+#include "qore/intern/QorePollOperationValues.h"
 #include "qore/intern/QoreAsyncIoLogger.h"
 #include "qore/intern/QoreIoUring.h"
 #include "qore/intern/QuicCommon.h"
@@ -484,7 +485,7 @@ Http2Session::~Http2Session() {
     }
     // the credit deferred for streams still open when the session ends is settled with them (issue #5820)
     for (auto& i : deferred_stream_credit) {
-        qore_dbg_stream_credit_stats.settled.fetch_add(i.second, std::memory_order_relaxed);
+        qore_dbg_stream_credit_settled(i.second);
     }
 #endif
     // No io_uring cleanup needed here — PendingRead holds a weak_ptr<Http2Session>,
@@ -1048,10 +1049,15 @@ int Http2Session::submitResponseImpl(int32_t stream_id, int status_code,
     // Lock only for nghttp2 API calls and session state access
     std::lock_guard<std::recursive_mutex> lg(m);
 
+    if (stream_id <= 0) {
+        xsink->raiseException("HTTP2-ERROR", "cannot submit a response on stream %d: invalid stream ID", stream_id);
+        return -1;
+    }
+
     // a stream that nghttp2 no longer knows was closed (reset) before the response: nghttp2 would drop the response
     // when it sends it, and the response's body and data provider, which onStreamCloseCallback() releases for the
     // streams it closes, would be kept for the session's lifetime
-    if (!nghttp2_session_find_stream(session, stream_id)) {
+    if (!isStreamOpenLocked(stream_id)) {
         printd(5, "submitResponse() stream_id=%d closed before the response; not sent\n", stream_id);
         return 0;
     }
@@ -1082,8 +1088,16 @@ int Http2Session::submitResponseImpl(int32_t stream_id, int status_code,
         pending_body_data[stream_id] = BodyData(body, body_len);
     }
 
-    int rv = nghttp2_submit_response(session, stream_id, nva.data(), nva.size(), data_prd);
+    int rv;
+    try {
+        rv = submitResponseLocked(stream_id, nva, data_prd);
+    } catch (...) {
+        pending_body_data.erase(stream_id);
+        throw;
+    }
     if (rv != 0) {
+        // a later response on the stream does not send this body
+        pending_body_data.erase(stream_id);
         xsink->raiseException("HTTP2-ERROR", "failed to submit response: %s",
             nghttp2_strerror(rv));
         return -1;
@@ -1149,8 +1163,13 @@ int Http2Session::submitResponseStreaming(int32_t stream_id, int status_code,
     // Lock only for nghttp2 API calls and session state access
     std::lock_guard<std::recursive_mutex> lg(m);
 
+    if (stream_id <= 0) {
+        xsink->raiseException("HTTP2-ERROR", "cannot submit a response on stream %d: invalid stream ID", stream_id);
+        return -1;
+    }
+
     // a stream that nghttp2 no longer knows was closed (reset) before the response; see submitResponseImpl()
-    if (!nghttp2_session_find_stream(session, stream_id)) {
+    if (!isStreamOpenLocked(stream_id)) {
         printd(5, "submitResponseStreaming() stream_id=%d closed before the response; not sent\n", stream_id);
         return 0;
     }
@@ -1162,8 +1181,7 @@ int Http2Session::submitResponseStreaming(int32_t stream_id, int status_code,
         return -1;
     }
 
-    int rv = nghttp2_submit_response(session, stream_id, nva.data(), nva.size(),
-        &provider_ctx->provider);
+    int rv = submitResponseLocked(stream_id, nva, &provider_ctx->provider);
     if (rv != 0) {
         xsink->raiseException("HTTP2-ERROR", "failed to submit streaming response: %s",
             nghttp2_strerror(rv));
@@ -1500,6 +1518,230 @@ void qore_http_stream_wake_socket(const std::string& sock_hash) {
 }
 
 namespace {
+//! the wake-ups deferred on this thread (HttpStreamWakeDeferral)
+struct HttpStreamWakeDeferralState {
+    int depth = 0;
+    //! the socket of the outermost deferral, whose wake-ups are dropped, if any
+    const std::string* own_hash = nullptr;
+    //! set if the outermost deferral was made in a callback: every wake-up is dropped
+    bool in_callback = false;
+    std::vector<std::string> hashes;
+};
+thread_local HttpStreamWakeDeferralState http_stream_wake_deferral;
+}
+
+HttpStreamWakeDeferral::HttpStreamWakeDeferral(const std::string* own_hash, bool in_callback)
+        : outer(!http_stream_wake_deferral.depth) {
+    if (outer) {
+        http_stream_wake_deferral.own_hash = own_hash;
+        http_stream_wake_deferral.in_callback = in_callback;
+    }
+    ++http_stream_wake_deferral.depth;
+}
+
+HttpStreamWakeDeferral::~HttpStreamWakeDeferral() {
+    assert(http_stream_wake_deferral.depth > 0);
+    if (--http_stream_wake_deferral.depth || !outer) {
+        return;
+    }
+    std::vector<std::string> hashes;
+    hashes.swap(http_stream_wake_deferral.hashes);
+    http_stream_wake_deferral.own_hash = nullptr;
+    http_stream_wake_deferral.in_callback = false;
+    for (const std::string& h : hashes) {
+        try {
+            qore_http_stream_wake_socket(h);
+        } catch (...) {
+            // the credit is sent with the next event on the connection
+            assert(false);
+        }
+    }
+}
+
+bool HttpStreamWakeDeferral::defer(const std::string& sock_hash) {
+    HttpStreamWakeDeferralState& st = http_stream_wake_deferral;
+    if (!st.depth) {
+        return false;
+    }
+    // the I/O thread sends the credit of its own socket itself when the deferral ends
+    if (!st.in_callback && (!st.own_hash || sock_hash != *st.own_hash)
+            && std::find(st.hashes.begin(), st.hashes.end(), sock_hash) == st.hashes.end()) {
+        st.hashes.push_back(sock_hash);
+    }
+    return true;
+}
+
+void HttpStreamAdvanceBudget::noteLimit(size_t limit) {
+    size_t b = limit > SIZE_MAX / 2 ? SIZE_MAX : limit * 2;
+    std::lock_guard<std::mutex> lg(m);
+    if (b > budget) {
+        budget = b;
+    }
+}
+
+void HttpStreamAdvanceBudget::addClient() {
+    std::lock_guard<std::mutex> lg(m);
+    in_progress.reserve(clients + 1);
+    ++clients;
+}
+
+bool HttpStreamAdvanceBudget::request(const std::shared_ptr<Client>& client, size_t bytes) {
+    std::lock_guard<std::mutex> lg(m);
+    // the messages in progress, in the order of their first request; the entries of clients that are gone are
+    // removed on the way (a client being destroyed gives its advance back with removeClient())
+    Entry* entry = nullptr;
+    bool oldest = false;
+    bool first = true;
+    for (auto i = in_progress.begin(); i != in_progress.end();) {
+        if (i->client == client.get()) {
+            entry = &*i;
+            oldest = first;
+            break;
+        }
+        if (i->ref.expired()) {
+            if (i->waiting) {
+                --waiting;
+            }
+            i = in_progress.erase(i);
+            continue;
+        }
+        first = false;
+        ++i;
+    }
+    if (!entry) {
+        // there is room for each client added (addClient()), so this does not allocate
+        assert(in_progress.size() < in_progress.capacity());
+        oldest = in_progress.empty();
+        in_progress.emplace_back(client.get(), client);
+        entry = &in_progress.back();
+    }
+    // the oldest message always advances, up to its message limit (the frame state refuses a larger message)
+    if (oldest || (advanced <= budget && bytes <= budget - advanced)) {
+        advanced += bytes;
+#ifdef DEBUG
+        qore_dbg_ws_advanced(static_cast<int64_t>(bytes));
+#endif
+        if (entry->waiting) {
+            entry->waiting = false;
+            --waiting;
+        }
+        return true;
+    }
+    if (!entry->waiting) {
+        entry->waiting = true;
+        ++waiting;
+    }
+    return false;
+}
+
+void HttpStreamAdvanceBudget::endMessage(const Client* client) {
+    bool ask;
+    {
+        std::lock_guard<std::mutex> lg(m);
+        // the next oldest message may advance above the budget now
+        ask = removeLocked(client) && markWaitingLocked();
+    }
+    if (ask) {
+        retry();
+    }
+}
+
+void HttpStreamAdvanceBudget::release(size_t bytes) {
+    bool ask;
+    {
+        std::lock_guard<std::mutex> lg(m);
+        assert(bytes <= advanced);
+#ifdef DEBUG
+        qore_dbg_ws_advanced(-static_cast<int64_t>(std::min(bytes, advanced)));
+#endif
+        advanced -= std::min(bytes, advanced);
+        ask = markWaitingLocked();
+    }
+    if (ask) {
+        retry();
+    }
+}
+
+void HttpStreamAdvanceBudget::endClient(const Client* client, size_t bytes) {
+    bool ask;
+    {
+        std::lock_guard<std::mutex> lg(m);
+        assert(bytes <= advanced);
+#ifdef DEBUG
+        qore_dbg_ws_advanced(-static_cast<int64_t>(std::min(bytes, advanced)));
+#endif
+        advanced -= std::min(bytes, advanced);
+        removeLocked(client);
+        ask = markWaitingLocked();
+    }
+    if (ask) {
+        retry();
+    }
+}
+
+void HttpStreamAdvanceBudget::removeClient(const Client* client, size_t bytes) {
+    {
+        std::lock_guard<std::mutex> lg(m);
+        assert(clients);
+        --clients;
+    }
+    endClient(client, bytes);
+}
+
+bool HttpStreamAdvanceBudget::markWaitingLocked() {
+    if (!waiting) {
+        return false;
+    }
+    for (Entry& e : in_progress) {
+        if (e.waiting) {
+            e.ask = true;
+        }
+    }
+    return true;
+}
+
+bool HttpStreamAdvanceBudget::removeLocked(const Client* client) {
+    // the client is found by its address, as its weak reference has expired when it is being destroyed
+    bool first = true;
+    for (auto i = in_progress.begin(); i != in_progress.end(); ++i) {
+        if (i->client == client) {
+            if (i->waiting) {
+                --waiting;
+            }
+            in_progress.erase(i);
+            return first;
+        }
+        if (!i->ref.expired()) {
+            first = false;
+        }
+    }
+    return false;
+}
+
+void HttpStreamAdvanceBudget::retry() {
+    // one client at a time, without the lock: a client asked takes the lock again (request()); a client marked by
+    // another call meanwhile is asked by this loop or by that call's
+    while (true) {
+        std::shared_ptr<Client> c;
+        {
+            std::lock_guard<std::mutex> lg(m);
+            for (Entry& e : in_progress) {
+                if (e.ask) {
+                    e.ask = false;
+                    if ((c = e.ref.lock())) {
+                        break;
+                    }
+                }
+            }
+        }
+        if (!c) {
+            return;
+        }
+        c->retryAdvance();
+    }
+}
+
+namespace {
 //! the item data that QueueItemConsumeHook::measure() took on this thread, to be reported by consumed()
 thread_local std::vector<std::pair<std::shared_ptr<QoreConsumeHook>, size_t>> queue_item_credit;
 }
@@ -1576,6 +1818,36 @@ void Http2Session::setStreamCreditOnConsume(int32_t stream_id) {
     }
 }
 
+size_t Http2Session::setStreamCreditByHook(int32_t stream_id) {
+    std::lock_guard<std::recursive_mutex> lg(m);
+    Http2StreamInfo* stream = getStream(stream_id);
+    if (!stream) {
+        return 0;
+    }
+    // the data received from now on has its stream credit deferred (onDataChunkRecvCallback()).  The data buffered
+    // that was credited when it arrived comes first: that which arrived before the deferral began; the stream credit
+    // of the rest is deferred (from the request of a WebSocket stream on), and the hook grants it
+    size_t held = stream->body.size();
+    size_t deferred = 0;
+    if (stream->credit_on_consume) {
+        auto i = deferred_stream_credit.find(stream_id);
+        if (i != deferred_stream_credit.end()) {
+            deferred = std::min(held, i->second);
+        }
+    }
+    stream->credit_on_consume = true;
+    stream->credit_by_hook = true;
+    return held - deferred;
+}
+
+std::shared_ptr<HttpStreamAdvanceBudget> Http2Session::getWebSocketAdvanceBudget() {
+    std::lock_guard<std::recursive_mutex> lg(m);
+    if (!ws_advance_budget) {
+        ws_advance_budget = std::make_shared<HttpStreamAdvanceBudget>(WS_DEFAULT_MAX_FRAME_SIZE);
+    }
+    return ws_advance_budget;
+}
+
 bool Http2Session::failStream(int32_t stream_id, const char* err, const std::string& desc) {
     std::lock_guard<std::recursive_mutex> lg(m);
     Http2StreamInfo* stream = getStream(stream_id);
@@ -1614,7 +1886,7 @@ size_t Http2Session::creditConsumedStreamData(int32_t stream_id, size_t len) {
         deferred_stream_credit.erase(i);
     }
 #ifdef DEBUG
-    qore_dbg_stream_credit_stats.credited.fetch_add(take, std::memory_order_relaxed);
+    qore_dbg_stream_credit_credited(take);
 #endif
     // a stream that has closed takes no stream credit; nghttp2 refuses it, which is not an error here
     if (session) {
@@ -2147,8 +2419,9 @@ BinaryNode* Http2Session::takeStreamData(int32_t stream_id, size_t max_bytes, Ex
     it->second->body.erase(it->second->body.begin(), it->second->body.begin() + take);
     // a caller that hands the data to its consumer directly (not through a Channel or Queue with a consume hook)
     // has it consumed now: its deferred stream credit is granted (issue #5820); the I/O thread sends the update
-    if (credit_deferred && it->second->credit_on_consume && creditConsumedStreamData(stream_id, take)
-            && credit_due) {
+    // the data of a stream whose frame state's hook grants the credit is credited by the hook (setStreamCreditByHook())
+    if (credit_deferred && it->second->credit_on_consume && !it->second->credit_by_hook
+            && creditConsumedStreamData(stream_id, take) && credit_due) {
         *credit_due = true;
     }
     // the last data of a closed tunnel whose dispatch has returned: nothing needs its record any more (qore#7770);
@@ -2156,6 +2429,8 @@ BinaryNode* Http2Session::takeStreamData(int32_t stream_id, size_t max_bytes, Ex
     if (is_server && it->second->is_connect && it->second->tunnel_released && it->second->body.empty()
             && it->second->state == Http2StreamState::Closed) {
         printd(5, "takeStreamData(%d) removing the closed CONNECT tunnel\n", stream_id);
+        ws_close_records->remove(stream_id);
+        boundTunnelResetLocked(stream_id);
         streams.erase(it);
     }
     return rv;
@@ -2531,6 +2806,15 @@ bool Http2Session::isStreamClosed(int32_t stream_id) const {
     return it->second->state == Http2StreamState::Closed;
 }
 
+bool Http2Session::isRequestStreamGone(int32_t stream_id) const {
+    std::lock_guard<std::recursive_mutex> lg(m);
+    // streams does not tell: without the headers-only mode, a request that was taken has no entry there although its
+    // response is still to be sent.  -1: nghttp2 has no such stream: it was closed, or the client has not opened it
+    return is_server && session && (stream_id & 1)
+        && stream_id <= nghttp2_session_get_last_proc_stream_id(session)
+        && nghttp2_session_get_stream_local_close(session, stream_id) == -1;
+}
+
 bool Http2Session::isStreamRemoteClosed(int32_t stream_id) const {
     std::lock_guard<std::recursive_mutex> lg(m);
     if (!session) {
@@ -2600,6 +2884,8 @@ void Http2Session::cleanupStream(int32_t stream_id) {
             // the record of a reset by the peer is kept: the tunnel is still served after its dispatch, and its next
             // send reports the reset (and removes the record)
             streams.erase(it);
+            ws_close_records->remove(stream_id);
+            boundTunnelResetLocked(stream_id);
             return;
         }
         if (it->second->is_connect) {
@@ -2629,8 +2915,13 @@ void Http2Session::cleanupStream(int32_t stream_id) {
         streams.erase(it);
     }
     // the handler is done with the stream, so it sends nothing more on it: the record of a reset by the peer is not
-    // needed any more (handlers that outlive their streams learn of resets from takePendingPeerResetReports())
-    peer_reset_streams.erase(stream_id);
+    // needed any more (handlers that outlive their streams learn of resets from takePendingPeerResetReports()); but for
+    // a tunnel, which is still served: its next send reports the reset, also if the stream closed before this
+    if (std::find(tunnel_resets.begin(), tunnel_resets.end(), stream_id) == tunnel_resets.end()) {
+        peer_reset_streams.erase(stream_id);
+    }
+    // a tunnel whose stream closed before its request was handed over
+    ws_close_records->remove(stream_id);
 }
 
 void Http2Session::setStreamBodyConsumer(int32_t stream_id) {
@@ -2666,7 +2957,26 @@ void Http2Session::releaseTunnelConsumer(int32_t stream_id) {
     it->second->body.clear();
     if (it->second->tunnel_released && it->second->state == Http2StreamState::Closed) {
         printd(5, "releaseTunnelConsumer(%d) removing the closed CONNECT tunnel\n", stream_id);
+        ws_close_records->remove(stream_id);
+        boundTunnelResetLocked(stream_id);
         streams.erase(it);
+    }
+}
+
+void Http2Session::boundTunnelResetLocked(int32_t stream_id) {
+    if (!peer_reset_streams.count(stream_id)) {
+        return;
+    }
+    try {
+        tunnel_resets.push_back(stream_id);
+    } catch (const std::bad_alloc&) {
+        peer_reset_streams.erase(stream_id);
+        return;
+    }
+    if (tunnel_resets.size() > MaxTunnelResets) {
+        // no effect if a send has reported the reset and removed its record
+        peer_reset_streams.erase(tunnel_resets.front());
+        tunnel_resets.pop_front();
     }
 }
 
@@ -3490,6 +3800,9 @@ int Http2Session::onDataChunkRecvCallback(nghttp2_session* session, uint8_t flag
         printd(5, "onDataChunkRecvCallback: discarding %zu bytes of oversized body on stream %d\n", len, stream_id);
     } else if (stream) {
         stream->body.insert(stream->body.end(), data, data + len);
+        if (h2->is_server && stream->is_connect && len) {
+            stream->last_data_us = q_get_monotonic_us();
+        }
         if (!h2->is_server && !stream->is_connect) {
             stream->client_recv_body_bytes += static_cast<int64_t>(len);
         }
@@ -3610,7 +3923,7 @@ int Http2Session::onStreamCloseCallback(nghttp2_session* session, int32_t stream
         auto dit = h2->deferred_stream_credit.find(stream_id);
         if (dit != h2->deferred_stream_credit.end()) {
 #ifdef DEBUG
-            qore_dbg_stream_credit_stats.settled.fetch_add(dit->second, std::memory_order_relaxed);
+            qore_dbg_stream_credit_settled(dit->second);
 #endif
             h2->deferred_stream_credit.erase(dit);
         }
@@ -3660,6 +3973,9 @@ int Http2Session::onStreamCloseCallback(nghttp2_session* session, int32_t stream
                 h2->pending_peer_reset_reports.push_back(stream_id);
             }
         }
+        // without the headers-only mode, a tunnel that was completed before is handed over as a copy, and its record is
+        // not marked as dispatched (takeCompletedStream())
+        const bool tunnel_completed = stream->is_connect && stream->marked_complete && !h2->headers_only_mode;
         // Mark as complete even if there was an error (including RST_STREAM without headers)
         stream->body_complete = true;
         h2->markStreamComplete(stream_id);
@@ -3683,6 +3999,20 @@ int Http2Session::onStreamCloseCallback(nghttp2_session* session, int32_t stream
                         ? (h2->is_server && (!info.dispatched || (info.tunnel_released && info.body.empty())))
                         : (!info.dispatched || (info.handler_done && !info.body_consumer))) {
                     h2->saveClientRecvProgressLocked(info);
+                    // the request of the stream is not handed over any more, so nobody releases the record of its
+                    // reset; that of a tunnel that was handed over as a copy is kept, as after a dispatch
+                    if (h2->is_server && !info.dispatched) {
+                        if (tunnel_completed) {
+                            h2->boundTunnelResetLocked(stream_id);
+                        } else {
+                            h2->peer_reset_streams.erase(stream_id);
+                        }
+                    }
+                    // the dispatch of a tunnel has returned; for one that was not dispatched, cleanupStream() does this
+                    if (info.is_connect && info.dispatched) {
+                        h2->ws_close_records->remove(stream_id);
+                        h2->boundTunnelResetLocked(stream_id);
+                    }
                     h2->streams.erase(it);
                 }
             }
@@ -3697,6 +4027,7 @@ int Http2Session::onStreamCloseCallback(nghttp2_session* session, int32_t stream
     h2->stream_taken_total.erase(stream_id);
     h2->endSendRateWaitUnlocked(stream_id);
     h2->streamed_response_rules.erase(stream_id);
+    h2->answered_streams.erase(stream_id);
     h2->app_reset_unsent_streams.erase(stream_id);
 #ifdef DEBUG
     h2->dbg_rst_unsent_streams.erase(stream_id);
@@ -3723,11 +4054,35 @@ int Http2Session::onStreamCloseCallback(nghttp2_session* session, int32_t stream
     return 0;
 }
 
+bool Http2Session::isStreamOpenLocked(int32_t stream_id) const {
+    // nghttp2 can keep closed streams for the priorities of others
+    nghttp2_stream* stream = nghttp2_session_find_stream(session, stream_id);
+    if (!stream) {
+        return false;
+    }
+    // one that is idle has no request
+    const nghttp2_stream_proto_state state = nghttp2_stream_get_state(stream);
+    return state != NGHTTP2_STREAM_STATE_CLOSED && state != NGHTTP2_STREAM_STATE_IDLE;
+}
+
+int Http2Session::submitResponseLocked(int32_t stream_id, const std::vector<nghttp2_nv>& nva,
+        const nghttp2_data_provider* data_prd) {
+    // recorded first, so that nothing is submitted if there is no memory for it; onStreamCloseCallback() removes the
+    // record, so there is none for a stream that is closed already
+    const bool recorded = isStreamOpenLocked(stream_id) && answered_streams.insert(stream_id).second;
+    int rv = nghttp2_submit_response(session, stream_id, nva.data(), nva.size(), data_prd);
+    if (rv && recorded) {
+        answered_streams.erase(stream_id);
+    }
+    return rv;
+}
+
 int Http2Session::checkResponseLocked(int32_t stream_id, int status_code, const std::vector<nghttp2_nv>& nva,
         int64 body_len, QoreHttpResponseBodyRule& rule, ExceptionSink* xsink) {
     Http2StreamInfo* stream = getStream(stream_id);
-    // a second response on the stream would be a malformed message
-    if (stream && stream->response_submitted) {
+    // a second response on the stream would be a malformed message, which nghttp2 does not refuse; the record of the
+    // request can have gone while the response is sent
+    if ((stream && stream->response_submitted) || answered_streams.count(stream_id)) {
         xsink->raiseException("HTTP2-ERROR", "response already submitted for stream %d", stream_id);
         return -1;
     }
@@ -3978,6 +4333,18 @@ ssize_t Http2Session::dataProviderReadCallbackIntern(nghttp2_session* session, i
     return static_cast<ssize_t>(to_copy);
 }
 
+bool Http2Session::hasUnsentStreamData() const {
+    std::lock_guard<std::recursive_mutex> lg(m);
+    // a stream that owes data of the application's calls, the end of its data or its trailers has an entry here.
+    // Nothing takes the entry of a stream whose end was sent (-1: the stream is not open yet)
+    for (const auto& i : pending_body_data) {
+        if (!session || nghttp2_session_get_stream_local_close(session, i.first) != 1) {
+            return true;
+        }
+    }
+    return false;
+}
+
 uint32_t Http2Session::getMaxHeaderListSize() const {
     size_t max_size = sock ? sock->getMaxHeaderSize() : QORE_MAX_HEADER_SIZE;
     return max_size > UINT32_MAX ? UINT32_MAX : static_cast<uint32_t>(max_size);
@@ -4046,6 +4413,13 @@ int Http2Session::onHeaderCallback(nghttp2_session* session, const nghttp2_frame
         stream->connect_protocol = header_value;
         if (header_value == "websocket") {
             stream->stream_type = Http2StreamType::WebSocket;
+            // a server defers the stream credit of a WebSocket stream's data from its request on: the data that
+            // arrives before the handler registers the stream (while it waits for a handler thread, for example) is
+            // then bounded by the stream's window, and its credit is granted as the handler takes the messages made
+            // from it (setStreamCreditByHook()), or by the take of a consumer without a hook (takeStreamData())
+            if (h2->is_server) {
+                stream->credit_on_consume = true;
+            }
         }
         if (http2DebugEnabled()) {
             fprintf(stderr,
@@ -4407,16 +4781,20 @@ QoreHashNode* Http2Session::dbgGetStreamRecordCounts() const {
         h->setKeyValue(key, static_cast<int64>(count), nullptr);
     };
     set("streams", streams.size());
+    set("stream_data_holds", stream_data_holds.load(std::memory_order_acquire));
     set("peer_reset_streams", peer_reset_streams.size());
     set("pending_peer_reset_reports", pending_peer_reset_reports.size());
     set("response_send_watches", response_send_watches.size());
     set("response_send_results", response_send_results.size());
     set("pending_body_data", pending_body_data.size());
     set("pending_data_providers", pending_data_providers.size());
+    set("streamed_response_rules", streamed_response_rules.size());
     set("stream_input_streams", stream_input_streams_.size());
+    set("answered_streams", answered_streams.size());
     set("bound_bodies", bound_bodies.size());
     set("pending_pongs", pending_pongs.size());
     set("close_frame_streams", close_frame_streams.size());
+    set("ws_close_records", ws_close_records->size());
     return h.release();
 }
 #endif
@@ -4632,7 +5010,7 @@ int Http2Session::submitConnectResponse(int32_t stream_id, int status_code,
         return -1;
     }
     // a second response on the stream would be a malformed message (qoretechnologies/qore#7212)
-    if (stream->response_submitted) {
+    if (stream->response_submitted || answered_streams.count(stream_id)) {
         xsink->raiseException("HTTP2-ERROR", "response already submitted for stream %d", stream_id);
         return -1;
     }
@@ -4640,6 +5018,12 @@ int Http2Session::submitConnectResponse(int32_t stream_id, int status_code,
     if (!stream->is_connect) {
         xsink->raiseException("HTTP2-ERROR", "stream %d is not a CONNECT request", stream_id);
         return -1;
+    }
+
+    // the client can have reset the stream while its handler made the answer; see submitResponseImpl()
+    if (!isStreamOpenLocked(stream_id)) {
+        printd(5, "submitConnectResponse() stream_id=%d closed before the response; not sent\n", stream_id);
+        return 0;
     }
 
     // Build response headers
@@ -4699,8 +5083,7 @@ int Http2Session::submitConnectResponse(int32_t stream_id, int status_code,
     provider_ctx->no_end_stream = true;
     provider_ctx->remove_on_empty = false;
 
-    int rv = nghttp2_submit_response(session, stream_id, nva.data(), nva.size(),
-        &provider_ctx->provider);
+    int rv = submitResponseLocked(stream_id, nva, &provider_ctx->provider);
     if (rv != 0) {
         xsink->raiseException("HTTP2-ERROR", "failed to submit CONNECT response: %s",
             nghttp2_strerror(rv));
@@ -4743,11 +5126,24 @@ void Http2Session::setStreamInputStream(int32_t stream_id, InputStream* is, Exce
             "InputStream reports non-blocking I/O support but returned no pollable descriptor");
         return;
     }
-    auto [it, inserted] = stream_input_streams_.emplace(stream_id, StreamInputStreamInfo(is));
+    // the caller's reference is taken only if the response has no body yet: if this raises an exception, it stays with
+    // the caller, and the body that is being sent is not changed
+    auto [it, inserted] = stream_input_streams_.try_emplace(stream_id, is, unknown_stream_values_);
+    if (!inserted) {
+        xsink->raiseException("HTTP2-ERROR", "response already submitted for stream %d with an InputStream", stream_id);
+        return;
+    }
     it->second.content_length = content_length;
+    try {
+        // the body is charged to its client until the client has taken it (qore#7653)
+        addBoundBody(stream_id);
+    } catch (...) {
+        stream_input_streams_.erase(it);
+        throw;
+    }
     has_active_input_streams_.store(true, std::memory_order_release);
-    // the body is charged to its client until the client has taken it (qore#7653)
-    addBoundBody(stream_id);
+    // the caller's reference; the session has its own
+    is->deref(xsink);
     printd(5, "Http2Session::setStreamInputStream() stream_id=%d pollable=%d fd=%d cl=" QLLD "\n",
         stream_id, it->second.is_pollable, it->second.stream_fd,
         (long long)content_length);
@@ -4832,6 +5228,36 @@ int64_t Http2Session::streamTakenBytes(int32_t stream_id) {
     taken += qore_dbg_quic_simulated_stream_progress(stream_id);
 #endif
     return taken;
+}
+
+int64_t Http2Session::streamLastDataUs(int32_t stream_id) {
+    std::lock_guard<std::recursive_mutex> lg(m);
+    // as for streamTakenBytes()
+    if (isSessionClosed() || !session || !nghttp2_session_find_stream(session, stream_id)
+            || app_reset_unsent_streams.find(stream_id) != app_reset_unsent_streams.end()) {
+        return -1;
+    }
+    auto it = streams.find(stream_id);
+    return it == streams.end() ? -1 : it->second->last_data_us;
+}
+
+int64_t Http2Session::streamBufferedBytes(int32_t stream_id) {
+    std::lock_guard<std::recursive_mutex> lg(m);
+    // as for streamTakenBytes()
+    if (isSessionClosed() || !session || !nghttp2_session_find_stream(session, stream_id)
+            || app_reset_unsent_streams.find(stream_id) != app_reset_unsent_streams.end()) {
+        return -1;
+    }
+    size_t rv = 0;
+    auto it = pending_body_data.find(stream_id);
+    if (it != pending_body_data.end()) {
+        rv = it->second.data.size() - it->second.offset;
+    }
+    auto pi = pending_pongs.find(stream_id);
+    if (pi != pending_pongs.end()) {
+        rv += pi->second.size();
+    }
+    return static_cast<int64_t>(rv);
 }
 
 int Http2Session::streamSendFlushed(int32_t stream_id) {
@@ -5102,11 +5528,30 @@ void Http2Session::processStreamInputStream(int32_t stream_id, StreamInputStream
     }
 }
 
+//! Releases the streams of bodies that the session gave up; called without the lock of the session
+/** The release of a stream can run code: it is made once the poll operation that runs the step or the abort has left
+    its locks too (qore#9742)
+*/
+static void h2_release_input_stream(SimpleRefHolder<InputStream>& input_stream) {
+    EndedQuicReferences ended;
+    ended.input_stream = input_stream.release();
+    if (ended.input_stream) {
+        QuicReleaseScope::release(ended);
+    }
+}
+
 void Http2Session::processStreamInputStreams(ExceptionSink* xsink) {
     if (isSessionClosed()) {
         cleanupStreamInputStreams();
         return;
     }
+    // the bodies that end in this pass; their streams are released after the lock
+    std::vector<decltype(stream_input_streams_)::node_type> ended;
+    ON_BLOCK_EXIT([&ended]() {
+        for (auto& node : ended) {
+            h2_release_input_stream(node.mapped().input_stream);
+        }
+    });
     std::unique_lock<std::recursive_mutex> lg(m);
     if (isSessionClosed()) {
         lg.unlock();
@@ -5156,7 +5601,7 @@ void Http2Session::processStreamInputStreams(ExceptionSink* xsink) {
                 tmp.clear();
                 it->second.claim_tid = -1;
             }
-            it = stream_input_streams_.erase(it);
+            ended.push_back(stream_input_streams_.extract(it++));
         } else {
             ++it;
         }
@@ -5173,8 +5618,13 @@ void Http2Session::cleanupStreamInputStreams() {
     // unassignThreadOf() CAS under m so any concurrent caller of cleanupStreamInputStreams()
     // that acquires m and observes an empty map is strictly serialized AFTER every stream's
     // recorded TID has been released.  Keep potentially reentrant stream reference destruction
-    // outside m (when streams_to_release leaves scope below).
+    // outside m, and outside the locks of the poll operation that ends the session (qore#9742).
     std::unordered_map<int32_t, StreamInputStreamInfo> streams_to_release;
+    ON_BLOCK_EXIT([&streams_to_release]() {
+        for (auto& [stream_id, info] : streams_to_release) {
+            h2_release_input_stream(info.input_stream);
+        }
+    });
     {
         std::lock_guard<std::recursive_mutex> lg(m);
         streams_to_release.swap(stream_input_streams_);

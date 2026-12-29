@@ -1,0 +1,131 @@
+direct integer: INVALID-MEMBER, 0 calls
+try integer: INVALID-MEMBER, 0 calls
+param integer: INVALID-MEMBER, 0 calls
+twice integer: INVALID-MEMBER INVALID-MEMBER , 0 calls
+any integer: INVALID-MEMBER, 0 calls
+any param integer: INVALID-MEMBER, 0 calls
+value integer: 4, 0 calls
+direct float: INVALID-MEMBER, 0 calls
+try float: INVALID-MEMBER, 0 calls
+param float: INVALID-MEMBER, 0 calls
+twice float: INVALID-MEMBER INVALID-MEMBER , 0 calls
+any float: INVALID-MEMBER, 0 calls
+any param float: INVALID-MEMBER, 0 calls
+value float: 3.0, 0 calls
+direct string: INVALID-MEMBER, 0 calls
+try string: INVALID-MEMBER, 0 calls
+param string: INVALID-MEMBER, 0 calls
+twice string: INVALID-MEMBER INVALID-MEMBER , 0 calls
+any string: INVALID-MEMBER, 0 calls
+any param string: INVALID-MEMBER, 0 calls
+value string: "xx", 0 calls
+direct list: INVALID-MEMBER, 0 calls
+try list: INVALID-MEMBER, 0 calls
+param list: INVALID-MEMBER, 0 calls
+twice list: INVALID-MEMBER INVALID-MEMBER , 0 calls
+any list: INVALID-MEMBER, 0 calls
+any param list: INVALID-MEMBER, 0 calls
+value list: [1, 2, 1, 2], 0 calls
+direct hash: INVALID-MEMBER, 0 calls
+try hash: INVALID-MEMBER, 0 calls
+param hash: INVALID-MEMBER, 0 calls
+twice hash: INVALID-MEMBER INVALID-MEMBER , 0 calls
+any hash: INVALID-MEMBER, 0 calls
+any param hash: INVALID-MEMBER, 0 calls
+value hash: {a: 1}, 0 calls
+direct binary: INVALID-MEMBER, 0 calls
+try binary: INVALID-MEMBER, 0 calls
+param binary: INVALID-MEMBER, 0 calls
+twice binary: INVALID-MEMBER INVALID-MEMBER , 0 calls
+any binary: INVALID-MEMBER, 0 calls
+any param binary: INVALID-MEMBER, 0 calls
+value binary: !!binary Cgo=, 0 calls
+direct number: INVALID-MEMBER, 0 calls
+try number: INVALID-MEMBER, 0 calls
+param number: INVALID-MEMBER, 0 calls
+twice number: INVALID-MEMBER INVALID-MEMBER , 0 calls
+any number: INVALID-MEMBER, 0 calls
+any param number: INVALID-MEMBER, 0 calls
+value number: 4, 0 calls
+mixed: [15, 6, 15], 6
+gone: RUNTIME-TYPE-ERROR
+auto value: {a: 1, z: 1}, "changed by the destructor"
+auto value in try: {a: 1, z: 1}, "changed by the destructor"
+any value: {a: 1, z: 1}, "changed by the destructor"
+own values: [{a: 2, b: 2}, {a: 2, b: 2, c: 3}, [1, 2], [1, 2, 3], "ab", "abc", [1, 2], [1, 2, 3], {a: 2, b: 2, d: 4}, {a: 2, b: 2, c: 3}]
+through weak: [[1, 2, 6], [1, 2, 6], {a: 1, z: "x", b: 2}, {a: 1, z: "x", b: 2}]
+auto!: [{a: 1, z: "x", b: 2}, {a: 1, z: "x", b: 2}, [1, "a", 2, 3], [1, "a", 2, 3]]
+handlers: [[1, "a", "exit"], [1, "a", "error"], [1, "a", "catch"]]
+throwing: DESTRUCTOR-ERROR: {a: 1, z: 1}, "unchanged"
+types: ["hash", "hash", "hash", "list", "list", "hash<ContainerInfo>", "hash<ContainerInfo>"]
+types, no value: ["hash", "hash", "hash", "hash", "hash", "hash", "hash<ContainerInfo>", "hash<ContainerInfo>", "hash<ContainerInfo>"]
+types, NULL: ["hash", "hash", "hash", "hash", "hash", "hash", "hash<ContainerInfo>", "hash<ContainerInfo>", "hash<ContainerInfo>"]
+types, no value: ["list", "list", "list", "list", "list", "list", "list<int>", "list<int>", "list<int>"]
+types, NULL: ["list", "list", "list", "list", "list", "list", "list<int>", "list<int>", "list<int>"]
+types, no value: ["hash", "hash", "hash", "hash", "hash", "hash", "hash<string, int>", "hash<string, int>", "hash<string, int>"]
+types, NULL: ["hash", "hash", "hash", "hash", "hash", "hash", "hash<string, int>", "hash<string, int>", "hash<string, int>"]
+NULL and nothing: [<NULL>, <NULL>, <NULL>, <NULL>, <NULL>, <NULL>, <NULL>, <NULL>]
+NULL and NULL: [<NULL>, <NULL>, <NULL>, <NULL>, <NULL>, <NULL>, <NULL>, <NULL>]
+nothing and nothing: [null, null, null, null, null, null, null, null]
+top: INVALID-MEMBER, 0 calls
+top value: {a: 1, z: 1}, "changed by the destructor"
+own operand, auto: 4 2 4
+own operand, in a loop: 32 32
+own operand, any: 4 2 4
+own operand, any: 3 2 3
+own operand, twice: 20 10 20
+own operand, auto: 281474976710656 140737488355328 281474976710656
+own operand, in a loop: 2251799813685248 2251799813685248
+own operand, any: 281474976710656 140737488355328 281474976710656
+own operand, any: 140737488355329 140737488355328 140737488355329
+own operand, twice: 2251799813685236 1125899906842618 2251799813685236
+own operand, auto: -281474976710654 -140737488355327 -281474976710654
+own operand, in a loop: -2251799813685232 -2251799813685232
+own operand, any: -281474976710654 -140737488355327 -281474976710654
+own operand, any: -140737488355326 -140737488355327 -140737488355326
+own operand, twice: -2251799813685244 -1125899906842622 -2251799813685244
+own operand, auto: -9223372036854775806 4611686018427387905 -9223372036854775806
+own operand, in a loop: 16 16
+own operand, any: -9223372036854775806 4611686018427387905 -9223372036854775806
+own operand, any: 4611686018427387906 4611686018427387905 4611686018427387906
+own operand, twice: 4 2 4
+own operand, auto: 5.0 2.5 5.0
+own operand, in a loop: 40.0 40.0
+own operand, any: 5.0 2.5 5.0
+own operand, any: 3.5 2.5 3.5
+own operand, twice: 28.0 14.0 28.0
+own operand, auto: 7 3.5 7
+own operand, in a loop: 56 56
+own operand, any: 7 3.5 7
+own operand, any: 4.5 3.5 4.5
+own operand, twice: 44 22 44
+own operand, auto: 4 2 4
+own operand, in a loop: 32 32
+own operand, any: 4 2 4
+own operand, any: 3 2 3
+own operand, twice: 20 10 20
+own operand, auto: 281474976710656 140737488355328 281474976710656
+own operand, in a loop: 2251799813685248 2251799813685248
+own operand, any: 281474976710656 140737488355328 281474976710656
+own operand, any: 140737488355329 140737488355328 140737488355329
+own operand, twice: 2251799813685236 1125899906842618 2251799813685236
+own operand, auto: -281474976710654 -140737488355327 -281474976710654
+own operand, in a loop: -2251799813685232 -2251799813685232
+own operand, any: -281474976710654 -140737488355327 -281474976710654
+own operand, any: -140737488355326 -140737488355327 -140737488355326
+own operand, twice: -2251799813685244 -1125899906842622 -2251799813685244
+own operand, auto: -9223372036854775806 4611686018427387905 -9223372036854775806
+own operand, in a loop: 16 16
+own operand, any: -9223372036854775806 4611686018427387905 -9223372036854775806
+own operand, any: 4611686018427387906 4611686018427387905 4611686018427387906
+own operand, twice: 4 2 4
+own operand, auto: 5.0 2.5 5.0
+own operand, in a loop: 40.0 40.0
+own operand, any: 5.0 2.5 5.0
+own operand, any: 3.5 2.5 3.5
+own operand, twice: 28.0 14.0 28.0
+own operand, auto: 7 3.5 7
+own operand, in a loop: 56 56
+own operand, any: 7 3.5 7
+own operand, any: 4.5 3.5 4.5
+own operand, twice: 44 22 44

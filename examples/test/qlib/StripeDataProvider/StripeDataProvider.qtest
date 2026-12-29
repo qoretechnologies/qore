@@ -298,7 +298,7 @@ public class StripeDataProviderTest inherits QUnit::Test {
         # the client sends has to be the one that schema describes; a mismatch means the declared response
         # types and what Stripe actually returns can disagree
         hash<StripeSchemaProvenanceInfo> p = StripeSchema::Provenance;
-        assertEq("2026-07-29.dahlia", p.api_version);
+        assertEq("2026-09-30.endive", p.api_version);
         assertEq(p.api_version, StripeRestClientBase::DefaultApiVersion);
         assertRegex("^[0-9a-f]{64}$", p.source_sha256);
         assertRegex("stripe/openapi", p.source_url);

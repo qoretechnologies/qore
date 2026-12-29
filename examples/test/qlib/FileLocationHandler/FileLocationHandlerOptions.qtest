@@ -12,6 +12,7 @@
 %requires HttpServerUtil
 %requires HttpServer
 %requires FileLocationHandler
+%requires reflection
 
 %exec-class FileLocationHandlerOptionsTest
 
@@ -124,6 +125,9 @@ class FileLocationHandlerOptionsTest inherits QUnit::Test {
         #! error
         const NestedLocation = "xoptions://x{a=" + strmul("(1,", 80) + "2" + strmul(")", 80) + ",b=xyz}";
 
+        #! how often the options are read on the way back from the end of the stack after the limit is no longer reached
+        const StackLimitReads = 20;
+
         #! each way to read a location; the result is the text or the error code
         const Code = "%requires FileLocationHandler\n"
             "string sub read(string way, string location) {\n"
@@ -158,7 +162,45 @@ class FileLocationHandlerOptionsTest inherits QUnit::Test {
         addTestCase("main program", \mainTest());
         addTestCase("for a restricted program", \governedTest());
         addTestCase("in a restricted program", \restrictedTest());
+        addTestCase("the declarations of sensitive options", \sensitiveTest());
         set_return_value(main());
+    }
+
+    sensitiveTest() {
+        hash<string, hash<FileHandlerInfo>> handlers = FileLocationHandler::getHandlers();
+        # scheme -> the options that are sensitive as a whole, and the rules of those that have sensitive entries
+        hash<auto> expected = {
+            "http": {"whole": ("proxy", "ssl_key_data", "ssl_key_password"), "entries": {}},
+            "https": {"whole": ("proxy", "ssl_key_data", "ssl_key_password"), "entries": {}},
+            "rest": {"whole": ("proxy", "ssl_key_data", "ssl_key_password"),
+                "entries": {"headers": "http-headers"}},
+            "conn": {"whole": (), "entries": {"conn_rtopts": "client-options"}},
+            "file": {"whole": (), "entries": {}},
+        };
+        foreach hash<auto> i in (expected.pairIterator()) {
+            foreach string kind in ("read_options", "write_options") {
+                *hash<string, hash<FileHandlerOptionInfo>> opts = handlers{i.key}{kind};
+                string what = i.key + ": " + kind;
+                assertEq(i.value.whole, sort((map $1.key, opts.pairIterator(), $1.value.sensitive) ?? ()), what);
+                assertEq(i.value.entries, (map {$1.key: $1.value.sensitive_entries_rule}, opts.pairIterator(),
+                    $1.value.sensitive_entries_rule) ?? {}, what + ": entries");
+            }
+        }
+        # a handler that is bound to a client has options of its own
+        load_module("RestClient");
+        foreach AbstractFileLocationHandler bound in ((
+            FileLocationHandler::getHttpHandlerForClient(new HTTPClient({"url": url}), url),
+            FileLocationHandler::getRestHandlerForClient(create_object("RestClient::RestClient", {"url": url}, True)),
+        )) {
+            foreach *hash<auto> opts in ((bound.getReadOptions(), bound.getWriteOptions())) {
+                assertEq("http-headers", opts.headers.sensitive_entries_rule, bound.className());
+            }
+        }
+        # the names of the rules are those of the DataProvider module, which this module does not depend on
+        load_module("DataProvider");
+        Class cls = Class::forName("DataProvider::SensitiveOptionEntries");
+        assertEq("http-headers", cls.getConstant("RuleHttpHeaders").getValue());
+        assertEq("client-options", cls.getConstant("RuleClientOptions").getValue());
     }
 
     globalSetUp() {
@@ -182,6 +224,19 @@ class FileLocationHandlerOptionsTest inherits QUnit::Test {
             assertEq(i.value, get_location_options(location), i.key);
             assertEq("x", FileLocationHandler::getTextFileFromLocation(location), i.key);
             assertEq(i.value, OptionsProbeHandler::last, i.key + ": the options that the handler gets");
+        }
+        # a line feed can follow the options: neither it nor any part of the options is left in the location
+        OptionsProbeHandler::last = NOTHING;
+        assertEq({"a": 1}, get_location_options("xoptions://x{a=1}\n"));
+        assertEq("x", FileLocationHandler::getTextFileFromLocation("xoptions://x{a=1}\n"));
+        assertEq({"a": 1}, OptionsProbeHandler::last);
+        assertThrows("PARSE-ERROR", "file location \"xoptions://x\" cannot be parsed",
+            \FileLocationHandler::getTextFileFromLocation(), "xoptions://x{a=\"xyz}\n");
+        # a line feed without options stays, and a second one makes the braces a part of the location
+        assertEq("x\n", FileLocationHandler::getTextFileFromLocation("xoptions://x\n"));
+        foreach string location in ("x{a=1}\n\n", "x{a=1}\r\n", "x{a=1} ") {
+            assertNothing(get_location_options("xoptions://" + location), location);
+            assertEq(location, FileLocationHandler::getTextFileFromLocation("xoptions://" + location), location);
         }
     }
 
@@ -253,6 +308,9 @@ class FileLocationHandlerOptionsTest inherits QUnit::Test {
     }
 
     #! Calls readNested() on the way back from the end of the stack, first where nothing can be called
+    /** Each step back leaves more of the stack for the next call, so once calls succeed the limit is no longer reached:
+        the calls stop then, as there are thousands of steps, and a debug build would take minutes for all of them
+    */
     private readAtStackEnd(string way) {
         try {
             readAtStackEnd(way);
@@ -261,7 +319,9 @@ class FileLocationHandlerOptionsTest inherits QUnit::Test {
                 rethrow;
             }
         }
-        readNested(way);
+        if (nested.ok < StackLimitReads) {
+            readNested(way);
+        }
     }
 
     #! Runs the code in a new thread and returns what readNested() counted
@@ -346,6 +406,7 @@ string sub test_read(code<nothing()> cancel, string text) {
                 readAtStackEnd(way);
             });
             assertEq(("STACK-LIMIT-EXCEEDED", "ok"), sort(keys results), way + sprintf(": %y", results));
+            assertEq(StackLimitReads, results.ok, way);
         }
     }
 

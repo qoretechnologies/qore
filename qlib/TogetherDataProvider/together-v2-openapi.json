@@ -16,7 +16,7 @@
   },
   "servers": [
     {
-      "url": "https://api.together.ai/v2"
+      "url": "https://api.together.ai"
     }
   ],
   "security": [
@@ -25,7 +25,7 @@
     }
   ],
   "paths": {
-    "/organizations/{organizationId}/endpoints": {
+    "/v2/organizations/{organizationId}/endpoints": {
       "get": {
         "tags": [
           "EndpointService"
@@ -97,10 +97,27 @@
               }
             }
           }
-        }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "Python",
+            "label": "Together AI SDK (Python)",
+            "source": "from together import Together\n\nclient = Together()\nidentity = client.whoami()\nif identity.type == \"user_jwt\":\n    raise RuntimeError(\"Use a credential scoped to an organization\")\norganization_id = identity.organization.id\n\nfor endpoint in client.endpoints.list_org_scoped(organization_id):\n    print(endpoint.id, endpoint.name)\n"
+          },
+          {
+            "lang": "TypeScript",
+            "label": "Together AI SDK (TypeScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type === \"user_jwt\") {\n  throw new Error(\"Use a credential scoped to an organization\");\n}\nconst organizationId = identity.organization.id;\n\nfor await (const endpoint of client.endpoints.listOrgScoped(\n  organizationId,\n)) {\n  console.log(endpoint.id, endpoint.name);\n}\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Together AI SDK (JavaScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type === \"user_jwt\") {\n  throw new Error(\"Use a credential scoped to an organization\");\n}\nconst organizationId = identity.organization.id;\n\nfor await (const endpoint of client.endpoints.listOrgScoped(\n  organizationId,\n)) {\n  console.log(endpoint.id, endpoint.name);\n}\n"
+          }
+        ]
       }
     },
-    "/organizations/{organizationId}/models": {
+    "/v2/organizations/{organizationId}/models": {
       "get": {
         "tags": [
           "VolumeService"
@@ -133,6 +150,14 @@
               "type": "string",
               "description": "Cursor from a previous list response."
             }
+          },
+          {
+            "name": "orderBy",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "description": "Sort field for the results. Supports `created_at`, optionally followed by `asc` or `desc`. Defaults to ascending."
+            }
           }
         ],
         "responses": {
@@ -156,10 +181,27 @@
               }
             }
           }
-        }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "Python",
+            "label": "Together AI SDK (Python)",
+            "source": "from together import Together\n\nclient = Together()\nidentity = client.whoami()\nif identity.type == \"user_jwt\":\n    raise RuntimeError(\"Use a credential scoped to an organization\")\norganization_id = identity.organization.id\n\nfor model in client.models.list_org_scoped(organization_id):\n    print(model.id, model.name)\n"
+          },
+          {
+            "lang": "TypeScript",
+            "label": "Together AI SDK (TypeScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type === \"user_jwt\") {\n  throw new Error(\"Use a credential scoped to an organization\");\n}\nconst organizationId = identity.organization.id;\n\nfor await (const model of client.models.listOrgScoped(organizationId)) {\n  console.log(model.id, model.name);\n}\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Together AI SDK (JavaScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type === \"user_jwt\") {\n  throw new Error(\"Use a credential scoped to an organization\");\n}\nconst organizationId = identity.organization.id;\n\nfor await (const model of client.models.listOrgScoped(organizationId)) {\n  console.log(model.id, model.name);\n}\n"
+          }
+        ]
       }
     },
-    "/projects/{projectId}/configs": {
+    "/v2/projects/{projectId}/configs": {
       "get": {
         "tags": [
           "ConfigService"
@@ -208,6 +250,17 @@
               "type": "string",
               "description": "Cursor from a previous list response."
             }
+          },
+          {
+            "name": "channel",
+            "in": "query",
+            "schema": {
+              "enum": [
+                "CONFIG_CHANNEL_STABLE"
+              ],
+              "type": "string",
+              "description": "Release channel to list. `CONFIG_CHANNEL_STABLE` lists each Model Garden profile's pinned revision, plus the newest certified revision of configs the Garden never pins; the first page carries every pinned row on top of `limit`, so later pages may run short. When omitted, lists the newest certified revision of each config."
+            }
           }
         ],
         "responses": {
@@ -231,10 +284,27 @@
               }
             }
           }
-        }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "Python",
+            "label": "Together AI SDK (Python)",
+            "source": "from together import Together\n\nclient = Together()\nidentity = client.whoami()\nif identity.type != \"project_api_key\":\n    raise RuntimeError(\"TOGETHER_API_KEY must be a project API key\")\nproject_id = identity.project.id\n\n# Configurations are listed per model. A supported model's base_model is\n# the resource name to pass as reference_model.\nmodel = client.models.retrieve_supported(\"arch_abc123\")\n\nconfigs = client.models.configs.list(\n    project_id=project_id,\n    reference_model=model.base_model,\n)\nfor config in configs:\n    print(config.id, config.reference_model)\n"
+          },
+          {
+            "lang": "TypeScript",
+            "label": "Together AI SDK (TypeScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\n// Configurations are listed per model. A supported model's baseModel is\n// the resource name to pass as referenceModel.\nconst model = await client.models.retrieveSupported(\"arch_abc123\");\n\nconst configs = client.models.configs.list({\n  projectId,\n  referenceModel: model.baseModel,\n});\nfor await (const config of configs) {\n  console.log(config.id, config.referenceModel);\n}\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Together AI SDK (JavaScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\n// Configurations are listed per model. A supported model's baseModel is\n// the resource name to pass as referenceModel.\nconst model = await client.models.retrieveSupported(\"arch_abc123\");\n\nconst configs = client.models.configs.list({\n  projectId,\n  referenceModel: model.baseModel,\n});\nfor await (const config of configs) {\n  console.log(config.id, config.referenceModel);\n}\n"
+          }
+        ]
       }
     },
-    "/projects/{projectId}/configs/{id}": {
+    "/v2/projects/{projectId}/configs/{id}": {
       "get": {
         "tags": [
           "ConfigService"
@@ -283,10 +353,27 @@
               }
             }
           }
-        }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "Python",
+            "label": "Together AI SDK (Python)",
+            "source": "from together import Together\n\nclient = Together()\nidentity = client.whoami()\nif identity.type != \"project_api_key\":\n    raise RuntimeError(\"TOGETHER_API_KEY must be a project API key\")\nproject_id = identity.project.id\n\nconfig = client.models.configs.retrieve(\n    \"cr_abc123\",\n    project_id=project_id,\n)\nprint(config.id, config.reference_model)\n"
+          },
+          {
+            "lang": "TypeScript",
+            "label": "Together AI SDK (TypeScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\nconst config = await client.models.configs.retrieve(\"cr_abc123\", {\n  projectId,\n});\nconsole.log(config.id, config.referenceModel);\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Together AI SDK (JavaScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\nconst config = await client.models.configs.retrieve(\"cr_abc123\", {\n  projectId,\n});\nconsole.log(config.id, config.referenceModel);\n"
+          }
+        ]
       }
     },
-    "/projects/{projectId}/endpoints": {
+    "/v2/projects/{projectId}/endpoints": {
       "get": {
         "tags": [
           "EndpointService"
@@ -359,7 +446,24 @@
               }
             }
           }
-        }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "Python",
+            "label": "Together AI SDK (Python)",
+            "source": "from together import Together\n\nclient = Together()\nidentity = client.whoami()\nif identity.type != \"project_api_key\":\n    raise RuntimeError(\"TOGETHER_API_KEY must be a project API key\")\nproject_id = identity.project.id\n\nfor endpoint in client.endpoints.list(project_id=project_id):\n    print(endpoint.id, endpoint.name)\n"
+          },
+          {
+            "lang": "TypeScript",
+            "label": "Together AI SDK (TypeScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\nfor await (const endpoint of client.endpoints.list({ projectId })) {\n  console.log(endpoint.id, endpoint.name);\n}\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Together AI SDK (JavaScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\nfor await (const endpoint of client.endpoints.list({ projectId })) {\n  console.log(endpoint.id, endpoint.name);\n}\n"
+          }
+        ]
       },
       "post": {
         "tags": [
@@ -410,10 +514,27 @@
               }
             }
           }
-        }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "Python",
+            "label": "Together AI SDK (Python)",
+            "source": "from together import Together\n\nclient = Together()\nidentity = client.whoami()\nif identity.type != \"project_api_key\":\n    raise RuntimeError(\"TOGETHER_API_KEY must be a project API key\")\nproject_id = identity.project.id\n\nendpoint = client.endpoints.create(\n    project_id=project_id,\n    name=\"my-endpoint\",\n)\nprint(endpoint.id, endpoint.name)\n"
+          },
+          {
+            "lang": "TypeScript",
+            "label": "Together AI SDK (TypeScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\nconst endpoint = await client.endpoints.create({\n  projectId,\n  name: \"my-endpoint\",\n});\nconsole.log(endpoint.id, endpoint.name);\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Together AI SDK (JavaScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\nconst endpoint = await client.endpoints.create({\n  projectId,\n  name: \"my-endpoint\",\n});\nconsole.log(endpoint.id, endpoint.name);\n"
+          }
+        ]
       }
     },
-    "/projects/{projectId}/endpoints/{id}": {
+    "/v2/projects/{projectId}/endpoints/{id}": {
       "patch": {
         "tags": [
           "EndpointService"
@@ -480,7 +601,24 @@
               }
             }
           }
-        }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "Python",
+            "label": "Together AI SDK (Python)",
+            "source": "from together import Together\n\nclient = Together()\nidentity = client.whoami()\nif identity.type != \"project_api_key\":\n    raise RuntimeError(\"TOGETHER_API_KEY must be a project API key\")\nproject_id = identity.project.id\n\nendpoint = client.endpoints.update(\n    \"ep_abc123\",\n    project_id=project_id,\n    traffic_split=[{\"deployment_id\": \"dep_abc123\", \"weight\": 1}],\n)\nprint(endpoint.traffic_split)\n"
+          },
+          {
+            "lang": "TypeScript",
+            "label": "Together AI SDK (TypeScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\nconst endpoint = await client.endpoints.update(\"ep_abc123\", {\n  projectId,\n  trafficSplit: [{ deploymentId: \"dep_abc123\", weight: 1 }],\n});\nconsole.log(endpoint.trafficSplit);\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Together AI SDK (JavaScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\nconst endpoint = await client.endpoints.update(\"ep_abc123\", {\n  projectId,\n  trafficSplit: [{ deploymentId: \"dep_abc123\", weight: 1 }],\n});\nconsole.log(endpoint.trafficSplit);\n"
+          }
+        ]
       },
       "get": {
         "tags": [
@@ -530,7 +668,24 @@
               }
             }
           }
-        }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "Python",
+            "label": "Together AI SDK (Python)",
+            "source": "from together import Together\n\nclient = Together()\nidentity = client.whoami()\nif identity.type != \"project_api_key\":\n    raise RuntimeError(\"TOGETHER_API_KEY must be a project API key\")\nproject_id = identity.project.id\n\nendpoint = client.endpoints.retrieve(\n    \"ep_abc123\",\n    project_id=project_id,\n)\nprint(endpoint.name, endpoint.traffic_split)\n"
+          },
+          {
+            "lang": "TypeScript",
+            "label": "Together AI SDK (TypeScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\nconst endpoint = await client.endpoints.retrieve(\"ep_abc123\", {\n  projectId,\n});\nconsole.log(endpoint.name, endpoint.trafficSplit);\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Together AI SDK (JavaScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\nconst endpoint = await client.endpoints.retrieve(\"ep_abc123\", {\n  projectId,\n});\nconsole.log(endpoint.name, endpoint.trafficSplit);\n"
+          }
+        ]
       },
       "delete": {
         "tags": [
@@ -588,10 +743,27 @@
               }
             }
           }
-        }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "Python",
+            "label": "Together AI SDK (Python)",
+            "source": "from together import Together\n\nclient = Together()\nidentity = client.whoami()\nif identity.type != \"project_api_key\":\n    raise RuntimeError(\"TOGETHER_API_KEY must be a project API key\")\nproject_id = identity.project.id\n\nclient.endpoints.delete(\"ep_abc123\", project_id=project_id)\n"
+          },
+          {
+            "lang": "TypeScript",
+            "label": "Together AI SDK (TypeScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\nawait client.endpoints.delete(\"ep_abc123\", { projectId });\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Together AI SDK (JavaScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\nawait client.endpoints.delete(\"ep_abc123\", { projectId });\n"
+          }
+        ]
       }
     },
-    "/projects/{projectId}/endpoints/{endpointId}/deployments": {
+    "/v2/projects/{projectId}/endpoints/{endpointId}/deployments": {
       "get": {
         "tags": [
           "DeploymentService"
@@ -672,7 +844,24 @@
               }
             }
           }
-        }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "Python",
+            "label": "Together AI SDK (Python)",
+            "source": "from together import Together\n\nclient = Together()\nidentity = client.whoami()\nif identity.type != \"project_api_key\":\n    raise RuntimeError(\"TOGETHER_API_KEY must be a project API key\")\nproject_id = identity.project.id\n\ndeployments = client.endpoints.deployments.list(\n    \"ep_abc123\",\n    project_id=project_id,\n)\nfor deployment in deployments:\n    print(deployment.id, deployment.name, deployment.status)\n"
+          },
+          {
+            "lang": "TypeScript",
+            "label": "Together AI SDK (TypeScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\nconst deployments = client.endpoints.deployments.list(\"ep_abc123\", {\n  projectId,\n});\nfor await (const deployment of deployments) {\n  console.log(deployment.id, deployment.name, deployment.status);\n}\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Together AI SDK (JavaScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\nconst deployments = client.endpoints.deployments.list(\"ep_abc123\", {\n  projectId,\n});\nfor await (const deployment of deployments) {\n  console.log(deployment.id, deployment.name, deployment.status);\n}\n"
+          }
+        ]
       },
       "post": {
         "tags": [
@@ -740,10 +929,27 @@
               }
             }
           }
-        }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "Python",
+            "label": "Together AI SDK (Python)",
+            "source": "from together import Together\n\nclient = Together()\nidentity = client.whoami()\nif identity.type != \"project_api_key\":\n    raise RuntimeError(\"TOGETHER_API_KEY must be a project API key\")\nproject_id = identity.project.id\n\ndeployment = client.endpoints.deployments.create(\n    \"ep_abc123\",\n    project_id=project_id,\n    name=\"prod\",\n    model=f\"projects/{project_id}/models/ml_abc123\",\n    config=f\"projects/{project_id}/configs/cr_abc123\",\n    autoscaling={\"min_replicas\": 1, \"max_replicas\": 2},\n)\nprint(deployment.id, deployment.status)\n"
+          },
+          {
+            "lang": "TypeScript",
+            "label": "Together AI SDK (TypeScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\nconst deployment = await client.endpoints.deployments.create(\"ep_abc123\", {\n  projectId,\n  name: \"prod\",\n  model: `projects/${projectId}/models/ml_abc123`,\n  config: `projects/${projectId}/configs/cr_abc123`,\n  autoscaling: { minReplicas: 1, maxReplicas: 2 },\n});\nconsole.log(deployment.id, deployment.status);\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Together AI SDK (JavaScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\nconst deployment = await client.endpoints.deployments.create(\"ep_abc123\", {\n  projectId,\n  name: \"prod\",\n  model: `projects/${projectId}/models/ml_abc123`,\n  config: `projects/${projectId}/configs/cr_abc123`,\n  autoscaling: { minReplicas: 1, maxReplicas: 2 },\n});\nconsole.log(deployment.id, deployment.status);\n"
+          }
+        ]
       }
     },
-    "/projects/{projectId}/endpoints/{endpointId}/deployments/{id}": {
+    "/v2/projects/{projectId}/endpoints/{endpointId}/deployments/{id}": {
       "patch": {
         "tags": [
           "DeploymentService"
@@ -819,7 +1025,24 @@
               }
             }
           }
-        }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "Python",
+            "label": "Together AI SDK (Python)",
+            "source": "from together import Together\n\nclient = Together()\nidentity = client.whoami()\nif identity.type != \"project_api_key\":\n    raise RuntimeError(\"TOGETHER_API_KEY must be a project API key\")\nproject_id = identity.project.id\n\ndeployment = client.endpoints.deployments.update(\n    \"dep_abc123\",\n    project_id=project_id,\n    endpoint_id=\"ep_abc123\",\n    autoscaling={\n        \"min_replicas\": 1,\n        \"max_replicas\": 4,\n        \"scaling_metrics\": [\n            {\n                \"name\": \"gpu_utilization\",\n                \"target\": 70,\n                \"type\": \"METRIC_TARGET_TYPE_UTILIZATION\",\n            }\n        ],\n    },\n)\nprint(deployment.autoscaling)\n"
+          },
+          {
+            "lang": "TypeScript",
+            "label": "Together AI SDK (TypeScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\nconst deployment = await client.endpoints.deployments.update(\n  \"dep_abc123\",\n  {\n    projectId,\n    endpointId: \"ep_abc123\",\n    autoscaling: {\n      minReplicas: 1,\n      maxReplicas: 4,\n      scalingMetrics: [\n        {\n          name: \"gpu_utilization\",\n          target: 70,\n          type: \"METRIC_TARGET_TYPE_UTILIZATION\",\n        },\n      ],\n    },\n  },\n);\nconsole.log(deployment.autoscaling);\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Together AI SDK (JavaScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\nconst deployment = await client.endpoints.deployments.update(\n  \"dep_abc123\",\n  {\n    projectId,\n    endpointId: \"ep_abc123\",\n    autoscaling: {\n      minReplicas: 1,\n      maxReplicas: 4,\n      scalingMetrics: [\n        {\n          name: \"gpu_utilization\",\n          target: 70,\n          type: \"METRIC_TARGET_TYPE_UTILIZATION\",\n        },\n      ],\n    },\n  },\n);\nconsole.log(deployment.autoscaling);\n"
+          }
+        ]
       },
       "get": {
         "tags": [
@@ -878,7 +1101,24 @@
               }
             }
           }
-        }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "Python",
+            "label": "Together AI SDK (Python)",
+            "source": "from together import Together\n\nclient = Together()\nidentity = client.whoami()\nif identity.type != \"project_api_key\":\n    raise RuntimeError(\"TOGETHER_API_KEY must be a project API key\")\nproject_id = identity.project.id\n\ndeployment = client.endpoints.deployments.retrieve(\n    \"dep_abc123\",\n    project_id=project_id,\n    endpoint_id=\"ep_abc123\",\n)\nprint(deployment.name, deployment.status)\n"
+          },
+          {
+            "lang": "TypeScript",
+            "label": "Together AI SDK (TypeScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\nconst deployment = await client.endpoints.deployments.retrieve(\n  \"dep_abc123\",\n  { projectId, endpointId: \"ep_abc123\" },\n);\nconsole.log(deployment.name, deployment.status);\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Together AI SDK (JavaScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\nconst deployment = await client.endpoints.deployments.retrieve(\n  \"dep_abc123\",\n  { projectId, endpointId: \"ep_abc123\" },\n);\nconsole.log(deployment.name, deployment.status);\n"
+          }
+        ]
       },
       "delete": {
         "tags": [
@@ -945,10 +1185,27 @@
               }
             }
           }
-        }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "Python",
+            "label": "Together AI SDK (Python)",
+            "source": "from together import Together\n\nclient = Together()\nidentity = client.whoami()\nif identity.type != \"project_api_key\":\n    raise RuntimeError(\"TOGETHER_API_KEY must be a project API key\")\nproject_id = identity.project.id\n\nclient.endpoints.deployments.delete(\n    \"dep_abc123\",\n    project_id=project_id,\n    endpoint_id=\"ep_abc123\",\n)\n"
+          },
+          {
+            "lang": "TypeScript",
+            "label": "Together AI SDK (TypeScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\nawait client.endpoints.deployments.delete(\"dep_abc123\", {\n  projectId,\n  endpointId: \"ep_abc123\",\n});\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Together AI SDK (JavaScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\nawait client.endpoints.deployments.delete(\"dep_abc123\", {\n  projectId,\n  endpointId: \"ep_abc123\",\n});\n"
+          }
+        ]
       }
     },
-    "/projects/{projectId}/endpoints/{endpointId}/deployments/{deploymentId}/adapters": {
+    "/v2/projects/{projectId}/endpoints/{endpointId}/deployments/{deploymentId}/adapters": {
       "get": {
         "tags": [
           "DeploymentService"
@@ -1022,7 +1279,24 @@
               }
             }
           }
-        }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "Python",
+            "label": "Together AI SDK (Python)",
+            "source": "from together import Together\n\nclient = Together()\nidentity = client.whoami()\nif identity.type != \"project_api_key\":\n    raise RuntimeError(\"TOGETHER_API_KEY must be a project API key\")\nproject_id = identity.project.id\n\nadapters = client.endpoints.adapters.list(\n    endpoint_id=\"ep_abc123\",\n    deployment_id=\"dep_abc123\",\n    project_id=project_id,\n)\nfor adapter in adapters:\n    print(adapter.id, adapter.adapter_model_id)\n"
+          },
+          {
+            "lang": "TypeScript",
+            "label": "Together AI SDK (TypeScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\nconst adapters = client.endpoints.adapters.list(\n  \"ep_abc123\",\n  \"dep_abc123\",\n  { projectId },\n);\nfor await (const adapter of adapters) {\n  console.log(adapter.id, adapter.adapterModelId);\n}\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Together AI SDK (JavaScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\nconst adapters = client.endpoints.adapters.list(\n  \"ep_abc123\",\n  \"dep_abc123\",\n  { projectId },\n);\nfor await (const adapter of adapters) {\n  console.log(adapter.id, adapter.adapterModelId);\n}\n"
+          }
+        ]
       },
       "post": {
         "tags": [
@@ -1091,16 +1365,33 @@
               }
             }
           }
-        }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "Python",
+            "label": "Together AI SDK (Python)",
+            "source": "from together import Together\n\nclient = Together()\nidentity = client.whoami()\nif identity.type != \"project_api_key\":\n    raise RuntimeError(\"TOGETHER_API_KEY must be a project API key\")\nproject_id = identity.project.id\n\nadapter = client.endpoints.adapters.create(\n    project_id=project_id,\n    endpoint_id=\"ep_abc123\",\n    deployment_id=\"dep_abc123\",\n    adapter_model_id=\"ml_abc123\",\n)\nprint(adapter)\n"
+          },
+          {
+            "lang": "TypeScript",
+            "label": "Together AI SDK (TypeScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\nconst adapter = await client.endpoints.adapters.create({\n  projectId,\n  endpointId: \"ep_abc123\",\n  deploymentId: \"dep_abc123\",\n  adapterModelId: \"ml_abc123\",\n});\nconsole.log(adapter);\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Together AI SDK (JavaScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\nconst adapter = await client.endpoints.adapters.create({\n  projectId,\n  endpointId: \"ep_abc123\",\n  deploymentId: \"dep_abc123\",\n  adapterModelId: \"ml_abc123\",\n});\nconsole.log(adapter);\n"
+          }
+        ]
       }
     },
-    "/projects/{projectId}/endpoints/{endpointId}/deployments/{deploymentId}/adapters/{id}": {
+    "/v2/projects/{projectId}/endpoints/{endpointId}/deployments/{deploymentId}/adapters/{id}": {
       "get": {
         "tags": [
           "DeploymentService"
         ],
         "summary": "Get a deployment adapter",
-        "description": "Gets an attached adapter and its per-cluster load state.",
+        "description": "Gets an adapter attachment by its `dad_` id and returns its per-cluster load state.",
         "operationId": "DeploymentService_GetAdapter",
         "parameters": [
           {
@@ -1135,7 +1426,7 @@
             "in": "path",
             "required": true,
             "schema": {
-              "description": "Adapter model identifier.",
+              "description": "Adapter attachment `dad_` id from a prior add, update, get, or list response.",
               "type": "string"
             }
           }
@@ -1161,14 +1452,31 @@
               }
             }
           }
-        }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "Python",
+            "label": "Together AI SDK (Python)",
+            "source": "from together import Together\n\nclient = Together()\nidentity = client.whoami()\nif identity.type != \"project_api_key\":\n    raise RuntimeError(\"TOGETHER_API_KEY must be a project API key\")\nproject_id = identity.project.id\n\nadapter = client.endpoints.adapters.retrieve(\n    \"dad_abc123\",\n    project_id=project_id,\n    endpoint_id=\"ep_abc123\",\n    deployment_id=\"dep_abc123\",\n)\nprint(adapter)\n"
+          },
+          {
+            "lang": "TypeScript",
+            "label": "Together AI SDK (TypeScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\nconst adapter = await client.endpoints.adapters.retrieve(\"dad_abc123\", {\n  projectId,\n  endpointId: \"ep_abc123\",\n  deploymentId: \"dep_abc123\",\n});\nconsole.log(adapter);\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Together AI SDK (JavaScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\nconst adapter = await client.endpoints.adapters.retrieve(\"dad_abc123\", {\n  projectId,\n  endpointId: \"ep_abc123\",\n  deploymentId: \"dep_abc123\",\n});\nconsole.log(adapter);\n"
+          }
+        ]
       },
       "delete": {
         "tags": [
           "DeploymentService"
         ],
         "summary": "Remove a deployment adapter",
-        "description": "Detaches an adapter from a deployment using its row-level etag for optimistic concurrency.",
+        "description": "Detaches an adapter attachment by its `dad_` id using its row-level etag for optimistic concurrency.",
         "operationId": "DeploymentService_RemoveAdapter",
         "parameters": [
           {
@@ -1203,7 +1511,7 @@
             "in": "path",
             "required": true,
             "schema": {
-              "description": "Adapter model identifier.",
+              "description": "Adapter attachment `dad_` id from a prior add, update, get, or list response.",
               "type": "string"
             }
           },
@@ -1238,14 +1546,31 @@
               }
             }
           }
-        }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "Python",
+            "label": "Together AI SDK (Python)",
+            "source": "from together import Together\n\nclient = Together()\nidentity = client.whoami()\nif identity.type != \"project_api_key\":\n    raise RuntimeError(\"TOGETHER_API_KEY must be a project API key\")\nproject_id = identity.project.id\n\n# Read the attachment first: removing it requires its current etag.\nadapter = client.endpoints.adapters.retrieve(\n    \"dad_abc123\",\n    project_id=project_id,\n    endpoint_id=\"ep_abc123\",\n    deployment_id=\"dep_abc123\",\n)\n\nclient.endpoints.adapters.delete(\n    \"dad_abc123\",\n    project_id=project_id,\n    endpoint_id=\"ep_abc123\",\n    deployment_id=\"dep_abc123\",\n    etag=adapter.etag,\n)\n"
+          },
+          {
+            "lang": "TypeScript",
+            "label": "Together AI SDK (TypeScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\n// Read the attachment first: removing it requires its current etag.\nconst adapter = await client.endpoints.adapters.retrieve(\"dad_abc123\", {\n  projectId,\n  endpointId: \"ep_abc123\",\n  deploymentId: \"dep_abc123\",\n});\n\nawait client.endpoints.adapters.delete(\"dad_abc123\", {\n  projectId,\n  endpointId: \"ep_abc123\",\n  deploymentId: \"dep_abc123\",\n  etag: adapter.etag,\n});\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Together AI SDK (JavaScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\n// Read the attachment first: removing it requires its current etag.\nconst adapter = await client.endpoints.adapters.retrieve(\"dad_abc123\", {\n  projectId,\n  endpointId: \"ep_abc123\",\n  deploymentId: \"dep_abc123\",\n});\n\nawait client.endpoints.adapters.delete(\"dad_abc123\", {\n  projectId,\n  endpointId: \"ep_abc123\",\n  deploymentId: \"dep_abc123\",\n  etag: adapter.etag,\n});\n"
+          }
+        ]
       },
       "patch": {
         "tags": [
           "DeploymentService"
         ],
         "summary": "Update a deployment adapter",
-        "description": "Updates the pinned revision of an attached adapter using its row-level etag for optimistic concurrency.",
+        "description": "Updates the pinned revision of an adapter attachment by its `dad_` id using its row-level etag for optimistic concurrency.",
         "operationId": "DeploymentService_UpdateAdapter",
         "parameters": [
           {
@@ -1280,7 +1605,7 @@
             "in": "path",
             "required": true,
             "schema": {
-              "description": "Adapter model identifier.",
+              "description": "Adapter attachment `dad_` id from a prior add, update, get, or list response.",
               "type": "string"
             }
           }
@@ -1316,10 +1641,27 @@
               }
             }
           }
-        }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "Python",
+            "label": "Together AI SDK (Python)",
+            "source": "from together import Together\n\nclient = Together()\nidentity = client.whoami()\nif identity.type != \"project_api_key\":\n    raise RuntimeError(\"TOGETHER_API_KEY must be a project API key\")\nproject_id = identity.project.id\n\n# Read the attachment first: updating it requires its current etag.\nadapter = client.endpoints.adapters.retrieve(\n    \"dad_abc123\",\n    project_id=project_id,\n    endpoint_id=\"ep_abc123\",\n    deployment_id=\"dep_abc123\",\n)\n\nupdated = client.endpoints.adapters.update(\n    \"dad_abc123\",\n    project_id=project_id,\n    endpoint_id=\"ep_abc123\",\n    deployment_id=\"dep_abc123\",\n    adapter_revision_id=\"rv_abc123\",\n    etag=adapter.etag,\n)\nprint(updated)\n"
+          },
+          {
+            "lang": "TypeScript",
+            "label": "Together AI SDK (TypeScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\n// Read the attachment first: updating it requires its current etag.\nconst adapter = await client.endpoints.adapters.retrieve(\"dad_abc123\", {\n  projectId,\n  endpointId: \"ep_abc123\",\n  deploymentId: \"dep_abc123\",\n});\n\nconst updated = await client.endpoints.adapters.update(\"dad_abc123\", {\n  projectId,\n  endpointId: \"ep_abc123\",\n  deploymentId: \"dep_abc123\",\n  adapterRevisionId: \"rv_abc123\",\n  etag: adapter.etag,\n});\nconsole.log(updated);\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Together AI SDK (JavaScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\n// Read the attachment first: updating it requires its current etag.\nconst adapter = await client.endpoints.adapters.retrieve(\"dad_abc123\", {\n  projectId,\n  endpointId: \"ep_abc123\",\n  deploymentId: \"dep_abc123\",\n});\n\nconst updated = await client.endpoints.adapters.update(\"dad_abc123\", {\n  projectId,\n  endpointId: \"ep_abc123\",\n  deploymentId: \"dep_abc123\",\n  adapterRevisionId: \"rv_abc123\",\n  etag: adapter.etag,\n});\nconsole.log(updated);\n"
+          }
+        ]
       }
     },
-    "/projects/{projectId}/endpoints/{endpointId}/rollouts": {
+    "/v2/projects/{projectId}/endpoints/{endpointId}/rollouts": {
       "get": {
         "tags": [
           "RolloutService"
@@ -1396,7 +1738,24 @@
               }
             }
           }
-        }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "Python",
+            "label": "Together AI SDK (Python)",
+            "source": "from together import Together\n\nclient = Together()\nidentity = client.whoami()\nif identity.type != \"project_api_key\":\n    raise RuntimeError(\"TOGETHER_API_KEY must be a project API key\")\nproject_id = identity.project.id\n\nrollouts = client.endpoints.rollouts.list(\n    \"ep_abc123\",\n    project_id=project_id,\n)\nfor rollout in rollouts:\n    print(rollout.id, rollout.state)\n"
+          },
+          {
+            "lang": "TypeScript",
+            "label": "Together AI SDK (TypeScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\nconst rollouts = client.endpoints.rollouts.list(\"ep_abc123\", {\n  projectId,\n});\nfor await (const rollout of rollouts) {\n  console.log(rollout.id, rollout.state);\n}\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Together AI SDK (JavaScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\nconst rollouts = client.endpoints.rollouts.list(\"ep_abc123\", {\n  projectId,\n});\nfor await (const rollout of rollouts) {\n  console.log(rollout.id, rollout.state);\n}\n"
+          }
+        ]
       },
       "post": {
         "tags": [
@@ -1507,10 +1866,27 @@
               }
             }
           }
-        }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "Python",
+            "label": "Together AI SDK (Python)",
+            "source": "from together import Together\n\nclient = Together()\nidentity = client.whoami()\nif identity.type != \"project_api_key\":\n    raise RuntimeError(\"TOGETHER_API_KEY must be a project API key\")\nproject_id = identity.project.id\n\nrollout = client.endpoints.rollouts.create(\n    \"ep_abc123\",\n    project_id=project_id,\n    source_deployment_id=\"dep_abc123\",\n    target_deployment_id=\"dep_def456\",\n    canary={\n        \"steps\": [{\"traffic\": 25}, {\"traffic\": 50}, {\"traffic\": 100}],\n        \"step_interval\": \"300s\",\n    },\n    metrics=[\n        {\n            \"name\": \"router_latency\",\n            \"stat\": \"METRIC_STAT_TYPE_PERCENTILE\",\n            \"percentile\": 95,\n            \"threshold_check\": {\n                \"value\": 30000,\n                \"operator\": \"THRESHOLD_OPERATOR_LT\",\n            },\n            \"window\": \"300s\",\n        }\n    ],\n)\nprint(rollout.id, rollout.state)\n"
+          },
+          {
+            "lang": "TypeScript",
+            "label": "Together AI SDK (TypeScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\nconst rollout = await client.endpoints.rollouts.create(\"ep_abc123\", {\n  projectId,\n  sourceDeploymentId: \"dep_abc123\",\n  targetDeploymentId: \"dep_def456\",\n  canary: {\n    steps: [{ traffic: 25 }, { traffic: 50 }, { traffic: 100 }],\n    stepInterval: \"300s\",\n  },\n  metrics: [\n    {\n      name: \"router_latency\",\n      stat: \"METRIC_STAT_TYPE_PERCENTILE\",\n      percentile: 95,\n      thresholdCheck: { value: 30000, operator: \"THRESHOLD_OPERATOR_LT\" },\n      window: \"300s\",\n    },\n  ],\n});\nconsole.log(rollout.id, rollout.state);\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Together AI SDK (JavaScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\nconst rollout = await client.endpoints.rollouts.create(\"ep_abc123\", {\n  projectId,\n  sourceDeploymentId: \"dep_abc123\",\n  targetDeploymentId: \"dep_def456\",\n  canary: {\n    steps: [{ traffic: 25 }, { traffic: 50 }, { traffic: 100 }],\n    stepInterval: \"300s\",\n  },\n  metrics: [\n    {\n      name: \"router_latency\",\n      stat: \"METRIC_STAT_TYPE_PERCENTILE\",\n      percentile: 95,\n      thresholdCheck: { value: 30000, operator: \"THRESHOLD_OPERATOR_LT\" },\n      window: \"300s\",\n    },\n  ],\n});\nconsole.log(rollout.id, rollout.state);\n"
+          }
+        ]
       }
     },
-    "/projects/{projectId}/endpoints/{endpointId}/rollouts/preview-defaults": {
+    "/v2/projects/{projectId}/endpoints/{endpointId}/rollouts/preview-defaults": {
       "post": {
         "tags": [
           "RolloutService"
@@ -1543,6 +1919,57 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/DE.CreateRolloutRequest"
+              },
+              "examples": {
+                "canary": {
+                  "summary": "Canary rollout with a metric gate",
+                  "value": {
+                    "sourceDeploymentId": "dep_source123",
+                    "targetDeploymentId": "dep_target456",
+                    "canary": {
+                      "steps": [
+                        {
+                          "traffic": 25
+                        },
+                        {
+                          "traffic": 50
+                        },
+                        {
+                          "traffic": 100
+                        }
+                      ],
+                      "stepInterval": "300s"
+                    },
+                    "metrics": [
+                      {
+                        "name": "router_latency",
+                        "stat": "METRIC_STAT_TYPE_PERCENTILE",
+                        "percentile": 95,
+                        "thresholdCheck": {
+                          "value": 30000,
+                          "operator": "THRESHOLD_OPERATOR_LT"
+                        },
+                        "window": "300s"
+                      }
+                    ]
+                  }
+                },
+                "blueGreen": {
+                  "summary": "Blue-green cutover",
+                  "value": {
+                    "sourceDeploymentId": "dep_source123",
+                    "targetDeploymentId": "dep_target456",
+                    "blueGreen": {}
+                  }
+                },
+                "rolling": {
+                  "summary": "Rolling replica swap",
+                  "value": {
+                    "sourceDeploymentId": "dep_source123",
+                    "targetDeploymentId": "dep_target456",
+                    "rolling": {}
+                  }
+                }
               }
             }
           },
@@ -1555,6 +1982,49 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/DE.RolloutDefaultsPreview"
+                },
+                "examples": {
+                  "canary": {
+                    "summary": "Preview of a canary create form with defaults filled in",
+                    "value": {
+                      "spec": {
+                        "sourceDeploymentId": "dep_source123",
+                        "targetDeploymentId": "dep_target456",
+                        "canary": {
+                          "steps": [
+                            {
+                              "traffic": 25
+                            },
+                            {
+                              "traffic": 50
+                            },
+                            {
+                              "traffic": 100
+                            }
+                          ],
+                          "stepInterval": "300s"
+                        },
+                        "metrics": [
+                          {
+                            "name": "router_latency",
+                            "stat": "METRIC_STAT_TYPE_PERCENTILE",
+                            "percentile": 95,
+                            "thresholdCheck": {
+                              "value": 30000,
+                              "operator": "THRESHOLD_OPERATOR_LT"
+                            },
+                            "window": "300s"
+                          }
+                        ]
+                      },
+                      "sourceReplicas": 4,
+                      "targetReplicas": 1,
+                      "targetMinReplicas": 1,
+                      "targetMaxReplicas": 8,
+                      "warnings": [],
+                      "frozenPair": false
+                    }
+                  }
                 }
               }
             }
@@ -1569,10 +2039,27 @@
               }
             }
           }
-        }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "Python",
+            "label": "Together AI SDK (Python)",
+            "source": "from together import Together\n\nclient = Together()\nidentity = client.whoami()\nif identity.type != \"project_api_key\":\n    raise RuntimeError(\"TOGETHER_API_KEY must be a project API key\")\nproject_id = identity.project.id\n\n# Returns the values a create request would use for unset fields,\n# without creating a rollout.\ndefaults = client.endpoints.rollouts.preview_defaults(\n    \"ep_abc123\",\n    project_id=project_id,\n    source_deployment_id=\"dep_abc123\",\n    target_deployment_id=\"dep_def456\",\n    canary={\"steps\": [{\"traffic\": 25}, {\"traffic\": 100}]},\n)\nprint(defaults)\n"
+          },
+          {
+            "lang": "TypeScript",
+            "label": "Together AI SDK (TypeScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\n// Returns the values a create request would use for unset fields,\n// without creating a rollout.\nconst defaults = await client.endpoints.rollouts.previewDefaults(\n  \"ep_abc123\",\n  {\n    projectId,\n    sourceDeploymentId: \"dep_abc123\",\n    targetDeploymentId: \"dep_def456\",\n    canary: { steps: [{ traffic: 25 }, { traffic: 100 }] },\n  },\n);\nconsole.log(defaults);\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Together AI SDK (JavaScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\n// Returns the values a create request would use for unset fields,\n// without creating a rollout.\nconst defaults = await client.endpoints.rollouts.previewDefaults(\n  \"ep_abc123\",\n  {\n    projectId,\n    sourceDeploymentId: \"dep_abc123\",\n    targetDeploymentId: \"dep_def456\",\n    canary: { steps: [{ traffic: 25 }, { traffic: 100 }] },\n  },\n);\nconsole.log(defaults);\n"
+          }
+        ]
       }
     },
-    "/projects/{projectId}/endpoints/{endpointId}/rollouts/{id}": {
+    "/v2/projects/{projectId}/endpoints/{endpointId}/rollouts/{id}": {
       "get": {
         "tags": [
           "RolloutService"
@@ -1630,7 +2117,24 @@
               }
             }
           }
-        }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "Python",
+            "label": "Together AI SDK (Python)",
+            "source": "from together import Together\n\nclient = Together()\nidentity = client.whoami()\nif identity.type != \"project_api_key\":\n    raise RuntimeError(\"TOGETHER_API_KEY must be a project API key\")\nproject_id = identity.project.id\n\nrollout = client.endpoints.rollouts.retrieve(\n    \"rol_abc123\",\n    project_id=project_id,\n    endpoint_id=\"ep_abc123\",\n)\nprint(rollout.id, rollout.state)\n"
+          },
+          {
+            "lang": "TypeScript",
+            "label": "Together AI SDK (TypeScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\nconst rollout = await client.endpoints.rollouts.retrieve(\"rol_abc123\", {\n  projectId,\n  endpointId: \"ep_abc123\",\n});\nconsole.log(rollout.id, rollout.state);\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Together AI SDK (JavaScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\nconst rollout = await client.endpoints.rollouts.retrieve(\"rol_abc123\", {\n  projectId,\n  endpointId: \"ep_abc123\",\n});\nconsole.log(rollout.id, rollout.state);\n"
+          }
+        ]
       },
       "delete": {
         "tags": [
@@ -1697,10 +2201,27 @@
               }
             }
           }
-        }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "Python",
+            "label": "Together AI SDK (Python)",
+            "source": "from together import Together\n\nclient = Together()\nidentity = client.whoami()\nif identity.type != \"project_api_key\":\n    raise RuntimeError(\"TOGETHER_API_KEY must be a project API key\")\nproject_id = identity.project.id\n\nclient.endpoints.rollouts.delete(\n    \"rol_abc123\",\n    project_id=project_id,\n    endpoint_id=\"ep_abc123\",\n)\n"
+          },
+          {
+            "lang": "TypeScript",
+            "label": "Together AI SDK (TypeScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\nawait client.endpoints.rollouts.delete(\"rol_abc123\", {\n  projectId,\n  endpointId: \"ep_abc123\",\n});\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Together AI SDK (JavaScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\nawait client.endpoints.rollouts.delete(\"rol_abc123\", {\n  projectId,\n  endpointId: \"ep_abc123\",\n});\n"
+          }
+        ]
       }
     },
-    "/projects/{projectId}/endpoints/{endpointId}/rollouts/{id}/start": {
+    "/v2/projects/{projectId}/endpoints/{endpointId}/rollouts/{id}/start": {
       "post": {
         "tags": [
           "RolloutService"
@@ -1758,10 +2279,27 @@
               }
             }
           }
-        }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "Python",
+            "label": "Together AI SDK (Python)",
+            "source": "from together import Together\n\nclient = Together()\nidentity = client.whoami()\nif identity.type != \"project_api_key\":\n    raise RuntimeError(\"TOGETHER_API_KEY must be a project API key\")\nproject_id = identity.project.id\n\nrollout = client.endpoints.rollouts.start(\n    \"rol_abc123\",\n    project_id=project_id,\n    endpoint_id=\"ep_abc123\",\n)\nprint(rollout.id, rollout.state)\n"
+          },
+          {
+            "lang": "TypeScript",
+            "label": "Together AI SDK (TypeScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\nconst rollout = await client.endpoints.rollouts.start(\"rol_abc123\", {\n  projectId,\n  endpointId: \"ep_abc123\",\n});\nconsole.log(rollout.id, rollout.state);\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Together AI SDK (JavaScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\nconst rollout = await client.endpoints.rollouts.start(\"rol_abc123\", {\n  projectId,\n  endpointId: \"ep_abc123\",\n});\nconsole.log(rollout.id, rollout.state);\n"
+          }
+        ]
       }
     },
-    "/projects/{projectId}/endpoints/{endpointId}/rollouts/{id}/pause": {
+    "/v2/projects/{projectId}/endpoints/{endpointId}/rollouts/{id}/pause": {
       "post": {
         "tags": [
           "RolloutService"
@@ -1829,10 +2367,27 @@
               }
             }
           }
-        }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "Python",
+            "label": "Together AI SDK (Python)",
+            "source": "from together import Together\n\nclient = Together()\nidentity = client.whoami()\nif identity.type != \"project_api_key\":\n    raise RuntimeError(\"TOGETHER_API_KEY must be a project API key\")\nproject_id = identity.project.id\n\nrollout = client.endpoints.rollouts.pause(\n    \"rol_abc123\",\n    project_id=project_id,\n    endpoint_id=\"ep_abc123\",\n    reason=\"Investigating a latency regression\",\n)\nprint(rollout.id, rollout.state)\n"
+          },
+          {
+            "lang": "TypeScript",
+            "label": "Together AI SDK (TypeScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\nconst rollout = await client.endpoints.rollouts.pause(\"rol_abc123\", {\n  projectId,\n  endpointId: \"ep_abc123\",\n  reason: \"Investigating a latency regression\",\n});\nconsole.log(rollout.id, rollout.state);\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Together AI SDK (JavaScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\nconst rollout = await client.endpoints.rollouts.pause(\"rol_abc123\", {\n  projectId,\n  endpointId: \"ep_abc123\",\n  reason: \"Investigating a latency regression\",\n});\nconsole.log(rollout.id, rollout.state);\n"
+          }
+        ]
       }
     },
-    "/projects/{projectId}/endpoints/{endpointId}/rollouts/{id}/resume": {
+    "/v2/projects/{projectId}/endpoints/{endpointId}/rollouts/{id}/resume": {
       "post": {
         "tags": [
           "RolloutService"
@@ -1900,10 +2455,27 @@
               }
             }
           }
-        }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "Python",
+            "label": "Together AI SDK (Python)",
+            "source": "from together import Together\n\nclient = Together()\nidentity = client.whoami()\nif identity.type != \"project_api_key\":\n    raise RuntimeError(\"TOGETHER_API_KEY must be a project API key\")\nproject_id = identity.project.id\n\nrollout = client.endpoints.rollouts.resume(\n    \"rol_abc123\",\n    project_id=project_id,\n    endpoint_id=\"ep_abc123\",\n)\nprint(rollout.id, rollout.state)\n"
+          },
+          {
+            "lang": "TypeScript",
+            "label": "Together AI SDK (TypeScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\nconst rollout = await client.endpoints.rollouts.resume(\"rol_abc123\", {\n  projectId,\n  endpointId: \"ep_abc123\",\n});\nconsole.log(rollout.id, rollout.state);\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Together AI SDK (JavaScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\nconst rollout = await client.endpoints.rollouts.resume(\"rol_abc123\", {\n  projectId,\n  endpointId: \"ep_abc123\",\n});\nconsole.log(rollout.id, rollout.state);\n"
+          }
+        ]
       }
     },
-    "/projects/{projectId}/endpoints/{endpointId}/rollouts/{id}/cancel": {
+    "/v2/projects/{projectId}/endpoints/{endpointId}/rollouts/{id}/cancel": {
       "post": {
         "tags": [
           "RolloutService"
@@ -1971,10 +2543,27 @@
               }
             }
           }
-        }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "Python",
+            "label": "Together AI SDK (Python)",
+            "source": "from together import Together\n\nclient = Together()\nidentity = client.whoami()\nif identity.type != \"project_api_key\":\n    raise RuntimeError(\"TOGETHER_API_KEY must be a project API key\")\nproject_id = identity.project.id\n\nrollout = client.endpoints.rollouts.cancel(\n    \"rol_abc123\",\n    project_id=project_id,\n    endpoint_id=\"ep_abc123\",\n    reason=\"Latency regression on the target\",\n)\nprint(rollout.id, rollout.state)\n"
+          },
+          {
+            "lang": "TypeScript",
+            "label": "Together AI SDK (TypeScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\nconst rollout = await client.endpoints.rollouts.cancel(\"rol_abc123\", {\n  projectId,\n  endpointId: \"ep_abc123\",\n  reason: \"Latency regression on the target\",\n});\nconsole.log(rollout.id, rollout.state);\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Together AI SDK (JavaScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\nconst rollout = await client.endpoints.rollouts.cancel(\"rol_abc123\", {\n  projectId,\n  endpointId: \"ep_abc123\",\n  reason: \"Latency regression on the target\",\n});\nconsole.log(rollout.id, rollout.state);\n"
+          }
+        ]
       }
     },
-    "/projects/{projectId}/endpoints/{endpointId}/rollouts/{id}/promote": {
+    "/v2/projects/{projectId}/endpoints/{endpointId}/rollouts/{id}/promote": {
       "post": {
         "tags": [
           "RolloutService"
@@ -2042,10 +2631,27 @@
               }
             }
           }
-        }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "Python",
+            "label": "Together AI SDK (Python)",
+            "source": "from together import Together\n\nclient = Together()\nidentity = client.whoami()\nif identity.type != \"project_api_key\":\n    raise RuntimeError(\"TOGETHER_API_KEY must be a project API key\")\nproject_id = identity.project.id\n\nrollout = client.endpoints.rollouts.promote(\n    \"rol_abc123\",\n    project_id=project_id,\n    endpoint_id=\"ep_abc123\",\n)\nprint(rollout.id, rollout.state)\n"
+          },
+          {
+            "lang": "TypeScript",
+            "label": "Together AI SDK (TypeScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\nconst rollout = await client.endpoints.rollouts.promote(\"rol_abc123\", {\n  projectId,\n  endpointId: \"ep_abc123\",\n});\nconsole.log(rollout.id, rollout.state);\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Together AI SDK (JavaScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\nconst rollout = await client.endpoints.rollouts.promote(\"rol_abc123\", {\n  projectId,\n  endpointId: \"ep_abc123\",\n});\nconsole.log(rollout.id, rollout.state);\n"
+          }
+        ]
       }
     },
-    "/projects/{projectId}/endpoints/{endpointId}/abExperiments": {
+    "/v2/projects/{projectId}/endpoints/{endpointId}/abExperiments": {
       "get": {
         "tags": [
           "ABExperimentService"
@@ -2110,7 +2716,24 @@
               }
             }
           }
-        }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "Python",
+            "label": "Together AI SDK (Python)",
+            "source": "from together import Together\n\nclient = Together()\nidentity = client.whoami()\nif identity.type != \"project_api_key\":\n    raise RuntimeError(\"TOGETHER_API_KEY must be a project API key\")\nproject_id = identity.project.id\n\nexperiments = client.endpoints.ab_experiments.list(\n    \"ep_abc123\",\n    project_id=project_id,\n)\nfor experiment in experiments:\n    print(experiment.id, experiment.name)\n"
+          },
+          {
+            "lang": "TypeScript",
+            "label": "Together AI SDK (TypeScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\nconst experiments = client.endpoints.abExperiments.list(\"ep_abc123\", {\n  projectId,\n});\nfor await (const experiment of experiments) {\n  console.log(experiment.id, experiment.name);\n}\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Together AI SDK (JavaScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\nconst experiments = client.endpoints.abExperiments.list(\"ep_abc123\", {\n  projectId,\n});\nfor await (const experiment of experiments) {\n  console.log(experiment.id, experiment.name);\n}\n"
+          }
+        ]
       },
       "post": {
         "tags": [
@@ -2170,10 +2793,27 @@
               }
             }
           }
-        }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "Python",
+            "label": "Together AI SDK (Python)",
+            "source": "from together import Together\n\nclient = Together()\nidentity = client.whoami()\nif identity.type != \"project_api_key\":\n    raise RuntimeError(\"TOGETHER_API_KEY must be a project API key\")\nproject_id = identity.project.id\n\nexperiment = client.endpoints.ab_experiments.create(\n    \"ep_abc123\",\n    project_id=project_id,\n    name=\"new-config-test\",\n    members=[\n        {\n            \"deployment_id\": \"dep_abc123\",\n            \"role\": \"AB_EXPERIMENT_MEMBER_ROLE_CONTROL\",\n            \"percent\": 90,\n        },\n        {\n            \"deployment_id\": \"dep_def456\",\n            \"role\": \"AB_EXPERIMENT_MEMBER_ROLE_VARIANT\",\n            \"percent\": 10,\n        },\n    ],\n)\nprint(experiment.id)\n"
+          },
+          {
+            "lang": "TypeScript",
+            "label": "Together AI SDK (TypeScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\nconst experiment = await client.endpoints.abExperiments.create(\n  \"ep_abc123\",\n  {\n    projectId,\n    name: \"new-config-test\",\n    members: [\n      {\n        deploymentId: \"dep_abc123\",\n        role: \"AB_EXPERIMENT_MEMBER_ROLE_CONTROL\",\n        percent: 90,\n      },\n      {\n        deploymentId: \"dep_def456\",\n        role: \"AB_EXPERIMENT_MEMBER_ROLE_VARIANT\",\n        percent: 10,\n      },\n    ],\n  },\n);\nconsole.log(experiment.id);\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Together AI SDK (JavaScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\nconst experiment = await client.endpoints.abExperiments.create(\n  \"ep_abc123\",\n  {\n    projectId,\n    name: \"new-config-test\",\n    members: [\n      {\n        deploymentId: \"dep_abc123\",\n        role: \"AB_EXPERIMENT_MEMBER_ROLE_CONTROL\",\n        percent: 90,\n      },\n      {\n        deploymentId: \"dep_def456\",\n        role: \"AB_EXPERIMENT_MEMBER_ROLE_VARIANT\",\n        percent: 10,\n      },\n    ],\n  },\n);\nconsole.log(experiment.id);\n"
+          }
+        ]
       }
     },
-    "/projects/{projectId}/endpoints/{endpointId}/abExperiments/{id}": {
+    "/v2/projects/{projectId}/endpoints/{endpointId}/abExperiments/{id}": {
       "patch": {
         "tags": [
           "ABExperimentService"
@@ -2249,7 +2889,24 @@
               }
             }
           }
-        }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "Python",
+            "label": "Together AI SDK (Python)",
+            "source": "from together import Together\n\nclient = Together()\nidentity = client.whoami()\nif identity.type != \"project_api_key\":\n    raise RuntimeError(\"TOGETHER_API_KEY must be a project API key\")\nproject_id = identity.project.id\n\nexperiment = client.endpoints.ab_experiments.update(\n    \"abx_abc123\",\n    project_id=project_id,\n    endpoint_id=\"ep_abc123\",\n    update_mask=\"members\",\n    members=[\n        {\n            \"deployment_id\": \"dep_abc123\",\n            \"role\": \"AB_EXPERIMENT_MEMBER_ROLE_CONTROL\",\n            \"percent\": 50,\n        },\n        {\n            \"deployment_id\": \"dep_def456\",\n            \"role\": \"AB_EXPERIMENT_MEMBER_ROLE_VARIANT\",\n            \"percent\": 50,\n        },\n    ],\n)\nprint(experiment.members)\n"
+          },
+          {
+            "lang": "TypeScript",
+            "label": "Together AI SDK (TypeScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\nconst experiment = await client.endpoints.abExperiments.update(\n  \"abx_abc123\",\n  {\n    projectId,\n    endpointId: \"ep_abc123\",\n    updateMask: \"members\",\n    members: [\n      {\n        deploymentId: \"dep_abc123\",\n        role: \"AB_EXPERIMENT_MEMBER_ROLE_CONTROL\",\n        percent: 50,\n      },\n      {\n        deploymentId: \"dep_def456\",\n        role: \"AB_EXPERIMENT_MEMBER_ROLE_VARIANT\",\n        percent: 50,\n      },\n    ],\n  },\n);\nconsole.log(experiment.members);\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Together AI SDK (JavaScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\nconst experiment = await client.endpoints.abExperiments.update(\n  \"abx_abc123\",\n  {\n    projectId,\n    endpointId: \"ep_abc123\",\n    updateMask: \"members\",\n    members: [\n      {\n        deploymentId: \"dep_abc123\",\n        role: \"AB_EXPERIMENT_MEMBER_ROLE_CONTROL\",\n        percent: 50,\n      },\n      {\n        deploymentId: \"dep_def456\",\n        role: \"AB_EXPERIMENT_MEMBER_ROLE_VARIANT\",\n        percent: 50,\n      },\n    ],\n  },\n);\nconsole.log(experiment.members);\n"
+          }
+        ]
       },
       "get": {
         "tags": [
@@ -2308,7 +2965,24 @@
               }
             }
           }
-        }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "Python",
+            "label": "Together AI SDK (Python)",
+            "source": "from together import Together\n\nclient = Together()\nidentity = client.whoami()\nif identity.type != \"project_api_key\":\n    raise RuntimeError(\"TOGETHER_API_KEY must be a project API key\")\nproject_id = identity.project.id\n\nexperiment = client.endpoints.ab_experiments.retrieve(\n    \"abx_abc123\",\n    project_id=project_id,\n    endpoint_id=\"ep_abc123\",\n)\nprint(experiment.name, experiment.members)\n"
+          },
+          {
+            "lang": "TypeScript",
+            "label": "Together AI SDK (TypeScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\nconst experiment = await client.endpoints.abExperiments.retrieve(\n  \"abx_abc123\",\n  { projectId, endpointId: \"ep_abc123\" },\n);\nconsole.log(experiment.name, experiment.members);\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Together AI SDK (JavaScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\nconst experiment = await client.endpoints.abExperiments.retrieve(\n  \"abx_abc123\",\n  { projectId, endpointId: \"ep_abc123\" },\n);\nconsole.log(experiment.name, experiment.members);\n"
+          }
+        ]
       },
       "delete": {
         "tags": [
@@ -2375,10 +3049,27 @@
               }
             }
           }
-        }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "Python",
+            "label": "Together AI SDK (Python)",
+            "source": "from together import Together\n\nclient = Together()\nidentity = client.whoami()\nif identity.type != \"project_api_key\":\n    raise RuntimeError(\"TOGETHER_API_KEY must be a project API key\")\nproject_id = identity.project.id\n\nclient.endpoints.ab_experiments.delete(\n    \"abx_abc123\",\n    project_id=project_id,\n    endpoint_id=\"ep_abc123\",\n)\n"
+          },
+          {
+            "lang": "TypeScript",
+            "label": "Together AI SDK (TypeScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\nawait client.endpoints.abExperiments.delete(\"abx_abc123\", {\n  projectId,\n  endpointId: \"ep_abc123\",\n});\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Together AI SDK (JavaScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\nawait client.endpoints.abExperiments.delete(\"abx_abc123\", {\n  projectId,\n  endpointId: \"ep_abc123\",\n});\n"
+          }
+        ]
       }
     },
-    "/projects/{projectId}/endpoints/{endpointId}/shadowExperiments": {
+    "/v2/projects/{projectId}/endpoints/{endpointId}/shadowExperiments": {
       "get": {
         "tags": [
           "ShadowExperimentService"
@@ -2461,7 +3152,24 @@
               }
             }
           }
-        }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "Python",
+            "label": "Together AI SDK (Python)",
+            "source": "from together import Together\n\nclient = Together()\nidentity = client.whoami()\nif identity.type != \"project_api_key\":\n    raise RuntimeError(\"TOGETHER_API_KEY must be a project API key\")\nproject_id = identity.project.id\n\nexperiments = client.endpoints.shadow_experiments.list(\n    \"ep_abc123\",\n    project_id=project_id,\n    include_targets=True,\n)\nfor experiment in experiments:\n    print(experiment.id, experiment.name)\n"
+          },
+          {
+            "lang": "TypeScript",
+            "label": "Together AI SDK (TypeScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\nconst experiments = client.endpoints.shadowExperiments.list(\"ep_abc123\", {\n  projectId,\n  includeTargets: true,\n});\nfor await (const experiment of experiments) {\n  console.log(experiment.id, experiment.name);\n}\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Together AI SDK (JavaScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\nconst experiments = client.endpoints.shadowExperiments.list(\"ep_abc123\", {\n  projectId,\n  includeTargets: true,\n});\nfor await (const experiment of experiments) {\n  console.log(experiment.id, experiment.name);\n}\n"
+          }
+        ]
       },
       "post": {
         "tags": [
@@ -2531,10 +3239,27 @@
               }
             }
           }
-        }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "Python",
+            "label": "Together AI SDK (Python)",
+            "source": "from together import Together\n\nclient = Together()\nidentity = client.whoami()\nif identity.type != \"project_api_key\":\n    raise RuntimeError(\"TOGETHER_API_KEY must be a project API key\")\nproject_id = identity.project.id\n\n# Mirror 10% of the endpoint's requests to the candidate deployment.\nexperiment = client.endpoints.shadow_experiments.create(\n    \"ep_abc123\",\n    project_id=project_id,\n    name=\"candidate-shadow\",\n    source={\"endpoint\": {\"sampling\": {\"uniform\": {\"rate\": 0.1}}}},\n    targets=[\n        {\"name\": \"candidate\", \"target_deployment_id\": \"dep_def456\"},\n    ],\n)\nprint(experiment.id)\n"
+          },
+          {
+            "lang": "TypeScript",
+            "label": "Together AI SDK (TypeScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\n// Mirror 10% of the endpoint's requests to the candidate deployment.\nconst experiment = await client.endpoints.shadowExperiments.create(\n  \"ep_abc123\",\n  {\n    projectId,\n    name: \"candidate-shadow\",\n    source: { endpoint: { sampling: { uniform: { rate: 0.1 } } } },\n    targets: [{ name: \"candidate\", targetDeploymentId: \"dep_def456\" }],\n  },\n);\nconsole.log(experiment.id);\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Together AI SDK (JavaScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\n// Mirror 10% of the endpoint's requests to the candidate deployment.\nconst experiment = await client.endpoints.shadowExperiments.create(\n  \"ep_abc123\",\n  {\n    projectId,\n    name: \"candidate-shadow\",\n    source: { endpoint: { sampling: { uniform: { rate: 0.1 } } } },\n    targets: [{ name: \"candidate\", targetDeploymentId: \"dep_def456\" }],\n  },\n);\nconsole.log(experiment.id);\n"
+          }
+        ]
       }
     },
-    "/projects/{projectId}/endpoints/{endpointId}/shadowExperiments/{id}": {
+    "/v2/projects/{projectId}/endpoints/{endpointId}/shadowExperiments/{id}": {
       "patch": {
         "tags": [
           "ShadowExperimentService"
@@ -2621,7 +3346,24 @@
               }
             }
           }
-        }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "Python",
+            "label": "Together AI SDK (Python)",
+            "source": "from together import Together\n\nclient = Together()\nidentity = client.whoami()\nif identity.type != \"project_api_key\":\n    raise RuntimeError(\"TOGETHER_API_KEY must be a project API key\")\nproject_id = identity.project.id\n\nexperiment = client.endpoints.shadow_experiments.update(\n    \"exp_abc123\",\n    project_id=project_id,\n    endpoint_id=\"ep_abc123\",\n    update_mask=\"description\",\n    description=\"Compare the FP8 config against production\",\n)\nprint(experiment.description)\n"
+          },
+          {
+            "lang": "TypeScript",
+            "label": "Together AI SDK (TypeScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\nconst experiment = await client.endpoints.shadowExperiments.update(\n  \"exp_abc123\",\n  {\n    projectId,\n    endpointId: \"ep_abc123\",\n    updateMask: \"description\",\n    description: \"Compare the FP8 config against production\",\n  },\n);\nconsole.log(experiment.description);\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Together AI SDK (JavaScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\nconst experiment = await client.endpoints.shadowExperiments.update(\n  \"exp_abc123\",\n  {\n    projectId,\n    endpointId: \"ep_abc123\",\n    updateMask: \"description\",\n    description: \"Compare the FP8 config against production\",\n  },\n);\nconsole.log(experiment.description);\n"
+          }
+        ]
       },
       "get": {
         "tags": [
@@ -2690,7 +3432,24 @@
               }
             }
           }
-        }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "Python",
+            "label": "Together AI SDK (Python)",
+            "source": "from together import Together\n\nclient = Together()\nidentity = client.whoami()\nif identity.type != \"project_api_key\":\n    raise RuntimeError(\"TOGETHER_API_KEY must be a project API key\")\nproject_id = identity.project.id\n\nexperiment = client.endpoints.shadow_experiments.retrieve(\n    \"exp_abc123\",\n    project_id=project_id,\n    endpoint_id=\"ep_abc123\",\n)\nprint(experiment.name, experiment.targets)\n"
+          },
+          {
+            "lang": "TypeScript",
+            "label": "Together AI SDK (TypeScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\nconst experiment = await client.endpoints.shadowExperiments.retrieve(\n  \"exp_abc123\",\n  { projectId, endpointId: \"ep_abc123\" },\n);\nconsole.log(experiment.name, experiment.targets);\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Together AI SDK (JavaScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\nconst experiment = await client.endpoints.shadowExperiments.retrieve(\n  \"exp_abc123\",\n  { projectId, endpointId: \"ep_abc123\" },\n);\nconsole.log(experiment.name, experiment.targets);\n"
+          }
+        ]
       },
       "delete": {
         "tags": [
@@ -2767,10 +3526,27 @@
               }
             }
           }
-        }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "Python",
+            "label": "Together AI SDK (Python)",
+            "source": "from together import Together\n\nclient = Together()\nidentity = client.whoami()\nif identity.type != \"project_api_key\":\n    raise RuntimeError(\"TOGETHER_API_KEY must be a project API key\")\nproject_id = identity.project.id\n\nclient.endpoints.shadow_experiments.delete(\n    \"exp_abc123\",\n    project_id=project_id,\n    endpoint_id=\"ep_abc123\",\n)\n"
+          },
+          {
+            "lang": "TypeScript",
+            "label": "Together AI SDK (TypeScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\nawait client.endpoints.shadowExperiments.delete(\"exp_abc123\", {\n  projectId,\n  endpointId: \"ep_abc123\",\n});\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Together AI SDK (JavaScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\nawait client.endpoints.shadowExperiments.delete(\"exp_abc123\", {\n  projectId,\n  endpointId: \"ep_abc123\",\n});\n"
+          }
+        ]
       }
     },
-    "/projects/{projectId}/endpoints/{endpointId}/shadowExperiments/{experimentId}/targets": {
+    "/v2/projects/{projectId}/endpoints/{endpointId}/shadowExperiments/{experimentId}/targets": {
       "get": {
         "tags": [
           "ShadowExperimentService"
@@ -2854,7 +3630,24 @@
               }
             }
           }
-        }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "Python",
+            "label": "Together AI SDK (Python)",
+            "source": "from together import Together\n\nclient = Together()\nidentity = client.whoami()\nif identity.type != \"project_api_key\":\n    raise RuntimeError(\"TOGETHER_API_KEY must be a project API key\")\nproject_id = identity.project.id\n\ntargets = client.endpoints.shadow_experiments.targets.list(\n    endpoint_id=\"ep_abc123\",\n    experiment_id=\"exp_abc123\",\n    project_id=project_id,\n)\nfor target in targets:\n    print(target.id, target.name, target.target_deployment_id)\n"
+          },
+          {
+            "lang": "TypeScript",
+            "label": "Together AI SDK (TypeScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\nconst targets = client.endpoints.shadowExperiments.targets.list(\n  \"ep_abc123\",\n  \"exp_abc123\",\n  { projectId },\n);\nfor await (const target of targets) {\n  console.log(target.id, target.name, target.targetDeploymentId);\n}\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Together AI SDK (JavaScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\nconst targets = client.endpoints.shadowExperiments.targets.list(\n  \"ep_abc123\",\n  \"exp_abc123\",\n  { projectId },\n);\nfor await (const target of targets) {\n  console.log(target.id, target.name, target.targetDeploymentId);\n}\n"
+          }
+        ]
       },
       "post": {
         "tags": [
@@ -2933,10 +3726,27 @@
               }
             }
           }
-        }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "Python",
+            "label": "Together AI SDK (Python)",
+            "source": "from together import Together\n\nclient = Together()\nidentity = client.whoami()\nif identity.type != \"project_api_key\":\n    raise RuntimeError(\"TOGETHER_API_KEY must be a project API key\")\nproject_id = identity.project.id\n\ntarget = client.endpoints.shadow_experiments.targets.create(\n    project_id=project_id,\n    endpoint_id=\"ep_abc123\",\n    experiment_id=\"exp_abc123\",\n    name=\"candidate-2\",\n    target_deployment_id=\"dep_ghi789\",\n)\nprint(target.id)\n"
+          },
+          {
+            "lang": "TypeScript",
+            "label": "Together AI SDK (TypeScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\nconst target = await client.endpoints.shadowExperiments.targets.create({\n  projectId,\n  endpointId: \"ep_abc123\",\n  experimentId: \"exp_abc123\",\n  name: \"candidate-2\",\n  targetDeploymentId: \"dep_ghi789\",\n});\nconsole.log(target.id);\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Together AI SDK (JavaScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\nconst target = await client.endpoints.shadowExperiments.targets.create({\n  projectId,\n  endpointId: \"ep_abc123\",\n  experimentId: \"exp_abc123\",\n  name: \"candidate-2\",\n  targetDeploymentId: \"dep_ghi789\",\n});\nconsole.log(target.id);\n"
+          }
+        ]
       }
     },
-    "/projects/{projectId}/endpoints/{endpointId}/shadowExperiments/{experimentId}/targets/{id}": {
+    "/v2/projects/{projectId}/endpoints/{endpointId}/shadowExperiments/{experimentId}/targets/{id}": {
       "patch": {
         "tags": [
           "ShadowExperimentService"
@@ -3032,7 +3842,24 @@
               }
             }
           }
-        }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "Python",
+            "label": "Together AI SDK (Python)",
+            "source": "from together import Together\n\nclient = Together()\nidentity = client.whoami()\nif identity.type != \"project_api_key\":\n    raise RuntimeError(\"TOGETHER_API_KEY must be a project API key\")\nproject_id = identity.project.id\n\ntarget = client.endpoints.shadow_experiments.targets.update(\n    \"tgt_abc123\",\n    project_id=project_id,\n    endpoint_id=\"ep_abc123\",\n    experiment_id=\"exp_abc123\",\n    update_mask=\"name\",\n    name=\"candidate-fp8\",\n)\nprint(target.name)\n"
+          },
+          {
+            "lang": "TypeScript",
+            "label": "Together AI SDK (TypeScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\nconst target = await client.endpoints.shadowExperiments.targets.update(\n  \"tgt_abc123\",\n  {\n    projectId,\n    endpointId: \"ep_abc123\",\n    experimentId: \"exp_abc123\",\n    updateMask: \"name\",\n    name: \"candidate-fp8\",\n  },\n);\nconsole.log(target.name);\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Together AI SDK (JavaScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\nconst target = await client.endpoints.shadowExperiments.targets.update(\n  \"tgt_abc123\",\n  {\n    projectId,\n    endpointId: \"ep_abc123\",\n    experimentId: \"exp_abc123\",\n    updateMask: \"name\",\n    name: \"candidate-fp8\",\n  },\n);\nconsole.log(target.name);\n"
+          }
+        ]
       },
       "get": {
         "tags": [
@@ -3110,7 +3937,24 @@
               }
             }
           }
-        }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "Python",
+            "label": "Together AI SDK (Python)",
+            "source": "from together import Together\n\nclient = Together()\nidentity = client.whoami()\nif identity.type != \"project_api_key\":\n    raise RuntimeError(\"TOGETHER_API_KEY must be a project API key\")\nproject_id = identity.project.id\n\ntarget = client.endpoints.shadow_experiments.targets.retrieve(\n    \"tgt_abc123\",\n    project_id=project_id,\n    endpoint_id=\"ep_abc123\",\n    experiment_id=\"exp_abc123\",\n)\nprint(target.name, target.target_deployment_id)\n"
+          },
+          {
+            "lang": "TypeScript",
+            "label": "Together AI SDK (TypeScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\nconst target = await client.endpoints.shadowExperiments.targets.retrieve(\n  \"tgt_abc123\",\n  { projectId, endpointId: \"ep_abc123\", experimentId: \"exp_abc123\" },\n);\nconsole.log(target.name, target.targetDeploymentId);\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Together AI SDK (JavaScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\nconst target = await client.endpoints.shadowExperiments.targets.retrieve(\n  \"tgt_abc123\",\n  { projectId, endpointId: \"ep_abc123\", experimentId: \"exp_abc123\" },\n);\nconsole.log(target.name, target.targetDeploymentId);\n"
+          }
+        ]
       },
       "delete": {
         "tags": [
@@ -3196,10 +4040,27 @@
               }
             }
           }
-        }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "Python",
+            "label": "Together AI SDK (Python)",
+            "source": "from together import Together\n\nclient = Together()\nidentity = client.whoami()\nif identity.type != \"project_api_key\":\n    raise RuntimeError(\"TOGETHER_API_KEY must be a project API key\")\nproject_id = identity.project.id\n\nclient.endpoints.shadow_experiments.targets.delete(\n    \"tgt_abc123\",\n    project_id=project_id,\n    endpoint_id=\"ep_abc123\",\n    experiment_id=\"exp_abc123\",\n)\n"
+          },
+          {
+            "lang": "TypeScript",
+            "label": "Together AI SDK (TypeScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\nawait client.endpoints.shadowExperiments.targets.delete(\"tgt_abc123\", {\n  projectId,\n  endpointId: \"ep_abc123\",\n  experimentId: \"exp_abc123\",\n});\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Together AI SDK (JavaScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\nawait client.endpoints.shadowExperiments.targets.delete(\"tgt_abc123\", {\n  projectId,\n  endpointId: \"ep_abc123\",\n  experimentId: \"exp_abc123\",\n});\n"
+          }
+        ]
       }
     },
-    "/projects/{projectId}/endpoints/{id}/analytics": {
+    "/v2/projects/{projectId}/endpoints/{id}/analytics": {
       "get": {
         "tags": [
           "EndpointService"
@@ -3290,10 +4151,27 @@
               }
             }
           }
-        }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "Python",
+            "label": "Together AI SDK (Python)",
+            "source": "from together import Together\n\nclient = Together()\nidentity = client.whoami()\nif identity.type != \"project_api_key\":\n    raise RuntimeError(\"TOGETHER_API_KEY must be a project API key\")\nproject_id = identity.project.id\n\nanalytics = client.endpoints.analytics(\n    \"ep_abc123\",\n    project_id=project_id,\n    start_time=\"2026-10-01T00:00:00Z\",\n    end_time=\"2026-10-02T00:00:00Z\",\n)\nprint(analytics)\n"
+          },
+          {
+            "lang": "TypeScript",
+            "label": "Together AI SDK (TypeScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\nconst analytics = await client.endpoints.analytics(\"ep_abc123\", {\n  projectId,\n  startTime: \"2026-10-01T00:00:00Z\",\n  endTime: \"2026-10-02T00:00:00Z\",\n});\nconsole.log(analytics);\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Together AI SDK (JavaScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\nconst analytics = await client.endpoints.analytics(\"ep_abc123\", {\n  projectId,\n  startTime: \"2026-10-01T00:00:00Z\",\n  endTime: \"2026-10-02T00:00:00Z\",\n});\nconsole.log(analytics);\n"
+          }
+        ]
       }
     },
-    "/projects/{projectId}/endpoints/{id}/events": {
+    "/v2/projects/{projectId}/endpoints/{id}/events": {
       "get": {
         "tags": [
           "EndpointService"
@@ -3435,10 +4313,27 @@
               }
             }
           }
-        }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "Python",
+            "label": "Together AI SDK (Python)",
+            "source": "from together import Together\n\nclient = Together()\nidentity = client.whoami()\nif identity.type != \"project_api_key\":\n    raise RuntimeError(\"TOGETHER_API_KEY must be a project API key\")\nproject_id = identity.project.id\n\nevents = client.endpoints.list_events(\n    \"ep_abc123\",\n    project_id=project_id,\n    min_level=\"LEVEL_WARN\",\n)\nfor event in events:\n    print(event)\n"
+          },
+          {
+            "lang": "TypeScript",
+            "label": "Together AI SDK (TypeScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\nconst events = client.endpoints.listEvents(\"ep_abc123\", {\n  projectId,\n  minLevel: \"LEVEL_WARN\",\n});\nfor await (const event of events) {\n  console.log(event);\n}\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Together AI SDK (JavaScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\nconst events = client.endpoints.listEvents(\"ep_abc123\", {\n  projectId,\n  minLevel: \"LEVEL_WARN\",\n});\nfor await (const event of events) {\n  console.log(event);\n}\n"
+          }
+        ]
       }
     },
-    "/projects/{projectId}/models": {
+    "/v2/projects/{projectId}/models": {
       "get": {
         "tags": [
           "VolumeService"
@@ -3491,6 +4386,14 @@
               "type": "string",
               "description": "Cursor from a previous model list response."
             }
+          },
+          {
+            "name": "orderBy",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "description": "Sort field for the results. Supports `created_at`, optionally followed by `asc` or `desc`. Defaults to ascending."
+            }
           }
         ],
         "responses": {
@@ -3514,7 +4417,24 @@
               }
             }
           }
-        }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "Python",
+            "label": "Together AI SDK (Python)",
+            "source": "from together import Together\n\nclient = Together()\nidentity = client.whoami()\nif identity.type != \"project_api_key\":\n    raise RuntimeError(\"TOGETHER_API_KEY must be a project API key\")\nproject_id = identity.project.id\n\nfor model in client.models.list(project_id=project_id):\n    print(model.id, model.name)\n"
+          },
+          {
+            "lang": "TypeScript",
+            "label": "Together AI SDK (TypeScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\nfor await (const model of client.models.list({ projectId })) {\n  console.log(model.id, model.name);\n}\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Together AI SDK (JavaScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\nfor await (const model of client.models.list({ projectId })) {\n  console.log(model.id, model.name);\n}\n"
+          }
+        ]
       },
       "post": {
         "tags": [
@@ -3565,10 +4485,27 @@
               }
             }
           }
-        }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "Python",
+            "label": "Together AI SDK (Python)",
+            "source": "from together import Together\n\nclient = Together()\nidentity = client.whoami()\nif identity.type != \"project_api_key\":\n    raise RuntimeError(\"TOGETHER_API_KEY must be a project API key\")\nproject_id = identity.project.id\n\nmodel = client.models.create(\n    project_id=project_id,\n    type=\"adapter\",\n    name=\"my-lora-adapter\",\n    base_model_id=\"ml_abc123\",\n)\nprint(model.id)\n"
+          },
+          {
+            "lang": "TypeScript",
+            "label": "Together AI SDK (TypeScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\nconst model = await client.models.create({\n  projectId,\n  type: \"adapter\",\n  name: \"my-lora-adapter\",\n  baseModelId: \"ml_abc123\",\n});\nconsole.log(model.id);\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Together AI SDK (JavaScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\nconst model = await client.models.create({\n  projectId,\n  type: \"adapter\",\n  name: \"my-lora-adapter\",\n  baseModelId: \"ml_abc123\",\n});\nconsole.log(model.id);\n"
+          }
+        ]
       }
     },
-    "/projects/{projectId}/models/{id}": {
+    "/v2/projects/{projectId}/models/{id}": {
       "get": {
         "tags": [
           "VolumeService"
@@ -3617,7 +4554,24 @@
               }
             }
           }
-        }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "Python",
+            "label": "Together AI SDK (Python)",
+            "source": "from together import Together\n\nclient = Together()\nidentity = client.whoami()\nif identity.type != \"project_api_key\":\n    raise RuntimeError(\"TOGETHER_API_KEY must be a project API key\")\nproject_id = identity.project.id\n\nmodel = client.models.retrieve(\"ml_abc123\", project_id=project_id)\nprint(model.id, model.name)\n"
+          },
+          {
+            "lang": "TypeScript",
+            "label": "Together AI SDK (TypeScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\nconst model = await client.models.retrieve(\"ml_abc123\", { projectId });\nconsole.log(model.id, model.name);\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Together AI SDK (JavaScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\nconst model = await client.models.retrieve(\"ml_abc123\", { projectId });\nconsole.log(model.id, model.name);\n"
+          }
+        ]
       },
       "delete": {
         "tags": [
@@ -3667,7 +4621,24 @@
               }
             }
           }
-        }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "Python",
+            "label": "Together AI SDK (Python)",
+            "source": "from together import Together\n\nclient = Together()\nidentity = client.whoami()\nif identity.type != \"project_api_key\":\n    raise RuntimeError(\"TOGETHER_API_KEY must be a project API key\")\nproject_id = identity.project.id\n\nclient.models.delete(\"ml_abc123\", project_id=project_id)\n"
+          },
+          {
+            "lang": "TypeScript",
+            "label": "Together AI SDK (TypeScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\nawait client.models.delete(\"ml_abc123\", { projectId });\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Together AI SDK (JavaScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\nawait client.models.delete(\"ml_abc123\", { projectId });\n"
+          }
+        ]
       },
       "patch": {
         "tags": [
@@ -3736,10 +4707,27 @@
               }
             }
           }
-        }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "Python",
+            "label": "Together AI SDK (Python)",
+            "source": "from together import Together\n\nclient = Together()\nidentity = client.whoami()\nif identity.type != \"project_api_key\":\n    raise RuntimeError(\"TOGETHER_API_KEY must be a project API key\")\nproject_id = identity.project.id\n\nmodel = client.models.update(\n    \"ml_abc123\",\n    project_id=project_id,\n    update_mask=\"description\",\n    description=\"LoRA adapter for support-ticket triage\",\n)\nprint(model.description)\n"
+          },
+          {
+            "lang": "TypeScript",
+            "label": "Together AI SDK (TypeScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\nconst model = await client.models.update(\"ml_abc123\", {\n  projectId,\n  updateMask: \"description\",\n  description: \"LoRA adapter for support-ticket triage\",\n});\nconsole.log(model.description);\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Together AI SDK (JavaScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\nconst model = await client.models.update(\"ml_abc123\", {\n  projectId,\n  updateMask: \"description\",\n  description: \"LoRA adapter for support-ticket triage\",\n});\nconsole.log(model.description);\n"
+          }
+        ]
       }
     },
-    "/projects/{projectId}/placement-profiles": {
+    "/v2/projects/{projectId}/placement-profiles": {
       "get": {
         "tags": [
           "PlacementProfileService"
@@ -3795,10 +4783,27 @@
               }
             }
           }
-        }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "Python",
+            "label": "Together AI SDK (Python)",
+            "source": "from together import Together\n\nclient = Together()\nidentity = client.whoami()\nif identity.type != \"project_api_key\":\n    raise RuntimeError(\"TOGETHER_API_KEY must be a project API key\")\nproject_id = identity.project.id\n\nprofiles = client.endpoints.placement_profiles.list(\n    project_id=project_id,\n)\nfor profile in profiles:\n    print(profile.id, profile.name)\n"
+          },
+          {
+            "lang": "TypeScript",
+            "label": "Together AI SDK (TypeScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\nconst profiles = client.endpoints.placementProfiles.list({ projectId });\nfor await (const profile of profiles) {\n  console.log(profile.id, profile.name);\n}\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Together AI SDK (JavaScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\nconst profiles = client.endpoints.placementProfiles.list({ projectId });\nfor await (const profile of profiles) {\n  console.log(profile.id, profile.name);\n}\n"
+          }
+        ]
       }
     },
-    "/projects/{projectId}/placement-profiles/{id}": {
+    "/v2/projects/{projectId}/placement-profiles/{id}": {
       "get": {
         "tags": [
           "PlacementProfileService"
@@ -3847,10 +4852,27 @@
               }
             }
           }
-        }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "Python",
+            "label": "Together AI SDK (Python)",
+            "source": "from together import Together\n\nclient = Together()\nidentity = client.whoami()\nif identity.type != \"project_api_key\":\n    raise RuntimeError(\"TOGETHER_API_KEY must be a project API key\")\nproject_id = identity.project.id\n\nprofile = client.endpoints.placement_profiles.retrieve(\n    \"pp_abc123\",\n    project_id=project_id,\n)\nprint(profile.name)\n"
+          },
+          {
+            "lang": "TypeScript",
+            "label": "Together AI SDK (TypeScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\nconst profile = await client.endpoints.placementProfiles.retrieve(\n  \"pp_abc123\",\n  { projectId },\n);\nconsole.log(profile.name);\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Together AI SDK (JavaScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\nconst profile = await client.endpoints.placementProfiles.retrieve(\n  \"pp_abc123\",\n  { projectId },\n);\nconsole.log(profile.name);\n"
+          }
+        ]
       }
     },
-    "/projects/{projectId}/models/{id}/files": {
+    "/v2/projects/{projectId}/models/{id}/files": {
       "get": {
         "tags": [
           "VolumeService"
@@ -3907,10 +4929,27 @@
               }
             }
           }
-        }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "Python",
+            "label": "Together AI SDK (Python)",
+            "source": "from together import Together\n\nclient = Together()\nidentity = client.whoami()\nif identity.type != \"project_api_key\":\n    raise RuntimeError(\"TOGETHER_API_KEY must be a project API key\")\nproject_id = identity.project.id\n\nfiles = client.models.list_files(\"ml_abc123\", project_id=project_id)\nprint(files)\n"
+          },
+          {
+            "lang": "TypeScript",
+            "label": "Together AI SDK (TypeScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\nconst files = await client.models.listFiles(\"ml_abc123\", { projectId });\nconsole.log(files);\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Together AI SDK (JavaScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\nconst files = await client.models.listFiles(\"ml_abc123\", { projectId });\nconsole.log(files);\n"
+          }
+        ]
       }
     },
-    "/projects/{projectId}/models/{id}/revisions": {
+    "/v2/projects/{projectId}/models/{id}/revisions": {
       "get": {
         "tags": [
           "VolumeService"
@@ -3959,10 +4998,27 @@
               }
             }
           }
-        }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "Python",
+            "label": "Together AI SDK (Python)",
+            "source": "from together import Together\n\nclient = Together()\nidentity = client.whoami()\nif identity.type != \"project_api_key\":\n    raise RuntimeError(\"TOGETHER_API_KEY must be a project API key\")\nproject_id = identity.project.id\n\nrevisions = client.models.list_revisions(\n    \"ml_abc123\",\n    project_id=project_id,\n)\nprint(revisions)\n"
+          },
+          {
+            "lang": "TypeScript",
+            "label": "Together AI SDK (TypeScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\nconst revisions = await client.models.listRevisions(\"ml_abc123\", {\n  projectId,\n});\nconsole.log(revisions);\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Together AI SDK (JavaScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\nconst revisions = await client.models.listRevisions(\"ml_abc123\", {\n  projectId,\n});\nconsole.log(revisions);\n"
+          }
+        ]
       }
     },
-    "/projects/{projectId}/models/{id}/revisions/{revisionId}": {
+    "/v2/projects/{projectId}/models/{id}/revisions/{revisionId}": {
       "get": {
         "tags": [
           "VolumeService"
@@ -4020,10 +5076,27 @@
               }
             }
           }
-        }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "Python",
+            "label": "Together AI SDK (Python)",
+            "source": "from together import Together\n\nclient = Together()\nidentity = client.whoami()\nif identity.type != \"project_api_key\":\n    raise RuntimeError(\"TOGETHER_API_KEY must be a project API key\")\nproject_id = identity.project.id\n\n# The SDK has no dedicated method for this endpoint yet, so call it with\n# the client's generic GET helper.\nrevision = client.get(\n    f\"/v2/projects/{project_id}/models/ml_abc123/revisions/rv_abc123\",\n    cast_to=object,\n)\nprint(revision)\n"
+          },
+          {
+            "lang": "TypeScript",
+            "label": "Together AI SDK (TypeScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\n// The SDK has no dedicated method for this endpoint yet, so call it with\n// the client's generic GET helper.\nconst revision = await client.get(\n  `/v2/projects/${projectId}/models/ml_abc123/revisions/rv_abc123`,\n);\nconsole.log(revision);\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Together AI SDK (JavaScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\n// The SDK has no dedicated method for this endpoint yet, so call it with\n// the client's generic GET helper.\nconst revision = await client.get(\n  `/v2/projects/${projectId}/models/ml_abc123/revisions/rv_abc123`,\n);\nconsole.log(revision);\n"
+          }
+        ]
       }
     },
-    "/projects/{projectId}/models/uploads": {
+    "/v2/projects/{projectId}/models/uploads": {
       "get": {
         "tags": [
           "VolumeService"
@@ -4079,7 +5152,24 @@
               }
             }
           }
-        }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "Python",
+            "label": "Together AI SDK (Python)",
+            "source": "from together import Together\n\nclient = Together()\nidentity = client.whoami()\nif identity.type != \"project_api_key\":\n    raise RuntimeError(\"TOGETHER_API_KEY must be a project API key\")\nproject_id = identity.project.id\n\nfor job in client.models.remote_uploads.list(project_id=project_id):\n    print(job.id, job.status)\n"
+          },
+          {
+            "lang": "TypeScript",
+            "label": "Together AI SDK (TypeScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\nfor await (const job of client.models.remoteUploads.list({\n  projectId,\n})) {\n  console.log(job.id, job.status);\n}\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Together AI SDK (JavaScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\nfor await (const job of client.models.remoteUploads.list({\n  projectId,\n})) {\n  console.log(job.id, job.status);\n}\n"
+          }
+        ]
       },
       "post": {
         "tags": [
@@ -4130,10 +5220,27 @@
               }
             }
           }
-        }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "Python",
+            "label": "Together AI SDK (Python)",
+            "source": "from together import Together\n\nclient = Together()\nidentity = client.whoami()\nif identity.type != \"project_api_key\":\n    raise RuntimeError(\"TOGETHER_API_KEY must be a project API key\")\nproject_id = identity.project.id\n\njob = client.models.remote_uploads.create(\n    project_id=project_id,\n    model_id=\"ml_abc123\",\n    remote_url=\"https://huggingface.co/your-org/your-adapter\",\n)\nprint(job)\n"
+          },
+          {
+            "lang": "TypeScript",
+            "label": "Together AI SDK (TypeScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\nconst job = await client.models.remoteUploads.create({\n  projectId,\n  modelId: \"ml_abc123\",\n  remoteUrl: \"https://huggingface.co/your-org/your-adapter\",\n});\nconsole.log(job);\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Together AI SDK (JavaScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\nconst job = await client.models.remoteUploads.create({\n  projectId,\n  modelId: \"ml_abc123\",\n  remoteUrl: \"https://huggingface.co/your-org/your-adapter\",\n});\nconsole.log(job);\n"
+          }
+        ]
       }
     },
-    "/projects/{projectId}/models/uploads/{id}": {
+    "/v2/projects/{projectId}/models/uploads/{id}": {
       "get": {
         "tags": [
           "VolumeService"
@@ -4182,10 +5289,27 @@
               }
             }
           }
-        }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "Python",
+            "label": "Together AI SDK (Python)",
+            "source": "from together import Together\n\nclient = Together()\nidentity = client.whoami()\nif identity.type != \"project_api_key\":\n    raise RuntimeError(\"TOGETHER_API_KEY must be a project API key\")\nproject_id = identity.project.id\n\njob = client.models.remote_uploads.retrieve(\n    \"job_abc123\",\n    project_id=project_id,\n)\nprint(job)\n"
+          },
+          {
+            "lang": "TypeScript",
+            "label": "Together AI SDK (TypeScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\nconst job = await client.models.remoteUploads.retrieve(\"job_abc123\", {\n  projectId,\n});\nconsole.log(job);\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Together AI SDK (JavaScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\nconst job = await client.models.remoteUploads.retrieve(\"job_abc123\", {\n  projectId,\n});\nconsole.log(job);\n"
+          }
+        ]
       }
     },
-    "/projects/{projectId}/models/uploads/{id}/events": {
+    "/v2/projects/{projectId}/models/uploads/{id}/events": {
       "get": {
         "tags": [
           "VolumeService"
@@ -4250,10 +5374,27 @@
               }
             }
           }
-        }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "Python",
+            "label": "Together AI SDK (Python)",
+            "source": "from together import Together\n\nclient = Together()\nidentity = client.whoami()\nif identity.type != \"project_api_key\":\n    raise RuntimeError(\"TOGETHER_API_KEY must be a project API key\")\nproject_id = identity.project.id\n\nevents = client.models.remote_uploads.events(\n    \"job_abc123\",\n    project_id=project_id,\n)\nprint(events)\n"
+          },
+          {
+            "lang": "TypeScript",
+            "label": "Together AI SDK (TypeScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\nconst events = await client.models.remoteUploads.events(\"job_abc123\", {\n  projectId,\n});\nconsole.log(events);\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Together AI SDK (JavaScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nif (identity.type !== \"project_api_key\") {\n  throw new Error(\"TOGETHER_API_KEY must be a project API key\");\n}\nconst projectId = identity.project.id;\n\nconst events = await client.models.remoteUploads.events(\"job_abc123\", {\n  projectId,\n});\nconsole.log(events);\n"
+          }
+        ]
       }
     },
-    "/public/endpoints": {
+    "/v2/public/endpoints": {
       "get": {
         "tags": [
           "EndpointService"
@@ -4319,7 +5460,7 @@
         }
       }
     },
-    "/public/inference-instance-types": {
+    "/v2/public/inference-instance-types": {
       "get": {
         "tags": [
           "InstanceTypeService"
@@ -4348,10 +5489,27 @@
               }
             }
           }
-        }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "Python",
+            "label": "Together AI SDK (Python)",
+            "source": "from together import Together\n\nclient = Together()\n\ninstance_types = client.endpoints.hardware.list()\nfor instance_type in instance_types.data:\n    print(instance_type.name, instance_type.price_cents_per_hour)\n"
+          },
+          {
+            "lang": "TypeScript",
+            "label": "Together AI SDK (TypeScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\n\nconst instanceTypes = await client.endpoints.hardware.list();\nfor (const instanceType of instanceTypes.data) {\n  console.log(instanceType.name, instanceType.priceCentsPerHour);\n}\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Together AI SDK (JavaScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\n\nconst instanceTypes = await client.endpoints.hardware.list();\nfor (const instanceType of instanceTypes.data) {\n  console.log(instanceType.name, instanceType.priceCentsPerHour);\n}\n"
+          }
+        ]
       }
     },
-    "/public/inference-instance-types/{id}": {
+    "/v2/public/inference-instance-types/{id}": {
       "get": {
         "tags": [
           "InstanceTypeService"
@@ -4391,10 +5549,27 @@
               }
             }
           }
-        }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "Python",
+            "label": "Together AI SDK (Python)",
+            "source": "from together import Together\n\nclient = Together()\n\ninstance_type = client.endpoints.hardware.retrieve(\"ins_abc123\")\nprint(instance_type.name, instance_type.regions)\n"
+          },
+          {
+            "lang": "TypeScript",
+            "label": "Together AI SDK (TypeScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\n\nconst instanceType =\n  await client.endpoints.hardware.retrieve(\"ins_abc123\");\nconsole.log(instanceType.name, instanceType.regions);\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Together AI SDK (JavaScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\n\nconst instanceType =\n  await client.endpoints.hardware.retrieve(\"ins_abc123\");\nconsole.log(instanceType.name, instanceType.regions);\n"
+          }
+        ]
       }
     },
-    "/supported-models": {
+    "/v2/supported-models": {
       "get": {
         "tags": [
           "SupportedModelsService"
@@ -4439,6 +5614,19 @@
             }
           },
           {
+            "name": "adapterMode",
+            "in": "query",
+            "schema": {
+              "description": "Filter models to those with a deployment profile in the selected adapter serving mode.",
+              "enum": [
+                "ADAPTER_MODE_FIXED",
+                "ADAPTER_MODE_DYNAMIC",
+                "ADAPTER_MODE_DISABLED"
+              ],
+              "type": "string"
+            }
+          },
+          {
             "name": "limit",
             "in": "query",
             "schema": {
@@ -4476,10 +5664,27 @@
               }
             }
           }
-        }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "Python",
+            "label": "Together AI SDK (Python)",
+            "source": "from together import Together\n\nclient = Together()\n\nmodels = client.models.list_supported(product=\"PRODUCT_DEDICATED\")\nfor model in models:\n    print(model.id, model.name)\n"
+          },
+          {
+            "lang": "TypeScript",
+            "label": "Together AI SDK (TypeScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\n\nconst models = client.models.listSupported({\n  product: \"PRODUCT_DEDICATED\",\n});\nfor await (const model of models) {\n  console.log(model.id, model.name);\n}\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Together AI SDK (JavaScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\n\nconst models = client.models.listSupported({\n  product: \"PRODUCT_DEDICATED\",\n});\nfor await (const model of models) {\n  console.log(model.id, model.name);\n}\n"
+          }
+        ]
       }
     },
-    "/supported-models/{id}": {
+    "/v2/supported-models/{id}": {
       "get": {
         "tags": [
           "SupportedModelsService"
@@ -4519,10 +5724,27 @@
               }
             }
           }
-        }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "Python",
+            "label": "Together AI SDK (Python)",
+            "source": "from together import Together\n\nclient = Together()\n\nmodel = client.models.retrieve_supported(\"arch_abc123\")\nprint(model.name, model.deployment_profiles)\n"
+          },
+          {
+            "lang": "TypeScript",
+            "label": "Together AI SDK (TypeScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\n\nconst model = await client.models.retrieveSupported(\"arch_abc123\");\nconsole.log(model.name, model.deploymentProfiles);\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Together AI SDK (JavaScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\n\nconst model = await client.models.retrieveSupported(\"arch_abc123\");\nconsole.log(model.name, model.deploymentProfiles);\n"
+          }
+        ]
       }
     },
-    "/videos/{id}": {
+    "/v2/videos/{id}": {
       "get": {
         "tags": [
           "Video"
@@ -4558,27 +5780,10 @@
           "404": {
             "description": "Video ID not found."
           }
-        },
-        "x-codeSamples": [
-          {
-            "lang": "Python",
-            "label": "Together AI SDK (Python)",
-            "source": "from together import Together\nimport os\n\nclient = Together(\n    api_key=os.environ.get(\"TOGETHER_API_KEY\"),\n)\n\nresponse = client.videos.retrieve(video_id)\n\nprint(response.id)\n"
-          },
-          {
-            "lang": "TypeScript",
-            "label": "Together AI SDK (TypeScript)",
-            "source": "import Together from \"together-ai\";\n\nconst client = new Together({\n  apiKey: process.env.TOGETHER_API_KEY,\n});\n\nconst response = await client.videos.retrieve(videoId);\n\nconsole.log(response.status);\n"
-          },
-          {
-            "lang": "JavaScript",
-            "label": "Together AI SDK (JavaScript)",
-            "source": "import Together from \"together-ai\";\n\nconst client = new Together({\n  apiKey: process.env.TOGETHER_API_KEY,\n});\n\nconst response = await client.videos.retrieve(videoId);\n\nconsole.log(response.status);\n"
-          }
-        ]
+        }
       }
     },
-    "/videos": {
+    "/v2/videos": {
       "post": {
         "tags": [
           "Video"
@@ -4606,24 +5811,7 @@
               }
             }
           }
-        },
-        "x-codeSamples": [
-          {
-            "lang": "Python",
-            "label": "Together AI SDK (Python)",
-            "source": "from together import Together\nimport os\n\nclient = Together(\n    api_key=os.environ.get(\"TOGETHER_API_KEY\"),\n)\n\nresponse = client.videos.create(\n    model=\"together/video-model\",\n    prompt=\"A cartoon of an astronaut riding a horse on the moon\"\n)\n\nprint(response.id)\n"
-          },
-          {
-            "lang": "TypeScript",
-            "label": "Together AI SDK (TypeScript)",
-            "source": "import Together from \"together-ai\";\n\nconst client = new Together({\n  apiKey: process.env.TOGETHER_API_KEY,\n});\n\nconst response = await client.videos.create({\n  model: \"together/video-model\",\n  prompt: \"A cartoon of an astronaut riding a horse on the moon\",\n});\n\nconsole.log(response.id);\n"
-          },
-          {
-            "lang": "JavaScript",
-            "label": "Together AI SDK (JavaScript)",
-            "source": "import Together from \"together-ai\";\n\nconst client = new Together({\n  apiKey: process.env.TOGETHER_API_KEY,\n});\n\nconst response = await client.videos.create({\n  model: \"together/video-model\",\n  prompt: \"A cartoon of an astronaut riding a horse on the moon\",\n});\n\nconsole.log(response.id);\n"
-          }
-        ]
+        }
       }
     }
   },
@@ -4811,6 +5999,29 @@
             "readOnly": true,
             "type": "string",
             "description": "ID of the currently active rollout in an in-flight state, including paused."
+          },
+          "ipAllowlist": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DE.IPAllowlist"
+              }
+            ]
+          }
+        }
+      },
+      "DE.IPAllowlist": {
+        "type": "object",
+        "description": "Addresses allowed to call an endpoint for inference. While an endpoint has a list, inference requests from an address not on it are refused with HTTP 403.",
+        "required": [
+          "cidrs"
+        ],
+        "properties": {
+          "cidrs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "At most 200 IPv4 or IPv6 addresses or CIDR ranges, such as `203.0.113.7` or `203.0.113.0/24`. Responses return each entry as a CIDR range in canonical form (`203.0.113.7/32`)."
           }
         }
       },
@@ -4944,6 +6155,13 @@
             ],
             "type": "string",
             "description": "Who can discover the endpoint. `VISIBILITY_PRIVATE` restricts it to the project; `VISIBILITY_INTERNAL` shares it with the organization."
+          },
+          "ipAllowlist": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DE.IPAllowlist"
+              }
+            ]
           }
         }
       },
@@ -4974,6 +6192,13 @@
             ],
             "type": "string",
             "description": "Who can discover the endpoint. `VISIBILITY_PRIVATE` restricts it to the project; `VISIBILITY_INTERNAL` shares it with the organization."
+          },
+          "ipAllowlist": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DE.IPAllowlist"
+              }
+            ]
           }
         }
       },
@@ -5017,9 +6242,13 @@
             "type": "string",
             "description": "Immutable config revision in the form `projects/{projectId}/configs/{configRevisionId}`. The config must be compatible with the model."
           },
-          "enableLora": {
-            "type": "boolean",
-            "description": "Enables dynamic loading of LoRA adapters on the deployment."
+          "inactiveTimeout": {
+            "type": "integer",
+            "description": "Inactive timeout in minutes. Use 0 or omit to disable automatic stopping; otherwise accepted values are 30 through 1440."
+          },
+          "maxConcurrentRequestsPerReplica": {
+            "type": "string",
+            "description": "Maximum number of inference requests that may be in flight to a single replica. If omitted, the platform uses one less than the config's per-replica concurrency limit to reserve a health-check slot. Values above that maximum are reduced on create; 0 means unlimited when the config limit is 1 or less."
           },
           "placement": {
             "allOf": [
@@ -5046,6 +6275,14 @@
               }
             ],
             "description": "Updated autoscaling configuration."
+          },
+          "inactiveTimeout": {
+            "type": "integer",
+            "description": "Updated inactive timeout in minutes. Use 0 to disable automatic stopping; otherwise accepted values are 30 through 1440."
+          },
+          "maxConcurrentRequestsPerReplica": {
+            "type": "string",
+            "description": "Updated maximum number of inference requests that may be in flight to a single replica. Values above the deployment config's per-replica concurrency limit minus one are reduced on update; 0 means unlimited when the config limit is 1 or less. Changes take effect without restarting replicas."
           },
           "etag": {
             "type": "string",
@@ -5402,9 +6639,13 @@
             "format": "double",
             "description": "Estimated fraction in [0, 1] of endpoint traffic that reaches this deployment under the current routing configuration. Absent or unrouted deployments are 0."
           },
-          "enableLora": {
-            "type": "boolean",
-            "description": "Whether the deployment can dynamically load LoRA adapters."
+          "maxConcurrentRequestsPerReplica": {
+            "type": "string",
+            "description": "Maximum number of inference requests that may be in flight to a single replica. If omitted, the platform uses one less than the config's per-replica concurrency limit to reserve a health-check slot. Values above that maximum are reduced on create and update; 0 means unlimited when the config limit is 1 or less. Changes take effect without restarting replicas."
+          },
+          "inactiveTimeout": {
+            "type": "integer",
+            "description": "Minutes without an inference request before the deployment stops automatically. Omitted or 0 means automatic stopping is disabled."
           },
           "etag": {
             "type": "string",
@@ -5436,7 +6677,7 @@
           "desiredReplicas": {
             "readOnly": true,
             "type": "integer",
-            "description": "Number of replicas the autoscaler currently wants across all regions."
+            "description": "Number of replicas the autoscaler currently wants across all regions. Not settable on\nany request; steer it through `autoscaling.minReplicas` and `autoscaling.maxReplicas`."
           },
           "status": {
             "readOnly": true,
@@ -5464,7 +6705,9 @@
           "adapterModelId",
           "desiredRevisionId",
           "perCluster",
-          "etag"
+          "etag",
+          "id",
+          "servingState"
         ],
         "properties": {
           "adapterModelId": {
@@ -5480,7 +6723,7 @@
             "items": {
               "$ref": "#/components/schemas/DE.DeploymentAdapterStatus"
             },
-            "description": "Per-cluster adapter load state reported by the controller."
+            "description": "Per-cluster adapter load state reported by the controller for the clusters the deployment is placed on. Empty while the deployment is stopped or being torn down, and briefly after AddAdapter."
           },
           "etag": {
             "type": "string",
@@ -5493,6 +6736,21 @@
           "desiredRevision": {
             "type": "string",
             "description": "Resource name of the adapter model revision pinned on the deployment, using projects/{projectId}/models/{adapterModelId}/revisions/{revisionId}."
+          },
+          "id": {
+            "type": "string",
+            "description": "Adapter attachment `dad_` id used by get, update, and remove; stale ids never address a replacement after remove and re-add."
+          },
+          "servingState": {
+            "type": "string",
+            "readOnly": true,
+            "enum": [
+              "ADAPTER_SERVING_STATE_INACTIVE",
+              "ADAPTER_SERVING_STATE_LOADING",
+              "ADAPTER_SERVING_STATE_READY",
+              "ADAPTER_SERVING_STATE_FAILED"
+            ],
+            "description": "Whether the adapter can serve requests right now. INACTIVE means the deployment is stopped, scaled to zero, or being torn down; LOADING means a placed cluster has not finished loading it; READY means every placed cluster serves it; FAILED means a placed cluster failed to load it."
           }
         }
       },
@@ -5572,6 +6830,14 @@
           "realizedRevision": {
             "type": "string",
             "description": "Resource name of the adapter model revision currently loaded in this cluster, using projects/{projectId}/models/{adapterModelId}/revisions/{revisionId}."
+          },
+          "adapterValid": {
+            "type": "boolean",
+            "description": "Optional inference-probe verdict for this adapter on this cluster; absent until validation concludes."
+          },
+          "adapterValidReason": {
+            "type": "string",
+            "description": "Human-readable probe rejection detail when adapterValid is false."
           }
         }
       },
@@ -5737,7 +7003,19 @@
           },
           "finalTargetReplicas": {
             "type": "integer",
-            "description": "Optional target replica floor at completion. Must be at least 1 when set; defaults to the source deployment's replica count at create time, or to the source and target deployments' combined replica count when both already stand in the endpoint traffic split after a cancel. If this exceeds the target autoscaling max, the rollout raises that max once when first needed unless an operator changes max mid-run; the raised ceiling remains after completion. A pre-existing target whose own autoscaling min is higher keeps that floor, reported as FINAL_BELOW_INHERITED_MIN. A target that starts stopped lands exactly at this value; if the source min was higher, PreviewRolloutDefaults reports FINAL_BELOW_SOURCE_MIN."
+            "description": "Optional target replica floor at completion. For rolling, the ladder climbs to this count one replica per rung. Must be at least 1 when set; defaults to the source deployment's replica count at create time, or to the source and target deployments' combined replica count when both already stand in the endpoint traffic split after a cancel. The completed target's autoscaling max lands at the landing ceiling, max(this value, the source max, the target's own max); the rollout may lift the target max at first wake, at the first step that needs it, or at completion unless an operator changes max mid-run. The lifted ceiling remains after completion, and PreviewRolloutDefaults reports a coming lift as ROLLOUT_WILL_RAISE_TARGET_MAX. A pre-existing target whose own autoscaling min is higher keeps that floor, reported as FINAL_BELOW_INHERITED_MIN. A target that starts stopped lands exactly at this value; if the source min was higher, PreviewRolloutDefaults reports FINAL_BELOW_SOURCE_MIN."
+          },
+          "maxSurge": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000,
+            "description": "Optional maximum target replicas one canary step may add. No canary step raises the target required replica count by more than this over the previous step (the target's current count before the first). Canary steps are admitted only when every raise fits. A rejection names the step, the counts, and the smallest maxSurge that admits the plan. Autoscaler growth on either deployment is not counted against the bound. Must be between 1 and 1000 when set. When unset, no step-raise bound applies. Available on the canary strategy only for now; a rolling or blue-green rollout that sets it is rejected at create and preview."
+          },
+          "maxUnavailable": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000,
+            "description": "Count of source replicas that may be missing or retired ahead of their replacements at any one time. Defaults to 0, so the rollout waits for capacity and refuses a degraded source. Spent three ways. A source already degraded at create (ready below desired by at most this many) is admitted. The engine retires source replicas ahead of a target raise to stay under maxSurge. When the target cannot be placed, it retires source replicas to make room, and only when both legs use the same GPU type; a target that cannot be placed on the source's cluster gains nothing from the retire, and the rollout then pauses naming it. It is a concurrent bound measured against the source's routed-share need, which drops after every traffic shift, so a full cluster is walked rung by rung. The last source replica is never retired before traffic moves, except at the final 100% rung, where the allowance may stop the source before the target's last replicas are ready. A 1-replica source with maxUnavailable 1 on a full cluster serves nothing while the replacement starts."
           }
         }
       },
@@ -5753,7 +7031,7 @@
         "properties": {},
         "additionalProperties": false,
         "x-stainless-empty-object": true,
-        "description": "Rolling strategy configuration for capacity-preserving batches that ramp target replicas up while draining source replicas."
+        "description": "Rolling strategy configuration. The target ramps up one replica per rung while the source shrinks to what its remaining traffic share needs."
       },
       "DE.CanaryConfig": {
         "type": "object",
@@ -5794,8 +7072,7 @@
         "type": "object",
         "description": "Metric gate evaluated during a rollout.",
         "required": [
-          "name",
-          "stat"
+          "name"
         ],
         "oneOf": [
           {
@@ -5824,12 +7101,10 @@
           "stat": {
             "enum": [
               "METRIC_STAT_TYPE_AVG",
-              "METRIC_STAT_TYPE_MIN",
-              "METRIC_STAT_TYPE_MAX",
               "METRIC_STAT_TYPE_PERCENTILE"
             ],
             "type": "string",
-            "description": "Required aggregation used for the metric."
+            "description": "Aggregation used for the metric. Optional for router_error_rate and inflight_requests; omitted values default to METRIC_STAT_TYPE_AVG. Required for router_latency, where AVG or PERCENTILE may be used."
           },
           "percentile": {
             "type": "integer",
@@ -5862,13 +7137,12 @@
         "type": "object",
         "description": "Threshold criteria that fail when the target metric violates the configured bound.",
         "required": [
-          "value",
           "operator"
         ],
         "properties": {
           "value": {
             "type": "number",
-            "description": "Required numeric threshold value."
+            "description": "Finite threshold value. Interpreted in the metric's unit:\nrouter_error_rate is a ratio in [0, 1], router_latency is\nmilliseconds, and inflight_requests is in-flight requests per ready\nreplica averaged over the rule window. Thresholds that no\nachievable value could pass, or that every achievable value passes,\nare rejected at create.\n\nOmitting this value is read as 0. Set 0 explicitly for the strictest\nthreshold: nothing at all is tolerated."
           },
           "operator": {
             "enum": [
@@ -5886,13 +7160,12 @@
         "type": "object",
         "description": "Regression criteria that fail when the target regresses against the source beyond a limit.",
         "required": [
-          "maxRegressionPercent",
           "direction"
         ],
         "properties": {
           "maxRegressionPercent": {
             "type": "number",
-            "description": "Required maximum allowed regression percentage."
+            "description": "Finite maximum allowed regression percentage, greater than or equal to 0. Omitting this value is read as 0. A value of 0 is the strictest budget; any regression fails, and exactly-at-budget passes."
           },
           "direction": {
             "enum": [
@@ -5974,6 +7247,44 @@
           "targetMaxReplicas",
           "warnings"
         ],
+        "example": {
+          "spec": {
+            "sourceDeploymentId": "dep_source123",
+            "targetDeploymentId": "dep_target456",
+            "canary": {
+              "steps": [
+                {
+                  "traffic": 25
+                },
+                {
+                  "traffic": 50
+                },
+                {
+                  "traffic": 100
+                }
+              ],
+              "stepInterval": "300s"
+            },
+            "metrics": [
+              {
+                "name": "router_latency",
+                "stat": "METRIC_STAT_TYPE_PERCENTILE",
+                "percentile": 95,
+                "thresholdCheck": {
+                  "value": 30000,
+                  "operator": "THRESHOLD_OPERATOR_LT"
+                },
+                "window": "300s"
+              }
+            ]
+          },
+          "sourceReplicas": 4,
+          "targetReplicas": 1,
+          "targetMinReplicas": 1,
+          "targetMaxReplicas": 8,
+          "warnings": [],
+          "frozenPair": false
+        },
         "properties": {
           "spec": {
             "allOf": [
@@ -6019,13 +7330,21 @@
             "items": {
               "$ref": "#/components/schemas/DE.PreviewWarning"
             },
-            "description": "Non-blocking findings to surface next to the form. An empty list means the shown values are safe to submit as-is."
+            "description": "Findings to surface next to the form when a later gate will refuse the spec or a standing guarantee is lost. An empty list means the shown values are safe to submit as-is; render message for unrecognized codes."
+          },
+          "landingMinReplicas": {
+            "type": "integer",
+            "description": "Expected autoscaling minimum replicas for the completed target; unset while the final target replicas cannot be resolved."
+          },
+          "landingMaxReplicas": {
+            "type": "integer",
+            "description": "Expected autoscaling maximum replicas for the completed target; unset while the final target replicas cannot be resolved."
           }
         }
       },
       "DE.PreviewWarning": {
         "type": "object",
-        "description": "A non-blocking finding attached to a rollout defaults preview.",
+        "description": "A non-blocking finding attached to a rollout defaults preview; expected end-state facts are structured fields on RolloutDefaultsPreview.",
         "required": [
           "code",
           "message"
@@ -6033,7 +7352,7 @@
         "properties": {
           "code": {
             "type": "string",
-            "description": "Machine-readable warning code, such as START_WILL_REJECT, ROLLOUT_WILL_RAISE_TARGET_MAX, FINAL_BELOW_INHERITED_MIN, or FINAL_BELOW_SOURCE_MIN. Render message for unrecognized codes."
+            "description": "Machine-readable warning code. Current vocabulary is START_WILL_REJECT, FINAL_BELOW_SOURCE_MIN, and FIRST_STEP_AT_SEED; render message for unrecognized codes."
           },
           "message": {
             "type": "string",
@@ -6108,9 +7427,7 @@
               "ROLLOUT_STATE_RUNNING",
               "ROLLOUT_STATE_PAUSED",
               "ROLLOUT_STATE_STABILIZING",
-              "ROLLOUT_STATE_ABORTING",
               "ROLLOUT_STATE_COMPLETED",
-              "ROLLOUT_STATE_ABORTED",
               "ROLLOUT_STATE_PENDING",
               "ROLLOUT_STATE_SYSTEM_PAUSED",
               "ROLLOUT_STATE_CANCELLING",
@@ -6170,6 +7487,16 @@
               }
             ],
             "description": "Output only. Why and when the rollout was paused. Set while a pause is pending or effective (PAUSING, PAUSED, or SYSTEM_PAUSED) and cleared after resume or abort; while PAUSING, pausedAt records when the pause was requested.",
+            "readOnly": true
+          },
+          "maxSurge": {
+            "type": "integer",
+            "description": "Output only. The maxSurge the rollout was created with. Absent when it was not set.",
+            "readOnly": true
+          },
+          "maxUnavailable": {
+            "type": "integer",
+            "description": "The maxUnavailable the rollout was created with. Absent when it was not set.",
             "readOnly": true
           }
         }
@@ -6233,7 +7560,8 @@
               "ROLLOUT_FAILURE_CATEGORY_INTERNAL",
               "ROLLOUT_FAILURE_CATEGORY_POLICY_INFEASIBLE",
               "ROLLOUT_FAILURE_CATEGORY_UNDER_SERVED",
-              "ROLLOUT_FAILURE_CATEGORY_ENTITLEMENT_LAPSED"
+              "ROLLOUT_FAILURE_CATEGORY_ENTITLEMENT_LAPSED",
+              "ROLLOUT_FAILURE_CATEGORY_SURGE_BUDGET"
             ],
             "type": "string",
             "description": "Category that classifies why the rollout stopped."
@@ -6256,7 +7584,7 @@
             "items": {
               "$ref": "#/components/schemas/DE.MetricResult"
             },
-            "description": "Metrics observed at the failing gate, enriched with their criteria."
+            "description": "Metrics observed at the failing gate, enriched with their criteria. Unmeasured rules appear as synthesized rows with verdict METRIC_VERDICT_UNAVAILABLE and no measured values."
           },
           "type": {
             "type": "string",
@@ -6284,37 +7612,40 @@
               "ROLLOUT_STEP_STATE_PENDING",
               "ROLLOUT_STEP_STATE_RUNNING",
               "ROLLOUT_STEP_STATE_PASSED",
-              "ROLLOUT_STEP_STATE_FAILED"
+              "ROLLOUT_STEP_STATE_FAILED",
+              "ROLLOUT_STEP_STATE_PAUSED",
+              "ROLLOUT_STEP_STATE_CANCELED",
+              "ROLLOUT_STEP_STATE_SKIPPED"
             ],
             "type": "string",
-            "description": "Execution state of this rollout step."
+            "description": "Outcome of this step. Finished steps are PASSED, the live step mirrors the rollout state, skipped-over steps are SKIPPED, and unreached steps are PENDING."
           },
           "metrics": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/DE.MetricResult"
             },
-            "description": "Metric gate results for this step."
+            "description": "Metric gate results for this step, enriched with criteria and verdict. Unmeasured rules appear as synthesized rows with verdict METRIC_VERDICT_UNAVAILABLE and no measured values."
           },
           "startedAt": {
             "type": "string",
-            "description": "Timestamp when this step started.",
+            "description": "Timestamp when this step's first sub-step ran. Unset for steps no sub-step reached.",
             "format": "date-time"
           },
           "completedAt": {
             "type": "string",
-            "description": "Timestamp when this step completed.",
+            "description": "Timestamp when this step finished, was skipped over, or the rollout ended on it. Unset while in progress.",
             "format": "date-time"
           },
           "failureReason": {
             "type": "string",
-            "description": "Failure reason when this step failed."
+            "description": "Failure reason set only when this step failed."
           }
         }
       },
       "DE.MetricResult": {
         "type": "object",
-        "description": "Observed metric value enriched with its rollout rule and verdict.",
+        "description": "Observed metric result enriched with rollout rule criteria and the rule's recorded verdict. Unmeasured rules are synthesized with verdict METRIC_VERDICT_UNAVAILABLE and no source or target value.",
         "properties": {
           "name": {
             "type": "string",
@@ -6323,8 +7654,6 @@
           "stat": {
             "enum": [
               "METRIC_STAT_TYPE_AVG",
-              "METRIC_STAT_TYPE_MIN",
-              "METRIC_STAT_TYPE_MAX",
               "METRIC_STAT_TYPE_PERCENTILE"
             ],
             "type": "string",
@@ -6344,11 +7673,11 @@
           },
           "sourceValue": {
             "type": "number",
-            "description": "Observed source baseline. Set only for regression checks; a 0 reading serializes explicitly."
+            "description": "Observed source baseline. Set only for regression checks with a recorded observation; a 0 reading serializes explicitly."
           },
           "targetValue": {
             "type": "number",
-            "description": "Observed target value. A 0 reading serializes explicitly."
+            "description": "Observed target value. Set when the gate recorded an observation; absent on synthesized unavailable results. A 0 reading serializes explicitly."
           },
           "threshold": {
             "type": "number",
@@ -6383,7 +7712,11 @@
               "METRIC_VERDICT_UNAVAILABLE"
             ],
             "type": "string",
-            "description": "Result of evaluating this metric at the gate."
+            "description": "Rule decision recorded by the metric gate. Absent when no decision was recorded."
+          },
+          "failureReason": {
+            "type": "string",
+            "description": "Rule-specific failure text. Set only when verdict is METRIC_VERDICT_BREACHED and the gate recorded one."
           }
         }
       },
@@ -6528,9 +7861,27 @@
             ],
             "type": "string",
             "description": "How strictly the regions list is enforced."
+          },
+          "compliancePolicy": {
+            "description": "Compliance regimes required for clusters that run the deployment.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DE.CompliancePolicy"
+              }
+            ]
           }
         },
         "description": "Inline placement parameters expanded into scheduling rules by the server."
+      },
+      "DE.CompliancePolicy": {
+        "type": "object",
+        "properties": {
+          "hipaa": {
+            "type": "boolean",
+            "description": "Restrict placement to HIPAA-attested clusters."
+          }
+        },
+        "description": "Compliance regimes required by a deployment placement policy."
       },
       "DE.ListModelsResponse": {
         "type": "object",
@@ -6623,11 +7974,6 @@
             "type": "string",
             "description": "Quantization method for the profile, if available."
           },
-          "tensorParallelSize": {
-            "type": "integer",
-            "description": "Deprecated. Use `parallelism`. Legacy tensor-parallel shard count for the profile.",
-            "deprecated": true
-          },
           "performanceBenchmarks": {
             "$ref": "#/components/schemas/DE.SupportedModelPerformanceBenchmarks",
             "description": "Performance benchmarks for the profile, if available."
@@ -6647,6 +7993,15 @@
           "modelName": {
             "type": "string",
             "description": "Fully-qualified deploy model name in the form `{projectSlug}/{modelName}`, such as `Qwen/Qwen3.5-9B-FP8`; empty when no public model is linked."
+          },
+          "adapterMode": {
+            "enum": [
+              "ADAPTER_MODE_FIXED",
+              "ADAPTER_MODE_DYNAMIC",
+              "ADAPTER_MODE_DISABLED"
+            ],
+            "type": "string",
+            "description": "Adapter serving mode for deployments created from this profile; omitted when no certified config is pinned."
           }
         }
       },
@@ -6666,6 +8021,60 @@
           "maxContextLength": {
             "type": "string",
             "description": "Maximum context length supported by the profile."
+          }
+        }
+      },
+      "DE.SupportedModelPricing": {
+        "type": "object",
+        "description": "Serverless token pricing for a supported model.",
+        "properties": {
+          "input": {
+            "type": "number",
+            "format": "double",
+            "description": "Price in USD per one million input tokens."
+          },
+          "output": {
+            "type": "number",
+            "format": "double",
+            "description": "Price in USD per one million output tokens."
+          },
+          "cachedInput": {
+            "type": "number",
+            "format": "double",
+            "description": "Price in USD per one million cached input tokens."
+          }
+        }
+      },
+      "DE.SupportedModelUnitPrice": {
+        "type": "object",
+        "description": "Serverless display price in USD per one non-token unit on one request tier.",
+        "required": [
+          "unit",
+          "tier",
+          "priceUsd"
+        ],
+        "properties": {
+          "unit": {
+            "enum": [
+              "PRICING_UNIT_AUDIO_MINUTE",
+              "PRICING_UNIT_MILLION_CHARACTERS"
+            ],
+            "type": "string",
+            "description": "Billing unit, either one minute of input audio (speech-to-text) or one million input characters (text-to-speech)."
+          },
+          "tier": {
+            "enum": [
+              "PRICING_TIER_STANDARD",
+              "PRICING_TIER_BATCH",
+              "PRICING_TIER_REALTIME"
+            ],
+            "type": "string",
+            "description": "Request tier the price applies to, such as synchronous HTTP, batch, or streaming realtime sessions."
+          },
+          "priceUsd": {
+            "type": "number",
+            "format": "double",
+            "description": "Price in USD per one unit."
           }
         }
       },
@@ -6811,6 +8220,18 @@
           "serverlessEndpoint": {
             "type": "string",
             "description": "Serverless endpoint name for inference, if available."
+          },
+          "pricing": {
+            "$ref": "#/components/schemas/DE.SupportedModelPricing",
+            "description": "Serverless pricing in USD per one million tokens, if available."
+          },
+          "unitPrices": {
+            "type": "array",
+            "readOnly": true,
+            "items": {
+              "$ref": "#/components/schemas/DE.SupportedModelUnitPrice"
+            },
+            "description": "Serverless prices for usage not measured in tokens, such as minutes of transcribed audio or characters of synthesized speech, ordered by unit then tier. Empty when none are curated; a model priced the same on every tier lists only `PRICING_TIER_STANDARD`."
           },
           "familyId": {
             "type": "string",
@@ -7742,10 +9163,43 @@
                 "$ref": "#/components/schemas/DE.Headroom"
               }
             ],
-            "description": "Best-effort replica headroom for this region. Omitted when unavailable."
+            "description": "Best-effort replica headroom across every cluster in this region, attested or not. Read `compliance` for compliance-scoped headroom. Omitted when unavailable."
+          },
+          "compliance": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DE.ComplianceAvailability"
+            },
+            "description": "Compliance regimes certified in this region with best-effort headroom for each policy. Entries can overlap; read the entry matching the deployment policy instead of summing entries."
           }
         },
         "description": "Region where an instance type is offered."
+      },
+      "DE.ComplianceAvailability": {
+        "type": "object",
+        "required": [
+          "policy",
+          "headroom"
+        ],
+        "properties": {
+          "policy": {
+            "description": "Compliance regimes certified by the clusters counted in this entry.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DE.CompliancePolicy"
+              }
+            ]
+          },
+          "headroom": {
+            "description": "Best-effort replica headroom on clusters certified for at least this policy.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DE.Headroom"
+              }
+            ]
+          }
+        },
+        "description": "Compliance-specific regional availability for one instance type policy."
       },
       "DE.Headroom": {
         "type": "object",
@@ -7911,6 +9365,18 @@
           "draftModel": {
             "type": "string",
             "description": "Resource name of the draft model, using `projects/{draftProject}/models/{modelId}`; empty when speculative decoding is not enabled."
+          },
+          "channels": {
+            "type": "array",
+            "readOnly": true,
+            "items": {
+              "enum": [
+                "CONFIG_CHANNEL_STABLE",
+                "CONFIG_CHANNEL_RC"
+              ],
+              "type": "string"
+            },
+            "description": "Release channels the revision belongs to, regardless of which channel was listed. `CONFIG_CHANNEL_RC` marks the newest certified revision of its config."
           }
         },
         "description": "Immutable, user-facing configuration revision that defines how a compatible model runs, including engine and hardware selectors."
@@ -7968,6 +9434,18 @@
             ],
             "type": "string",
             "description": "Who can discover the model. `VISIBILITY_PRIVATE` restricts it to the project; `VISIBILITY_INTERNAL` shares it with the organization."
+          },
+          "createdAt": {
+            "type": "string",
+            "description": "Output only. Timestamp when the model was created.",
+            "format": "date-time",
+            "readOnly": true
+          },
+          "updatedAt": {
+            "type": "string",
+            "description": "Output only. Timestamp when the model was last updated.",
+            "format": "date-time",
+            "readOnly": true
           }
         }
       },
@@ -8043,6 +9521,22 @@
               "$ref": "#/components/schemas/DE.ScalingMetric"
             },
             "description": "Metrics and targets that drive replica recommendations. When omitted, the platform uses concurrent in-flight requests per replica."
+          },
+          "scaleUp": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DE.ScalingRules"
+              }
+            ],
+            "description": "Rate limits applied when scaling up. Stabilization remains controlled by `scaleUpWindow`.\nOmitted fields are preserved on update; a non-empty policy list replaces the previous list.\nTo clear policies or reset the selector, explicitly mask that leaf field. Empty lists in\nparent-only updates are treated as omitted."
+          },
+          "scaleDown": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DE.ScalingRules"
+              }
+            ],
+            "description": "Rate limits applied when scaling down. Stabilization remains controlled by `scaleDownWindow`.\nOmitted fields are preserved on update; a non-empty policy list replaces the previous list.\nTo clear policies or reset the selector, explicitly mask that leaf field. Empty lists in\nparent-only updates are treated as omitted."
           }
         },
         "description": "Autoscaling configuration for a deployment."
@@ -8093,9 +9587,56 @@
           "scheduledReplicas": {
             "type": "integer",
             "description": "Replicas the scheduler has placed on clusters."
+          },
+          "details": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DE.StatusDetails"
+              }
+            ],
+            "description": "Status totals broken down by dimension. Omitted when the breakdown cannot be determined."
           }
         },
         "description": "Current status of a deployment, derived at read time from internal state."
+      },
+      "DE.StatusDetails": {
+        "type": "object",
+        "required": [
+          "region"
+        ],
+        "properties": {
+          "region": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DE.RegionStatus"
+            },
+            "description": "Regions where the deployment is actually scheduled or serving replicas, sorted by region."
+          }
+        },
+        "description": "Deployment status broken down by each supported dimension."
+      },
+      "DE.RegionStatus": {
+        "type": "object",
+        "required": [
+          "region",
+          "scheduledReplicas",
+          "readyReplicas"
+        ],
+        "properties": {
+          "region": {
+            "type": "string",
+            "description": "Region name using the same vocabulary accepted by inline placement regions."
+          },
+          "scheduledReplicas": {
+            "type": "integer",
+            "description": "Replicas the scheduler has placed in this region."
+          },
+          "readyReplicas": {
+            "type": "integer",
+            "description": "Replicas serving traffic in this region."
+          }
+        },
+        "description": "Realized scheduled and ready replica counts for one deployment region."
       },
       "DE.RuntimeInfo": {
         "type": "object",
@@ -8532,11 +10073,80 @@
         },
         "description": "Architecture, size, precision, and speculative-decoding metadata for model weights."
       },
+      "DE.ScalingPolicy": {
+        "type": "object",
+        "description": "Replica rate-limit policy applied over a trailing window.",
+        "required": [
+          "type",
+          "value",
+          "periodSeconds"
+        ],
+        "properties": {
+          "type": {
+            "enum": [
+              "SCALING_POLICY_TYPE_PODS",
+              "SCALING_POLICY_TYPE_PERCENT"
+            ],
+            "type": "string",
+            "description": "Whether `value` is a replica count or a percentage of the replica count at the start\nof the trailing period. Scaling events within that period count against the allowance;\npercentages are rounded to whole replicas."
+          },
+          "value": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647,
+            "description": "Positive replica count or percentage used as the rate-limit amount."
+          },
+          "periodSeconds": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1800,
+            "description": "Trailing rate-limit window in seconds, from 1 to 1800."
+          }
+        }
+      },
+      "DE.ScalingRules": {
+        "type": "object",
+        "properties": {
+          "policies": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DE.ScalingPolicy"
+            },
+            "description": "Non-empty lists replace the existing policies. To clear policies, include\n`autoscaling.scaleDown.policies` or `autoscaling.scaleUp.policies` in the update mask\nand supply an empty scaling rules object or `policies: []`."
+          },
+          "selectPolicy": {
+            "enum": [
+              "SCALING_POLICY_SELECT_MAX",
+              "SCALING_POLICY_SELECT_MIN",
+              "SCALING_POLICY_SELECT_DISABLED"
+            ],
+            "type": "string",
+            "description": "`SCALING_POLICY_SELECT_MIN` chooses the policy allowing the smallest replica change;\n`SCALING_POLICY_SELECT_MAX` chooses the largest. These are caps, not guaranteed changes.\n`SCALING_POLICY_SELECT_DISABLED` holds this direction steady while replica bounds still apply.\nOmitted preserves the existing selector on update. When no selector is configured,\nauthored policies use MAX; with no policies configured, the platform defaults apply.\nTo reset the selector, include `autoscaling.scaleDown.selectPolicy` or\n`autoscaling.scaleUp.selectPolicy` in the update mask and omit `selectPolicy`.\nClear both policies and `selectPolicy` to restore inherited defaults."
+          }
+        },
+        "description": "Rate limits applied after stabilization and before replica bounds.",
+        "example": {
+          "policies": [
+            {
+              "type": "SCALING_POLICY_TYPE_PERCENT",
+              "value": 25,
+              "periodSeconds": 60
+            },
+            {
+              "type": "SCALING_POLICY_TYPE_PODS",
+              "value": 10,
+              "periodSeconds": 60
+            }
+          ],
+          "selectPolicy": "SCALING_POLICY_SELECT_MIN"
+        }
+      },
       "DE.ScalingMetric": {
         "type": "object",
         "properties": {
           "name": {
             "enum": [
+              "active_sessions",
               "cache_hit_rate",
               "decoding_speed",
               "e2e_latency",
@@ -8919,38 +10529,6 @@
           "media": {
             "$ref": "#/components/schemas/VideoMedia",
             "description": "Media inputs for video generation. The accepted fields depend on the model type (e.g. i2v, r2v, t2v, videoedit)."
-          },
-          "frame_images": {
-            "deprecated": true,
-            "description": "Deprecated: use media.frame_images instead. Array of images to guide video generation, similar to keyframes.",
-            "example": [
-              [
-                {
-                  "input_image": "aac49721-1964-481a-ae78-8a4e29b91402",
-                  "frame": 0
-                },
-                {
-                  "input_image": "c00abf5f-6cdb-4642-a01d-1bfff7bc3cf7",
-                  "frame": 48
-                },
-                {
-                  "input_image": "3ad204c3-a9de-4963-8a1a-c3911e3afafe",
-                  "frame": "last"
-                }
-              ]
-            ],
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/VideoFrameImageInput"
-            }
-          },
-          "reference_images": {
-            "deprecated": true,
-            "description": "Deprecated: use media.reference_images instead. Unlike frame_images which constrain specific timeline positions, reference images guide the general appearance that should appear consistently across the video.",
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
           }
         }
       },
@@ -9106,6 +10684,10 @@
             "type": "number",
             "description": "Unix timestamp (seconds) for when the job completed, if finished."
           },
+          "estimated_done_at": {
+            "type": "number",
+            "description": "Estimated Unix timestamp (seconds) for when the job is expected to finish. This is an estimate, not a guarantee. It is only returned when creating a video and an estimate is available."
+          },
           "size": {
             "type": "string",
             "description": "The resolution of the generated video."
@@ -9164,7 +10746,7 @@
   },
   "x-qore-normalized": [
     {
-      "reason": "Together publishes string defaults for numeric and boolean fields, and contradictory scalar types for the documented boolean-or-auto train_on_inputs union. Preserve the declared numeric values and oneOf alternatives; omit invalid null string defaults. Source: https://docs.together.ai/openapi.yaml",
+      "reason": "Together publishes null defaults for strings, and contradictory scalar types for the documented boolean-or-auto train_on_inputs union. Omit the null defaults and preserve the declared oneOf alternatives. Source: https://docs.together.ai/openapi.yaml",
       "operations": [],
       "add_parameters": [],
       "replace_parameters": [],
@@ -9172,197 +10754,6 @@
       "replace_required": [],
       "rename_paths": {},
       "replace_values": [
-        {
-          "pointer": "#/paths/~1fine-tunes/post/requestBody/content/application~1json/schema/properties/train_on_inputs",
-          "expected": {
-            "oneOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "string",
-                "enum": [
-                  "auto"
-                ]
-              }
-            ],
-            "type": "boolean",
-            "default": "auto",
-            "description": "Whether to mask user messages in conversational data or prompts in instruction data.",
-            "deprecated": true
-          },
-          "replacement": {
-            "oneOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "string",
-                "enum": [
-                  "auto"
-                ]
-              }
-            ],
-            "default": "auto",
-            "description": "Whether to mask user messages in conversational data or prompts in instruction data.",
-            "deprecated": true
-          }
-        },
-        {
-          "pointer": "#/paths/~1rl~1model-resources/get/parameters/1/schema/default",
-          "expected": "20",
-          "replacement": 20
-        },
-        {
-          "pointer": "#/paths/~1rl~1training-sessions/get/parameters/1/schema/default",
-          "expected": "20",
-          "replacement": 20
-        },
-        {
-          "pointer": "#/components/schemas/RL.SampleBody/properties/num_samples/default",
-          "expected": "1",
-          "replacement": 1
-        },
-        {
-          "pointer": "#/components/schemas/RL.SampleBody/properties/prompt_logprobs/default",
-          "expected": "false",
-          "replacement": false
-        },
-        {
-          "pointer": "#/components/schemas/RL.SampleBody/properties/topk_prompt_logprobs/default",
-          "expected": "0",
-          "replacement": 0
-        },
-        {
-          "pointer": "#/components/schemas/RL.SampleBody/properties/return_routed_experts/default",
-          "expected": "false",
-          "replacement": false
-        },
-        {
-          "pointer": "#/components/schemas/RL.SampleBody/properties/return_routed_experts_object_uri/default",
-          "expected": "false",
-          "replacement": false
-        },
-        {
-          "pointer": "#/components/schemas/RL.SamplingParams/properties/max_tokens/default",
-          "expected": "512",
-          "replacement": 512
-        },
-        {
-          "pointer": "#/components/schemas/RL.SamplingParams/properties/temperature/default",
-          "expected": "1.0",
-          "replacement": 1
-        },
-        {
-          "pointer": "#/components/schemas/RL.SamplingParams/properties/top_p/default",
-          "expected": "1.0",
-          "replacement": 1
-        },
-        {
-          "pointer": "#/components/schemas/RL.SamplingParams/properties/top_k/default",
-          "expected": "-1",
-          "replacement": -1
-        },
-        {
-          "pointer": "#/components/schemas/RL.ComputeConfigCreateRequest/properties/num_generator_replicas/default",
-          "expected": "1",
-          "replacement": 1
-        },
-        {
-          "pointer": "#/components/schemas/RL.GRPOLossParams/properties/clip_low_threshold/default",
-          "expected": "0.8",
-          "replacement": 0.8
-        },
-        {
-          "pointer": "#/components/schemas/RL.GRPOLossParams/properties/clip_high_threshold/default",
-          "expected": "1.2",
-          "replacement": 1.2
-        },
-        {
-          "pointer": "#/components/schemas/RL.GRPOLossParams/properties/beta/default",
-          "expected": "0.0",
-          "replacement": 0
-        },
-        {
-          "pointer": "#/components/schemas/RL.PPOLossParams/properties/clip_low_threshold/default",
-          "expected": "0.8",
-          "replacement": 0.8
-        },
-        {
-          "pointer": "#/components/schemas/RL.PPOLossParams/properties/clip_high_threshold/default",
-          "expected": "1.2",
-          "replacement": 1.2
-        },
-        {
-          "pointer": "#/components/schemas/RL.CISPOLossParams/properties/clip_low_threshold/default",
-          "expected": "0.0",
-          "replacement": 0
-        },
-        {
-          "pointer": "#/components/schemas/RL.CISPOLossParams/properties/clip_high_threshold/default",
-          "expected": "4.0",
-          "replacement": 4
-        },
-        {
-          "pointer": "#/components/schemas/RL.LoraConfig/properties/rank/default",
-          "expected": "32",
-          "replacement": 32
-        },
-        {
-          "pointer": "#/components/schemas/RL.LoraConfig/properties/alpha/default",
-          "expected": "64",
-          "replacement": 64
-        },
-        {
-          "pointer": "#/components/schemas/RL.LoraConfig/properties/dropout/default",
-          "expected": "0.0",
-          "replacement": 0
-        },
-        {
-          "pointer": "#/components/schemas/RL.AdamParams/properties/beta1/default",
-          "expected": "0.9",
-          "replacement": 0.9
-        },
-        {
-          "pointer": "#/components/schemas/RL.AdamParams/properties/beta2/default",
-          "expected": "0.95",
-          "replacement": 0.95
-        },
-        {
-          "pointer": "#/components/schemas/RL.AdamParams/properties/eps/default",
-          "expected": "1e-8",
-          "replacement": 1e-08
-        },
-        {
-          "pointer": "#/components/schemas/RL.AdamParams/properties/weight_decay/default",
-          "expected": "0",
-          "replacement": 0
-        },
-        {
-          "pointer": "#/components/schemas/RL.AdamParams/properties/grad_clip_norm/default",
-          "expected": "1.0",
-          "replacement": 1
-        },
-        {
-          "pointer": "#/components/schemas/RL.MuonParams/properties/momentum/default",
-          "expected": "0.95",
-          "replacement": 0.95
-        },
-        {
-          "pointer": "#/components/schemas/RL.MuonParams/properties/newton_schulz_steps/default",
-          "expected": "5",
-          "replacement": 5
-        },
-        {
-          "pointer": "#/components/schemas/RL.MuonParams/properties/weight_decay/default",
-          "expected": "0.0",
-          "replacement": 0
-        },
-        {
-          "pointer": "#/components/schemas/RL.MuonParams/properties/grad_clip_norm/default",
-          "expected": "1.0",
-          "replacement": 1
-        },
         {
           "pointer": "#/components/schemas/ErrorData/properties/error/properties/param",
           "expected": {
@@ -9419,48 +10810,6 @@
             ],
             "default": "auto",
             "description": "Whether to mask user messages in conversational data or prompts in instruction data."
-          }
-        }
-      ]
-    },
-    {
-      "reason": "Evaluation classify and score parameter objects also satisfy the compare object because it only requires judge and input_data_file_path and permits additional properties. Use anyOf for these overlapping valid shapes; the sibling type field selects the evaluation mode. Source: https://docs.together.ai/openapi.yaml",
-      "operations": [],
-      "add_parameters": [],
-      "replace_parameters": [],
-      "relax_oneof": [],
-      "replace_required": [],
-      "rename_paths": {},
-      "replace_values": [
-        {
-          "pointer": "#/components/schemas/EvaluationTypedRequest/properties/parameters",
-          "expected": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/EvaluationClassifyParameters"
-              },
-              {
-                "$ref": "#/components/schemas/EvaluationScoreParameters"
-              },
-              {
-                "$ref": "#/components/schemas/EvaluationCompareParameters"
-              }
-            ],
-            "description": "Type-specific parameters for the evaluation"
-          },
-          "replacement": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/EvaluationClassifyParameters"
-              },
-              {
-                "$ref": "#/components/schemas/EvaluationScoreParameters"
-              },
-              {
-                "$ref": "#/components/schemas/EvaluationCompareParameters"
-              }
-            ],
-            "description": "Type-specific parameters for the evaluation"
           }
         }
       ]

@@ -11,19 +11,19 @@ paths:
       description: "Provides a streamlined way to upload a dataset file in a single API request. This path can handle file sizes up to 150Mb. For larger file sizes use [Get Dataset Upload Endpoint](get-dataset-upload-endpoint).\n"
       operationId: "Gateway_UploadDatasetFile"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/FileUploadResponse"
-        400:
+        "400":
           description: "Bad Request"
-        401:
+        "401":
           description: "Unauthorized"
-        404:
+        "404":
           description: "Not Found"
-        500:
+        "500":
           description: "Internal Server Error"
       parameters:
       - name: "account_id"

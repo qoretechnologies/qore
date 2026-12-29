@@ -104,6 +104,11 @@
 #include "qore/intern/QC_Socket.h"
 #include "qore/intern/QC_SocketPollOperation.h"
 #include "qore/intern/QC_Queue.h"
+#include "qore/intern/WebSocketStreamFrameState.h"
+#if defined(__GLIBC__)
+// mallinfo2() for dbg_ws_message_cost()
+#include <malloc.h>
+#endif
 #include "qore/intern/QC_EventNotifier.h"
 #include "qore/intern/QC_Program.h"
 #include "qore/intern/DatasourcePool.h"
@@ -132,6 +137,7 @@
 #include "qore/intern/QC_HttpIdlePollOperationBase.h"
 #include "qore/intern/QC_HttpKeepAlivePollOperationBase.h"
 #include "qore/intern/QC_HttpAcceptPollOperationBase.h"
+#include "qore/intern/QC_HttpWebSocketPollOperationBase.h"
 #include "qore/intern/QC_WebSocketClientPollOperationBase.h"
 #include "qore/intern/NegotiatingConnectionPollOp.h"
 #include "qore/intern/RSection.h"
@@ -35903,6 +35909,21 @@ static QoreValue f_dbg_socket_generation_wake(const QoreListNode* params, Runtim
     return static_cast<int64>(priv->generation_wakes.size());
 }
 
+//! Returns the number of wakes that a close of the socket would run now
+static QoreValue f_dbg_socket_close_wakes(const QoreListNode* params, RuntimeConfig&, ExceptionSink* xsink) {
+    QoreObject* obj = get_param_value(params, 0).get<QoreObject>();
+    ReferenceHolder<QoreSocketObject> sock(static_cast<QoreSocketObject*>(obj->getReferencedPrivateData(CID_SOCKET,
+        xsink)), xsink);
+    if (!sock) {
+        return QoreValue();
+    }
+    qore_socket_object_private sp(sock);
+    auto* priv = qore_socket_private::get(*sp.priv->socket);
+    qore_socket_private::CloseLockHelper lock(*priv);
+    return static_cast<int64>(priv->generation_wakes.size()
+        + (priv->shared_fd ? priv->shared_fd->close_wakes.size() : 0));
+}
+
 //! Debug-only: closes a socket from another thread at the start of its next SSL I/O call
 /** The close is made where the I/O call is about to use the TLS connection, which is where a close made by another
     thread, such as the abort of a poll operation, can release the connection under the call.  DEBUG builds only.
@@ -37064,6 +37085,19 @@ static QoreValue f_dbg_http_client_idle_timeout(const QoreListNode* params, Runt
     }
     QoreHttpClientDrainDebug::get().idle_timeout_ms.store(static_cast<int>(ms), std::memory_order_release);
     return QoreValue();
+}
+
+DLLLOCAL int64 qore_http_client_debug_stale_conn_mgr_count(QoreObject* obj, ExceptionSink* xsink);
+
+//! Debug-only: returns the number of stale_conn_mgrs currently kept by an HTTPClient (qore#9674)
+static QoreValue f_dbg_http_client_stale_conn_mgr_count(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    QoreObject* obj = get_param_value(params, 0).get<QoreObject>();
+    if (!obj) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_http_client_stale_conn_mgr_count(): expected HTTPClient");
+        return QoreValue();
+    }
+    return qore_http_client_debug_stale_conn_mgr_count(obj, xsink);
 }
 
 //! Debug-only: replaces the connection manager of the next HTTPClient request chain once, before its request with
@@ -38271,6 +38305,15 @@ static QoreValue f_dbg_quic_wait_clock_parking(const QoreListNode* params, Runti
 static QoreValue f_dbg_quic_silent_server_close(const QoreListNode* params, RuntimeConfig& rc,
         ExceptionSink* xsink) {
     qore_quic_test_silent_server_close(get_param_value(params, 0).getAsBool());
+    return QoreValue();
+}
+
+//! Debug-only: the poll operations of QUIC servers do not send what waits for their sessions while this is set
+/** See qore_quic_test_hold_server_output()
+*/
+static QoreValue f_dbg_quic_hold_server_output(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    qore_quic_test_hold_server_output(get_param_value(params, 0).getAsBool());
     return QoreValue();
 }
 
@@ -49424,6 +49467,66 @@ public:
             }
         }
 
+        // A connection closed by its idle timeout, whose state ngtcp2 does not change, reads no more packets (qore#9817)
+        {
+            sockaddr_in local = {}, peer = {};
+            auto s = makeSession(c, local, peer);
+            if (s) {
+                QuicReceivedPacket batch[3];
+                makeBatch(batch, local, peer, garbage, sizeof(garbage));
+                state = {s.get(), -1, 0, false, 0};
+                {
+                    std::lock_guard<QuicSessionMutex> lock(s->mtx_);
+                    s->closeIdleLocked();
+                }
+                UT_ASSERT(c, s->isClosed(), "QUIC idle close: the session is closed");
+                ExceptionSink xsink;
+                UT_ASSERT_EQ(c, 0, s->readPacketBatch(batch, 3, &xsink), "QUIC idle close: the batch read returns 0");
+                UT_ASSERT_EQ(c, 0, s->readPacket(garbage, sizeof(garbage), batch[0].path, &xsink),
+                    "QUIC idle close: the single read returns 0");
+                UT_ASSERT_EQ(c, 0, state.calls, "QUIC idle close: no packet is processed");
+                UT_ASSERT(c, !xsink, "QUIC idle close: no exception");
+                xsink.clear();
+            }
+        }
+
+        // The first end of a request body counts, whoever ends it: the client, the connection or the server (qore#9817)
+        {
+            sockaddr_in local = {}, peer = {};
+            auto s = makeSession(c, local, peer, true);
+            if (s) {
+                // returns who ended the body of the stream
+                auto ended_by = [&s](int64_t id) -> std::string {
+                    const char* rv;
+                    const char* reason = s->getStreamBodyIncompleteReason(id, rv);
+                    return reason ? (rv ? rv : "unknown") : "none";
+                };
+                {
+                    std::lock_guard<QuicSessionMutex> lock(s->mtx_);
+                    for (int64_t id : {0, 4, 8}) {
+                        s->streams_[id] = std::make_unique<QuicStreamInfo>();
+                    }
+                    s->streams_[0]->peer_reset_received = true;
+                }
+                s->shutdownStreamReads();
+                UT_ASSERT(c, ended_by(0) == "client", "QUIC body end: reset, then the server stops");
+                UT_ASSERT(c, ended_by(4) == "server", "QUIC body end: the server stops");
+                {
+                    std::lock_guard<QuicSessionMutex> lock(s->mtx_);
+                    s->streams_[4]->peer_reset_received = true;
+                    s->closeIdleLocked();
+                }
+                UT_ASSERT(c, ended_by(4) == "server", "QUIC body end: the server stops, then a reset and the close");
+                UT_ASSERT(c, ended_by(8) == "server", "QUIC body end: the server stops, then the close");
+                {
+                    std::lock_guard<QuicSessionMutex> lock(s->mtx_);
+                    s->streams_[12] = std::make_unique<QuicStreamInfo>();
+                }
+                s->shutdownStreamReads();
+                UT_ASSERT(c, ended_by(12) == "connection", "QUIC body end: the close, then the server stops");
+            }
+        }
+
         // 9. Wire-level end-to-end verification through handleDispatchReadError() over a loopback UDP socketpair:
         // proves that the peer decodes the actual CONNECTION_CLOSE error code (NGTCP2_CRYPTO_ERROR | alert for
         // CRYPTO, NGTCP2_FRAME_ENCODING_ERROR for protocol error), both for batch (batch_count > 0) and non-Linux
@@ -54551,6 +54654,11 @@ static QoreValue f_dbg_load_module_in_foreign_thread(const QoreListNode* params,
     return QoreValue();
 }
 
+//! returns the counters of the cache for patterns built at run time
+static QoreValue f_dbg_regex_cache_stats(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return qore_pcre2_debug_regex_cache_stats(xsink);
+}
+
 //! waits until the background JIT compiler has no queued or in-progress work, detached work included
 static QoreValue f_dbg_wait_bg_compile_idle(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     QoreJIT::instance().waitForBgCompileQueue();
@@ -57398,6 +57506,10 @@ DerefPointHold& weak_source_copy_hold = weak_source_copy_hold_storage.value;
 // never destroyed: code run at exit can use it (qore#8458)
 static QoreNeverDestroyed<DerefPointHold> container_free_hold_storage;
 DerefPointHold& container_free_hold = container_free_hold_storage.value;
+//! the hold of dbg_hold_weak_hash_read(); its class name is "hash"
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<DerefPointHold> weak_hash_read_hold_storage;
+DerefPointHold& weak_hash_read_hold = weak_hash_read_hold_storage.value;
 #endif
 
 //! runs in the dereferencing thread with no lock held; disarms the hook, so it holds that thread once
@@ -57472,6 +57584,11 @@ void dbg_hold_weak_source_copy_hook(const char* type_name) {
 void dbg_hold_container_free_hook(const char* type_name) {
     dbg_run_deref_point_hold(container_free_hold, qore_dbg_container_free_hook, type_name,
         "dbg_hold_container_free");
+}
+
+void dbg_hold_weak_hash_read_hook(const char* type_name) {
+    dbg_run_deref_point_hold(weak_hash_read_hold, qore_dbg_weak_hash_read_hook, type_name,
+        "dbg_hold_weak_hash_read");
 }
 #endif
 
@@ -57851,6 +57968,27 @@ static QoreValue f_dbg_hold_container_free(const QoreListNode* params, RuntimeCo
         params, xsink);
 #else
     xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_hold_container_free() requires a debug build");
+    return QoreValue();
+#endif
+}
+
+//! holds the next thread that takes a reference to a hash through a weak reference
+/** The hold is taken once, in WeakHashReferenceNode::lock(), when the thread has its reference to the hash and before
+    it reads the hash.  If another thread releases all other references meanwhile, the held thread releases the last one
+    after the read, and the destructors of the values run in it; tests use the hold to make that deterministic.
+
+    @param type_name \c "hash"
+    @param held decremented once the reading thread is held
+    @param release the reading thread continues when this Counter reaches zero
+
+    @throw DBG-ARGUMENT-ERROR a hold is already armed, or the build is not a debug build
+*/
+static QoreValue f_dbg_hold_weak_hash_read(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+#ifdef DEBUG
+    return dbg_arm_deref_point_hold(weak_hash_read_hold, qore_dbg_weak_hash_read_hook, dbg_hold_weak_hash_read_hook,
+        params, xsink);
+#else
+    xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_hold_weak_hash_read() requires a debug build");
     return QoreValue();
 #endif
 }
@@ -59499,14 +59637,50 @@ std::mutex& dbg_stream_credit_m = dbg_stream_credit_m_storage.value;
 // never destroyed: code run at exit can use it (qore#8458)
 static QoreNeverDestroyed<std::condition_variable> dbg_stream_credit_cond_storage;
 std::condition_variable& dbg_stream_credit_cond = dbg_stream_credit_cond_storage.value;
+//! the most bytes whose credit was deferred and not yet granted or settled, since the last
+//! dbg_http_stream_credit_reset_max(); protected by dbg_stream_credit_m
+int64_t dbg_stream_credit_outstanding_max = 0;
+
+//! returns the bytes whose credit is deferred and not yet granted or settled
+int64_t dbg_stream_credit_outstanding() {
+    QoreDbgStreamCreditStats& s = qore_dbg_stream_credit_stats;
+    return s.deferred.load() - s.credited.load() - s.settled.load();
+}
 }
 
 void qore_dbg_stream_credit_deferred(int64_t bytes) {
     {
         std::lock_guard<std::mutex> lg(dbg_stream_credit_m);
         qore_dbg_stream_credit_stats.deferred.fetch_add(bytes, std::memory_order_relaxed);
+        // the amount outstanding rises only here
+        dbg_stream_credit_outstanding_max = std::max(dbg_stream_credit_outstanding_max,
+            dbg_stream_credit_outstanding());
     }
     dbg_stream_credit_cond.notify_all();
+}
+
+void qore_dbg_stream_credit_credited(int64_t bytes) {
+    {
+        std::lock_guard<std::mutex> lg(dbg_stream_credit_m);
+        qore_dbg_stream_credit_stats.credited.fetch_add(bytes, std::memory_order_relaxed);
+    }
+    dbg_stream_credit_cond.notify_all();
+}
+
+void qore_dbg_stream_credit_settled(int64_t bytes) {
+    {
+        std::lock_guard<std::mutex> lg(dbg_stream_credit_m);
+        qore_dbg_stream_credit_stats.settled.fetch_add(bytes, std::memory_order_relaxed);
+    }
+    dbg_stream_credit_cond.notify_all();
+}
+
+//! starts the \c outstanding_max of dbg_http_stream_credit_stats() again from the amount outstanding now
+static QoreValue f_dbg_http_stream_credit_reset_max(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    std::lock_guard<std::mutex> lg(dbg_stream_credit_m);
+    dbg_stream_credit_outstanding_max = dbg_stream_credit_outstanding();
+    return QoreValue();
 }
 
 //! waits until the bytes whose stream credit was deferred reach the given total
@@ -59528,9 +59702,230 @@ static QoreValue f_dbg_http_stream_credit_wait_deferred(const QoreListNode* para
     return qore_dbg_stream_credit_stats.deferred.load();
 }
 
+//! waits until the bytes whose stream credit is deferred and not yet granted or settled reach the given amount
+/** The amount rises only when credit is deferred, which wakes the wait; a server stream whose handler does not take
+    its messages reaches its flow-control window, and its client can send it nothing more then.
+
+    @param bytes the amount of \c deferred - \c credited - \c settled of dbg_http_stream_credit_stats() to wait for
+    @param timeout_ms the maximum time to wait (a hang guard)
+
+    @return the amount, or -1 if the timeout expired first
+*/
+static QoreValue f_dbg_http_stream_credit_wait_outstanding(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    int64 bytes = HARD_QORE_VALUE_INT(params, 0);
+    int64 timeout_ms = HARD_QORE_VALUE_INT(params, 1);
+    std::unique_lock<std::mutex> ul(dbg_stream_credit_m);
+    if (!dbg_stream_credit_cond.wait_for(ul, std::chrono::milliseconds(timeout_ms), [&] () {
+                return dbg_stream_credit_outstanding() >= bytes;
+            })) {
+        return -1;
+    }
+    return dbg_stream_credit_outstanding();
+}
+
+//! waits until the bytes whose stream credit is deferred and not yet granted or settled fall to the given amount
+/** The amount falls when deferred credit is granted or settled with its stream, which wakes the wait.
+
+    @param bytes the amount of \c deferred - \c credited - \c settled of dbg_http_stream_credit_stats() to wait for
+    @param timeout_ms the maximum time to wait (a hang guard)
+
+    @return the amount, or -1 if the timeout expired first
+*/
+static QoreValue f_dbg_http_stream_credit_wait_outstanding_below(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    int64 bytes = HARD_QORE_VALUE_INT(params, 0);
+    int64 timeout_ms = HARD_QORE_VALUE_INT(params, 1);
+    std::unique_lock<std::mutex> ul(dbg_stream_credit_m);
+    if (!dbg_stream_credit_cond.wait_for(ul, std::chrono::milliseconds(timeout_ms), [&] () {
+                return dbg_stream_credit_outstanding() <= bytes;
+            })) {
+        return -1;
+    }
+    return dbg_stream_credit_outstanding();
+}
+
+namespace {
+//! the most messages that waited in the queue of a server WebSocket stream (for dbg_ws_frame_state_stats())
+std::atomic<int64_t> dbg_ws_waiting_max{0};
+//! the most bytes that waited in the decoder of a server WebSocket stream (for dbg_ws_frame_state_stats())
+std::atomic<int64_t> dbg_ws_buffered_max{0};
+//! the times that the frame state of a server WebSocket stream stopped decoding (for dbg_ws_frame_state_stats())
+std::atomic<int64_t> dbg_ws_pauses{0};
+//! the times that a message in progress of a server WebSocket stream waited for the advance budget of its connection
+std::atomic<int64_t> dbg_ws_budget_waits{0};
+//! the ends of server WebSocket streams that their frame states reported (for dbg_ws_frame_state_stats())
+std::atomic<int64_t> dbg_ws_ends{0};
+//! the ends of server WebSocket streams noted while decoding waited (for dbg_ws_frame_state_stats())
+std::atomic<int64_t> dbg_ws_ends_noted{0};
+//! the advance that the budgets of server WebSocket connections hold (for dbg_ws_frame_state_stats())
+std::atomic<int64_t> dbg_ws_advanced{0};
+//! wakes dbg_ws_frame_state_wait(); a leaf
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::mutex> dbg_ws_m_storage;
+std::mutex& dbg_ws_m = dbg_ws_m_storage.value;
+static QoreNeverDestroyed<std::condition_variable> dbg_ws_cond_storage;
+std::condition_variable& dbg_ws_cond = dbg_ws_cond_storage.value;
+
+void dbg_ws_count(std::atomic<int64_t>& counter) {
+    {
+        std::lock_guard<std::mutex> lg(dbg_ws_m);
+        counter.fetch_add(1);
+    }
+    dbg_ws_cond.notify_all();
+}
+}
+
+void qore_dbg_ws_frame_state_waiting(int64_t n) {
+    int64_t max = dbg_ws_waiting_max.load();
+    while (n > max && !dbg_ws_waiting_max.compare_exchange_weak(max, n)) {
+    }
+}
+
+void qore_dbg_ws_frame_state_buffered(int64_t n) {
+    int64_t max = dbg_ws_buffered_max.load();
+    while (n > max && !dbg_ws_buffered_max.compare_exchange_weak(max, n)) {
+    }
+}
+
+void qore_dbg_ws_frame_state_paused() {
+    dbg_ws_count(dbg_ws_pauses);
+}
+
+void qore_dbg_ws_frame_state_ended() {
+    dbg_ws_count(dbg_ws_ends);
+}
+
+void qore_dbg_ws_frame_state_end_noted() {
+    dbg_ws_count(dbg_ws_ends_noted);
+}
+
+void qore_dbg_ws_advanced(int64_t delta) {
+    dbg_ws_advanced.fetch_add(delta);
+}
+
+void qore_dbg_ws_advance_budget_waited() {
+    dbg_ws_count(dbg_ws_budget_waits);
+}
+
+//! waits until a count of dbg_ws_frame_state_stats() reaches the given total
+/** @param key \c "pauses", \c "budget_waits", \c "ends" or \c "ends_noted"
+    @param total the count to wait for
+    @param timeout_ms the maximum time to wait (a hang guard)
+
+    @return the count, or -1 if the timeout expired first
+
+    @throw DEBUG-ERROR unknown key
+*/
+static QoreValue f_dbg_ws_frame_state_wait(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    HARD_QORE_VALUE_PARAM(key, const QoreStringNode, params, 0);
+    int64 total = HARD_QORE_VALUE_INT(params, 1);
+    int64 timeout_ms = HARD_QORE_VALUE_INT(params, 2);
+    std::atomic<int64_t>* counter;
+    if (*key == "pauses") {
+        counter = &dbg_ws_pauses;
+    } else if (*key == "budget_waits") {
+        counter = &dbg_ws_budget_waits;
+    } else if (*key == "ends") {
+        counter = &dbg_ws_ends;
+    } else if (*key == "ends_noted") {
+        counter = &dbg_ws_ends_noted;
+    } else {
+        xsink->raiseException("DEBUG-ERROR", "unknown count '%s'; expecting 'pauses', 'budget_waits', 'ends' or "
+            "'ends_noted'", key->c_str());
+        return QoreValue();
+    }
+    std::unique_lock<std::mutex> ul(dbg_ws_m);
+    if (!dbg_ws_cond.wait_for(ul, std::chrono::milliseconds(timeout_ms), [&] () {
+                return counter->load() >= total;
+            })) {
+        return -1;
+    }
+    return counter->load();
+}
+
+//! returns the statistics of the frame states of server WebSocket streams since the last reset
+/** @return a hash with keys \c waiting_max (the most messages that waited in the queue of one stream),
+    \c buffered_max (the most bytes that waited in the decoder of one stream), \c pauses
+    (the times that a stream stopped decoding as the most messages that may wait were in its queue) and
+    \c budget_waits (the times that a message in progress waited for the advance budget of its connection),
+    \c ends (the ends of streams that their frame states reported to the handler), \c ends_noted (the ends noted
+    while decoding waited, reported after the frames that waited) and \c advanced (the advance that the budgets of
+    all connections hold now; not reset)
+*/
+static QoreValue f_dbg_ws_frame_state_stats(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
+    h->setKeyValue("waiting_max", dbg_ws_waiting_max.load(), xsink);
+    h->setKeyValue("buffered_max", dbg_ws_buffered_max.load(), xsink);
+    h->setKeyValue("pauses", dbg_ws_pauses.load(), xsink);
+    h->setKeyValue("budget_waits", dbg_ws_budget_waits.load(), xsink);
+    h->setKeyValue("ends", dbg_ws_ends.load(), xsink);
+    h->setKeyValue("ends_noted", dbg_ws_ends_noted.load(), xsink);
+    h->setKeyValue("advanced", dbg_ws_advanced.load(), xsink);
+    return h.release();
+}
+
+//! returns the bytes that one message that waits in the queue of a server WebSocket stream takes, besides its data
+/** Pushes @p count messages as the frame state of a stream makes them (binary, with an empty payload) to a new queue
+    and measures the heap memory in use before and after (glibc's mallinfo2()); compare with
+    WebSocketStreamFrameState::WaitingMessageCost (dbg_ws_waiting_message_cost())
+
+    @param count the number of messages to push
+
+    @return the bytes for each message, or -1 where the heap cannot be measured (a C library other than glibc 2.33 or
+    later)
+*/
+static QoreValue f_dbg_ws_message_cost(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+#if defined(__GLIBC__) && (__GLIBC__ > 2 || (__GLIBC__ == 2 && __GLIBC_MINOR__ >= 33))
+    int64 count = HARD_QORE_VALUE_INT(params, 0);
+    if (count < 1) {
+        xsink->raiseException("DEBUG-ERROR", "the count must be positive; got " QLLD, count);
+        return QoreValue();
+    }
+    ReferenceHolder<Queue> queue(new Queue(), xsink);
+    size_t before = mallinfo2().uordblks;
+    for (int64 i = 0; i < count; ++i) {
+        QoreHashNode* h = WebSocketStreamFrameState::makeMessage(WebSocketStreamFrameState::MessageKind::Binary,
+            new BinaryNode, 0, 0, nullptr, 0, xsink);
+        if (!h) {
+            return QoreValue();
+        }
+        queue->push(xsink, h);
+        if (*xsink) {
+            return QoreValue();
+        }
+    }
+    size_t after = mallinfo2().uordblks;
+    return static_cast<int64>((after > before ? after - before : 0) / count);
+#else
+    return -1;
+#endif
+}
+
+//! returns the cost that a message that waits in the queue of a server WebSocket stream counts with (bytes)
+/** @return WebSocketStreamFrameState::WaitingMessageCost
+*/
+static QoreValue f_dbg_ws_waiting_message_cost(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return static_cast<int64>(WebSocketStreamFrameState::WaitingMessageCost);
+}
+
+//! resets the statistics of dbg_ws_frame_state_stats()
+static QoreValue f_dbg_ws_frame_state_reset_stats(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    std::lock_guard<std::mutex> lg(dbg_ws_m);
+    dbg_ws_waiting_max.store(0);
+    dbg_ws_buffered_max.store(0);
+    dbg_ws_pauses.store(0);
+    dbg_ws_budget_waits.store(0);
+    dbg_ws_ends.store(0);
+    dbg_ws_ends_noted.store(0);
+    return QoreValue();
+}
+
 //! returns the accounting of the client stream credit deferred until the application consumes the data
-/** @return a hash with keys \c deferred, \c credited, \c settled, \c excess and \c orphaned (bytes); see
-    QoreDbgStreamCreditStats
+/** @return a hash with keys \c deferred, \c credited, \c settled, \c excess and \c orphaned (bytes; see
+    QoreDbgStreamCreditStats), and \c outstanding_max: the most bytes whose credit was deferred and not yet granted
+    or settled since dbg_http_stream_credit_reset_max()
 */
 static QoreValue f_dbg_http_stream_credit_stats(const QoreListNode* params, RuntimeConfig& rc,
         ExceptionSink* xsink) {
@@ -59541,6 +59936,10 @@ static QoreValue f_dbg_http_stream_credit_stats(const QoreListNode* params, Runt
     h->setKeyValue("settled", s.settled.load(), xsink);
     h->setKeyValue("excess", s.excess.load(), xsink);
     h->setKeyValue("orphaned", s.orphaned.load(), xsink);
+    {
+        std::lock_guard<std::mutex> lg(dbg_stream_credit_m);
+        h->setKeyValue("outstanding_max", dbg_stream_credit_outstanding_max, xsink);
+    }
     return h.release();
 }
 
@@ -60333,6 +60732,34 @@ static QoreValue f_dbg_fs_swap_on_open(const QoreListNode* params, RuntimeConfig
     return QoreValue();
 }
 
+//! how dbg_fs_procfs_mode() changes the answer to the question if a file is on procfs
+static std::atomic<int> dbg_fs_procfs_mode{0};
+
+int qore_dbg_procfs_answer(int answer, bool by_name) {
+    switch (dbg_fs_procfs_mode.load(std::memory_order_acquire)) {
+        case 1:
+            return by_name ? 0 : answer;
+        case 2:
+            return -EPERM;
+    }
+    return answer;
+}
+
+//! Debug-only: changes the answer to the question if a file is on procfs, and returns the previous mode (qore#9106)
+/** - 0: the real answer
+    - 1: the check of a name before the object is opened or pinned finds that it is not, as if the file system at the
+      path had changed after it
+    - 2: the system refuses to tell (EPERM)
+*/
+static QoreValue f_dbg_fs_procfs_mode(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    int64 mode = get_param_value(params, 0).getAsBigInt();
+    if (mode < 0 || mode > 2) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_fs_procfs_mode(): invalid mode " QLLD, mode);
+        return QoreValue();
+    }
+    return (int64)dbg_fs_procfs_mode.exchange((int)mode, std::memory_order_acq_rel);
+}
+
 //! the paths pinned with dbg_pin_path(), by their IDs (qore#8548); protected by dbg_pins_lock; an operation holds a
 //! reference of its own, so that a concurrent dbg_pinned_path_free() frees the path only after it
 // never destroyed: code run at exit can use them (qore#8458)
@@ -60766,6 +61193,8 @@ static QoreValue f_dbg_quic_connect_queue_stats(const QoreListNode* params, Runt
 
 std::atomic<int64_t> qore_dbg_quic_stateless_resets_sent{0};
 std::atomic<int64_t> qore_dbg_quic_stateless_resets_received{0};
+std::atomic<int64_t> qore_dbg_quic_read_ends_reset{0};
+std::atomic<int64_t> qore_dbg_quic_read_ends_close{0};
 std::atomic<int64_t> qore_dbg_quic_responses_on_closed_streams{0};
 std::atomic<int64_t> qore_dbg_quic_server_retries_sent{0};
 std::atomic<int64_t> qore_dbg_quic_server_validated_drops{0};
@@ -60792,6 +61221,18 @@ static QoreValue f_dbg_quic_stateless_reset_counts(const QoreListNode* params, R
     ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
     h->setKeyValue("sent", qore_dbg_quic_stateless_resets_sent.load(std::memory_order_relaxed), xsink);
     h->setKeyValue("received", qore_dbg_quic_stateless_resets_received.load(std::memory_order_relaxed), xsink);
+    return h.release();
+}
+
+//! returns how often the HTTP/3 servers of the process woke the reads of request bodies because the body ended early
+/** As a hash with the keys \c reset (a client reset a stream) and \c close (a connection closed; once for each),
+    counted since the process started.  A read can also run again for another reason, such as a packet of any client, so
+    its result does not tell whether it was woken (qore#9817)
+*/
+static QoreValue f_dbg_quic_read_ends(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
+    h->setKeyValue("reset", qore_dbg_quic_read_ends_reset.load(std::memory_order_relaxed), xsink);
+    h->setKeyValue("close", qore_dbg_quic_read_ends_close.load(std::memory_order_relaxed), xsink);
     return h.release();
 }
 
@@ -61475,6 +61916,40 @@ static QoreValue f_dbg_http_ws_simulate_send_progress(const QoreListNode* params
     return QoreValue();
 }
 
+extern qore_classid_t CID_HTTPWEBSOCKETPOLLOPERATIONBASE;
+
+//! returns the state of the receive limit of an HTTP/1.1 WebSocket server poll operation; takes no lock
+/** @param op the HttpWebSocketPollOperationBase object
+
+    @return a hash: \c bytes: what the received frames that wait count (their data and 512 bytes each); \c bytes_max:
+    its highest value; \c answers_max: the highest size of the echo answers that waited for a write; \c stopped: True
+    while the operation does not receive; \c stops and \c resumes: how often it stopped and went on; \c steps: the
+    number of its steps
+*/
+static QoreValue f_dbg_http_ws_receive_state(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    PrivateDataRefHolder<HttpWebSocketPollOperationPriv> op(get_param_value(params, 0).get<const QoreObject>(),
+        CID_HTTPWEBSOCKETPOLLOPERATIONBASE, xsink);
+    if (!op) {
+        return QoreValue();
+    }
+    return op->dbgGetReceiveState(xsink);
+}
+
+//! moves the time of the last receive activity of an HTTP/1.1 WebSocket server poll operation back
+/** So a test reaches the idle timeout and the heartbeat interval of the operation without waiting for them
+
+    @param op the HttpWebSocketPollOperationBase object
+    @param ms the time in milliseconds
+*/
+static QoreValue f_dbg_http_ws_age_activity(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    PrivateDataRefHolder<HttpWebSocketPollOperationPriv> op(get_param_value(params, 0).get<const QoreObject>(),
+        CID_HTTPWEBSOCKETPOLLOPERATIONBASE, xsink);
+    if (op) {
+        op->dbgAgeActivity(get_param_value(params, 1).getAsBigInt());
+    }
+    return QoreValue();
+}
+
 //! simulates a peer that takes the data of an HTTP/2 or HTTP/3 client stream a little at a time
 /** The next \a reads reads of the stream's progress count (Socket::getQuicClientStreamAckedBytes() or
     Socket::getHttp2StreamTakenBytes(), which a send waiting for a full send buffer to drain makes at the start and
@@ -61789,6 +62264,10 @@ static QoreValue f_dbg_hold_child_program_create_clear(const QoreListNode* param
     lock held; qore#9718); \c "stream-read-wait": a read of such a response is about to wait for its next part (the
     reading thread, with no lock held; qore#9828); \c "stream-given-up": such a response was given up, its channel is
     closed and the client still holds it (with the client's lock held; qore#9828);
+    \c "ws-receive-stopping": an HTTP/1.1 WebSocket server poll operation found that enough received data waits to be
+    processed and is about to stop receiving, before it asks for a wake (the I/O thread, with the operation's lock
+    held: getReceivedFrame() does not take it); \c "ws-receive-stopped": it has stopped receiving (to be armed only
+    with a release Counter of 0, so that it only reports it; both armed for the operation's object);
     \c "stream-end-close": an
     HTTP/1.1, HTTP/2 or HTTP/3 client poll operation queued the end of a streamed response for its reader and is about
     to close the stream's channel (qore#8145); \c "pool-hit-wait": a synchronous acquisition of a connection manager
@@ -61828,6 +62307,16 @@ static QoreValue f_dbg_hold_child_program_create_clear(const QoreListNode* param
     shutdown and claim the dispatched timer before invoking its callback (worker thread, no lock held; qore#8925);
     \c "timer-after-claim": a callback worker claimed a dispatched timer work item (claimDispatchedTimer() returned
     true) and is about to invoke its callback (worker thread, no lock held; qore#8925);
+    \c "quic-datagram-queue-lock", \c "quic-connect-queue-lock": a QUIC session is about to store a Queue for the
+    datagrams of a stream or for the data of a CONNECT stream (the thread that runs the registration, with the lock of
+    the session's Queues of that kind held; qore#9742);
+    \c "quic-sessions-check-lock": the registration check is about to read the QUIC sessions of a socket (the checking
+    thread, with the lock of the socket's sessions held; qore#9742);
+    \c "quic-connect-frame-data": a QUIC session gave data of a CONNECT stream to the frame state registered for it (the
+    thread that runs the step, with the lock of the session held; after the release, it waits until it has the last
+    reference to the frame state, which the test has another thread deregister; qore#9742);
+    \c "quic-connect-frame-state-end": Socket::deregisterQuicConnectStreamFrameState() found the session and is about
+    to end the registration (the I/O thread, with no lock held; qore#9742);
     \c "h3-queue-object-stored": the registration of a stream queue with an HTTP/3 server poll operation stored the
     queue's object in the operation and has not registered the queue yet (the registering thread, with no lock held;
     armed for the operation; qore#9678);
@@ -61874,8 +62363,8 @@ static QoreValue f_dbg_hold_child_program_create_clear(const QoreListNode* param
     the \c "channel-error-delivered" point (the object is compared, not referenced)
 
     @throw DBG-ARGUMENT-ERROR unknown point, the point is already armed, or a point that can only report
-    (\c "create-wait", \c "connection-closed", \c "idle-held", \c "h2-draining", \c "client-stream-closed" or
-    \c "quic-streaming-response-full") was given a release Counter that is not 0
+    (\c "create-wait", \c "connection-closed", \c "idle-held", \c "h2-draining", \c "client-stream-closed",
+    \c "ws-receive-stopped" or \c "quic-streaming-response-full") was given a release Counter that is not 0
 */
 static QoreValue f_dbg_http_hold_at(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     QoreStringNodeValueHelper name(get_param_value(params, 0));
@@ -62062,6 +62551,8 @@ static QoreValue f_dbg_http_hold_at(const QoreListNode* params, RuntimeConfig& r
         point = static_cast<int>(QoreDbgHttpHoldPoint::PollSubmit);
     } else if (!strcmp(name->c_str(), "conn-mgr-retire")) {
         point = static_cast<int>(QoreDbgHttpHoldPoint::ConnMgrRetire);
+    } else if (!strcmp(name->c_str(), "conn-mgr-retire-after-first")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::ConnMgrRetireAfterFirst);
     } else if (!strcmp(name->c_str(), "stream-read-failed")) {
         point = static_cast<int>(QoreDbgHttpHoldPoint::StreamReadFailed);
     } else if (!strcmp(name->c_str(), "stream-part-taken")) {
@@ -62070,6 +62561,20 @@ static QoreValue f_dbg_http_hold_at(const QoreListNode* params, RuntimeConfig& r
         point = static_cast<int>(QoreDbgHttpHoldPoint::StreamReadWait);
     } else if (!strcmp(name->c_str(), "stream-given-up")) {
         point = static_cast<int>(QoreDbgHttpHoldPoint::StreamGivenUp);
+    } else if (!strcmp(name->c_str(), "quic-datagram-queue-lock")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::QuicDatagramQueueLock);
+    } else if (!strcmp(name->c_str(), "quic-connect-queue-lock")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::QuicConnectQueueLock);
+    } else if (!strcmp(name->c_str(), "quic-sessions-check-lock")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::QuicSessionsCheckLock);
+    } else if (!strcmp(name->c_str(), "quic-connect-frame-data")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::QuicConnectFrameData);
+    } else if (!strcmp(name->c_str(), "quic-connect-frame-state-end")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::QuicConnectFrameStateEnd);
+    } else if (!strcmp(name->c_str(), "ws-receive-stopping")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::WsReceiveStopping);
+    } else if (!strcmp(name->c_str(), "ws-receive-stopped")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::WsReceiveStopped);
     } else if (!strcmp(name->c_str(), "idle-held")) {
         point = static_cast<int>(QoreDbgHttpHoldPoint::IdleHeld);
     } else {
@@ -62092,6 +62597,7 @@ static QoreValue f_dbg_http_hold_at(const QoreListNode* params, RuntimeConfig& r
             || point == static_cast<int>(QoreDbgHttpHoldPoint::IdleHeld)
             || point == static_cast<int>(QoreDbgHttpHoldPoint::Http2Draining)
             || point == static_cast<int>(QoreDbgHttpHoldPoint::ClientStreamClosed)
+            || point == static_cast<int>(QoreDbgHttpHoldPoint::WsReceiveStopped)
             || point == static_cast<int>(QoreDbgHttpHoldPoint::QuicStreamingResponseFull))
             && release->getCount()) {
         xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_http_hold_at(): point '%s' can only report: its release "
@@ -64429,6 +64935,19 @@ static QoreValue f_dbg_wait_reaper_release_held(const QoreListNode* params, Runt
     return qore_dbg_wait_reaper_release_held(static_cast<int>(get_param_value(params, 0).getAsBigInt()));
 }
 
+//! Holds ThreadPoolThread::worker() right after signaling stopCond->signal(), before end_thread_data() runs (qore#10250)
+static QoreValue f_dbg_hold_thread_pool_worker_exit(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    qore_dbg_hold_thread_pool_worker_exit(get_param_value(params, 0).getAsBool());
+    return QoreValue();
+}
+
+//! Waits until at least one ThreadPoolThread::worker() is held by dbg_hold_thread_pool_worker_exit(); returns False on timeout
+static QoreValue f_dbg_wait_thread_pool_worker_exit_held(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return qore_dbg_wait_thread_pool_worker_exit_held(static_cast<int>(get_param_value(params, 0).getAsBigInt()));
+}
+
 //! Releases the reaper held by dbg_hold_next_reaper_release() (qore#9437)
 static QoreValue f_dbg_release_reaper_release_hold(const QoreListNode* params, RuntimeConfig& rc,
         ExceptionSink* xsink) {
@@ -65050,6 +65569,19 @@ static QoreValue f_dbg_sandbox_fail_next_budgets(const QoreListNode* params, Run
     qore_sandbox_dbg_fail_next_budgets(static_cast<int>(get_param_value(params, 0).getAsBigInt()));
     return QoreValue();
 }
+
+//! Returns the number of bytes from the start of the thread's stack to the stack limit in force, or 0 without a limit
+/** An exit block that gets stack beyond the limit has that limit while it runs (see
+    design/native-block-exit-handlers.md)
+*/
+static QoreValue f_dbg_stack_limit(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+#ifdef QORE_MANAGE_STACK
+    return static_cast<int64>(qore_dbg_stack_limit());
+#else
+    return 0;
+#endif
+}
+
 namespace {
 //! a stack location of an external module, as the language modules push when their code calls Qore code (qore#8257)
 class DbgForeignStackLocation : public QoreExternalRuntimeStackLocationHelper {
@@ -68047,6 +68579,10 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, boolTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
     qns.addBuiltinVariant("dbg_release_reaper_release_hold", f_dbg_release_reaper_release_hold, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo);
+    qns.addBuiltinVariant("dbg_hold_thread_pool_worker_exit", f_dbg_hold_thread_pool_worker_exit, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 1, boolTypeInfo, QORE_PARAM_NO_ARG, "hold");
+    qns.addBuiltinVariant("dbg_wait_thread_pool_worker_exit_held", f_dbg_wait_thread_pool_worker_exit_held,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, boolTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
     qns.addBuiltinVariant("dbg_wait_thread_reapers_named", f_dbg_wait_thread_reapers_named, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, boolTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
     qns.addBuiltinVariant("dbg_wait_thread_counter_at_most", f_dbg_wait_thread_counter_at_most, QCF_NO_FLAGS,
@@ -68150,6 +68686,7 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_sandbox_fail_next_budgets", f_dbg_sandbox_fail_next_budgets,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "count");
+    qns.addBuiltinVariant("dbg_stack_limit", f_dbg_stack_limit, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_sandbox_fail_next_resolutions", f_dbg_sandbox_fail_next_resolutions,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "count");
@@ -68448,6 +68985,9 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_http_client_idle_timeout", f_dbg_http_client_idle_timeout,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "idle_timeout_ms");
+    qns.addBuiltinVariant("dbg_http_client_stale_conn_mgr_count", f_dbg_http_client_stale_conn_mgr_count,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo, 1,
+        objectTypeInfo, QORE_PARAM_NO_ARG, "client");
     qns.addBuiltinVariant("dbg_http_client_replace_manager_before_hop", f_dbg_http_client_replace_manager_before_hop,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo, 1,
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "hop");
@@ -68632,6 +69172,9 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_quic_silent_server_close", f_dbg_quic_silent_server_close,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
         boolTypeInfo, QORE_PARAM_NO_ARG, "silent");
+    qns.addBuiltinVariant("dbg_quic_hold_server_output", f_dbg_quic_hold_server_output,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
+        boolTypeInfo, QORE_PARAM_NO_ARG, "hold");
     qns.addBuiltinVariant("dbg_quic_client_dead_next_migration", f_dbg_quic_client_dead_next_migration,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
         boolTypeInfo, QORE_PARAM_NO_ARG, "on");
@@ -68709,6 +69252,8 @@ void init_debug_functions(QoreNamespace& qns) {
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
     qns.addBuiltinVariant("dbg_socket_generation_wake", f_dbg_socket_generation_wake, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         bigIntTypeInfo, 2, QC_SOCKET->getTypeInfo(), QORE_PARAM_NO_ARG, "sock", bigIntTypeInfo, QoreValue(0), "stage");
+    qns.addBuiltinVariant("dbg_socket_close_wakes", f_dbg_socket_close_wakes, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        bigIntTypeInfo, 1, QC_SOCKET->getTypeInfo(), QORE_PARAM_NO_ARG, "sock");
     qns.addBuiltinVariant("dbg_close_socket_directly", f_dbg_close_socket_directly, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         nothingTypeInfo, 1, QC_SOCKET->getTypeInfo(), QORE_PARAM_NO_ARG, "sock");
     qns.addBuiltinVariant("dbg_poll_step_hold", f_dbg_poll_step_hold, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
@@ -69018,6 +69563,8 @@ void init_debug_functions(QoreNamespace& qns) {
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, boolTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
     qns.addBuiltinVariant("dbg_wait_bg_compile_idle", f_dbg_wait_bg_compile_idle, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         nothingTypeInfo);
+    qns.addBuiltinVariant("dbg_regex_cache_stats", f_dbg_regex_cache_stats, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        hashTypeInfo);
     qns.addBuiltinVariant("dbg_read_uninitialized", f_dbg_read_uninitialized, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_use_after_free", f_dbg_use_after_free, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
@@ -69439,6 +69986,10 @@ void init_debug_functions(QoreNamespace& qns) {
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 3, stringTypeInfo, QORE_PARAM_NO_ARG, "type_name",
         QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG, "held", QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG,
         "release");
+    qns.addBuiltinVariant("dbg_hold_weak_hash_read", f_dbg_hold_weak_hash_read,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 3, stringTypeInfo, QORE_PARAM_NO_ARG, "type_name",
+        QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG, "held", QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG,
+        "release");
     qns.addBuiltinVariant("dbg_hold_deref_delete", f_dbg_hold_deref_delete,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 3, stringTypeInfo, QORE_PARAM_NO_ARG, "class_name",
         QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG, "held", QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG,
@@ -69537,6 +70088,8 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, nothingTypeInfo);
     qns.addBuiltinVariant("dbg_quic_stateless_reset_counts", f_dbg_quic_stateless_reset_counts, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, hashTypeInfo);
+    qns.addBuiltinVariant("dbg_quic_read_ends", f_dbg_quic_read_ends, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, hashTypeInfo);
     qns.addBuiltinVariant("dbg_http2_fail_next_submit", f_dbg_http2_fail_next_submit, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo);
     qns.addBuiltinVariant("dbg_http2_session_states", f_dbg_http2_session_states, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
@@ -69554,6 +70107,8 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_fs_swap_on_open", f_dbg_fs_swap_on_open, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         nothingTypeInfo, 3, stringTypeInfo, QORE_PARAM_NO_ARG, "link", stringTypeInfo, QORE_PARAM_NO_ARG, "target",
         bigIntTypeInfo, QoreValue(0), "skip");
+    qns.addBuiltinVariant("dbg_fs_procfs_mode", f_dbg_fs_procfs_mode, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        bigIntTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "mode");
     qns.addBuiltinVariant("dbg_pin_path", f_dbg_pin_path, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashTypeInfo, 5,
         stringTypeInfo, QORE_PARAM_NO_ARG, "path", listOrNothingTypeInfo, QORE_PARAM_NO_ARG, "mode", boolTypeInfo,
         QoreValue(false), "resolve", bigIntTypeInfo, QoreValue(0), "raw_flags", boolTypeInfo, QoreValue(false),
@@ -69660,6 +70215,10 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_http_ws_simulate_send_progress", f_dbg_http_ws_simulate_send_progress,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 2, bigIntTypeInfo, QORE_PARAM_NO_ARG, "rate",
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "step_ms");
+    qns.addBuiltinVariant("dbg_http_ws_receive_state", f_dbg_http_ws_receive_state, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        hashTypeInfo, 1, objectTypeInfo, QORE_PARAM_NO_ARG, "op");
+    qns.addBuiltinVariant("dbg_http_ws_age_activity", f_dbg_http_ws_age_activity, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        nothingTypeInfo, 2, objectTypeInfo, QORE_PARAM_NO_ARG, "op", bigIntTypeInfo, QORE_PARAM_NO_ARG, "ms");
     qns.addBuiltinVariant("dbg_quic_simulate_stream_progress", f_dbg_quic_simulate_stream_progress,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 2, bigIntTypeInfo, QORE_PARAM_NO_ARG, "stream_id",
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "reads");
@@ -69715,6 +70274,25 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_http_stream_credit_wait_deferred", f_dbg_http_stream_credit_wait_deferred,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo, 2, bigIntTypeInfo, QORE_PARAM_NO_ARG, "total",
         timeoutTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
+    qns.addBuiltinVariant("dbg_http_stream_credit_wait_outstanding", f_dbg_http_stream_credit_wait_outstanding,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo, 2, bigIntTypeInfo, QORE_PARAM_NO_ARG, "bytes",
+        timeoutTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
+    qns.addBuiltinVariant("dbg_http_stream_credit_wait_outstanding_below",
+        f_dbg_http_stream_credit_wait_outstanding_below, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo, 2,
+        bigIntTypeInfo, QORE_PARAM_NO_ARG, "bytes", timeoutTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
+    qns.addBuiltinVariant("dbg_http_stream_credit_reset_max", f_dbg_http_stream_credit_reset_max, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo);
+    qns.addBuiltinVariant("dbg_ws_frame_state_stats", f_dbg_ws_frame_state_stats, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        hashTypeInfo);
+    qns.addBuiltinVariant("dbg_ws_message_cost", f_dbg_ws_message_cost, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        bigIntTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "count");
+    qns.addBuiltinVariant("dbg_ws_waiting_message_cost", f_dbg_ws_waiting_message_cost, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_ws_frame_state_wait", f_dbg_ws_frame_state_wait, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        bigIntTypeInfo, 3, stringTypeInfo, QORE_PARAM_NO_ARG, "key", bigIntTypeInfo, QORE_PARAM_NO_ARG, "total",
+        timeoutTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
+    qns.addBuiltinVariant("dbg_ws_frame_state_reset_stats", f_dbg_ws_frame_state_reset_stats, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo);
     qns.addBuiltinVariant("dbg_http1_answer_at", f_dbg_http1_answer_at, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         nothingTypeInfo, 4, stringTypeInfo, QORE_PARAM_NO_ARG, "point", QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG,
         "reached", QC_SOCKET->getTypeInfo(), QORE_PARAM_NO_ARG, "peer", dataTypeInfo, QORE_PARAM_NO_ARG, "response");

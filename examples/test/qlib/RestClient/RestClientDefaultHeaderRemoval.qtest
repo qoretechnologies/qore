@@ -16,14 +16,83 @@
 
 %exec-class RestClientDefaultHeaderRemovalTest
 
+# Simulate a refresh without contacting an identity provider.
+class RetryHeaderClient inherits RestClient {
+    public {
+        string refusal;
+    }
+
+    constructor(hash<auto> opts) : RestClient(opts) {
+    }
+
+    private bool needsRefresh(*hash<ExceptionInfo> ex, *hash<auto> info, *bool body_deserialized, auto body) {
+        if (info."response-code" == 401) {
+            refusal = ex ? "exception" : "passthrough";
+        } else if (body_deserialized && body.expired) {
+            refusal = "body";
+        }
+        return refusal.val();
+    }
+
+    private hash<auto> getNewTokenIntern(*reference<hash<auto>> info) {
+        headers.Authorization = get_random_bytes(8).toHex();
+        return {};
+    }
+}
+
+# Count fields before the HTTP transport combines them.
+class PollHeaderClient inherits RestClient {
+    public {
+        int fields;
+    }
+
+    constructor(hash<auto> opts) : RestClient(opts) {
+    }
+
+    AbstractPollOperation<auto> startPollSendRecv(string method, *string path, *binary body, *hash<auto> headers) {
+        if (method == "GET") {
+            fields = (select keys headers, $1.lwr() == "authorization").size();
+        }
+        return HTTPClient::startPollSendRecv(method, path, body, headers);
+    }
+}
+
 class HeaderHandler inherits AbstractHttpRequestHandler {
     public {
         Queue pings();
     }
 
     hash<HttpHandlerResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (hdr.path == "renew") {
+            return cast<hash<HttpHandlerResponseInfo>>(makeResponse(200,
+                make_json({"access_token": get_random_bytes(8).toHex(), "token_type": "Bearer", "expires_in": 3600}),
+                {"Content-Type": "application/json"}));
+        }
+        if (hdr.path == "retry" || hdr.path == "body") {
+            bool first = hdr."x-attempt" == "1";
+            return cast<hash<HttpHandlerResponseInfo>>(makeResponse(first && hdr.path == "retry" ? 401 : 200,
+                make_json({"expired": first}), {"Content-Type": "application/json"}));
+        }
+        if (hdr.path == "events") {
+            return cast<hash<HttpHandlerResponseInfo>>(makeResponse(200, "data: " + hdr."x-keep" + "\n\n",
+                {"Content-Type": "text/event-stream"}));
+        }
+        if (hdr.path == "encoding") {
+            return cast<hash<HttpHandlerResponseInfo>>(makeResponse(200, make_json(hdr."accept-encoding"),
+                {"Content-Type": "application/json"}));
+        }
+        if (hdr.path == "media") {
+            return cast<hash<HttpHandlerResponseInfo>>(makeResponse(200, make_json(hdr."content-type"),
+                {"Content-Type": "application/json"}));
+        }
         if (hdr.path == "ping") {
             pings.push(!hdr.hasKey("content-encoding") && hdr."x-keep" == "yes");
+        }
+        if (hdr.path == "signed") {
+            bool valid = hdr."x-amz-date".typeCode() == NT_STRING && hdr."x-amz-date" =~ /^\d{8}T\d{6}Z$/
+                && hdr.authorization.typeCode() == NT_STRING && hdr.authorization !~ /SignedHeaders=[^,]*authorization/;
+            return cast<hash<HttpHandlerResponseInfo>>(makeResponse(200, make_json(valid),
+                {"Content-Type": "application/json"}));
         }
         if (hdr.path == "aws") {
             # Check only the names covered by the signature.
@@ -41,18 +110,97 @@ class HeaderHandler inherits AbstractHttpRequestHandler {
 class RestClientDefaultHeaderRemovalTest inherits Test {
     constructor() : Test("RestClientDefaultHeaderRemoval", "1.0", \ARGV) {
         addTestCase("request headers remove defaults regardless of case (qore#10209)", \removalTest());
+        addTestCase("request headers replace defaults regardless of case (qore#10217)", \replaceTest());
+        foreach string kind in ("exception", "passthrough", "body") {
+            addTestCase("refresh replaces a request header after refusal: " + kind, \retryTest(), kind);
+        }
+        addTestCase("poll refresh replaces the request header", \pollRefreshTest());
         set_return_value(main());
     }
 
-    removalTest() {
-        HttpServer server(<HttpServerOptionInfo>{
+    private {
+        HttpServer server;
+        HeaderHandler handler();
+        int port;
+    }
+
+    globalSetUp() {
+        server = new HttpServer(<HttpServerOptionInfo>{
             "logger": new Logger("headers", LoggerLevel::getLevelInfo()),
         });
-        on_exit delete server;
-        HeaderHandler handler();
         server.setHandler("h", "", NOTHING, handler);
         server.setDefaultHandler("h", handler);
-        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+    }
+
+    globalTearDown() {
+        delete server;
+    }
+
+    pollRefreshTest() {
+        string url = sprintf("http://127.0.0.1:%d", port);
+        PollHeaderClient rest({
+            "url": url, "oauth2_token_url": url + "/renew", "oauth2_grant_type": "client_credentials",
+            "oauth2_client_id": get_random_bytes(8).toHex(), "oauth2_client_secret": get_random_bytes(8).toHex(),
+            "token": get_random_bytes(8).toHex(), "oauth2_token_expiry": now_us() - 1m,
+        });
+        assertTrue(rest.requiresRefresh());
+        poll(rest.startPollGet("/", NOTHING, {"authorization": get_random_bytes(8).toHex()}));
+        assertFalse(rest.requiresRefresh());
+        assertEq(1, rest.fields);
+    }
+
+    retryTest(string kind) {
+        RetryHeaderClient rest({
+            "url": sprintf("http://127.0.0.1:%d", port),
+            "error_passthru": kind == "passthrough",
+            "rest_body_auth_error_check": {"expired": True},
+        });
+        list<int> counts = ();
+        code signer = string sub (hash<auto> info) {
+            push counts, (select keys info.hdr, $1.lwr() == "authorization").size();
+            return sprintf("%d", counts.size());
+        };
+        rest.doSignedRequest("X-Attempt", signer, "GET", kind == "body" ? "/body" : "/retry",
+            NOTHING, NOTHING, True, {"aUtHoRiZaTiOn": get_random_bytes(8).toHex()});
+        assertEq(kind, rest.refusal);
+        assertEq((1, 1), counts);
+    }
+
+    replaceTest() {
+        hash<auto> opts = {
+            "url": sprintf("http://127.0.0.1:%d", port),
+            "headers": {"X-Keep": "default"},
+        };
+        hash<auto> hdr = {"x-keep": "request"};
+        foreach AbstractRestClient client in ((new RestClientIo(opts), new RestClient(opts))) {
+            assertEq("request", client.restGet("/", hdr).body.kept);
+            assertEq("request", client.restDoRawRequest("GET", "/", NOTHING, hdr).body.kept);
+            assertEq("default", client.restGet("/").body.kept);
+            # The request replaces all spellings, including a later default with a different spelling.
+            client.addDefaultHeaders({"X-KEEP": "later"});
+            assertEq("request", client.restGet("/", {"X-Keep": "request"}).body.kept);
+            assertEq("absent", client.restGet("/", {"X-Keep": NOTHING}).body.kept);
+        }
+        RestClientIo io(opts);
+        assertEq("gzip", io.restDoRequestWithOptions("GET", "/encoding", NOTHING,
+            {"ACCEPT-Encoding": "gzip"}, {"content_encoding": "identity"}).body);
+        RestClient rest(opts);
+        assertEq("request", rest.get("/", NOTHING, hdr).body.kept);
+        assertEq("request", poll(rest.startPollGet("/", NOTHING, hdr)).body.kept);
+        assertEq("request", poll(rest.startPollRequestTarget("GET", <RestRequestTarget>{"path": "/"},
+            NOTHING, hdr, True)).body.kept);
+        rest.addDefaultHeaders({"Content-Type": "text/plain"});
+        assertRegex("^application/json(;|$)", rest.restDoRequest("POST", "/media", {"a": 1},
+            {"content-type": "application/json"}).body);
+        rest.addDefaultHeaders({"X-KEEP": "later"});
+        RestClientSyncSseStream stream(rest, io, "GET", "/events", NOTHING, {"X-Keep": "request"});
+        on_exit stream.close();
+        assertEq("request", stream.readEvent(10s).data);
+        assertEq({"x-keep": "request"}, hdr);
+    }
+
+    removalTest() {
         hash<auto> opts = {
             "url": sprintf("http://127.0.0.1:%d", port),
             "headers": {"content-encoding": "identity", "X-Keep": "yes"},
@@ -103,6 +251,15 @@ class RestClientDefaultHeaderRemovalTest inherits Test {
             assertTrue(poll(aws.startPollGet("/aws", NOTHING, {key: NOTHING})).body);
             assertTrue(io.restGet("/aws", {key: NOTHING}).body);
         }
+        hash<auto> stale = {"x-amz-date": "yesterday", "authorization": get_random_bytes(8).toHex()};
+        assertTrue(aws.restGet("/signed", stale).body);
+        assertTrue(poll(aws.startPollGet("/signed", NOTHING, stale)).body);
+        assertTrue(io.restGet("/signed", stale).body);
+        aws.addDefaultHeaders({"X-KEEP": "later"});
+        io.addDefaultHeaders({"X-KEEP": "later"});
+        assertEq("request", aws.restGet("/", {"X-Keep": "request"}).body.kept);
+        assertEq("request", poll(aws.startPollGet("/", NOTHING, {"X-Keep": "request"})).body.kept);
+        assertEq("request", io.restGet("/", {"X-Keep": "request"}).body.kept);
     }
 
     private static auto poll(AbstractPollOperation op) {

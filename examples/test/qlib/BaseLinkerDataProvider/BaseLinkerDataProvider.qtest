@@ -29,6 +29,7 @@
 %requires Util
 %requires QUnit
 %requires ../../ProviderExampleServer.qm
+%requires ../../TestConnectionCount.qm
 %requires ../../LiveProviderTest.qm
 %requires Logger
 %requires DataProvider
@@ -40,8 +41,34 @@
 
 %requires BaseLinkerRestClient
 %requires BaseLinkerDataProvider
+%requires HttpServerUtil
+%requires HttpServer
+%requires Mime
 
 %exec-class BaseLinkerDataProviderTest
+
+#! A local BaseLinker API server that records the calls and answers them with the given products
+class FakeBaseLinkerHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! the products returned
+        hash<auto> products = {};
+        #! the calls received
+        list<hash<auto>> calls = ();
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
+        hash<auto> args = map {$1[0]: decode_url($1[1])}, (map $1.split("="), body.toString().split("&"));
+        calls += {"method": args.method, "parameters": parse_json(args.parameters)};
+        return <HttpResponseInfo>{
+            "code": 200,
+            "hdr": {"Content-Type": MimeTypeJson},
+            "body": make_json({"status": "SUCCESS", "products": products}),
+        };
+    }
+}
 
 class QueueObserver inherits DataProvider::Observer {
     private {
@@ -90,6 +117,9 @@ public class BaseLinkerDataProviderTest inherits QUnit::Test {
         addTestCase("connection tests", \connectionTests());
         addTestCase("example event data tests", \exampleEventDataTests());
         addTestCase("type class tests", \typeClassTests());
+        addTestCase("inventory price records", \inventoryPricesTest());
+        addTestCase("inventory stock records", \inventoryStockTest());
+        addTestCase("inventory product records", \inventoryProductsTest());
 
         # Integration tests (require BaseLinker credentials or a connection)
         addTestCase("setup diagnostics", \setupDiagnosticsTest());
@@ -275,6 +305,69 @@ public class BaseLinkerDataProviderTest inherits QUnit::Test {
                 sprintf("%s: example log_type is %d", event_name, log_type));
         }
         assertTrue(server.received());
+    }
+
+    #! Checks the records of a provider that adds the product ID to the values that a local server returns
+    /** The records have the product ID, a string, and a map of values (qore#10172)
+
+        @param cls the class of the provider
+        @param method the API method expected
+        @param field the record field with the map of values
+        @param values the values of the first product; the second one has none
+    */
+    private checkInventoryRecords(Class cls, string method, string field, hash<auto> values) {
+        HttpServer http(<HttpServerOptionInfo>{
+            "logger": new Logger("server", LoggerLevel::getLevelError()),
+        });
+        on_exit http.stop();
+        int port = http.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        FakeBaseLinkerHandler handler();
+        handler.products = {"101": values, "102": NOTHING};
+        http.setDefaultHandler("baselinker", handler);
+
+        AbstractDataProvider prov = cls.newObject(new BaseLinkerRestClient::BaseLinkerRestClientIo({
+            "url": "http://127.0.0.1:" + port,
+            "apikey": "test-key",
+        }));
+        list<hash<auto>> records = map $1, prov.searchRecords(NOTHING, {"inventory_id": "5"});
+        assertEq(("101", "102"), (map $1.product_id, records));
+        assertEq((values, NOTHING), (map $1{field}, records));
+        assertEq(({"method": method, "parameters": {"inventory_id": "5", "page": 1}},), handler.calls);
+    }
+
+    inventoryPricesTest() {
+        checkInventoryRecords(Class::forName("BaseLinkerDataProvider::BaseLinkerInventoryPricesDataProvider"),
+            "getInventoryProductsPrices", "prices", {"7": 12.5});
+    }
+
+    inventoryStockTest() {
+        checkInventoryRecords(Class::forName("BaseLinkerDataProvider::BaseLinkerInventoryStockDataProvider"),
+            "getInventoryProductsStock", "stock", {"bl_1": 4});
+    }
+
+    #! The records have the product ID, a string, and the fields of the product of any type (qore#10172)
+    inventoryProductsTest() {
+        HttpServer http(<HttpServerOptionInfo>{
+            "logger": new Logger("server", LoggerLevel::getLevelError()),
+        });
+        on_exit http.stop();
+        int port = http.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        FakeBaseLinkerHandler handler();
+        hash<auto> product = {"name": "Widget", "weight": 1.5, "prices": {"7": 12.5}, "stock": {"bl_1": 4}};
+        handler.products = {"101": product, "102": {"name": "Gadget"}};
+        http.setDefaultHandler("baselinker", handler);
+
+        BaseLinkerDataProvider::BaseLinkerInventoryProductsDataProvider prov(
+            new BaseLinkerRestClient::BaseLinkerRestClientIo({
+                "url": "http://127.0.0.1:" + port,
+                "apikey": "test-key",
+            }));
+        list<hash<auto>> records = map $1, prov.searchRecords(NOTHING, {"inventory_id": "5"});
+        assertEq(("101", "102"), (map $1.product_id, records));
+        assertEq(("Widget", "Gadget"), (map $1.name, records));
+        assertEq(product, records[0]{keys product});
+        assertEq(({"method": "getInventoryProductsList", "parameters": {"inventory_id": "5", "page": 1}},),
+            handler.calls);
     }
 
     #! Instantiates representative type classes and verifies the declared Fields catalog.

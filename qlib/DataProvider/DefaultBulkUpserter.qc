@@ -49,5 +49,10 @@ public class DefaultBulkUpserter inherits AbstractDataProviderBulkOperation {
     private flushEmptyRecordsImpl(int count) {
         provider.upsertRecordsBulk(AbstractDataProcessor::repeatValue({}, count));
     }
+
+    #! Flushes the buffer when the field set changes so omitted fields are not written as NOTHING
+    private bool groupByFieldSet() {
+        return True;
+    }
 }
 }

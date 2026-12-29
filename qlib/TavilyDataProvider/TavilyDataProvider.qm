@@ -25,7 +25,7 @@
 %requires qore >= 2.0
 %modern
 
-%requires(reexport) DataProvider >= 3.27
+%requires(reexport) DataProvider >= 3.67
 %requires(reexport) TavilyRestClient
 %requires RestClientIo
 %requires Logger >= 1.12
@@ -33,7 +33,7 @@
 module TavilyDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.1";
+    version = "1.2";
     desc = "user module providing a data provider API for Tavily web-search services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -407,6 +407,10 @@ if (report.status == "completed") {
     \c TavilyAgentTools namespace.
 
     @section TavilyDataProviderRelnotes Release Notes
+
+    @subsection TavilyDataProviderv1_2 TavilyDataProvider v1.2
+    - calling \c setLogger() on a data provider now also forwards the logger to the underlying REST client(s)
+      (<a href="https://github.com/qoretechnologies/qore/issues/10282">issue 10282</a>)
 
     @subsection TavilyDataProviderv1_1 TavilyDataProvider v1.1
     - the errors and values that the module logs from exceptions are masked with the masking functions of the

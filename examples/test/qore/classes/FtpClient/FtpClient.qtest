@@ -78,6 +78,7 @@ class FtpTest inherits QUnit::Test {
         addTestCase("FtpClient feature and fact listings", \machineListingsTest());
         addTestCase("FtpClient size and restarted transfers", \testSizeAndRestart());
         addTestCase("FtpClient large transfers and output streams", \testLargeTransfersAndStreams());
+        addTestCase("FtpClient transfers with TLS data connections", \testTlsTransfers());
 
         local_path = createLocalFile();
         on_exit unlink(local_path);
@@ -458,6 +459,48 @@ class FtpTest inherits QUnit::Test {
             assertEq(file_data, os.data, mode + " after a failed transfer");
         }
         fc.setModeAuto();
+    }
+
+    #! with FTPS, each kind of transfer has one TLS handshake on its data connection, also in active mode
+    testTlsTransfers() {
+        TmpFile tmp_file("ftp-tls-");
+        binary file_data = get_random_bytes(300007);
+        tmp_file.file.write(file_data);
+        string name = basename(tmp_file.path);
+
+        FtpServer serv(0, m_options.verbose, "127.0.0.1");
+        on_exit serv.shutdown();
+        serv.setFs();
+        serv.setPwd(serv.getLocalDir());
+        FtpClient fc("ftps://user:pass@127.0.0.1:" + serv.getPort());
+        fc.setSslVerifyCert(False);
+        # a data connection that never gets its handshake fails soon
+        fc.setTimeout(10s);
+        fc.connect();
+        on_exit fc.disconnect();
+
+        foreach string mode in ("pasv", "port") {
+            if (mode == "port") {
+                fc.setModePORT();
+            } else {
+                fc.setModePASV();
+            }
+            string target = mode + "-" + name;
+            fc.put(tmp_file.path, target);
+            assertEq(file_data, ReadOnlyFile::readBinaryFile(serv.getLocalDir() + DirSep + target), mode + " put");
+            fc.putData(file_data, target + "-data");
+            assertEq(file_data, fc.getAsBinary(target + "-data"), mode + " data");
+            # without any data, the server still gets a complete TLS connection with nothing in it
+            fc.putData(binary(), target + "-empty");
+            assertEq(0, hstat(serv.getLocalDir() + DirSep + target + "-empty").size, mode + " empty");
+            TmpFile out_file("ftp-tls-out-");
+            fc.get(target, out_file.path);
+            assertEq(file_data, ReadOnlyFile::readBinaryFile(out_file.path), mode + " file");
+            BinaryOutputStream os();
+            fc.get(target, os, 1000);
+            assertEq(file_data.substr(1000), os.getData(), mode + " stream with offset");
+            assertRegex(target, fc.nlst(), mode + " list");
+        }
     }
 
     machineListingsTest() {

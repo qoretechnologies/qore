@@ -1,0 +1,40 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# An application can delete a ServerSentEventHandler while other threads use it, for example the ones of the server's
+# handler pool that deregister connections that have ended.  Deleting it raises no error, and a thread that is in one
+# of its methods then ends without holding a lock; its call either returns or finds the handler deleted.
+#
+# The handlers are deleted in a child process, as a thread that ends while it holds a lock reports that on stderr only.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires ../../LoaderWarnings.qm
+%requires ../../TestInterpreter.qm
+
+%exec-class SseDeletedHandlerTest
+
+class SseDeletedHandlerTest inherits QUnit::Test {
+    constructor() : QUnit::Test("SseDeletedHandler", "1.0") {
+        map addTestCase("a handler is deleted while " + $1.value, \deletedTest(), $1.key), {
+            "deregister": "connections are deregistered",
+            "list": "its connections are listed",
+            "send": "a message is sent to all connections",
+        }.pairIterator();
+        set_return_value(main());
+    }
+
+    deletedTest(string call) {
+        int rc;
+        string out = backquote(sprintf("'%s' %s '%s/sse-deleted-handler-child.q' %s 2>&1",
+            TestInterpreter::qore_interpreter(),
+            TestInterpreter::quoted_child_interpreter_options(get_script_path()), get_script_dir(), call), \rc);
+        assertEq("handlers deleted: 200\n", LoaderWarnings::strip_loader_warnings(out).substr(0, 4000));
+        assertEq(0, rc);
+    }
+}

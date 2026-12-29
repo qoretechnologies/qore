@@ -36,8 +36,8 @@
           "message": "Der Speicherort der Eingabedatei"
         },
         "app.Q3N2.action.cmVhZA.option.cGF0aA.desc": {
-          "source": "The location of the CSV data; conflicts with `stream` and `data`; resolved with a call to [FileLocationHandler::getBinaryStreamFromLocation()](https://qoretechnologies.com/manual/qorus/current/qore/modules/FileLocationHandler/html/class_file_location_handler_1_1_file_location_handler.html#a29c2338efc901a6b8f24542505e2a094); for local `file://` locations, environment variables (`$VAR`, `${VAR}`, `$(VAR)`) are substituted with `Util::substitute_env_vars()`, where an undefined variable becomes an empty string and `$` has no escape syntax",
-          "message": "Der Speicherort der CSV-Daten; steht in Konflikt mit `stream` und `data`; wird durch einen Aufruf von [FileLocationHandler::getBinaryStreamFromLocation()](https://qoretechnologies.com/manual/qorus/current/qore/modules/FileLocationHandler/html/class_file_location_handler_1_1_file_location_handler.html#a29c2338efc901a6b8f24542505e2a094) aufgelöst. Bei lokalen `file://`-Pfaden ersetzt `Util::substitute_env_vars()` Umgebungsvariablen (`$VAR`, `${VAR}`, `$(VAR)`). Nicht definierte Variablen werden durch leere Zeichenfolgen ersetzt. Für `$` gibt es keine Escape-Syntax."
+          "source": "The location of the CSV data; conflicts with `stream` and `data`; resolved with a call to [FileLocationHandler::getBinaryStreamFromLocation()](https://qoretechnologies.com/manual/qorus/current/qore/modules/FileLocationHandler/html/class_file_location_handler_1_1_file_location_handler.html#a29c2338efc901a6b8f24542505e2a094); for local `file://` locations, environment variables (`$VAR`, `${VAR}`, `$(VAR)`) are substituted with `Util::substitute_env_vars()`, where an undefined variable becomes an empty string and `$$` gives a literal dollar sign",
+          "message": "Der Speicherort der CSV-Daten; steht in Konflikt mit `stream` und `data`; wird durch einen Aufruf von [FileLocationHandler::getBinaryStreamFromLocation()](https://qoretechnologies.com/manual/qorus/current/qore/modules/FileLocationHandler/html/class_file_location_handler_1_1_file_location_handler.html#a29c2338efc901a6b8f24542505e2a094) aufgelöst. Bei lokalen `file://`-Pfaden ersetzt `Util::substitute_env_vars()` Umgebungsvariablen (`$VAR`, `${VAR}`, `$(VAR)`). Nicht definierte Variablen werden durch leere Zeichenfolgen ersetzt. Für ein wörtliches `$` schreiben Sie `$$`."
         },
         "app.Q3N2.action.cmVhZA.option.aGVhZGVyX25hbWVz.display_name": {
           "source": "Automatically detect headers",
@@ -448,8 +448,8 @@
           "message": "Überprüft Eingabedaten auf die erwartete Struktur"
         },
         "app.Q3N2.action.cmVhZA.option.dmVyaWZ5X2NvbHVtbnM.desc": {
-          "source": "if `true` (default `false`), if a line is parsed with a different column or field count than other lines, a `CSVFILEITERATOR-DATA-ERROR` exception is raised\n\nNote that enabling this option will incurr a performance penalty",
-          "message": "Wenn `true` (Standard `false`), wird eine `CSVFILEITERATOR-DATA-ERROR`-Ausnahme ausgelöst, wenn eine Zeile mit einer anderen Spalten- oder Feldanzahl als andere Zeilen geparst wird\n\nBeachten Sie, dass die Aktivierung dieser Option Leistungseinbußen mit sich bringt"
+          "source": "if `true` (default `false`), if a line is parsed with a different column or field count than other lines, an `ABSTRACTCSVITERATOR-ERROR` exception is raised; a header line that ends with a separator has a last column without a name, which each line must have\n\nNote that enabling this option will incur a performance penalty",
+          "message": "Wenn `true` (Standard `false`), wird eine `ABSTRACTCSVITERATOR-ERROR`-Ausnahme ausgelöst, wenn eine Zeile mit einer anderen Spalten- oder Feldanzahl als andere Zeilen geparst wird; eine Kopfzeile, die mit einem Trennzeichen endet, hat eine letzte Spalte ohne Namen, die jede Zeile haben muss\n\nBeachten Sie, dass die Aktivierung dieser Option Leistungseinbußen mit sich bringt"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.display_name": {
           "source": "Read CSV inline data",
@@ -884,8 +884,8 @@
           "message": "Überprüft Eingabedaten auf die erwartete Struktur"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.dmVyaWZ5X2NvbHVtbnM.desc": {
-          "source": "if `true` (default `false`), if a line is parsed with a different column or field count than other lines, a `CSVFILEITERATOR-DATA-ERROR` exception is raised\n\nNote that enabling this option will incurr a performance penalty",
-          "message": "Wenn `true` (Standard `false`), wird eine `CSVFILEITERATOR-DATA-ERROR`-Ausnahme ausgelöst, wenn eine Zeile mit einer anderen Spalten- oder Feldanzahl als andere Zeilen geparst wird\n\nBeachten Sie, dass die Aktivierung dieser Option Leistungseinbußen mit sich bringt"
+          "source": "if `true` (default `false`), if a line is parsed with a different column or field count than other lines, an `ABSTRACTCSVITERATOR-ERROR` exception is raised; a header line that ends with a separator has a last column without a name, which each line must have\n\nNote that enabling this option will incur a performance penalty",
+          "message": "Wenn `true` (Standard `false`), wird eine `ABSTRACTCSVITERATOR-ERROR`-Ausnahme ausgelöst, wenn eine Zeile mit einer anderen Spalten- oder Feldanzahl als andere Zeilen geparst wird; eine Kopfzeile, die mit einem Trennzeichen endet, hat eine letzte Spalte ohne Namen, die jede Zeile haben muss\n\nBeachten Sie, dass die Aktivierung dieser Option Leistungseinbußen mit sich bringt"
         },
         "app.Q3N2.action.cHJvZmlsZQ.display_name": {
           "source": "Profile CSV data",
@@ -1028,8 +1028,8 @@
           "message": "Wohin die CSV-Ausgabedatei geschrieben werden soll"
         },
         "app.Q3N2.action.d3JpdGU.option.cGF0aA.desc": {
-          "source": "The location for the output CSV data file; mutually exclusive with \"stream\"; the output location is handled by a call to [FileLocationHandler::getOutputStreamForLocation()](https://qoretechnologies.com/manual/qorus/current/qore/modules/FileLocationHandler/html/class_file_location_handler_1_1_file_location_handler.html#a9d1ca411ea23126280b9d2e4b4b3ede9); for local `file://` locations, environment variables (`$VAR`, `${VAR}`, `$(VAR)`) are substituted with `Util::substitute_env_vars()`, where an undefined variable becomes an empty string and `$` has no escape syntax",
-          "message": "Der Speicherort für die Ausgabe-CSV-Datendatei; schließt sich mit \"stream\" gegenseitig aus; der Ausgabeort wird durch einen Aufruf von [FileLocationHandler::getOutputStreamForLocation()](https://qoretechnologies.com/manual/qorus/current/qore/modules/FileLocationHandler/html/class_file_location_handler_1_1_file_location_handler.html#a9d1ca411ea23126280b9d2e4b4b3ede9) verarbeitet. Bei lokalen `file://`-Pfaden ersetzt `Util::substitute_env_vars()` Umgebungsvariablen (`$VAR`, `${VAR}`, `$(VAR)`). Nicht definierte Variablen werden durch leere Zeichenfolgen ersetzt. Für `$` gibt es keine Escape-Syntax."
+          "source": "The location for the output CSV data file; mutually exclusive with \"stream\"; the output location is handled by a call to [FileLocationHandler::getOutputStreamForLocation()](https://qoretechnologies.com/manual/qorus/current/qore/modules/FileLocationHandler/html/class_file_location_handler_1_1_file_location_handler.html#a9d1ca411ea23126280b9d2e4b4b3ede9); for local `file://` locations, environment variables (`$VAR`, `${VAR}`, `$(VAR)`) are substituted with `Util::substitute_env_vars()`, where an undefined variable becomes an empty string and `$$` gives a literal dollar sign",
+          "message": "Der Speicherort für die Ausgabe-CSV-Datendatei; schließt sich mit \"stream\" gegenseitig aus; der Ausgabeort wird durch einen Aufruf von [FileLocationHandler::getOutputStreamForLocation()](https://qoretechnologies.com/manual/qorus/current/qore/modules/FileLocationHandler/html/class_file_location_handler_1_1_file_location_handler.html#a9d1ca411ea23126280b9d2e4b4b3ede9) verarbeitet. Bei lokalen `file://`-Pfaden ersetzt `Util::substitute_env_vars()` Umgebungsvariablen (`$VAR`, `${VAR}`, `$(VAR)`). Nicht definierte Variablen werden durch leere Zeichenfolgen ersetzt. Für ein wörtliches `$` schreiben Sie `$$`."
         },
         "app.Q3N2.action.d3JpdGU.option.c3RyZWFt.display_name": {
           "source": "Output stream",
@@ -1216,8 +1216,8 @@
           "message": "Überprüft Eingabedaten auf die erwartete Struktur"
         },
         "app.Q3N2.action.d3JpdGU.option.dmVyaWZ5X2NvbHVtbnM.desc": {
-          "source": "If `true` (the default is `false`) then if a line is parsed with a different column count than other lines, a `CSVFILEWRITER-DATA-ERROR` exception is thrown.\n\nNote that enabling this option will incurr a performance penalty",
-          "message": "Wenn `true` (der Standardwert ist `false`), wird beim Parsen einer Zeile mit einer abweichenden Spaltenanzahl gegenüber anderen Zeilen eine `CSVFILEWRITER-DATA-ERROR`-Ausnahme ausgelöst.\n\nBeachten Sie, dass die Aktivierung dieser Option Leistungseinbußen mit sich bringt"
+          "source": "If `true` (the default is `false`) then if a line is parsed with a different column count than other lines, a `CSVFILEWRITER-ERROR` / `CSVSTREAMWRITER-ERROR` exception is thrown.\n\nNote that enabling this option will incurr a performance penalty",
+          "message": "Wenn `true` (der Standardwert ist `false`), wird beim Parsen einer Zeile mit einer abweichenden Spaltenanzahl gegenüber anderen Zeilen eine `CSVFILEWRITER-ERROR` / `CSVSTREAMWRITER-ERROR`-Ausnahme ausgelöst.\n\nBeachten Sie, dass die Aktivierung dieser Option Leistungseinbußen mit sich bringt"
         },
         "app.Q3N2.action.d3JpdGU.option.d3JpdGVfaGVhZGVycw.display_name": {
           "source": "Output headers",
@@ -1416,8 +1416,8 @@
           "message": "Überprüft Eingabedaten auf die erwartete Struktur"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.dmVyaWZ5X2NvbHVtbnM.desc": {
-          "source": "If `true` (the default is `false`) then if a line is parsed with a different column count than other lines, a `CSVFILEWRITER-DATA-ERROR` exception is thrown.\n\nNote that enabling this option will incurr a performance penalty",
-          "message": "Wenn `true` (der Standardwert ist `false`), wird beim Parsen einer Zeile mit einer abweichenden Spaltenanzahl gegenüber anderen Zeilen eine `CSVFILEWRITER-DATA-ERROR`-Ausnahme ausgelöst.\n\nBeachten Sie, dass die Aktivierung dieser Option Leistungseinbußen mit sich bringt"
+          "source": "If `true` (the default is `false`) then if a line is parsed with a different column count than other lines, a `CSVFILEWRITER-ERROR` / `CSVSTREAMWRITER-ERROR` exception is thrown.\n\nNote that enabling this option will incurr a performance penalty",
+          "message": "Wenn `true` (der Standardwert ist `false`), wird beim Parsen einer Zeile mit einer abweichenden Spaltenanzahl gegenüber anderen Zeilen eine `CSVFILEWRITER-ERROR` / `CSVSTREAMWRITER-ERROR`-Ausnahme ausgelöst.\n\nBeachten Sie, dass die Aktivierung dieser Option Leistungseinbußen mit sich bringt"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.d3JpdGVfaGVhZGVycw.display_name": {
           "source": "Output headers",

@@ -38,7 +38,6 @@ sub usage() {
 "  --cache-error=MODE     cache error handling: ignore, warn, or error\n"
 "  --skip-cache-read      do not read from on-disk cache\n"
 "  --cache-only           load only from cache (error on miss)\n"
-"  --reload               ignore in-memory registry and reload\n"
 "  --strict               enable strict EDMD validation\n"
 "  -h,--help              show this help\n",
         get_script_name());
@@ -52,7 +51,6 @@ const Opts = (
     "cache-error": "cache-error=s",
     "skip-cache-read": "skip-cache-read",
     "cache-only": "cache-only",
-    "reload": "reload",
     "strict": "strict",
     "help": "help,h",
 );
@@ -66,7 +64,7 @@ sub process_command_line() {
     if (!o.release) {
         usage();
     }
-    if (!o.dir && !o.cache_only) {
+    if (!o.dir && !o."cache-only") {
         usage();
     }
 
@@ -78,9 +76,6 @@ sub process_command_line() {
     hash<auto> load_opts = {};
     if (o.dir) {
         load_opts.dir = o.dir;
-    }
-    if (o.reload) {
-        load_opts.reload = True;
     }
     if (o."skip-cache-read") {
         load_opts.skip_cache_read = True;

@@ -133,6 +133,7 @@ class HttpServerQueuedRequestBodyTest inherits QUnit::Test {
             addTestCase(l + ": the listener is stopped", \stopTest(), (p, True));
             addTestCase(l + ": the server is stopped", \stopTest(), (p, False));
         }
+        addTestCase("HTTP/3: the read of a body is cancelled", \cancelReadTest());
         set_return_value(main());
     }
 
@@ -309,6 +310,26 @@ class HttpServerQueuedRequestBodyTest inherits QUnit::Test {
         handler.gate.push(True);
         assertEq(200, response(b).code);
         checkLogins(client(protocol), ());
+    }
+
+    #! A request whose body the server stops reading before its end is not handled with the part that has arrived
+    cancelReadTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library to order the events");
+        }
+        HttpClientIo::HttpClientConnectionManager mgr = client("h3");
+        HttpClientIo::HttpClientStreamHandle h = mgr.acquireStream(url + "/body/cut");
+        {
+            call_function("dbg_async_io_pause_wait_registration", ":body");
+            on_exit call_function("dbg_async_io_pause_wait_registration");
+            h.startStreaming("POST", "/body/cut", {"content-type": "application/octet-stream"}, True);
+            assertTrue(call_function("dbg_async_io_wait_wait_registration_paused", 15s), "the server reads the body");
+        }
+        list<string> reads = select AsyncIoController::getInfo().cache_keys, $1 =~ /:body$/;
+        assertEq(1, reads.size(), "one body is read");
+        assertTrue(AsyncIoController::cancelByKey(reads[0]), "the read is cancelled");
+        assertEq({"path": "/body/cut", "err": "HTTP-BODY-INCOMPLETE"}, server.aborted.get(15s));
+        checkLogins(mgr, ());
     }
 
     stopTest(string protocol, bool one) {

@@ -77,12 +77,12 @@ public class ConfluenceSchema {
         #! Where the vendored schema came from
         const Provenance = <ConfluenceSchemaProvenanceInfo>{
             "source_url": "https://developer.atlassian.com/cloud/confluence/openapi-v2.v3.json",
-            "source_sha256": "c4bd1ed570f21cd6dee2360d9cda0d5aa09933233491c8286d60cc4fa16c5df5",
-            "source_size": 611500,
-            "imported": 2026-08-10,
-            "source_paths": 151,
-            "source_operations": 218,
-            "source_schemas": 142,
+            "source_sha256": "3955b88ad4e11bedb3c1bbdc366ffd3d274a1f1a4937c1aa32831b13dbfe1319",
+            "source_size": 765652,
+            "imported": 2026-12-27,
+            "source_paths": 167,
+            "source_operations": 260,
+            "source_schemas": 231,
             "source_webhooks": 0,
         };
 

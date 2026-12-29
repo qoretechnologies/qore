@@ -221,6 +221,7 @@ public class DpqlTest inherits QUnit::Test {
         addTestCase("each expression in a comparison with an operator word is written once", \writtenOnceTests());
         addTestCase("NULL is read back as NOTHING by every operator", \nullLiteralNormalizationTests());
         addTestCase("() is the empty list literal and other empty groups are as before", \emptyListLiteralTests());
+        addTestCase("the fields of the items of a list are not fields of the record", \itemFieldTypeTests());
 
         # Return for compatibility with test harnesses that check the return value.
         set_return_value(main());
@@ -11564,5 +11565,72 @@ public class DpqlTest inherits QUnit::Test {
         list<hash<DpqlTokenInfo>> tokens = tok.getAllTokens();
         assertEq(DPQL_TOK_LIST, tokens[tokens.size() - 1].type, "last token of '@x == ()': " + tokens.size());
         assertEq("()", tokens[tokens.size() - 1].value);
+    }
+    itemFieldTypeTests() {
+        # "value" is text in the record and a number in the items of the list
+        hash<string, AbstractDataField> fields = {
+            "value": new QoreDataField("value", "text", AbstractDataProviderTypeMap."string"),
+            "scores": new QoreDataField("scores", "numbers", new ListDataType(AbstractDataProviderTypeMap."int")),
+        };
+        hash<auto> rec = {"value": "x", "scores": (1, -95)};
+        hash<string, hash<DataProviderExpressionInfo>> expmap = dp_get_all_expression_info();
+        code verify = sub (string text) {
+            hash<DataProviderExpression> exp = DataProvider::parseDpqlExpression(text);
+            AbstractDataProvider::verifyGenericExpression(exp, fields);
+            AbstractDataProvider::verifyExpression(ER_Search, expmap, LC_All, AbstractDataProviderTypeMap."any", exp,
+                fields);
+        };
+        hash<auto> results = {
+            "any abs(@value) >= 90, @scores": True,
+            "all abs(@value) >= 1, @scores": True,
+            "first abs(@value) >= 90, @scores": -95,
+            "size(select @scores, abs(@value) >= 90) == 1": True,
+            "map abs(@value), @scores": (1, 95),
+            "map abs(@value), @scores, abs(@value) > 1": (95,),
+            "count_if(@scores, abs(@value) >= 90) == 1": True,
+            "any (any abs(@value) >= 90, @value), (map @scores, (1, 2))": NOTHING,
+            "any abs(@value) >= 90,\n @scores": True,
+        };
+        foreach string text in (keys results) {
+            verify(text);
+            assertEq((), (map $1.message, DataProvider::validateDpqlExpression(text, fields)), text);
+            assertEq((), (map $1.message,
+                DataProvider::parseDpqlExpressionWithInfo(text, NOTHING, fields).diagnostics), text);
+            if (exists results{text}) {
+                assertEq(results{text}, AbstractDataProvider::evalGenericExpression(rec,
+                    DataProvider::parseDpqlExpression(text)), text);
+            }
+        }
+        # the fields of the record and the types of values are checked as before, also beside the items
+        foreach string text in ("abs(@value) >= 90", "any abs(\"x\") >= 90, @scores",
+            "abs(@value) > 1 && (any abs(@value) > 1, @scores)", "(any abs(@value) > 1, @scores) && abs(@value) > 1",
+            "any @value > 1, (map @value, @scores, abs(\"x\") > 1)", "any @value > 1, split(abs(@value), \",\")") {
+            assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", verify, text, text);
+            assertEq(("DPQL-W004",), (map $1.code, DataProvider::validateDpqlExpression(text, fields),
+                $1.code == "DPQL-W004"), text);
+        }
+        # the columns of the warnings that stay, in their order; "nofunc" gives a warning of another kind, and the check
+        # of the whole expression, after the parser, gives its warnings for the first column
+        code columns = list<int> sub (string text) {
+            return cast<list<int>>(map $1.column, DataProvider::validateDpqlExpression(text, fields), $1.column > 1);
+        };
+        hash<auto> warnings = {
+            # each argument of "map" with a condition: the second one is of the record
+            "map abs(@value), split(abs(@value), \",\"), abs(@value) > 1": (28,),
+            "abs(@value) > 1 || (any abs(@value) > 1 || abs(@value) > 2, @scores) || abs(@value) > 3": (5, 77),
+            "(nofunc(1) || (any abs(@value) > 1 || nofunc(2) || abs(@value) > 2, @scores) || nofunc(3))": (2, 39, 81),
+            "any ((any abs(@value) > 1, split(abs(@value), \",\")) || abs(@value) > 1), split(abs(@value), \",\")":
+                (84,),
+        };
+        foreach hash<auto> i in (warnings.pairIterator()) {
+            assertEq(i.value, columns(i.key), i.key);
+        }
+        # many warnings in one argument, and many that stay beside many arguments
+        string many = foldl $1 + " || " + $2, (map "abs(@value) > " + $1, xrange(50));
+        assertEq(50, columns(many).size());
+        assertEq((), columns("any (" + many + "), @scores"));
+        string items = foldl $1 + " || " + $2, (map "(any abs(@value) > " + $1 + ", @scores)", xrange(50));
+        assertEq(columns(many), columns(many + " || " + items));
+        assertEq(50, columns(items + " || " + many).size());
     }
 }

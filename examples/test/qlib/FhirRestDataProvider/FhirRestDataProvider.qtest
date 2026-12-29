@@ -332,6 +332,8 @@ class FhirRestDataProviderTest inherits QUnit::Test {
         addTestCase("absolute pagination link test", \absolutePaginationLinkTest());
         addTestCase("operation outcome error test", \operationOutcomeErrorTest());
         addTestCase("authentication header test", \authenticationHeaderTest());
+        addTestCase("the data provider of a connection", \connectionTest());
+        addTestCase("a connection with an API description", \connectionSchemaTest());
 
         set_return_value(main());
     }
@@ -448,6 +450,58 @@ class FhirRestDataProviderTest inherits QUnit::Test {
         foreach string name in (mutating) {
             assertTrue(DataProviderActionCatalog::actionMutatesState(by_name{name}), name);
         }
+    }
+
+    #! A connection with an API description returns the data provider for this description
+    connectionSchemaTest() {
+        foreach hash<auto> i in (
+                {"option": "swagger", "file": "Swagger/PetStore.swagger.yaml", "provider": "SwaggerDataProvider"},
+                {"option": "openapi3", "file": "OpenApi3/PetStore.openapi3.yaml", "provider": "OpenApi3DataProvider"},
+            ) {
+            FhirRestClient::FhirRestConnection conn({
+                "name": "test", "desc": "test", "url": "fhir://127.0.0.1:1/fhir",
+                "opts": {i.option: normalize_dir(get_script_dir() + "/../" + i.file)},
+            });
+            assertEq(i.provider, conn.getDataProvider().className(), i.option);
+            assertTrue(conn.getInfo().children_can_support_records, i.option);
+        }
+    }
+
+    connectionTest() {
+        FhirRestClient::FhirRestConnection conn({
+            "name": "fhir-test",
+            "desc": "test",
+            "url": sprintf("fhir://localhost:%d/fhir", port),
+        });
+        assertTrue(conn.hasDataProvider());
+        AbstractDataProvider provider = conn.getDataProvider();
+        # every action of the application starts at this data provider
+        list<hash<DataProvider::DataProviderActionInfo>> actions
+            = DataProvider::DataProviderActionCatalog::getActions("FHIR");
+        assertEq(44, actions.size());
+        foreach hash<DataProvider::DataProviderActionInfo> action in (actions) {
+            if (action.path =~ /^\/resources\/bundle\//) {
+                # the server does not have this type of resource
+                assertThrows("INVALID-CHILD-PROVIDER", \provider.getChildProviderPath(), action.path, action.action);
+            } else {
+                assertTrue(provider.getChildProviderPath(action.path).supportsRequest(), action.action);
+            }
+        }
+        hash<auto> capability = provider.getChildProviderPath("/metadata/capability-statement").doRequest(NOTHING);
+        assertEq("CapabilityStatement", capability.resourceType);
+        # the generic API call
+        hash<auto> response = provider.getChildProviderPath("/__call__").doRequest({
+            "method": "GET",
+            "path": "metadata",
+        });
+        assertEq(200, response.status);
+        assertEq("CapabilityStatement", response.body.resourceType);
+        # the paths of the generic data provider, which the connection returned before, are accepted and not offered
+        assertFalse(inlist("get", provider.getChildProviderNames()));
+        foreach string name in ("call", "delete", "get", "head", "options", "patch", "post", "put") {
+            assertEq(name, provider.getChildProviderEx(name).getName());
+        }
+        assertNothing(provider.getChildProvider("other"));
     }
 
     metadataActionsTest() {

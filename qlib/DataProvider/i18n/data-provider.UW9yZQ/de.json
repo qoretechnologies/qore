@@ -3472,8 +3472,8 @@
           "message": "Verschlüsselt Daten"
         },
         "app.UW9yZQ.expression.ZW5jcnlwdA.desc": {
-          "source": "Returns encrypted data as a hex string",
-          "message": "Gibt verschlüsselte Daten als Hex-Zeichenfolge zurück"
+          "source": "Returns encrypted data as a hex string; with an authenticated algorithm such as aes256 (recommended), a tag is added at the end and, if no initialization vector is given, a random nonce at the start",
+          "message": "Gibt verschlüsselte Daten als Hex-Zeichenfolge zurück; bei einem authentifizierten Algorithmus wie aes256 (empfohlen) wird am Ende ein Tag und, wenn kein Initialisierungsvektor angegeben ist, am Anfang eine zufällige Nonce hinzugefügt"
         },
         "app.UW9yZQ.expression.ZW5jcnlwdA.arg.0.display_name": {
           "source": "Value",
@@ -3532,8 +3532,8 @@
           "message": "Entschlüsselt Daten"
         },
         "app.UW9yZQ.expression.ZGVjcnlwdA.desc": {
-          "source": "Returns decrypted binary data",
-          "message": "Gibt entschlüsselte Binärdaten zurück"
+          "source": "Returns decrypted binary data; with an authenticated algorithm such as aes256, the value must hold the tag and, if no initialization vector is given, the nonce that the encryption added",
+          "message": "Gibt entschlüsselte Binärdaten zurück; bei einem authentifizierten Algorithmus wie aes256 muss der Wert das Tag und, wenn kein Initialisierungsvektor angegeben ist, die Nonce enthalten, die die Verschlüsselung hinzugefügt hat"
         },
         "app.UW9yZQ.expression.ZGVjcnlwdA.arg.0.display_name": {
           "source": "Value",

@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - schema action requests over loopback HTTP
 
 %modern
 %allow-injection
@@ -15,6 +16,7 @@
 %requires LlamaParseDataProvider
 %requires RestSchemaActions
 
+%requires ../../RestActionWire.qm
 %exec-class LlamaParseDataProviderTest
 
 #! Subclasses the real LlamaParseRestClientIo and overrides parseDocument
@@ -56,6 +58,7 @@ public class LlamaParseDataProviderTest inherits QUnit::Test {
     constructor() : Test("LlamaParseDataProvider Test", "1.0", \ARGV, MyOpts) {
         conn_name = LiveProvider::get("llamaparse", "LLAMAPARSE_CONNECTION", m_options.conn);
 
+        addTestCase("updated action fields over HTTP", \vendorWireTest());
         addTestCase("factory + app + action registered", \registrationTest());
         addTestCase("read-only operations declare that they change nothing", \readOnlyActionsTest());
         addTestCase("the manifest agrees with the pinned schema", \schemaTest());
@@ -385,5 +388,50 @@ public class LlamaParseDataProviderTest inherits QUnit::Test {
             "LlamaParse returned a status");
         assertTrue(resp.content.val() || resp.result.val(),
             "LlamaParse returned parsed content");
+    }
+
+    private vendorWireTest() {
+        RestSchemaActionSet actions = LlamaParseSchema::getActionSet();
+        hash<auto> req = RestActionWire::record(actions, "list-projects", {"external_id": "sample"}, ());
+        assertRegex("external_id=sample", req.path);
+        req = RestActionWire::record(actions, "list-extract-jobs", {"review_status": "approved"}, {"items": ()});
+        assertRegex("review_status=approved", req.path);
+        string id = "00000000-0000-4000-8000-000000000001";
+        foreach string kind in (("parse", "extract", "classify", "split")) {
+            string key = kind == "split" ? "split_job_id" : "job_id";
+            req = RestActionWire::record(actions, "wait-for-" + kind + "-job",
+                {key: id, "timeout_seconds": 10}, {"id": id, "status": "COMPLETED"});
+            assertRegex("/completion", req.path);
+            assertRegex("timeout_seconds=10", req.path);
+            assertEq("COMPLETED", req.answer.status);
+        }
+        req = RestActionWire::record(actions, "get-classify-job", {"job_id": id, "expand": ("usage",)},
+            {"usage": {}, "warnings": ("sample",)});
+        assertRegex("expand=usage", req.path);
+        assertEq(("sample",), req.answer.warnings);
+        foreach string kind in (("parse", "classify")) {
+            req = RestActionWire::record(actions, "delete-" + kind + "-job", {"job_id": id}, {});
+            assertRegex("/" + kind + "/" + id, req.path);
+        }
+        req = RestActionWire::record(actions, "delete-extract-job", {"job_id": id, "force": True}, {});
+        assertRegex("force=true", req.path);
+        req = RestActionWire::record(actions, "get-organization", {"organization_id": id}, {"id": id});
+        assertEq(id, req.answer.id);
+        hash<auto> page = {"id": id, "page_index": 1};
+        req = RestActionWire::record(actions, "get-page-screenshot-url", page, {});
+        assertRegex("/page_screenshots/1/presigned_url", req.path);
+        page.figure_name = "chart";
+        foreach string name in (("get-page-figure", "get-page-figure-url")) {
+            req = RestActionWire::record(actions, name, page, {});
+            assertRegex("/page-figures/1/chart", req.path);
+        }
+        req = RestActionWire::record(actions, "parse-upload", {
+            "configuration": "{}", "file": binary("sample document"),
+        }, {"id": id});
+        assertRegex("sample document", req.body);
+        req = RestActionWire::record(actions, "upload-directory-file", {
+            "directory_id": id, "upload_file": binary("directory document"),
+        }, {"id": id});
+        assertRegex("directory document", req.body);
     }
 }

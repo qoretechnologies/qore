@@ -1423,7 +1423,10 @@ QoreValue SelfFunctionCallNode::evalImpl(bool& needs_deref, ExceptionSink* xsink
 template <bool Lexical>
 QORE_INTERN_ALWAYS_INLINE QoreValue SelfFunctionCallNode::evalCommon(LexicalSemanticPolicy policy, RuntimeConfig& rc, bool& needs_deref, ExceptionSink* xsink) const {
     QoreObject* self = rc.getObject() ? rc.getObject() : runtime_get_stack_object();
-    assert(self);
+    if (!self) [[unlikely]] {
+        xsink->raiseException("OBJECT-ERROR", "cannot call method '%s()' when not in an object context", getName());
+        return QoreValue();
+    }
 
     const qore_class_private* runtime_cls = rc.getClass() ? rc.getClass() : runtime_get_class();
 
@@ -1464,11 +1467,13 @@ QORE_INTERN_ALWAYS_INLINE QoreValue SelfFunctionCallNode::evalCommon(LexicalSema
 
     // Defense-in-depth runtime check for class-qualified non-static calls (e.g. deferred AOT expressions):
     // self must be an instance of the target class (membership, ignoring private:internal edge visibility; qore#9344)
-    if (qc && self->getClass() != qc
-            && !qore_class_private::runtimeCheckSelfClassMembership(*qc, qore_class_private::get(*self->getClass()))) {
+    const QoreClass* call_class = qc ? qc : method->getClass();
+    if (self->getClass() != call_class && !qore_class_private::runtimeCheckSelfClassMembership(*call_class,
+            qore_class_private::get(*self->getClass()))) {
         xsink->raiseException("METHOD-CALL-ERROR",
             "cannot call non-static method '%s::%s()' on object of class '%s': '%s' is not a base class of '%s'",
-            qc->getName(), method->getName(), self->getClassName(), qc->getName(), self->getClassName());
+            call_class->getName(), method->getName(), self->getClassName(), call_class->getName(),
+            self->getClassName());
         return QoreValue();
     }
 
@@ -1536,7 +1541,10 @@ bool SelfFunctionCallNode::tryEvalTmpArgs(QoreListNode* call_args, QoreValue& rv
     }
     RuntimeConfig& rc = rc_get_current_ref();
     QoreObject* self = rc.getObject() ? rc.getObject() : runtime_get_stack_object();
-    assert(self);
+    if (!self) [[unlikely]] {
+        // the copy of the node raises the error (evalCommon())
+        return false;
+    }
     const qore_class_private* ctx = class_ctx ? class_ctx : (rc.getClass() ? rc.getClass() : runtime_get_class());
     assert(ctx);
     // execImpl(): the location of this call is the location of the call stack frame of the called code
@@ -1713,6 +1721,9 @@ static const qore_class_private* self_call_lookup_class(const qore_class_private
 
 int SelfFunctionCallNode::parseInitCall(QoreValue& val, QoreParseContext& parse_context) {
     assert(!parse_context.typeInfo);
+    if (qore_parse_check_self_method_use(loc, parse_context, "call", getName())) {
+        return -1;
+    }
     // a call of a method of the object needs an object (qore#8987)
     QoreParseObjectUseRecorder::parseUse();
     // issue #5769: the receiver of an implicit call to a method of a generic base class
@@ -3110,6 +3121,10 @@ int StaticMethodCallNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_
                     if (parse_context.oflag && defer_source_static_receiver
                             && (!import_method || !import_method->isStatic())) {
                         QoreParseObjectUseRecorder::parseUse();
+                        if (import_method && qore_parse_check_self_method_use(loc, parse_context, "call",
+                                scope->getIdentifier())) {
+                            return -1;
+                        }
                     }
                     if (defer_source_static_receiver && deferred_source_receiver_path != source_receiver_path) {
                         std::string method_path = deferred_source_receiver_path;

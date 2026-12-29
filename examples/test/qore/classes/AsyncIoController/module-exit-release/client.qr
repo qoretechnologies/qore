@@ -1,0 +1,40 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    The child process of module-exit-release.qtest; arguments: what a timer's callback holds ("module": an object of a
+    class of a module; "function": a Program that is not a module's, whose code calls a function of the module;
+    "other": an object of a class of a Program that is not a module's and has been deleted), and the point of the
+    module cleanup at which the callback is given to a worker, which releases it (a QDMCDP_* value of the library)
+*/
+
+%requires ModuleExitRelease
+
+bool held;
+switch (ARGV[0]) {
+    case "module":
+        held = Holder::holdModuleObject();
+        break;
+    case "function": {
+        Program p(PO_NEW_STYLE);
+        # the function is imported without the module, so the Program does not keep the module from being deleted
+        p.importFunction("module_function");
+        # the closure keeps the Program
+        p.parse("code sub get(Program p) { return sub () { if (p) { module_function(); } }; }", "function");
+        held = Holder::hold(p.callFunction("get", p));
+        break;
+    }
+    case "other": {
+        Program p(PO_NEW_STYLE);
+        p.parse("class Other { use() {} destructor() { printf(\"other destroyed\\n\"); flush(); } }
+            Other sub get() { return new Other(); }", "other");
+        held = Holder::holdOtherObject(p.callFunction("get"));
+        delete p;
+        break;
+    }
+    default:
+        throw "ARG-ERROR", sprintf("unknown argument %y", ARGV[0]);
+}
+call_function("dbg_async_io_module_cleanup_drain_releases", ARGV[1].toInt());
+printf("held: %y\n", held);

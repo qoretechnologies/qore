@@ -28,6 +28,8 @@
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+# the cloud clients that the test loads find credentials by themselves: removed unless live calls are enabled
+%requires ../../LiveProviderTest.qm
 %requires QUnit
 %requires HttpServer
 %requires HttpServerUtil
@@ -180,8 +182,10 @@ const OtherReaders = {
         "QoreOnnxTools/OnnxProfileTools.qc": (
             "parse_json(ReadOnlyFile::readTextFile(profile_path)));",
         ),
-        "Util.qm": (
-            "case \"json\": return parse_json(get_string_file_data(value));",
+    },
+    "a file or URL that the user of a tool names on its command line": {
+        "CommandLineValues.qm": (
+            "case \"json\": return parse_json(read_text(text));",
         ),
     },
     "a file or text of the module itself": {

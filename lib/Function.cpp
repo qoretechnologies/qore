@@ -2623,7 +2623,7 @@ QORE_INTERN_ALWAYS_INLINE void CodeEvaluationHelper::initImplTd(const QoreFuncti
     }
 
 #ifdef QORE_MANAGE_STACK
-    if (check_stack(td, xsink)) {
+    if (!(call_flags & QCEF_BUILTIN_DESTRUCTOR) && check_stack(td, xsink)) {
         return;
     }
 #endif
@@ -3182,7 +3182,9 @@ __attribute__((noinline, cold)) int CodeEvaluationHelper::takeConvertedArguments
     // the record keeps the variant for the whole call
     variant = record->variant;
     runtime_resolved = record->runtime_resolved;
-    // the arguments are the call's own from here on
+    // the call has the record's reference from here on; the list is still shared with the caller, whose list it is, if
+    // no argument had to be converted: the call then copies the list to edit it, and references its values instead of
+    // taking them (QoreListNodeEvalOptionalRefHolder::canEdit(), qore#10376)
     tmp.assign(true, record->args);
     record->args = nullptr;
 
@@ -3638,6 +3640,10 @@ int CodeEvaluationHelper::prepareDefaultArgsImpl(ExceptionSink* xsink, AbstractF
         if (use_default_arg) {
             if constexpr (ArgType & ARG_DEF) {
                 auto edit = tmp.editEntry(i);
+                if (*xsink) {
+                    // the release of a shared list raised an exception (QoreListNodeEvalOptionalRefHolder::edit())
+                    return -1;
+                }
                 QoreValue& p = edit.get();
 
                 const QoreValue& exp = defaultArgList[i];
@@ -3749,6 +3755,9 @@ int CodeEvaluationHelper::prepareDefaultArgsImpl(ExceptionSink* xsink, AbstractF
                 }
                 // test for change or incompatibility
                 auto edit = tmp.editEntry(i);
+                if (*xsink) {
+                    return -1;
+                }
                 QoreValue& p = edit.get();
                 if (saved) {
                     if (!*saved) {
@@ -4430,6 +4439,8 @@ int UserSignature::resolveTypes() {
     refSignatureTypes();
     type_refs.add(type_param_default_types);
     type_refs.add(type_param_bound_types);
+    checkMortalDecls(type_param_default_types);
+    checkMortalDecls(type_param_bound_types);
     types_err = err;
     return err;
 }
@@ -6915,18 +6926,127 @@ static void qore_open_call_type_args(const UserSignature* sig, const QoreComplex
     }
 }
 
+//! keeps the Program of a variant from releasing the declarations that the variant's signature names
+/** The holder only reads types and takes references: it runs no Qore code, initializes no class and releases no
+    declaration while the hold is taken
+*/
+class QoreSignatureProgramHold {
+public:
+    DLLLOCAL explicit QoreSignatureProgramHold(qore_program_private* pgm) : pgm(pgm) {
+#ifdef DEBUG
+        // the hold takes the Program's lock, and its teardown waits for the hold
+        assert(!qore_dbg_program_plock_held());
+#endif
+        hold = pgm->tryHoldForSignature();
+    }
+
+    DLLLOCAL ~QoreSignatureProgramHold() {
+        if (hold == QoreProgramCreationHold::Held) {
+            pgm->releaseCompileHold();
+        }
+    }
+
+    DLLLOCAL QoreSignatureProgramHold(const QoreSignatureProgramHold&) = delete;
+    DLLLOCAL QoreSignatureProgramHold& operator=(const QoreSignatureProgramHold&) = delete;
+
+    //! returns false if the Program was deleted
+    DLLLOCAL explicit operator bool() const {
+        return hold != QoreProgramCreationHold::Deleted;
+    }
+
+    //! returns true if a hold was taken: the deletion of the Program's data has not started and waits for the hold
+    DLLLOCAL bool isHeld() const {
+        return hold == QoreProgramCreationHold::Held;
+    }
+
+private:
+    qore_program_private* pgm;
+    QoreProgramCreationHold hold;
+};
+
+QoreSignatureTypeAccess::QoreSignatureTypeAccess(const QoreFunction& f, const AbstractQoreFunctionVariant& v)
+        : sig(v.getSignature()) {
+    if (!sig->namesMortalDecls() || f.getClass()) {
+        return;
+    }
+    const UserVariantBase* uvb = v.getUserVariantBase();
+    if (uvb && uvb->pgm) {
+        pgm = qore_program_private::get(*uvb->pgm);
+    }
+}
+
+QoreSignatureTypeAccess::~QoreSignatureTypeAccess() {
+    if (refs.empty()) {
+        return;
+    }
+    {
+        // the Program itself keeps the declarations until its data are deleted: with the hold, the release only
+        // decrements the counts
+        QoreSignatureProgramHold hold(pgm);
+        if (hold.isHeld()) {
+            refs.clear();
+            return;
+        }
+    }
+    // the release can free the declarations with their code, and the caller of the type check can hold locks
+    refs.defer();
+}
+
+const QoreTypeInfo* QoreSignatureTypeAccess::getCodeType() const {
+    if (!pgm) {
+        return sig->getRuntimeCodeTypeInfo();
+    }
+    if (const QoreTypeInfo* ti = sig->getCachedRuntimeCodeTypeInfo()) {
+        return ti;
+    }
+    QoreSignatureProgramHold hold(pgm);
+    return hold ? sig->getRuntimeCodeTypeInfo() : codeTypeInfo;
+}
+
+bool QoreSignatureTypeAccess::refTypes() {
+    if (!pgm || referenced) {
+        return true;
+    }
+    QoreSignatureProgramHold hold(pgm);
+    if (!hold) {
+        return false;
+    }
+    refs.addMortalParts(sig->getReturnTypeInfo());
+    for (unsigned i = 0, e = sig->numParams(); i < e; ++i) {
+        refs.addMortalParts(sig->getParamTypeInfo(i));
+    }
+    // the type of a type parameter does not lead to its default type and its bound; a variant with a Program has a
+    // user signature
+    const UserSignature* usig = static_cast<const UserSignature*>(sig);
+    for (size_t i = 0, e = usig->getTypeParameterCount(); i < e; ++i) {
+        refs.addMortalParts(usig->getTypeParameterDefaultTypeInfo(i));
+        refs.addMortalParts(usig->getTypeParameterBoundTypeInfo(i));
+    }
+    referenced = true;
+    return true;
+}
+
 //! returns true if \a target accepts the signature of \a variant with the type arguments of a call made through it
 static bool qore_code_type_accepts_variant(const QoreComplexCodeTypeInfo* target,
-        const AbstractQoreFunctionVariant* variant, const QoreTypeInfo* receiver,
+        const AbstractQoreFunctionVariant* variant, QoreSignatureTypeAccess& access, const QoreTypeInfo* receiver,
         const type_vec_t* explicit_type_args) {
     const AbstractFunctionSignature* sig = variant->getSignature();
-    const QoreTypeInfo* ti = sig->getRuntimeCodeTypeInfo();
+    const QoreTypeInfo* ti = access.getCodeType();
     // the common case: the callable has this type
     if (ti == target) {
         return true;
     }
     const QoreComplexCodeTypeInfo* bound = nullptr;
-    if (qore_type_contains_type_parameter(ti)) {
+    const bool generic = qore_type_contains_type_parameter(ti);
+    if (access.isGuarded()) {
+        // the typed callable type has the types of the signature; the types of the signature itself are read only for
+        // an inference, or if there is no typed callable type
+        bound = QoreTypeInfo::getComplexCodeType(ti);
+        if ((generic || !bound) && !access.refTypes()) {
+            return false;
+        }
+    }
+    if (generic) {
         // the type arguments of the object, and those of a generic method, which a call infers from its arguments: here
         // from the types that the calls through the target type give, as far as these say which type it is; the other
         // type parameters of the method stay as they are, and the call decides
@@ -6961,6 +7081,9 @@ bool QoreFunction::callAcceptsCodeType(const QoreComplexCodeTypeInfo* target, co
     const bool single = hasSingleCallVariant();
     // without a class context in the reference, the code that makes the call decides which variants it can select
     const bool same_variants = !cls || cctx || !hasNonPublicMethodVariants();
+    // whether a variant matches every call only says if the classes after its own are searched: not asked for a function
+    // or a method without other classes to search
+    const bool more_classes = ilist.size() > 1;
     bool has_candidate = false;
     QoreCallCandidates candidates(ilist, qore_call_variant_class_ctx(cls ? qore_class_private::get(*cls) : nullptr,
         cctx));
@@ -6981,14 +7104,15 @@ bool QoreFunction::callAcceptsCodeType(const QoreComplexCodeTypeInfo* target, co
                     && qore_partial_call_args(v->getSignature(), target->getParamTypes().size())) {
                 continue;
             }
-            if (qore_code_type_accepts_variant(target, v, receiver, explicit_type_args)) {
+            QoreSignatureTypeAccess access(*f, *v);
+            if (qore_code_type_accepts_variant(target, v, access, receiver, explicit_type_args)) {
                 return true;
             }
             // the only variant that a call can select
             if (single) {
                 return false;
             }
-            every_call = every_call || (same_variants
+            every_call = every_call || (more_classes && same_variants && access.refTypes()
                 && qore_variant_takes_code_type_calls(v, target, receiver, explicit_type_args));
         }
         // the search of a call ends with the first class that has a variant that matches: a call through the target
@@ -10238,10 +10362,8 @@ void qore_set_user_call_runtime_po_override_slow(RuntimeParseOptionsOverrideHelp
     bool module_code = qore_program_is_module_inline(uvb->pgm);
     QoreCallParseOptionsOverride o;
     if (exec_pgm && exec_pgm != uvb->pgm) {
-        // the code runs in another Program, so its caller restrictions all apply: this is user code whose Program has
-        // released it (see qore_get_method_pgm_context() and qore_get_function_pgm_context()), which runs in its
-        // caller's Program, whose state it would change, or other code that runs in another Program than the one that
-        // compiled it
+        // the code runs in another Program than the one that compiled it, whose state it would change, so its caller
+        // restrictions all apply
         o.mask = get_user_variant_runtime_po_override_mask();
         if (module_code) {
             o.value = keep_module_own_access_parse_options(
@@ -11006,11 +11128,13 @@ int UserVariantBase::setupCall(CodeEvaluationHelper *ceh, ReferenceHolder<QoreLi
     // instantiate local vars from param list
     unsigned num_params = signature.numParams();
     bool needs_type_param_substitution = signature.needsTypeParameterSubstitution();
+    // asked once: the values are taken from a list that only this call holds, and referenced otherwise
+    const bool take_args = args && args->canEdit();
 
     for (unsigned i = 0; i < num_params; ++i) {
         QoreValue val;
         if (args && *args) {
-            if (args->canEdit()) {
+            if (take_args) {
                 assert(**args);
                 val = qore_list_private::get(***args)->takeExists(i);
             } else {
@@ -11086,7 +11210,7 @@ int UserVariantBase::setupCall(CodeEvaluationHelper *ceh, ReferenceHolder<QoreLi
 
         for (unsigned i = 0; i < (num_args - num_params); i++) {
             // here we try to take the reference from args if possible
-            if (args->canEdit()) {
+            if (take_args) {
                 argv->push(qore_list_private::get(***args)->takeExists(i + num_params), nullptr);
             } else {
                 QoreValue n{};  // value-initialized to NOTHING (bits=0)

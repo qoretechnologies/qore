@@ -1,0 +1,259 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+# The write provider takes a parsed message, a parsed segment and any other typed hash as the record, like a plain hash
+# with the same values (qore#10245): it looked for the member "message", and a typed hash that does not declare it
+# raised INVALID-MEMBER.
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires FsUtil
+%requires Hl7v2Util
+
+%exec-class Hl7v2WriteTypedRecordTest
+
+#! a segment with simple field values
+hashdecl SimpleSegment {
+    string tag;
+    list<auto> fields;
+}
+
+#! a record that declares only the message
+hashdecl MessageRecord {
+    hash<auto> message;
+}
+
+#! a list of segments without delimiters
+hashdecl SegmentsRecord {
+    list<auto> segments;
+}
+
+#! a record that declares every form
+hashdecl AnyRecord {
+    *hash<auto> message;
+    *list<auto> segments;
+    *string tag;
+    *list<auto> fields;
+}
+
+#! a typed hash that is in none of the forms
+hashdecl OtherRecord {
+    string name;
+}
+
+public class Hl7v2WriteTypedRecordTest inherits QUnit::Test {
+    public {
+        const Message = "MSH|^~\\&|A|B\rPID|1||1^^^M||Doe^Jane&J\rZZZ|x\\F\\y\r";
+        const Custom = "MSH#*%!@#A#B\rPID#1##1***M##Doe*Jane@J\rZZZ#x!F!y\r";
+        const NoForm = "HL7V2-WRITE-ERROR: record must contain `message`, `segments`, or `tag` and `fields`";
+    }
+
+    private {
+        TmpDir tmp();
+        string path = tmp.path + DirSep + "out.hl7";
+    }
+
+    constructor() : Test("Hl7v2WriteTypedRecordTest", "1.0") {
+        addTestCase("a parsed message", \messageTest());
+        addTestCase("a message in a record", \nestedMessageTest());
+        addTestCase("a single segment", \segmentTest());
+        addTestCase("a list of segments", \segmentsTest());
+        addTestCase("other typed hashes", \otherTypesTest());
+        addTestCase("the order of the forms", \precedenceTest());
+        addTestCase("records read and written", \roundTripTest());
+        addTestCase("the bulk API", \bulkTest());
+        addTestCase("the record given is not changed", \unchangedTest());
+        addTestCase("the record type", \recordTypeTest());
+        addTestCase("records that are refused", \negativeTest());
+        set_return_value(main());
+    }
+
+    #! Returns the parsed message
+    private static hash<Hl7v2MessageInfo> parse(string text) {
+        return new Hl7v2Message(text).getMessage();
+    }
+
+    #! Returns the value with every hash, also the nested ones, as a plain hash
+    private static auto plain(auto v) {
+        if (v.typeCode() == NT_LIST) {
+            list<auto> l = ();
+            foreach auto e in (v) {
+                push l, Hl7v2WriteTypedRecordTest::plain(e);
+            }
+            return l;
+        }
+        if (v.typeCode() == NT_HASH) {
+            hash<auto> h = {};
+            foreach string key in (keys v) {
+                h{key} = Hl7v2WriteTypedRecordTest::plain(v{key});
+            }
+            return h;
+        }
+        return v;
+    }
+
+    #! Writes the record and checks the file and the result
+    private checkWrite(string expected, int segments, hash<auto> rec, string name) {
+        *hash<auto> result = new Hl7v2WriteDataProvider({"path": path}).createRecord(rec);
+        assertEq(expected, ReadOnlyFile::readTextFile(path), name);
+        assertEq({"path": path, "characters": expected.length(), "segments": segments}, result, name + ": result");
+    }
+
+    #! Checks that the record is refused and that the file of the output is not changed
+    private checkRefused(string desc, hash<auto> rec, string name) {
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write("before");
+        f.close();
+        Hl7v2WriteDataProvider writer({"path": path});
+        assertThrows("CREATE-RECORD-ERROR", desc, \writer.createRecord(), rec, name);
+        assertEq("before", ReadOnlyFile::readTextFile(path), name + ": file");
+    }
+
+    messageTest() {
+        foreach string text in (Message, Custom) {
+            hash<Hl7v2MessageInfo> message = Hl7v2WriteTypedRecordTest::parse(text);
+            checkWrite(text, 3, message, "typed");
+            hash<auto> h = Hl7v2WriteTypedRecordTest::plain(message);
+            assertEq("hash", h.segments[0].fields[0].type());
+            assertFalse(h.fullType() =~ /Hl7v2/);
+            checkWrite(text, 3, h, "plain");
+            # only the outer hash is plain
+            hash<auto> outer += message;
+            checkWrite(text, 3, outer, "outer plain");
+        }
+        # no segments
+        hash<Hl7v2MessageInfo> empty = Hl7v2WriteTypedRecordTest::parse(Message);
+        empty.segments = ();
+        checkWrite("", 0, empty, "empty");
+    }
+
+    nestedMessageTest() {
+        foreach string text in (Message, Custom) {
+            hash<Hl7v2MessageInfo> message = Hl7v2WriteTypedRecordTest::parse(text);
+            checkWrite(text, 3, {"message": message}, "typed in plain");
+            checkWrite(text, 3, <MessageRecord>{"message": message}, "typed in typed");
+            hash<auto> h = Hl7v2WriteTypedRecordTest::plain(message);
+            checkWrite(text, 3, {"message": h}, "plain in plain");
+            checkWrite(text, 3, <MessageRecord>{"message": h}, "plain in typed");
+            # other keys of a plain message are ignored
+            checkWrite(text, 3, {"message": h + {"note": "x"}}, "more keys");
+        }
+        # without delimiters: the default ones
+        hash<auto> h = Hl7v2WriteTypedRecordTest::plain(Hl7v2WriteTypedRecordTest::parse(Message));
+        checkWrite(Message, 3, {"message": h - "delimiters"}, "no delimiters");
+        checkWrite(Message, 3, {"message": <SegmentsRecord>{"segments": h.segments}}, "typed, no delimiters");
+    }
+
+    segmentTest() {
+        list<hash<Hl7v2Segment>> segments = Hl7v2WriteTypedRecordTest::parse(Message).segments;
+        list<string> lines = Message.split("\r");
+        foreach hash<Hl7v2Segment> segment in (segments) {
+            checkWrite(lines[$#] + "\r", 1, segment, segment.tag + " typed");
+            checkWrite(lines[$#] + "\r", 1, Hl7v2WriteTypedRecordTest::plain(segment), segment.tag + " plain");
+        }
+        checkWrite("ZZZ|a\\F\\|b^c&d\r", 1, {"tag": "ZZZ", "fields": ("a|", ("b", ("c", "d")))}, "simple");
+    }
+
+    segmentsTest() {
+        list<hash<Hl7v2Segment>> segments = Hl7v2WriteTypedRecordTest::parse(Message).segments;
+        checkWrite(Message, 3, {"segments": segments}, "typed segments");
+        checkWrite(Message, 3, {"segments": Hl7v2WriteTypedRecordTest::plain(segments)}, "plain segments");
+        checkWrite(Message, 3, <SegmentsRecord>{"segments": segments}, "typed record");
+        checkWrite("", 0, {"segments": ()}, "no segments");
+        # with delimiters
+        hash<Hl7v2MessageInfo> custom = Hl7v2WriteTypedRecordTest::parse(Custom);
+        checkWrite("PID#1##1***M##Doe*Jane@J\r", 1, {
+            "delimiters": custom.delimiters,
+            "segments": (custom.segments[1],),
+        }, "delimiters");
+    }
+
+    otherTypesTest() {
+        checkWrite("ZZZ|a|b^c\r", 1, <SimpleSegment>{"tag": "ZZZ", "fields": ("a", ("b", "c"))}, "simple segment");
+        checkWrite("ZZZ|a\r", 1, <AnyRecord>{"tag": "ZZZ", "fields": ("a",)}, "members without a value");
+        hash<Hl7v2MessageInfo> custom = Hl7v2WriteTypedRecordTest::parse(Custom);
+        checkWrite(Custom, 3, <AnyRecord>{"message": custom}, "message");
+        checkWrite(Message, 3, <AnyRecord>{"segments": Hl7v2WriteTypedRecordTest::parse(Message).segments},
+            "segments");
+    }
+
+    precedenceTest() {
+        hash<Hl7v2MessageInfo> message = Hl7v2WriteTypedRecordTest::parse(Message);
+        hash<Hl7v2MessageInfo> custom = Hl7v2WriteTypedRecordTest::parse(Custom);
+        hash<auto> single = {"tag": "ZZZ", "fields": ("a",)};
+        checkWrite(Custom, 3, single + {"message": custom, "segments": message.segments}, "message first");
+        checkWrite(Message, 3, single + {"segments": message.segments}, "segments second");
+        checkWrite("ZZZ|a\r", 1, single + {"message": NOTHING, "segments": NOTHING}, "keys without a value");
+    }
+
+    roundTripTest() {
+        # the records of the read provider are typed segments
+        AbstractDataProviderRecordIterator i = new Hl7v2ReadDataProvider({"data": Message}).searchRecords();
+        string text;
+        while (i.next()) {
+            new Hl7v2WriteDataProvider({"path": path}).createRecord(i.getValue());
+            text += ReadOnlyFile::readTextFile(path);
+        }
+        assertEq(Message, text);
+    }
+
+    bulkTest() {
+        Hl7v2WriteDataProvider writer({"path": path});
+        list<hash<Hl7v2Segment>> segments = Hl7v2WriteTypedRecordTest::parse(Message).segments;
+        # the file has the last record, as each one replaces it
+        writer.createRecordsBulk(segments);
+        assertEq("ZZZ|x\\F\\y\r", ReadOnlyFile::readTextFile(path));
+        hash<Hl7v2MessageInfo> custom = Hl7v2WriteTypedRecordTest::parse(Custom);
+        writer.createRecordsBulk((custom,));
+        assertEq(Custom, ReadOnlyFile::readTextFile(path));
+    }
+
+    unchangedTest() {
+        hash<Hl7v2MessageInfo> message = Hl7v2WriteTypedRecordTest::parse(Custom);
+        hash<Hl7v2MessageInfo> before = Hl7v2WriteTypedRecordTest::parse(Custom);
+        checkWrite(Custom, 3, message, "message");
+        assertEq("hash<Hl7v2MessageInfo>", message.fullType());
+        assertEq(before, message);
+    }
+
+    recordTypeTest() {
+        hash<string, AbstractDataField> fields = new Hl7v2WriteDataProvider({"path": path}).getCreateRecordType();
+        assertEq(("delimiters", "fields", "message", "segments", "tag"), sort(keys fields));
+        # a record has only one of the forms
+        assertEq((), (map $1.getName(), fields.iterator(), $1.isMandatory()));
+        AbstractDataField field = fields.delimiters;
+        assertFalse(field.isMandatory());
+        hash<Hl7v2DelimiterInfo> info = Hl7v2WriteTypedRecordTest::parse(Custom).delimiters;
+        assertEq(sort(keys info), sort(keys field.getType().getFields()));
+        assertEq({} + info, {} + field.acceptsValue(info));
+        assertNothing(field.acceptsValue(NOTHING));
+        assertThrows("TYPE-VALUE-ERROR", \field.acceptsValue(), "|");
+    }
+
+    negativeTest() {
+        checkRefused(NoForm, <OtherRecord>{"name": "x"}, "typed");
+        checkRefused(NoForm, {"name": "x"}, "plain");
+        checkRefused(NoForm, {}, "empty");
+        checkRefused(NoForm, <AnyRecord>{}, "no values");
+        checkRefused(NoForm, <AnyRecord>{"tag": "ZZZ"}, "only the tag");
+        checkRefused(NoForm, {"fields": ("a",)}, "only the fields");
+        checkRefused(NoForm, Hl7v2WriteTypedRecordTest::parse(Message).segments[1].fields[0], "a field");
+        checkRefused("HL7V2-WRITE-ERROR: `message` must contain `segments`", {"message": {}}, "empty message");
+        checkRefused("HL7V2-WRITE-ERROR: `message` must contain `segments`",
+            {"message": <OtherRecord>{"name": "x"}}, "another typed hash as the message");
+        checkRefused("RUNTIME-TYPE-ERROR", {"message": "MSH|"}, "a string as the message");
+        checkRefused("RUNTIME-TYPE-ERROR", {"segments": "MSH|"}, "a string as the segments");
+        list<hash<Hl7v2Segment>> segments = Hl7v2WriteTypedRecordTest::parse(Message).segments;
+        checkRefused("RUNTIME-TYPE-ERROR", {"delimiters": "|", "segments": segments}, "a string as the delimiters");
+        checkRefused("HL7V2-DELIMITER-ERROR", {"delimiters": {"field_separator": "#"}, "segments": segments},
+            "incomplete delimiters");
+        checkRefused("RUNTIME-TYPE-ERROR", {"segments": ({"tag": "ZZZ", "fields": ("a",)},)},
+            "a simple segment in a list");
+        checkRefused("HL7V2-PARSE-ERROR: invalid HL7 v2 segment tag", <SimpleSegment>{"tag": "zz", "fields": ("a",)},
+            "invalid tag");
+    }
+}

@@ -899,6 +899,14 @@ bool qore_class_private::nsProgramDiffers(const QoreProgram* cur) const {
     return nspgm && nspgm != cur;
 }
 
+//! returns the ID of the source Program of the class, also once the Program has released the class; 0 if there is none
+static qore_program_id_t qore_class_source_program_id(const qore_class_private* c) {
+    // the Program stores its ID and releases the class under this lock, and is allocated until then
+    std::lock_guard<std::mutex> al(c->dataLock());
+    const QoreProgram* p = c->spgm.load();
+    return p ? p->getProgramId() : c->released_spgm_id.load();
+}
+
 QoreProgram* qore_get_method_pgm_context(const QoreClass& cls, QoreSourceProgramHolder& holder,
         QoreProgram* explicit_pgm) {
     const qore_class_private* c = qore_class_private::get(cls);
@@ -914,8 +922,28 @@ QoreProgram* qore_get_method_pgm_context(const QoreClass& cls, QoreSourceProgram
     // when the call enters a Program whose teardown has started
     if (holder.sourceDeleted()) {
         if (ExceptionSink* xsink = holder.getExceptionSink()) {
-            xsink->raiseException("PROGRAM-ERROR", "the Program accessed has already been deleted and therefore "
-                "cannot be accessed at runtime");
+            qore_raise_program_deleted(qore_class_source_program_id(c), xsink);
+        }
+        return nullptr;
+    }
+    // the source Program has released the class: the code of a user class, its default values and initializers
+    // included, runs in the Program that compiled it and nowhere else, also for a call that names a Program: the
+    // thread that deletes the data of that Program can still run it (destructors); otherwise it is refused before any
+    // of it is evaluated
+    const qore_program_id_t released = c->released_spgm_id.load();
+    if (released && !c->sys) {
+        // a call that names a deleted Program, such as a call of a reference that its code made, is refused when it
+        // enters that Program, also if the Program that compiled the class exists: the copy of a class that a Program
+        // imported is released with the importing Program.  A Program named that exists does not run the code
+        if (explicit_pgm && qore_program_private::get(*explicit_pgm)->deletedByOtherThread()) {
+            return qore_check_pgm_context(explicit_pgm);
+        }
+        holder.setReleasedProgram(released);
+        if (!holder.sourceDeleted()) {
+            return qore_check_pgm_context(holder.get());
+        }
+        if (ExceptionSink* xsink = holder.getExceptionSink()) {
+            qore_raise_program_deleted(released, xsink);
         }
         return nullptr;
     }
@@ -923,9 +951,8 @@ QoreProgram* qore_get_method_pgm_context(const QoreClass& cls, QoreSourceProgram
         return qore_check_pgm_context(explicit_pgm);
     }
     // the source Program has released the class (see qore_class_private::deleteClassData()): its namespace is
-    // destroyed with it, possibly in another thread, so it is not used; the method runs in the caller's Program, as
-    // it does once the namespace has been destroyed
-    if (c->released_spgm_id.load()) {
+    // destroyed with it, possibly in another thread, so it is not used; builtin code runs in the caller's Program
+    if (released) {
         return nullptr;
     }
     // No source Program and no explicit Program (e.g. a builtin/system class such as a Qorus
@@ -1151,8 +1178,8 @@ bool qore_method_call_has_pgm_context(const QoreClass& cls) {
         return false;
     }
     // as qore_get_method_pgm_context(): the source Program (also one being deleted, which the call refuses), or else
-    // the Program of the namespace; a class that its source Program has released runs in the Program of the calling
-    // code, and a class whose owning Program has been deleted is refused (qore_check_method_deleted_owner())
+    // the Program of the namespace; the call decides for a class that its source Program has released, and a class
+    // whose owning Program has been deleted is refused (qore_check_method_deleted_owner())
     if (c->spgm.load() || c->released_spgm_id.load()) {
         return true;
     }
@@ -1223,10 +1250,16 @@ int qore_check_external_fixed_method_variant(const QoreFunction* func, const Qor
     // the options of the calling code, as the method call takes them before it enters another Program
     QoreParseOptions caller_po = runtime_get_effective_parse_options_for(cur_pgm);
     // the Program that the method call enters, as in qore_get_method_pgm_context(): the source Program, held for the
-    // check, or else the Program of the namespace, unless the source Program has released the class
+    // check (also if it has released a user class), or else the Program of the namespace, unless the source Program has
+    // released the class
     const qore_class_private* qc = qore_class_private::get(cls);
     assert(qc);
     QoreSourceProgramHolder holder(qc, xsink);
+    if (!holder.get() && !holder.sourceDeleted() && !qc->sys) {
+        if (qore_program_id_t released = qc->released_spgm_id.load()) {
+            holder.setReleasedProgram(released);
+        }
+    }
     const QoreProgram* pgm = holder.get();
     if (pgm) {
         // the method call enters the source Program and sets its options, also from code of that Program
@@ -1235,8 +1268,7 @@ int qore_check_external_fixed_method_variant(const QoreFunction* func, const Qor
     }
     // the source Program is being deleted: the code of the class cannot run
     if (holder.sourceDeleted()) {
-        xsink->raiseException("PROGRAM-ERROR", "the Program accessed has already been deleted and therefore cannot "
-            "be accessed at runtime");
+        qore_raise_program_deleted(qore_class_source_program_id(qc), xsink);
         return -1;
     }
     // the Program that owned the class through its namespace has been deleted (qore#8073 review)
@@ -1290,6 +1322,28 @@ void QoreSourceProgramHolder::setVariantSlow(const UserVariantBase* uvb) {
 #endif
 }
 
+void QoreSourceProgramHolder::setReleasedProgram(qore_program_id_t id) {
+    assert(!pgm && !referenced);
+    // the Program is told by its ID, as the class does not refer to it any more; the current Program and one whose data
+    // this thread deletes are allocated
+    QoreProgram* p = ::getProgram();
+    if (p && p->getProgramId() == id) {
+        pgm = p;
+        return;
+    }
+    if ((p = qore_get_program_torn_down_by_current_thread(id))) {
+        pgm = p;
+        return;
+    }
+    // a registered Program can be deleted already, as references to it can remain: entering it is refused then.  A
+    // holder without an exception sink cannot release a reference: its users take the general call path
+    if (!xsink || !(pgm = qore_program_private::getReferencedProgram(id))) {
+        deleted = true;
+        return;
+    }
+    referenced = true;
+}
+
 void QoreSourceProgramHolder::release() {
     assert(referenced && pgm);
     // releasing the last reference deletes the Program, which needs a sink for its destructors
@@ -1335,8 +1389,7 @@ QoreProgram* qore_get_function_pgm_context(const QoreFunction* func, const Abstr
     // call enters a Program whose teardown has started
     if (holder.sourceDeleted()) {
         if (ExceptionSink* xsink = holder.getExceptionSink()) {
-            xsink->raiseException("PROGRAM-ERROR", "the Program accessed has already been deleted and therefore "
-                "cannot be accessed at runtime");
+            qore_raise_program_deleted(uvb->pgm_id, xsink);
         }
         return nullptr;
     }
@@ -3349,6 +3402,15 @@ void qore_class_private::forEachTypeOwnerType(F&& f) const {
                 for (unsigned p = 0; p < sig->numParams(); ++p) {
                     f(sig->getParamTypeInfo(p));
                 }
+                // the type of a type parameter of a generic method does not lead to its default type and its bound,
+                // which the inference of type arguments reads; only user code declares type parameters
+                if (const UserVariantBase* uvb = fi.getVariant()->getUserVariantBase()) {
+                    const UserSignature* usig = uvb->getUserSignature();
+                    for (size_t p = 0, e = usig->getTypeParameterCount(); p < e; ++p) {
+                        f(usig->getTypeParameterDefaultTypeInfo(p));
+                        f(usig->getTypeParameterBoundTypeInfo(p));
+                    }
+                }
             }
         }
     }
@@ -3678,8 +3740,14 @@ static void do_method_sigs(QoreString& csig, const hm_method_t& m, const char* m
 // process signature entries for class constants
 static void do_sig(QoreString& csig, ConstantList& clist) {
     ConstantListIterator cli(clist);
-    while (cli.next())
-        csig.sprintf("%s const %s %s\n", privpub(cli.getAccess()), cli.getName().c_str(), cli.getValue().getTypeName());
+    while (cli.next()) {
+        const ConstantEntry* ce = cli.getEntry();
+        // An earlier reference can already have replaced the initializer, for example a namespace-qualified
+        // call parsed as a static method call and resolved to a function call (qore#10212).
+        const char* type = ce->builtin ? cli.getValue().getTypeName()
+            : ce->initializer_kind.empty() ? QoreTypeInfo::getPath(ce->typeInfo.get()) : ce->initializer_kind.c_str();
+        csig.sprintf("%s const %s %s\n", privpub(cli.getAccess()), cli.getName().c_str(), type);
+    }
 }
 
 // Called before publication from source parsing, builtin member initialization, and AOT class commit.
@@ -4077,10 +4145,16 @@ int qore_class_private::initializeIntern() {
         do_method_sigs(csig, shm, "static");
     }
 
-    // the declared types of the static variables and members are resolved before they are added to the signature,
+    // the declared types of constants, static variables and members are resolved before making the signature,
     // which includes them: classes of other Programs that differ only in such a type are different types; the
     // initializers are initialized below, after the signature strings are made (qore#7457)
     if (!sys) {
+        ConstantListIterator cli(constlist);
+        while (cli.next()) {
+            if (cli.getEntry()->parseResolveSignatureType(cls)) {
+                err = -1;
+            }
+        }
         for (auto& i : vars.member_list) {
             DeclarationTypeParamScopeHelper type_param_scope(cls, "static variable", i.first);
             if (i.second && i.second->parseResolveDeclaredType() && !err) {
@@ -13651,6 +13725,9 @@ QORE_INTERN_ALWAYS_INLINE void qore_class_private::handOverDispatchEntry(QoreMet
             QoreProgram* m_spgm = method_cls->spgm.load();
             if (m_spgm) {
                 keep = (m_spgm == entered);
+            } else if (method_cls->released_spgm_id.load() && !method_cls->sys) {
+                // the call enters the Program that released the class itself, whichever Program it names
+                keep = false;
             } else if (explicit_pgm_ctx) {
                 keep = (explicit_pgm_ctx == entered);
             } else if (method_cls->released_spgm_id.load()) {
@@ -14743,15 +14820,7 @@ QoreValue qore_class_private::evalMethodGivenArgs(QoreObject* self, const char* 
         if (w) {
             return qore_method_private::evalGivenArgs(*w, xsink, rc, self, args, class_ctx, pgm_ctx);
         }
-        // a member that holds a closure or a call reference is called with the argument list's values, which its
-        // parameters take over (issue #5958); a call through a call reference of another Program (pgm_ctx) is made
-        // as evalMethod() makes it
-        if (!pgm_ctx) {
-            QoreValue rv;
-            if (qore_class_eval_member_code_given_args(*this, self, nme, args, class_ctx, xsink, rv)) {
-                return rv;
-            }
-        }
+        return evalMissingMethod(self, nme, args, class_ctx, rc, xsink, !pgm_ctx);
     }
     // anything else is called as evalMethod() calls it
     return evalMethodFallback(self, nme, args, class_ctx, rc, xsink, pgm_ctx, fallback_ctx);
@@ -15010,6 +15079,18 @@ QORE_INTERN_ALWAYS_INLINE QoreValue qore_class_private::evalMethodImpl(LexicalSe
     }
 
     return qore_eval_missing_method<Lexical>(*this, policy, self, nme, args, class_ctx, rc, xsink);
+}
+
+QoreValue qore_class_private::evalMissingMethod(QoreObject* self, const char* nme, QoreListNode* args,
+        const qore_class_private* class_ctx, RuntimeConfig& rc, ExceptionSink* xsink, bool given) const {
+    // A callable member can take over the argument values (qore#5958).
+    if (given) {
+        QoreValue rv;
+        if (qore_class_eval_member_code_given_args(*this, self, nme, args, class_ctx, xsink, rv)) {
+            return rv;
+        }
+    }
+    return qore_eval_missing_method<false>(*this, {}, self, nme, args, class_ctx, rc, xsink);
 }
 
 QoreValue qore_class_private::evalResolvedMethod(QoreObject* self, const char* nme, const QoreMethod& w,
@@ -15566,7 +15647,7 @@ void qore_class_private::execDestructor(QoreObject* self, RuntimeConfig& rc, Exc
         {
             // the cancellation rule for destructors applies to each class in the hierarchy on its own; see
             // QoreDestructorCancelHelper
-            QoreDestructorCancelHelper dch(isRestrictedDestructorCode());
+            QoreDestructorCancelHelper dch(isRestrictedDestructorCode(), this);
             if (!dch.skip()) {
                 if (destructor) {
                     destructor->priv->evalSystemDestructor(self, rc, &de);
@@ -15589,7 +15670,7 @@ void qore_class_private::execDestructor(QoreObject* self, RuntimeConfig& rc, Exc
             budgets.enterPart(*this);
             // see above; the destructor of a class of a sandbox can be skipped in a deletion whose time is over, the
             // native destructor of a builtin class never (qore#9751)
-            QoreDestructorCancelHelper dch(isRestrictedDestructorCode(), sys ? nullptr : this);
+            QoreDestructorCancelHelper dch(isRestrictedDestructorCode(), this);
             if (!dch.skip()) {
                 budgets.destructorRuns();
                 if (destructor) {
@@ -15621,7 +15702,7 @@ void qore_class_private::execBaseClassDestructor(QoreObject* self, RuntimeConfig
     // a class whose private data is released after the destructors has nothing to run (qore#8753)
     if (destructor || (sys && defaultDestructorReleasesPrivateData())) {
         // the cancellation rule for destructors is decided for this class; see QoreDestructorCancelHelper
-        QoreDestructorCancelHelper dch(isRestrictedDestructorCode(), sys ? nullptr : this);
+        QoreDestructorCancelHelper dch(isRestrictedDestructorCode(), this);
         if (!dch.skip()) {
             if (budgets) {
                 budgets->destructorRuns();
@@ -15648,7 +15729,7 @@ void qore_class_private::execBaseClassSystemDestructor(QoreObject* self, Runtime
     // a class whose private data is released after the destructors has nothing to run (qore#8753)
     if (destructor || (sys && defaultDestructorReleasesPrivateData())) {
         // the cancellation rule for destructors is decided for this class; see QoreDestructorCancelHelper
-        QoreDestructorCancelHelper dch(isRestrictedDestructorCode());
+        QoreDestructorCancelHelper dch(isRestrictedDestructorCode(), this);
         if (!dch.skip()) {
             if (destructor) {
                 destructor->priv->evalSystemDestructor(self, rc, &de);
@@ -20141,10 +20222,11 @@ namespace {
 /** Makes what CodeEvaluationHelper makes for the call of a builtin variant whose variant is known, without arguments,
     in a class without a Program context, in the same order, and restores it in the same order when it is destroyed:
     the call site is taken (or hidden, for a destructor) and the pending call of a call reference is taken, the
-    object's creation context (sandbox provenance) is applied and checked for isolation, the stack is checked, the
-    pending caller parse options are taken, the receiver type, the return type and the runtime flags of the variant are
-    set, and the variant's frame is pushed on the call stack, with the same name, call type, location, statement and
-    Program.  The checks of the variant search are made by the callers (see qore_eval_direct_builtin_constructor()).
+    object's creation context (sandbox provenance) is applied and checked for isolation, the stack is checked (not for
+    a destructor, see QCEF_BUILTIN_DESTRUCTOR), the pending caller parse options are taken, the receiver type,
+    the return type and the runtime flags of the variant are set, and the variant's frame is pushed on the call stack,
+    with the same name, call type, location, statement and Program.  The checks of the variant search are made by the
+    callers (see qore_eval_direct_builtin_constructor()).
 
     Keep this in sync with CodeEvaluationHelper::CodeEvaluationHelper(), CodeEvaluationHelper::initImpl() and
     CodeEvaluationHelper::~CodeEvaluationHelper() (lib/Function.cpp); see design/object-construction-cost.md
@@ -20167,6 +20249,9 @@ public:
     }
 
     //! sets up the call of \a variant on \a self; returns -1 with an exception raised if the call cannot be made
+    /** @tparam DESTRUCTOR the call of a destructor, which does not check the stack (see QCEF_BUILTIN_DESTRUCTOR)
+    */
+    template <bool DESTRUCTOR>
     int enter(QoreObject* self, const AbstractQoreFunctionVariant* variant, ExceptionSink* xsink) {
         assert(&rc == &rc_get_tls_ref());
         assert(!self->getInstantiatedTypeInfo());
@@ -20189,8 +20274,10 @@ public:
             return -1;
         }
 #ifdef QORE_MANAGE_STACK
-        if (check_stack(td, xsink)) {
-            return -1;
+        if constexpr (!DESTRUCTOR) {
+            if (check_stack(td, xsink)) {
+                return -1;
+            }
         }
 #endif
         // the pending caller options are taken by the call, as by any call
@@ -20649,7 +20736,7 @@ static bool qore_eval_direct_builtin_constructor(const ConstructorMethodFunction
     }
     QoreDirectBuiltinCall call(rc, qore_class_private::get(thisclass), f, false);
     // the Program of the class is being deleted (qore_get_method_pgm_context() raised the error)
-    if (*xsink || call.enter(self, v, xsink)) {
+    if (*xsink || call.enter<false>(self, v, xsink)) {
         completed = false;
         return true;
     }
@@ -20768,7 +20855,7 @@ void DestructorMethodFunction::evalDestructor(const QoreClass& thisclass, QoreOb
         // a destructor is called by no call expression: the call site is hidden (see below)
         QoreDirectBuiltinCall call(rc, qore_class_private::get(thisclass), this, true);
         // the Program of the class is being deleted (qore_get_method_pgm_context() raised the error)
-        if (*xsink || call.enter(self, variant, xsink)) {
+        if (*xsink || call.enter<true>(self, variant, xsink)) {
             return;
         }
         DESMV_const(variant)->evalDestructor(thisclass, self, rc, xsink);
@@ -20777,8 +20864,10 @@ void DestructorMethodFunction::evalDestructor(const QoreClass& thisclass, QoreOb
     // a destructor is called by no call expression: its frame is located where the code that runs it is, and it can
     // run between a call site and the frame that takes it, as when a temporary value is released
     CodeEvaluationHelper ceh(xsink, rc, this, variant, "destructor", (QoreListNode*)nullptr, self,
-        qore_class_private::get(thisclass), ct, false, nullptr, pgm_ctx, nullptr, nullptr, 0, true);
+        qore_class_private::get(thisclass), ct, false, nullptr, pgm_ctx, nullptr, nullptr,
+        ct == CT_BUILTIN ? QCEF_BUILTIN_DESTRUCTOR : 0, true);
     if (*xsink) return;
+    ceh.noteDestructorEntry();
 
     DESMV_const(variant)->evalDestructor(thisclass, self, rc, xsink);
 }

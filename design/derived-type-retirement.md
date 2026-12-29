@@ -465,6 +465,11 @@ that:
   group can be one of them without being retired yet: a derived type can be built on it while the group keeps it.  The
   last live member of a group is decided again after the group was collected (`qore_type_owner_released()`), as a member
   that leaves can keep it.
+- **Held members stay complete.**  A member of a group that is not retired can hold another one without a reference (a
+  subclass holds its base classes).  Each declaration counts the members that hold it so
+  (`QoreTypeOwner::type_owner_group_held_by`): while there is one, a declaration whose last reference is released is
+  kept for the group as it is, also if a derived type names it.  It is retired when it is released after it left the
+  group: when the members that held it were released, or keep it as retired declarations themselves.
 
 A concrete declaration of a generic hashdecl belongs to the cache of the generic one.  When the generic one is retired,
 its cache is closed: a concrete declaration that a cache gives up, or that is made afterwards, is retired when its last
@@ -820,6 +825,25 @@ A mortal type has a count of the holders that outlive their Program, in shards, 
   its Program keeps them) and the types that a JIT code unit embeds (released when the unit is freed).
 - Members and the other parts of a declaration hold their types without a count: they are freed with the declarations
   of the same group, before the types.
+- A signature counts its derived types, but not the declarations that its types are built on.  The signature of a
+  function or a closure that a call reference keeps after the deletion of its Program is therefore read through
+  `QoreSignatureTypeAccess`: the first request for its typed callable type holds the Program
+  (`qore_program_private::tryHoldForSignature()`), and the signature keeps the type made, so that a later request takes
+  no hold.  If the Program was deleted before the type was made, the type is `code`, and the callable is not accepted
+  for a `code<...>` type.  No hold is taken if no type of the signature is built on a mortal declaration
+  (`AbstractFunctionSignature::namesMortalDecls()`, decided when the types are set), or for a method, whose class
+  keeps the declarations that it names, with those of the default types and bounds of the method's type parameters
+  (`qore_class_private::forEachTypeOwnerType()`).
+  - The hold covers only the lookup, as the comparison of two types can initialize classes.  The comparison uses the
+    typed callable type.  Where the types of the signature itself are needed (the inference of type arguments, the
+    choice between overloaded variants, a signature without a typed callable type), the declarations are referenced
+    with the hold (`QoreTypeDeclRefs::addMortalParts()`) and released after the comparison.  The release takes the hold
+    again, so that it only decrements the counts, as the Program keeps its declarations.  If the deletion of the
+    Program has started meanwhile, the release could free declarations, and the caller of the type check can hold
+    locks: the references are handed over then (`QoreTypeDeclRefs::defer()`) and released where a thread has left
+    Qore code (`qore_type_retirement_exit_scan()`) or by the library cleanup.
+  - The hold takes the Program's lock: the type of a callable must not be requested with a Program's lock held.  A
+    debug build checks this in the sections marked with `QoreDbgProgramPlockGuard`.
 - A type made immortal keeps the mortal types that it is built on, those that it names besides them (the value types of
   the optional members of a union, for example) and the types that it caches for lock-free reads (its
   or-nothing list type and its reference type); a type cached later in an immortal type is made immortal when it is

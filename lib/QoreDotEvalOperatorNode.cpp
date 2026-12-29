@@ -469,7 +469,7 @@ void QoreDotEvalOperatorNode::parseFoldPureCall(QoreValue& val, QoreParseContext
         // initialized at run time, or an object) the call is kept, and the value released here
         if (!xsink && q_is_plain_folded_value(*v)) {
             // the node is released when it is replaced with the value
-            SimpleRefHolder<QoreDotEvalOperatorNode> del(this);
+            ParseNodeReplaceHolder del(this, val);
             val = v.takeReferencedValue();
             parse_context.typeInfo = val.getTypeInfo();
             return;
@@ -495,7 +495,7 @@ bool qore_type_is_hash(const QoreTypeInfo* type_info) {
 int QoreDotEvalOperatorNode::parseInitBraceCall(QoreValue& val, QoreParseContext& parse_context,
         const QoreTypeInfo* receiver_type, int err) {
     assert(val.getInternalNode() == this);
-    SimpleRefHolder<QoreDotEvalOperatorNode> del(this);
+    ParseNodeReplaceHolder del(this, val);
     const QoreProgramLocation* call_loc = loc;
     QoreValue receiver = left;
     left = QoreValue();

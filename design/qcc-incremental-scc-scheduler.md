@@ -1432,6 +1432,37 @@ The depfile edge still names the whole stamp. That is harmless: the stamp is cov
 never compared by mtime (invariant 15), so a recipe the build tool reaches for it only verifies
 the component against the token.
 
+## Reusing a group after trailing comments
+
+A group parse sees sibling bodies that a standalone compile against preloaded
+declarations may never see. Even a comment edit can then change a member's
+imports and compile contract if it is rebuilt on its own. Before estimating
+the consumer closure, the first pass asks the locked batch compiler whether
+the previous group parse still applies.
+
+The optional file beside the bootstrap depfile, with suffix `.inputs`, records
+source sizes and content hashes in command order, followed by the qcc manifest
+of the group and its ordered source and output paths. The manifest covers the
+compiler, options, inputs, depfiles, objects, indexes and all four contracts.
+A member's own source digest is checked through the source bytes instead.
+The planner never uses a timestamp to prove equality.
+
+For a non-embedding build, qcc accepts only an unchanged source prefix followed
+by complete blank lines or ordinary printable ASCII `# ` comment lines at EOF.
+This leaves all existing source locations and contract inputs intact. The raw
+source hash still changes. Before writing, qcc verifies the original metadata
+checksum and hash in each affected object and the fused aggregate, computes
+the new identities and checks the updated records with the binary reader.
+The aggregate uses the same include stripping and source order as the compiler.
+Only affected objects and their usual sidecars are published. The planner
+checks the graph again against the resulting contracts.
+
+If the proof fails, exit 79 from the private refresh request returns control
+to the existing planner. A missing member depfile can make a cycle appear to
+be independent files, so the planner selects a shared parse in that case.
+Publication errors remain build failures. General body and declaration edits
+still use the existing compilation and propagation rules.
+
 ## A pass walks one level of the closure, not the whole closure
 
 A pass compiles the stale set it was planned from. Compiling a component rewrites
@@ -1601,6 +1632,36 @@ growing, but the file stays until it is deleted.
 Two depfiles still accumulate under CMake before 4.0 and are left alone: the bootstrap's, which
 the group parse rewrites (about 8 KB per parse), and the external-input stamp's, which changes
 only when the set of external inputs does. Both are reset whenever the project is configured.
+
+## Reusing the coordinator's currency decision
+
+When no component is stale, the coordinator can answer the object recipes
+from the same pass. On Linux and macOS it asks qcc to sample the group before
+the pass. The source-order helper returns one row per component with its key,
+member indexes and provider indexes, including providers of imported bodies.
+Before writing rows it hashes each live source once and compares the result
+with the digest the generation check used. A source may already have changed
+between producing that digest and taking the first sample.
+qcc binds each row to the ordered context, frozen graph, bootstrap publication
+and local file identities. A final sample of the whole group must match the
+first. The coordinator publishes the checksummed rows by replacing the plan
+stamp atomically. An empty stamp keeps the usual verification path.
+
+Only a recipe ordered behind the coordinator may use these rows. The
+snapshot freezes depfile edges. A source elsewhere in the group can still
+add a reverse edge and close a cycle. Every lookup therefore checks all
+source and digest file identities, then the requested source and output
+pair, its component generation record and member artifacts, and its
+providers' declaration and body contracts. A file identity includes its path, device, inode, size, mtime and
+ctime. This assumes a local filesystem with reliable change times. A member
+may advance its success stamp during verification, so only its lower bound
+against the bootstrap and context matters. The build tool still tracks
+external inputs through the coordinator's depfile.
+
+A missing, corrupt or outdated result sends the recipe through component
+resolution and the existing currency check. A successful lookup advances the
+same success stamp as that check. Recursive probes leave the stamp alone.
+Neither path changes the object or contracts when the component is current.
 
 ## A covered input has to be recognised however its path is spelled
 

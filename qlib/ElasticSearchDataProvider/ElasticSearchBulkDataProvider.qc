@@ -139,6 +139,10 @@ public class ElasticSearchBulkDataProvider inherits ElasticSearchDataProviderBas
                 throw "ELASTICSEARCH-BULK-ERROR", sprintf("Missing 'doc' field for '%s' operation; a document is "
                     "required for index and create actions", action);
             }
+            if (action == "update" && !exists op.doc && !op.script) {
+                throw "ELASTICSEARCH-BULK-ERROR", "Missing 'doc' or 'script' field for 'update' operation; an update "
+                    "needs one of them";
+            }
 
             # Build action metadata
             hash<auto> action_meta = {};
@@ -164,27 +168,28 @@ public class ElasticSearchBulkDataProvider inherits ElasticSearchDataProviderBas
             # Append action line
             writer.write({action: action_meta});
 
-            # Append document line (except for delete operations)
-            if (action != "delete" && op.doc) {
-                if (action == "update") {
-                    # Update operations support doc, script, upsert, etc.
-                    hash<auto> update_body = {};
-                    if (op.doc) {
-                        update_body.doc = op.doc;
-                    }
-                    if (op.doc_as_upsert) {
-                        update_body.doc_as_upsert = op.doc_as_upsert;
-                    }
-                    if (op.script) {
-                        update_body.script = op.script;
-                    }
-                    if (op.upsert) {
-                        update_body.upsert = op.upsert;
-                    }
-                    writer.write(update_body);
-                } else {
-                    writer.write(op.doc);
+            # Append the line after the action: every operation but a delete has one, or the API takes the next action
+            # for it
+            if (action == "update") {
+                hash<auto> update_body = {};
+                # the API refuses a document with a script, so an empty one is given only without
+                if (op.doc || (exists op.doc && !op.script)) {
+                    update_body.doc = op.doc;
                 }
+                # the type of this field gives a text
+                if (exists op.doc_as_upsert) {
+                    update_body.doc_as_upsert = op.doc_as_upsert == "true";
+                }
+                if (op.script) {
+                    update_body.script = op.script;
+                }
+                # a script can fill an empty document
+                if (exists op.upsert) {
+                    update_body.upsert = op.upsert;
+                }
+                writer.write(update_body);
+            } else if (action != "delete") {
+                writer.write(op.doc);
             }
         }
 

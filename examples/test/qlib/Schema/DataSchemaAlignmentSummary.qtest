@@ -1,0 +1,152 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Schema
+%requires SqlUtil
+%requires Sqlite3SqlUtil
+%requires Util
+%requires QUnit
+
+%try-module sqlite3
+%define NO_SQLITE3
+%endtry
+%try-module pgsql
+%define NO_PGSQL
+%endtry
+%requires ../SqlUtil/PgsqlTestIsolation.qm
+
+%exec-class DataSchemaAlignmentSummaryTest
+
+#! Tests the keys of the schema alignment info hash (qore#9427)
+/** @ref Schema::SchemaAlignmentInfo "SchemaAlignmentInfo" gained the \c changes_made, \c schema_created and
+    \c from_version keys that correct the change count and the created-vs-upgraded classification, while the legacy
+    \c num_changes and \c created keys keep their original meaning and values.  The tests assert the new keys and
+    check that the legacy keys still follow their original formula and values, so that existing consumers (for
+    example Qorus \c bin/schema-tool) are unaffected.
+*/
+class DataSchemaAlignmentSummaryTest inherits QUnit::Test {
+    constructor() : Test("DataSchema alignment summary", "1.0", \ARGV) {
+        addTestCase("new and legacy keys on SQLite", \sqliteSummary());
+        addTestCase("new and legacy keys on PostgreSQL", \pgsqlSummary());
+        set_return_value(main());
+    }
+
+    #! Runs the scenarios against an in-memory SQLite database
+    private sqliteSummary() {
+%ifdef NO_SQLITE3
+        testSkip("sqlite3 module unavailable");
+%endif
+        Datasource ds("sqlite3:@:memory:");
+        on_exit ds.rollback();
+        # NOTE: the prefix must not begin with "sqlite_": SQLite reserves every identifier with that
+        # prefix, so a version table named "sqlite_..._version" is rejected with SQLITE3-EXECRAW
+        checkScenarios(ds, "sch_sum");
+    }
+
+    #! Runs the scenarios against a PostgreSQL database in a schema of this run's own
+    private pgsqlSummary() {
+%ifdef NO_PGSQL
+        testSkip("pgsql module unavailable");
+%endif
+        *string connstr = ENV.QORE_DB_CONNSTR_PGSQL;
+        if (!connstr) {
+            testSkip("QORE_DB_CONNSTR_PGSQL is not configured");
+        }
+        # the tables are created in this run's own schema, so another run of this test never sees them
+        PgsqlRunSchema::setup(connstr, "DataSchemaAlignmentSummary");
+        on_exit PgsqlRunSchema::teardown();
+        Datasource ds(connstr);
+        on_exit ds.rollback();
+        # a unique prefix so parallel runs in the same database never collide
+        checkScenarios(ds, sprintf("pg_sum_%d", getpid()));
+    }
+
+    #! Returns the schema definition at the given version; from 1.1.0 the data table has an extra nullable column
+    private hash<auto> definition(string prefix, string version, bool upgraded) {
+        hash<auto> item_columns = {"id": {"type": "int", "notnull": True}, "name": {"type": "text"}};
+        if (upgraded) {
+            item_columns.descr = {"type": "text"};
+        }
+        return Schema::DataSchemaLoader::loadHash({
+            "schema": {"name": prefix, "version": version, "version_table": prefix + "_version",
+                "version_column": "version", "version_where": {"name": prefix}},
+            "tables": {
+                (prefix + "_version"): {
+                    "columns": {"name": {"type": "varchar", "size": 80, "notnull": True},
+                        "version": {"type": "varchar", "size": 80}},
+                    "primary_key": {"name": "pk_" + prefix + "_ver", "columns": ("name",)},
+                },
+                (prefix + "_item"): {
+                    "columns": item_columns,
+                    "primary_key": {"name": "pk_" + prefix + "_item", "columns": ("id",)},
+                },
+            },
+            "reference_data": {"normal": {(prefix + "_version"): {"columns": ("name", "version"),
+                "rows": ((prefix, version),)}}},
+        });
+    }
+
+    #! Recomputes the legacy num_changes: the total of every action, including unchanged objects and verified rows
+    private int legacyTotal(hash<SchemaAlignmentInfo> info) {
+        return ((foldl $1 + $2, (info.change_map ?? {}).iterator()) ?? 0)
+            + ((foldl $1 + $2, (info.data_change_map ?? {}).iterator()) ?? 0);
+    }
+
+    #! Recomputes the corrected count: actions other than unchanged DDL and verified/unchanged reference data
+    private int correctedTotal(hash<SchemaAlignmentInfo> info) {
+        int rv = 0;
+        map rv += $1.value, (info.change_map ?? {}).pairIterator(),
+            $1.key != "unchanged" && $1.key != "not found";
+        map rv += $1.value, (info.data_change_map ?? {}).pairIterator(),
+            $1.key != "verified" && $1.key != "unchanged";
+        return rv;
+    }
+
+    #! Runs a fresh install, a no-change re-alignment and an additive upgrade and asserts the summary keys
+    private checkScenarios(Datasource ds, string prefix) {
+        # scenario 1: a fresh install creates everything
+        hash<SchemaAlignmentInfo> created = (new Schema::DataSchema(ds,
+            definition(prefix, "1.0.0", False))).alignWithInfo(False, -1, False);
+        ds.commit();
+        assertTrue(created.schema_created, "fresh install: schema_created is True");
+        assertEq(NOTHING, created.from_version, "fresh install: no from_version");
+        assertTrue(created.created, "fresh install: legacy created is True (only additive actions)");
+        assertTrue(created.changes_made > 0, "fresh install: changes made");
+        assertEq(correctedTotal(created), created.changes_made, "fresh install: changes is the corrected total");
+        assertEq(legacyTotal(created), created.num_changes, "fresh install: num_changes is the legacy total");
+
+        # scenario 2 (run without changes): a forced re-alignment of the same version changes nothing
+        hash<SchemaAlignmentInfo> same = (new Schema::DataSchema(ds,
+            definition(prefix, "1.0.0", False))).alignWithInfo(True, -1, False);
+        ds.commit();
+        assertFalse(same.schema_created, "re-align: schema_created is False");
+        assertEq("1.0.0", same.from_version, "re-align: from_version is the stored version");
+        assertFalse(same.created, "re-align: legacy created is False (nothing created)");
+        assertEq(0, same.changes_made, "re-align: no real changes");
+        assertTrue(same.num_changes > 0, "re-align: legacy num_changes counts unchanged objects");
+        assertTrue(same.num_changes > same.changes_made, "re-align: legacy key over-counts vs the corrected count");
+        assertEq(legacyTotal(same), same.num_changes, "re-align: num_changes is the legacy total");
+        assertEq(correctedTotal(same), same.changes_made, "re-align: changes is the corrected total");
+        assertTrue((same.change_map.unchanged ?? 0) > 0, "re-align: unchanged objects are reported");
+
+        # scenario 3 and 5 (additive upgrade): an upgrade that only adds a column is still classified as an upgrade
+        hash<SchemaAlignmentInfo> upgraded = (new Schema::DataSchema(ds,
+            definition(prefix, "1.1.0", True))).alignWithInfo(False, -1, False);
+        ds.commit();
+        assertFalse(upgraded.schema_created, "additive upgrade: schema_created is False (not a creation)");
+        assertEq("1.0.0", upgraded.from_version, "additive upgrade: from_version is the prior version");
+        assertTrue(upgraded.changes_made >= 1, "additive upgrade: at least the new column is counted");
+        assertEq(correctedTotal(upgraded), upgraded.changes_made, "additive upgrade: changes is the corrected total");
+        assertEq(legacyTotal(upgraded), upgraded.num_changes, "additive upgrade: num_changes is the legacy total");
+        assertTrue(upgraded.num_changes > upgraded.changes_made,
+            "additive upgrade: legacy key over-counts unchanged objects and verified rows");
+        assertTrue((upgraded.change_map.add ?? 0) >= 1, "additive upgrade: the column addition is reported");
+        # the stored version advanced, confirming the upgrade ran
+        assertEq("1.1.0", new SqlUtil::Table(ds, prefix + "_version").selectRow(
+            {"where": {"name": prefix}}).version, "additive upgrade: the version row was updated");
+    }
+}

@@ -376,8 +376,8 @@
           "message": "값을 검색하는 방식을 정의하는 데 사용할 수 있는 허용되는 연산자…"
         },
         "app.SW50ZXJjb20.action.U2VhcmNoQ29udGFjdHM.option.cXVlcnk.union.KnNpbmdsZV9maWx0ZXJfc2VhcmNoX3JlcXVlc3QjMTY2M2Q5MGYwODNlZmVhYjZmY2I4MWM4NDc4YTdkNTkwZWJlZDE5YjJkNDU3Mzk2ZTQ5MDI1NTU3ZjVmYjJlMg.field.b3BlcmF0b3I.desc": {
-          "source": "The accepted operators you can use to define how you want to search for the value.",
-          "message": "값을 검색하는 방식을 정의하는 데 사용할 수 있는 허용되는 연산자"
+          "source": "The accepted operators you can use to define how you want to search for the value. Operator support depends on the field's data type. The breakdown below is for Contacts search; the other search endpoints that share this schema accept a different set per field:\n- `string` fields: `=`, `!=`, `IN`, `NIN`, `~`, `!~`, `^`, `$`\n- `tag_id`: `=` and `!=` only. Every other operator returns an error.\n- `boolean` fields: `=`, `!=`, `IN`, `NIN`\n- `integer` fields: `=`, `!=`, `IN`, `NIN`, `<`, `>`, `<=`, `>=`\n- `date` fields (all standard timestamp attributes and date custom attributes): `=`, `<`, `>` only. `!=`, `<=`, `>=`, `IN`, and `NIN` are not supported and return an error.",
+          "message": "값을 검색하는 방식을 정의하는 데 사용할 수 있는 허용 연산자입니다. 연산자 지원은 필드의 데이터 유형에 따라 다릅니다. 아래 분류는 연락처 검색에 해당하며, 이 스키마를 공유하는 다른 검색 엔드포인트는 필드별로 다른 집합을 허용합니다.\n- `string` 필드: `=`, `!=`, `IN`, `NIN`, `~`, `!~`, `^`, `$`\n- `tag_id`: `=` 및 `!=`만 가능합니다. 그 외의 연산자는 오류를 반환합니다.\n- `boolean` 필드: `=`, `!=`, `IN`, `NIN`\n- `integer` 필드: `=`, `!=`, `IN`, `NIN`, `<`, `>`, `<=`, `>=`\n- `date` 필드(모든 표준 타임스탬프 속성 및 날짜 사용자 지정 속성): `=`, `<`, `>`만 가능합니다. `!=`, `<=`, `>=`, `IN`, `NIN`은 지원되지 않으며 오류를 반환합니다."
         },
         "app.SW50ZXJjb20.action.U2VhcmNoQ29udGFjdHM.option.cXVlcnk.union.KnNpbmdsZV9maWx0ZXJfc2VhcmNoX3JlcXVlc3QjMTY2M2Q5MGYwODNlZmVhYjZmY2I4MWM4NDc4YTdkNTkwZWJlZDE5YjJkNDU3Mzk2ZTQ5MDI1NTU3ZjVmYjJlMg.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOj0.display_name": {
           "source": "=",
@@ -399,9 +399,17 @@
           "source": "<",
           "message": "<"
         },
+        "app.SW50ZXJjb20.action.U2VhcmNoQ29udGFjdHM.option.cXVlcnk.union.KnNpbmdsZV9maWx0ZXJfc2VhcmNoX3JlcXVlc3QjMTY2M2Q5MGYwODNlZmVhYjZmY2I4MWM4NDc4YTdkNTkwZWJlZDE5YjJkNDU3Mzk2ZTQ5MDI1NTU3ZjVmYjJlMg.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOjw9.display_name": {
+          "source": "<=",
+          "message": "<="
+        },
         "app.SW50ZXJjb20.action.U2VhcmNoQ29udGFjdHM.option.cXVlcnk.union.KnNpbmdsZV9maWx0ZXJfc2VhcmNoX3JlcXVlc3QjMTY2M2Q5MGYwODNlZmVhYjZmY2I4MWM4NDc4YTdkNTkwZWJlZDE5YjJkNDU3Mzk2ZTQ5MDI1NTU3ZjVmYjJlMg.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOj4.display_name": {
           "source": ">",
           "message": ">"
+        },
+        "app.SW50ZXJjb20.action.U2VhcmNoQ29udGFjdHM.option.cXVlcnk.union.KnNpbmdsZV9maWx0ZXJfc2VhcmNoX3JlcXVlc3QjMTY2M2Q5MGYwODNlZmVhYjZmY2I4MWM4NDc4YTdkNTkwZWJlZDE5YjJkNDU3Mzk2ZTQ5MDI1NTU3ZjVmYjJlMg.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOj49.display_name": {
+          "source": ">=",
+          "message": ">="
         },
         "app.SW50ZXJjb20.action.U2VhcmNoQ29udGFjdHM.option.cXVlcnk.union.KnNpbmdsZV9maWx0ZXJfc2VhcmNoX3JlcXVlc3QjMTY2M2Q5MGYwODNlZmVhYjZmY2I4MWM4NDc4YTdkNTkwZWJlZDE5YjJkNDU3Mzk2ZTQ5MDI1NTU3ZjVmYjJlMg.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOn4.display_name": {
           "source": "~",
@@ -500,8 +508,8 @@
           "message": "값을 검색하는 방식을 정의하는 데 사용할 수 있는 허용되는 연산자…"
         },
         "app.SW50ZXJjb20.type.YWN0aW9uOlUyVmhjbU5vUTI5dWRHRmpkSE06c2luZ2xlX2ZpbHRlcl9zZWFyY2hfcmVxdWVzdCNmMTJmNDUwYjEyOTQ5NWEyZGMyNzZjMWQ3MTEwYzllOWRkYTk2NzZiMmY5OTQyOTIzMWI5MTA5ZDY2ODExNGM3.field.b3BlcmF0b3I.desc": {
-          "source": "The accepted operators you can use to define how you want to search for the value.",
-          "message": "값을 검색하는 방식을 정의하는 데 사용할 수 있는 허용되는 연산자"
+          "source": "The accepted operators you can use to define how you want to search for the value. Operator support depends on the field's data type. The breakdown below is for Contacts search; the other search endpoints that share this schema accept a different set per field:\n- `string` fields: `=`, `!=`, `IN`, `NIN`, `~`, `!~`, `^`, `$`\n- `tag_id`: `=` and `!=` only. Every other operator returns an error.\n- `boolean` fields: `=`, `!=`, `IN`, `NIN`\n- `integer` fields: `=`, `!=`, `IN`, `NIN`, `<`, `>`, `<=`, `>=`\n- `date` fields (all standard timestamp attributes and date custom attributes): `=`, `<`, `>` only. `!=`, `<=`, `>=`, `IN`, and `NIN` are not supported and return an error.",
+          "message": "값을 검색하는 방식을 정의하는 데 사용할 수 있는 허용 연산자입니다. 연산자 지원은 필드의 데이터 유형에 따라 다릅니다. 아래 분류는 연락처 검색에 해당하며, 이 스키마를 공유하는 다른 검색 엔드포인트는 필드별로 다른 집합을 허용합니다.\n- `string` 필드: `=`, `!=`, `IN`, `NIN`, `~`, `!~`, `^`, `$`\n- `tag_id`: `=` 및 `!=`만 가능합니다. 그 외의 연산자는 오류를 반환합니다.\n- `boolean` 필드: `=`, `!=`, `IN`, `NIN`\n- `integer` 필드: `=`, `!=`, `IN`, `NIN`, `<`, `>`, `<=`, `>=`\n- `date` 필드(모든 표준 타임스탬프 속성 및 날짜 사용자 지정 속성): `=`, `<`, `>`만 가능합니다. `!=`, `<=`, `>=`, `IN`, `NIN`은 지원되지 않으며 오류를 반환합니다."
         },
         "app.SW50ZXJjb20.type.YWN0aW9uOlUyVmhjbU5vUTI5dWRHRmpkSE06c2luZ2xlX2ZpbHRlcl9zZWFyY2hfcmVxdWVzdCNmMTJmNDUwYjEyOTQ5NWEyZGMyNzZjMWQ3MTEwYzllOWRkYTk2NzZiMmY5OTQyOTIzMWI5MTA5ZDY2ODExNGM3.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOj0.display_name": {
           "source": "=",
@@ -523,9 +531,17 @@
           "source": "<",
           "message": "<"
         },
+        "app.SW50ZXJjb20.type.YWN0aW9uOlUyVmhjbU5vUTI5dWRHRmpkSE06c2luZ2xlX2ZpbHRlcl9zZWFyY2hfcmVxdWVzdCNmMTJmNDUwYjEyOTQ5NWEyZGMyNzZjMWQ3MTEwYzllOWRkYTk2NzZiMmY5OTQyOTIzMWI5MTA5ZDY2ODExNGM3.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOjw9.display_name": {
+          "source": "<=",
+          "message": "<="
+        },
         "app.SW50ZXJjb20.type.YWN0aW9uOlUyVmhjbU5vUTI5dWRHRmpkSE06c2luZ2xlX2ZpbHRlcl9zZWFyY2hfcmVxdWVzdCNmMTJmNDUwYjEyOTQ5NWEyZGMyNzZjMWQ3MTEwYzllOWRkYTk2NzZiMmY5OTQyOTIzMWI5MTA5ZDY2ODExNGM3.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOj4.display_name": {
           "source": ">",
           "message": ">"
+        },
+        "app.SW50ZXJjb20.type.YWN0aW9uOlUyVmhjbU5vUTI5dWRHRmpkSE06c2luZ2xlX2ZpbHRlcl9zZWFyY2hfcmVxdWVzdCNmMTJmNDUwYjEyOTQ5NWEyZGMyNzZjMWQ3MTEwYzllOWRkYTk2NzZiMmY5OTQyOTIzMWI5MTA5ZDY2ODExNGM3.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOj49.display_name": {
+          "source": ">=",
+          "message": ">="
         },
         "app.SW50ZXJjb20.type.YWN0aW9uOlUyVmhjbU5vUTI5dWRHRmpkSE06c2luZ2xlX2ZpbHRlcl9zZWFyY2hfcmVxdWVzdCNmMTJmNDUwYjEyOTQ5NWEyZGMyNzZjMWQ3MTEwYzllOWRkYTk2NzZiMmY5OTQyOTIzMWI5MTA5ZDY2ODExNGM3.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOn4.display_name": {
           "source": "~",
@@ -1071,10 +1087,6 @@
           "source": "user",
           "message": "사용자"
         },
-        "app.SW50ZXJjb20.action.Y3JlYXRlQ29udmVyc2F0aW9u.option.ZnJvbQ.field.dHlwZQ.allowed-value.c3RyaW5nOmNvbnRhY3Q.display_name": {
-          "source": "contact",
-          "message": "연락처"
-        },
         "app.SW50ZXJjb20.action.Y3JlYXRlQ29udmVyc2F0aW9u.option.Ym9keQ.display_name": {
           "source": "Message",
           "message": "메시지"
@@ -1122,6 +1134,18 @@
         "app.SW50ZXJjb20.action.Y3JlYXRlQ29udmVyc2F0aW9u.option.Y3JlYXRlZF9hdA.desc": {
           "source": "The time the conversation was created as a UTC Unix timestamp. If not provided, the current time will be used. This field is only recommneded for migrating past conversations from another source into Intercom.\n\nThis value is sent as an integer number of seconds since 1970-01-01Z.",
           "message": "대화가 생성된 시간(UTC Unix 타임스탬프)입니다. 제공되지 않으면 현재 시간이 사용됩니다. 이 필드는 다른 소스의 과거 대화를 Intercom으로 마이그레이션할 때만 권장됩니다.\n\n이 값은 1970-01-01Z 이후의 정수 초 단위로 전송됩니다."
+        },
+        "app.SW50ZXJjb20.action.Y3JlYXRlQ29udmVyc2F0aW9u.option.bWVzc2FnZV90eXBl.display_name": {
+          "source": "Message type",
+          "message": "메시지 유형"
+        },
+        "app.SW50ZXJjb20.action.Y3JlYXRlQ29udmVyc2F0aW9u.option.bWVzc2FnZV90eXBl.short_desc": {
+          "source": "The type of message to create",
+          "message": "생성할 메시지 유형"
+        },
+        "app.SW50ZXJjb20.action.Y3JlYXRlQ29udmVyc2F0aW9u.option.bWVzc2FnZV90eXBl.desc": {
+          "source": "The type of message to create. Set to `email` to create the conversation on the email channel; `subject` is then required. When omitted, the conversation is created as an in-app message.",
+          "message": "생성할 메시지 유형입니다. `email`로 설정하면 이메일 채널에 대화가 생성되며, 이때 `subject`는 필수입니다. 생략하면 대화가 인앱 메시지로 생성됩니다."
         },
         "app.SW50ZXJjb20.action.Y3JlYXRlQ29udmVyc2F0aW9u.option.YnJhbmRfaWQ.display_name": {
           "source": "Brand ID",
@@ -1172,8 +1196,8 @@
           "message": "값을 검색하는 방식을 정의하는 데 사용할 수 있는 허용되는 연산자…"
         },
         "app.SW50ZXJjb20.action.c2VhcmNoQ29udmVyc2F0aW9ucw.option.cXVlcnk.union.KnNpbmdsZV9maWx0ZXJfc2VhcmNoX3JlcXVlc3QjMTY2M2Q5MGYwODNlZmVhYjZmY2I4MWM4NDc4YTdkNTkwZWJlZDE5YjJkNDU3Mzk2ZTQ5MDI1NTU3ZjVmYjJlMg.field.b3BlcmF0b3I.desc": {
-          "source": "The accepted operators you can use to define how you want to search for the value.",
-          "message": "값을 검색하는 방식을 정의하는 데 사용할 수 있는 허용되는 연산자"
+          "source": "The accepted operators you can use to define how you want to search for the value. Operator support depends on the field's data type. The breakdown below is for Contacts search; the other search endpoints that share this schema accept a different set per field:\n- `string` fields: `=`, `!=`, `IN`, `NIN`, `~`, `!~`, `^`, `$`\n- `tag_id`: `=` and `!=` only. Every other operator returns an error.\n- `boolean` fields: `=`, `!=`, `IN`, `NIN`\n- `integer` fields: `=`, `!=`, `IN`, `NIN`, `<`, `>`, `<=`, `>=`\n- `date` fields (all standard timestamp attributes and date custom attributes): `=`, `<`, `>` only. `!=`, `<=`, `>=`, `IN`, and `NIN` are not supported and return an error.",
+          "message": "값을 검색하는 방식을 정의하는 데 사용할 수 있는 허용 연산자입니다. 연산자 지원은 필드의 데이터 유형에 따라 다릅니다. 아래 분류는 연락처 검색에 해당하며, 이 스키마를 공유하는 다른 검색 엔드포인트는 필드별로 다른 집합을 허용합니다.\n- `string` 필드: `=`, `!=`, `IN`, `NIN`, `~`, `!~`, `^`, `$`\n- `tag_id`: `=` 및 `!=`만 가능합니다. 그 외의 연산자는 오류를 반환합니다.\n- `boolean` 필드: `=`, `!=`, `IN`, `NIN`\n- `integer` 필드: `=`, `!=`, `IN`, `NIN`, `<`, `>`, `<=`, `>=`\n- `date` 필드(모든 표준 타임스탬프 속성 및 날짜 사용자 지정 속성): `=`, `<`, `>`만 가능합니다. `!=`, `<=`, `>=`, `IN`, `NIN`은 지원되지 않으며 오류를 반환합니다."
         },
         "app.SW50ZXJjb20.action.c2VhcmNoQ29udmVyc2F0aW9ucw.option.cXVlcnk.union.KnNpbmdsZV9maWx0ZXJfc2VhcmNoX3JlcXVlc3QjMTY2M2Q5MGYwODNlZmVhYjZmY2I4MWM4NDc4YTdkNTkwZWJlZDE5YjJkNDU3Mzk2ZTQ5MDI1NTU3ZjVmYjJlMg.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOj0.display_name": {
           "source": "=",
@@ -1195,9 +1219,17 @@
           "source": "<",
           "message": "<"
         },
+        "app.SW50ZXJjb20.action.c2VhcmNoQ29udmVyc2F0aW9ucw.option.cXVlcnk.union.KnNpbmdsZV9maWx0ZXJfc2VhcmNoX3JlcXVlc3QjMTY2M2Q5MGYwODNlZmVhYjZmY2I4MWM4NDc4YTdkNTkwZWJlZDE5YjJkNDU3Mzk2ZTQ5MDI1NTU3ZjVmYjJlMg.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOjw9.display_name": {
+          "source": "<=",
+          "message": "<="
+        },
         "app.SW50ZXJjb20.action.c2VhcmNoQ29udmVyc2F0aW9ucw.option.cXVlcnk.union.KnNpbmdsZV9maWx0ZXJfc2VhcmNoX3JlcXVlc3QjMTY2M2Q5MGYwODNlZmVhYjZmY2I4MWM4NDc4YTdkNTkwZWJlZDE5YjJkNDU3Mzk2ZTQ5MDI1NTU3ZjVmYjJlMg.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOj4.display_name": {
           "source": ">",
           "message": ">"
+        },
+        "app.SW50ZXJjb20.action.c2VhcmNoQ29udmVyc2F0aW9ucw.option.cXVlcnk.union.KnNpbmdsZV9maWx0ZXJfc2VhcmNoX3JlcXVlc3QjMTY2M2Q5MGYwODNlZmVhYjZmY2I4MWM4NDc4YTdkNTkwZWJlZDE5YjJkNDU3Mzk2ZTQ5MDI1NTU3ZjVmYjJlMg.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOj49.display_name": {
+          "source": ">=",
+          "message": ">="
         },
         "app.SW50ZXJjb20.action.c2VhcmNoQ29udmVyc2F0aW9ucw.option.cXVlcnk.union.KnNpbmdsZV9maWx0ZXJfc2VhcmNoX3JlcXVlc3QjMTY2M2Q5MGYwODNlZmVhYjZmY2I4MWM4NDc4YTdkNTkwZWJlZDE5YjJkNDU3Mzk2ZTQ5MDI1NTU3ZjVmYjJlMg.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOn4.display_name": {
           "source": "~",
@@ -1296,8 +1328,8 @@
           "message": "값을 검색하는 방식을 정의하는 데 사용할 수 있는 허용되는 연산자…"
         },
         "app.SW50ZXJjb20.type.YWN0aW9uOmMyVmhjbU5vUTI5dWRtVnljMkYwYVc5dWN3OnNpbmdsZV9maWx0ZXJfc2VhcmNoX3JlcXVlc3QjZjEyZjQ1MGIxMjk0OTVhMmRjMjc2YzFkNzExMGM5ZTlkZGE5Njc2YjJmOTk0MjkyMzFiOTEwOWQ2NjgxMTRjNw.field.b3BlcmF0b3I.desc": {
-          "source": "The accepted operators you can use to define how you want to search for the value.",
-          "message": "값을 검색하는 방식을 정의하는 데 사용할 수 있는 허용되는 연산자"
+          "source": "The accepted operators you can use to define how you want to search for the value. Operator support depends on the field's data type. The breakdown below is for Contacts search; the other search endpoints that share this schema accept a different set per field:\n- `string` fields: `=`, `!=`, `IN`, `NIN`, `~`, `!~`, `^`, `$`\n- `tag_id`: `=` and `!=` only. Every other operator returns an error.\n- `boolean` fields: `=`, `!=`, `IN`, `NIN`\n- `integer` fields: `=`, `!=`, `IN`, `NIN`, `<`, `>`, `<=`, `>=`\n- `date` fields (all standard timestamp attributes and date custom attributes): `=`, `<`, `>` only. `!=`, `<=`, `>=`, `IN`, and `NIN` are not supported and return an error.",
+          "message": "값을 검색하는 방식을 정의하는 데 사용할 수 있는 허용 연산자입니다. 연산자 지원은 필드의 데이터 유형에 따라 다릅니다. 아래 분류는 연락처 검색에 해당하며, 이 스키마를 공유하는 다른 검색 엔드포인트는 필드별로 다른 집합을 허용합니다.\n- `string` 필드: `=`, `!=`, `IN`, `NIN`, `~`, `!~`, `^`, `$`\n- `tag_id`: `=` 및 `!=`만 가능합니다. 그 외의 연산자는 오류를 반환합니다.\n- `boolean` 필드: `=`, `!=`, `IN`, `NIN`\n- `integer` 필드: `=`, `!=`, `IN`, `NIN`, `<`, `>`, `<=`, `>=`\n- `date` 필드(모든 표준 타임스탬프 속성 및 날짜 사용자 지정 속성): `=`, `<`, `>`만 가능합니다. `!=`, `<=`, `>=`, `IN`, `NIN`은 지원되지 않으며 오류를 반환합니다."
         },
         "app.SW50ZXJjb20.type.YWN0aW9uOmMyVmhjbU5vUTI5dWRtVnljMkYwYVc5dWN3OnNpbmdsZV9maWx0ZXJfc2VhcmNoX3JlcXVlc3QjZjEyZjQ1MGIxMjk0OTVhMmRjMjc2YzFkNzExMGM5ZTlkZGE5Njc2YjJmOTk0MjkyMzFiOTEwOWQ2NjgxMTRjNw.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOj0.display_name": {
           "source": "=",
@@ -1319,9 +1351,17 @@
           "source": "<",
           "message": "<"
         },
+        "app.SW50ZXJjb20.type.YWN0aW9uOmMyVmhjbU5vUTI5dWRtVnljMkYwYVc5dWN3OnNpbmdsZV9maWx0ZXJfc2VhcmNoX3JlcXVlc3QjZjEyZjQ1MGIxMjk0OTVhMmRjMjc2YzFkNzExMGM5ZTlkZGE5Njc2YjJmOTk0MjkyMzFiOTEwOWQ2NjgxMTRjNw.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOjw9.display_name": {
+          "source": "<=",
+          "message": "<="
+        },
         "app.SW50ZXJjb20.type.YWN0aW9uOmMyVmhjbU5vUTI5dWRtVnljMkYwYVc5dWN3OnNpbmdsZV9maWx0ZXJfc2VhcmNoX3JlcXVlc3QjZjEyZjQ1MGIxMjk0OTVhMmRjMjc2YzFkNzExMGM5ZTlkZGE5Njc2YjJmOTk0MjkyMzFiOTEwOWQ2NjgxMTRjNw.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOj4.display_name": {
           "source": ">",
           "message": ">"
+        },
+        "app.SW50ZXJjb20.type.YWN0aW9uOmMyVmhjbU5vUTI5dWRtVnljMkYwYVc5dWN3OnNpbmdsZV9maWx0ZXJfc2VhcmNoX3JlcXVlc3QjZjEyZjQ1MGIxMjk0OTVhMmRjMjc2YzFkNzExMGM5ZTlkZGE5Njc2YjJmOTk0MjkyMzFiOTEwOWQ2NjgxMTRjNw.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOj49.display_name": {
+          "source": ">=",
+          "message": ">="
         },
         "app.SW50ZXJjb20.type.YWN0aW9uOmMyVmhjbU5vUTI5dWRtVnljMkYwYVc5dWN3OnNpbmdsZV9maWx0ZXJfc2VhcmNoX3JlcXVlc3QjZjEyZjQ1MGIxMjk0OTVhMmRjMjc2YzFkNzExMGM5ZTlkZGE5Njc2YjJmOTk0MjkyMzFiOTEwOWQ2NjgxMTRjNw.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOn4.display_name": {
           "source": "~",
@@ -1384,8 +1424,8 @@
           "message": "true로 설정하면 응답의 각 대화에 'monitor_evaluations' 배열이 포함됩니다."
         },
         "app.SW50ZXJjb20.action.c2VhcmNoQ29udmVyc2F0aW9ucw.option.aW5jbHVkZV9tb25pdG9ycw.desc": {
-          "source": "If set to true, the response will include a `monitor_evaluations` array on each conversation with any QA monitor results that flagged it.",
-          "message": "true로 설정하면 각 대화에 해당 대화를 플래그 지정한 QA 모니터 결과가 포함된 `monitor_evaluations` 배열이 응답에 포함됩니다."
+          "source": "If set to true, the response will include a `monitor_evaluations` array on each conversation with the latest QA monitor evaluation for each monitor that has evaluated it.",
+          "message": "true로 설정하면 응답의 각 대화에 `monitor_evaluations` 배열이 포함되며, 해당 대화를 평가한 모니터별 최신 QA 모니터 평가가 담깁니다."
         },
         "app.SW50ZXJjb20.action.c2VhcmNoQ29udmVyc2F0aW9ucw.option.aW5jbHVkZV9zY29yZWNhcmRz.display_name": {
           "source": "Include scorecards",
@@ -1444,8 +1484,8 @@
           "message": "메시지를 보낸 팀원"
         },
         "app.SW50ZXJjb20.action.Y3JlYXRlTWVzc2FnZQ.option.ZnJvbQ.desc": {
-          "source": "The sender of the message. If not provided, the default sender will be used.",
-          "message": "메시지 발신자입니다. 제공되지 않으면 기본 발신자가 사용됩니다."
+          "source": "The sender of the message. Required. A request without `from` returns a `400` error.",
+          "message": "메시지의 발신자입니다. 필수입니다. `from`이 없는 요청은 `400` 오류를 반환합니다."
         },
         "app.SW50ZXJjb20.action.Y3JlYXRlTWVzc2FnZQ.option.ZnJvbQ.field.aWQ.display_name": {
           "source": "Teammate",
@@ -1474,6 +1514,18 @@
         "app.SW50ZXJjb20.action.Y3JlYXRlTWVzc2FnZQ.option.ZnJvbQ.field.dHlwZQ.allowed-value.c3RyaW5nOmFkbWlu.display_name": {
           "source": "admin",
           "message": "admin"
+        },
+        "app.SW50ZXJjb20.action.Y3JlYXRlTWVzc2FnZQ.option.ZnJvbQ.field.d2hhdHNhcHBfbnVtYmVy.display_name": {
+          "source": "WhatsApp number",
+          "message": "WhatsApp 번호"
+        },
+        "app.SW50ZXJjb20.action.Y3JlYXRlTWVzc2FnZQ.option.ZnJvbQ.field.d2hhdHNhcHBfbnVtYmVy.short_desc": {
+          "source": "For 'whatsapp' messages, the WhatsApp number of your workspace to send from,…",
+          "message": "'whatsapp' 메시지의 경우, 발신에 사용할 워크스페이스의 WhatsApp 번호로,…"
+        },
+        "app.SW50ZXJjb20.action.Y3JlYXRlTWVzc2FnZQ.option.ZnJvbQ.field.d2hhdHNhcHBfbnVtYmVy.desc": {
+          "source": "For `whatsapp` messages, the WhatsApp number of your workspace to send from, in international format. If you leave it out, a WhatsApp number in your workspace that has the template is used. A number that isn't valid, or isn't registered in your workspace, returns a `400` error.",
+          "message": "`whatsapp` 메시지의 경우, 발신에 사용할 워크스페이스의 WhatsApp 번호이며 국제 형식으로 입력합니다. 생략하면 워크스페이스에서 해당 템플릿을 보유한 WhatsApp 번호가 사용됩니다. 유효하지 않거나 워크스페이스에 등록되지 않은 번호는 `400` 오류를 반환합니다."
         },
         "app.SW50ZXJjb20.action.Y3JlYXRlTWVzc2FnZQ.option.dG8.display_name": {
           "source": "To",
@@ -1576,12 +1628,12 @@
           "message": "템플릿"
         },
         "app.SW50ZXJjb20.action.Y3JlYXRlTWVzc2FnZQ.option.dGVtcGxhdGU.short_desc": {
-          "source": "The style of the outgoing message",
-          "message": "발신 메시지 스타일"
+          "source": "For 'email' messages, the style of the outgoing message",
+          "message": "'email' 메시지의 경우, 발신 메시지의 스타일"
         },
         "app.SW50ZXJjb20.action.Y3JlYXRlTWVzc2FnZQ.option.dGVtcGxhdGU.desc": {
-          "source": "The style of the outgoing message. Possible values `plain` or `personal`.",
-          "message": "발신 메시지의 스타일입니다. 가능한 값: `plain` 또는 `personal`."
+          "source": "For `email` messages, the style of the outgoing message. Possible values `plain` or `personal`. For `whatsapp` messages, the name of the WhatsApp message template to send. A template that doesn't exist returns a `400` error.",
+          "message": "`email` 메시지의 경우 발신 메시지의 스타일입니다. 가능한 값은 `plain` 또는 `personal`입니다. `whatsapp` 메시지의 경우 보낼 WhatsApp 메시지 템플릿의 이름입니다. 존재하지 않는 템플릿은 `400` 오류를 반환합니다."
         },
         "app.SW50ZXJjb20.action.Y3JlYXRlTWVzc2FnZQ.option.Y3JlYXRlZF9hdA.display_name": {
           "source": "Created at",
@@ -1740,8 +1792,8 @@
           "message": "연락처 답장 없이 받은편지함에서 대화를 열지 여부…"
         },
         "app.SW50ZXJjb20.action.Y3JlYXRlTWVzc2FnZQ.option.Y3JlYXRlX2NvbnZlcnNhdGlvbl93aXRob3V0X2NvbnRhY3RfcmVwbHk.desc": {
-          "source": "Whether a conversation should be opened in the inbox for the message without the contact replying. Defaults to false if not provided.",
-          "message": "연락처의 답장 없이도 받은편지함에서 메시지에 대한 대화를 열지 여부입니다. 제공되지 않으면 기본값은 false입니다."
+          "source": "Whether a conversation should be opened in the inbox for the message without the contact replying. Defaults to false if not provided. For `whatsapp` messages, a conversation is always opened and this field is ignored.",
+          "message": "연락처가 회신하지 않아도 메시지에 대한 대화를 받은편지함에 열지 여부입니다. 제공하지 않으면 기본값은 false입니다. `whatsapp` 메시지의 경우 대화가 항상 열리며 이 필드는 무시됩니다."
         },
         "app.SW50ZXJjb20.action.Y3JlYXRlRGF0YUV2ZW50.display_name": {
           "source": "Submit data event",
@@ -2956,12 +3008,12 @@
           "message": "이메일 확인됨"
         },
         "app.SW50ZXJjb20.action.VXBkYXRlQ29udGFjdA.option.ZW1haWxfdmVyaWZpZWQ.short_desc": {
-          "source": "Whether the contact's email address has been verified",
-          "message": "연락처의 이메일 주소가 확인되었는지 여부"
+          "source": "Whether the contact has proved they own this email address, for example…",
+          "message": "연락처가 이 이메일 주소의 소유자임을 증명했는지 여부로, 예를 들어…"
         },
         "app.SW50ZXJjb20.action.VXBkYXRlQ29udGFjdA.option.ZW1haWxfdmVyaWZpZWQ.desc": {
-          "source": "Whether the contact's email address has been verified. Set to true to indicate you have verified the contact owns this email address, or false to mark it as unverified. Must be supplied together with an email in the same request; sending it without an email returns a 400.",
-          "message": "연락처의 이메일 주소가 확인되었는지 여부입니다. 연락처가 이 이메일 주소를 소유하고 있음을 확인한 경우 true로 설정하고, 확인되지 않은 상태로 표시하려면 false로 설정합니다. 동일한 요청에서 이메일과 함께 제공되어야 합니다. 이메일 없이 전송하면 400 오류가 반환됩니다."
+          "source": "Whether the contact has proved they own this email address, for example through a confirmation link or one-time code you sent. Send it together with `email`. `email_verified` without `email` is rejected.\n\nChanging a contact's email resets it to not verified. Intercom reuses leads with a verified email when an inbound email, conversation or ticket matches the address.",
+          "message": "연락처가 이 이메일 주소의 소유자임을 증명했는지 여부로, 예를 들어 사용자가 보낸 확인 링크나 일회용 코드를 통한 증명입니다. `email`과 함께 전송하십시오. `email` 없이 `email_verified`를 보내면 거부됩니다.\n\n연락처의 이메일을 변경하면 미확인 상태로 초기화됩니다. 수신 이메일, 대화 또는 티켓이 해당 주소와 일치하면 Intercom은 확인된 이메일이 있는 리드를 재사용합니다."
         },
         "app.SW50ZXJjb20.action.VXBkYXRlQ29udGFjdA.option.cGhvbmU.display_name": {
           "source": "Phone",
@@ -3416,8 +3468,8 @@
           "message": "문서 상태가 'published'(게시됨)인지 'draft'(초안)인지 여부"
         },
         "app.SW50ZXJjb20.action.dXBkYXRlQXJ0aWNsZQ.option.c3RhdGU.desc": {
-          "source": "Whether the article will be `published` or will be a `draft`. Defaults to draft. For multilingual articles, this will be the state of the default language's content.",
-          "message": "문서가 `published` 상태가 될지 `draft` 상태가 될지 여부입니다. 기본값은 초안입니다. 다국어 문서의 경우 기본 언어 콘텐츠의 상태가 됩니다."
+          "source": "Whether the article will be `published` or will be a `draft`. Omitting this field leaves the publish state unchanged, so a draft stays a draft and an edit to a published article goes live immediately unless that article already has a pending draft or a scheduled publish time is set in the same request. The `PUT /articles/{id}/draft` endpoint ignores this field and always stages a draft. For multilingual articles, this will be the state of the default language's content.",
+          "message": "문서를 `published`로 할지 `draft`로 할지 여부입니다. 이 필드를 생략하면 게시 상태가 변경되지 않으므로 초안은 초안으로 유지되고, 게시된 문서의 수정 사항은 즉시 반영됩니다. 단, 해당 문서에 이미 보류 중인 초안이 있거나 같은 요청에서 예약 게시 시간을 설정한 경우는 예외입니다. `PUT /articles/{id}/draft` 엔드포인트는 이 필드를 무시하고 항상 초안을 준비합니다. 다국어 문서의 경우 기본 언어 콘텐츠의 상태가 됩니다."
         },
         "app.SW50ZXJjb20.action.dXBkYXRlQXJ0aWNsZQ.option.c3RhdGU.allowed-value.c3RyaW5nOnB1Ymxpc2hlZA.display_name": {
           "source": "published",

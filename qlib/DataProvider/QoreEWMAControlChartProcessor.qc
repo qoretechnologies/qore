@@ -87,10 +87,12 @@ public class QoreEWMAControlChartProcessor inherits AbstractAnalyticsProcessor {
         *float target_val;
 
         #! Per-field EWMA state
-        hash<string, float> ewma_state;
+        hash<string, float> ewma_state = {};
+        hash<string, float> flushed_ewma_state = {};
 
         #! Per-field observation count (for time-varying control limits)
-        hash<string, int> obs_count;
+        hash<string, int> obs_count = {};
+        hash<string, int> flushed_obs_count = {};
     }
 
     #! Creates the object with no options (for data provider navigation)
@@ -237,6 +239,16 @@ public class QoreEWMAControlChartProcessor inherits AbstractAnalyticsProcessor {
     #! Returns the output type for analytics events
     AbstractDataProviderType getAnalyticsOutputType() {
         return new HashDeclDataType(TypedHash::forName("DataProvider::EWMAControlChartEventInfo"));
+    }
+
+    private saveRunningStateImpl() {
+        flushed_ewma_state = ewma_state;
+        flushed_obs_count = obs_count;
+    }
+
+    private restoreRunningStateImpl() {
+        ewma_state = flushed_ewma_state;
+        obs_count = flushed_obs_count;
     }
 }
 }

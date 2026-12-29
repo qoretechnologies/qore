@@ -117,6 +117,7 @@ public class StripeBaseEventDataProvider inherits AbstractDataProvider, DataProv
         webhook_info = DataProvider::DataProviderWebhook::createWebhook({
             "method": "POST",
             "callback": \handleWebhookEvent(),
+            "signature_headers": (SignatureHeader,),
         });
         registerStripeEndpoint(webhook_info.url);
         log(LoggerLevel::INFO, "%s: webhook endpoint created at %y for Stripe event %y", self.className(),
@@ -274,20 +275,22 @@ public class StripeBaseEventDataProvider inherits AbstractDataProvider, DataProv
         *string timestamp = parts{SignatureTimestampKey}[0];
         *list<string> signatures = parts{SignatureSchemeKey};
         if (!timestamp.val() || !signatures) {
-            log(LoggerLevel::ERROR, "%s: dropping a delivery whose %s header has no %y and %y values: %y",
-                self.className(), SignatureHeader, SignatureTimestampKey, SignatureSchemeKey, sig_header);
+            log(LoggerLevel::ERROR, "%s: dropping a delivery whose %s header has no %y and %y values",
+                self.className(), SignatureHeader, SignatureTimestampKey, SignatureSchemeKey);
             return;
         }
 
+        date signed_at = gmtime(timestamp.toInt());
         if (!DataProvider::WebhookSignature::verify(<DataProvider::WebhookSignatureInfo>{
             "secret": webhook_secret,
             # Stripe signs the timestamp and the body joined with a "."
             "payload": timestamp + "." + body.toString(),
             "signatures": signatures,
-            "timestamp": gmtime(timestamp.toInt()),
+            "timestamp": signed_at,
             "tolerance": ReplayTolerance,
         })) {
-            log(LoggerLevel::ERROR, "%s: dropping a delivery whose signature did not verify", self.className());
+            log(LoggerLevel::ERROR, "%s: dropping a delivery whose signature did not verify; it was signed at %y, "
+                "which must be within %y of the time of this server", self.className(), signed_at, ReplayTolerance);
             return;
         }
 
@@ -333,6 +336,19 @@ public class StripeBaseEventDataProvider inherits AbstractDataProvider, DataProv
                 return i.value.toString();
             }
         }
+    }
+
+    #! Sets the logger of the data provider and of its REST client
+    /** The REST client gets the logger only if the calling code may give it to it (see
+        @ref Logger::LoggerWrapper::mayGiveLoggerTo() "LoggerWrapper::mayGiveLoggerTo()"), and keeps its logger
+        otherwise
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code tried to change the logger
+        of a data provider that its sandbox did not create (see
+        @ref Logger::LoggerWrapper::setLogger() "LoggerWrapper::setLogger()")
+    */
+    setLogger(*LoggerInterface logger) {
+        Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (rest,));
     }
 }
 }

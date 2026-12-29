@@ -101,6 +101,7 @@ class FileLocationHandlerRest inherits AbstractFileLocationHandler {
             "headers": <FileHandlerOptionInfo>{
                 "type": "hash",
                 "desc": "An optional hash of headers to send with the request",
+                "sensitive_entries_rule": "http-headers",
             },
             "http_version": <FileHandlerOptionInfo>{
                 "type": "string",
@@ -120,6 +121,7 @@ class FileLocationHandlerRest inherits AbstractFileLocationHandler {
             "proxy": <FileHandlerOptionInfo>{
                 "type": "string",
                 "desc": "The proxy URL for connecting through a proxy",
+                "sensitive": True,
             },
             "redirect_passthru": <FileHandlerOptionInfo>{
                 "type": "bool",
@@ -142,6 +144,7 @@ class FileLocationHandlerRest inherits AbstractFileLocationHandler {
             },
             "ssl_key_data": <FileHandlerOptionInfo>{
                 "type": "data",
+                "sensitive": True,
                 "desc": "The X.509 private key data in PEM format (string) or in DER format (binary); if this "
                     "option is set, then `ssl_key_path` is ignored",
             },
@@ -153,6 +156,7 @@ class FileLocationHandlerRest inherits AbstractFileLocationHandler {
             },
             "ssl_key_password": <FileHandlerOptionInfo>{
                 "type": "string",
+                "sensitive": True,
                 "desc": "The password to the private key given with `ssl_key_path`",
             },
             "ssl_pinned_cert": <FileHandlerOptionInfo>{

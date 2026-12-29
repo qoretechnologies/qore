@@ -1968,8 +1968,92 @@
           "message": "ドキュメントがライブラリに追加されたときにトリガー"
         },
         "app.U2hhcmVQb2ludA.action.bmV3LWZpbGU.desc": {
-          "source": "Fires when a document is added to a document library. Uses delta queries, which resume exactly where they left off rather than re-reading the library",
-          "message": "ドキュメントがドキュメントライブラリに追加されたときにトリガーされます。ライブラリを再読み込みするのではなく、中断した場所から正確に再開するデルタクエリを使用します"
+          "source": "Fires when a document is added to a document library. Uses delta queries, which resume exactly where they left off rather than re-reading the library.\n\nSet `folder_id` to watch one folder, `recursive` to watch its subfolders as well, and `mask` to limit the event to certain file names. A file that is moved into the folder counts as a change of the file; if a whole folder is moved there, files in it that SharePoint does not report as changed raise no event",
+          "message": "ドキュメントがドキュメントライブラリに追加されたときにトリガーされます。ライブラリを再読み込みするのではなく、中断した場所から正確に再開するデルタクエリを使用します。\n\n1 つのフォルダーを監視するには `folder_id` を、そのサブフォルダーも監視するには `recursive` を、イベントを特定のファイル名に限定するには `mask` を設定します。フォルダーに移動されたファイルは、ファイルの変更として扱われます。フォルダー全体が移動された場合、SharePoint が変更として報告しない中のファイルについてはイベントは発生しません"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LWZpbGU.option.c2l0ZV9pZA.display_name": {
+          "source": "Site",
+          "message": "サイト"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LWZpbGU.option.c2l0ZV9pZA.short_desc": {
+          "source": "The SharePoint site",
+          "message": "SharePointサイト"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LWZpbGU.option.c2l0ZV9pZA.desc": {
+          "source": "The SharePoint site holding the document library",
+          "message": "ドキュメントライブラリを含む SharePoint サイト"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LWZpbGU.option.ZHJpdmVfaWQ.display_name": {
+          "source": "Document library",
+          "message": "ドキュメントライブラリ"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LWZpbGU.option.ZHJpdmVfaWQ.short_desc": {
+          "source": "The document library (drive)",
+          "message": "ドキュメントライブラリ（ドライブ）"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LWZpbGU.option.ZHJpdmVfaWQ.desc": {
+          "source": "The document library to watch",
+          "message": "監視するドキュメントライブラリ"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LWZpbGU.option.Zm9sZGVyX2lk.display_name": {
+          "source": "Folder",
+          "message": "フォルダ"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LWZpbGU.option.Zm9sZGVyX2lk.short_desc": {
+          "source": "The folder to watch",
+          "message": "監視するフォルダー"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LWZpbGU.option.Zm9sZGVyX2lk.desc": {
+          "source": "The folder to watch; leave it unset to watch the whole library",
+          "message": "監視するフォルダー。ライブラリ全体を監視するには未設定のままにします"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LWZpbGU.option.cmVjdXJzaXZl.display_name": {
+          "source": "Include subfolders",
+          "message": "サブフォルダーを含める"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LWZpbGU.option.cmVjdXJzaXZl.short_desc": {
+          "source": "Watch subfolders as well",
+          "message": "サブフォルダーも監視"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LWZpbGU.option.cmVjdXJzaXZl.desc": {
+          "source": "Watch the subfolders of the folder as well as the folder itself. Ignored if no folder is given, as the whole library is watched then",
+          "message": "フォルダー自体に加えて、そのサブフォルダーも監視します。フォルダーが指定されていない場合は、ライブラリ全体が監視されるため無視されます"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LWZpbGU.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "ポーリング間隔"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LWZpbGU.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "ポーリング間隔（秒）"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LWZpbGU.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum `30`, default `60`)",
+          "message": "ポーリング間隔（秒単位、最小 `30`、デフォルト `60`）"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LWZpbGU.option.bWFzaw.display_name": {
+          "source": "File name mask",
+          "message": "ファイル名マスク"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LWZpbGU.option.bWFzaw.short_desc": {
+          "source": "The mask that file names must match",
+          "message": "ファイル名が一致する必要があるマスク"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LWZpbGU.option.bWFzaw.desc": {
+          "source": "The mask for the names of the files. It is a regular expression if `regex` is `true`, otherwise a glob mask that must match the whole name. Backslash is literal in a glob, and `*` matches dotfiles",
+          "message": "ファイル名のマスク。`regex` が `true` の場合は正規表現、それ以外の場合は名前全体が一致する必要がある glob マスクです。glob ではバックスラッシュは文字どおりに扱われ、`*` はドットで始まるファイルにも一致します"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LWZpbGU.option.cmVnZXg.display_name": {
+          "source": "Regular expression match",
+          "message": "正規表現による一致"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LWZpbGU.option.cmVnZXg.short_desc": {
+          "source": "If true then `mask` is treated as a regular expression",
+          "message": "true の場合、`mask` は正規表現として扱われます"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LWZpbGU.option.cmVnZXg.desc": {
+          "source": "If `true` then `mask` is treated as a regular expression instead of a glob pattern",
+          "message": "`true` の場合、`mask` は glob パターンではなく正規表現として扱われます"
         },
         "app.U2hhcmVQb2ludA.action.ZmlsZS1tb2RpZmllZA.display_name": {
           "source": "Document modified",
@@ -1980,8 +2064,92 @@
           "message": "ドキュメントが変更されたときにトリガー"
         },
         "app.U2hhcmVQb2ludA.action.ZmlsZS1tb2RpZmllZA.desc": {
-          "source": "Fires when a document already in a library is modified. Uses delta queries, which resume exactly where they left off rather than re-reading the library",
-          "message": "ライブラリに既に存在するドキュメントが変更されたときにトリガーされます。ライブラリを再読み込みするのではなく、中断した場所から正確に再開するデルタクエリを使用します"
+          "source": "Fires when a document already in a library is modified. Uses delta queries, which resume exactly where they left off rather than re-reading the library.\n\nSet `folder_id` to watch one folder, `recursive` to watch its subfolders as well, and `mask` to limit the event to certain file names. A file that is moved into the folder counts as a change of the file; if a whole folder is moved there, files in it that SharePoint does not report as changed raise no event",
+          "message": "ライブラリに既に存在するドキュメントが変更されたときにトリガーされます。ライブラリを再読み込みするのではなく、中断した場所から正確に再開するデルタクエリを使用します。\n\n1 つのフォルダーを監視するには `folder_id` を、そのサブフォルダーも監視するには `recursive` を、イベントを特定のファイル名に限定するには `mask` を設定します。フォルダーに移動されたファイルは、ファイルの変更として扱われます。フォルダー全体が移動された場合、SharePoint が変更として報告しない中のファイルについてはイベントは発生しません"
+        },
+        "app.U2hhcmVQb2ludA.action.ZmlsZS1tb2RpZmllZA.option.c2l0ZV9pZA.display_name": {
+          "source": "Site",
+          "message": "サイト"
+        },
+        "app.U2hhcmVQb2ludA.action.ZmlsZS1tb2RpZmllZA.option.c2l0ZV9pZA.short_desc": {
+          "source": "The SharePoint site",
+          "message": "SharePointサイト"
+        },
+        "app.U2hhcmVQb2ludA.action.ZmlsZS1tb2RpZmllZA.option.c2l0ZV9pZA.desc": {
+          "source": "The SharePoint site holding the document library",
+          "message": "ドキュメントライブラリを含む SharePoint サイト"
+        },
+        "app.U2hhcmVQb2ludA.action.ZmlsZS1tb2RpZmllZA.option.ZHJpdmVfaWQ.display_name": {
+          "source": "Document library",
+          "message": "ドキュメントライブラリ"
+        },
+        "app.U2hhcmVQb2ludA.action.ZmlsZS1tb2RpZmllZA.option.ZHJpdmVfaWQ.short_desc": {
+          "source": "The document library (drive)",
+          "message": "ドキュメントライブラリ（ドライブ）"
+        },
+        "app.U2hhcmVQb2ludA.action.ZmlsZS1tb2RpZmllZA.option.ZHJpdmVfaWQ.desc": {
+          "source": "The document library to watch",
+          "message": "監視するドキュメントライブラリ"
+        },
+        "app.U2hhcmVQb2ludA.action.ZmlsZS1tb2RpZmllZA.option.Zm9sZGVyX2lk.display_name": {
+          "source": "Folder",
+          "message": "フォルダ"
+        },
+        "app.U2hhcmVQb2ludA.action.ZmlsZS1tb2RpZmllZA.option.Zm9sZGVyX2lk.short_desc": {
+          "source": "The folder to watch",
+          "message": "監視するフォルダー"
+        },
+        "app.U2hhcmVQb2ludA.action.ZmlsZS1tb2RpZmllZA.option.Zm9sZGVyX2lk.desc": {
+          "source": "The folder to watch; leave it unset to watch the whole library",
+          "message": "監視するフォルダー。ライブラリ全体を監視するには未設定のままにします"
+        },
+        "app.U2hhcmVQb2ludA.action.ZmlsZS1tb2RpZmllZA.option.cmVjdXJzaXZl.display_name": {
+          "source": "Include subfolders",
+          "message": "サブフォルダーを含める"
+        },
+        "app.U2hhcmVQb2ludA.action.ZmlsZS1tb2RpZmllZA.option.cmVjdXJzaXZl.short_desc": {
+          "source": "Watch subfolders as well",
+          "message": "サブフォルダーも監視"
+        },
+        "app.U2hhcmVQb2ludA.action.ZmlsZS1tb2RpZmllZA.option.cmVjdXJzaXZl.desc": {
+          "source": "Watch the subfolders of the folder as well as the folder itself. Ignored if no folder is given, as the whole library is watched then",
+          "message": "フォルダー自体に加えて、そのサブフォルダーも監視します。フォルダーが指定されていない場合は、ライブラリ全体が監視されるため無視されます"
+        },
+        "app.U2hhcmVQb2ludA.action.ZmlsZS1tb2RpZmllZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "ポーリング間隔"
+        },
+        "app.U2hhcmVQb2ludA.action.ZmlsZS1tb2RpZmllZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "ポーリング間隔（秒）"
+        },
+        "app.U2hhcmVQb2ludA.action.ZmlsZS1tb2RpZmllZA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum `30`, default `60`)",
+          "message": "ポーリング間隔（秒単位、最小 `30`、デフォルト `60`）"
+        },
+        "app.U2hhcmVQb2ludA.action.ZmlsZS1tb2RpZmllZA.option.bWFzaw.display_name": {
+          "source": "File name mask",
+          "message": "ファイル名マスク"
+        },
+        "app.U2hhcmVQb2ludA.action.ZmlsZS1tb2RpZmllZA.option.bWFzaw.short_desc": {
+          "source": "The mask that file names must match",
+          "message": "ファイル名が一致する必要があるマスク"
+        },
+        "app.U2hhcmVQb2ludA.action.ZmlsZS1tb2RpZmllZA.option.bWFzaw.desc": {
+          "source": "The mask for the names of the files. It is a regular expression if `regex` is `true`, otherwise a glob mask that must match the whole name. Backslash is literal in a glob, and `*` matches dotfiles",
+          "message": "ファイル名のマスク。`regex` が `true` の場合は正規表現、それ以外の場合は名前全体が一致する必要がある glob マスクです。glob ではバックスラッシュは文字どおりに扱われ、`*` はドットで始まるファイルにも一致します"
+        },
+        "app.U2hhcmVQb2ludA.action.ZmlsZS1tb2RpZmllZA.option.cmVnZXg.display_name": {
+          "source": "Regular expression match",
+          "message": "正規表現による一致"
+        },
+        "app.U2hhcmVQb2ludA.action.ZmlsZS1tb2RpZmllZA.option.cmVnZXg.short_desc": {
+          "source": "If true then `mask` is treated as a regular expression",
+          "message": "true の場合、`mask` は正規表現として扱われます"
+        },
+        "app.U2hhcmVQb2ludA.action.ZmlsZS1tb2RpZmllZA.option.cmVnZXg.desc": {
+          "source": "If `true` then `mask` is treated as a regular expression instead of a glob pattern",
+          "message": "`true` の場合、`mask` は glob パターンではなく正規表現として扱われます"
         },
         "app.U2hhcmVQb2ludA.action.bmV3LWZvbGRlcg.display_name": {
           "source": "Folder added",
@@ -1992,8 +2160,68 @@
           "message": "フォルダーがライブラリに追加されたときにトリガー"
         },
         "app.U2hhcmVQb2ludA.action.bmV3LWZvbGRlcg.desc": {
-          "source": "Fires when a folder is added to a document library",
-          "message": "フォルダーがドキュメントライブラリに追加されたときにトリガーされます"
+          "source": "Fires when a folder is added to a document library.\n\nSet `folder_id` to watch one folder and `recursive` to watch its subfolders as well",
+          "message": "フォルダーがドキュメントライブラリに追加されたときにトリガーされます。\n\n1 つのフォルダーを監視するには `folder_id` を、そのサブフォルダーも監視するには `recursive` を設定します"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LWZvbGRlcg.option.c2l0ZV9pZA.display_name": {
+          "source": "Site",
+          "message": "サイト"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LWZvbGRlcg.option.c2l0ZV9pZA.short_desc": {
+          "source": "The SharePoint site",
+          "message": "SharePointサイト"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LWZvbGRlcg.option.c2l0ZV9pZA.desc": {
+          "source": "The SharePoint site holding the document library",
+          "message": "ドキュメントライブラリを含む SharePoint サイト"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LWZvbGRlcg.option.ZHJpdmVfaWQ.display_name": {
+          "source": "Document library",
+          "message": "ドキュメントライブラリ"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LWZvbGRlcg.option.ZHJpdmVfaWQ.short_desc": {
+          "source": "The document library (drive)",
+          "message": "ドキュメントライブラリ（ドライブ）"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LWZvbGRlcg.option.ZHJpdmVfaWQ.desc": {
+          "source": "The document library to watch",
+          "message": "監視するドキュメントライブラリ"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LWZvbGRlcg.option.Zm9sZGVyX2lk.display_name": {
+          "source": "Folder",
+          "message": "フォルダ"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LWZvbGRlcg.option.Zm9sZGVyX2lk.short_desc": {
+          "source": "The folder to watch",
+          "message": "監視するフォルダー"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LWZvbGRlcg.option.Zm9sZGVyX2lk.desc": {
+          "source": "The folder to watch; leave it unset to watch the whole library",
+          "message": "監視するフォルダー。ライブラリ全体を監視するには未設定のままにします"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LWZvbGRlcg.option.cmVjdXJzaXZl.display_name": {
+          "source": "Include subfolders",
+          "message": "サブフォルダーを含める"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LWZvbGRlcg.option.cmVjdXJzaXZl.short_desc": {
+          "source": "Watch subfolders as well",
+          "message": "サブフォルダーも監視"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LWZvbGRlcg.option.cmVjdXJzaXZl.desc": {
+          "source": "Watch the subfolders of the folder as well as the folder itself. Ignored if no folder is given, as the whole library is watched then",
+          "message": "フォルダー自体に加えて、そのサブフォルダーも監視します。フォルダーが指定されていない場合は、ライブラリ全体が監視されるため無視されます"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LWZvbGRlcg.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "ポーリング間隔"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LWZvbGRlcg.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "ポーリング間隔（秒）"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LWZvbGRlcg.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum `30`, default `60`)",
+          "message": "ポーリング間隔（秒単位、最小 `30`、デフォルト `60`）"
         },
         "app.U2hhcmVQb2ludA.action.bmV3LXJvdw.display_name": {
           "source": "List item added",
@@ -2006,6 +2234,42 @@
         "app.U2hhcmVQb2ludA.action.bmV3LXJvdw.desc": {
           "source": "Fires when an item is added to a SharePoint list. Uses delta queries, which resume exactly where they left off rather than polling the head of the list",
           "message": "アイテムがSharePointリストに追加されたときにトリガーされます。リストの先頭をポーリングするのではなく、中断した場所から正確に再開するデルタクエリを使用します"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LXJvdw.option.c2l0ZV9pZA.display_name": {
+          "source": "Site",
+          "message": "サイト"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LXJvdw.option.c2l0ZV9pZA.short_desc": {
+          "source": "The SharePoint site",
+          "message": "SharePointサイト"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LXJvdw.option.c2l0ZV9pZA.desc": {
+          "source": "The SharePoint site holding the list",
+          "message": "リストを含む SharePoint サイト"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LXJvdw.option.bGlzdF9pZA.display_name": {
+          "source": "List",
+          "message": "リスト"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LXJvdw.option.bGlzdF9pZA.short_desc": {
+          "source": "The list to watch",
+          "message": "監視するリスト"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LXJvdw.option.bGlzdF9pZA.desc": {
+          "source": "The list to watch for new items",
+          "message": "新しいアイテムを監視するリスト"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LXJvdw.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "ポーリング間隔"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LXJvdw.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "ポーリング間隔（秒）"
+        },
+        "app.U2hhcmVQb2ludA.action.bmV3LXJvdw.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum `30`, default `60`)",
+          "message": "ポーリング間隔（秒単位、最小 `30`、デフォルト `60`）"
         }
       }
     }

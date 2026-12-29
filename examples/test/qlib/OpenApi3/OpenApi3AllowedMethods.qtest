@@ -1,0 +1,131 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires OpenApi3
+%requires HttpServer
+%requires RestHandler
+%requires RestClientIo
+
+%exec-class OpenApi3AllowedMethodsTest
+
+#! The methods of a path are named in upper case, as HTTP methods are case-sensitive (qore#10343)
+class OpenApi3AllowedMethodsTest inherits QUnit::Test {
+    private {
+        OpenApi3Schema schema;
+
+        #! For each path: a method without an operation and those that the path declares, in the order of the document
+        const Paths = {
+            "/one": ("DELETE", ("GET",)),
+            "/several": ("GET", ("PUT", "POST", "PATCH")),
+            "/several/{id}": ("POST", ("GET", "DELETE")),
+        };
+    }
+
+    constructor() : Test("OpenApi3AllowedMethodsTest", "1.0", \ARGV) {
+        addTestCase("error of the schema", \errorTest());
+        addTestCase("405 response", \responseTest());
+        addTestCase("path without operations", \noOperationTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        hash<auto!> paths = {};
+        foreach hash<auto> i in (Paths.pairIterator()) {
+            hash<auto!> item = map {$1.lwr(): {"responses": {"200": {"description": "ok"}}}}, i.value[1];
+            if (i.key =~ /\{id\}/) {
+                item.parameters = ({"name": "id", "in": "path", "required": True, "schema": {"type": "integer"}},);
+            }
+            paths{i.key} = item;
+        }
+        schema = new OpenApi3Schema("", {
+            "openapi": "3.0.3",
+            "info": {"title": "methods", "version": "1"},
+            "paths": paths,
+        });
+    }
+
+    #! Returns the exception that a call raises
+    private static *hash<ExceptionInfo> getException(code c) {
+        try {
+            c();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+    }
+
+    errorTest() {
+        hash<auto> hdr;
+        foreach hash<auto> i in (Paths.pairIterator()) {
+            string path = replace(i.key, "{id}", "1");
+            # the method of the request can be given in any case
+            foreach string method in (i.value[0], i.value[0].lwr()) {
+                foreach *hash<ExceptionInfo> ex in (
+                    getException(sub () { schema.parseRequest(method, path, NOTHING, \hdr); }),
+                    getException(sub () { schema.processRequest(method, path); }),
+                ) {
+                    string label = method + " " + path;
+                    assertEq("INVALID-METHOD", ex.err, label);
+                    assertEq(i.value[1], ex.arg, label + " argument");
+                    assertEq(sprintf("%s %s: no operation defined for this path; known methods: %y", i.value[0], path,
+                        i.value[1]), ex.desc, label + " description");
+                }
+            }
+            foreach string method in (i.value[1]) {
+                assertEq(path, schema.parseRequest(method, path, NOTHING, \hdr).path, method + " " + path);
+                assertEq(path, schema.parseRequest(method.lwr(), path, NOTHING, \hdr).path, "lower case " + method);
+            }
+        }
+    }
+
+    responseTest() {
+        HttpServer server(<HttpServerOptionInfo>{});
+        on_exit server.stop();
+        server.setDefaultHandler("rest", new RestHandler(NOTHING, schema));
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        RestClientIo client({"url": "http://127.0.0.1:" + port, "data": "json", "error_passthru": True});
+        foreach hash<auto> i in (Paths.pairIterator()) {
+            string path = replace(i.key, "{id}", "1");
+            hash<RestResponseInfo> response = client.restDoRequest(i.value[0], path);
+            string label = i.value[0] + " " + path;
+            assertEq(405, response.status_code, label);
+            assertEq(i.value[1].join(","), response.headers.allow, label + " Allow header");
+            assertEq(sprintf("HTTP method %y is not supported with URI path %y; supported methods: %s", i.value[0],
+                path.substr(1), i.value[1].join(",")), response.response_body_raw.toString(), label + " text");
+        }
+    }
+
+    #! A path can have parameters and no operation: no method is allowed, and the Allow header is there, but empty
+    noOperationTest() {
+        foreach string version in (("3.0.3", "3.1.0")) {
+            OpenApi3Schema schema("", {"openapi": version, "info": {"title": "methods", "version": "1"}, "paths": {
+                "/none": {"parameters": ({"name": "q", "in": "query", "schema": {"type": "string"}},)},
+                "/one": {"get": {"responses": {"200": {"description": "ok"}}}},
+            }});
+            hash<auto> hdr;
+            foreach *hash<ExceptionInfo> ex in (
+                getException(sub () { schema.parseRequest("GET", "/none", NOTHING, \hdr); }),
+                getException(sub () { schema.processRequest("GET", "/none"); }),
+            ) {
+                assertEq("INVALID-METHOD", ex.err, version);
+                assertEq((), ex.arg, version + " argument");
+                assertEq("GET /none: no operation defined for this path; known methods: []", ex.desc,
+                    version + " description");
+            }
+
+            HttpServer server(<HttpServerOptionInfo>{});
+            on_exit server.stop();
+            server.setDefaultHandler("rest", new RestHandler(NOTHING, schema));
+            int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+            RestClientIo client({"url": "http://127.0.0.1:" + port, "data": "json", "error_passthru": True});
+            hash<RestResponseInfo> response = client.restDoRequest("GET", "/none");
+            assertEq(405, response.status_code, version + " status");
+            assertTrue(response.headers.hasKey("allow"), version + " has an Allow header");
+            assertEq("", response.headers.allow ?? "", version + " Allow header");
+            assertEq("HTTP method \"GET\" is not supported with URI path \"none\"; supported methods: <none>",
+                response.response_body_raw.toString(), version + " text");
+        }
+    }
+}

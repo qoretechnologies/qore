@@ -77,7 +77,7 @@ public class ZohoInvoiceUpdatePaymentDataProvider inherits ZohoInvoiceDataProvid
 
     #! Returns the request type
     private *AbstractDataProviderType getRequestTypeImpl() {
-        return new ZohoInvoiceCreatePaymentRequestDataType();
+        return new ZohoInvoiceUpdatePaymentRequestDataType();
     }
 
     #! Returns the response type
@@ -87,11 +87,11 @@ public class ZohoInvoiceUpdatePaymentDataProvider inherits ZohoInvoiceDataProvid
 
     #! Makes a request and returns the response
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        string id = request_options.payment_id ?? payment_id;
-        if (!id) {
-            throw "ZOHOINVOICE-ERROR", "payment_id is required for update operation";
-        }
-        hash<auto> response = doPut(sprintf("/customerpayments/%s", id), req);
+        string org_id = getRequiredOrganizationId(getOrganizationIdFromReq(\req));
+        string id = getPathId("payment_id",
+            (remove req.payment_id) ?? request_options.payment_id ?? payment_id,
+            "update");
+        hash<auto> response = doPut("/customerpayments/" + id, req, org_id);
         return response.payment;
     }
 

@@ -53,8 +53,14 @@
 
     Other threads that need the value while it is being built wait for it: their own sandbox's interrupts and limits
     end their wait (the build continues), and they can give a timeout.  If the builder raises an exception, nothing is
-    published, the exception is raised to the caller that ran it, and the next caller builds the value again; the
-    time budget of a caller's call counts the build that it runs.  A builder that needs its own value raises
+    published, the exception is raised to the caller that ran it, and the next caller builds the value again; the time
+    budget of a caller's call counts the build that it runs.  Code that a sandbox governs does not run a failed build of
+    a process-shared value again at once: for one second, and longer after each failure that follows (at most ten
+    seconds), it gets the same error code again, with a description that says when the build is tried again.  Code that
+    no sandbox governs always builds the value, and an error that the calling code's own state can cause (an interrupt,
+    a limit of its sandbox, a cycle of waits or a busy lock) causes no such pause.
+
+    A builder that needs its own value raises
     \c SHARED-INIT-ERROR, which every call that builds the value raises again, and a wait that would close a cycle of
     waits of builders on other threads raises \c SHARED-INIT-CYCLE, which only the order of the threads causes: the
     thread that closes the cycle gets it, and another order of the same calls can succeed.  The cycle check also

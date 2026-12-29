@@ -307,6 +307,10 @@ public class QoreEmbedTextProcessor inherits AbstractDataProviderMLProcessor {
         bool configured = False;
     }
 
+    private discardWindowImpl() {
+        buffer = ();
+    }
+
     private:internal {
         #! The URL parse mode of the code that created or deserialized the processor
         /** The locations of the options, read when the first record is processed, are read in at least this

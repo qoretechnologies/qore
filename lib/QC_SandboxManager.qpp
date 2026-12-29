@@ -1033,7 +1033,9 @@ SandboxManager::copy() {
     of its own does, counts against the limit of the sandbox that governs the code calling into the module, for the
     whole life of the pool (code that submits tasks to it later does not change that sandbox).  Code that runs under
     a composition of sandboxes (see @ref Qore::SandboxManager::callGovernedComposed() "callGovernedComposed()") counts
-    its threads against the limit of each of them.  The thread that calls into the sandbox and the threads of the async I/O controller are not counted.
+    its threads against the limit of each of them.  The thread that calls into the sandbox, the threads
+    of the async I/O controller, and the threads that deliver the events of WebSocket clients and event streams to an
+    application (at most 16 for an isolation domain; see the module \c AsyncSocketIo) are not counted.
 
     Starting a thread at the limit raises \c THREAD-CREATION-FAILURE in the code that starts it.  A thread stops
     counting when it ends, after its data has been released and before its \c "FINISHED" event is published (see
@@ -1776,7 +1778,8 @@ nothing SandboxManager::clearFilesystemSandboxRoot() {
 /** @param allow If @ref Qore::True "True", unlisted paths are allowed; if @ref Qore::False "False" (default), denied
 
     @note The default policy is "deny" for maximum security. Setting this
-    to @ref Qore::True "True" means only explicitly denied paths will be blocked.
+    to @ref Qore::True "True" means only explicitly denied paths will be blocked, and files of the \c proc file system,
+    which only an allowed path in that file system allows (see @ref sandbox_fs_policy).
 
     @note The change governs the next check of everything that the manager governs, also when the manager is in
     use (see @ref sandbox_live_rules "Changing the Rules of a Manager in Use"); use
@@ -3925,8 +3928,11 @@ static bool SandboxManager::isProcessWideRegistrationAllowed() [flags=RET_VALUE_
       changes are not checked (such as \c TreeMap or \c ThreadPool) that the code of a sandbox created; any other
       object of a class of the host that the code of a sandbox created is allowed, and what it holds is checked by
       the same rules.  The same holds for a weak reference that a variable that a closure of the value captured
-      holds, and for a later write of host code to a registered object or captured variable: the value written must
-      itself hold, through a strong reference, the hash or list that a weak reference in it designates.
+      holds, and for a later write of host code to a registered object or captured variable: the value written, or
+      another member of the object written, must hold, through a strong reference, the hash or list that a weak
+      reference in it designates, unless the value replaced held that weak reference already.  It is not enough that
+      another registered value holds the hash or list, and a weak reference to a hash or a list that the code of a
+      sandbox made is refused also if the value holds it (see @ref sandbox_registered_objects).
       Data-only settings and removals (no value or @ref nothing), values carrying only non-sandbox parse-option
       origin restrictions, and host-created values with no sandbox provenance remain allowed for ungoverned callers.
       A closure or call reference of the host's code (a method of an object of a class of the host, for example)
@@ -6059,8 +6065,8 @@ static list<hash<SandboxConfigInfo>> SandboxManager::getGoverningPolicies() [dom
     return rv.release();
 }
 
-//! Registers an internal per-thread scoped value slot owned by the calling trusted library module
-/** @internal Restricted and non-library callers are refused with SANDBOX-ACCESS-ERROR.
+//! Registers an internal per-thread scoped value slot owned by the calling unsandboxed module
+/** @internal Sandboxed and non-module callers are refused with SANDBOX-ACCESS-ERROR.
 */
 static int SandboxManager::registerScopedThreadValueSlot(string name) {
     TempEncodingHelper str(name, QCS_DEFAULT, xsink);
@@ -6071,14 +6077,14 @@ static int SandboxManager::registerScopedThreadValueSlot(string name) {
 }
 
 //! Enters an internal per-thread scoped value bound to the active sandboxed-call barrier depth
-/** @internal Restricted and non-library callers are refused with SANDBOX-ACCESS-ERROR.
+/** @internal Sandboxed and non-module callers are refused with SANDBOX-ACCESS-ERROR.
 */
 static int SandboxManager::enterScopedThreadValue(object helper, int slot_id, auto value) {
     return qore_scoped_val_enter(helper, slot_id, value, xsink);
 }
 
 //! Leaves an internal per-thread scoped value identified by token
-/** @internal Same-thread and cross-thread safe. Restricted and non-library callers are refused with
+/** @internal Same-thread and cross-thread safe. Sandboxed and non-module callers are refused with
     SANDBOX-ACCESS-ERROR.
 */
 static nothing SandboxManager::leaveScopedThreadValue(object helper, int slot_id, int token) {
@@ -6086,7 +6092,7 @@ static nothing SandboxManager::leaveScopedThreadValue(object helper, int slot_id
 }
 
 //! Returns the active internal per-thread scoped value for the given module-owned slot
-/** @internal Restricted and non-library callers are refused with SANDBOX-ACCESS-ERROR.
+/** @internal Sandboxed and non-module callers are refused with SANDBOX-ACCESS-ERROR.
 */
 static auto SandboxManager::getScopedThreadValue(int slot_id) {
     return qore_scoped_val_get(slot_id, xsink);

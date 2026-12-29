@@ -65,6 +65,7 @@ class PineconeTablesTest inherits QUnit::Test {
         addTestCase("host routing through table and action siblings", \routingTest());
         addTestCase("complete vector scans, native filters and residual limits", \vectorTest());
         addTestCase("document projection, full-record fetches and writes", \documentTest());
+        addTestCase("a record under the key of another one", \identityTest());
         addTestCase("scope and identity-specific control-plane writes", \scopeTest());
         addTestCase("dynamic metadata filter language", \filterTest());
         if (LiveProvider::get("pinecone", "PINECONE_TABLE_PHASE") && LiveProvider::get("pinecone", "PINECONE_APIKEY")) {
@@ -159,6 +160,38 @@ class PineconeTablesTest inherits QUnit::Test {
         t.createRecord({"id": "v3", "values": (1.0, 0.0), "metadata": {"kind": "created"}}, {"index": "test"});
         assertEq("created", PineconeTableClient::log.requests[8].body.vectors[0].metadata.kind);
         assertNothing(PineconeTableClient::log.requests[8].body.vectors[0].setMetadata);
+    }
+    # Pinecone returns a map with the ID as the key; the record under it must have the same ID (qore#10169)
+    private identityTest() {
+        foreach hash<auto> i in ({
+            "vectors": {"id": "id", "set": {"metadata": {"kind": "new"}}, "record": {"values": (0.0, 1.0)}},
+            "documents": {"id": "_id", "set": {"fields": {"title": "new"}}, "record": {"title": "old"}},
+        }.pairIterator()) {
+            hash<auto> cond = {i.value.id: "a"};
+            # the host of the index is asked for first
+            hash<auto> host = {"name": "test", "host": "test.svc.pinecone.io"};
+            hash<auto> scope = {"index": "test", "namespace": "n"};
+            foreach string key in (("a", "b")) {
+                hash<auto> answer = {i.key: {"a": i.value.record + {i.value.id: key}}, "namespace": "__default__"};
+                foreach bool update in (True, False) {
+                    string label = sprintf("%s: %s: %s", i.key, key, update ? "update" : "delete");
+                    AbstractDataProvider t = root((host, answer, {})).getChildProviderPath("tables/" + i.key);
+                    code act = int sub () {
+                        return update ? t.updateRecords(i.value.set, cond, scope) : t.deleteRecords(cond, scope);
+                    };
+                    if (key == "a") {
+                        assertEq(1, act(), label);
+                        assertEq(3, PineconeTableClient::log.requests.size(), label);
+                    } else {
+                        assertThrows(update ? "UPDATE-RECORDS-ERROR" : "DELETE-RECORDS-ERROR",
+                            sprintf("nothing was written.*table \"%s\".*\"%s\" \"a\"$", i.key, i.value.id), act,
+                            NOTHING, label);
+                        # only the host and the read
+                        assertEq(2, PineconeTableClient::log.requests.size(), label);
+                    }
+                }
+            }
+        }
     }
     private documentTest() {
         hash<auto> record = {"_id": "d1", "title": "Report", "category": "finance"};

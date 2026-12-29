@@ -1,12 +1,14 @@
 openapi: "3.1.0"
 info:
   title: "Gateway REST API"
-  version: "5.10.0"
+  version: "10.90.0"
 tags:
 - name: "AccountService"
 - name: "DeploymentService"
+- name: "EvalService"
 - name: "Gateway"
 - name: "ModelService"
+- name: "SignalService"
 - name: "TrainingService"
 paths:
   /v1/accounts:
@@ -14,7 +16,7 @@ paths:
       summary: "List Accounts"
       operationId: "Gateway_ListAccounts"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -59,7 +61,7 @@ paths:
       summary: "Get Account"
       operationId: "Gateway_GetAccount"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -85,7 +87,7 @@ paths:
       summary: "Distinct filter values for an account/time range (serverless + dedicated; for FE, separate -yet mirrors GetAccountUsage)."
       operationId: "Gateway_GetAccountUsageFilterOptions"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -129,7 +131,7 @@ paths:
       summary: "List User Audit Logs"
       operationId: "Gateway_ListAuditLogs"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -164,19 +166,19 @@ paths:
           type: "integer"
           format: "int32"
       - name: "pageToken"
-        description: "A page token, received from a previous ListAuditLogs call. Provide this\nto retrieve the subsequent page. When paginating, all other parameters\nprovided to ListAuditLogs must match the call that provided the page\ntoken."
+        description: "A page token, received from a previous ListAuditLogs call. Provide this\nto retrieve the subsequent page. When paginating, all other parameters\nprovided to ListAuditLogs must match the call that provided the page\ntoken, except that `version` may be left at VERSION_UNSPECIFIED when\ncontinuing a V2 read."
         in: "query"
         required: false
         schema:
           type: "string"
       - name: "filter"
-        description: "Optional. An AIP-160 filter expression (https://google.aip.dev/160) over the fields `message`, `resource`, `email`, `api_key_id`, `event_type`, and `target_api_key_id`. Use `=` for an exact match and `:` for a substring match, for example `email=\"user@example.com\"` or `message:\"Create\"`."
+        description: "Unused but required to use existing ListRequest functionality."
         in: "query"
         required: false
         schema:
           type: "string"
       - name: "orderBy"
-        description: "Unused. Audit log entries are always returned ordered by timestamp descending (newest first)."
+        description: "Unused but required to use existing ListRequest functionality."
         in: "query"
         required: false
         schema:
@@ -187,6 +189,17 @@ paths:
         required: false
         schema:
           type: "string"
+      - name: "version"
+        description: "The audit log version to read. Defaults to VERSION_UNSPECIFIED. Any other\nvalue is rejected with INVALID_ARGUMENT. A page_token can only be used\nwith the version that issued it, except that VERSION_UNSPECIFIED\ncontinues a V2 read; a mismatch is rejected with INVALID_ARGUMENT.\n\n - VERSION_UNSPECIFIED: The account's default version.\n - V1: The original audit log format, with RPC method names such as\n`CreateDeployment`. Requires audit logs to be enabled for the account;\notherwise PERMISSION_DENIED.\n - V2: Canonical audit events, with `event_type` names such as\n`deployment.created` and the `api_key_id` and `target_api_key_id`\nfields, which can also be filtered on. Returns UNIMPLEMENTED when\nversion 2 is not yet available."
+        in: "query"
+        required: false
+        schema:
+          type: "string"
+          enum:
+          - "VERSION_UNSPECIFIED"
+          - "V1"
+          - "V2"
+          default: "VERSION_UNSPECIFIED"
       - name: "account_id"
         in: "path"
         required: true
@@ -200,7 +213,7 @@ paths:
       summary: "List Batch Inference Jobs"
       operationId: "Gateway_ListBatchInferenceJobs"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -250,7 +263,7 @@ paths:
       summary: "Create Batch Inference Job"
       operationId: "Gateway_CreateBatchInferenceJob"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -282,7 +295,7 @@ paths:
       summary: "Get Batch Inference Job"
       operationId: "Gateway_GetBatchInferenceJob"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -313,7 +326,7 @@ paths:
       summary: "Delete Batch Inference Job"
       operationId: "Gateway_DeleteBatchInferenceJob"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -340,7 +353,7 @@ paths:
       summary: "Get billing summary information for an account"
       operationId: "Gateway_GetBillingSummary"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -379,39 +392,12 @@ paths:
           type: "string"
       tags:
       - "Gateway"
-  /v1/accounts/{account_id}/usageCosts:query:
-    post:
-      summary: "Query grouped usage cost subtotals for an account."
-      description: "Returns rated dollar subtotals for usage over a time range, grouped by up to two of: HOUR, DAY, MODEL, USER, or API_KEY. Unlike `GET /billingUsage` (metered quantities) and `GET /billing/summary` (line items by billing category), this endpoint returns *rated costs* broken down by caller-supplied dimensions, with pagination and an account-wide `subtotal`. Requires account administrator access for `ACCOUNT` scope; `SELF` scope returns costs for the authenticated principal only."
-      operationId: "Gateway_QueryUsageCosts"
-      responses:
-        200:
-          description: "A successful response."
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/gatewayQueryUsageCostsResponse"
-      parameters:
-      - name: "account_id"
-        in: "path"
-        required: true
-        description: "The Account Id"
-        schema:
-          type: "string"
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/gatewayGatewayQueryUsageCostsBody"
-        required: true
-      tags:
-      - "Gateway"
   /v1/accounts/{account_id}/billingSettings:
     get:
       summary: "Returns the singleton BillingSettings for the given account."
       operationId: "Gateway_GetBillingSettings"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -437,7 +423,7 @@ paths:
       summary: "Get Account Usage"
       operationId: "Gateway_GetAccountUsage"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -504,7 +490,7 @@ paths:
       summary: "List Datasets"
       operationId: "Gateway_ListDatasets"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -554,7 +540,7 @@ paths:
       summary: "Create Dataset"
       operationId: "Gateway_CreateDataset"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -580,7 +566,7 @@ paths:
       summary: "Get Dataset"
       operationId: "Gateway_GetDataset"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -611,7 +597,7 @@ paths:
       summary: "Update Dataset"
       operationId: "Gateway_UpdateDataset"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -701,7 +687,7 @@ paths:
       summary: "Delete Dataset"
       operationId: "Gateway_DeleteDataset"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -728,7 +714,7 @@ paths:
       summary: "Get Dataset Download Endpoint"
       operationId: "Gateway_GetDatasetDownloadEndpoint"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -766,7 +752,7 @@ paths:
       summary: "Get Dataset Upload Endpoint"
       operationId: "Gateway_GetDatasetUploadEndpoint"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -797,7 +783,7 @@ paths:
     post:
       operationId: "Gateway_SplitDataset"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -829,7 +815,7 @@ paths:
       summary: "Validate Dataset Upload"
       operationId: "Gateway_ValidateDatasetUpload"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -862,7 +848,7 @@ paths:
       summary: "List LoRAs"
       operationId: "Gateway_ListDeployedModels"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -912,7 +898,7 @@ paths:
       summary: "Load LoRA"
       operationId: "Gateway_CreateDeployedModel"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -944,7 +930,7 @@ paths:
       summary: "Get LoRA"
       operationId: "Gateway_GetDeployedModel"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -975,7 +961,7 @@ paths:
       summary: "Update LoRA"
       operationId: "Gateway_UpdateDeployedModel"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -1009,6 +995,10 @@ paths:
                   type: "string"
                   format: "date-time"
                   description: "The creation time of the resource."
+                  readOnly: true
+                createdBy:
+                  type: "string"
+                  description: "The email address of the user who created this deployed model."
                   readOnly: true
                 model:
                   type: "string"
@@ -1047,7 +1037,7 @@ paths:
       summary: "Unload LoRA"
       operationId: "Gateway_DeleteDeployedModel"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -1074,7 +1064,7 @@ paths:
       summary: "List Deployment Shapes"
       operationId: "Gateway_ListDeploymentShapes"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -1131,7 +1121,7 @@ paths:
       summary: "Get Deployment Shape"
       operationId: "Gateway_GetDeploymentShape"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -1169,7 +1159,7 @@ paths:
       summary: "List Deployment Shapes Versions"
       operationId: "Gateway_ListDeploymentShapeVersions"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -1226,7 +1216,7 @@ paths:
       summary: "Get Deployment Shape Version"
       operationId: "Gateway_GetDeploymentShapeVersion"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -1264,7 +1254,7 @@ paths:
       summary: "List Deployments"
       operationId: "Gateway_ListDeployments"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -1320,7 +1310,7 @@ paths:
       summary: "Create Deployment"
       operationId: "Gateway_CreateDeployment"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -1334,7 +1324,7 @@ paths:
         schema:
           type: "boolean"
       - name: "disableSpeculativeDecoding"
-        description: "By default, a deployment will use the speculative decoding settings from\nthe base model. If true, this will disable speculative decoding."
+        description: "Omission inherits the deployment shape's speculation default, then model defaults.\nTrue disables drafting. False allows shape/model defaults to apply."
         in: "query"
         required: false
         schema:
@@ -1363,6 +1353,12 @@ paths:
         required: false
         schema:
           type: "boolean"
+      - name: "acceptShapelessRisk"
+        description: "Explicit opt-out of deployment shapes, allowing a custom config directly.\nMutually exclusive with setting deployment.deployment_shape. Warning:\nshapeless deployments skip pre-validated configurations and are much more\nlikely to fail at creation. Currently accepted but not enforced."
+        in: "query"
+        required: false
+        schema:
+          type: "boolean"
       - name: "account_id"
         in: "path"
         required: true
@@ -1383,7 +1379,7 @@ paths:
       summary: "Get Deployment"
       operationId: "Gateway_GetDeployment"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -1414,7 +1410,7 @@ paths:
       summary: "Update Deployment"
       operationId: "Gateway_UpdateDeployment"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -1456,10 +1452,6 @@ paths:
                   format: "date-time"
                   description: "The creation time of the deployment."
                   readOnly: true
-                expireTime:
-                  type: "string"
-                  format: "date-time"
-                  description: "Deprecated: This field is deprecated and no longer causes auto-deletion.\nThe time at which this deployment will automatically be deleted."
                 purgeTime:
                   type: "string"
                   format: "date-time"
@@ -1469,6 +1461,10 @@ paths:
                   type: "string"
                   format: "date-time"
                   description: "The time at which the resource will be soft deleted."
+                  readOnly: true
+                createdBy:
+                  type: "string"
+                  description: "The email address of the user who created this deployment."
                   readOnly: true
                 state:
                   $ref: "#/components/schemas/gatewayDeploymentState"
@@ -1482,7 +1478,7 @@ paths:
                   type: "object"
                   additionalProperties:
                     type: "string"
-                  description: "Annotations to identify deployment properties.\nKey/value pairs may be used by external tools or other services.\nThe \"image-tag-reason\" key is redacted from API responses for non-superuser principals."
+                  description: "Annotations to identify deployment properties.\nKey/value pairs may be used by external tools or other services.\nResponses to regular account users include only customer-owned tags with keys under the \"custom/\" prefix."
                 minReplicaCount:
                   type: "integer"
                   format: "int32"
@@ -1494,7 +1490,7 @@ paths:
                 maxWithRevocableReplicaCount:
                   type: "integer"
                   format: "int32"
-                  description: "max_with_revocable_replica_count is max replica count including revocable capacity.\nThe max revocable capacity will be max_with_revocable_replica_count - max_replica_count."
+                  description: "Deprecated: revocable deployment capacity is no longer supported.\nExisting deployments may clear this field by setting it to 0."
                 desiredReplicaCount:
                   type: "integer"
                   format: "int32"
@@ -1522,7 +1518,7 @@ paths:
                 maxConcurrencyPerReplica:
                   type: "integer"
                   format: "int32"
-                  description: "The maximum number of concurrent (in-flight) requests a single replica\nwill accept before shedding load. Requests that arrive while a replica is\nalready at this limit are rejected early with HTTP 429 instead of\nqueueing — a per-replica admission gate for controlling tail latency.\nWhen unset (0), the platform default is used."
+                  description: "The maximum number of concurrent (in-flight) requests a single replica\nwill accept before shedding load. Requests that arrive while a replica is\nalready at this limit are rejected early with HTTP 429 instead of\nqueueing — a per-replica admission gate for controlling tail latency.\nAvailability depends on the deployment configuration. Use\nvalidateOnly=true to validate support without creating a deployment.\nUnsupported configurations reject non-zero values.\nWhen unset (0), the platform default is used."
                 cluster:
                   type: "string"
                   description: "If set, this deployment is deployed to a cloud-premise cluster."
@@ -1533,10 +1529,10 @@ paths:
                 draftTokenCount:
                   type: "integer"
                   format: "int32"
-                  description: "The number of candidate tokens to generate per step for speculative\ndecoding.\nDefault is the base model's draft_token_count. Set\nCreateDeploymentRequest.disable_speculative_decoding to false to disable\nthis behavior."
+                  description: "The number of candidate tokens to generate per step for speculative\ndecoding.\nDefaults from the base model or its compatible in-checkpoint drafter. Set\nCreateDeploymentRequest.disable_speculative_decoding to true to disable\nthis defaulting behavior."
                 draftModel:
                   type: "string"
-                  description: "The draft model name for speculative decoding. e.g. accounts/fireworks/models/my-draft-model\nIf empty, speculative decoding using a draft model is disabled.\nDefault is the base model's default_draft_model. Set\nCreateDeploymentRequest.disable_speculative_decoding to false to disable\nthis behavior."
+                  description: "The draft model name for speculative decoding. e.g.\naccounts/fireworks/models/my-draft-model, or the in-checkpoint literals\n\"mtp\" or \"dspark\".\nIf empty, defaults from the base model or auto-selects a compatible\nin-checkpoint drafter. Set\nCreateDeploymentRequest.disable_speculative_decoding to true to disable\nthis defaulting behavior."
                 ngramSpeculationLength:
                   type: "integer"
                   format: "int32"
@@ -1596,13 +1592,13 @@ paths:
                   description: "Allows up to 1 addon at a time to be loaded, and will merge it into the base model."
                 deploymentShape:
                   type: "string"
-                  description: "The name of the deployment shape that this deployment is using.\nOn the server side, this will be replaced with the deployment shape version name."
+                  description: "The name of the deployment shape that this deployment is using.\nOn the server side, this will be replaced with the deployment shape version name.\n\nOn create, may also be \"default\": the server picks a default validated\nshape version for the base model.\n\nPrefer this over manual accelerator_type/accelerator_count sizing; use\nMatchDeploymentShapeVersions to find a compatible shape for a model."
                 activeModelVersion:
                   type: "string"
-                  description: "The model version that is currently active and applied to running replicas of a deployment."
+                  description: "Deprecated: the model-version rollout path has no production usage.\nThe model version that is currently active and applied to running replicas of a deployment."
                 targetModelVersion:
                   type: "string"
-                  description: "The target model version that is being rolled out to the deployment.\nIn a ready steady state, the target model version is the same as the active model version."
+                  description: "Deprecated: the model-version rollout path has no production usage.\nThe target model version that is being rolled out to the deployment.\nIn a ready steady state, the target model version is the same as the active model version."
                 replicaStats:
                   $ref: "#/components/schemas/gatewayReplicaStats"
                   description: "Per-replica deployment status counters. Provides visibility into the deployment process\nby tracking replicas in different stages of the deployment lifecycle."
@@ -1613,15 +1609,37 @@ paths:
                 pricingPlanId:
                   type: "string"
                   description: "Optional pricing plan ID for custom billing configuration.\nIf set, this deployment will use the pricing plan's billing rules\ninstead of default billing behavior."
+                hideAcceleratorCount:
+                  type: "boolean"
+                  description: "Whether to hide the accelerator count and type for deployment.\nOutput-only signal used by the console to hide infra details; setting it\nis restricted to superusers."
                 hotLoadTrainerJob:
                   type: "string"
                   title: "Trainer job whose hot_load_bucket_url this deployment should use.\nAt creation, the trainer's bucket URL is copied into this deployment's\nhot_load_bucket_url. The deployment continues working after the trainer\nis deleted (snapshot-at-creation semantics).\nFormat: accounts/{account}/rlorTrainerJobs/{job}"
+                hideReplicaCount:
+                  type: "boolean"
+                  description: "Whether to hide the replica count and related stats for the deployment.\nOutput-only signal used by the console to hide infra details; setting it\nis restricted to superusers."
                 hotLoadTransitionType:
                   $ref: "#/components/schemas/DeploymentHotLoadTransitionType"
                   description: "Controls hot-load reload semantics for this deployment.\nASYNC (default when enable_hot_load is set) pauses the generator/prefiller\nmid-flight and skips draining in-flight requests during hot load.\nSYNC drains in-flight requests before applying the new model."
                 preemptible:
                   type: "boolean"
                   description: "When true, this deployment runs as preemptible."
+                reservationTarget:
+                  type: "string"
+                  description: "If specified, this deployment will consume from the specified reservation.\nIf not specified, the deployment consume non-targeted reservations or use the on-demand pool."
+                tenantId:
+                  type: "string"
+                  description: "Opaque Microsoft Foundry tenant ID associated with this single-tenant PTU\ndeployment. May be set only for deployments in accounts/msft-foundry-prod\nand is immutable after creation. When omitted for that account, it defaults\nto `msft-foundry-prod`. Customer-specific values must start with the\n`msft-foundry-prod-` prefix."
+                supportsAutoscaling:
+                  type: "boolean"
+                  description: "Whether the deployment's engine is autoscaling-eligible (not whether an\nautoscaling policy is set). Derived from `engine`, which is superuser-only."
+                  readOnly: true
+                rateLimitLoadTargets:
+                  type: "object"
+                  additionalProperties:
+                    type: "number"
+                    format: "float"
+                  description: "Map of load metric names to the thresholds used for dedicated-deployment\nrate limiting. Keys and values use the same units as\nautoscaling_policy.load_targets so the two thresholds can be compared.\nAn empty map disables dedicated-deployment rate limiting."
               title: "The properties of the deployment being updated. `deployment.name` must\nbe populated with the updated resource's name."
               required:
               - "baseModel"
@@ -1633,7 +1651,7 @@ paths:
       summary: "Delete Deployment"
       operationId: "Gateway_DeleteDeployment"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -1672,7 +1690,7 @@ paths:
       summary: "Get ledger"
       operationId: "Gateway_GetLedger"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -1697,7 +1715,7 @@ paths:
       summary: "Reset ledger for hot load"
       operationId: "Gateway_ResetLedger"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -1724,7 +1742,7 @@ paths:
       summary: "List Deployment Shards"
       operationId: "Gateway_ListDeploymentShards"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -1781,7 +1799,7 @@ paths:
       summary: "Get termination message from deployment"
       operationId: "Gateway_GetTerminationMessage"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -1807,7 +1825,7 @@ paths:
       summary: "Get Deployment Metrics (Deprecated)"
       operationId: "Gateway_GetDeploymentMetrics"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -1845,7 +1863,7 @@ paths:
       summary: "Scale Deployment to a specific number of replicas or to zero"
       operationId: "Gateway_ScaleDeployment"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -1878,7 +1896,7 @@ paths:
       summary: "Undelete Deployment"
       operationId: "Gateway_UndeleteDeployment"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -1909,7 +1927,7 @@ paths:
     get:
       operationId: "Gateway_ListDpoJobs"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -1964,7 +1982,7 @@ paths:
     post:
       operationId: "Gateway_CreateDpoJob"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -1995,7 +2013,7 @@ paths:
     get:
       operationId: "Gateway_GetDpoJob"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -2025,7 +2043,7 @@ paths:
     delete:
       operationId: "Gateway_DeleteDpoJob"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -2052,7 +2070,7 @@ paths:
       summary: "Cancel Dpo Job"
       operationId: "Gateway_CancelDpoJob"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -2084,7 +2102,7 @@ paths:
     get:
       operationId: "Gateway_GetDpoJobMetricsFileEndpoint"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -2110,7 +2128,7 @@ paths:
       summary: "Resume Dpo Job"
       operationId: "Gateway_ResumeDpoJob"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -2142,7 +2160,7 @@ paths:
       summary: "List Evaluation Jobs"
       operationId: "Gateway_ListEvaluationJobs"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -2188,7 +2206,7 @@ paths:
       summary: "Create Evaluation Job"
       operationId: "Gateway_CreateEvaluationJob"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -2214,7 +2232,7 @@ paths:
       summary: "Get Evaluation Job"
       operationId: "Gateway_GetEvaluationJob"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -2245,7 +2263,7 @@ paths:
       summary: "Delete Evaluation Job"
       operationId: "Gateway_DeleteEvaluationJob"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -2272,7 +2290,7 @@ paths:
       summary: "Get Evaluation Job execution logs (stream log endpoint + tracing IDs)."
       operationId: "Gateway_GetEvaluationJobExecutionLogEndpoint"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -2298,7 +2316,7 @@ paths:
       summary: "List Evaluations"
       operationId: "Gateway_ListEvaluations"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -2344,7 +2362,7 @@ paths:
       summary: "Create Evaluation"
       operationId: "Gateway_CreateEvaluation"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -2370,7 +2388,7 @@ paths:
       summary: "Get Evaluation"
       operationId: "Gateway_GetEvaluation"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -2401,7 +2419,7 @@ paths:
       summary: "TODO: Add Update Evaluation\nUpdate Evaluation\nrpc UpdateEvaluation(UpdateEvaluationRequest) returns (Evaluation) {\n  option (google.api.http) = {\n    patch: \"/v1/{evaluation.name=accounts/*/evaluations/*}\"\n    body: \"evaluation\"\n  };\n}\nDelete Evaluation"
       operationId: "Gateway_DeleteEvaluation"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -2428,7 +2446,7 @@ paths:
       summary: "Preview an evaluation with sample data"
       operationId: "Gateway_PreviewEvaluation"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -2460,7 +2478,7 @@ paths:
       summary: "Validate evaluation assertions"
       operationId: "Gateway_ValidateAssertions"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -2487,7 +2505,7 @@ paths:
       description: "Lists all evaluators for an account with pagination support."
       operationId: "Gateway_ListEvaluators"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -2535,7 +2553,7 @@ paths:
       description: "Retrieves an evaluator by name. Use this to monitor build progress after\ncreation (**step 6** in the [Create Evaluator](/api-reference/create-evaluator) workflow).\n\nPossible states:\n\n- `BUILDING` - Environment is being prepared\n- `ACTIVE` - Evaluator is ready to use\n- `BUILD_FAILED` - Check build logs via [Get Evaluator Build Log Endpoint](/api-reference/get-evaluator-build-log-endpoint)"
       operationId: "Gateway_GetEvaluator"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -2567,7 +2585,7 @@ paths:
       description: "Updates evaluator metadata (display_name, description, default_dataset).\nChanging `requirements` or `entry_point` triggers a rebuild. To upload new\nsource code, set `prepare_code_upload: true` then follow the upload flow."
       operationId: "Gateway_UpdateEvaluator"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -2636,7 +2654,7 @@ paths:
                   type: "string"
                   title: "Commit hash of this evaluator from the user's original codebase"
                 source:
-                  $ref: "#/components/schemas/EvaluatorSource"
+                  $ref: "#/components/schemas/gatewayEvaluatorSource"
                   description: "Source information for the evaluator codebase."
                 defaultDataset:
                   type: "string"
@@ -2655,7 +2673,7 @@ paths:
       description: "Deletes an evaluator and its associated versions and build artifacts."
       operationId: "Gateway_DeleteEvaluator"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -2682,7 +2700,7 @@ paths:
       summary: "List Evaluator Revisions"
       operationId: "Gateway_ListEvaluatorVersions"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -2736,7 +2754,7 @@ paths:
       summary: "CRUD APIs for evaluator revisions (AIP-162).\nGet Evaluator Revision"
       operationId: "Gateway_GetEvaluatorVersion"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -2773,7 +2791,7 @@ paths:
       summary: "Delete Evaluator Revision (deletes alias if name is an alias per AIP-162)"
       operationId: "Gateway_DeleteEvaluatorVersion"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -2806,7 +2824,7 @@ paths:
       summary: "Alias Evaluator Revision - assign or update a user-specified alias"
       operationId: "Gateway_AliasEvaluatorVersion"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -2844,7 +2862,7 @@ paths:
       summary: "Rollback Evaluator to a specific revision"
       operationId: "Gateway_RollbackEvaluator"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -2883,7 +2901,7 @@ paths:
       description: "Returns a signed URL to download the evaluator's build logs. Useful for\ndebugging `BUILD_FAILED` state."
       operationId: "Gateway_GetEvaluatorBuildLogEndpoint"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -2916,7 +2934,7 @@ paths:
       description: "Returns a signed URL to download the evaluator's source code archive.\nUseful for debugging or reviewing the uploaded code."
       operationId: "Gateway_GetEvaluatorSourceCodeEndpoint"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -2949,7 +2967,7 @@ paths:
       description: "Returns signed URLs for uploading evaluator source code (**step 3** in the\n[Create Evaluator](/api-reference/create-evaluator) workflow). After receiving\nthe signed URL, upload your `.tar.gz` archive using HTTP `PUT` with\n`Content-Type: application/octet-stream` header."
       operationId: "Gateway_GetEvaluatorUploadEndpoint"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -2982,7 +3000,7 @@ paths:
       description: "Triggers server-side validation of the uploaded source code (**step 5** in\nthe [Create Evaluator](/api-reference/create-evaluator) workflow). The server\nextracts and processes the archive, then builds the evaluator environment.\nPoll [Get Evaluator](/api-reference/get-evaluator) to monitor progress."
       operationId: "Gateway_ValidateEvaluatorUpload"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -3014,7 +3032,7 @@ paths:
     post:
       operationId: "Gateway_PreviewEvaluator"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -3041,7 +3059,7 @@ paths:
       description: "Creates a custom evaluator for scoring model outputs. Evaluators use the\n[Eval Protocol](https://evalprotocol.io) to define test cases, run model\ninference, and score responses. They are used with evaluation jobs and\nReinforcement Fine-Tuning (RFT).\n\n## Source Code Requirements\n\nYour project should contain:\n- `requirements.txt` - Python dependencies for your evaluator\n- `test_*.py` - Pytest test file(s) with\n  [`@evaluation_test`](https://evalprotocol.io/reference/evaluation-test)\n  decorated functions\n- Any additional code/modules your evaluator needs\n\n## Workflow\n\n**Recommended:** Use the [`ep upload`](https://evalprotocol.io/reference/cli#ep-upload)\nCLI command to handle all these steps automatically.\n\nIf using the API directly:\n\n1. Call this endpoint to create the evaluator resource\n2. Package your source directory as a `.tar.gz` (respecting `.gitignore`)\n3. Call [Get Evaluator Upload Endpoint](/api-reference/get-evaluator-upload-endpoint) to get a signed upload URL\n4. `PUT` the tar.gz file to the signed URL\n5. Call [Validate Evaluator Upload](/api-reference/validate-evaluator-upload) to trigger server-side validation\n6. Poll [Get Evaluator](/api-reference/get-evaluator) until ready\n\nOnce active, reference the evaluator in [Create Evaluation Job](/api-reference/create-evaluation-job) or [Create Reinforcement Fine-tuning Job](/api-reference/create-reinforcement-fine-tuning-job)."
       operationId: "Gateway_CreateEvaluatorV2"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -3067,7 +3085,7 @@ paths:
       summary: "List Models"
       operationId: "Gateway_ListModels"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -3117,7 +3135,7 @@ paths:
       summary: "Create Model"
       operationId: "Gateway_CreateModel"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -3143,7 +3161,7 @@ paths:
       summary: "Get Model"
       operationId: "Gateway_GetModel"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -3174,7 +3192,7 @@ paths:
       summary: "Update Model"
       operationId: "Gateway_UpdateModel"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -3210,6 +3228,10 @@ paths:
                   format: "date-time"
                   description: "The creation time of the model."
                   readOnly: true
+                createdBy:
+                  type: "string"
+                  description: "The email address of the user who created this model."
+                  readOnly: true
                 state:
                   $ref: "#/components/schemas/gatewayModelState"
                   description: "The state of the model."
@@ -3219,7 +3241,7 @@ paths:
                   description: "Contains detailed message when the last model operation fails."
                   readOnly: true
                 kind:
-                  $ref: "#/components/schemas/ModelKind"
+                  $ref: "#/components/schemas/gatewayModelKind"
                   description: "The kind of model.\nIf not specified, the default is HF_PEFT_ADDON."
                 githubUrl:
                   type: "string"
@@ -3262,7 +3284,7 @@ paths:
                   readOnly: true
                 defaultDraftModel:
                   type: "string"
-                  description: "The default draft model to use when creating a deployment. If empty,\nspeculative decoding is disabled by default."
+                  description: "The default draft model to use when creating a deployment. May be a model\nresource name or the in-checkpoint literals \"mtp\" or \"dspark\". A deployment\nmay still auto-select a compatible in-checkpoint drafter when this is empty."
                 defaultDraftTokenCount:
                   type: "integer"
                   format: "int32"
@@ -3284,10 +3306,6 @@ paths:
                 calibrated:
                   type: "boolean"
                   description: "If true, the model is calibrated and can be deployed to non-FP16 precisions."
-                  readOnly: true
-                tunable:
-                  type: "boolean"
-                  description: "Deprecated: V1 training stack only — LoRA only, limited architecture support.\nIf the model has use_training_v2=true, use supervised_lora_tunable and\nsupervised_full_parameter_tunable instead."
                   readOnly: true
                 supportsLora:
                   type: "boolean"
@@ -3321,24 +3339,20 @@ paths:
                   type: "boolean"
                   description: "If true, the model has a serverless deployment."
                   readOnly: true
+                supportsServerlessTraining:
+                  type: "boolean"
+                  description: "Whether this model supports serverless SFT and optional generation evaluation.\nAccount eligibility and capacity are checked when creating a job."
+                  readOnly: true
                 useTrainingV2:
                   type: "boolean"
                   description: "If true, SFT jobs for this base model use service-mode (StatefulSet +\norchestration sidecar) instead of the legacy batch Job path."
                 supervisedLoraTunable:
                   type: "boolean"
-                  description: "V2 only. Whether the model supports LoRA supervised fine-tuning and DPO (lora_rank > 0).\nTrue when a validated LORA_TRAINER training shape exists."
-                  readOnly: true
-                supervisedFullParameterTunable:
-                  type: "boolean"
-                  description: "V2 only. Whether the model supports full-parameter supervised fine-tuning and DPO (lora_rank = 0).\nTrue when a validated POLICY_TRAINER training shape exists."
+                  description: "V2 only. Whether the model supports LoRA supervised fine-tuning and DPO (lora_rank > 0).\nTrue when a validated LORA_TRAINER training shape exists, or when this model\nsupports serverless training."
                   readOnly: true
                 rlLoraTunable:
                   type: "boolean"
                   description: "V2 only. Whether the model supports LoRA reinforcement learning (lora_rank > 0).\nTrue when a validated LORA_TRAINER training shape exists plus a deployment shape."
-                  readOnly: true
-                rlFullParameterTunable:
-                  type: "boolean"
-                  description: "V2 only. Whether the model supports full-parameter reinforcement learning (lora_rank = 0).\nTrue when validated POLICY_TRAINER + LORA_TRAINER training shapes exist plus a deployment shape."
                   readOnly: true
                 encryptionState:
                   $ref: "#/components/schemas/gatewayEncryptionState"
@@ -3351,6 +3365,22 @@ paths:
                     $ref: "#/components/schemas/gatewayServerlessMode"
                   description: "The serverless modes this base model is available on — the serverless read\nshape. Populated on read (e.g. the serverless catalog read path); one entry\nper serving mode. Empty for non-serverless models."
                   readOnly: true
+                enableVisionEncoderTuning:
+                  type: "boolean"
+                  description: "Whether managed SFT can apply LoRA to the language model and vision encoder.\nDerived on read from approved, validated public training shapes, including\ncompatible shapes for uploaded models and the base model of PEFT addons.\nJob creation still validates the requested context length and other settings."
+                  readOnly: true
+                supportsServerlessLora:
+                  type: "boolean"
+                  description: "Whether LoRA adapters can be loaded onto serverless for this base model,\nor for a LoRA addon's base model. True when a shared serverless LoRA host\nserves the base model. Account eligibility and capacity are checked at\nload time."
+                  readOnly: true
+                rewardModelDetails:
+                  $ref: "#/components/schemas/gatewayRewardModelDetails"
+                  description: "Immutable trained targets for a reward model,\nreadable only by its owning account and administrators."
+                  readOnly: true
+                uploadValidation:
+                  $ref: "#/components/schemas/gatewayUploadValidation"
+                  description: "Details from the most recent upload validation. Unset until the model is\nfirst validated, and cleared when a new validation starts."
+                  readOnly: true
               title: "The properties of the model being updated. `model.name` must\nbe populated with the updated resource's name."
         description: "The properties of the model being updated. `model.name` must\nbe populated with the updated resource's name."
         required: true
@@ -3360,7 +3390,7 @@ paths:
       summary: "Delete Model"
       operationId: "Gateway_DeleteModel"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -3387,7 +3417,7 @@ paths:
       summary: "CRUD APIs for model versions.\nCreate Model Version"
       operationId: "Gateway_CreateModelVersion"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -3424,7 +3454,7 @@ paths:
       summary: "Deploy Model Version"
       operationId: "Gateway_DeployModelVersion"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -3462,7 +3492,7 @@ paths:
       summary: "Returns the number of model versions."
       operationId: "Gateway_GetModelVersionCount"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -3488,7 +3518,7 @@ paths:
       summary: "Get Model Download Endpoint"
       operationId: "Gateway_GetModelDownloadEndpoint"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -3520,7 +3550,7 @@ paths:
       summary: "Get Model Upload Endpoint"
       operationId: "Gateway_GetModelUploadEndpoint"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -3552,7 +3582,7 @@ paths:
       summary: "Transfer model from S3 to GCP storage"
       operationId: "Gateway_ImportModel"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -3584,7 +3614,7 @@ paths:
       summary: "Prepare Model for different precisions"
       operationId: "Gateway_PrepareModel"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -3617,7 +3647,7 @@ paths:
       summary: "Validate Model Upload"
       operationId: "Gateway_ValidateModelUpload"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -3631,7 +3661,7 @@ paths:
         schema:
           type: "boolean"
       - name: "trustRemoteCode"
-        description: "If true, trusts remote code when validating the Hugging Face config."
+        description: "Deprecated and ignored. Config validation never executes remote model code."
         in: "query"
         required: false
         schema:
@@ -3661,7 +3691,7 @@ paths:
       summary: "List Pricing Plans"
       operationId: "Gateway_ListPricingPlans"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -3712,7 +3742,7 @@ paths:
       summary: "CRUD APIs for pricing plans.\nGet Pricing Plan"
       operationId: "Gateway_GetPricingPlan"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -3745,7 +3775,7 @@ paths:
       description: "Lists all quotas for an account."
       operationId: "Gateway_ListQuotas"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -3797,7 +3827,7 @@ paths:
       description: "Gets a single quota by resource name."
       operationId: "Gateway_GetQuota"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -3829,7 +3859,7 @@ paths:
       summary: "List Reinforcement Fine-tuning Jobs"
       operationId: "Gateway_ListReinforcementFineTuningJobs"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -3879,7 +3909,7 @@ paths:
       summary: "Create Reinforcement Fine-tuning Job"
       operationId: "Gateway_CreateReinforcementFineTuningJob"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -3911,7 +3941,7 @@ paths:
       summary: "Get Reinforcement Fine-tuning Job"
       operationId: "Gateway_GetReinforcementFineTuningJob"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -3942,7 +3972,7 @@ paths:
       summary: "Update Reinforcement Fine-tuning Job"
       operationId: "Gateway_UpdateReinforcementFineTuningJob"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -4063,6 +4093,12 @@ paths:
                 purpose:
                   $ref: "#/components/schemas/gatewayPurpose"
                   description: "Scheduling purpose for this job."
+                useReservation:
+                  type: "boolean"
+                  description: "Whether to require the account's reservation capacity. Shared trainer capacity is not used."
+                reservationTarget:
+                  type: "string"
+                  description: "If specified, this job will consume from the specified reservation.\nIf not specified, the job consumes non-targeted reservations or uses the on-demand pool."
                 encryptionState:
                   $ref: "#/components/schemas/gatewayEncryptionState"
                   description: "CMEK encryption state (authoritative, stamped at creation)."
@@ -4079,7 +4115,7 @@ paths:
       summary: "Delete Reinforcement Fine-tuning Job"
       operationId: "Gateway_DeleteReinforcementFineTuningJob"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -4106,7 +4142,7 @@ paths:
       summary: "Cancel Reinforcement Fine-tuning Job"
       operationId: "Gateway_CancelReinforcementFineTuningJob"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -4138,7 +4174,7 @@ paths:
     get:
       operationId: "Gateway_GetReinforcementFineTuningJobMetricsFileEndpoint"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -4164,7 +4200,7 @@ paths:
       summary: "Resume Reinforcement Fine-tuning Job"
       operationId: "Gateway_ResumeReinforcementFineTuningJob"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -4196,7 +4232,7 @@ paths:
       summary: "List Routers"
       operationId: "Gateway_ListRouters"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -4246,7 +4282,7 @@ paths:
       summary: "Create Router"
       operationId: "Gateway_CreateRouter"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -4278,7 +4314,7 @@ paths:
       summary: "CRUD APIs for routers.\nGet Router"
       operationId: "Gateway_GetRouter"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -4309,7 +4345,7 @@ paths:
       summary: "Update Router"
       operationId: "Gateway_UpdateRouter"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -4384,7 +4420,7 @@ paths:
       summary: "Delete Router"
       operationId: "Gateway_DeleteRouter"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -4411,7 +4447,7 @@ paths:
       summary: "List serverless models available to the account (public catalog)."
       operationId: "Gateway_ListServerlessModels"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -4462,7 +4498,7 @@ paths:
       summary: "Lists effective global rate limits for shared serverless pool deployments (fireworks-owned).\nValues reflect configured limits as observed in production monitoring."
       operationId: "Gateway_ListAccountServerlessRateLimits"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -4508,7 +4544,7 @@ paths:
       summary: "Serverless pool token throughput (tokens per minute) by time bucket and base model, from\nproduction usage metrics."
       operationId: "Gateway_GetAccountServerlessTokenUsage"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -4559,7 +4595,7 @@ paths:
       summary: "List Supervised Fine-tuning Jobs"
       operationId: "Gateway_ListSupervisedFineTuningJobs"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -4609,7 +4645,7 @@ paths:
       summary: "Create Supervised Fine-tuning Job"
       operationId: "Gateway_CreateSupervisedFineTuningJob"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -4641,7 +4677,7 @@ paths:
       summary: "Get Supervised Fine-tuning Job"
       operationId: "Gateway_GetSupervisedFineTuningJob"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -4672,7 +4708,7 @@ paths:
       summary: "Delete Supervised Fine-tuning Job"
       operationId: "Gateway_DeleteSupervisedFineTuningJob"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -4699,7 +4735,7 @@ paths:
       summary: "Cancel Supervised Fine-tuning Job"
       operationId: "Gateway_CancelSupervisedFineTuningJob"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -4732,7 +4768,7 @@ paths:
       summary: "Resume Supervised Fine-tuning Job"
       operationId: "Gateway_ResumeSupervisedFineTuningJob"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -4764,7 +4800,7 @@ paths:
       summary: "Estimate the cost of a Supervised Fine-tuning Job"
       operationId: "Gateway_EstimateSupervisedFineTuningJobCost"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -4788,10 +4824,10 @@ paths:
       - "Gateway"
   /v1/accounts/{account_id}/trainingShapes:
     get:
-      summary: "List Training Shapes"
+      summary: "Lists the latest-validated training shapes visible to the caller."
       operationId: "Gateway_ListTrainingShapes"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -4839,10 +4875,10 @@ paths:
       - "Gateway"
   /v1/accounts/{account_id}/trainingShapes/{training_shape_id}:
     get:
-      summary: "Get Training Shape"
+      summary: "Gets the latest-validated training shape visible to the caller."
       operationId: "Gateway_GetTrainingShape"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -4874,7 +4910,7 @@ paths:
       summary: "List Training Shapes Versions"
       operationId: "Gateway_ListTrainingShapeVersions"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -4931,7 +4967,7 @@ paths:
       summary: "Get Training Shape Version"
       operationId: "Gateway_GetTrainingShapeVersion"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -4964,12 +5000,38 @@ paths:
           type: "string"
       tags:
       - "Gateway"
+  /v1/accounts/{account_id}/usageCosts:query:
+    post:
+      summary: "Query grouped usage cost subtotals for an account."
+      operationId: "Gateway_QueryUsageCosts"
+      responses:
+        "200":
+          description: "A successful response."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/gatewayQueryUsageCostsResponse"
+      parameters:
+      - name: "account_id"
+        in: "path"
+        required: true
+        description: "The Account Id"
+        schema:
+          type: "string"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/gatewayGatewayQueryUsageCostsBody"
+        required: true
+      tags:
+      - "Gateway"
   /v1/accounts/{account_id}/usageLimits:
     get:
       summary: "Returns the account-level usage-limits singleton (default per-user cap,\nenforcement, account-wide usage rollup)."
       operationId: "Gateway_GetAccountUsageLimits"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -4988,7 +5050,7 @@ paths:
       summary: "Updates the account-level usage-limits singleton (default per-user cap,\nenforcement)."
       operationId: "Gateway_UpdateAccountUsageLimits"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -5009,7 +5071,7 @@ paths:
               properties:
                 defaultUserLimit:
                   $ref: "#/components/schemas/typeMoney"
-                  description: "The default per-user cap applied to every user without an override. Unset\nmeans no default cap (users are unlimited unless individually capped)."
+                  description: "The fallback per-user cap, applied to users with neither an override nor a\ngroup cap. Unset means no default cap (those users are unlimited)."
                 enforcementMode:
                   $ref: "#/components/schemas/gatewayAccountUsageLimitsEnforcementMode"
                   description: "Enforcement mode applied to the per-user caps in this account."
@@ -5032,7 +5094,7 @@ paths:
       summary: "Lists every user's usage limits in the account (the roster: usage vs.\neffective cap and over-limit status per user)."
       operationId: "Gateway_ListUserUsageLimits"
       responses:
-        200:
+        "200":
           description: "A successful response."
           content:
             application/json:
@@ -5078,17 +5140,16 @@ components:
       - "ACCOUNT_TYPE_UNSPECIFIED"
       - "ENTERPRISE"
       default: "ACCOUNT_TYPE_UNSPECIFIED"
-    AccountRateLimitMetric:
+    AccountAccountVerification:
       type: "string"
       enum:
-      - "METRIC_UNSPECIFIED"
-      - "TOKENS_GENERATED"
-      - "TOKENS_PROMPT"
-      - "TOKENS_CACHE_ADJUSTED_PROMPT"
-      - "TOKENS_CACHED_PROMPT"
-      - "TOKENS_UNCACHED_PROMPT"
-      default: "METRIC_UNSPECIFIED"
-      description: "Which rate-limit metric this row describes."
+      - "PAYMENT_VERIFICATION_UNSPECIFIED"
+      - "NOT_VERIFIED"
+      - "CARD_3DS_VERIFIED"
+      - "BANK_ACCOUNT_VERIFIED"
+      default: "PAYMENT_VERIFICATION_UNSPECIFIED"
+      description: "- NOT_VERIFIED: Not verified, or the verification was cleared by a newer risk signal.\n - CARD_3DS_VERIFIED: A card passed 3D Secure (three_d_secure.result = authenticated).\n - BANK_ACCOUNT_VERIFIED: A US bank account was linked through Stripe Financial Connections."
+      title: "How the account proved control of a payment method, if it has. The name is\ngeneric: future verification methods (phone, ID) add values here rather than\na new field. Together with ratelimit_tier this is the banner input: tier 0"
     AccountSuspendState:
       type: "string"
       enum:
@@ -5247,6 +5308,14 @@ components:
       - "HUGGINGFACE"
       - "UNINITIALIZED"
       default: "CHECKPOINT_FORMAT_UNSPECIFIED"
+    BatchInferenceJobInferenceEndpoint:
+      type: "string"
+      enum:
+      - "INFERENCE_ENDPOINT_UNSPECIFIED"
+      - "CHAT_COMPLETIONS"
+      - "EMBEDDINGS"
+      default: "INFERENCE_ENDPOINT_UNSPECIFIED"
+      description: "The inference API endpoint used for every row in this job. The control\nplane constructs the gateway URL from this value; dataset row URLs are\nvalidated but never used as transport destinations.\n\nUnspecified defaults to CHAT_COMPLETIONS for backwards compatibility."
     BatchInferenceJobLifecycleTimestamps:
       type: "object"
       properties:
@@ -5347,17 +5416,9 @@ components:
       enum:
       - "CAPABILITY_UNSPECIFIED"
       - "MULTI_LORA"
+      - "BATCH_INFERENCE"
       default: "CAPABILITY_UNSPECIFIED"
-      description: "A capability that a deployment shape version supports."
-    EvaluatorSource:
-      type: "object"
-      properties:
-        type:
-          $ref: "#/components/schemas/EvaluatorSourceType"
-          description: "Identifies how the evaluator source code is provided."
-        githubRepositoryName:
-          type: "string"
-          description: "Normalized GitHub repository name (e.g. owner/repository) when the source is GitHub."
+      description: "A capability that a deployment shape version supports.\n\n - BATCH_INFERENCE: The shape supports batch inference with deployEnvoy=false and no\nEnvoy-dependent features."
     EvaluatorSourceType:
       type: "string"
       enum:
@@ -5367,22 +5428,6 @@ components:
       - "TYPE_TEMPORARY"
       default: "TYPE_UNSPECIFIED"
       title: "- TYPE_UPLOAD: Source code is uploaded by the user\n - TYPE_GITHUB: Source code is from a GitHub repository\n - TYPE_TEMPORARY: Source code is a temporary UI uploaded code"
-    ModelKind:
-      type: "string"
-      enum:
-      - "KIND_UNSPECIFIED"
-      - "HF_BASE_MODEL"
-      - "HF_PEFT_ADDON"
-      - "HF_TEFT_ADDON"
-      - "FLUMINA_BASE_MODEL"
-      - "FLUMINA_ADDON"
-      - "DRAFT_ADDON"
-      - "LIVE_MERGE"
-      - "CUSTOM_MODEL"
-      - "EMBEDDING_MODEL"
-      - "SNAPSHOT_MODEL"
-      default: "KIND_UNSPECIFIED"
-      description: "- HF_BASE_MODEL: An LLM base model.\n - HF_PEFT_ADDON: A parameter-efficent fine-tuned addon.\n - HF_TEFT_ADDON: A token-eficient fine-tuned addon.\n - FLUMINA_BASE_MODEL: A Flumina base model.\n - FLUMINA_ADDON: A Flumina addon.\n - DRAFT_ADDON: A draft model used for speculative decoding in a deployment.\n - LIVE_MERGE: A live-merge model.\n - CUSTOM_MODEL: A customized model\n - EMBEDDING_MODEL: An Embedding model.\n - SNAPSHOT_MODEL: A snapshot model."
     ModelSnapshotType:
       type: "string"
       enum:
@@ -5431,6 +5476,14 @@ components:
       required:
       - "baseModelName"
       - "outputTokenPricePerMillion"
+    QueryUsageCostsResponseAttributionCompleteness:
+      type: "string"
+      enum:
+      - "ATTRIBUTION_COMPLETENESS_UNSPECIFIED"
+      - "COMPLETE"
+      - "INCOMPLETE"
+      - "UNKNOWN"
+      default: "ATTRIBUTION_COMPLETENESS_UNSPECIFIED"
     ReinforcementLearningLossConfigMethod:
       type: "string"
       enum:
@@ -5451,6 +5504,15 @@ components:
       - "LORA_TRAINER"
       default: "TRAINER_MODE_UNSPECIFIED"
       description: "Trainer execution mode used for validated launch-profile matching."
+    UserUsageLimitsEffectiveLimitSource:
+      type: "string"
+      enum:
+      - "EFFECTIVE_LIMIT_SOURCE_UNSPECIFIED"
+      - "ACCOUNT_DEFAULT"
+      - "USER_OVERRIDE"
+      - "GROUP_ASSIGNMENT"
+      default: "EFFECTIVE_LIMIT_SOURCE_UNSPECIFIED"
+      description: "- ACCOUNT_DEFAULT: The effective limit is the account default, which means the user has\nneither an override nor a group cap.\n - USER_OVERRIDE: The effective limit is a user override.\n - GROUP_ASSIGNMENT: The effective limit is a group assignment."
     ValidateAssertionsResponseValidateAssertionError:
       type: "object"
       properties:
@@ -5458,6 +5520,13 @@ components:
           type: "array"
           items:
             type: "string"
+    VirtualTargetPricing:
+      type: "string"
+      enum:
+      - "PRICING_UNSPECIFIED"
+      - "SELECTED_MODEL"
+      default: "PRICING_UNSPECIFIED"
+      description: "Pricing describes how usage on the target is billed. Virtual targets\nnever carry a fixed catalog price.\n\n - SELECTED_MODEL: Billed at the price of the model/provider selected for each request."
     gatewayAcceleratorType:
       type: "string"
       enum:
@@ -5475,6 +5544,9 @@ components:
       - "NVIDIA_B300_288GB"
       - "NVIDIA_GB200"
       - "NVIDIA_GB300"
+      - "NVIDIA_VR200"
+      - "AMD_MI355X"
+      - "AMD_MI455X"
       default: "ACCELERATOR_TYPE_UNSPECIFIED"
     gatewayAccount:
       type: "object"
@@ -5519,6 +5591,22 @@ components:
         productivityOnly:
           type: "boolean"
           description: "Marks this account as productivity/coding-only. Set once at account creation."
+        scimEnabled:
+          type: "boolean"
+          description: "Deprecated: whether a WorkOS organization ID is configured.\nThis is a legacy compatibility signal and does not indicate directory readiness."
+          readOnly: true
+        ratelimitTier:
+          type: "integer"
+          format: "int32"
+          title: "The serverless rate-limit tier last scored for this account (0 = most\nrestricted; a never-scored account reads 0). It selects which per-tier\nbound the global rate-limit manager applies and is not itself a limit. The\ndashboard derives its banner from this field and account_verification:"
+          readOnly: true
+        accountVerification:
+          $ref: "#/components/schemas/AccountAccountVerification"
+          readOnly: true
+        accountVerifyTime:
+          type: "string"
+          format: "date-time"
+          readOnly: true
       required:
       - "email"
     gatewayAccountRateLimit:
@@ -5528,7 +5616,7 @@ components:
           type: "string"
           title: "Resource name of the deployment, e.g. accounts/my-account/deployments/my-deployment"
         metric:
-          $ref: "#/components/schemas/AccountRateLimitMetric"
+          $ref: "#/components/schemas/gatewayAccountRateLimitMetric"
         effectiveLimit:
           type: "number"
           format: "double"
@@ -5537,6 +5625,17 @@ components:
       - "deployment"
       - "metric"
       - "effectiveLimit"
+    gatewayAccountRateLimitMetric:
+      type: "string"
+      enum:
+      - "METRIC_UNSPECIFIED"
+      - "TOKENS_GENERATED"
+      - "TOKENS_PROMPT"
+      - "TOKENS_CACHE_ADJUSTED_PROMPT"
+      - "TOKENS_CACHED_PROMPT"
+      - "TOKENS_UNCACHED_PROMPT"
+      default: "METRIC_UNSPECIFIED"
+      description: "Which rate-limit metric this row describes."
     gatewayAccountState:
       type: "string"
       enum:
@@ -5577,7 +5676,7 @@ components:
           readOnly: true
         defaultUserLimit:
           $ref: "#/components/schemas/typeMoney"
-          description: "The default per-user cap applied to every user without an override. Unset\nmeans no default cap (users are unlimited unless individually capped)."
+          description: "The fallback per-user cap, applied to users with neither an override nor a\ngroup cap. Unset means no default cap (those users are unlimited)."
         enforcementMode:
           $ref: "#/components/schemas/gatewayAccountUsageLimitsEnforcementMode"
           description: "Enforcement mode applied to the per-user caps in this account."
@@ -5711,6 +5810,9 @@ components:
         accessSecret:
           type: "string"
           title: "AWS access secret for authentication"
+        roleArnSecret:
+          type: "string"
+          description: "Account-owned Fireworks secret whose value is the AWS role ARN used by\nencrypted imports. The role trust policy must restrict the workload token\naudience to this Fireworks account. No AWS access key is stored in the\nimport operation. Format: accounts/{account}/secrets/{secret_id}."
       required:
       - "s3Bucket"
     gatewayAzureBlobModelSource:
@@ -5727,7 +5829,7 @@ components:
           description: "The path prefix within the container."
         sasTokenSecret:
           type: "string"
-          description: "Reference to a Fireworks secret containing the Azure SAS token.\nFormat: accounts/{account}/secrets/{secret_id}\nThe secret's value should contain the SAS token.\nCreate a secret first using the Secrets API, then reference it here."
+          description: "Reference to a Fireworks secret containing the full HTTPS container SAS URL.\nFormat: accounts/{account}/secrets/{secret_id}\nThe URL storage account and container must match this request.\nCreate a secret first using the Secrets API, then reference it here."
         clientId:
           type: "string"
           description: "Azure AD client ID for authentication.\nIf set, tenant_id must also be set."
@@ -5821,7 +5923,7 @@ components:
         batchSize:
           type: "integer"
           format: "int32"
-          description: "Deprecated: legacy V1 token budget. Training V2 batches by samples via\nbatch_size_samples."
+          description: "Legacy V1 token-packing budget. V1 SFT, DPO, RFT, and RLOR training paths\nuse this together with the optional batch_size_samples control. Training V2\nSFT and DPO reject nonzero values and batch by samples via\nbatch_size_samples."
         gradientAccumulationSteps:
           type: "integer"
           format: "int32"
@@ -5833,7 +5935,7 @@ components:
         batchSizeSamples:
           type: "integer"
           format: "int32"
-          description: "The number of samples per gradient batch."
+          description: "Sample-count batching control. On V1 training paths this works alongside\nbatch_size: batch_size limits packed tokens per microbatch while this field\nlimits samples per gradient batch. On Training V2 SFT and DPO, this maps to\nexamples or preference pairs per optimizer step."
         optimizerWeightDecay:
           type: "number"
           format: "float"
@@ -5857,6 +5959,17 @@ components:
         lrScheduler:
           $ref: "#/components/schemas/gatewayLearningRateScheduler"
           description: "The learning-rate schedule (constant/linear/cosine + per-type knobs).\nWhen unset, the trainer uses the legacy constant schedule."
+        samplerCheckpointSaveIntervalSteps:
+          type: "integer"
+          format: "int32"
+          description: "Step interval for promotable sampler checkpoints in managed SFT/DPO/ORPO\njobs. A positive value enables periodic sampler checkpoints at this\ncadence. When unset or set to 0, no intermediate sampler checkpoints are\nsaved. Resumable DCP checkpoints use a separate server-managed cadence."
+        projectionHeadDim:
+          type: "integer"
+          format: "int32"
+          description: "Adds a trainable linear projection over each token's final hidden state,\nseparate from the language-model logits. The value specifies the number of\noutputs per token: use 1 for scalar value prediction, such as a critic, or\na larger value for vector or categorical predictions. Projection outputs\nhave shape [tokens, projection_head_dim] and are available through the\nprojection forward and custom-loss training APIs.\n\nSupported only for service-mode trainers. The dimension is fixed for the\ntrainer's lifetime and must match when restoring its checkpoints. Any\ncompatible validated training shape may be used. Set a positive value to\nenable the head. When unset or 0, this field does not request a head and\ndoes not remove one supplied through legacy trainer arguments."
+        optimizer:
+          type: "string"
+          description: "Optimizer family for a trainable service-mode trainer: \"adamw\" or \"dimuon\".\nSupported only for dedicated trainers; managed jobs reject an explicit value.\nFixed at trainer creation, independently of the training shape. When\nomitted, uses AdamW. DiMuon requires LoRA and no projection head.\nModel creation and optimizer steps must use the same family."
       title: "BaseTrainingConfig contains common configuration fields shared across\ndifferent training job types."
     gatewayBatchInferenceJob:
       type: "object"
@@ -5904,6 +6017,8 @@ components:
         inferenceParameters:
           $ref: "#/components/schemas/gatewayBatchInferenceJobInferenceParameters"
           description: "Parameters controlling the inference process."
+        inferenceEndpoint:
+          $ref: "#/components/schemas/BatchInferenceJobInferenceEndpoint"
         updateTime:
           type: "string"
           format: "date-time"
@@ -5921,7 +6036,7 @@ components:
           description: "The resource name of the batch inference job that this job continues from.\nUsed for lineage tracking to understand job continuation chains."
         placement:
           $ref: "#/components/schemas/gatewayPlacement"
-          description: "The desired geographic region where the batch inference job runs.\nSet `multi_region` to limit the job to a region group (US, EUROPE,\nAPAC, or GLOBAL). If unspecified, the job runs in any supported region."
+          description: "The desired geographic region where the batch inference job runs.\nSet `multi_region` to limit the job to a region group (US, NOT_US,\nEUROPE, APAC, CANADA, or GLOBAL). If unspecified, the job runs in any supported region."
         maxJobDuration:
           type: "string"
           description: "The customer-requested wall-clock run window for the job: how long it may\nrun before it is expired. This is the single public input that controls the\njob's lifetime. The server bounds it to [12h, 72h]; if unset it defaults to\n24h. The resulting concrete deadline is surfaced as expire_time\n(= create_time + the bounded window) and the job is expired once that\ndeadline passes. A duration (relative) is used rather than an absolute\ntimestamp because the client does not know create_time at submit time.\nCustomer-visible input."
@@ -5931,7 +6046,7 @@ components:
           readOnly: true
         waitingOnCapacity:
           type: "boolean"
-          description: "True only while a job that has ALREADY started running is briefly\nre-acquiring capacity after a mid-run preemption/stockout (i.e. it\nregressed from RUNNING back to an internal PENDING/CREATING phase and is\nwaiting to resume). This is intentionally a transient sub-status annotation\non a job whose customer-facing `state` stays RUNNING — NOT a distinct\n`state` value: the job is still running (progress is saved, it auto-resumes)\nso introducing a new terminal-or-not enum value would force every state\nconsumer (SDK/CLI/internal maps/billing) to special-case \"still running.\"\nIt drives the customer-facing \"Briefly paused — waiting on capacity\" card.\nIt must NOT be set during first-time provisioning before the job has ever\nrun, and is cleared once the job returns to RUNNING or reaches a terminal\nstate. So \"state=RUNNING, waiting_on_capacity=true\" means: running, momentarily\npaused while it re-acquires capacity."
+          description: "True while the job is waiting for compute capacity. Set when a job that\nhad started is interrupted by preemption or a stockout, and when a job\nthat has not started is still waiting for its deployment to be scheduled.\nA job that is downloading or initializing its model is not waiting on\ncapacity. Output only. Cleared once the job is running again or reaches a\nterminal state."
           readOnly: true
     gatewayBatchInferenceJobInferenceParameters:
       type: "object"
@@ -5948,7 +6063,7 @@ components:
           type: "number"
           format: "float"
           description: "Top-p sampling parameter, typically between 0 and 1."
-        n:
+        "n":
           type: "integer"
           format: "int32"
           description: "Number of response candidates to generate per input."
@@ -5977,7 +6092,7 @@ components:
           description: "If true, the account will auto-reload its credit balance."
         creditAutoReloadThreshold:
           $ref: "#/components/schemas/typeMoney"
-          description: "The threshold at which to auto-reload the account's credit balance.\nMust be less than $100,000."
+          description: "The threshold at which to auto-reload the account's credit balance.\nMust be less than $100,000. When credit_auto_reload_amount is under $100,\nthis must be at most $100."
         creditAutoReloadAmount:
           $ref: "#/components/schemas/typeMoney"
           description: "The amount to auto-reload the account's credit balance.\nMust be less than $100,000."
@@ -6075,6 +6190,7 @@ components:
           type: "string"
         codeSnippets:
           $ref: "#/components/schemas/gatewayCodeSnippets"
+          description: "Backlog: APICriteria api_criteria;"
           title: "Criteria for code snippet"
     gatewayCriterionType:
       type: "string"
@@ -6169,6 +6285,10 @@ components:
           format: "date-time"
           description: "The creation time of the resource."
           readOnly: true
+        createdBy:
+          type: "string"
+          description: "The email address of the user who created this deployed model."
+          readOnly: true
         model:
           type: "string"
           title: "The resource name of the model to be deployed.\ne.g. accounts/my-account/models/my-model"
@@ -6248,10 +6368,6 @@ components:
           format: "date-time"
           description: "The creation time of the deployment."
           readOnly: true
-        expireTime:
-          type: "string"
-          format: "date-time"
-          description: "Deprecated: This field is deprecated and no longer causes auto-deletion.\nThe time at which this deployment will automatically be deleted."
         purgeTime:
           type: "string"
           format: "date-time"
@@ -6261,6 +6377,10 @@ components:
           type: "string"
           format: "date-time"
           description: "The time at which the resource will be soft deleted."
+          readOnly: true
+        createdBy:
+          type: "string"
+          description: "The email address of the user who created this deployment."
           readOnly: true
         state:
           $ref: "#/components/schemas/gatewayDeploymentState"
@@ -6274,7 +6394,7 @@ components:
           type: "object"
           additionalProperties:
             type: "string"
-          description: "Annotations to identify deployment properties.\nKey/value pairs may be used by external tools or other services.\nThe \"image-tag-reason\" key is redacted from API responses for non-superuser principals."
+          description: "Annotations to identify deployment properties.\nKey/value pairs may be used by external tools or other services.\nResponses to regular account users include only customer-owned tags with keys under the \"custom/\" prefix."
         minReplicaCount:
           type: "integer"
           format: "int32"
@@ -6286,7 +6406,7 @@ components:
         maxWithRevocableReplicaCount:
           type: "integer"
           format: "int32"
-          description: "max_with_revocable_replica_count is max replica count including revocable capacity.\nThe max revocable capacity will be max_with_revocable_replica_count - max_replica_count."
+          description: "Deprecated: revocable deployment capacity is no longer supported.\nExisting deployments may clear this field by setting it to 0."
         desiredReplicaCount:
           type: "integer"
           format: "int32"
@@ -6314,7 +6434,7 @@ components:
         maxConcurrencyPerReplica:
           type: "integer"
           format: "int32"
-          description: "The maximum number of concurrent (in-flight) requests a single replica\nwill accept before shedding load. Requests that arrive while a replica is\nalready at this limit are rejected early with HTTP 429 instead of\nqueueing — a per-replica admission gate for controlling tail latency.\nWhen unset (0), the platform default is used."
+          description: "The maximum number of concurrent (in-flight) requests a single replica\nwill accept before shedding load. Requests that arrive while a replica is\nalready at this limit are rejected early with HTTP 429 instead of\nqueueing — a per-replica admission gate for controlling tail latency.\nAvailability depends on the deployment configuration. Use\nvalidateOnly=true to validate support without creating a deployment.\nUnsupported configurations reject non-zero values.\nWhen unset (0), the platform default is used."
         cluster:
           type: "string"
           description: "If set, this deployment is deployed to a cloud-premise cluster."
@@ -6325,10 +6445,10 @@ components:
         draftTokenCount:
           type: "integer"
           format: "int32"
-          description: "The number of candidate tokens to generate per step for speculative\ndecoding.\nDefault is the base model's draft_token_count. Set\nCreateDeploymentRequest.disable_speculative_decoding to false to disable\nthis behavior."
+          description: "The number of candidate tokens to generate per step for speculative\ndecoding.\nDefaults from the base model or its compatible in-checkpoint drafter. Set\nCreateDeploymentRequest.disable_speculative_decoding to true to disable\nthis defaulting behavior."
         draftModel:
           type: "string"
-          description: "The draft model name for speculative decoding. e.g. accounts/fireworks/models/my-draft-model\nIf empty, speculative decoding using a draft model is disabled.\nDefault is the base model's default_draft_model. Set\nCreateDeploymentRequest.disable_speculative_decoding to false to disable\nthis behavior."
+          description: "The draft model name for speculative decoding. e.g.\naccounts/fireworks/models/my-draft-model, or the in-checkpoint literals\n\"mtp\" or \"dspark\".\nIf empty, defaults from the base model or auto-selects a compatible\nin-checkpoint drafter. Set\nCreateDeploymentRequest.disable_speculative_decoding to true to disable\nthis defaulting behavior."
         ngramSpeculationLength:
           type: "integer"
           format: "int32"
@@ -6388,13 +6508,13 @@ components:
           description: "Allows up to 1 addon at a time to be loaded, and will merge it into the base model."
         deploymentShape:
           type: "string"
-          description: "The name of the deployment shape that this deployment is using.\nOn the server side, this will be replaced with the deployment shape version name."
+          description: "The name of the deployment shape that this deployment is using.\nOn the server side, this will be replaced with the deployment shape version name.\n\nOn create, may also be \"default\": the server picks a default validated\nshape version for the base model.\n\nPrefer this over manual accelerator_type/accelerator_count sizing; use\nMatchDeploymentShapeVersions to find a compatible shape for a model."
         activeModelVersion:
           type: "string"
-          description: "The model version that is currently active and applied to running replicas of a deployment."
+          description: "Deprecated: the model-version rollout path has no production usage.\nThe model version that is currently active and applied to running replicas of a deployment."
         targetModelVersion:
           type: "string"
-          description: "The target model version that is being rolled out to the deployment.\nIn a ready steady state, the target model version is the same as the active model version."
+          description: "Deprecated: the model-version rollout path has no production usage.\nThe target model version that is being rolled out to the deployment.\nIn a ready steady state, the target model version is the same as the active model version."
         replicaStats:
           $ref: "#/components/schemas/gatewayReplicaStats"
           description: "Per-replica deployment status counters. Provides visibility into the deployment process\nby tracking replicas in different stages of the deployment lifecycle."
@@ -6405,15 +6525,37 @@ components:
         pricingPlanId:
           type: "string"
           description: "Optional pricing plan ID for custom billing configuration.\nIf set, this deployment will use the pricing plan's billing rules\ninstead of default billing behavior."
+        hideAcceleratorCount:
+          type: "boolean"
+          description: "Whether to hide the accelerator count and type for deployment.\nOutput-only signal used by the console to hide infra details; setting it\nis restricted to superusers."
         hotLoadTrainerJob:
           type: "string"
           title: "Trainer job whose hot_load_bucket_url this deployment should use.\nAt creation, the trainer's bucket URL is copied into this deployment's\nhot_load_bucket_url. The deployment continues working after the trainer\nis deleted (snapshot-at-creation semantics).\nFormat: accounts/{account}/rlorTrainerJobs/{job}"
+        hideReplicaCount:
+          type: "boolean"
+          description: "Whether to hide the replica count and related stats for the deployment.\nOutput-only signal used by the console to hide infra details; setting it\nis restricted to superusers."
         hotLoadTransitionType:
           $ref: "#/components/schemas/DeploymentHotLoadTransitionType"
           description: "Controls hot-load reload semantics for this deployment.\nASYNC (default when enable_hot_load is set) pauses the generator/prefiller\nmid-flight and skips draining in-flight requests during hot load.\nSYNC drains in-flight requests before applying the new model."
         preemptible:
           type: "boolean"
           description: "When true, this deployment runs as preemptible."
+        reservationTarget:
+          type: "string"
+          description: "If specified, this deployment will consume from the specified reservation.\nIf not specified, the deployment consume non-targeted reservations or use the on-demand pool."
+        tenantId:
+          type: "string"
+          description: "Opaque Microsoft Foundry tenant ID associated with this single-tenant PTU\ndeployment. May be set only for deployments in accounts/msft-foundry-prod\nand is immutable after creation. When omitted for that account, it defaults\nto `msft-foundry-prod`. Customer-specific values must start with the\n`msft-foundry-prod-` prefix."
+        supportsAutoscaling:
+          type: "boolean"
+          description: "Whether the deployment's engine is autoscaling-eligible (not whether an\nautoscaling policy is set). Derived from `engine`, which is superuser-only."
+          readOnly: true
+        rateLimitLoadTargets:
+          type: "object"
+          additionalProperties:
+            type: "number"
+            format: "float"
+          description: "Map of load metric names to the thresholds used for dedicated-deployment\nrate limiting. Keys and values use the same units as\nautoscaling_policy.load_targets so the two thresholds can be compared.\nAn empty map disables dedicated-deployment rate limiting."
       required:
       - "baseModel"
     gatewayDeploymentShape:
@@ -6438,6 +6580,10 @@ components:
           type: "string"
           format: "date-time"
           description: "The update time for the deployment shape."
+          readOnly: true
+        createdBy:
+          type: "string"
+          description: "The email address of the user who created this deployment shape."
           readOnly: true
         baseModel:
           type: "string"
@@ -6471,17 +6617,17 @@ components:
         draftTokenCount:
           type: "integer"
           format: "int32"
-          description: "The number of candidate tokens to generate per step for speculative\ndecoding.\nDefault is the base model's draft_token_count."
+          description: "The number of candidate tokens to generate per step for speculative\ndecoding.\nOptional creation default, applied before model defaults. Explicit deployment values win."
         draftModel:
           type: "string"
-          description: "The draft model name for speculative decoding. e.g. accounts/fireworks/models/my-draft-model\nIf empty, speculative decoding using a draft model is disabled.\nDefault is the base model's default_draft_model.\nDeprecated: set default_draft_model on the base model instead."
+          description: "The draft model name for speculative decoding. e.g. accounts/fireworks/models/my-draft-model\nOptional creation default, applied before model defaults. Empty leaves model selection unchanged."
         ngramSpeculationLength:
           type: "integer"
           format: "int32"
           description: "The length of previous input sequence to be considered for N-gram speculation."
         disableSpeculativeDecoding:
           type: "boolean"
-          description: "DEPRECATED: This field is a no-op. Speculative decoding is configured on deployment."
+          description: "Creation default used when the request omits its speculation switch and draft settings.\nA true request switch disables drafting; false or omission inherits this default.\nExplicit deployment draft fields override shape defaults."
         enableSessionAffinity:
           type: "boolean"
           description: "Whether to apply sticky routing based on `user` field."
@@ -6496,6 +6642,10 @@ components:
         presetType:
           $ref: "#/components/schemas/DeploymentShapePresetType"
           description: "Type of deployment shape for different deployment configurations."
+        supportsAutoscaling:
+          type: "boolean"
+          description: "Whether deployments created from this shape are autoscaling-eligible.\nDerived from `engine`, which is superuser-only."
+          readOnly: true
       title: "A deployment shape is a set of parameters that define the shape of a deployment.\nDeployments are created from a deployment shape."
       required:
       - "baseModel"
@@ -6581,8 +6731,10 @@ components:
       - "FAILED"
       - "UPDATING"
       - "DELETED"
+      - "PARTIAL_READY"
+      - "PREEMPTED"
       default: "STATE_UNSPECIFIED"
-      description: "- CREATING: The deployment is still being created.\n - READY: The deployment is ready to be used.\n - DELETING: The deployment is being deleted.\n - FAILED: The deployment failed to be created. See the `status` field for\nadditional details on why it failed.\n - UPDATING: There are in-progress updates happening with the deployment.\n - DELETED: The deployment is soft-deleted."
+      description: "- CREATING: The deployment is still being created.\n - READY: The deployment is ready to be used.\n - DELETING: The deployment is being deleted.\n - FAILED: The deployment failed to be created. See the `status` field for\nadditional details on why it failed.\n - UPDATING: There are in-progress updates happening with the deployment.\n - DELETED: The deployment is soft-deleted.\n - PARTIAL_READY: At least one replica is Ready and GPU billing has started. READY means\nthe full release is ready.\n - PREEMPTED: A preemptible deployment lost all Ready replicas to preemption. It\nreturns to READY once a replica is Ready again."
     gatewayDirectRouteType:
       type: "string"
       enum:
@@ -6630,6 +6782,13 @@ components:
         state:
           $ref: "#/components/schemas/gatewayJobState"
           readOnly: true
+        stateTimestamps:
+          type: "array"
+          items:
+            type: "object"
+            $ref: "#/components/schemas/gatewayJobStateTimestamp"
+          description: "When the job entered each state, oldest first. A new entry is appended\nonly when the state changes. Jobs created before this field existed have\nan empty list; missing entries mean the time is unknown."
+          readOnly: true
         status:
           $ref: "#/components/schemas/gatewayStatus"
           readOnly: true
@@ -6661,7 +6820,22 @@ components:
           description: "Scheduling purpose for this job."
         useReservation:
           type: "boolean"
-          description: "Whether to try the account's reservation capacity before falling back to shared trainer capacity."
+          description: "Whether to require the account's reservation capacity. Shared trainer capacity is not used."
+        reservationTarget:
+          type: "string"
+          description: "If specified, this job will consume from the specified reservation.\nIf not specified, the job consumes non-targeted reservations or uses the on-demand pool."
+        thinkingTraceHistoryMode:
+          $ref: "#/components/schemas/gatewayThinkingTraceHistoryMode"
+          description: "Controls whether assistant thinking traces from earlier turns remain in\nlater preference-training contexts. This does not enable or disable\nthinking generation. When unspecified, the registered model's default\nrenderer (or the existing renderer fallback for an unregistered model) is\nused."
+        rendererHuggingFaceRepoId:
+          type: "string"
+          description: "Curated renderer Hugging Face repo ID used by Training V2 to select the\nconcrete chat renderer for this job. This is selected from Fireworks'\nsupported renderer list, for example \"meta-llama/Llama-3.1-8B-Instruct\".\nIt is only used for renderer selection; tokenizer loading still uses the\nmanaged model artifacts."
+        evaluationDataset:
+          type: "string"
+          description: "The name of a separate preference dataset to use for held-out evaluation.\nSupported for DPO only, not ORPO."
+        evalAutoCarveout:
+          type: "boolean"
+          description: "Whether to auto-carve the dataset for eval. Supported for DPO only, not ORPO."
       required:
       - "dataset"
     gatewayEncryptionState:
@@ -6670,14 +6844,25 @@ components:
       - "ENCRYPTION_STATE_UNSPECIFIED"
       - "ENCRYPTION_STATE_PLAINTEXT"
       - "ENCRYPTION_STATE_CMEK"
+      - "ENCRYPTION_STATE_FIREWORKS_MANAGED"
       default: "ENCRYPTION_STATE_UNSPECIFIED"
-      description: "EncryptionState is the authoritative, per-resource CMEK marker: the single\nsource of truth for whether a resource's customer-data artifacts are\nencrypted. It is stamped at resource creation from the owning account's CMEK\nconfig and is immutable for the resource's life, so a resource always reads\nback with the state it was created under regardless of the account's current\nflag. The encrypt-on-write / decrypt-on-read decision for the resource's\ndata keys off this field.\n\n - ENCRYPTION_STATE_UNSPECIFIED: Unstamped/legacy rows that predate CMEK. Treated as PLAINTEXT.\n - ENCRYPTION_STATE_PLAINTEXT: Customer-data artifacts are stored as plaintext (Fireworks-owned, no CMEK).\n - ENCRYPTION_STATE_CMEK: Customer-data artifacts are CMEK-encrypted; reads MUST decrypt (fail-closed)."
+      description: "EncryptionState records how a resource's customer-data artifacts are stored.\nReaders use the recorded state rather than the account's current key\nconfiguration, so legacy and encrypted resources can coexist. A plaintext\nresource may move to an encrypted state only after its ciphertext is complete.\n\n - ENCRYPTION_STATE_UNSPECIFIED: Unstamped legacy rows. Treated as PLAINTEXT until explicitly backfilled.\n - ENCRYPTION_STATE_PLAINTEXT: Customer-data artifacts are stored as plaintext.\n - ENCRYPTION_STATE_CMEK: Artifacts are client-side encrypted with a DEK wrapped by the customer's key.\n - ENCRYPTION_STATE_FIREWORKS_MANAGED: Artifacts are client-side encrypted with a DEK wrapped by a Fireworks key."
     gatewayEstimateSupervisedFineTuningJobCostResponse:
       type: "object"
       properties:
         estimatedCost:
           $ref: "#/components/schemas/typeMoney"
           title: "An estimate of the fine-tuning costs"
+        datasetEstimatedTokenCount:
+          type: "string"
+          format: "int64"
+          description: "Estimated tokens in the dataset (from DTS stats), before epoch/turn multipliers."
+          readOnly: true
+        trainingTokenCount:
+          type: "string"
+          format: "int64"
+          description: "Billable training tokens for this job shape (dataset tokens × epoch/turn/model multipliers)."
+          readOnly: true
     gatewayEvalProtocol:
       type: "object"
     gatewayEvaluateOptions:
@@ -6842,7 +7027,7 @@ components:
           type: "string"
           title: "Commit hash of this evaluator from the user's original codebase"
         source:
-          $ref: "#/components/schemas/EvaluatorSource"
+          $ref: "#/components/schemas/gatewayEvaluatorSource"
           description: "Source information for the evaluator codebase."
         defaultDataset:
           type: "string"
@@ -6851,6 +7036,15 @@ components:
           $ref: "#/components/schemas/gatewayEncryptionState"
           description: "CMEK encryption state (authoritative, stamped at creation)."
           readOnly: true
+    gatewayEvaluatorSource:
+      type: "object"
+      properties:
+        type:
+          $ref: "#/components/schemas/EvaluatorSourceType"
+          description: "Identifies how the evaluator source code is provided."
+        githubRepositoryName:
+          type: "string"
+          description: "Normalized GitHub repository name (e.g. owner/repository) when the source is GitHub."
     gatewayEvaluatorState:
       type: "string"
       enum:
@@ -6909,10 +7103,7 @@ components:
           type: "string"
         sourceDatasetId:
           type: "string"
-          title: "If set, indicates we are creating a new dataset by filtering this existing dataset ID"
-        filter:
-          type: "string"
-          title: "Filter condition (SQL-like WHERE clause) to apply to the source dataset"
+          description: "If set, indicates we are creating a new dataset by transforming this existing dataset ID."
       required:
       - "dataset"
       - "datasetId"
@@ -7010,6 +7201,9 @@ components:
         readMask:
           type: "string"
           description: "The fields to be returned in the response. If empty or \"*\", all fields will be returned."
+        acceptServerSideEncryption:
+          type: "boolean"
+          description: "Required for FIREWORKS_MANAGED models. The caller sends plaintext bytes\nto the storage proxy, which encrypts before writing the object. Older\nclients that encrypt locally must fail closed rather than double-encrypt."
       required:
       - "filenameToSize"
     gatewayGatewayImportModelBody:
@@ -7068,6 +7262,45 @@ components:
       required:
       - "evaluator"
       - "sampleData"
+    gatewayGatewayQueryUsageCostsBody:
+      type: "object"
+      properties:
+        startTime:
+          type: "string"
+          format: "date-time"
+          description: "Inclusive lower bound for usage event timestamps."
+        endTime:
+          type: "string"
+          format: "date-time"
+          description: "Exclusive upper bound for usage event timestamps."
+        scope:
+          $ref: "#/components/schemas/gatewayQueryUsageCostsRequestScope"
+          description: "ACCOUNT requires account administrator access. SELF derives the user ID\nfrom the authenticated principal."
+        groupBy:
+          type: "array"
+          items:
+            $ref: "#/components/schemas/gatewayQueryUsageCostsRequestDimension"
+          description: "Dimensions to group by. At most three dimensions may be combined, of which\nat most two may be non-time. A three-dimension breakdown is served only for\nan unfiltered ACCOUNT query over at most 32 days. HOUR and DAY are mutually\nexclusive. SESSION is intentionally filter-only to prevent high-cardinality\nenumeration.\n\nSERVERLESS_INFERENCE queries group by HOUR, DAY, MODEL, MODEL_TIER, USER,\nAPI_KEY and SERVICE_TIER. TRAINING queries group by DAY, JOB_ID, JOB_TYPE, OFFERING and\nTRAINING_SESSION, at most two of them besides OFFERING, over up to 100 days.\nTRAINING results are not paginated and hold at most 10,100 rows."
+        filter:
+          $ref: "#/components/schemas/gatewayUsageCostFilter"
+          description: "Optional exact-match filters. All populated fields are ANDed."
+        pageSize:
+          type: "integer"
+          format: "int32"
+          description: "For paginated queries, the maximum number of grouped values to return. A\npage can contain more rows when each value spans multiple time buckets.\nZero uses the server default; values above the maximum are clamped."
+        pageToken:
+          type: "string"
+          description: "Opaque token from a previous response. Set this to retrieve the next page\nwhile keeping all other request fields unchanged."
+          maxLength: 4096
+        product:
+          $ref: "#/components/schemas/gatewayQueryUsageCostsRequestProduct"
+          description: "Product whose usage is priced. Unset means SERVERLESS_INFERENCE."
+      description: "Request for grouped usage cost subtotals over a time range."
+      required:
+      - "startTime"
+      - "endTime"
+      - "scope"
+      - "groupBy"
     gatewayGatewayResumeDpoJobBody:
       type: "object"
     gatewayGatewayResumeReinforcementFineTuningJobBody:
@@ -7161,138 +7394,6 @@ components:
       default: "USAGE_TYPE_UNSPECIFIED"
       description: "- USAGE_TYPE_UNSPECIFIED: Default value. When specified (or when usage_type field is not set),\nreturns usage data for all deployment types: serverless requests, dedicated deployments,\nand training jobs.\n - SERVERLESS: Returns only serverless usage data.\nFilters the response to include only usage from serverless API requests.\n - DEDICATED_DEPLOYMENT: Returns only dedicated deployment usage data.\nFilters the response to include only usage from dedicated deployments.\n - TRAINING: Returns only training job usage data (SFT/DPO token usage and RFT / service-mode\ntrainer GPU-seconds usage). Inference deployments serving rollouts for RFT /\nonline RL are reported under DEDICATED_DEPLOYMENT (not TRAINING) to avoid\ndouble counting GPU time."
       title: "Usage type to query usage for"
-    gatewayGatewayQueryUsageCostsBody:
-      type: "object"
-      properties:
-        startTime:
-          type: "string"
-          format: "date-time"
-          description: "Inclusive lower bound for usage event timestamps."
-        endTime:
-          type: "string"
-          format: "date-time"
-          description: "Exclusive upper bound for usage event timestamps."
-        scope:
-          $ref: "#/components/schemas/gatewayQueryUsageCostsRequestScope"
-          description: "ACCOUNT requires account administrator access. SELF derives the user ID\nfrom the authenticated principal."
-        groupBy:
-          type: "array"
-          items:
-            $ref: "#/components/schemas/QueryUsageCostsRequestDimension"
-          description: "Dimensions to group by. At most two dimensions may be combined. HOUR and\nDAY are mutually exclusive. SESSION is intentionally filter-only to\nprevent high-cardinality enumeration."
-        filter:
-          $ref: "#/components/schemas/gatewayUsageCostFilter"
-          description: "Optional exact-match filters. All populated fields are ANDed."
-        pageSize:
-          type: "integer"
-          format: "int32"
-          description: "For paginated queries, the maximum number of grouped values to return. A\npage can contain more rows when each value spans multiple time buckets.\nZero uses the server default; values above the maximum are clamped."
-        pageToken:
-          type: "string"
-          description: "Opaque token from a previous response. Set this to retrieve the next page\nwhile keeping all other request fields unchanged."
-          maxLength: 4096
-      description: "Request for grouped usage cost subtotals over a time range."
-    gatewayQueryUsageCostsRequestScope:
-      type: "string"
-      enum:
-      - "SCOPE_UNSPECIFIED"
-      - "ACCOUNT"
-      - "SELF"
-      default: "SCOPE_UNSPECIFIED"
-    gatewayQueryUsageCostsResponse:
-      type: "object"
-      properties:
-        rows:
-          type: "array"
-          items:
-            type: "object"
-            $ref: "#/components/schemas/gatewayUsageCostRow"
-          description: "Cost rows for the requested dimensions. A successful response contains at\nmost 10,100 rows and is limited to 4 MiB."
-        nextPageToken:
-          type: "string"
-          description: "Opaque token for the next page. Empty when no additional page is available."
-        subtotal:
-          $ref: "#/components/schemas/typeMoney"
-          description: "Subtotal for the complete query."
-        evaluationTime:
-          type: "string"
-          format: "date-time"
-          description: "Time when this result was evaluated."
-          readOnly: true
-        attributionCompleteness:
-          $ref: "#/components/schemas/QueryUsageCostsResponseAttributionCompleteness"
-          description: "Whether the result may omit usage without a user ID. INCOMPLETE means the\nquery filters by user, so historical unattributed usage may be excluded.\nThe amount excluded is unknown."
-          readOnly: true
-    QueryUsageCostsRequestDimension:
-      type: "string"
-      enum:
-      - "DIMENSION_UNSPECIFIED"
-      - "HOUR"
-      - "MODEL"
-      - "USER"
-      - "API_KEY"
-      - "DAY"
-      default: "DIMENSION_UNSPECIFIED"
-    QueryUsageCostsResponseAttributionCompleteness:
-      type: "string"
-      enum:
-      - "ATTRIBUTION_COMPLETENESS_UNSPECIFIED"
-      - "COMPLETE"
-      - "INCOMPLETE"
-      - "UNKNOWN"
-      default: "ATTRIBUTION_COMPLETENESS_UNSPECIFIED"
-    gatewayUsageCostDimensions:
-      type: "object"
-      properties:
-        startTime:
-          type: "string"
-          format: "date-time"
-          description: "Start of the UTC HOUR or DAY bucket intersected with the requested range.\nThe first bucket may start at the request's start_time."
-        model:
-          type: "string"
-          description: "Canonical model resource name."
-        user:
-          type: "string"
-          description: "User resource name."
-        apiKeyId:
-          type: "string"
-          description: "Stable API key ID."
-        unattributedDimensions:
-          type: "array"
-          items:
-            $ref: "#/components/schemas/QueryUsageCostsRequestDimension"
-          description: "Requested dimensions that were absent from the billing event. More than\none dimension may be absent when the query groups by two dimensions."
-          readOnly: true
-        unknownModel:
-          type: "boolean"
-          description: "Whether a populated billing model could not be mapped to a public model.\nThe internal model value is not exposed."
-          readOnly: true
-      description: "Grouping values for one usage cost row. Fields not requested in group_by are\nleft empty."
-    gatewayUsageCostFilter:
-      type: "object"
-      properties:
-        model:
-          type: "string"
-          title: "Canonical model resource name.\nFormat: accounts/{account}/models/{model}"
-        user:
-          type: "string"
-          title: "User resource name. Valid only for account-scoped queries.\nFormat: accounts/{account}/users/{user}"
-        apiKeyId:
-          type: "string"
-          description: "Stable API key ID. This is never plaintext key material."
-        sessionId:
-          type: "string"
-          description: "Exact client session ID. Valid only for self-scoped queries. This value is\nused only as a filter and is never returned in the response."
-      description: "Exact property filters for a usage cost query. Populated fields are ANDed."
-    gatewayUsageCostRow:
-      type: "object"
-      properties:
-        dimensions:
-          $ref: "#/components/schemas/gatewayUsageCostDimensions"
-        subtotal:
-          $ref: "#/components/schemas/typeMoney"
-          description: "Usage priced with the applicable subscription prices. This excludes fixed\nfees and invoice-level discounts, minimums, credits, and taxes."
-      description: "One row in a usage cost query."
     gatewayGetBillingSummaryResponse:
       type: "object"
       properties:
@@ -7406,6 +7507,11 @@ components:
           additionalProperties:
             type: "string"
           description: "Unsigned URIs (e.g. s3://bucket/key, gs://bucket/key) for uploading model files.\nReturned when the caller has permission to upload to the URIs."
+        skippedFiles:
+          type: "array"
+          items:
+            type: "string"
+          description: "Requested files the server refused to accept: artifacts that can carry\nexecutable code (trust_remote_code is banned platform-wide). No upload\nURL/URI was issued for them, so the upload proceeds without them. The\nfiles are never executed or used by Fireworks serving; models that\nrequire custom code must go through Fireworks support."
     gatewayGetModelVersionCountResponse:
       type: "object"
       properties:
@@ -7467,6 +7573,10 @@ components:
           type: "integer"
           format: "int32"
           description: "The number of input tokens that hit the prompt cache."
+        lengthCappedRequests:
+          type: "integer"
+          format: "int32"
+          description: "Number of processed requests whose completion finish_reason was \"length\".\nThese rows stay in successfully_processed_requests and in the output\ndataset. Callers use this count to know a retry is needed and how many\nrows it covers."
       description: "Progress of a job, e.g. RLOR, EVJ, BIJ etc."
     gatewayJobState:
       type: "string"
@@ -7493,6 +7603,19 @@ components:
       - "JOB_STATE_ARCHIVED"
       default: "JOB_STATE_UNSPECIFIED"
       description: "JobState represents the state an asynchronous job can be in.\n\n - JOB_STATE_PAUSED: Job is paused, typically due to account suspension or manual intervention.\n - JOB_STATE_DELETED: Job has been deleted.\n - JOB_STATE_ARCHIVED: User-facing state for jobs whose row is retained post-delete (e.g. RLOR\ntrainers within the checkpoint retention window). The internal row is\nstill in JOB_STATE_DELETED; the gateway translates it to ARCHIVED on\npublic responses."
+    gatewayJobStateTimestamp:
+      type: "object"
+      properties:
+        state:
+          $ref: "#/components/schemas/gatewayJobState"
+          description: "The state the job entered."
+          readOnly: true
+        transitionTime:
+          type: "string"
+          format: "date-time"
+          description: "When the job entered `state`."
+          readOnly: true
+      description: "JobStateTimestamp records one entry into a job state. A job keeps these in\nthe order they happened, appending a row only when the state changes.\nClients use consecutive entries to show how long each stage lasted."
     gatewayLLMAssertion:
       type: "object"
       properties:
@@ -7618,14 +7741,13 @@ components:
           items:
             type: "object"
             $ref: "#/components/schemas/gatewayAuditLogEntry"
-          description: "Matching audit log entries. May be empty while `nextPageToken` is still set, which means the scan has not reached matching entries yet rather than that there are no results. This list may also be shorter than `page_size`."
         nextPageToken:
           type: "string"
-          description: "A token, which can be sent as `page_token` to retrieve the next page. If this field is omitted, there are no subsequent pages. This is the only signal that results are exhausted: an empty `auditLogs` list or a short page does not mean the scan is finished."
+          description: "A token, which can be sent as `page_token` to retrieve the next page.\nIf this field is omitted, there are no subsequent pages."
         totalSize:
           type: "integer"
           format: "int32"
-          description: "Always 0 for audit logs. The number of matching entries is not known until the scan completes, so this field cannot be used to size a loop or compute a page count."
+          description: "The total number of request logs matching the request."
     gatewayListBatchInferenceJobsResponse:
       type: "object"
       properties:
@@ -7891,6 +8013,13 @@ components:
           type: "integer"
           format: "int32"
           description: "The total number of models."
+        virtualTargets:
+          type: "array"
+          items:
+            type: "object"
+            $ref: "#/components/schemas/gatewayVirtualTarget"
+          description: "Invocable targets that are not Models (e.g. FireRouter Auto). Returned\nonce, on the first page only, and only when no `filter` is set. They do\nnot count toward `total_size` and do not affect `next_page_token`."
+          readOnly: true
       description: "ListServerlessModelsResponse is the serverless catalog read shape: base\nModels with their serverless_configs nested inside (each config carrying its\npriced, SPOT-gated serverless_modes)."
     gatewayListSupervisedFineTuningJobsResponse:
       type: "object"
@@ -7963,6 +8092,10 @@ components:
           format: "date-time"
           description: "The creation time of the model."
           readOnly: true
+        createdBy:
+          type: "string"
+          description: "The email address of the user who created this model."
+          readOnly: true
         state:
           $ref: "#/components/schemas/gatewayModelState"
           description: "The state of the model."
@@ -7972,7 +8105,7 @@ components:
           description: "Contains detailed message when the last model operation fails."
           readOnly: true
         kind:
-          $ref: "#/components/schemas/ModelKind"
+          $ref: "#/components/schemas/gatewayModelKind"
           description: "The kind of model.\nIf not specified, the default is HF_PEFT_ADDON."
         githubUrl:
           type: "string"
@@ -8015,7 +8148,7 @@ components:
           readOnly: true
         defaultDraftModel:
           type: "string"
-          description: "The default draft model to use when creating a deployment. If empty,\nspeculative decoding is disabled by default."
+          description: "The default draft model to use when creating a deployment. May be a model\nresource name or the in-checkpoint literals \"mtp\" or \"dspark\". A deployment\nmay still auto-select a compatible in-checkpoint drafter when this is empty."
         defaultDraftTokenCount:
           type: "integer"
           format: "int32"
@@ -8037,10 +8170,6 @@ components:
         calibrated:
           type: "boolean"
           description: "If true, the model is calibrated and can be deployed to non-FP16 precisions."
-          readOnly: true
-        tunable:
-          type: "boolean"
-          description: "Deprecated: V1 training stack only — LoRA only, limited architecture support.\nIf the model has use_training_v2=true, use supervised_lora_tunable and\nsupervised_full_parameter_tunable instead."
           readOnly: true
         supportsLora:
           type: "boolean"
@@ -8074,24 +8203,20 @@ components:
           type: "boolean"
           description: "If true, the model has a serverless deployment."
           readOnly: true
+        supportsServerlessTraining:
+          type: "boolean"
+          description: "Whether this model supports serverless SFT and optional generation evaluation.\nAccount eligibility and capacity are checked when creating a job."
+          readOnly: true
         useTrainingV2:
           type: "boolean"
           description: "If true, SFT jobs for this base model use service-mode (StatefulSet +\norchestration sidecar) instead of the legacy batch Job path."
         supervisedLoraTunable:
           type: "boolean"
-          description: "V2 only. Whether the model supports LoRA supervised fine-tuning and DPO (lora_rank > 0).\nTrue when a validated LORA_TRAINER training shape exists."
-          readOnly: true
-        supervisedFullParameterTunable:
-          type: "boolean"
-          description: "V2 only. Whether the model supports full-parameter supervised fine-tuning and DPO (lora_rank = 0).\nTrue when a validated POLICY_TRAINER training shape exists."
+          description: "V2 only. Whether the model supports LoRA supervised fine-tuning and DPO (lora_rank > 0).\nTrue when a validated LORA_TRAINER training shape exists, or when this model\nsupports serverless training."
           readOnly: true
         rlLoraTunable:
           type: "boolean"
           description: "V2 only. Whether the model supports LoRA reinforcement learning (lora_rank > 0).\nTrue when a validated LORA_TRAINER training shape exists plus a deployment shape."
-          readOnly: true
-        rlFullParameterTunable:
-          type: "boolean"
-          description: "V2 only. Whether the model supports full-parameter reinforcement learning (lora_rank = 0).\nTrue when validated POLICY_TRAINER + LORA_TRAINER training shapes exist plus a deployment shape."
           readOnly: true
         encryptionState:
           $ref: "#/components/schemas/gatewayEncryptionState"
@@ -8104,14 +8229,48 @@ components:
             $ref: "#/components/schemas/gatewayServerlessMode"
           description: "The serverless modes this base model is available on — the serverless read\nshape. Populated on read (e.g. the serverless catalog read path); one entry\nper serving mode. Empty for non-serverless models."
           readOnly: true
+        enableVisionEncoderTuning:
+          type: "boolean"
+          description: "Whether managed SFT can apply LoRA to the language model and vision encoder.\nDerived on read from approved, validated public training shapes, including\ncompatible shapes for uploaded models and the base model of PEFT addons.\nJob creation still validates the requested context length and other settings."
+          readOnly: true
+        supportsServerlessLora:
+          type: "boolean"
+          description: "Whether LoRA adapters can be loaded onto serverless for this base model,\nor for a LoRA addon's base model. True when a shared serverless LoRA host\nserves the base model. Account eligibility and capacity are checked at\nload time."
+          readOnly: true
+        rewardModelDetails:
+          $ref: "#/components/schemas/gatewayRewardModelDetails"
+          description: "Immutable trained targets for a reward model,\nreadable only by its owning account and administrators."
+          readOnly: true
+        uploadValidation:
+          $ref: "#/components/schemas/gatewayUploadValidation"
+          description: "Details from the most recent upload validation. Unset until the model is\nfirst validated, and cleared when a new validation starts."
+          readOnly: true
+    gatewayModelKind:
+      type: "string"
+      enum:
+      - "KIND_UNSPECIFIED"
+      - "HF_BASE_MODEL"
+      - "HF_PEFT_ADDON"
+      - "HF_TEFT_ADDON"
+      - "FLUMINA_BASE_MODEL"
+      - "FLUMINA_ADDON"
+      - "DRAFT_ADDON"
+      - "LIVE_MERGE"
+      - "CUSTOM_MODEL"
+      - "EMBEDDING_MODEL"
+      - "SNAPSHOT_MODEL"
+      default: "KIND_UNSPECIFIED"
+      description: "- HF_BASE_MODEL: An LLM base model.\n - HF_PEFT_ADDON: A parameter-efficent fine-tuned addon.\n - HF_TEFT_ADDON: A token-eficient fine-tuned addon.\n - FLUMINA_BASE_MODEL: A Flumina base model.\n - FLUMINA_ADDON: A Flumina addon.\n - DRAFT_ADDON: A draft model used for speculative decoding in a deployment.\n - LIVE_MERGE: A live-merge model.\n - CUSTOM_MODEL: A customized model\n - EMBEDDING_MODEL: An Embedding model.\n - SNAPSHOT_MODEL: A snapshot model."
     gatewayModelState:
       type: "string"
       enum:
       - "STATE_UNSPECIFIED"
       - "UPLOADING"
+      - "VALIDATING"
       - "READY"
+      - "FAILED"
       default: "STATE_UNSPECIFIED"
-      description: "- UPLOADING: The model is still being uploaded (upload is asynchronous).\n - READY: The model is ready to be used."
+      description: "- UPLOADING: The model is still being uploaded (upload is asynchronous).\n - VALIDATING: The upload is complete and the files are being validated. Files can't\nbe changed until validation finishes.\n - READY: The model is ready to be used.\n - FAILED: Validation failed and status says why. If status.code is UNAVAILABLE,\nvalidating again may succeed with the same files. Otherwise the files\nmust change: upload again, which returns the model to UPLOADING."
     gatewayModelVersion:
       type: "object"
       properties:
@@ -8134,7 +8293,11 @@ components:
       - "US"
       - "EUROPE"
       - "APAC"
+      - "CANADA"
+      - "NOT_US"
+      - "NA"
       default: "MULTI_REGION_UNSPECIFIED"
+      description: "- NOT_US: All regions outside the US multi-region.\n - NA: The US and CANADA multi-regions combined, for North America locality."
     gatewayNotificationSettings:
       type: "object"
       properties:
@@ -8355,6 +8518,62 @@ components:
       - "PURPOSE_PILOT"
       default: "PURPOSE_UNSPECIFIED"
       description: "Scheduling purpose for training jobs and deployments."
+    gatewayQueryUsageCostsRequestDimension:
+      type: "string"
+      enum:
+      - "DIMENSION_UNSPECIFIED"
+      - "HOUR"
+      - "MODEL"
+      - "USER"
+      - "API_KEY"
+      - "DAY"
+      - "MODEL_TIER"
+      - "SERVICE_TIER"
+      - "JOB_ID"
+      - "JOB_TYPE"
+      - "OFFERING"
+      - "TRAINING_SESSION"
+      default: "DIMENSION_UNSPECIFIED"
+      description: "- SERVICE_TIER: Groups costs by the requested service tier as recorded on the usage.\nUse MODEL_TIER to group by the serving capability tier used to price\nmodel usage.\n - JOB_ID: Training dimensions, valid only for TRAINING queries."
+    gatewayQueryUsageCostsRequestProduct:
+      type: "string"
+      enum:
+      - "PRODUCT_UNSPECIFIED"
+      - "SERVERLESS_INFERENCE"
+      - "TRAINING"
+      default: "PRODUCT_UNSPECIFIED"
+      description: "- PRODUCT_UNSPECIFIED: Same as SERVERLESS_INFERENCE.\n - SERVERLESS_INFERENCE: Serverless text-generation tokens.\n - TRAINING: Usage billed by training prices: managed jobs, dedicated training and\nserverless training sessions. GPU time of RFT rollout deployments is\nbilled as dedicated deployment usage, with no job ID, and is not\nincluded."
+    gatewayQueryUsageCostsRequestScope:
+      type: "string"
+      enum:
+      - "SCOPE_UNSPECIFIED"
+      - "ACCOUNT"
+      - "SELF"
+      default: "SCOPE_UNSPECIFIED"
+    gatewayQueryUsageCostsResponse:
+      type: "object"
+      properties:
+        rows:
+          type: "array"
+          items:
+            type: "object"
+            $ref: "#/components/schemas/gatewayUsageCostRow"
+          description: "Cost rows for the requested dimensions. A successful response contains at\nmost 10,100 rows and is limited to 4 MiB."
+        nextPageToken:
+          type: "string"
+          description: "Opaque token for the next page. Empty when no additional page is available."
+        subtotal:
+          $ref: "#/components/schemas/typeMoney"
+          description: "Subtotal for the complete query."
+        evaluationTime:
+          type: "string"
+          format: "date-time"
+          description: "Time when this result was evaluated."
+          readOnly: true
+        attributionCompleteness:
+          $ref: "#/components/schemas/QueryUsageCostsResponseAttributionCompleteness"
+          description: "Whether the result may omit usage without a user ID. INCOMPLETE means the\nquery filters by user, so historical unattributed usage may be excluded.\nThe amount excluded is unknown."
+          readOnly: true
     gatewayQuota:
       type: "object"
       properties:
@@ -8394,7 +8613,6 @@ components:
       - "US_ILLINOIS_2"
       - "EU_FRANKFURT_1"
       - "US_TEXAS_2"
-      - "EU_ICELAND_1"
       - "EU_ICELAND_2"
       - "US_WASHINGTON_1"
       - "US_WASHINGTON_2"
@@ -8406,10 +8624,8 @@ components:
       - "US_GEORGIA_1"
       - "US_GEORGIA_2"
       - "US_WASHINGTON_4"
-      - "US_GEORGIA_3"
       - "NA_BRITISHCOLUMBIA_1"
       - "US_GEORGIA_4"
-      - "US_OHIO_1"
       - "US_NEWYORK_1"
       - "EU_NETHERLANDS_1"
       - "US_WASHINGTON_5"
@@ -8421,6 +8637,12 @@ components:
       - "NA_BRITISHCOLUMBIA_3"
       - "AP_NEWSOUTHWALES_1"
       - "AP_TAIWAN_1"
+      - "AP_INDIA_1"
+      - "AP_MALAYSIA_3"
+      - "AP_INDIA_3"
+      - "EU_ICELAND_1"
+      - "US_GEORGIA_3"
+      - "US_OHIO_1"
       default: "REGION_UNSPECIFIED"
     gatewayReinforcementFineTuningJob:
       type: "object"
@@ -8526,7 +8748,10 @@ components:
           description: "Scheduling purpose for this job."
         useReservation:
           type: "boolean"
-          description: "Whether to try the account's reservation capacity before falling back to shared trainer capacity."
+          description: "Whether to require the account's reservation capacity. Shared trainer capacity is not used."
+        reservationTarget:
+          type: "string"
+          description: "If specified, this job will consume from the specified reservation.\nIf not specified, the job consumes non-targeted reservations or uses the on-demand pool."
         encryptionState:
           $ref: "#/components/schemas/gatewayEncryptionState"
           description: "CMEK encryption state (authoritative, stamped at creation)."
@@ -8610,6 +8835,43 @@ components:
           format: "float"
           description: "The effective number of replicas currently serving traffic, including\nfractional progress toward a replica that is not yet fully ready. Equals\nready_replica_count when no replica is partially ready."
           readOnly: true
+    gatewayRewardModelDetails:
+      type: "object"
+      properties:
+        targets:
+          type: "array"
+          items:
+            type: "object"
+            $ref: "#/components/schemas/gatewayRewardTrainingTarget"
+          description: "Signal and criterion copied from the producing reward-model training\njob's config.targets. This uses the same target type as the job input."
+          readOnly: true
+      description: "Frozen targets for a trained Model.\nEach training run publishes a new Model. Its producing job and base model use\nthe existing Model.fine_tuning_job and Model.peft_details fields."
+    gatewayRewardRawSignalSource:
+      type: "object"
+      properties:
+        source:
+          type: "string"
+          description: "Logical producer of the signal."
+        signalName:
+          type: "string"
+          description: "Exact business field name emitted by the producer."
+      description: "Selects existing session-attached Signals by producer and field name across\nthe selected sessions. Trace-attached observations are ineligible."
+      required:
+      - "source"
+      - "signalName"
+    gatewayRewardTrainingTarget:
+      type: "object"
+      properties:
+        criterion:
+          type: "string"
+          description: "Natural-language scoring criterion supplied to the judge. The exact text\nis frozen with the job and published target; changing it requires a new\ntraining job and Model."
+        rawSignal:
+          $ref: "#/components/schemas/gatewayRewardRawSignalSource"
+          description: "Signal whose unmodified numeric values label retained trajectories and turns.\nIts source/name pair identifies the target; missing labels are excluded."
+      description: "A criterion-conditioned target labeled by a session Signal's int_value or finite\ndouble_value, including fractional, zero and negative values. Labels retain\ntheir source scale, with larger values meaning better outcomes."
+      required:
+      - "criterion"
+      - "rawSignal"
     gatewayRolloutStrategy:
       type: "string"
       enum:
@@ -8685,6 +8947,10 @@ components:
         unit:
           type: "string"
           title: "e.g.\n1M tokens, hour"
+        skuId:
+          type: "string"
+          description: "Stable ID of the billing price this entry reads, the same for every\nsurface that reports the price. Changes when the price changes. Empty\nwhere a surface does not identify prices."
+          readOnly: true
     gatewayScalingSchedule:
       type: "object"
       properties:
@@ -8718,20 +8984,24 @@ components:
       properties:
         name:
           type: "string"
-          description: "The resource name, e.g.\naccounts/fireworks/models/kimi-k2p6/serverlessModes/fast.\n{AccountId} must be a serverless account (fireworks, ...);\n{ModelId} is the base model's id; {ServerlessModeId} is the mode name\n(default | priority | fast | spot)."
+          description: "The resource name, e.g.\naccounts/fireworks/models/kimi-k2p6/serverlessModes/fast.\n{AccountId} must be a serverless account (fireworks, ...);\n{ModelId} is the base model's id; {ServerlessModeId} encodes the mode and\noptional non-global inference geo (for example priority--us)."
           readOnly: true
         usageIdentifier:
           type: "string"
           description: "Invocation recipe: the value to pass as \"model\" in inference requests.\nEmpty means use the base model id. May reference a DIFFERENT resource\nthan the base model — a model OR a router, e.g.\naccounts/fireworks/routers/kimi-k2p6-fast for fast."
         serviceTier:
           type: "string"
-          description: "Invocation recipe: the service_tier request-body flag layered on top of the\nmodel id (e.g. \"priority\"). Only the priority mode sets this today."
+          description: "Invocation recipe: the service_tier request-body flag layered on top of the\nmodel id (e.g. \"priority\"). Priority sets it; Spot may set \"spot\"."
         skuInfos:
           type: "array"
           items:
             type: "object"
             $ref: "#/components/schemas/gatewaySKUInfo"
           description: "Per-path token pricing, sourced live from Orb on the read path. Reuses the\nsame SKUInfo type as Model.sku_infos (e.g. \"LLM input tokens (uncached)\",\n\"LLM input tokens (cached)\", \"LLM output tokens\"; google.type.Money at\nunit=\"1M tokens\"). Resolved per tier (DEFAULT/PRIORITY/FAST/...). Empty on\nthe stored config; only populated by ListServerlessModels.\n\n(api_only) keeps this derived field out of the database entirely (like\nModel.sku_infos): it is never persisted by the admin write path and never\nread back from storage, only computed live at read time."
+          readOnly: true
+        modelTier:
+          type: "string"
+          description: "Billing tier of the prices in sku_infos, such as \"GLM 5.2 (Fast)\". This\nis the tier of the listed price, not a usage join key: requests above a\nlong-context input threshold can bill under another tier. Join\nQueryUsageCostReport rows to ListModelPrices on the row's model_tier and\nsku_id within the schedule's [effective_start, effective_end); not on\nthis field or on usage_identifier, which for router traffic is the router\nhere and the underlying model on usage rows. Computed live like\nsku_infos; only populated by ListServerlessModels."
           readOnly: true
         useCases:
           type: "array"
@@ -8750,7 +9020,17 @@ components:
           type: "string"
           format: "date-time"
           readOnly: true
-      description: "ServerlessMode is one way a serverless base model can be invoked — standard\nserverless (default), Priority, Fast, or Spot — together with the invocation\nrecipe customers must use for it.\n\nIt is a child resource of the base Model: the {ServerlessModeId} segment of\nthe resource name IS the mode name (default | priority | fast | spot). The\nbase model is the linking key for all of its serving modes, even when a mode\nis served through a different resource (a Fast router, a Spot deployment).\n\nModes split into two classes:\n  - Alternate-resource modes (usage_identifier set) — e.g. fast resolves to a\n    router, spot to the spot deployment's own model id.\n  - Flag modes (service_tier set) — e.g. priority uses the base model id plus\n    a request-body service_tier flag.\n\nPricing is sourced live from Orb (keyed by the resolved model name / tier),\nso no price is stored on the mode."
+        aliases:
+          type: "array"
+          items:
+            type: "string"
+          description: "Alternate invocation ids for this mode. Populated on the catalog read path\nfrom the public fireworks router backing the mode."
+          readOnly: true
+        inferenceGeo:
+          type: "string"
+          description: "The inference geo this mode is served in, with the same values as the\ninference_geo request parameter: \"global\" (the default, omitted from\nlegacy resource-name segments) or \"us\"."
+          readOnly: true
+      description: "ServerlessMode is one way a serverless base model can be invoked — standard\nserverless (default), Priority, Fast, or Spot — together with the invocation\nrecipe customers must use for it.\n\nIt is a child resource of the base Model: the {ServerlessModeId} segment\nencodes the mode and inference geo (for example priority--us). Global mode\nnames omit the geo suffix for backwards compatibility. The base model is the\nlinking key even when a mode uses a different resource.\n\nA mode can carry an alternate invocation resource (usage_identifier), a\nrequest flag (service_tier), or both. For example, global Priority uses the\nbase model plus service_tier, while US Priority uses a US invocation\nresource plus the same flag.\n\nPricing is sourced live from Orb (keyed by the resolved model name / tier),\nso no price is stored on the mode."
     gatewaySplitDatasetResponse:
       type: "object"
       properties:
@@ -8813,6 +9093,13 @@ components:
         state:
           $ref: "#/components/schemas/gatewayJobState"
           readOnly: true
+        stateTimestamps:
+          type: "array"
+          items:
+            type: "object"
+            $ref: "#/components/schemas/gatewayJobStateTimestamp"
+          description: "When the job entered each state, oldest first. A new entry is appended\nonly when the state changes. Jobs created before this field existed have\nan empty list; missing entries mean the time is unknown."
+          readOnly: true
         status:
           $ref: "#/components/schemas/gatewayStatus"
           readOnly: true
@@ -8851,6 +9138,13 @@ components:
           type: "integer"
           format: "int32"
           description: "The rank of the LoRA layers."
+        tuneVisionEncoder:
+          type: "boolean"
+          description: "Whether to add vision-encoder LoRA adapters to the default text targets.\nDefaults to false. Requires LoRA training and an approved, validated\ntraining shape. Unsupported shapes are rejected."
+        loraAlpha:
+          type: "integer"
+          format: "int32"
+          description: "LoRA alpha scaling factor.\nIf not specified (or 0), defaults to 32."
         wandbConfig:
           $ref: "#/components/schemas/gatewayWandbConfig"
           description: "The Weights & Biases team/user account for logging training progress."
@@ -8863,15 +9157,18 @@ components:
         evalAutoCarveout:
           type: "boolean"
           description: "Whether to auto-carve the dataset for eval."
+        generationEval:
+          type: "boolean"
+          description: "Save paired base-model and trained-model answers on held-out data, without\nautomatic scoring. Requires serverless SFT and text-only prompts."
+        generationEvalSignedUrl:
+          type: "string"
+          description: "Signed URL for paired answers and evaluation status (including failures)."
+          readOnly: true
         updateTime:
           type: "string"
           format: "date-time"
           description: "The update time for the supervised fine-tuning job."
           readOnly: true
-        nodes:
-          type: "integer"
-          format: "int32"
-          description: "Deprecated: multi-node scheduling is now handled by the cookbook\norchestrator in V2 workflows. This field is ignored for V2 jobs and\nwill be removed in a future release."
         batchSize:
           type: "integer"
           format: "int32"
@@ -8927,14 +9224,38 @@ components:
         purpose:
           $ref: "#/components/schemas/gatewayPurpose"
           description: "Scheduling purpose for this job."
+        useReservation:
+          type: "boolean"
+          description: "Whether to require the account's reservation capacity. Shared trainer capacity is not used."
+        reservationTarget:
+          type: "string"
+          description: "If specified, this job will consume from the specified reservation.\nIf not specified, the job consumes non-targeted reservations or uses the on-demand pool."
+        thinkingTraceHistoryMode:
+          $ref: "#/components/schemas/gatewayThinkingTraceHistoryMode"
+          description: "Controls whether assistant thinking traces from earlier turns remain in\nlater training contexts. This does not enable or disable thinking\ngeneration. When unspecified, the registered model's default renderer (or\nthe existing renderer fallback for an unregistered model) is used."
+        rendererHuggingFaceRepoId:
+          type: "string"
+          description: "Curated renderer Hugging Face repo ID used by Training V2 to select the\nconcrete chat renderer for this job. This is selected from Fireworks'\nsupported renderer list, for example \"meta-llama/Llama-3.1-8B-Instruct\".\nIt is only used for renderer selection; tokenizer loading still uses the\nmanaged model artifacts."
         encryptionState:
           $ref: "#/components/schemas/gatewayEncryptionState"
           description: "CMEK encryption state (authoritative, stamped at creation)."
           readOnly: true
+        samplerCheckpointSaveIntervalSteps:
+          type: "integer"
+          format: "int32"
+          description: "Step interval for promotable sampler checkpoints. A positive value enables\nperiodic sampler checkpoints at this cadence. When unset or set to 0, no\nintermediate sampler checkpoints are saved. Resumable DCP checkpoints use\na separate server-managed cadence."
       required:
       - "dataset"
     gatewayTEFTDetails:
       type: "object"
+    gatewayThinkingTraceHistoryMode:
+      type: "string"
+      enum:
+      - "THINKING_TRACE_HISTORY_MODE_UNSPECIFIED"
+      - "THINKING_TRACE_HISTORY_MODE_INTERLEAVED"
+      - "THINKING_TRACE_HISTORY_MODE_PRESERVED"
+      default: "THINKING_TRACE_HISTORY_MODE_UNSPECIFIED"
+      description: "Controls whether assistant thinking traces from earlier user turns remain in\nlater training contexts. This is independent from whether the model emits\nthinking traces.\n\n - THINKING_TRACE_HISTORY_MODE_UNSPECIFIED: Use the registered model's default renderer. For models without a\nregistered capability, retain the existing renderer fallback behavior.\n - THINKING_TRACE_HISTORY_MODE_INTERLEAVED: Remove thinking across user-turn boundaries while retaining an interleaved\nassistant-tool-assistant trajectory within the current user turn.\n - THINKING_TRACE_HISTORY_MODE_PRESERVED: Preserve thinking traces from every user turn."
     gatewayTimeSeries:
       type: "object"
       properties:
@@ -8982,6 +9303,28 @@ components:
           type: "boolean"
           description: "Whether sequence parallelism should be enabled."
       description: "Structured parallelism/sharding profile used by trainer launches."
+    gatewayTrainingJobType:
+      type: "string"
+      enum:
+      - "TRAINING_JOB_TYPE_UNSPECIFIED"
+      - "TRAINING_JOB_TYPE_SFT"
+      - "TRAINING_JOB_TYPE_DPO"
+      - "TRAINING_JOB_TYPE_ORPO"
+      - "TRAINING_JOB_TYPE_RFT"
+      - "TRAINING_JOB_TYPE_TRAINER"
+      - "TRAINING_JOB_TYPE_REWARD_GUIDED"
+      - "TRAINING_JOB_TYPE_OTHER"
+      default: "TRAINING_JOB_TYPE_UNSPECIFIED"
+      description: "Kind of training job recorded on a training billing event.\n\n - TRAINING_JOB_TYPE_SFT: Supervised fine-tuning.\n - TRAINING_JOB_TYPE_DPO: Direct preference optimization.\n - TRAINING_JOB_TYPE_ORPO: Odds-ratio preference optimization.\n - TRAINING_JOB_TYPE_RFT: Reinforcement fine-tuning, such as GRPO.\n - TRAINING_JOB_TYPE_TRAINER: Training API trainer (RLOR trainer job in service mode).\n - TRAINING_JOB_TYPE_REWARD_GUIDED: Rejection sampling followed by supervised training.\n - TRAINING_JOB_TYPE_OTHER: A job type this API version does not recognize. Counted by\naccount_server_usage_cost_training_unattributed_groups_total."
+    gatewayTrainingOffering:
+      type: "string"
+      enum:
+      - "TRAINING_OFFERING_UNSPECIFIED"
+      - "DEDICATED_TRAINING"
+      - "SERVERLESS_TRAINING"
+      - "MANAGED_TRAINING"
+      default: "TRAINING_OFFERING_UNSPECIFIED"
+      description: "Training product offering. A training price belongs to exactly one offering,\nderived from its billable metric.\n\n - DEDICATED_TRAINING: GPU-hour billed training: Training API trainers and GPU-billed\nreinforcement fine-tuning.\n - SERVERLESS_TRAINING: Token-billed serverless training sessions.\n - MANAGED_TRAINING: Token-billed managed jobs: supervised fine-tuning, DPO, ORPO, and\ntoken-billed reinforcement fine-tuning."
     gatewayTrainingShape:
       type: "object"
       properties:
@@ -9004,6 +9347,10 @@ components:
           type: "string"
           format: "date-time"
           description: "The update time for the training shape."
+          readOnly: true
+        createdBy:
+          type: "string"
+          description: "The email address of the user who created this training shape."
           readOnly: true
         baseModel:
           type: "string"
@@ -9051,7 +9398,14 @@ components:
           type: "integer"
           format: "int32"
           description: "Minimum total accelerator count (world size, across all data-parallel\nreplicas) this shape has been validated at.\nWritten from shape-validation CI evidence; do not hand-edit downward."
-      title: "A training shape standardizes hardware/precision/parallelism defaults for training jobs\nof a given base model family and parameter bucket."
+        maxSupportedLoraRank:
+          type: "integer"
+          format: "int32"
+          description: "Maximum LoRA rank this shape has been validated at. Non-superuser LoRA\ntrainers resolved to this shape are rejected above it; 0 (unset, including\nshapes created before this field existed) means the default cap of 128.\nOnly set it on a version that shape validation ran at that rank."
+        reservationOnly:
+          type: "boolean"
+          description: "When true, new trainer allocations using this shape require account-owned\nreservation capacity. Shared, entitlement, and preemptible capacity do not\nsatisfy this policy."
+      title: "A stable, version-backed training launch profile for a base model.\nGet and List expose validated state subject to account visibility."
       required:
       - "baseModel"
       - "trainerImageTag"
@@ -9069,35 +9423,43 @@ components:
           readOnly: true
         snapshot:
           $ref: "#/components/schemas/gatewayTrainingShape"
-          description: "Full snapshot of the TrainingShape at this version."
+          description: "Full logical TrainingShape snapshot at this version."
           readOnly: true
         validated:
           type: "boolean"
           description: "Whether this version has been validated through capacity tests.\nOnly superusers can set this flag."
         public:
           type: "boolean"
-          description: "If true, this version will be publicly readable."
+          description: "If true, this version is publicly readable. This flag is independent of\nlatest_validated."
         latestValidated:
           type: "boolean"
-          description: "If true, this version is the latest validated version (at most one per shape)."
+          description: "If true, this version is the latest validated version (at most one per\nshape). It does not imply public=true."
           readOnly: true
         updateTime:
           type: "string"
           format: "date-time"
           description: "Last update time of mutable fields such as validated/public."
           readOnly: true
-      title: "A training shape version is a specific immutable snapshot of a training shape.\nVersions are immutable, created on updates, and deleted when the parent training shape is deleted."
+      title: "A training shape version is a specific immutable snapshot of a training shape.\nVersion rows are the persisted source of truth for the logical parent shape.\nThey are created by training shape create/update operations and deleted as a\ngroup when the logical parent training shape is deleted."
     gatewayTransformed:
       type: "object"
       properties:
         sourceDatasetId:
           type: "string"
-        filter:
-          type: "string"
         originalFormat:
           $ref: "#/components/schemas/DatasetFormat"
       required:
       - "sourceDatasetId"
+    gatewayUploadValidation:
+      type: "object"
+      properties:
+        warnings:
+          type: "array"
+          items:
+            type: "string"
+          description: "Problems that didn't fail the validation, such as files that were removed\nbecause they can carry executable code. Empty when there were none."
+          readOnly: true
+      title: "Details from a model upload validation. The outcome itself (success or the\nreason for failure) is in Model.status."
     gatewayUsageBucket:
       type: "object"
       properties:
@@ -9115,6 +9477,97 @@ components:
             type: "object"
             $ref: "#/components/schemas/gatewayLineItem"
       description: "Line items for a single time bucket. The bucket size matches the request's\ngranularity (one day for DAILY, the only granularity supported today;\ncoarser buckets such as monthly may be added later)."
+    gatewayUsageCostDimensions:
+      type: "object"
+      properties:
+        startTime:
+          type: "string"
+          format: "date-time"
+          description: "Start of the UTC HOUR or DAY bucket intersected with the requested range.\nThe first bucket may start at the request's start_time."
+        model:
+          type: "string"
+          description: "Canonical model resource name."
+        user:
+          type: "string"
+          description: "User resource name."
+        apiKeyId:
+          type: "string"
+          description: "Stable API key ID."
+        unattributedDimensions:
+          type: "array"
+          items:
+            $ref: "#/components/schemas/gatewayQueryUsageCostsRequestDimension"
+          description: "Requested dimensions that were absent from the billing event. More than\none dimension may be absent when the query groups by two dimensions."
+          readOnly: true
+        unknownModel:
+          type: "boolean"
+          description: "Whether a populated billing model could not be mapped to a public model.\nThe internal model value is not exposed."
+          readOnly: true
+        modelTier:
+          type: "string"
+          description: "Serving capability tier used to price model usage, such as \"GLM 5.2 (Fast)\"."
+          readOnly: true
+        apiKeyDisplayName:
+          type: "string"
+          description: "Friendly API-key name from Unkey. Empty when the name is unavailable.\nThe stable API key ID remains the grouping identity."
+          readOnly: true
+        serviceTier:
+          type: "string"
+          description: "Service tier the request asked for, as recorded on the usage."
+          readOnly: true
+        jobId:
+          type: "string"
+          description: "Training job ID, such as a supervised fine-tuning or trainer job ID.\nServerless training sessions have no job ID, so a JOB_ID breakdown lists\ntheir usage with JOB_ID in unattributed_dimensions; group by\nTRAINING_SESSION for per-session serverless training spend."
+        trainingSessionId:
+          type: "string"
+          description: "Serverless training session ID. Managed training jobs have no session ID,\nso a TRAINING_SESSION breakdown lists their usage with TRAINING_SESSION in\nunattributed_dimensions."
+        jobType:
+          $ref: "#/components/schemas/gatewayTrainingJobType"
+          description: "Kind of training job."
+        offering:
+          $ref: "#/components/schemas/gatewayTrainingOffering"
+          description: "Offering of the price that billed this usage."
+      description: "Grouping values for one usage cost row. Fields not requested in group_by are\nleft empty."
+    gatewayUsageCostFilter:
+      type: "object"
+      properties:
+        model:
+          type: "string"
+          title: "Canonical model resource name.\nFormat: accounts/{account}/models/{model}"
+        user:
+          type: "string"
+          title: "User resource name. Valid only for account-scoped queries.\nFormat: accounts/{account}/users/{user}"
+        apiKeyId:
+          type: "string"
+          description: "Stable API key ID. This is never plaintext key material."
+        sessionId:
+          type: "string"
+          description: "Exact client session ID. Valid only for self-scoped queries. This value is\nused only as a filter and is never returned in the response."
+        modelTier:
+          type: "string"
+          description: "Exact model tier returned by MODEL_TIER grouping."
+        serviceTier:
+          type: "string"
+          description: "Exact, case-sensitive SERVICE_TIER value. Use up to 64 ASCII letters,\ndigits, underscores, periods, or hyphens. Cannot select unattributed usage."
+        jobId:
+          type: "string"
+          description: "Training job ID, as returned by JOB_ID grouping. Valid only for TRAINING\nqueries."
+        trainingSessionId:
+          type: "string"
+          description: "Serverless training session ID, as returned by TRAINING_SESSION grouping.\nValid only for TRAINING queries. This is unrelated to session_id, which is\na client session for serverless inference."
+        offering:
+          $ref: "#/components/schemas/gatewayTrainingOffering"
+          description: "Training offering. Valid only for TRAINING queries."
+      description: "Exact property filters for a usage cost query. Populated fields are ANDed."
+    gatewayUsageCostRow:
+      type: "object"
+      properties:
+        dimensions:
+          $ref: "#/components/schemas/gatewayUsageCostDimensions"
+        subtotal:
+          $ref: "#/components/schemas/typeMoney"
+          description: "Usage priced with the applicable subscription prices. This excludes fixed\nfees and invoice-level discounts, minimums, credits, and taxes."
+      description: "One row in a usage cost query."
     gatewayUserUploaded:
       type: "object"
     gatewayUserUsageLimits:
@@ -9129,7 +9582,17 @@ components:
           description: "The user's override cap. Unset means inherit the account default."
         effectiveLimit:
           $ref: "#/components/schemas/typeMoney"
-          description: "The user's resolved effective cap: their override, else the account\ndefault. Unset means the user has no cap (unlimited). Computed at read\ntime; not stored."
+          description: "The user's resolved effective cap, in precedence order: their override, else\nthe highest cap among their groups, else the account default. Unset means the\nuser has no cap. Computed at read time; not stored."
+          readOnly: true
+        effectiveLimitSource:
+          $ref: "#/components/schemas/UserUsageLimitsEffectiveLimitSource"
+          description: "Where effective_limit came from. Unset when the user has no cap."
+          readOnly: true
+        effectiveLimitSourceGroups:
+          type: "array"
+          items:
+            type: "string"
+          description: "The user's groups sitting at effective_limit, as resource names. Populated\nonly when effective_limit_source is GROUP_ASSIGNMENT; several groups may\nshare one cap."
           readOnly: true
         used:
           $ref: "#/components/schemas/typeMoney"
@@ -9149,7 +9612,7 @@ components:
           format: "date-time"
           description: "The time this user's override was last set or changed. Unset when the user\nhas no override (they inherit the account default); it tracks the override\nrow, not account-default changes."
           readOnly: true
-      description: "UserUsageLimits is a single user's usage-limits singleton: their optional\noverride cap, their resolved effective cap, their current-period usage, and\nwhether (and until when) they are over their limit. There is exactly one per\nuser. The override cap is stored; the effective cap, usage, enforcement mode,\nand exceeded_until are computed at read time."
+      title: "UserUsageLimits is a single user's usage-limits singleton: their optional\noverride cap, their resolved effective cap and where it came from, their\ncurrent-period usage, and whether (and until when) they are over their limit.\nThere is exactly one per user. The override cap is stored; every other field\nis computed at read time."
     gatewayValidateAssertionsResponse:
       type: "object"
       properties:
@@ -9168,6 +9631,54 @@ components:
           items:
             type: "string"
           title: "Warnings generated during validation (e.g., unknown config fields)"
+    gatewayVirtualTarget:
+      type: "object"
+      properties:
+        id:
+          type: "string"
+          description: "Catalog id of the target, e.g. \"firerouter/auto\". Not a resource name."
+          readOnly: true
+        displayName:
+          type: "string"
+          description: "Human-readable name."
+          readOnly: true
+        description:
+          type: "string"
+          description: "Description of the target."
+          readOnly: true
+        kind:
+          $ref: "#/components/schemas/gatewayVirtualTargetKind"
+          readOnly: true
+        pricing:
+          $ref: "#/components/schemas/VirtualTargetPricing"
+          readOnly: true
+        usageIdentifier:
+          type: "string"
+          description: "The id to send as \"model\" in inference requests, e.g. \"auto\"."
+          readOnly: true
+        aliases:
+          type: "array"
+          items:
+            type: "string"
+          description: "Other ids that invoke the same target, e.g. \"firerouter/auto\"."
+          readOnly: true
+        ownedBy:
+          type: "string"
+          description: "Owner reported to OpenAI-compatible clients, e.g. \"fireworks\"."
+          readOnly: true
+        createTime:
+          type: "string"
+          format: "date-time"
+          description: "When the target was published to the catalog."
+          readOnly: true
+      description: "VirtualTarget is a serverless inference target with no backing Model,\ndeployment, or fixed catalog price. The serving backend selects the\nunderlying model per request."
+    gatewayVirtualTargetKind:
+      type: "string"
+      enum:
+      - "KIND_UNSPECIFIED"
+      - "ROUTER"
+      default: "KIND_UNSPECIFIED"
+      description: "Kind classifies how the target resolves to an underlying model.\n\n - ROUTER: A router that selects an underlying model per request."
     gatewayWandbConfig:
       type: "object"
       properties:
@@ -9281,3 +9792,94 @@ components:
           format: "int32"
           description: "Number of nano (10^-9) units of the amount.\nThe value must be between -999,999,999 and +999,999,999 inclusive.\nIf `units` is positive, `nanos` must be positive or zero.\nIf `units` is zero, `nanos` can be positive, zero, or negative.\nIf `units` is negative, `nanos` must be negative or zero.\nFor example $-1.75 is represented as `units`=-1 and `nanos`=-750,000,000."
       description: "Represents an amount of money with its currency type."
+x-qore-normalized:
+- reason: "The document of 2026-12-27 does not have three regions any more that https://docs.fireworks.ai/deployments/regions still lists."
+  operations: []
+  add_parameters: []
+  replace_parameters: []
+  relax_oneof: []
+  replace_required: []
+  rename_paths: {}
+  replace_values:
+  - pointer: "#/components/schemas/gatewayRegion/enum"
+    expected:
+    - "REGION_UNSPECIFIED"
+    - "US_IOWA_1"
+    - "US_VIRGINIA_1"
+    - "US_VIRGINIA_2"
+    - "US_ILLINOIS_1"
+    - "AP_TOKYO_1"
+    - "US_ARIZONA_1"
+    - "US_TEXAS_1"
+    - "US_ILLINOIS_2"
+    - "EU_FRANKFURT_1"
+    - "US_TEXAS_2"
+    - "EU_ICELAND_2"
+    - "US_WASHINGTON_1"
+    - "US_WASHINGTON_2"
+    - "US_WASHINGTON_3"
+    - "AP_TOKYO_2"
+    - "US_CALIFORNIA_1"
+    - "US_UTAH_1"
+    - "US_ARIZONA_3"
+    - "US_GEORGIA_1"
+    - "US_GEORGIA_2"
+    - "US_WASHINGTON_4"
+    - "NA_BRITISHCOLUMBIA_1"
+    - "US_GEORGIA_4"
+    - "US_NEWYORK_1"
+    - "EU_NETHERLANDS_1"
+    - "US_WASHINGTON_5"
+    - "US_MINNESOTA_1"
+    - "US_CALIFORNIA_2"
+    - "NA_BRITISHCOLUMBIA_2"
+    - "AP_MALAYSIA_2"
+    - "US_OREGON_1"
+    - "NA_BRITISHCOLUMBIA_3"
+    - "AP_NEWSOUTHWALES_1"
+    - "AP_TAIWAN_1"
+    - "AP_INDIA_1"
+    - "AP_MALAYSIA_3"
+    - "AP_INDIA_3"
+    replacement:
+    - "REGION_UNSPECIFIED"
+    - "US_IOWA_1"
+    - "US_VIRGINIA_1"
+    - "US_VIRGINIA_2"
+    - "US_ILLINOIS_1"
+    - "AP_TOKYO_1"
+    - "US_ARIZONA_1"
+    - "US_TEXAS_1"
+    - "US_ILLINOIS_2"
+    - "EU_FRANKFURT_1"
+    - "US_TEXAS_2"
+    - "EU_ICELAND_2"
+    - "US_WASHINGTON_1"
+    - "US_WASHINGTON_2"
+    - "US_WASHINGTON_3"
+    - "AP_TOKYO_2"
+    - "US_CALIFORNIA_1"
+    - "US_UTAH_1"
+    - "US_ARIZONA_3"
+    - "US_GEORGIA_1"
+    - "US_GEORGIA_2"
+    - "US_WASHINGTON_4"
+    - "NA_BRITISHCOLUMBIA_1"
+    - "US_GEORGIA_4"
+    - "US_NEWYORK_1"
+    - "EU_NETHERLANDS_1"
+    - "US_WASHINGTON_5"
+    - "US_MINNESOTA_1"
+    - "US_CALIFORNIA_2"
+    - "NA_BRITISHCOLUMBIA_2"
+    - "AP_MALAYSIA_2"
+    - "US_OREGON_1"
+    - "NA_BRITISHCOLUMBIA_3"
+    - "AP_NEWSOUTHWALES_1"
+    - "AP_TAIWAN_1"
+    - "AP_INDIA_1"
+    - "AP_MALAYSIA_3"
+    - "AP_INDIA_3"
+    - "EU_ICELAND_1"
+    - "US_GEORGIA_3"
+    - "US_OHIO_1"

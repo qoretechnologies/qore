@@ -1,0 +1,301 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# The soft type of a type that accepts no value accepts no value as well, however the type was made optional
+# (qore#10331); the option qore.no_null is kept by the conversions (qore#10330).
+
+%modern
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires reflection
+%requires DataProvider
+%requires Mapper
+
+%exec-class OptionalTypeConversionsTest
+
+hashdecl ConvertedPoint {
+    *int x;
+}
+
+
+class OptionalTypeConversionsTest inherits QUnit::Test {
+    private {
+        #! A value that each type accepts and the value that its soft type makes of the text
+        hash<string, hash<auto>> types = {
+            "string": {"make": AbstractDataProviderType sub () { return new QoreStringDataType(); },
+                "in": 1, "out": "1"},
+            "binary": {"make": AbstractDataProviderType sub () { return new QoreBinaryDataType(); },
+                "in": "a", "out": <61>},
+            "base64binary": {"make": AbstractDataProviderType sub () { return new QoreBase64BinaryDataType(); },
+                "in": "a", "out": <61>},
+            "hexbinary": {"make": AbstractDataProviderType sub () { return new QoreHexBinaryDataType(); },
+                "in": "a", "out": <61>},
+            "date": {"make": AbstractDataProviderType sub () { return new QoreDateDataType(); },
+                "in": "2026-01-02", "out": 2026-01-02},
+            "int": {"make": AbstractDataProviderType sub () { return new QoreIntDataType(); },
+                "in": "1", "out": 1},
+            "float": {"make": AbstractDataProviderType sub () { return new QoreFloatDataType(); },
+                "in": "1.5", "out": 1.5},
+            "number": {"make": AbstractDataProviderType sub () { return new QoreNumberDataType(); },
+                "in": "1.5", "out": 1.5n},
+            "bool": {"make": AbstractDataProviderType sub () { return new QoreBoolDataType(); },
+                "in": "1", "out": True},
+            "byte": {"make": AbstractDataProviderType sub () { return new QoreSignedByteDataType(); },
+                "in": "1", "out": 1},
+            "ubyte": {"make": AbstractDataProviderType sub () { return new QoreUnsignedByteDataType(); },
+                "in": "1", "out": 1},
+        };
+    }
+
+    constructor() : Test("OptionalTypeConversionsTest", "1.0") {
+        addTestCase("the soft type of an optional type", \softTest());
+        addTestCase("the soft type of a mandatory type", \mandatoryTest());
+        addTestCase("the soft type of a record with optional fields", \recordTest());
+        addTestCase("an optional output field of a mapper", \mapperTest());
+        addTestCase("a type that does not accept null", \noNullTest());
+        addTestCase("a type created as an optional type and the option", \createdOptionalTest());
+        addTestCase("the option of a type that is already optional", \lateOptionTest());
+        addTestCase("a record that is optional by its default values", \defaultsTest());
+        addTestCase("names and limits of byte types", \byteTest());
+        addTestCase("UNIX timestamp types", \timestampTest());
+        set_return_value(main());
+    }
+
+    softTest() {
+        foreach hash<auto> i in (types.pairIterator()) {
+            AbstractDataProviderType soft = cast<AbstractDataProviderType>(i.value.make()).getOrNothingType()
+                .getSoftType();
+            assertTrue(soft.isOrNothingType(), i.key);
+            assertEq(NOTHING, soft.acceptsValue(NOTHING), i.key);
+            assertEq(i.value.out, soft.acceptsValue(i.value."in"), i.key);
+            # the order of the two conversions is irrelevant
+            AbstractDataProviderType other = cast<AbstractDataProviderType>(i.value.make()).getSoftType()
+                .getOrNothingType();
+            assertTrue(other.isOrNothingType(), i.key);
+            assertEq(NOTHING, other.acceptsValue(NOTHING), i.key);
+            assertEq(i.value.out, other.acceptsValue(i.value."in"), i.key);
+        }
+    }
+
+    mandatoryTest() {
+        foreach hash<auto> i in (types.pairIterator()) {
+            AbstractDataProviderType t = cast<AbstractDataProviderType>(i.value.make());
+            foreach AbstractDataProviderType soft in ((t.getSoftType(),
+                t.getOrNothingType().getMandatoryType().getSoftType())) {
+                assertFalse(soft.isOrNothingType(), i.key);
+                assertThrows("TYPE-VALUE-ERROR", sub () { soft.acceptsValue(NOTHING); }, NOTHING, i.key);
+                assertEq(i.value.out, soft.acceptsValue(i.value."in"), i.key);
+            }
+        }
+    }
+
+    recordTest() {
+        HashDataType r("Rec");
+        r.addField(new QoreDataField("id", "id", new QoreIntDataType()));
+        foreach hash<auto> i in (types.pairIterator()) {
+            r.addField(new QoreDataField(i.key, i.key,
+                cast<AbstractDataProviderType>(i.value.make()).getOrNothingType()));
+        }
+        AbstractDataProviderType soft = r.getSoftType();
+        assertEq({"id": 1}, soft.acceptsValue({"id": "1"}));
+        assertThrows("MISSING-VALUE-ERROR", sub () { soft.acceptsValue({"string": "x"}); });
+        foreach hash<auto> i in (types.pairIterator()) {
+            assertFalse(soft.getFields(){i.key}.isMandatory(), i.key);
+        }
+        assertTrue(soft.getFields().id.isMandatory());
+    }
+
+    mapperTest() {
+        OptionalFieldProvider output();
+        code map_with = auto sub (*hash<auto> note) {
+            Mapper m({"id": "id", "note": {"name": "note"} + note}, {"output_provider": output});
+            return m.mapData({"id": 1});
+        };
+        assertEq(1, map_with().id);
+        assertEq(1, map_with({"mand": False}).id);
+        assertThrows("MAP-ERROR", "mandatory flag: False", sub () { map_with({"mand": True}); });
+    }
+
+    noNullTest() {
+        hash<string, code> all = (map {$1.key: $1.value.make}, types.pairIterator()) + {
+            "softint": AbstractDataProviderType sub () { return new QoreSoftIntDataType(); },
+            "numeric": AbstractDataProviderType sub () { return new QoreDataType(NumberType); },
+            "list": AbstractDataProviderType sub () {
+                return new ListDataType("L", AbstractDataProviderType::get(IntType));
+            },
+            "record": AbstractDataProviderType sub () {
+                HashDataType rv("Rec");
+                rv.addField(new QoreDataField("x", "x", AbstractDataProviderType::get(IntOrNothingType)));
+                return rv;
+            },
+            "hashdecl": AbstractDataProviderType sub () {
+                return new HashDeclDataType(new Type("hash<ConvertedPoint>"));
+            },
+        };
+        foreach hash<auto> i in (all.pairIterator()) {
+            foreach bool no_null in ((False, True)) {
+                AbstractDataProviderType t = cast<AbstractDataProviderType>(i.value());
+                if (no_null) {
+                    t.setOption("qore.no_null", True);
+                }
+                hash<string, AbstractDataProviderType> optional = {
+                    "optional": t.getOrNothingType(),
+                    "soft of optional": t.getOrNothingType().getSoftType(),
+                    "optional of soft": t.getSoftType().getOrNothingType(),
+                    "optional again": t.getOrNothingType().getMandatoryType().getOrNothingType(),
+                    "restored": AbstractDataProviderType::getFromGraph(t.getOrNothingType().getInfoGraph()),
+                    "deserialized": cast<AbstractDataProviderType>(Serializable::deserialize(t.getOrNothingType()
+                        .serialize())),
+                };
+                foreach hash<auto> o in (optional.pairIterator()) {
+                    string desc = sprintf("%s: %s: %y", i.key, o.key, no_null);
+                    AbstractDataProviderType opt = o.value;
+                    assertEq(NOTHING, opt.acceptsValue(NOTHING), desc);
+                    assertEq(!no_null, opt.getAcceptTypeHash().null ?? False, desc);
+                    if (no_null) {
+                        assertThrows("TYPE-VALUE-ERROR", sub () { opt.acceptsValue(NULL); }, NOTHING, desc);
+                    } else {
+                        assertFalse(opt.acceptsValue(NULL).val(), desc);
+                    }
+                }
+                assertThrows("TYPE-VALUE-ERROR", sub () { t.acceptsValue(NULL); }, NOTHING, i.key);
+                assertThrows("TYPE-VALUE-ERROR", sub () { t.getSoftType().acceptsValue(NULL); }, NOTHING, i.key);
+            }
+        }
+        # the option given when the type is created
+        AbstractDataProviderType opt = (new QoreIntDataType({"qore.no_null": True})).getOrNothingType().getSoftType();
+        assertThrows("TYPE-VALUE-ERROR", sub () { opt.acceptsValue(NULL); });
+        assertEq(1, opt.acceptsValue("1"));
+    }
+
+    createdOptionalTest() {
+        # these types don't support the option
+        foreach AbstractDataProviderType t in ((new QoreDataType(IntOrNothingType, {"qore.no_null": True}),
+            new HashDeclDataType(new Type("*hash<ConvertedPoint>"), {"qore.no_null": True}))) {
+            assertEq(NOTHING, t.getOptions());
+            assertFalse(t.acceptsValue(NULL).val());
+        }
+    }
+
+    #! The option is set on types that are already optional: string types support it, others don't
+    lateOptionTest() {
+        foreach AbstractDataProviderType t in ((new QoreStringDataType()).getOrNothingType(),
+            (new QoreSoftStringDataType()).getOrNothingType(), new QoreStringOrNothingDataType(),
+            new QoreSoftStringOrNothingDataType()) {
+            assertEq(NULL, t.acceptsValue(NULL) ?? NULL);
+            for (int i = 0; i < 2; ++i) {
+                t.setOption("qore.no_null", True);
+                assertThrows("TYPE-VALUE-ERROR", sub () { t.acceptsValue(NULL); });
+                assertFalse(t.getAcceptTypeHash().null ?? False);
+                assertThrows("TYPE-VALUE-ERROR", sub () { t.getSoftType().acceptsValue(NULL); });
+                assertEq(NOTHING, t.acceptsValue(NOTHING));
+                assertEq("a", t.acceptsValue("a"));
+                t.setOptions({"qore.no_null": False});
+                assertFalse(t.acceptsValue(NULL).val());
+                assertTrue(t.getAcceptTypeHash().null);
+            }
+        }
+        AbstractDataProviderType opt = (new QoreIntDataType()).getOrNothingType();
+        assertThrows("TYPE-OPTION-ERROR", \opt.setOption(), ("qore.no_null", True));
+        # a mandatory type accepts no null in any case
+        foreach AbstractDataProviderType mand in ((new QoreStringDataType({"qore.no_null": True}),
+            new QoreIntDataType({"qore.no_null": True}), new HashDataType("Rec", {"qore.no_null": True}))) {
+            mand.setOption("qore.no_null", False);
+            assertThrows("TYPE-VALUE-ERROR", sub () { mand.acceptsValue(NULL); });
+            assertFalse(mand.getOrNothingType().acceptsValue(NULL).val());
+            assertFalse(mand.getOrNothingType().getSoftType().acceptsValue(NULL).val());
+        }
+    }
+
+    defaultsTest() {
+        foreach bool no_null in ((False, True)) {
+            HashDataType r("Rec");
+            r.setOption("qore.no_null", no_null);
+            r.addField(new QoreDataField("x", "x", AbstractDataProviderType::get(IntType), 1));
+            foreach AbstractDataProviderType t in ((r, r.getOrNothingType(), r.getSoftType(),
+                r.getSoftType().getOrNothingType(), r.getOrNothingType().getSoftType())) {
+                assertTrue(t.isOrNothingType());
+                assertEq({"x": 1}, t.acceptsValue(NOTHING));
+                if (no_null) {
+                    assertThrows("TYPE-VALUE-ERROR", sub () { t.acceptsValue(NULL); });
+                } else {
+                    assertEq({"x": 1}, t.acceptsValue(NULL));
+                }
+            }
+        }
+    }
+
+    byteTest() {
+        foreach string name in (("byte", "ubyte")) {
+            AbstractDataProviderType t = cast<AbstractDataProviderType>(types{name}.make());
+            assertEq(name, t.getName());
+            assertEq("soft" + name, t.getSoftType().getName());
+            AbstractDataProviderType opt = t.getOrNothingType();
+            assertEq("*" + name, opt.getName());
+            assertEq("*soft" + name, opt.getSoftType().getName());
+            assertEq("*soft" + name, t.getSoftType().getOrNothingType().getName());
+            assertEq(name, opt.getMandatoryType().getName());
+            assertEq("soft" + name, opt.getSoftType().getMandatoryType().getName());
+            assertEq("soft" + name, opt.getMandatoryType().getSoftType().getName());
+        }
+        foreach AbstractDataProviderType t in ((new QoreSignedByteOrNothingDataType(),
+            new QoreUnsignedByteOrNothingDataType(), new QoreSoftSignedByteOrNothingDataType(),
+            new QoreSoftUnsignedByteOrNothingDataType())) {
+            assertEq(t.getName()[1..], t.getMandatoryType().getName());
+            AbstractDataProviderType soft = t.getMandatoryType().getSoftType();
+            assertThrows("TYPE-VALUE-ERROR", \soft.acceptsValue(), NOTHING);
+        }
+        assertEq(5, (new QoreSignedByteDataType({"number.max": 5})).getOrNothingType().getSoftType()
+            .acceptsValue("9"));
+        assertEq(5, (new QoreUnsignedByteDataType({"number.max": 5})).getSoftType().acceptsValue("9"));
+        assertEq(5, (new QoreUnsignedByteDataType({"number.max": 5})).getOrNothingType().getSoftType()
+            .acceptsValue("9"));
+    }
+
+    timestampTest() {
+        date d = 2026-01-02T00:00:00Z;
+        foreach hash<auto> i in (({"type": UnixTimestampMsType, "out": 1767312000000},
+            {"type": UnixTimestampType, "out": 1767312000})) {
+            AbstractDataProviderType t = cast<AbstractDataProviderType>(i.type);
+            AbstractDataProviderType opt = t.getOrNothingType();
+            AbstractDataProviderType again = opt.getOrNothingType();
+            foreach AbstractDataProviderType o in ((opt, again, opt.getSoftType(),
+                (new QoreDataField("at", "at", opt)).getOrNothingType().getType())) {
+                assertTrue(o.isOrNothingType(), t.getName());
+                assertEq("*" + t.getName(), o.getName());
+                assertEq(i.out, o.acceptsValue(d), t.getName());
+                assertEq(NOTHING, o.acceptsValue(NOTHING), t.getName());
+            }
+            assertEq(i.out, again.getMandatoryType().acceptsValue(d), t.getName());
+        }
+    }
+}
+
+class OptionalFieldProvider inherits AbstractDataProvider {
+    string getName() {
+        return "optional-field";
+    }
+
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return <DataProviderInfo>{
+            "type": "OptionalFieldProvider",
+            "supports_create": True,
+            "has_record": True,
+        };
+    }
+
+    private *hash<string, AbstractDataField> getRecordTypeImpl(*hash<auto> search_options) {
+        return {
+            "id": new QoreDataField("id", "id", new QoreIntDataType()),
+            "note": new QoreDataField("note", "note", (new QoreStringDataType()).getOrNothingType()),
+        };
+    }
+
+    private *hash<auto> createRecordImpl(hash<auto> rec, *hash<auto> create_options) {
+        return rec;
+    }
+}

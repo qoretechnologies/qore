@@ -33,7 +33,7 @@ public class SGLangGenerateResponseDataType inherits HashDataType {
                 "display_name": "Generated text",
                 "desc": "The generated completion text.  When a constraint (`json_schema`, `regex`, "
                     "`ebnf`) was applied, this string is guaranteed to satisfy it.",
-                "type": AbstractDataProviderTypeMap."softstring",
+                "type": AbstractDataProviderTypeMap."*softstring",
             },
             "meta_info": {
                 "display_name": "Meta info",
@@ -47,6 +47,13 @@ public class SGLangGenerateResponseDataType inherits HashDataType {
                 "desc": "Zero-based index of this completion when multiple prompts or multiple "
                     "samples were requested.",
                 "type": AbstractDataProviderTypeMap."*int",
+            },
+            "results": {
+                "display_name": "Results",
+                "desc": "The answers when the server gives more than one: for a list of prompts, or when "
+                    "`sampling_params.n` asks for several completions.  Each one is a hash with the other "
+                    "fields of this type, which are then not set beside this list.",
+                "type": AbstractDataProviderTypeMap."*list",
             },
         };
     }

@@ -85,13 +85,13 @@ public class ExaSchema {
         #! Where the vendored schema came from
         const Provenance = <ExaSchemaProvenanceInfo>{
             "source_url": "https://api.exa.ai/openapi.json",
-            "source_sha256": "3ff2f0fdc6d9f483e8e416bfa6addba79d1a542d017ec45beb672dbb6b908c62",
-            "source_size": 631587,
-            "imported": 2026-09-06,
+            "source_sha256": "e032d2fefc1a082f3eaa528845ed946937c65941d195ecf75951977f34488d9a",
+            "source_size": 663650,
+            "imported": 2026-12-27,
             "source_paths": 42,
             "source_operations": 64,
-            "source_schemas": 126,
-            "source_webhooks": 0,
+            "source_schemas": 193,
+            "source_webhooks": 2,
             "api_version": "2.0.0",
         };
 

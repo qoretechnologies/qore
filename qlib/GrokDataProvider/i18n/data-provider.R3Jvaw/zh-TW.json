@@ -360,8 +360,8 @@
           "message": "用於建立回應的模型"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.bW9kZWw.desc": {
-          "source": "Model to use to create the response (e.g., `grok-3`, `grok-4`)",
-          "message": "用於建立回應的模型（例如：`grok-3`、`grok-4`）"
+          "source": "Model to use to create the response (e.g., `grok-4.3`, `grok-4.7`)",
+          "message": "用於建立回應的模型（例如：`grok-4.3`、`grok-4.7`）"
         },
         "app.R3Jvaw.action.bXVsdGktY2hhdA.option.bWVzc2FnZXM.display_name": {
           "source": "Messages",
@@ -1128,8 +1128,8 @@
           "message": "用於建立回應的模型"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.bW9kZWw.desc": {
-          "source": "Model to use to create the response (e.g., `grok-3`, `grok-4`)",
-          "message": "用於建立回應的模型（例如：`grok-3`、`grok-4`）"
+          "source": "Model to use to create the response (e.g., `grok-4.3`, `grok-4.7`)",
+          "message": "用於建立回應的模型（例如：`grok-4.3`、`grok-4.7`）"
         },
         "app.R3Jvaw.action.c2ltcGxlLWNoYXQ.option.cm9sZQ.display_name": {
           "source": "Role",
@@ -1776,8 +1776,8 @@
           "message": "要使用的 Grok 模型"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.bW9kZWw.desc": {
-          "source": "The Grok model to use (e.g., `grok-3`, `grok-4`)",
-          "message": "要使用的 Grok 模型（例如 `grok-3`、`grok-4`）"
+          "source": "The Grok model to use (e.g., `grok-4.3`, `grok-4.7`)",
+          "message": "要使用的 Grok 模型（例如 `grok-4.3`、`grok-4.7`）"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.aW5wdXQ.display_name": {
           "source": "Input",
@@ -1968,8 +1968,8 @@
           "message": "推理設定"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.cmVhc29uaW5n.desc": {
-          "source": "Reasoning configuration with effort level and summary type. Only supported by reasoning-capable models (e.g., `grok-3-mini`)",
-          "message": "包含投入程度與摘要類型的推理設定。僅具備推理功能的模型（例如 `grok-3-mini`）支援"
+          "source": "Reasoning configuration with effort level and summary type. Only supported by reasoning-capable models (e.g., `grok-4.3`)",
+          "message": "包含投入程度與摘要類型的推理設定。僅具備推理功能的模型（例如 `grok-4.3`）支援"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.cmVhc29uaW5n.field.ZWZmb3J0.display_name": {
           "source": "Effort",
@@ -1980,8 +1980,8 @@
           "message": "模型應使用的推理 effort 多少"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.cmVhc29uaW5n.field.ZWZmb3J0.desc": {
-          "source": "Controls how much time the model spends thinking. Only supported by reasoning-capable models (e.g., `grok-3-mini`)",
-          "message": "控制模型思考所花費的時間。僅由具備推理能力的模型支援（例如 `grok-3-mini`）"
+          "source": "Controls how much time the model spends thinking. Only supported by reasoning-capable models (e.g., `grok-4.3`)",
+          "message": "控制模型思考所花費的時間。僅由具備推理能力的模型支援（例如 `grok-4.3`）"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNl.option.cmVhc29uaW5n.field.ZWZmb3J0.allowed-value.c3RyaW5nOmxvdw.display_name": {
           "source": "Low",
@@ -2700,8 +2700,8 @@
           "message": "要使用的 Grok 模型"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.bW9kZWw.desc": {
-          "source": "The Grok model to use (e.g., `grok-3`, `grok-4`)",
-          "message": "要使用的 Grok 模型（例如 `grok-3`、`grok-4`）"
+          "source": "The Grok model to use (e.g., `grok-4.3`, `grok-4.7`)",
+          "message": "要使用的 Grok 模型（例如 `grok-4.3`、`grok-4.7`）"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.aW5wdXQ.display_name": {
           "source": "Input",
@@ -2892,8 +2892,8 @@
           "message": "推理設定"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.cmVhc29uaW5n.desc": {
-          "source": "Reasoning configuration with effort level and summary type. Only supported by reasoning-capable models (e.g., `grok-3-mini`)",
-          "message": "包含投入程度與摘要類型的推理設定。僅具備推理功能的模型（例如 `grok-3-mini`）支援"
+          "source": "Reasoning configuration with effort level and summary type. Only supported by reasoning-capable models (e.g., `grok-4.3`)",
+          "message": "包含投入程度與摘要類型的推理設定。僅具備推理功能的模型（例如 `grok-4.3`）支援"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.cmVhc29uaW5n.field.ZWZmb3J0.display_name": {
           "source": "Effort",
@@ -2904,8 +2904,8 @@
           "message": "模型應使用的推理 effort 多少"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.cmVhc29uaW5n.field.ZWZmb3J0.desc": {
-          "source": "Controls how much time the model spends thinking. Only supported by reasoning-capable models (e.g., `grok-3-mini`)",
-          "message": "控制模型思考所花費的時間。僅由具備推理能力的模型支援（例如 `grok-3-mini`）"
+          "source": "Controls how much time the model spends thinking. Only supported by reasoning-capable models (e.g., `grok-4.3`)",
+          "message": "控制模型思考所花費的時間。僅由具備推理能力的模型支援（例如 `grok-4.3`）"
         },
         "app.R3Jvaw.action.c3RyZWFtLXJlc3BvbnNl.option.cmVhc29uaW5n.field.ZWZmb3J0.allowed-value.c3RyaW5nOmxvdw.display_name": {
           "source": "Low",
@@ -3720,8 +3720,8 @@
           "message": "用於回應的模型"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.bW9kZWw.desc": {
-          "source": "Model to use for the response (e.g., `grok-3`, `grok-4`)",
-          "message": "用於回應的模型（例如：`grok-3`、`grok-4`）"
+          "source": "Model to use for the response (e.g., `grok-4.3`, `grok-4.7`)",
+          "message": "用於回應的模型（例如：`grok-4.3`、`grok-4.7`）"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.aW5zdHJ1Y3Rpb25z.display_name": {
           "source": "Instructions",
@@ -3816,8 +3816,8 @@
           "message": "推理設定"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.cmVhc29uaW5n.desc": {
-          "source": "Reasoning configuration with effort level and summary type. Only supported by reasoning-capable models (e.g., `grok-3-mini`)",
-          "message": "包含投入程度與摘要類型的推理設定。僅具備推理功能的模型（例如 `grok-3-mini`）支援"
+          "source": "Reasoning configuration with effort level and summary type. Only supported by reasoning-capable models (e.g., `grok-4.3`)",
+          "message": "包含投入程度與摘要類型的推理設定。僅具備推理功能的模型（例如 `grok-4.3`）支援"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.cmVhc29uaW5n.field.ZWZmb3J0.display_name": {
           "source": "Effort",
@@ -3828,8 +3828,8 @@
           "message": "模型應使用的推理 effort 多少"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.cmVhc29uaW5n.field.ZWZmb3J0.desc": {
-          "source": "Controls how much time the model spends thinking. Only supported by reasoning-capable models (e.g., `grok-3-mini`)",
-          "message": "控制模型思考所花費的時間。僅由具備推理能力的模型支援（例如 `grok-3-mini`）"
+          "source": "Controls how much time the model spends thinking. Only supported by reasoning-capable models (e.g., `grok-4.3`)",
+          "message": "控制模型思考所花費的時間。僅由具備推理能力的模型支援（例如 `grok-4.3`）"
         },
         "app.R3Jvaw.action.Y3JlYXRlLXJlc3BvbnNlLWRpcmVjdA.option.cmVhc29uaW5n.field.ZWZmb3J0.allowed-value.c3RyaW5nOmxvdw.display_name": {
           "source": "Low",

@@ -45,18 +45,18 @@ public:
             : QoreNOperatorNodeBase<3>(loc, p0, p1, p2) {
     }
 
-    DLLLOCAL virtual const QoreTypeInfo* getTypeInfo() const {
+    DLLLOCAL virtual const QoreTypeInfo* getTypeInfo() const override {
         return typeInfo;
     }
 
-    DLLLOCAL virtual QoreString* getAsString(bool& del, int foff, ExceptionSink* xsink) const;
-    DLLLOCAL virtual int getAsString(QoreString& str, int foff, ExceptionSink* xsink) const;
+    DLLLOCAL virtual QoreString* getAsString(bool& del, int foff, ExceptionSink* xsink) const override;
+    DLLLOCAL virtual int getAsString(QoreString& str, int foff, ExceptionSink* xsink) const override;
 
-    DLLLOCAL virtual const char* getTypeName() const {
+    DLLLOCAL virtual const char* getTypeName() const override {
         return op_str.getBuffer();
     }
 
-    DLLLOCAL virtual QoreOperatorNode* copyBackground(ExceptionSink* xsink) const {
+    DLLLOCAL virtual QoreOperatorNode* copyBackground(ExceptionSink* xsink) const override {
         ValueHolder n_e0(copy_value_and_resolve_lvar_refs(e[0], xsink), xsink);
         if (*xsink)
             return 0;
@@ -120,20 +120,25 @@ protected:
 
     DLLLOCAL static QoreString& op_str;
 
-    DLLLOCAL virtual QoreValue evalImpl(bool& needs_deref, ExceptionSink* xsink) const;
-    DLLLOCAL virtual QoreValue evalImpl(RuntimeConfig& rc, bool& needs_deref, ExceptionSink* xsink) const;
+    DLLLOCAL virtual QoreValue evalImpl(bool& needs_deref, ExceptionSink* xsink) const override;
+    DLLLOCAL virtual QoreValue evalImpl(RuntimeConfig& rc, bool& needs_deref, ExceptionSink* xsink) const override;
 
-    DLLLOCAL virtual int parseInitImpl(QoreValue& val, QoreParseContext& parse_context);
+    DLLLOCAL virtual int parseInitImpl(QoreValue& val, QoreParseContext& parse_context) override;
 
     DLLLOCAL static QoreValue doSquareBrackets(QoreValue v0, QoreValue v1, QoreValue v2, ExceptionSink* xsink);
 
     //! A selected value is the result of the operator; see FunctionalOperator::singleIsResult()
-    DLLLOCAL virtual bool singleIsResult() const {
+    DLLLOCAL virtual bool singleIsResult() const override {
         return true;
     }
 
+    //! The operator that takes the elements counts them; see FunctionalOperator::countsElements()
+    DLLLOCAL virtual bool countsElements() const override {
+        return false;
+    }
+
     DLLLOCAL virtual FunctionalOperatorInterface* getFunctionalIteratorImpl(FunctionalValueType& value_type,
-            ExceptionSink* xsink) const;
+            ExceptionSink* xsink) const override;
     DLLLOCAL FunctionalOperatorInterface* getFunctionalIteratorImpl(RuntimeConfig& rc, FunctionalValueType& value_type,
             ExceptionSink* xsink) const;
 
@@ -172,9 +177,9 @@ public:
 
     DLLLOCAL virtual ~QoreFunctionalSquareBracketsRangeOperator() {}
 
-    DLLLOCAL virtual bool getNextImpl(ValueOptionalRefHolder& val, ExceptionSink* xsink);
+    DLLLOCAL virtual bool getNextImpl(ValueOptionalRefHolder& val, ExceptionSink* xsink) override;
 
-    DLLLOCAL virtual const QoreTypeInfo* getValueTypeImpl() const {
+    DLLLOCAL virtual const QoreTypeInfo* getValueTypeImpl() const override {
         switch (seq->getType()) {
             case NT_LIST: {
                 const QoreTypeInfo* ti = seq->get<const QoreListNode>()->getValueTypeInfo();

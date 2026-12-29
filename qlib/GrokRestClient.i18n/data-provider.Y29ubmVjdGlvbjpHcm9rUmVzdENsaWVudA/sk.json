@@ -12,8 +12,8 @@
           "message": "xAI Grok REST Pripojenie"
         },
         "connection.R3Jva1Jlc3RDbGllbnQ.scheme.R3Jva1Jlc3RDb25uZWN0aW9u.option.Y2hhdC1tb2RlbA.desc": {
-          "source": "The xAI Grok chat model used by LLM clients when this connection is selected for chat.\n\nChat models are a separate family from embedding models and cannot be used interchangeably.\n\nExample values: `grok-3` (the default)",
-          "message": "Chatový model xAI Grok používaný klientami LLM, keď je táto spojenie vybraná pre chat.\n\nChatové modely tvoria samostatnú skupinu od modelov pre vektorizáciu a nemôžu byť navzájom nahrádzané.\n\nPríklad hodnôt: `grok-3` (predvolené)"
+          "source": "The xAI Grok chat model used by LLM clients when this connection is selected for chat.\n\nChat models are a separate family from embedding models and cannot be used interchangeably.\n\nExample values: `grok-4.3` (the default), `grok-4.7`",
+          "message": "Chatový model xAI Grok používaný klientami LLM, keď je táto spojenie vybraná pre chat.\n\nChatové modely tvoria samostatnú skupinu od modelov pre vektorizáciu a nemôžu byť navzájom nahrádzané.\n\nPríklad hodnôt: `grok-4.3` (predvolené), `grok-4.7`"
         },
         "connection.R3Jva1Jlc3RDbGllbnQ.scheme.R3Jva1Jlc3RDb25uZWN0aW9u.option.Y2hhdC1tb2RlbA.display_name": {
           "source": "Chat model",

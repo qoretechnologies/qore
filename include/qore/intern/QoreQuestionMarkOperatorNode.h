@@ -49,11 +49,13 @@ protected:
     static QoreString& question_mark_str;
 
     const QoreTypeInfo* typeInfo = nullptr;
+    //! see mayGiveNothing()
+    bool may_give_nothing = false;
 
-    DLLLOCAL virtual int parseInitImpl(QoreValue& val, QoreParseContext& parse_context);
+    DLLLOCAL virtual int parseInitImpl(QoreValue& val, QoreParseContext& parse_context) override;
 
-    DLLLOCAL virtual QoreValue evalImpl(bool& needs_deref, ExceptionSink* xsink) const;
-    DLLLOCAL virtual QoreValue evalImpl(RuntimeConfig& rc, bool& needs_deref, ExceptionSink* xsink) const;
+    DLLLOCAL virtual QoreValue evalImpl(bool& needs_deref, ExceptionSink* xsink) const override;
+    DLLLOCAL virtual QoreValue evalImpl(RuntimeConfig& rc, bool& needs_deref, ExceptionSink* xsink) const override;
 
 public:
     DLLLOCAL static QoreQuestionMarkOperatorNode* create(LexicalSemanticPolicy policy, const QoreProgramLocation* loc,
@@ -62,12 +64,12 @@ public:
             : QoreNOperatorNodeBase<3>(loc, e0, e1, e2) {
     }
 
-    DLLLOCAL virtual QoreString* getAsString(bool& del, int foff, ExceptionSink* xsink) const {
+    DLLLOCAL virtual QoreString* getAsString(bool& del, int foff, ExceptionSink* xsink) const override {
         del = false;
         return &question_mark_str;
     }
 
-    DLLLOCAL virtual int getAsString(QoreString& str, int foff, ExceptionSink* xsink) const {
+    DLLLOCAL virtual int getAsString(QoreString& str, int foff, ExceptionSink* xsink) const override {
         qore_string_private::get(str)->concatAsciiName(question_mark_str);
         return 0;
     }
@@ -78,16 +80,21 @@ public:
         return e[i];
     }
 
-    DLLLOCAL virtual const QoreTypeInfo* getTypeInfo() const {
+    DLLLOCAL virtual const QoreTypeInfo* getTypeInfo() const override {
         return typeInfo;
     }
 
     // returns the type name as a c string
-    DLLLOCAL virtual const char* getTypeName() const {
+    DLLLOCAL virtual const char* getTypeName() const override {
         return question_mark_str.getBuffer();
     }
 
-    DLLLOCAL virtual QoreOperatorNode* copyBackground(ExceptionSink* xsink) const {
+    //! Returns true if the operand of a branch can have no value although its type does not show it
+    DLLLOCAL virtual bool mayGiveNothing() const override {
+        return may_give_nothing;
+    }
+
+    DLLLOCAL virtual QoreOperatorNode* copyBackground(ExceptionSink* xsink) const override {
         ValueHolder n_e0(copy_value_and_resolve_lvar_refs(e[0], xsink), xsink);
         if (*xsink)
             return nullptr;
@@ -97,11 +104,13 @@ public:
         ValueHolder n_e2(copy_value_and_resolve_lvar_refs(e[2], xsink), xsink);
         if (*xsink)
             return nullptr;
-        return create(getSemanticPolicy(), get_runtime_location(), n_e0.release(), n_e1.release(),
-            n_e2.release());
+        QoreQuestionMarkOperatorNode* rv = create(getSemanticPolicy(), get_runtime_location(), n_e0.release(),
+            n_e1.release(), n_e2.release());
+        rv->may_give_nothing = may_give_nothing;
+        return rv;
     }
 
-    DLLLOCAL virtual bool hasEffectAsRoot() const {
+    DLLLOCAL virtual bool hasEffectAsRoot() const override {
         return true;
     }
 };

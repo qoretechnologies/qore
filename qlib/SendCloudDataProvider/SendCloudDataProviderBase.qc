@@ -46,6 +46,7 @@ public class SendCloudDataProviderBase inherits DataProvider::AbstractDataProvid
                     DTT_ClientOnly: True,
                 }),
                 "desc": "Options for creating a RestClientIo object if one is not provided directly",
+                "sensitive_entries": SensitiveOptionEntries::ClientOptionEntries,
             },
         };
     }

@@ -1712,7 +1712,7 @@ public class BedrockLlmProvider inherits QoreLlmUtils::AbstractLlmProvider, Http
     #! Returns the model request fields that turn thinking off for a Claude model, or select its least thinking
     /** Claude models take their thinking controls in \c additionalModelRequestFields
         (https://docs.aws.amazon.com/bedrock/latest/userguide/claude-messages-adaptive-thinking.html: "When using the
-        Converse API, pass the thinking and effort parameters inside \c additionalModelRequestFields").
+        Converse API, pass the thinking and effort parameters inside additionalModelRequestFields").
 
         Evidence, measured on Bedrock on 2026-10-13 with the inference profiles \c us.anthropic.claude-opus-5,
         \c us.anthropic.claude-opus-5-5 and \c us.anthropic.claude-sonnet-5-5:

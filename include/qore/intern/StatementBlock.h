@@ -416,6 +416,22 @@ protected:
 
     // start must be the element before the start position
     DLLLOCAL int parseInitIntern(QoreParseContext& parse_context, statement_list_t::iterator start);
+
+    //! Chooses the exit blocks from \a start on whose registration checks the stack (qore_exit_block_check_stack())
+    /** A registration that fails leaves the exit blocks after it unregistered, so what the code before them took would
+        be kept, such as with "lock(); on_success commit(); on_error rollback();":
+        - an exit block in the body of another one, also in a statement in it such as if, a loop or try, does not check
+          it (\a in_exit_block): it runs in the same frame, for which the stack was checked when the other one was
+          registered
+        - of exit blocks that follow each other, only the last on_exit or on_error block checks the stack
+        - an on_success block with another exit block anywhere after it in the block does not check it
+
+        An on_exit or on_error block with another exit block after other statements checks it, as the block after it may
+        not be reached; an on_success block between them changes nothing.  An on_success block does not check it even if
+        other statements follow it before the next exit block: if its own check failed, that block would not be
+        registered, and what it releases would be kept.
+    */
+    DLLLOCAL void chooseExitBlockStackChecks(statement_list_t::iterator start, bool in_exit_block);
     DLLLOCAL void parseCommitIntern(statement_list_t::iterator start);
     //! Checks that the end of the code of the variant cannot be reached without a return statement if it has a declared
     //! return type that does not accept NOTHING (issue #5940)
@@ -859,6 +875,9 @@ public:
     //! Restore assignment state to the saved state
     DLLLOCAL void restoreState();
 
+    //! Record current branch assignment state
+    DLLLOCAL void recordBranch();
+
     //! Record current branch assignment state and restore to saved state
     DLLLOCAL void recordBranchAndRestore();
 
@@ -909,6 +928,36 @@ public:
 
 private:
     AssignedStateHelper ash;
+};
+
+//! Merges the assignment state of local variables at each continue statement of a do statement into the state in which
+//! the condition of the statement is parsed
+/** The condition runs after the end of the body and after each continue statement that belongs to the statement; the
+    ones of a loop in the body belong to that loop (see ParseDeferredScopeHelper).  The effects of the on_exit,
+    on_success and on_error blocks that a continue statement leaves are not in its state: a variable that such a block
+    deletes and that the rest of the body assigns again counts as assigned in the condition, which then has no warning
+    (compiled code takes no variable that is ever deleted as assigned; see LocalVar::everDeleted())
+*/
+class ParseContinueStateHelper {
+public:
+    //! to be created directly before the body of the statement is parsed
+    DLLLOCAL ParseContinueStateHelper();
+
+    DLLLOCAL ~ParseContinueStateHelper();
+
+    //! Merges the recorded states into the current state; to be called when the body has been parsed
+    DLLLOCAL void finishBody();
+
+    //! Records the state at a continue statement for the do statement that it belongs to, if any
+    DLLLOCAL static void recordContinue();
+
+    ParseContinueStateHelper(const ParseContinueStateHelper&) = delete;
+    ParseContinueStateHelper& operator=(const ParseContinueStateHelper&) = delete;
+
+private:
+    AssignedStateHelper ash;
+    ParseContinueStateHelper* prev;
+    bool recorded = false;
 };
 
 #endif // _QORE_STATEMENT_BLOCK_H

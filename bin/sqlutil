@@ -29,6 +29,7 @@
 %requires SqlUtil
 %requires BulkSqlUtil
 %requires Util
+%requires CommandLineValues
 %try-module yaml
 %define NoYaml
 %endtry
@@ -564,7 +565,7 @@ sub main() {
         hash sh;
         # issue #2509 allow exported rows to be filtered
         if (opt.select) {
-            auto v = parse_to_qore_value(opt.select);
+            auto v = evaluate_command_line_value(opt.select);
             if (exists v && v.typeCode() != NT_HASH)
                 throw "SELECT-ERROR", sprintf("the --select argument must be assigned to a value that parses to a "
                     "hash; %y => type %y", opt.select, v.type());

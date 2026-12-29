@@ -20,8 +20,8 @@ required features, `feature_flags2` (`QORE_AOT_FEAT2_*`, bits 0-63), little-endi
 The section directory, string pool and data follow the 68-byte header as they followed the 60-byte one; nothing else
 moves.  The format version is v58, the version of the AOT7 batch, which this change shares with the batch's other
 format changes (the closure flag of #8613): `QORE_AOT_FEATURE_WORD2_VERSION = QORE_AOT_BATCH_AOT7_VERSION` (58), and
-`QORE_AOT_BINARY_MIN_VERSION` was v58 with it.  The current format, which is also the minimum, is v60 (the AOT9 batch);
-its header, as that of v59, is that of v58.
+`QORE_AOT_BINARY_MIN_VERSION` was v58 with it.  The current format, which is also the minimum, is v61 (qore#10212);
+its header, as those of v59 and v60, is that of v58.
 
 ## Reader compatibility
 
@@ -50,6 +50,10 @@ like the first one.  An image without a record that needs a bit has a second wor
 
 |!Bit|!Feature|!Set on an image with
 |0|`QORE_AOT_FEAT2_LVPATH_OPERANDS_GIVEN` (qore#9944)|a `splice` or `extract` whose length or substitution is given and is not a literal: bits 0x40 (length) and 0x80 (substitution) of the byte of the operation in the record of the lvalue path; the length of the record is unchanged
+|1|`QORE_AOT_FEAT2_EXIT_BLOCK_STACK`: the registration of an exit block checks the stack left for the block; the bit 0x80 of the handler type of an `OnBlockExit` record says which registrations do|an image with a function that has such a registration (`writeOnBlockExit()`)
+
+The exit blocks of an image without bit 1 are registered without the check (`native-block-exit-handlers.md`); such an
+image compiled by another build of libqore is refused before, by the AOT runtime identity.
 
 ## Which features use the words, which use per-record flags
 

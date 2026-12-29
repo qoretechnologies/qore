@@ -169,18 +169,6 @@
       "description": "Desktop specific endpoints."
     },
     {
-      "name": "enterprise-teams",
-      "description": "Endpoints to manage GitHub Enterprise Teams."
-    },
-    {
-      "name": "enterprise-team-memberships",
-      "description": "Endpoints to manage GitHub Enterprise Team memberships."
-    },
-    {
-      "name": "enterprise-team-organizations",
-      "description": "Endpoints to manage GitHub Enterprise Team organization assignments."
-    },
-    {
       "name": "code-security",
       "description": "Endpoints to manage Code security using the REST API."
     },
@@ -203,6 +191,14 @@
     {
       "name": "projects",
       "description": "Endpoints to manage Projects using the REST API."
+    },
+    {
+      "name": "agent-automations",
+      "description": "Endpoints to manage and interact with agent automations."
+    },
+    {
+      "name": "agent-merge",
+      "description": "Endpoints to manage Agent Merge enrollment for pull requests."
     },
     {
       "name": "agent-tasks",
@@ -466,7 +462,7 @@
     "/orgs/{org}/repos": {
       "get": {
         "summary": "List organization repositories",
-        "description": "Lists repositories for the specified organization.\n\n> [!NOTE]\n> In order to see the `security_and_analysis` block for a repository you must have admin permissions for the repository or be an owner or security manager for the organization that owns the repository. For more information, see \"[Managing security managers in your organization](https://docs.github.com/organizations/managing-peoples-access-to-your-organization-with-roles/managing-security-managers-in-your-organization).\"",
+        "description": "Lists repositories for the specified organization.\n\n> [!NOTE]\n> In order to see the `security_and_analysis` block for a repository you must have admin permissions for the repository or be an owner or security manager for the organization that owns the repository. For more information, see \"[Managing security managers in your organization](https://docs.github.com/organizations/managing-peoples-access-to-your-organization-with-roles/managing-security-managers-in-your-organization).\"\n\nOn this endpoint, the \"Organization administration\" organization permission (read)\nalso grants access to the `security_and_analysis` block for repositories accessible to the token.\nThis organization permission does not grant access to the setting on the single-repository endpoint.\nFor permission details, see \"[Get a repository](https://docs.github.com/rest/repos/repos#get-a-repository).\"",
         "tags": [
           "repos"
         ],
@@ -481,7 +477,7 @@
           },
           {
             "name": "type",
-            "description": "Specifies the types of repositories you want returned.",
+            "description": "Specifies the types of repositories you want returned.\n\n- `all`: All repositories the caller can access in the organization.\n- `public`: Public repositories.\n- `private`: Private repositories.\n- `forks`: Repositories that are forks of another repository.\n- `sources`: Repositories that are not forks.\n- `member`: Repositories that the authenticated user has access to through direct collaboration or organization permissions, such as team membership or organization ownership.\n\nThese filters can overlap. For example, a fork can be public or private, and either a fork or a source repository can be returned by `member`. Only one `type` value can be specified per request. All results are subject to the caller's access permissions.\n\nFor more information, see \"[Repository terminology](https://docs.github.com/repositories/creating-and-managing-repositories/about-repositories#repository-terminology).\"",
             "in": "query",
             "required": false,
             "schema": {
@@ -683,7 +679,7 @@
                   },
                   "use_squash_pr_title_as_default": {
                     "type": "boolean",
-                    "description": "Either `true` to allow squash-merge commits to use pull request title, or `false` to use commit message. **This property is closing down. Please use `squash_merge_commit_title` instead.",
+                    "description": "Either `true` to allow squash-merge commits to use pull request title, or `false` to use commit message. **This property is closing down. Please use `squash_merge_commit_title` instead.**",
                     "default": false,
                     "deprecated": true
                   },
@@ -720,6 +716,14 @@
                       "BLANK"
                     ],
                     "description": "The default value for a merge commit message.\n\n- `PR_TITLE` - default to the pull request's title.\n- `PR_BODY` - default to the pull request's body.\n- `BLANK` - default to a blank commit message."
+                  },
+                  "hash_algorithm": {
+                    "type": "string",
+                    "enum": [
+                      "sha1",
+                      "sha256"
+                    ],
+                    "description": "The hash algorithm to be used for this repository.  This value cannot be changed after repository creation.\n\n- `sha1` - Use the SHA-1 hash algorithm.\n- `sha256` - Use the SHA-256 hash algorithm, which requires Git 2.30 or newer.\n\n> [!NOTE]\n> Repositories with the SHA-256 hash algorithm are in preview and subject to change."
                   },
                   "custom_properties": {
                     "type": "object",
@@ -802,7 +806,7 @@
     "/repos/{owner}/{repo}": {
       "get": {
         "summary": "Get a repository",
-        "description": "The `parent` and `source` objects are present when the repository is a fork. `parent` is the repository this repository was forked from, `source` is the ultimate source for the network.\n\n> [!NOTE]\n> - In order to see the `security_and_analysis` block for a repository you must have admin permissions for the repository or be an owner or security manager for the organization that owns the repository. For more information, see \"[Managing security managers in your organization](https://docs.github.com/organizations/managing-peoples-access-to-your-organization-with-roles/managing-security-managers-in-your-organization).\"\n> - To view merge-related settings, you must have the `contents:read` and `contents:write` permissions.",
+        "description": "The `parent` and `source` objects are present when the repository is a fork. `parent` is the repository this repository was forked from, `source` is the ultimate source for the network.\n\nWhen present and non-empty, `temp_clone_token` is a temporary credential for read-only Git access to this repository. It expires five minutes after generation and cannot be used to push changes. Treat this value as sensitive and avoid recording it in logs.\n\n> [!NOTE]\n> - In order to see the `security_and_analysis` block for a repository you must have admin permissions for the repository or be an owner or security manager for the organization that owns the repository. For more information, see \"[Managing security managers in your organization](https://docs.github.com/organizations/managing-peoples-access-to-your-organization-with-roles/managing-security-managers-in-your-organization).\"\n> - For GitHub Apps and fine-grained personal access tokens, the \"Administration\" repository permission (read) grants access to these settings. User tokens also require the user to have access to the repository's security settings. The \"Code scanning alerts\" permission alone does not grant access.\n> - To view merge-related settings, you must have the `contents:read` and `contents:write` permissions.",
         "tags": [
           "repos"
         ],
@@ -1099,7 +1103,7 @@
                   },
                   "use_squash_pr_title_as_default": {
                     "type": "boolean",
-                    "description": "Either `true` to allow squash-merge commits to use pull request title, or `false` to use commit message. **This property is closing down. Please use `squash_merge_commit_title` instead.",
+                    "description": "Either `true` to allow squash-merge commits to use pull request title, or `false` to use commit message. **This property is closing down. Please use `squash_merge_commit_title` instead.**",
                     "default": false,
                     "deprecated": true
                   },
@@ -1722,6 +1726,7 @@
               "enum": [
                 "pull",
                 "triage",
+                "moderate",
                 "push",
                 "maintain",
                 "admin"
@@ -1888,6 +1893,12 @@
           },
           "409": {
             "$ref": "#/components/responses/conflict"
+          },
+          "429": {
+            "$ref": "#/components/responses/server_load_try_again"
+          },
+          "422": {
+            "$ref": "#/components/responses/validation_failed"
           }
         },
         "x-github": {
@@ -2459,7 +2470,7 @@
     "/repos/{owner}/{repo}/git/refs": {
       "post": {
         "summary": "Create a reference",
-        "description": "Creates a reference for your repository. You are unable to create new references for empty repositories, even if the commit SHA-1 hash used exists. Empty repositories are repositories without branches.",
+        "description": "Creates a reference for your repository. You are unable to create new references for empty repositories, even if the commit object ID used exists. Empty repositories are repositories without branches.",
         "tags": [
           "git"
         ],
@@ -2628,7 +2639,7 @@
           },
           {
             "name": "issue_field_values",
-            "description": "A comma-separated list of issue field filters in `field_slug:value` format.\nOnly issues matching all specified field values are returned.\nRequires issue fields to be enabled for the repository. Issue fields are\nnot available for user-owned repositories, and field availability for\norganization-owned public repositories depends on the organization's\nvisibility settings. For example, `priority:Urgent,severity:High` filters\nissues where the `priority` field is `Urgent` AND the `severity` field is\n`High`.",
+            "description": "A comma-separated list of issue field filters in `field_slug:value` format.\nOnly issues matching all specified field values are returned.\nRequires issue fields to be enabled for the repository. Supports both\nuser-owned and organization-owned repositories. Field availability depends\non the owner's issue field visibility settings and the caller's access.\nFor example, `priority:Urgent,severity:High` filters\nissues where the `priority` field is `Urgent` AND the `severity` field is\n`High`.",
             "in": "query",
             "required": false,
             "schema": {
@@ -2748,6 +2759,11 @@
                     "type": "string",
                     "description": "The contents of the issue."
                   },
+                  "status": {
+                    "type": "string",
+                    "description": "The initial status of the issue. Can be `Draft`, `Backlog`, `Todo`, `In progress`, or `In review`. If omitted, the issue starts in `Backlog`. If you do not have permission to set the status, the supplied value is ignored and the issue starts in `Backlog`. Cannot be `null` or an empty string. Ignored when issue statuses aren't available in the repository. Issue statuses are in public preview and subject to change.",
+                    "example": "In progress"
+                  },
                   "assignee": {
                     "type": "string",
                     "description": "Login for the user that this issue should be assigned to. _NOTE: Only users with push access can set the assignee for new issues. The assignee is silently dropped otherwise. **This field is closing down.**_",
@@ -2804,7 +2820,7 @@
                   },
                   "issue_field_values": {
                     "type": "array",
-                    "description": "An array of issue field values to set on this issue. Each field value must include the field ID and the value to set. Issue fields are only available for organization-owned repositories with the feature enabled. Field values are silently dropped otherwise.",
+                    "description": "An array of issue field values to set on this issue. Each field value must include the field ID and the value to set. Issue fields must be enabled for the repository owner. Field values are silently dropped otherwise.",
                     "items": {
                       "type": "object",
                       "properties": {
@@ -2842,6 +2858,10 @@
                     "description": "The name of the issue type to associate with this issue. _NOTE: Only users with push access can set the type for new issues. The type is silently dropped otherwise._",
                     "nullable": true,
                     "example": "Epic"
+                  },
+                  "parent_issue_id": {
+                    "type": "integer",
+                    "description": "The id of the parent issue to add this issue to as a sub-issue. _NOTE: Only users with triage access to both the parent issue's repository and this repository can set the parent issue._"
                   }
                 },
                 "required": [
@@ -3064,6 +3084,11 @@
                       "closed"
                     ]
                   },
+                  "status": {
+                    "type": "string",
+                    "description": "The status to give the issue. Can be `Draft`, `Backlog`, `Todo`, `In progress`, `In review`, `Done`, `Not planned`, or `Duplicate`. If omitted, the current status is preserved unless `state` or `state_reason` changes. Setting a status also updates `state` and `state_reason` as needed. If provided, `state` and `state_reason` must be consistent with the requested status. Changing the status to `Duplicate` requires `duplicate_issue_id`. Cannot be `null` or an empty string. The status and other applied field changes are saved together. If the status cannot be saved, those field changes are rolled back. Ignored when issue statuses aren't available in the repository. Issue statuses are in public preview and subject to change.",
+                    "example": "In progress"
+                  },
                   "state_reason": {
                     "type": "string",
                     "enum": [
@@ -3078,7 +3103,7 @@
                   },
                   "duplicate_issue_id": {
                     "type": "integer",
-                    "description": "The ID of the issue to mark as the canonical duplicate when `state_reason` is `duplicate`. The issue must exist and be accessible to the authenticated user. Ignored when `state_reason` is not `duplicate`."
+                    "description": "The ID of the issue that this issue duplicates, used when marking this issue as a duplicate with `status: Duplicate` or `state_reason: duplicate`. The issue must exist and be accessible to the authenticated user."
                   },
                   "milestone": {
                     "oneOf": [
@@ -4058,7 +4083,7 @@
     "/repos/{owner}/{repo}/pulls/{pull_number}": {
       "get": {
         "summary": "Get a pull request",
-        "description": "Draft pull requests are available in public repositories with GitHub Free and GitHub Free for organizations, GitHub Pro, and legacy per-repository billing plans, and in public and private repositories with GitHub Team and GitHub Enterprise Cloud. For more information, see [GitHub's products](https://docs.github.com/github/getting-started-with-github/githubs-products) in the GitHub Help documentation.\n\nLists details of a pull request by providing its number.\n\nWhen you get, [create](https://docs.github.com/rest/pulls/pulls/#create-a-pull-request), or [edit](https://docs.github.com/rest/pulls/pulls#update-a-pull-request) a pull request, GitHub creates a merge commit to test whether the pull request can be automatically merged into the base branch. This test commit is not added to the base branch or the head branch. You can review the status of the test commit using the `mergeable` key. For more information, see \"[Checking mergeability of pull requests](https://docs.github.com/rest/guides/getting-started-with-the-git-database-api#checking-mergeability-of-pull-requests)\".\n\nThe value of the `mergeable` attribute can be `true`, `false`, or `null`. If the value is `null`, then GitHub has started a background job to compute the mergeability. After giving the job time to complete, resubmit the request. When the job finishes, you will see a non-`null` value for the `mergeable` attribute in the response. If `mergeable` is `true`, then `merge_commit_sha` will be the SHA of the _test_ merge commit.\n\nThe value of the `merge_commit_sha` attribute changes depending on the state of the pull request. Before merging a pull request, the `merge_commit_sha` attribute holds the SHA of the _test_ merge commit. After merging a pull request, the `merge_commit_sha` attribute changes depending on how you merged the pull request:\n\n*   If merged as a [merge commit](https://docs.github.com/articles/about-merge-methods-on-github/), `merge_commit_sha` represents the SHA of the merge commit.\n*   If merged via a [squash](https://docs.github.com/articles/about-merge-methods-on-github/#squashing-your-merge-commits), `merge_commit_sha` represents the SHA of the squashed commit on the base branch.\n*   If [rebased](https://docs.github.com/articles/about-merge-methods-on-github/#rebasing-and-merging-your-commits), `merge_commit_sha` represents the commit that the base branch was updated to.\n\nPass the appropriate [media type](https://docs.github.com/rest/using-the-rest-api/getting-started-with-the-rest-api#media-types) to fetch diff and patch formats.\n\nThis endpoint supports the following custom media types. For more information, see \"[Media types](https://docs.github.com/rest/using-the-rest-api/getting-started-with-the-rest-api#media-types).\"\n\n- **`application/vnd.github.raw+json`**: Returns the raw markdown body. Response will include `body`. This is the default if you do not pass any specific media type.\n- **`application/vnd.github.text+json`**: Returns a text only representation of the markdown body. Response will include `body_text`.\n- **`application/vnd.github.html+json`**: Returns HTML rendered from the body's markdown. Response will include `body_html`.\n- **`application/vnd.github.full+json`**: Returns raw, text, and HTML representations. Response will include `body`, `body_text`, and `body_html`.\n- **`application/vnd.github.diff`**: For more information, see \"[git-diff](https://git-scm.com/docs/git-diff)\" in the Git documentation. If a diff is corrupt, contact us through the [GitHub Support portal](https://support.github.com/). Include the repository name and pull request ID in your message.",
+        "description": "Draft pull requests are available in public repositories with GitHub Free and GitHub Free for organizations, GitHub Pro, and legacy per-repository billing plans, and in public and private repositories with GitHub Team and GitHub Enterprise Cloud. For more information, see [GitHub's products](https://docs.github.com/github/getting-started-with-github/githubs-products) in the GitHub Help documentation.\n\nLists details of a pull request by providing its number.\n\nWhen you get, [create](https://docs.github.com/rest/pulls/pulls/#create-a-pull-request), or [edit](https://docs.github.com/rest/pulls/pulls#update-a-pull-request) a pull request, GitHub creates a merge commit to test whether the pull request can be automatically merged into the base branch. This test commit is not added to the base branch or the head branch. You can review the status of the test commit using the `mergeable` key. For more information, see \"[Checking mergeability of pull requests](https://docs.github.com/rest/guides/getting-started-with-the-git-database-api#checking-mergeability-of-pull-requests)\".\n\nThe value of the `mergeable` attribute can be `true`, `false`, or `null`. If the value is `null`, then GitHub has started a background job to compute the mergeability. After giving the job time to complete, resubmit the request. When the job finishes, you will see a non-`null` value for the `mergeable` attribute in the response. If `mergeable` is `true`, then `merge_commit_sha` will be the SHA of the _test_ merge commit.\n\nThe value of the `merge_commit_sha` attribute changes depending on the state of the pull request. Before merging a pull request, the `merge_commit_sha` attribute holds the SHA of the _test_ merge commit. After merging a pull request, the `merge_commit_sha` attribute changes depending on how you merged the pull request:\n\n*   If merged as a [merge commit](https://docs.github.com/articles/about-merge-methods-on-github/), `merge_commit_sha` represents the SHA of the merge commit.\n*   If merged via a [squash](https://docs.github.com/articles/about-merge-methods-on-github/#squashing-your-merge-commits), `merge_commit_sha` represents the SHA of the squashed commit on the base branch.\n*   If [rebased](https://docs.github.com/articles/about-merge-methods-on-github/#rebasing-and-merging-your-commits), `merge_commit_sha` represents the commit that the base branch was updated to.\n\nPass the appropriate [media type](https://docs.github.com/rest/using-the-rest-api/getting-started-with-the-rest-api#media-types) to fetch diff and patch formats.\n\nWhen fine-grained repository permissions are required, the required permission depends on whether the request includes the diff media type:\n\n- Requests that include a diff media type (for example, `application/vnd.github.diff`) require the \"Contents\" repository permission (read).\n- Requests without a diff media type, including JSON and patch (`application/vnd.github.patch`), require the \"Pull requests\" repository permission (read).\n\n\"Contents\" read permission doesn't authorize JSON or patch responses.\n\nThis endpoint supports the following custom media types. For more information, see \"[Media types](https://docs.github.com/rest/using-the-rest-api/getting-started-with-the-rest-api#media-types).\"\n\n- **`application/vnd.github.raw+json`**: Returns the raw markdown body. Response will include `body`. This is the default if you do not pass any specific media type.\n- **`application/vnd.github.text+json`**: Returns a text only representation of the markdown body. Response will include `body_text`.\n- **`application/vnd.github.html+json`**: Returns HTML rendered from the body's markdown. Response will include `body_html`.\n- **`application/vnd.github.full+json`**: Returns raw, text, and HTML representations. Response will include `body`, `body_text`, and `body_html`.\n- **`application/vnd.github.diff`**: For more information, see \"[git-diff](https://git-scm.com/docs/git-diff)\" in the Git documentation. If a diff is corrupt, contact us through the [GitHub Support portal](https://support.github.com/). Include the repository name and pull request ID in your message.",
         "tags": [
           "pulls"
         ],
@@ -4102,6 +4127,9 @@
           },
           "406": {
             "$ref": "#/components/responses/unacceptable"
+          },
+          "422": {
+            "$ref": "#/components/responses/validation_failed"
           },
           "500": {
             "$ref": "#/components/responses/internal_error"
@@ -4363,6 +4391,9 @@
           },
           "403": {
             "$ref": "#/components/responses/forbidden"
+          },
+          "503": {
+            "$ref": "#/components/responses/service_unavailable"
           }
         },
         "x-github": {
@@ -5272,6 +5303,14 @@
                     "default": false,
                     "type": "boolean",
                     "example": true
+                  },
+                  "hash_algorithm": {
+                    "type": "string",
+                    "enum": [
+                      "sha1",
+                      "sha256"
+                    ],
+                    "description": "The hash algorithm to be used for this repository.  This value cannot be changed after repository creation.\n\n- `sha1` - Use the SHA-1 hash algorithm.\n- `sha256` - Use the SHA-256 hash algorithm, which requires Git 2.30 or newer.\n\n> [!NOTE]\n> Repositories with the SHA-256 hash algorithm are in preview and subject to change."
                   }
                 },
                 "required": [
@@ -5338,7 +5377,7 @@
         },
         "x-github": {
           "githubCloudOnly": false,
-          "enabledForGitHubApps": false,
+          "enabledForGitHubApps": true,
           "category": "repos",
           "subcategory": "repos"
         },
@@ -6452,6 +6491,7 @@
             "example": true
           },
           "temp_clone_token": {
+            "description": "When present and non-empty, a temporary credential for read-only Git access to this repository.\nIt expires five minutes after generation and cannot be used to push changes.\nTreat this value as sensitive and avoid recording it in logs.",
             "type": "string"
           },
           "allow_squash_merge": {
@@ -6777,79 +6817,6 @@
           "name"
         ]
       },
-      "organization-simple": {
-        "title": "Organization Simple",
-        "description": "A GitHub organization.",
-        "type": "object",
-        "properties": {
-          "login": {
-            "type": "string",
-            "example": "github"
-          },
-          "id": {
-            "type": "integer",
-            "example": 1
-          },
-          "node_id": {
-            "type": "string",
-            "example": "MDEyOk9yZ2FuaXphdGlvbjE="
-          },
-          "url": {
-            "type": "string",
-            "format": "uri",
-            "example": "https://api.github.com/orgs/github"
-          },
-          "repos_url": {
-            "type": "string",
-            "format": "uri",
-            "example": "https://api.github.com/orgs/github/repos"
-          },
-          "events_url": {
-            "type": "string",
-            "format": "uri",
-            "example": "https://api.github.com/orgs/github/events"
-          },
-          "hooks_url": {
-            "type": "string",
-            "example": "https://api.github.com/orgs/github/hooks"
-          },
-          "issues_url": {
-            "type": "string",
-            "example": "https://api.github.com/orgs/github/issues"
-          },
-          "members_url": {
-            "type": "string",
-            "example": "https://api.github.com/orgs/github/members{/member}"
-          },
-          "public_members_url": {
-            "type": "string",
-            "example": "https://api.github.com/orgs/github/public_members{/member}"
-          },
-          "avatar_url": {
-            "type": "string",
-            "example": "https://github.com/images/error/octocat_happy.gif"
-          },
-          "description": {
-            "type": "string",
-            "example": "A great organization",
-            "nullable": true
-          }
-        },
-        "required": [
-          "login",
-          "url",
-          "id",
-          "node_id",
-          "repos_url",
-          "events_url",
-          "hooks_url",
-          "issues_url",
-          "members_url",
-          "public_members_url",
-          "avatar_url",
-          "description"
-        ]
-      },
       "label": {
         "title": "Label",
         "description": "Color-coded labels help you categorize and filter your issues (just like labels in Gmail).",
@@ -6891,6 +6858,22 @@
             "description": "Whether this label comes by default in a new repository.",
             "type": "boolean",
             "example": true
+          },
+          "archived_at": {
+            "description": "Timestamp indicating when the label was archived, or `null` if it has not been archived.",
+            "type": "string",
+            "nullable": true,
+            "format": "date-time",
+            "example": "2023-01-01T12:00:00Z"
+          },
+          "archived_by": {
+            "description": "The user who archived the label, or `null` if it has not been archived.",
+            "nullable": true,
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/simple-user"
+              }
+            ]
           }
         },
         "required": [
@@ -6900,7 +6883,9 @@
           "name",
           "description",
           "color",
-          "default"
+          "default",
+          "archived_at",
+          "archived_by"
         ]
       },
       "nullable-milestone": {
@@ -7583,6 +7568,34 @@
             "example": "open",
             "type": "string"
           },
+          "status": {
+            "description": "The status of the issue, or `null` if it has none. Issue statuses are in public preview and subject to change.",
+            "type": "object",
+            "nullable": true,
+            "properties": {
+              "id": {
+                "description": "The stable identifier of the planning status.",
+                "type": "integer",
+                "format": "int64",
+                "example": 4
+              },
+              "name": {
+                "description": "The display name of the planning status, which may change in the future.",
+                "type": "string",
+                "example": "In progress"
+              },
+              "category": {
+                "description": "A stable identifier for the category, such as `backlog`, `planned`, `started`, `completed`, `not_planned` or `duplicate`. Clients should expect new keys to be added.",
+                "type": "string",
+                "example": "started"
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "category"
+            ]
+          },
           "state_reason": {
             "description": "The reason for the current state",
             "example": "not_planned",
@@ -7648,6 +7661,15 @@
                     },
                     "default": {
                       "type": "boolean"
+                    },
+                    "archived_by": {
+                      "description": "The user who archived the label, or `null` if it has not been archived.",
+                      "nullable": true,
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/simple-user"
+                        }
+                      ]
                     }
                   }
                 }
@@ -8561,6 +8583,7 @@
             "example": "admin"
           },
           "temp_clone_token": {
+            "description": "When present and non-empty, a temporary credential for read-only Git access to this repository.\nIt expires five minutes after generation and cannot be used to push changes.\nTreat this value as sensitive and avoid recording it in logs.",
             "type": "string"
           },
           "delete_branch_on_merge": {
@@ -8683,6 +8706,79 @@
             },
             "version": "2026-03-10"
           }
+        ]
+      },
+      "organization-simple": {
+        "title": "Organization Simple",
+        "description": "A GitHub organization.",
+        "type": "object",
+        "properties": {
+          "login": {
+            "type": "string",
+            "example": "github"
+          },
+          "id": {
+            "type": "integer",
+            "example": 1
+          },
+          "node_id": {
+            "type": "string",
+            "example": "MDEyOk9yZ2FuaXphdGlvbjE="
+          },
+          "url": {
+            "type": "string",
+            "format": "uri",
+            "example": "https://api.github.com/orgs/github"
+          },
+          "repos_url": {
+            "type": "string",
+            "format": "uri",
+            "example": "https://api.github.com/orgs/github/repos"
+          },
+          "events_url": {
+            "type": "string",
+            "format": "uri",
+            "example": "https://api.github.com/orgs/github/events"
+          },
+          "hooks_url": {
+            "type": "string",
+            "example": "https://api.github.com/orgs/github/hooks"
+          },
+          "issues_url": {
+            "type": "string",
+            "example": "https://api.github.com/orgs/github/issues"
+          },
+          "members_url": {
+            "type": "string",
+            "example": "https://api.github.com/orgs/github/members{/member}"
+          },
+          "public_members_url": {
+            "type": "string",
+            "example": "https://api.github.com/orgs/github/public_members{/member}"
+          },
+          "avatar_url": {
+            "type": "string",
+            "example": "https://github.com/images/error/octocat_happy.gif"
+          },
+          "description": {
+            "type": "string",
+            "example": "A great organization",
+            "nullable": true
+          }
+        },
+        "required": [
+          "login",
+          "url",
+          "id",
+          "node_id",
+          "repos_url",
+          "events_url",
+          "hooks_url",
+          "issues_url",
+          "members_url",
+          "public_members_url",
+          "avatar_url",
+          "description"
         ]
       },
       "empty-object": {
@@ -9258,6 +9354,15 @@
                 },
                 "default": {
                   "type": "boolean"
+                },
+                "archived_by": {
+                  "description": "The user who archived the label, or `null` if it has not been archived.",
+                  "nullable": true,
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/simple-user"
+                    }
+                  ]
                 }
               },
               "required": [
@@ -9267,7 +9372,9 @@
                 "name",
                 "description",
                 "color",
-                "default"
+                "default",
+                "archived_at",
+                "archived_by"
               ]
             }
           },
@@ -9949,6 +10056,7 @@
             "example": true
           },
           "temp_clone_token": {
+            "description": "When present and non-empty, a temporary credential for read-only Git access to this repository.\nIt expires five minutes after generation and cannot be used to push changes.\nTreat this value as sensitive and avoid recording it in logs.",
             "type": "string"
           },
           "allow_squash_merge": {
@@ -10645,6 +10753,7 @@
             "$ref": "#/components/schemas/nullable-repository"
           },
           "temp_clone_token": {
+            "description": "When present and non-empty, a temporary credential for read-only Git access to this repository.\nIt expires five minutes after generation and cannot be used to push changes.\nTreat this value as sensitive and avoid recording it in logs.",
             "type": "string",
             "nullable": true
           },
@@ -13001,6 +13110,15 @@
                 },
                 "default": {
                   "type": "boolean"
+                },
+                "archived_by": {
+                  "description": "The user who archived the label, or `null` if it has not been archived.",
+                  "nullable": true,
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/simple-user"
+                    }
+                  ]
                 }
               },
               "required": [
@@ -13010,7 +13128,9 @@
                 "name",
                 "description",
                 "color",
-                "default"
+                "default",
+                "archived_at",
+                "archived_by"
               ]
             }
           },
@@ -13444,6 +13564,34 @@
         "description": "Issue Search Result Item",
         "type": "object",
         "properties": {
+          "status": {
+            "description": "The status of the issue, or `null` if it has none. Issue statuses are in public preview and subject to change.",
+            "type": "object",
+            "nullable": true,
+            "properties": {
+              "id": {
+                "description": "The stable identifier of the planning status.",
+                "type": "integer",
+                "format": "int64",
+                "example": 4
+              },
+              "name": {
+                "description": "The display name of the planning status, which may change in the future.",
+                "type": "string",
+                "example": "In progress"
+              },
+              "category": {
+                "description": "A stable identifier for the category, such as `backlog`, `planned`, `started`, `completed`, `not_planned` or `duplicate`. Clients should expect new keys to be added.",
+                "type": "string",
+                "example": "started"
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "category"
+            ]
+          },
           "url": {
             "type": "string",
             "format": "uri"
@@ -13524,12 +13672,33 @@
                 "description": {
                   "type": "string",
                   "nullable": true
+                },
+                "archived_at": {
+                  "description": "Timestamp indicating when the label was archived, or `null` if it has not been archived.",
+                  "type": "string",
+                  "nullable": true,
+                  "format": "date-time"
+                },
+                "archived_by": {
+                  "description": "The user who archived the label, or `null` if it has not been archived.",
+                  "nullable": true,
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/simple-user"
+                    }
+                  ]
                 }
               }
             }
           },
           "sub_issues_summary": {
             "$ref": "#/components/schemas/sub-issues-summary"
+          },
+          "parent_issue_url": {
+            "description": "URL to get the parent issue of this issue, if it is a sub-issue",
+            "type": "string",
+            "format": "uri",
+            "nullable": true
           },
           "issue_dependencies_summary": {
             "$ref": "#/components/schemas/issue-dependencies-summary"
@@ -14014,6 +14183,7 @@
             "$ref": "#/components/schemas/search-result-text-matches"
           },
           "temp_clone_token": {
+            "description": "When present and non-empty, a temporary credential for read-only Git access to this repository.\nIt expires five minutes after generation and cannot be used to push changes.\nTreat this value as sensitive and avoid recording it in logs.",
             "type": "string"
           },
           "allow_merge_commit": {
@@ -14121,48 +14291,6 @@
       }
     },
     "examples": {
-      "simple-user-items": {
-        "value": [
-          {
-            "login": "octocat",
-            "id": 1,
-            "node_id": "MDQ6VXNlcjE=",
-            "avatar_url": "https://github.com/images/error/octocat_happy.gif",
-            "gravatar_id": "",
-            "url": "https://api.github.com/users/octocat",
-            "html_url": "https://github.com/octocat",
-            "followers_url": "https://api.github.com/users/octocat/followers",
-            "following_url": "https://api.github.com/users/octocat/following{/other_user}",
-            "gists_url": "https://api.github.com/users/octocat/gists{/gist_id}",
-            "starred_url": "https://api.github.com/users/octocat/starred{/owner}{/repo}",
-            "subscriptions_url": "https://api.github.com/users/octocat/subscriptions",
-            "organizations_url": "https://api.github.com/users/octocat/orgs",
-            "repos_url": "https://api.github.com/users/octocat/repos",
-            "events_url": "https://api.github.com/users/octocat/events{/privacy}",
-            "received_events_url": "https://api.github.com/users/octocat/received_events",
-            "type": "User",
-            "site_admin": false
-          }
-        ]
-      },
-      "organization-simple-items": {
-        "value": [
-          {
-            "login": "github",
-            "id": 1,
-            "node_id": "MDEyOk9yZ2FuaXphdGlvbjE=",
-            "url": "https://api.github.com/orgs/github",
-            "repos_url": "https://api.github.com/orgs/github/repos",
-            "events_url": "https://api.github.com/orgs/github/events",
-            "hooks_url": "https://api.github.com/orgs/github/hooks",
-            "issues_url": "https://api.github.com/orgs/github/issues",
-            "members_url": "https://api.github.com/orgs/github/members{/member}",
-            "public_members_url": "https://api.github.com/orgs/github/public_members{/member}",
-            "avatar_url": "https://github.com/images/error/octocat_happy.gif",
-            "description": "A great organization"
-          }
-        ]
-      },
       "issue-with-repo-items": {
         "value": [
           {
@@ -14427,11 +14555,53 @@
           }
         ]
       },
+      "organization-simple-items": {
+        "value": [
+          {
+            "login": "github",
+            "id": 1,
+            "node_id": "MDEyOk9yZ2FuaXphdGlvbjE=",
+            "url": "https://api.github.com/orgs/github",
+            "repos_url": "https://api.github.com/orgs/github/repos",
+            "events_url": "https://api.github.com/orgs/github/events",
+            "hooks_url": "https://api.github.com/orgs/github/hooks",
+            "issues_url": "https://api.github.com/orgs/github/issues",
+            "members_url": "https://api.github.com/orgs/github/members{/member}",
+            "public_members_url": "https://api.github.com/orgs/github/public_members{/member}",
+            "avatar_url": "https://github.com/images/error/octocat_happy.gif",
+            "description": "A great organization"
+          }
+        ]
+      },
       "actions-public-key": {
         "value": {
           "key_id": "012345678912345678",
           "key": "2Sg8iYjAxxmI2LvUXpJjkYrMxURPc8r+dB7TJyvv1234"
         }
+      },
+      "simple-user-items": {
+        "value": [
+          {
+            "login": "octocat",
+            "id": 1,
+            "node_id": "MDQ6VXNlcjE=",
+            "avatar_url": "https://github.com/images/error/octocat_happy.gif",
+            "gravatar_id": "",
+            "url": "https://api.github.com/users/octocat",
+            "html_url": "https://github.com/octocat",
+            "followers_url": "https://api.github.com/users/octocat/followers",
+            "following_url": "https://api.github.com/users/octocat/following{/other_user}",
+            "gists_url": "https://api.github.com/users/octocat/gists{/gist_id}",
+            "starred_url": "https://api.github.com/users/octocat/starred{/owner}{/repo}",
+            "subscriptions_url": "https://api.github.com/users/octocat/subscriptions",
+            "organizations_url": "https://api.github.com/users/octocat/orgs",
+            "repos_url": "https://api.github.com/users/octocat/repos",
+            "events_url": "https://api.github.com/users/octocat/events{/privacy}",
+            "received_events_url": "https://api.github.com/users/octocat/received_events",
+            "type": "User",
+            "site_admin": false
+          }
+        ]
       },
       "minimal-repository-items": {
         "value": [
@@ -17335,7 +17505,9 @@
             "name": "bug",
             "description": "Something isn't working",
             "color": "f29513",
-            "default": true
+            "default": true,
+            "archived_at": null,
+            "archived_by": null
           },
           {
             "id": 208045947,
@@ -17344,7 +17516,28 @@
             "name": "enhancement",
             "description": "New feature or request",
             "color": "a2eeef",
-            "default": false
+            "default": false,
+            "archived_at": "2023-01-01T12:00:00Z",
+            "archived_by": {
+              "login": "octocat",
+              "id": 1,
+              "node_id": "MDQ6VXNlcjE=",
+              "avatar_url": "https://github.com/images/error/octocat_happy.gif",
+              "gravatar_id": "",
+              "url": "https://api.github.com/users/octocat",
+              "html_url": "https://github.com/octocat",
+              "followers_url": "https://api.github.com/users/octocat/followers",
+              "following_url": "https://api.github.com/users/octocat/following{/other_user}",
+              "gists_url": "https://api.github.com/users/octocat/gists{/gist_id}",
+              "starred_url": "https://api.github.com/users/octocat/starred{/owner}{/repo}",
+              "subscriptions_url": "https://api.github.com/users/octocat/subscriptions",
+              "organizations_url": "https://api.github.com/users/octocat/orgs",
+              "repos_url": "https://api.github.com/users/octocat/repos",
+              "events_url": "https://api.github.com/users/octocat/events{/privacy}",
+              "received_events_url": "https://api.github.com/users/octocat/received_events",
+              "type": "User",
+              "site_admin": false
+            }
           }
         ]
       },
@@ -19246,7 +19439,7 @@
                 "login": "Nick3C",
                 "id": 90254,
                 "node_id": "MDQ6VXNlcjkwMjU0",
-                "avatar_url": "https://secure.gravatar.com/avatar/934442aadfe3b2f4630510de416c5718?d=https://a248.e.akamai.net/assets.github.com%2Fimages%2Fgravatars%2Fgravatar-user-420.png",
+                "avatar_url": "https://avatars.githubusercontent.com/u/90254?v=4",
                 "gravatar_id": "",
                 "url": "https://api.github.com/users/Nick3C",
                 "html_url": "https://github.com/Nick3C",
@@ -19315,7 +19508,7 @@
               "updated_at": "2009-07-19T09:23:43Z",
               "closed_at": null,
               "pull_request": {
-                "url": "https://api/github.com/repos/octocat/Hello-World/pull/1347",
+                "url": "https://api.github.com/repos/octocat/Hello-World/pull/1347",
                 "html_url": "https://github.com/octocat/Hello-World/pull/1347",
                 "diff_url": "https://github.com/octocat/Hello-World/pull/1347.diff",
                 "patch_url": "https://api.github.com/repos/octocat/Hello-World/pulls/1347"
@@ -19370,7 +19563,7 @@
                 "login": "dtrupenn",
                 "id": 872147,
                 "node_id": "MDQ6VXNlcjg3MjE0Nw==",
-                "avatar_url": "https://secure.gravatar.com/avatar/e7956084e75f239de85d3a31bc172ace?d=https://a248.e.akamai.net/assets.github.com%2Fimages%2Fgravatars%2Fgravatar-user-420.png",
+                "avatar_url": "https://example.com/avatar/e7956084e75f239de85d3a31bc172ace",
                 "gravatar_id": "",
                 "url": "https://api.github.com/users/dtrupenn",
                 "received_events_url": "https://api.github.com/users/dtrupenn/received_events",
@@ -19640,24 +19833,6 @@
           "format": "date-time"
         }
       },
-      "username": {
-        "name": "username",
-        "description": "The handle for the GitHub user account.",
-        "in": "path",
-        "required": true,
-        "schema": {
-          "type": "string"
-        }
-      },
-      "org": {
-        "name": "org",
-        "description": "The organization name. The name is not case sensitive.",
-        "in": "path",
-        "required": true,
-        "schema": {
-          "type": "string"
-        }
-      },
       "labels": {
         "name": "labels",
         "description": "A list of comma separated label names. Example: `bug,ui,@high`",
@@ -19685,9 +19860,27 @@
           "type": "string"
         }
       },
+      "org": {
+        "name": "org",
+        "description": "The organization name. The name is not case sensitive.",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "type": "string"
+        }
+      },
       "secret-name": {
         "name": "secret_name",
         "description": "The name of the secret.",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "type": "string"
+        }
+      },
+      "username": {
+        "name": "username",
+        "description": "The handle for the GitHub user account.",
         "in": "path",
         "required": true,
         "schema": {
@@ -19790,6 +19983,37 @@
           }
         }
       },
+      "requires_authentication": {
+        "description": "Requires authentication",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/basic-error"
+            }
+          }
+        }
+      },
+      "service_unavailable": {
+        "description": "Service unavailable",
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "string"
+                },
+                "message": {
+                  "type": "string"
+                },
+                "documentation_url": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
       "bad_request": {
         "description": "Bad Request",
         "content": {
@@ -19817,16 +20041,6 @@
       },
       "not_modified": {
         "description": "Not modified"
-      },
-      "requires_authentication": {
-        "description": "Requires authentication",
-        "content": {
-          "application/json": {
-            "schema": {
-              "$ref": "#/components/schemas/basic-error"
-            }
-          }
-        }
       },
       "forbidden": {
         "description": "Forbidden",
@@ -19868,27 +20082,6 @@
           }
         }
       },
-      "service_unavailable": {
-        "description": "Service unavailable",
-        "content": {
-          "application/json": {
-            "schema": {
-              "type": "object",
-              "properties": {
-                "code": {
-                  "type": "string"
-                },
-                "message": {
-                  "type": "string"
-                },
-                "documentation_url": {
-                  "type": "string"
-                }
-              }
-            }
-          }
-        }
-      },
       "moved_permanently": {
         "description": "Moved permanently",
         "content": {
@@ -19911,6 +20104,16 @@
       },
       "found": {
         "description": "Found"
+      },
+      "server_load_try_again": {
+        "description": "The request could not be processed due to heavy server load. Please try again.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/basic-error"
+            }
+          }
+        }
       },
       "unacceptable": {
         "description": "Unacceptable",

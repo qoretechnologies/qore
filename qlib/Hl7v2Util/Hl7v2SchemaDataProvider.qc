@@ -84,19 +84,22 @@ public namespace Hl7v2Util {
 
         #! Creates the schema provider
         constructor(*hash<auto> opts) {
-            bool reload = opts.reload ?? False;
-            if (opts.path || opts.schema_dir) {
+            # a plain copy without a hashdecl, as reading a member that a typed hash does not declare raises an
+            # exception (qore#10260)
+            hash<auto> h += opts;
+            bool reload = h.reload ?? False;
+            if (h.path || h.schema_dir) {
                 # the path is the creator's input (qore#7806, qore#6980)
                 check_creator_file_access("the 'path' and 'schema_dir' options of the HL7 v2 schema data provider");
             }
-            if (opts.path) {
-                schema = Hl7v2SchemaRegistry::loadFile(opts.path, reload);
-            } else if (opts.version && opts.schema_dir) {
-                schema = Hl7v2SchemaRegistry::loadVersion(opts.version, opts.schema_dir, reload);
+            if (h.path) {
+                schema = Hl7v2SchemaRegistry::loadFile(h.path, reload);
+            } else if (h.version && h.schema_dir) {
+                schema = Hl7v2SchemaRegistry::loadVersion(h.version, h.schema_dir, reload);
             } else {
                 throw "HL7V2-SCHEMA-ERROR", "provide `path` or both `version` and `schema_dir`";
             }
-            summary_only = opts.summary_only ?? True;
+            summary_only = h.summary_only ?? True;
         }
 
         #! Returns the provider name

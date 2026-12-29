@@ -210,8 +210,11 @@ class KeepingConn inherits HttpClientConnection {
     string getProtocol() { return \"h1\"; }
     HttpClientPollOperation getPollOperation() { return op; }
     Socket getSocket() { return new Socket(); }
-    int submitRequestImpl(string m, string p, *hash<auto> h, *data b, Promise pr) { return 0; }
-    int submitRequestWithNotifierImpl(string m, string p, *hash<auto> h, *data b, Promise pr, EventNotifier n) { return 0; }
+    int submitRequestImpl(string m, string p, *hash<auto> h, *data b, Promise pr, *reference<bool> sent) { return 0; }
+    int submitRequestWithNotifierImpl(string m, string p, *hash<auto> h, *data b, Promise pr, EventNotifier n,
+            *reference<bool> sent) {
+        return 0;
+    }
     cancelRequestImpl(int sid) {}
     closeImpl(*timeout t) {}
 }
@@ -240,8 +243,11 @@ class CuttingConn inherits HttpClientConnection {
     string getProtocol() { return \"h1\"; }
     HttpClientPollOperation getPollOperation() { return op; }
     Socket getSocket() { return new Socket(); }
-    int submitRequestImpl(string m, string p, *hash<auto> h, *data b, Promise pr) { return 0; }
-    int submitRequestWithNotifierImpl(string m, string p, *hash<auto> h, *data b, Promise pr, EventNotifier n) { return 0; }
+    int submitRequestImpl(string m, string p, *hash<auto> h, *data b, Promise pr, *reference<bool> sent) { return 0; }
+    int submitRequestWithNotifierImpl(string m, string p, *hash<auto> h, *data b, Promise pr, EventNotifier n,
+            *reference<bool> sent) {
+        return 0;
+    }
     cancelRequestImpl(int sid) {}
     closeImpl(*timeout t) {}
 }

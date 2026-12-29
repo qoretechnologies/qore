@@ -964,8 +964,8 @@
           "message": "다음을 선택하는 데 사용됩니다..."
         },
         "app.Q29oZXJl.action.Y2hhdA.option.c2FmZXR5X21vZGU.desc": {
-          "source": "Used to select the [safety instruction](https://docs.cohere.com/v2/docs/safety-modes) inserted into the prompt. Defaults to `CONTEXTUAL`.\nWhen `OFF` is specified, the safety instruction will be omitted.\n\nSafety modes are not yet configurable in combination with `tools` and `documents` parameters.\n\n**Note**: This parameter is only compatible newer Cohere models, starting with [Command R 08-2024](https://docs.cohere.com/docs/command-r#august-2024-release) and [Command R+ 08-2024](https://docs.cohere.com/docs/command-r-plus#august-2024-release).\n\n**Note**: `command-r7b-12-2024` and newer models only support `\"CONTEXTUAL\"` and `\"STRICT\"` modes.\n",
-          "message": "프롬프트에 삽입된 [안전 지침](https://docs.cohere.com/v2/docs/safety-modes)을 선택하는 데 사용됩니다. 기본값은 `CONTEXTUAL`입니다.\n`OFF`을 지정하면 안전 지침이 생략됩니다.\n\n안전 모드는 아직 `tools` 및 `documents` 매개변수와 함께 구성할 수 없습니다.\n\n**참고**: 이 매개변수는 [Command R 08-2024](https://docs.cohere.com/docs/command-r#august-2024-release) 및 [Command R+ 08-2024](https://docs.cohere.com/docs/command-r-plus#august-2024-release)로 시작하는 최신 Cohere 모델에만 호환됩니다.\n\n**참고**: `command-r7b-12-2024` 및 최신 모델은 `\"CONTEXTUAL\"` 및 `\"STRICT\"` 모드만 지원합니다."
+          "source": "Used to select the [safety instruction](https://docs.cohere.com/v2/docs/safety-modes) inserted into the prompt. Defaults to `CONTEXTUAL`.\nWhen `OFF` is specified, the safety instruction will be omitted.\n\nSafety modes are not yet configurable in combination with `tools` and `documents` parameters.\n\n**Note**: This parameter is only compatible newer Cohere models, starting with [Command R 08-2024](https://docs.cohere.com/docs/command-r#august-2024-release) and [Command R+ 08-2024](https://docs.cohere.com/docs/command-r-plus#august-2024-release).\n\n**Note**: [`command-r7b-12-2024`](https://docs.cohere.com/v2/docs/command-r7b) and newer models only support `\"CONTEXTUAL\"` and `\"STRICT\"` modes.\n",
+          "message": "프롬프트에 삽입할 [안전 지침](https://docs.cohere.com/v2/docs/safety-modes)을 선택합니다. 기본값은 `CONTEXTUAL`입니다.\n`OFF`를 지정하면 안전 지침이 삽입되지 않습니다.\n\n안전 모드는 아직 `tools` 및 `documents` 매개변수와 함께 사용할 수 없습니다.\n\n**참고**: 이 매개변수는 [Command R 08-2024](https://docs.cohere.com/docs/command-r#august-2024-release) 및 [Command R+ 08-2024](https://docs.cohere.com/docs/command-r-plus#august-2024-release) 이후의 Cohere 모델에서만 사용할 수 있습니다.\n\n**참고**: [`command-r7b-12-2024`](https://docs.cohere.com/v2/docs/command-r7b) 이후의 모델은 `\"CONTEXTUAL\"` 및 `\"STRICT\"` 모드만 지원합니다.\n"
         },
         "app.Q29oZXJl.action.Y2hhdA.option.c2FmZXR5X21vZGU.allowed-value.c3RyaW5nOkNPTlRFWFRVQUw.display_name": {
           "source": "Contextual",
@@ -1344,8 +1344,8 @@
           "message": "출력 임베딩의 차원 수"
         },
         "app.Q29oZXJl.action.ZW1iZWQ.option.b3V0cHV0X2RpbWVuc2lvbg.desc": {
-          "source": "The number of dimensions of the output embedding. This is only available for `embed-v4` and newer models.\nPossible values are `256`, `512`, `1024`, and `1536`. The default is `1536`.",
-          "message": "출력 임베딩의 차원 수입니다. 이는 `embed-v4` 및 최신 모델에서만 사용할 수 있습니다.\n가능한 값은 `256`, `512`, `1024` 및 `1536`입니다. 기본값은 `1536`입니다."
+          "source": "The number of dimensions of the output embedding. This is only available for [`embed-v4`](https://docs.cohere.com/docs/cohere-embed) and newer models.\nFor supported dimensions, please refer to the [Embed models](https://docs.cohere.com/docs/cohere-embed) page.",
+          "message": "출력 임베딩의 차원 수입니다. [`embed-v4`](https://docs.cohere.com/docs/cohere-embed) 이후 모델에서만 지정할 수 있습니다.\n지원되는 차원 수는 [Embed 모델](https://docs.cohere.com/docs/cohere-embed) 페이지를 참조하세요."
         },
         "app.Q29oZXJl.action.ZW1iZWQ.option.ZW1iZWRkaW5nX3R5cGVz.display_name": {
           "source": "Embedding types",
@@ -1448,8 +1448,8 @@
           "message": "Cohere 재순위화 모델"
         },
         "app.Q29oZXJl.action.cmVyYW5r.option.bW9kZWw.desc": {
-          "source": "The identifier of the model to use, eg `rerank-v3.5`.",
-          "message": "사용할 모델의 식별자입니다(예: `rerank-v3.5`)."
+          "source": "The identifier of one of the available [Rerank models](https://docs.cohere.com/docs/rerank).",
+          "message": "사용 가능한 [Rerank 모델](https://docs.cohere.com/docs/rerank) 중 하나의 식별자입니다."
         },
         "app.Q29oZXJl.action.cmVyYW5r.option.cXVlcnk.display_name": {
           "source": "Query",
@@ -1498,6 +1498,62 @@
         "app.Q29oZXJl.action.cmVyYW5r.option.bWF4X3Rva2Vuc19wZXJfZG9j.desc": {
           "source": "Defaults to `4096`. Long documents will be automatically truncated to the specified number of tokens.",
           "message": "기본값은 `4096`입니다. 긴 문서는 지정된 토큰 수만큼 자동으로 잘립니다."
+        },
+        "app.Q29oZXJl.action.cmVyYW5r.option.cmVsZXZhbnRfc3BhbnM.display_name": {
+          "source": "Relevant spans",
+          "message": "관련 구간"
+        },
+        "app.Q29oZXJl.action.cmVyYW5r.option.cmVsZXZhbnRfc3BhbnM.short_desc": {
+          "source": "When enabled, the API response will include the relevant spans of each…",
+          "message": "사용하면 API 응답의 각 문서에 관련 구간이…"
+        },
+        "app.Q29oZXJl.action.cmVyYW5r.option.cmVsZXZhbnRfc3BhbnM.desc": {
+          "source": "When enabled, the API response will include the relevant spans of each document that contributed to its rank. This feature is only supported for [Rerank v5](https://docs.cohere.com/docs/rerank) and newer models.",
+          "message": "사용하면 API 응답에 각 문서의 순위 산정에 반영된 관련 구간이 포함됩니다. 이 기능은 [Rerank v5](https://docs.cohere.com/docs/rerank) 이후 모델에서만 지원됩니다."
+        },
+        "app.Q29oZXJl.action.cmVyYW5r.option.cmVsZXZhbnRfc3BhbnM.field.bWF4X3NwYW5z.display_name": {
+          "source": "Max spans",
+          "message": "최대 구간 수"
+        },
+        "app.Q29oZXJl.action.cmVyYW5r.option.cmVsZXZhbnRfc3BhbnM.field.bWF4X3NwYW5z.short_desc": {
+          "source": "The maximum number of relevant spans to include per document",
+          "message": "문서마다 포함할 관련 구간의 최대 개수"
+        },
+        "app.Q29oZXJl.action.cmVyYW5r.option.cmVsZXZhbnRfc3BhbnM.field.bWF4X3NwYW5z.desc": {
+          "source": "The maximum number of relevant spans to include per document. If not set, all relevant spans will be returned.",
+          "message": "문서마다 포함할 관련 구간의 최대 개수입니다. 설정하지 않으면 모든 관련 구간을 반환합니다."
+        },
+        "app.Q29oZXJl.action.cmVyYW5r.option.cmVsZXZhbnRfc3BhbnM.field.bW9kZQ.display_name": {
+          "source": "Mode",
+          "message": "모드"
+        },
+        "app.Q29oZXJl.action.cmVyYW5r.option.cmVsZXZhbnRfc3BhbnM.field.bW9kZQ.short_desc": {
+          "source": "One of '\"enabled\"' or '\"disabled\"'",
+          "message": "'\"enabled\"' 또는 '\"disabled\"'"
+        },
+        "app.Q29oZXJl.action.cmVyYW5r.option.cmVsZXZhbnRfc3BhbnM.field.bW9kZQ.desc": {
+          "source": "One of `\"enabled\"` or `\"disabled\"`. Controls whether relevant spans will be returned in the API response.",
+          "message": "`\"enabled\"` 또는 `\"disabled\"`입니다. API 응답에 관련 구간을 포함할지 제어합니다."
+        },
+        "app.Q29oZXJl.action.cmVyYW5r.option.cmVsZXZhbnRfc3BhbnM.field.bW9kZQ.allowed-value.c3RyaW5nOmVuYWJsZWQ.display_name": {
+          "source": "enabled",
+          "message": "활성화됨"
+        },
+        "app.Q29oZXJl.action.cmVyYW5r.option.cmVsZXZhbnRfc3BhbnM.field.bW9kZQ.allowed-value.c3RyaW5nOmRpc2FibGVk.display_name": {
+          "source": "disabled",
+          "message": "비활성화됨"
+        },
+        "app.Q29oZXJl.action.cmVyYW5r.option.cmVsZXZhbnRfc3BhbnM.field.dGhyZXNob2xk.display_name": {
+          "source": "Threshold",
+          "message": "임계값"
+        },
+        "app.Q29oZXJl.action.cmVyYW5r.option.cmVsZXZhbnRfc3BhbnM.field.dGhyZXNob2xk.short_desc": {
+          "source": "Only spans with a relevance score higher than the specified threshold value…",
+          "message": "관련성 점수가 지정한 임계값을 초과하는 구간만…"
+        },
+        "app.Q29oZXJl.action.cmVyYW5r.option.cmVsZXZhbnRfc3BhbnM.field.dGhyZXNob2xk.desc": {
+          "source": "Only spans with a relevance score higher than the specified threshold value will be included in the response. Defaults to `0.1`.",
+          "message": "관련성 점수가 지정한 임계값을 초과하는 구간만 응답에 포함합니다. 기본값은 `0.1`입니다."
         },
         "app.Q29oZXJl.action.cmVyYW5r.option.cHJpb3JpdHk.display_name": {
           "source": "Priority",
@@ -1856,12 +1912,12 @@
           "message": "모델"
         },
         "app.Q29oZXJl.action.cGFyc2U.option.bW9kZWw.short_desc": {
-          "source": "The name of a compatible Cohere parse model",
-          "message": "호환 가능한 Cohere 구문 분석 모델의 이름"
+          "source": "The name of a compatible…",
+          "message": "호환 모델의 이름…"
         },
         "app.Q29oZXJl.action.cGFyc2U.option.bW9kZWw.desc": {
-          "source": "The name of a compatible Cohere parse model.",
-          "message": "호환 가능한 Cohere 구문 분석 모델의 이름입니다."
+          "source": "The name of a compatible [Cohere Parse model](https://docs.cohere.com/docs/parse).",
+          "message": "호환되는 [Cohere Parse 모델](https://docs.cohere.com/docs/parse)의 이름입니다."
         },
         "app.Q29oZXJl.action.cGFyc2U.option.ZG9jdW1lbnQ.display_name": {
           "source": "Document",
@@ -1952,12 +2008,12 @@
           "message": "모델"
         },
         "app.Q29oZXJl.action.dHJhbnNjcmliZQ.option.bW9kZWw.short_desc": {
-          "source": "ID of the model to use",
-          "message": "사용할 모델의 ID"
+          "source": "ID of one of the available…",
+          "message": "사용 가능한 모델의 ID…"
         },
         "app.Q29oZXJl.action.dHJhbnNjcmliZQ.option.bW9kZWw.desc": {
-          "source": "ID of the model to use.",
-          "message": "사용할 모델의 ID입니다."
+          "source": "ID of one of the available [Cohere Transcribe models](https://docs.cohere.com/docs/transcribe).",
+          "message": "사용 가능한 [Cohere Transcribe 모델](https://docs.cohere.com/docs/transcribe) 중 하나의 ID입니다."
         },
         "app.Q29oZXJl.action.dHJhbnNjcmliZQ.option.bGFuZ3VhZ2U.display_name": {
           "source": "Language",
@@ -1968,8 +2024,8 @@
           "message": "입력 오디오의 언어는 다음 언어로 제공됩니다."
         },
         "app.Q29oZXJl.action.dHJhbnNjcmliZQ.option.bGFuZ3VhZ2U.desc": {
-          "source": "The language of the input audio, supplied in [ISO-639-1](https://en.wikipedia.org/wiki/List_of_ISO_639_language_codes) format.",
-          "message": "[ISO-639-1](https://en.wikipedia.org/wiki/List_of_ISO_639_language_codes) 형식으로 제공되는 입력 오디오의 언어입니다."
+          "source": "The language of the input audio, supplied in [ISO-639-1](https://en.wikipedia.org/wiki/List_of_ISO_639_language_codes) format. Set to `auto` to let the model detect the language. `auto` is only supported by `cohere-transcribe-2.0`, `cohere-transcribe-2.0-nano`, and newer models.",
+          "message": "입력 오디오의 언어를 [ISO-639-1](https://en.wikipedia.org/wiki/List_of_ISO_639_language_codes) 형식으로 지정합니다. 모델이 언어를 감지하도록 하려면 `auto`를 설정하세요. `auto`는 `cohere-transcribe-2.0`, `cohere-transcribe-2.0-nano` 및 이후 모델에서만 지원됩니다."
         },
         "app.Q29oZXJl.action.dHJhbnNjcmliZQ.option.bGFuZ3VhZ2U.allowed-value.c3RyaW5nOmVu.display_name": {
           "source": "English",
@@ -2038,6 +2094,58 @@
         "app.Q29oZXJl.action.dHJhbnNjcmliZQ.option.dGVtcGVyYXR1cmU.desc": {
           "source": "The sampling temperature, between 0 and 1. Higher values like 0.8 make the output more random, while lower values like 0.2 make it more focused and deterministic.",
           "message": "샘플링 온도는 0과 1 사이입니다. 0.8과 같이 값이 높을수록 출력이 더 무작위로 생성되고, 0.2와 같이 값이 낮을수록 더 집중적이고 결정적이게 됩니다."
+        },
+        "app.Q29oZXJl.action.dHJhbnNjcmliZQ.option.cmVzcG9uc2VfZm9ybWF0.display_name": {
+          "source": "Response format",
+          "message": "응답 형식"
+        },
+        "app.Q29oZXJl.action.dHJhbnNjcmliZQ.option.cmVzcG9uc2VfZm9ybWF0.short_desc": {
+          "source": "The format of the response",
+          "message": "응답 형식"
+        },
+        "app.Q29oZXJl.action.dHJhbnNjcmliZQ.option.cmVzcG9uc2VfZm9ybWF0.desc": {
+          "source": "The format of the response. `json` returns only the transcribed text. `verbose_json` also returns the audio duration, the language, and, when requested with `timestamp_granularities`, word-level timestamps. `verbose_json` is only supported by `cohere-transcribe-2.0`, `cohere-transcribe-2.0-nano`, and newer models.",
+          "message": "응답 형식입니다. `json`은 전사 텍스트만 반환합니다. `verbose_json`은 오디오 길이와 언어도 반환하며, `timestamp_granularities`로 요청하면 단어 단위 타임스탬프도 반환합니다. `verbose_json`은 `cohere-transcribe-2.0`, `cohere-transcribe-2.0-nano` 및 이후 모델에서만 지원됩니다."
+        },
+        "app.Q29oZXJl.action.dHJhbnNjcmliZQ.option.cmVzcG9uc2VfZm9ybWF0.allowed-value.c3RyaW5nOmpzb24.display_name": {
+          "source": "json",
+          "message": "JSON"
+        },
+        "app.Q29oZXJl.action.dHJhbnNjcmliZQ.option.cmVzcG9uc2VfZm9ybWF0.allowed-value.c3RyaW5nOnZlcmJvc2VfanNvbg.display_name": {
+          "source": "verbose_json",
+          "message": "상세 JSON"
+        },
+        "app.Q29oZXJl.action.dHJhbnNjcmliZQ.option.dGltZXN0YW1wX2dyYW51bGFyaXRpZXM.display_name": {
+          "source": "Timestamp granularities",
+          "message": "타임스탬프 단위"
+        },
+        "app.Q29oZXJl.action.dHJhbnNjcmliZQ.option.dGltZXN0YW1wX2dyYW51bGFyaXRpZXM.short_desc": {
+          "source": "The timestamp granularities to populate for this transcription",
+          "message": "이 전사에서 타임스탬프를 기록할 단위"
+        },
+        "app.Q29oZXJl.action.dHJhbnNjcmliZQ.option.dGltZXN0YW1wX2dyYW51bGFyaXRpZXM.desc": {
+          "source": "The timestamp granularities to populate for this transcription. `response_format` must be set to `verbose_json` to use timestamp granularities. Only `word` is supported. Only supported by `cohere-transcribe-2.0`, `cohere-transcribe-2.0-nano`, and newer models.",
+          "message": "이 전사에서 타임스탬프를 기록할 단위입니다. 이 설정을 사용하려면 `response_format`을 `verbose_json`으로 설정해야 합니다. `word`만 지원됩니다. `cohere-transcribe-2.0`, `cohere-transcribe-2.0-nano` 및 이후 모델에서만 사용할 수 있습니다."
+        },
+        "app.Q29oZXJl.action.dHJhbnNjcmliZQ.option.dHJhbnNjcmlwdF9tb2Rl.display_name": {
+          "source": "Transcript mode",
+          "message": "전사 모드"
+        },
+        "app.Q29oZXJl.action.dHJhbnNjcmliZQ.option.dHJhbnNjcmlwdF9tb2Rl.short_desc": {
+          "source": "Controls whether disfluencies such as filler words and repetitions are kept",
+          "message": "군더더기 표현이나 반복 등 말이 매끄럽지 않은 부분을 유지할지 제어합니다"
+        },
+        "app.Q29oZXJl.action.dHJhbnNjcmliZQ.option.dHJhbnNjcmlwdF9tb2Rl.desc": {
+          "source": "Controls whether disfluencies such as filler words and repetitions are kept. `verbatim` keeps them, `clean` removes them. Only supported by `cohere-transcribe-2.0`, `cohere-transcribe-2.0-nano`, and newer models. Earlier models such as `cohere-transcribe-03-2026` return an error when `clean` is set.",
+          "message": "군더더기 표현이나 반복 등 말이 매끄럽지 않은 부분을 유지할지 제어합니다. `verbatim`은 그대로 두고 `clean`은 제거합니다. `cohere-transcribe-2.0`, `cohere-transcribe-2.0-nano` 및 이후 모델에서만 지원됩니다. `cohere-transcribe-03-2026` 등 이전 모델에서 `clean`을 설정하면 오류가 반환됩니다."
+        },
+        "app.Q29oZXJl.action.dHJhbnNjcmliZQ.option.dHJhbnNjcmlwdF9tb2Rl.allowed-value.c3RyaW5nOnZlcmJhdGlt.display_name": {
+          "source": "verbatim",
+          "message": "그대로 전사"
+        },
+        "app.Q29oZXJl.action.dHJhbnNjcmliZQ.option.dHJhbnNjcmlwdF9tb2Rl.allowed-value.c3RyaW5nOmNsZWFu.display_name": {
+          "source": "clean",
+          "message": "정리된 전사"
         },
         "app.Q29oZXJl.action.dHJhbnNjcmliZQ.option.ZmlsZQ.display_name": {
           "source": "File",
@@ -2868,12 +2976,12 @@
           "message": "모델"
         },
         "app.Q29oZXJl.action.Y3JlYXRlLWVtYmVkLWpvYg.option.bW9kZWw.short_desc": {
-          "source": "ID of the embedding model",
-          "message": "임베딩 모델의 ID"
+          "source": "ID of one of the available…",
+          "message": "사용 가능한 모델의 ID…"
         },
         "app.Q29oZXJl.action.Y3JlYXRlLWVtYmVkLWpvYg.option.bW9kZWw.desc": {
-          "source": "ID of the embedding model.\n\nAvailable models and corresponding embedding dimensions:\n\n- `embed-english-v3.0` : 1024\n- `embed-multilingual-v3.0` : 1024\n- `embed-english-light-v3.0` : 384\n- `embed-multilingual-light-v3.0` : 384\n",
-          "message": "임베딩 모델의 ID입니다.\n\n사용 가능한 모델 및 해당 임베딩 크기:\n\n- `embed-english-v3.0` : 1024\n- `embed-multilingual-v3.0` : 1024\n- `embed-english-light-v3.0` : 384\n- `embed-multilingual-light-v3.0` : 384"
+          "source": "ID of one of the available [Embedding models](https://docs.cohere.com/docs/cohere-embed).\n",
+          "message": "사용 가능한 [임베딩 모델](https://docs.cohere.com/docs/cohere-embed) 중 하나의 ID입니다.\n"
         },
         "app.Q29oZXJl.action.Y3JlYXRlLWVtYmVkLWpvYg.option.ZGF0YXNldF9pZA.display_name": {
           "source": "Dataset ID",

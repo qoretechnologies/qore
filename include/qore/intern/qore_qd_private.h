@@ -207,15 +207,9 @@ public:
         }
 
         // set the directory to the cwd
-        char* cwd = (char*)malloc(sizeof(char)*QORE_PATH_MAX);
-        if (!cwd) { // error in malloc
-            xsink->outOfMemory();
-            return;
-        }
-        ON_BLOCK_EXIT(free, cwd);
-
-        if (getcwd(cwd, (size_t)QORE_PATH_MAX)) {
-            dirname = cwd;
+        QoreString cwd;
+        if (!q_getcwd(cwd)) {
+            dirname = cwd.c_str();
             cwd_base = dirname;
         }
     }

@@ -1,0 +1,203 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#! @file openapi-server.qr example REST server whose OpenAPI 3 schema is generated from the comments in its code
+
+/*  openapi-server.qr
+
+    A small shop with a REST API.  The comment above each method defines its part of the OpenAPI 3 schema, next to the
+    code that it is about, which helps to keep the two the same.  When the program starts, it generates the schema from
+    these comments.  The server checks each request against the schema before the shop's code is called, and each
+    response before it is sent.  A client reads the schema from the server and checks its requests before it sends them.
+
+    Without an argument, the program starts the server, makes its calls, shows what happens to them, and ends:
+
+        qore openapi-server.qr
+
+    With a port number, the server runs until Ctrl-C, for calls with curl from another terminal:
+
+        qore openapi-server.qr 8080
+
+        json='Content-Type: application/json'
+        curl 127.0.0.1:8080/openapi.json
+        curl 127.0.0.1:8080/orders -H "$json" -d '{"region": "EU", "amount": 120}'
+        curl 127.0.0.1:8080/orders/1
+        curl 127.0.0.1:8080/orders -H "$json" -d '{"region": "Mars", "amount": 120}'
+
+    The schema can also be written to a file, without the limits that this program adds:
+
+        qore-openapi3-gen --title "The shop" --output shop.yaml openapi-server.qr
+
+    Copyright (C) 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%requires HttpServer
+%requires OpenApi3
+%requires RestClientIo
+%requires RestHandler
+%requires json
+
+#! All orders: /orders
+class OrdersClass inherits AbstractRestClass {
+    private {
+        hash<string, hash<auto>> orders();
+    }
+
+    string name() {
+        return "orders";
+    }
+
+    /** @REST POST /orders
+        @SCHEMA
+        @summary Creates an order
+        @params
+        - region (string): where the order goes
+        - amount (int): the value of the order
+        @return (hash<Order>): the order created
+        - id (int): the number of the order
+        - region (string): where the order goes
+        - amount (int): the value of the order
+        @content_type application/json
+        @ENDSCHEMA
+    */
+    # called only for a body that fits the schema; synchronized, as each request has a thread of its own
+    synchronized hash<HttpHandlerResponseInfo> post(hash<auto> cx, *hash<auto> ah) {
+        int id = orders.size() + 1;
+        orders{id} = {"id": id} + cx.body{"region", "amount"};
+        return RestHandler::makeResponse(201, orders{id});
+    }
+
+    /** @REST GET /orders
+        @SCHEMA
+        @summary Lists all orders
+        @return (list<hash<Order>>): the orders
+        @content_type application/json
+        @ENDSCHEMA
+    */
+    synchronized hash<HttpHandlerResponseInfo> get(hash<auto> cx, *hash<auto> ah) {
+        return RestHandler::makeResponse(200, orders.values() ?? ());
+    }
+
+    # gives the object for /orders/<id>; without one the client gets a 404 response
+    synchronized *AbstractRestClass subClassImpl(string id, hash<auto> cx, *hash<auto> ah) {
+        return orders{id} ? new OrderClass(orders{id}) : NOTHING;
+    }
+}
+
+#! One order: /orders/<id>
+class OrderClass inherits AbstractRestClass {
+    private {
+        hash<auto> order;
+    }
+
+    constructor(hash<auto> order) {
+        self.order = order;
+    }
+
+    string name() {
+        return "order";
+    }
+
+    /** @REST GET /orders/{id}
+        @SCHEMA
+        @summary Gets an order
+        @params
+        - P id (int): the number of the order
+        @return (hash<Order>): the order
+        @error (404, string): there is no such order
+        @content_type application/json
+        @ENDSCHEMA
+    */
+    hash<HttpHandlerResponseInfo> get(hash<auto> cx, *hash<auto> ah) {
+        return RestHandler::makeResponse(200, order);
+    }
+}
+
+#! Generates the schema of the shop from the comments in this file
+hash<auto> sub make_schema() {
+    OpenApi3SchemaGenerator generator({"title": "The shop", "version": "1.0"});
+    foreach hash<RestMethodInfo> method in (OpenApi3SchemaTokenizer::parseSourceFile(get_script_path())) {
+        generator.addMethod(method.path, method);
+    }
+    hash<auto> schema = parse_json(generator.toJson());
+    # the comments give names and types; the limits are added here: the shop delivers to two regions, and an order has a
+    # value of at least 1
+    foreach string type in (keys schema.paths."/orders".post.requestBody.content) {
+        schema.paths."/orders".post.requestBody.content{type}.schema.properties.region += {"enum": ("EU", "US")};
+        schema.paths."/orders".post.requestBody.content{type}.schema.properties.amount += {"minimum": 1};
+    }
+    return schema;
+}
+
+#! Makes a call and shows the answer
+sub call(string title, RestClientIo client, string method, string path, *hash<auto> body) {
+    printf("\n%s\n    %s %s%s\n", title, method, path, body ? " " + make_json(body) : "");
+    try {
+        hash<RestResponseInfo> response = client.restDoRequest(method, path, body);
+        printf("    %d %s\n", response.status_code, response.response_body_raw.toString());
+    } catch (hash<ExceptionInfo> ex) {
+        # the client checks responses too: an error in one would mean that the request was sent
+        if (ex.err != "SCHEMA-VALIDATION-ERROR" || ex.desc =~ /response body/) {
+            rethrow;
+        }
+        printf("    not sent: %s: %s\n", ex.err, ex.desc);
+    }
+}
+
+string schema = make_json(make_schema());
+
+# the schema is all that the handler needs to check requests and responses
+RestHandler handler(NOTHING, OpenApi3Loader::fromString(schema));
+handler.addClass(new OrdersClass());
+
+HttpServer server(<HttpServerOptionInfo>{});
+server.setDefaultHandler("shop", handler);
+# anyone who writes a client can get the schema from the server
+server.addFastRoute("/openapi.json", {
+    "public": True,
+    "response": {"code": 200, "body": schema, "content_type": "application/json"},
+});
+
+# port 0: any free port
+int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": (ARGV[0] ?? "0").toInt()}).port;
+string url = "http://127.0.0.1:" + port;
+printf("the shop listens on %s\n", url);
+if (ARGV) {
+    server.waitStop();
+    exit(0);
+}
+on_exit server.stop();
+
+# this client has the schema, and checks what it sends
+RestClientIo client({"url": url, "openapi3": url + "/openapi.json"});
+call("an order that fits the schema", client, "POST", "/orders", {"region": "EU", "amount": 120});
+call("the shop has it", client, "GET", "/orders/1");
+call("all orders", client, "GET", "/orders");
+call("a region that the schema does not have: the client refuses it", client, "POST", "/orders",
+    {"region": "Mars", "amount": 120});
+
+# this one does not have it, like curl; it returns error responses like the others
+RestClientIo plain({
+    "url": url,
+    "data": "json",
+    "headers": {"Accept": "application/json"},
+    "error_passthru": True,
+});
+call("an amount below the minimum: the server refuses it", plain, "POST", "/orders", {"region": "EU", "amount": 0});

@@ -146,6 +146,8 @@ public class Http3ResponseTrailersTest inherits QUnit::Test {
         addTestCase("HTTPClient::sendWithRecvCallback() delivers HTTP/3 trailers", \recvCallbackTrailersTest());
         addTestCase("HTTPClient::sendAndStream() delivers HTTP/3 trailers", \sendAndStreamTrailersTest());
         addTestCase("HttpClientIo HTTP/3 stream getTrailers() returns trailers", \httpClientIoTrailersTest());
+        addTestCase("HttpClientIo HTTP/3 stream whose headers, body and trailers arrive together",
+            \oneEventTrailersTest());
         addTestCase("Repeated HTTP/3 trailers on HTTPClient and HttpClientIo getTrailers()", \repeatedTrailersTest());
         addTestCase("HttpClientIo HTTP/3 delayed trailers arriving after body read", \delayedTrailersTest());
 
@@ -310,6 +312,44 @@ public class Http3ResponseTrailersTest inherits QUnit::Test {
         assertEq(binary("hello-h3"), body, "HttpClientIo H3 stream body");
         assertEq({"x-trailer": "val-h3", "x-checksum": "abc123"}, stream.getTrailers(),
             "HttpClientIo H3 stream getTrailers()");
+    }
+
+    #! the headers, the body and the trailers, which end the stream, arrive together: the status is returned first
+    oneEventTrailersTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("debug build required for dbg_http_client_hold_outputs()");
+        }
+        QuicTrailerServer srv();
+        on_exit srv.shutdown();
+        string url = sprintf("https://127.0.0.1:%d", srv.getPort());
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": "h3",
+            "ssl_verify_mode": SSL_VERIFY_NONE,
+        });
+        on_exit mgr.closeAll();
+        # the connection is made before the hold
+        assertEq(200, mgr.request(url, "GET", "/no-trailers").status_code, "the connection is up");
+        call_function("dbg_http_client_hold_outputs", True);
+        on_exit call_function("dbg_http_client_hold_outputs", False);
+        HttpClientStreamHandle stream = mgr.acquireStream(url);
+        stream.startStreaming("GET", "/trailers", NOTHING, False);
+        # an entry each for the data and the end, and one for the headers, whenever the stream was marked as streaming
+        assertTrue(call_function("dbg_http_client_wait_held_outputs", 2, 15s), "the response arrives while it is held");
+        call_function("dbg_http_client_hold_outputs", False);
+        # the response to this request starts the read pass that finds the held one
+        assertEq(200, mgr.request(url, "GET", "/no-trailers").status_code, "the connection goes on");
+        list<auto> items = ();
+        while (items.size() < 4) {
+            push items, stream.readData(15s);
+            if (items.last().typeCode() == NT_HASH && items.last().end_stream) {
+                break;
+            }
+        }
+        assertEq(3, items.size(), sprintf("the status, the body and the end: %y", items));
+        assertEq({"x-trailer": "val-h3", "x-checksum": "abc123"}, stream.getTrailers(), "the trailers");
+        assertEq(binary("hello-h3"), items[1], "the body follows the status");
+        assertEq(200, items[0].status_code, "the status is in the first item");
+        assertFalse(exists items[0].body, "the body is not in the first item");
     }
 
     repeatedTrailersTest() {

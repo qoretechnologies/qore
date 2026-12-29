@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - schema action requests over loopback HTTP
 
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
@@ -546,8 +547,9 @@ public class CohereDataProviderTest inherits QUnit::Test {
         root.getChildProvider("classify").doRequest(Requests.classify);
         assertEq("v1/classify", handler.getRequest().path);
         assertEq("Bearer wire-key", handler.getRequest().authorization);
-        root.getChildProvider("rerank").doRequest(Requests.rerank);
+        root.getChildProvider("rerank").doRequest(Requests.rerank + {"relevant_spans": {"mode": "enabled"}});
         assertEq("v2/rerank", handler.getRequest().path);
+        assertEq("enabled", parse_json(handler.getBody().toString()).relevant_spans.mode);
         # The provider owns a copy; using it must not change the supplied client's v2 prefix.
         client.restPost("chat", Requests.chat);
         assertEq("v2/chat", handler.getRequest().path);
@@ -561,6 +563,7 @@ public class CohereDataProviderTest inherits QUnit::Test {
         assertRegex("multipart/form-data;", handler.getRequest()."content-type");
         assertRegex("Invoice paid", handler.getBody().toString());
         root.getChildProvider("transcribe").doRequest(Requests.transcribe + {
+            "response_format": "json", "transcript_mode": "verbatim",
             "file": {"name": "invoice.wav", "content": binary("RIFFcohere-audio"), "mime_type": "audio/wav"},
         });
         hash<string, hash<FormDataMessageInfo>> parts = MultiPartFormDataMessage::parseMessage(
@@ -570,6 +573,8 @@ public class CohereDataProviderTest inherits QUnit::Test {
         assertEq("audio/wav", parts.file.hdr."content-type");
         assertEq(binary("RIFFcohere-audio"), parts.file.body);
         assertEq("en", parts.language.body);
+        assertEq("json", parts.response_format.body);
+        assertEq("verbatim", parts.transcript_mode.body);
         assertEq(NOTHING, parts.language.filename);
         assertEq("cohere-transcribe-03-2026", parts.model.body);
         assertEq(NOTHING, parts.model.filename);

@@ -70,6 +70,9 @@
 #include "qore/intern/QoreEpochReclaimer.h"
 #include "qore/intern/QoreAOTMethodDispatchReclaim.h"
 #include "qore/intern/typed_hash_decl_private.h"
+#ifdef DEBUG
+#include "qore/intern/ql_debug.h"
+#endif
 
 #include <cassert>
 #include <cctype>
@@ -107,14 +110,99 @@
 struct PathRule {
     std::string path;
     int mode;
+    //! true if the path is on a procfs file system: only such a rule allows files of procfs
+    bool procfs;
 
-    PathRule(const std::string& p, int m) : path(p), mode(m) {}
+    PathRule(const std::string& p, int m, bool procfs) : path(p), mode(m), procfs(procfs) {}
 };
+
+#ifdef __linux__
+//! the f_type of a procfs file system (PROC_SUPER_MAGIC of <linux/magic.h>)
+static constexpr unsigned long QORE_PROC_SUPER_MAGIC = 0x9fa0;
+
+//! returns the answer of q_procfs_fd() for the result of fstatfs() or statfs()
+static int procfs_answer(int rc, const struct statfs& sfs) {
+    if (rc) {
+        return -errno;
+    }
+    return static_cast<unsigned long>(sfs.f_type) == QORE_PROC_SUPER_MAGIC ? 1 : 0;
+}
+#endif
+
+int q_procfs_fd(int fd) {
+#ifdef __linux__
+    struct statfs sfs;
+    int rc;
+    do {
+        rc = fstatfs(fd, &sfs);
+    } while (rc && errno == EINTR);
+#ifdef DEBUG
+    return qore_dbg_procfs_answer(procfs_answer(rc, sfs), false);
+#else
+    return procfs_answer(rc, sfs);
+#endif
+#else
+    return 0;
+#endif
+}
+
+int q_procfs_at(int dirfd, const char* leaf) {
+    int rv = q_procfs_fd(dirfd);
+#ifdef __linux__
+    if (rv || !leaf || !*leaf || !strcmp(leaf, ".")) {
+        return rv;
+    }
+    // the object can be on another file system than the directory: a mount point, or a single file that is mounted
+    int fd;
+    do {
+        fd = qore_move_internal_descriptor(openat(dirfd, leaf, O_PATH | O_NOFOLLOW | O_CLOEXEC));
+    } while (fd < 0 && errno == EINTR);
+    if (fd < 0) {
+        // an object that does not exist can only be made in the directory
+        return errno == ENOENT || errno == ENOTDIR || errno == ENAMETOOLONG ? rv : -errno;
+    }
+    ON_BLOCK_EXIT(close, fd);
+    rv = q_procfs_fd(fd);
+#endif
+    return rv;
+}
+
+int q_procfs_path(std::string canon) {
+#ifdef __linux__
+    while (true) {
+        struct statfs sfs;
+        int rc;
+        do {
+            rc = statfs(canon.c_str(), &sfs);
+        } while (rc && errno == EINTR);
+        if (!rc || (errno != ENOENT && errno != ENOTDIR && errno != ENAMETOOLONG) || canon.size() <= 1) {
+            return procfs_answer(rc, sfs);
+        }
+        // the parent directory; that of a path directly below the root is the root itself
+        size_t pos = canon.rfind('/');
+        assert(pos != std::string::npos);
+        canon.resize(pos ? pos : 1);
+    }
+#else
+    return 0;
+#endif
+}
 
 //! the maximum number of symbolic links resolved when canonicalizing a path that does not exist
 /** matches the traditional kernel limit (SYMLOOP_MAX / MAXSYMLINKS)
 */
 static constexpr unsigned qore_sandbox_max_symlinks = 40;
+
+#ifndef _Q_WINDOWS
+// opens a directory only to look names up in it, and never through a link
+#if defined(O_PATH)
+static constexpr int qore_dir_lookup_flags = O_PATH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC;
+#elif defined(O_SEARCH)
+static constexpr int qore_dir_lookup_flags = O_SEARCH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC;
+#else
+static constexpr int qore_dir_lookup_flags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC;
+#endif
+#endif
 
 struct QoreSandboxMembers {
     const std::vector<QoreSandboxManager*> managers;
@@ -131,11 +219,6 @@ struct QoreSandboxMembers {
         }
     }
 };
-
-#ifdef __linux__
-//! the f_type of a procfs file system (PROC_SUPER_MAGIC of <linux/magic.h>)
-static constexpr unsigned long QORE_PROC_SUPER_MAGIC = 0x9fa0;
-#endif
 
 // the sandbox root is a directory of the host that the host configured: it is named neither to code restricted from
 // external information (qore#7507) nor to sandboxed code, the code whose access the policy decides, also where the
@@ -384,10 +467,13 @@ struct QoreFilesystemRules : public QoreSandboxRulesBase {
         return false;
     }
 
-    // Check if path is in allowed list with required mode
-    bool isAllowed(const std::string& canon_path, int mode) const {
+    // Check if path is in allowed list with required mode; a path on procfs is allowed only by a rule for procfs
+    bool isAllowed(const std::string& canon_path, int mode, bool procfs) const {
         readCheck();
         for (const auto& rule : allowed_paths) {
+            if (procfs && !rule.procfs) {
+                continue;
+            }
             if (pathStartsWith(canon_path, rule.path)) {
                 // Check if all required modes are allowed
                 if ((rule.mode & mode) == mode) {
@@ -444,14 +530,18 @@ struct QoreFilesystemRules : public QoreSandboxRulesBase {
         OUTSIDE_ROOT,
         //! the access is not allowed
         NOT_PERMITTED,
+        //! the path is on procfs, and only the default policy or a rule for a directory above procfs covers it
+        PROCFS_NOT_ALLOWED,
     };
 
     //! applies the rules of the policy to a canonical path
-    /** @param root set to the sandbox root for @ref OUTSIDE_ROOT
+    /** @param procfs true if the canonical path is on a procfs file system (see
+        q_procfs_path()), or if that is not known; it is found before the read
+        @param root set to the sandbox root for @ref OUTSIDE_ROOT
 
         The exception is raised by applyDecision() after the read (see QoreSandboxRulesRead)
     */
-    Decision checkRules(const std::string& canon, int mode, std::string& root) const {
+    Decision checkRules(const std::string& canon, int mode, bool procfs, std::string& root) const {
         readCheck();
         // denied paths always take precedence
         if (isDenied(canon)) {
@@ -461,18 +551,23 @@ struct QoreFilesystemRules : public QoreSandboxRulesBase {
             root = sandbox_root;
             return OUTSIDE_ROOT;
         }
-        if (isAllowed(canon, mode) || default_allow) {
+        if (isAllowed(canon, mode, procfs)) {
             return ALLOWED;
         }
-        return NOT_PERMITTED;
+        if (procfs) {
+            return default_allow || isAllowed(canon, mode, false) ? PROCFS_NOT_ALLOWED : NOT_PERMITTED;
+        }
+        return default_allow ? ALLOWED : NOT_PERMITTED;
     }
 
     //! raises the exception of a decision of checkRules() other than @ref ALLOWED; errors name the path as given
     //! (\a path), in the form for the code that the messages are built for (qore_msg_path(), see
     //! qore_fs_security_private::canonicalize())
-    /** @return true if the access is allowed
+    /** @param procfs the answer that checkRules() had, or a negative error number (see q_procfs_path())
+
+        @return true if the access is allowed
     */
-    static bool applyDecision(Decision decision, const std::string& root, const char* path, int mode,
+    static bool applyDecision(Decision decision, int procfs, const std::string& root, const char* path, int mode,
             ExceptionSink* xsink) {
         switch (decision) {
             case ALLOWED:
@@ -492,6 +587,18 @@ struct QoreFilesystemRules : public QoreSandboxRulesBase {
                         "Access to '%s' denied: path is outside sandbox root '%s'",
                         qore_msg_path(path).c_str(), qore_msg_path(root.c_str()).c_str());
                 }
+                return false;
+
+            case PROCFS_NOT_ALLOWED:
+                if (procfs < 0) {
+                    xsink->raiseException("FILESYSTEM-ACCESS-DENIED",
+                        "Access to '%s' denied: it is not known if it is a file of the proc file system: %s",
+                        qore_msg_path(path).c_str(), strerror(-procfs));
+                    return false;
+                }
+                xsink->raiseException("FILESYSTEM-ACCESS-DENIED",
+                    "Access to '%s' denied: files of the proc file system must be allowed with a path in it",
+                    qore_msg_path(path).c_str());
                 return false;
 
             case NOT_PERMITTED:
@@ -581,50 +688,111 @@ struct DLLLOCAL qore_fs_security_private {
         return rules.change(std::forward<F>(f));
     }
 
-    //! Splits an absolute path into its parent directory and its final component
-    /** The parent of a path directly below the root is the root itself; a trailing separator
-        yields an empty final component.
-    */
-    static void splitPath(const std::string& path, std::string& parent, std::string& leaf) {
-        size_t pos = path.rfind('/');
-        assert(pos != std::string::npos);
-        leaf = path.substr(pos + 1);
-        parent = pos ? path.substr(0, pos) : "/";
+    //! Returns the path of components below a canonical directory
+    static std::string joinPath(const std::string& base, const std::vector<std::string>& comps) {
+        std::string result = base == "/" ? std::string() : base;
+        for (const std::string& c : comps) {
+            result += '/';
+            result += c;
+        }
+        return result.empty() ? "/" : result;
     }
 
-    //! Returns true if the directory holding the given path is on a procfs file system, wherever it is mounted
-    static bool is_in_proc(const std::string& path) {
-#ifdef __linux__
-        std::string parent, leaf;
-        splitPath(path, parent, leaf);
-        struct statfs sfs;
-        return !statfs(parent.c_str(), &sfs) && static_cast<unsigned long>(sfs.f_type) == QORE_PROC_SUPER_MAGIC;
-#else
-        return false;
+#ifndef _Q_WINDOWS
+    //! The directory in which a name is looked up while a path is resolved; none after a file
+    class WalkDir {
+    public:
+        WalkDir() = default;
+        WalkDir(const WalkDir&) = delete;
+        WalkDir& operator=(const WalkDir&) = delete;
+
+        ~WalkDir() {
+            set(-1);
+        }
+
+        int get() const {
+            return fd;
+        }
+
+        void set(int nfd) {
+            if (fd >= 0) {
+                close(fd);
+            }
+            fd = nfd;
+        }
+
+        //! Goes to a directory by its name in this one, which is no link, or by its path, if there is none yet
+        /** @return 0 for OK, or the error number; the directory is not changed then
+        */
+        int enter(const char* name, bool follow = false) {
+            int nfd;
+            do {
+                nfd = qore_move_internal_descriptor(openat(fd < 0 ? AT_FDCWD : fd, name,
+                    follow ? (qore_dir_lookup_flags & ~O_NOFOLLOW) : qore_dir_lookup_flags));
+            } while (nfd < 0 && errno == EINTR);
+            if (nfd < 0) {
+                return errno;
+            }
+            set(nfd);
+            return 0;
+        }
+
+    private:
+        int fd = -1;
+    };
 #endif
+
+    //! Adds the components of a path to those that are still to be resolved, which are kept in reverse order
+    /** Empty components (from "//" or a trailing separator) and "." are dropped
+    */
+    static void pushComponents(std::vector<std::string>& rest, const std::string& path) {
+        size_t end = path.size();
+        while (true) {
+            size_t sep = end ? path.rfind('/', end - 1) : std::string::npos;
+            size_t begin = sep == std::string::npos ? 0 : sep + 1;
+            if (end > begin && path.compare(begin, end - begin, ".")) {
+                rest.push_back(path.substr(begin, end - begin));
+            }
+            if (sep == std::string::npos) {
+                break;
+            }
+            end = sep;
+        }
+    }
+
+    //! Raises the exception for a path that cannot be resolved because of an error of the operating system
+    static std::string canonError(const char* path, int err, ExceptionSink* xsink, QoreCanonFailure* failure) {
+        if (failure) {
+            failure->os_err = err;
+        }
+        // the message names the path as given only, never a link target or a directory reached while resolving it
+        // (qore#7498)
+        xsink->raiseException("SANDBOX-PATH-ERROR", "cannot canonicalize path '%s': %s", qore_msg_path(path).c_str(),
+            strerror(err));
+        return "";
     }
 
     //! Resolves a path to an absolute, symlink-free canonical path for security checks
-    /** realpath() requires every component of the path to exist, but a path naming a file that
-        has not been created yet is a legitimate target for stat(), open(O_CREAT), mkdir(), etc,
-        so the deepest existing ancestor is resolved with realpath() and the remaining components
-        are appended.
+    /** q_canonical_path() requires every component of the path to exist, but a path naming a file that
+        has not been created yet is a legitimate target for stat(), open(O_CREAT), mkdir(), etc.
+        Such a path is resolved one component after the other from the root, as the OS does it:
+        each name is looked up in the open directory before it, so that a further level costs
+        the same at any depth.
 
-        Components below the deepest existing ancestor do not exist, so they cannot be symbolic
-        links; "." and ".." in that unresolved tail are therefore folded lexically, which is
-        exactly what the OS would do with them.  A ".." that pops past the resolved ancestor is
-        applied to the ancestor with realpath() instead, so symbolic links in the existing prefix
-        are always resolved by the OS.
+        A component that is missing cannot be a symbolic link, and neither can those after it: they
+        are appended, and ".." removes the one before it.  What follows a ".." that removed the last
+        missing component is looked up again, as it can exist, and be a link: the OS follows it as
+        soon as the missing component is made ("missing/../link/../name").
 
-        A dangling symbolic link - one that exists but whose target does not - makes realpath()
-        fail with ENOENT, so it is resolved here with readlink(); otherwise the link path rather
-        than the link target would be subjected to the containment checks, and a link inside the
-        sandbox root pointing outside it could be used to create files outside the root.
+        The target of a symbolic link takes the place of the link, also if it does not exist;
+        otherwise the link path rather than the link target would be subjected to the containment
+        checks, and a link inside the sandbox root pointing outside it could be used to create
+        files outside the root.
 
-        Only a missing component (ENOENT, ENOTDIR) is resolved this way; any other realpath()
-        error means that the path cannot be resolved safely, and guessing at a canonical form
-        that the containment checks would then trust could place a path outside the sandbox
-        inside it.
+        Only ENOENT and ENOTDIR mean that a component is missing; any other error means that the
+        path cannot be resolved safely, and guessing at a canonical form that the containment
+        checks would then trust could place a path outside the sandbox inside it.  A name can be
+        too long only as a whole: the components are looked up below their resolved directory.
 
         Errors name the path as given, in the form for the code that the messages are built for: without its
         directories in a scope of messages for code restricted from external information (qore_msg_path(), a module
@@ -636,13 +804,12 @@ struct DLLLOCAL qore_fs_security_private {
             return "";
         }
 
-        // make the path absolute the same way realpath() would
+        // make the path absolute the same way q_canonical_path() would
         std::string probe;
         if (*path == '/') {
             probe = path;
         } else {
-            std::unique_ptr<char, decltype(&free)> cwd(realpath(".", nullptr), &free);
-            if (!cwd) {
+            if (q_canonical_path(".", probe)) {
                 int err = errno;
                 if (failure) {
                     failure->os_err = err;
@@ -651,147 +818,194 @@ struct DLLLOCAL qore_fs_security_private {
                     "'%s': the current directory cannot be resolved: %s", qore_msg_path(path).c_str(), strerror(err));
                 return "";
             }
-            probe = cwd.get();
             if (probe != "/") {
                 probe += '/';
             }
             probe += path;
         }
 
-        // the components below the deepest existing ancestor, in path order
-        std::vector<std::string> tail;
-        // the deepest existing ancestor of the path
-        std::string base;
-        // the number of symbolic links resolved manually, to break symbolic link loops
-        unsigned links = 0;
-
-        while (true) {
-            std::unique_ptr<char, decltype(&free)> real(realpath(probe.c_str(), nullptr), &free);
-            if (real) {
-                base = real.get();
-                break;
-            }
-            // save errno before any other system call can overwrite it
-            int err = errno;
-            if (err != ENOENT && err != ENOTDIR) {
-                // the message names the path as given only, never a link target or a directory reached while
-                // resolving it (qore#7498)
-                if (failure) {
-                    failure->os_err = err;
-                }
-                xsink->raiseException("SANDBOX-PATH-ERROR", "cannot canonicalize path '%s': %s",
-                    qore_msg_path(path).c_str(), strerror(err));
-                return "";
-            }
-
-#if defined(HAVE_LSTAT) && defined(HAVE_READLINK)
-            // a dangling symbolic link exists but cannot be resolved by realpath(); resolve it
-            // here so that its target is subject to the containment checks
-            struct stat sb;
-            if (!lstat(probe.c_str(), &sb) && S_ISLNK(sb.st_mode)) {
-                if (++links > qore_sandbox_max_symlinks) {
-                    if (failure) {
-                        failure->os_err = ELOOP;
-                    }
-                    xsink->raiseException("SANDBOX-PATH-ERROR", "cannot canonicalize path '%s': %s",
-                        qore_msg_path(path).c_str(), strerror(ELOOP));
-                    return "";
-                }
-                char buf[QORE_PATH_MAX + 1];
-                ssize_t len = readlink(probe.c_str(), buf, QORE_PATH_MAX);
-                if (len < 0) {
-                    int link_err = errno;
-                    if (failure) {
-                        failure->os_err = link_err;
-                    }
-                    xsink->raiseException("SANDBOX-PATH-ERROR", "cannot canonicalize path '%s': a link cannot be "
-                        "read: %s", qore_msg_path(path).c_str(), strerror(link_err));
-                    return "";
-                }
-                assert(len <= QORE_PATH_MAX);
-                buf[len] = '\0';
-                // a link in procfs that does not resolve is a link to an object without a path (ex: /proc/self/fd/N,
-                // also reached as /dev/fd/N, to "pipe:[1234]" or "anon_inode:..."), to a removed file ("/path
-                // (deleted)") or to a memfd ("/memfd:name (deleted)"): its target names no file, and it is not
-                // resolved as a link, which would name another file (qore#7498)
-                if (is_in_proc(probe)) {
-                    if (failure) {
-                        failure->descriptor = true;
-                    }
-                    xsink->raiseException("FILESYSTEM-ACCESS-DENIED", "Access to '%s' denied: it refers to a "
-                        "descriptor whose file cannot be identified by a path, so the security policy cannot be "
-                        "applied to it", qore_msg_path(path).c_str());
-                    return "";
-                }
-                if (*buf == '/') {
-                    probe = buf;
-                } else {
-                    // a relative link target is resolved against the directory holding the link
-                    std::string parent, leaf;
-                    splitPath(probe, parent, leaf);
-                    probe = parent == "/" ? parent + buf : parent + "/" + buf;
-                }
-                continue;
-            }
-#endif
-
-            // realpath() cannot fail on the root, so the loop always terminates before the root
-            // is consumed; this is defensive only
-            if (probe == "/") {
-                if (failure) {
-                    failure->os_err = err;
-                }
-                xsink->raiseException("SANDBOX-PATH-ERROR", "cannot canonicalize path '%s': %s",
-                    qore_msg_path(path).c_str(), strerror(err));
-                return "";
-            }
-
-            std::string parent, leaf;
-            splitPath(probe, parent, leaf);
-            // empty components (from "//" or a trailing separator) and "." are dropped
-            if (!leaf.empty() && leaf != ".") {
-                tail.insert(tail.begin(), leaf);
-            }
-            probe = parent;
+        std::string real;
+        if (!q_canonical_path(probe.c_str(), real)) {
+            return real;
+        }
+        int err = errno;
+        if (err != ENOENT && err != ENOTDIR && err != ENAMETOOLONG) {
+            return canonError(path, err, xsink, failure);
         }
 
-        // fold the unresolved components onto the resolved ancestor
-        std::vector<std::string> comps;
-        for (const std::string& c : tail) {
-            if (c != "..") {
-                comps.push_back(c);
-                continue;
+        // the canonical path of what exists of the path
+        std::string base = "/";
+        // the components after it that do not exist, in path order; ".." is not one of them
+        std::vector<std::string> missing;
+        // the components that are still to be resolved, in reverse order
+        std::vector<std::string> rest;
+        pushComponents(rest, probe);
+
+        // each round takes one component, and only the target of a link, which is counted, adds any
+        size_t rounds = 0;
+#ifndef _Q_WINDOWS
+        // the number of symbolic links followed, to break symbolic link loops; the OS has such a limit as well
+        unsigned links = 0;
+        // the directory "base"
+        WalkDir dir;
+        if ((err = dir.enter("/", true))) {
+            return canonError(path, err, xsink, failure);
+        }
+#endif
+        while (!rest.empty()) {
+            if (!(++rounds % 1000) && qore_check_cancel(xsink, "path resolution")) {
+                return "";
             }
-            if (!comps.empty()) {
-                comps.pop_back();
+            std::string comp = std::move(rest.back());
+            rest.pop_back();
+
+            if (!missing.empty()) {
+                if (comp == "..") {
+                    missing.pop_back();
+                } else {
+                    missing.push_back(std::move(comp));
+                }
                 continue;
             }
             // ".." at the root is the root
-            if (base == "/") {
+            if (comp == ".." && base == "/") {
                 continue;
             }
-            // the tail has popped back into the existing prefix; let the OS resolve the parent so
-            // that symbolic links in the prefix are followed
-            std::string up = base + "/..";
-            std::unique_ptr<char, decltype(&free)> real(realpath(up.c_str(), nullptr), &free);
-            if (!real) {
-                int err = errno;
-                if (failure) {
-                    failure->os_err = err;
+
+#ifndef _Q_WINDOWS
+            if (comp == "..") {
+                // a file has no parent directory for the OS
+                if ((err = dir.get() < 0 ? ENOTDIR : dir.enter(".."))) {
+                    return canonError(path, err, xsink, failure);
                 }
-                xsink->raiseException("SANDBOX-PATH-ERROR", "cannot canonicalize path '%s': a parent "
-                    "directory cannot be resolved: %s", qore_msg_path(path).c_str(), strerror(err));
-                return "";
+#ifdef F_GETPATH
+                // macOS: the parent of a firmlink's directory is another one than its path says, ex: that of
+                // /System/Volumes/Data/Users is /
+                char parent[PATH_MAX];
+                if (fcntl(dir.get(), F_GETPATH, parent)) {
+                    return canonError(path, errno, xsink, failure);
+                }
+                base = parent;
+#else
+                size_t sep = base.rfind('/');
+                base.resize(sep ? sep : 1);
+#endif
+                continue;
             }
-            base = real.get();
+
+            struct stat sb;
+            err = dir.get() < 0 ? ENOTDIR : (fstatat(dir.get(), comp.c_str(), &sb, AT_SYMLINK_NOFOLLOW) ? errno : 0);
+            if (!err && S_ISLNK(sb.st_mode)) {
+                if (++links > qore_sandbox_max_symlinks) {
+                    return canonError(path, ELOOP, xsink, failure);
+                }
+                // the whole target: the checks must judge the path that the operating system follows
+                std::string target;
+                if (q_readlink(dir.get(), comp.c_str(), target)) {
+                    return canonError(path, errno, xsink, failure);
+                }
+                // no system call takes such a target as it is (only an unusual file system can have one)
+                if (target.empty() || target.find('\0') != std::string::npos) {
+                    return canonError(path, EINVAL, xsink, failure);
+                }
+                int in_proc = q_procfs_fd(dir.get());
+                if (in_proc < 0) {
+                    return canonError(path, -in_proc, xsink, failure);
+                }
+                if (in_proc) {
+                    // a link in procfs that does not resolve is a link to an object without a path (ex:
+                    // /proc/self/fd/N, also reached as /dev/fd/N, to "pipe:[1234]" or "anon_inode:..."), to a removed
+                    // file ("/path (deleted)") or to a memfd ("/memfd:name (deleted)"): its target names no file, and
+                    // it is not resolved as a link, which would name another file (qore#7498)
+                    if (q_canonical_path((base == "/" ? base + comp : base + "/" + comp).c_str(), real)) {
+                        err = errno;
+                        if (err != ENOENT && err != ENOTDIR) {
+                            return canonError(path, err, xsink, failure);
+                        }
+                        if (failure) {
+                            failure->descriptor = true;
+                        }
+                        xsink->raiseException("FILESYSTEM-ACCESS-DENIED", "Access to '%s' denied: it refers to a "
+                            "descriptor whose file cannot be identified by a path, so the security policy cannot be "
+                            "applied to it", qore_msg_path(path).c_str());
+                        return "";
+                    }
+                    target = real;
+                }
+                // a relative link target is resolved against the directory holding the link
+                if (target[0] == '/') {
+                    base = "/";
+                    if ((err = dir.enter("/", true))) {
+                        return canonError(path, err, xsink, failure);
+                    }
+                }
+                pushComponents(rest, target);
+                continue;
+            }
+            if (!err) {
+                if (!S_ISDIR(sb.st_mode)) {
+                    dir.set(-1);
+                } else {
+                    // it is missing if it was removed meanwhile; what is a link now is refused
+                    err = dir.enter(comp.c_str());
+                    if (err && err != ENOENT) {
+                        return canonError(path, err, xsink, failure);
+                    }
+                }
+            }
+            if (!err) {
+                if (base != "/") {
+                    base += '/';
+                }
+                base += comp;
+                continue;
+            }
+            if (err != ENOENT && err != ENOTDIR) {
+                return canonError(path, err, xsink, failure);
+            }
+#else
+            std::string next = base == "/" ? base + comp : base + "/" + comp;
+            if (!q_canonical_path(next.c_str(), base)) {
+                continue;
+            }
+            err = errno;
+            // the parent of what exists is never missing
+            if (comp == ".." || (err != ENOENT && err != ENOTDIR)) {
+                return canonError(path, err, xsink, failure);
+            }
+#endif
+            missing.push_back(std::move(comp));
         }
 
-        std::string result = base == "/" ? std::string() : base;
-        for (const std::string& c : comps) {
-            result += '/';
-            result += c;
+#if !defined(__linux__) && !defined(_Q_WINDOWS)
+        // a file system can ignore the case of names (ex: macOS): what exists gets the names that the OS gives it, as
+        // the rules have them
+        unsigned retries = 0;
+        while (q_canonical_path(base.c_str(), real)) {
+            err = errno;
+            if (err != ENOENT || base == "/") {
+                return canonError(path, err, xsink, failure);
+            }
+            struct stat sb;
+            if (!lstat(base.c_str(), &sb)) {
+                // it is there again; what is a link now is refused
+                if (S_ISLNK(sb.st_mode) || ++retries > qore_sandbox_max_symlinks) {
+                    return canonError(path, err, xsink, failure);
+                }
+                continue;
+            }
+            if (errno != ENOENT) {
+                return canonError(path, errno, xsink, failure);
+            }
+            // the directory was removed after it was entered: it is missing
+            size_t sep = base.rfind('/');
+            missing.insert(missing.begin(), base.substr(sep + 1));
+            base.resize(sep ? sep : 1);
         }
-        return result.empty() ? "/" : result;
+        base = real;
+#endif
+
+        return joinPath(base, missing);
     }
 };
 
@@ -811,6 +1025,8 @@ int QoreFilesystemSecurityManager::addAllowedPath(const char* path, int mode, Ex
     std::string canon = priv->canonicalize(path, xsink);
     if (*xsink) return -1;
 
+    // only a rule that is known to be for procfs allows files of procfs
+    bool procfs = q_procfs_path(canon) == 1;
     // the root that the path is outside of, if it is; the error is raised after the change, outside its lock
     std::string outside_root;
     int rc = priv->change([&](QoreFilesystemRules& rules) -> int {
@@ -819,7 +1035,7 @@ int QoreFilesystemSecurityManager::addAllowedPath(const char* path, int mode, Ex
             outside_root = rules.sandbox_root;
             return -1;
         }
-        rules.allowed_paths.emplace_back(canon, mode);
+        rules.allowed_paths.emplace_back(canon, mode, procfs);
         return 0;
     });
     if (rc) {
@@ -864,12 +1080,13 @@ int QoreFilesystemSecurityManager::setSandboxRoot(const char* path, ExceptionSin
     std::string canon = priv->canonicalize(path, xsink);
     if (*xsink) return -1;
 
+    bool procfs = q_procfs_path(canon) == 1;
     // the root and its rule are replaced in one change, so a check sees both or neither (qore#8727); a failure (an
     // exception while the rules are copied) leaves the old root and the old rules
     return priv->change([&](QoreFilesystemRules& rules) -> int {
         // replacing a root removes the rule of the previous one; the rule implicitly allows the root with all access
         remove_sandbox_root_rule(rules.allowed_paths, rules.sandbox_root);
-        rules.allowed_paths.emplace_back(canon, QSEC_ALL);
+        rules.allowed_paths.emplace_back(canon, QSEC_ALL, procfs);
         rules.sandbox_root = canon;
         return 0;
     });
@@ -1003,16 +1220,27 @@ bool QoreFilesystemSecurityManager::checkAccess(const char* path, int mode, Exce
         }
     }
 
+    // whether the file is on procfs: the object that the name reaches answers, or for a name that reaches nothing, the
+    // file system that the path would be in
+    int procfs = -1;
+    bool procfs_known = false;
 #ifdef O_PATH
     // the object that the name reaches must be the one at its canonical path: a name through a procfs link (ex:
     // /proc/self/fd/N) reaches the object of the link, whatever a file at the path that the link shows is (ex: a file
     // named "/x (deleted)" made for the link of a removed file "/x"); O_PATH opens the object without opening the file
-    // (no side effect), and a name that reaches nothing is not checked here (qore#7498)
+    // (no side effect), and a name that reaches nothing is not checked here (qore#7498); with any other error, it is
+    // not known what the name reaches
     {
         int pfd;
         do {
             pfd = qore_move_internal_descriptor(open(path, O_PATH | O_CLOEXEC));
         } while (pfd < 0 && errno == EINTR);
+        if (pfd < 0 && errno != ENOENT && errno != ENOTDIR) {
+            int err = errno;
+            xsink->raiseException("SANDBOX-PATH-ERROR", "cannot check path '%s': %s", qore_msg_path(path).c_str(),
+                strerror(err));
+            return false;
+        }
         if (pfd >= 0) {
             ON_BLOCK_EXIT(close, pfd);
             struct stat obuf, cbuf;
@@ -1023,33 +1251,53 @@ bool QoreFilesystemSecurityManager::checkAccess(const char* path, int mode, Exce
                     qore_msg_path(path).c_str());
                 return false;
             }
+            procfs = q_procfs_fd(pfd);
+            procfs_known = true;
+        }
+    }
+#elif !defined(_Q_WINDOWS)
+    // a name that the system does not take (ex: too long as a whole) is refused with the system's error; a name that
+    // reaches nothing is not checked here
+    {
+        struct stat sbuf;
+        if (stat(path, &sbuf) && errno != ENOENT && errno != ENOTDIR) {
+            int err = errno;
+            xsink->raiseException("SANDBOX-PATH-ERROR", "cannot check path '%s': %s", qore_msg_path(path).c_str(),
+                strerror(err));
+            return false;
         }
     }
 #endif
 
     // decided in the read, raised after it (see QoreSandboxRulesRead)
+    if (!procfs_known) {
+        procfs = q_procfs_path(canon);
+    }
+#ifdef DEBUG
+    procfs = qore_dbg_procfs_answer(procfs, true);
+#endif
     std::string root;
-    QoreFilesystemRules::Decision decision = priv->read()->checkRules(canon, mode, root);
-    return QoreFilesystemRules::applyDecision(decision, root, path, mode, xsink);
+    QoreFilesystemRules::Decision decision = priv->read()->checkRules(canon, mode, procfs, root);
+    return QoreFilesystemRules::applyDecision(decision, procfs, root, path, mode, xsink);
 }
 
 bool QoreSandboxComposition::checkCanonicalAccess(QoreFilesystemSecurityManager& fs, const char* canon,
-        const char* path, int mode, ExceptionSink* xsink) {
+        const char* path, int mode, int procfs, ExceptionSink* xsink) {
     if (fs.priv->composition) {
         unsigned checked = 0;
         for (auto* manager : fs.priv->composition->managers) {
             if (!(checked++ % 100) && qore_check_cancel(xsink, "sandbox policy intersection")) {
                 return false;
             }
-            if (!checkCanonicalAccess(manager->filesystem(), canon, path, mode, xsink)) {
+            if (!checkCanonicalAccess(manager->filesystem(), canon, path, mode, procfs, xsink)) {
                 return false;
             }
         }
         return true;
     }
     std::string root;
-    QoreFilesystemRules::Decision decision = fs.priv->read()->checkRules(canon, mode, root);
-    return QoreFilesystemRules::applyDecision(decision, root, path, mode, xsink);
+    QoreFilesystemRules::Decision decision = fs.priv->read()->checkRules(canon, mode, procfs, root);
+    return QoreFilesystemRules::applyDecision(decision, procfs, root, path, mode, xsink);
 }
 
 QoreHashNode* QoreFilesystemSecurityManager::getConfiguration(ExceptionSink* xsink) const {
@@ -3207,9 +3455,10 @@ uint64_t qore_sandbox_manager_ops::getIdImpl(const QoreSandboxManager* b) {
     return QoreSandboxComposition::getManagerId(b);
 }
 
-int qore_sandbox_manager_ops::acquireThreadSlotImpl(QoreSandboxManager* b, ExceptionSink* xsink) {
+int qore_sandbox_manager_ops::acquireThreadSlotImpl(QoreSandboxManager* b, ExceptionSink* xsink,
+        bool* limit_reached) {
     bool released = false;
-    int rc = qore_sandbox_manager_ops(b).acquireThreadSlotQuiet(xsink, released);
+    int rc = qore_sandbox_manager_ops(b).acquireThreadSlotQuiet(xsink, released, limit_reached);
     if (released) {
         // the slots of a composition taken before a member refused one were released again
         qore_sandbox_manager_ops(b).notifyThreadSlotReleased();
@@ -3217,26 +3466,32 @@ int qore_sandbox_manager_ops::acquireThreadSlotImpl(QoreSandboxManager* b, Excep
     return rc;
 }
 
-//! Raises the exception for a thread that a sandbox at its thread limit cannot start; returns -1
-static int raise_thread_limit(int max, ExceptionSink* xsink) {
+//! Raises the exception for a thread that a sandbox at its thread limit cannot start, or marks \a limit_reached;
+//! returns -1
+static int raise_thread_limit(int max, ExceptionSink* xsink, bool* limit_reached) {
+    if (limit_reached) {
+        *limit_reached = true;
+        return -1;
+    }
     xsink->raiseException("THREAD-CREATION-FAILURE", "cannot start a thread: sandbox thread limit of %d reached", max);
     return -1;
 }
 
-int qore_sandbox_manager_ops::acquireThreadSlotQuietImpl(QoreSandboxManager* b, ExceptionSink* xsink, bool& released) {
+int qore_sandbox_manager_ops::acquireThreadSlotQuietImpl(QoreSandboxManager* b, ExceptionSink* xsink, bool& released,
+        bool* limit_reached) {
     if (const auto* managers = QoreSandboxComposition::members(b)) {
         // no slot is taken while a member has none free: slots that are taken and released again wake the pools that
         // wait for them, and two pools that wait for the same members would wake each other without end (qore#9437)
         for (auto* manager : *managers) {
             int max = manager->max_threads.load();
             if (max > 0 && manager->active_threads.load() >= max) {
-                return raise_thread_limit(max, xsink);
+                return raise_thread_limit(max, xsink, limit_reached);
             }
         }
         size_t acquired = 0;
         for (auto* manager : *managers) {
             if ((!(acquired % 100) && qore_check_cancel(xsink, "sandbox thread reservation"))
-                    || qore_sandbox_manager_ops(manager).acquireThreadSlotQuiet(xsink, released)) {
+                    || qore_sandbox_manager_ops(manager).acquireThreadSlotQuiet(xsink, released, limit_reached)) {
                 while (acquired) {
                     qore_sandbox_manager_ops((*managers)[--acquired]).releaseThreadSlotQuiet();
                     released = true;
@@ -3251,7 +3506,7 @@ int qore_sandbox_manager_ops::acquireThreadSlotQuietImpl(QoreSandboxManager* b, 
     while (true) {
         int max = b->max_threads.load();
         if (max > 0 && count >= max) {
-            return raise_thread_limit(max, xsink);
+            return raise_thread_limit(max, xsink, limit_reached);
         }
         if (b->active_threads.compare_exchange_weak(count, count + 1)) {
             return 0;
@@ -3514,7 +3769,8 @@ void ThreadPool::notifyWaiters(QoreSandboxManager* sm, const AbstractPrivateData
             auto i = sm ? slot_waiters.lower_bound(sm) : slot_waiters.begin();
             const auto e = sm ? slot_waiters.upper_bound(sm) : slot_waiters.end();
             for (; i != e; ++i) {
-                if (static_cast<const AbstractPrivateData*>(i->second) != except
+                // a pool of the parent process has no threads in a child created with fork(), and its lock can be held
+                if (static_cast<const AbstractPrivateData*>(i->second) != except && !i->second->inForkedChild()
                     && (!last || before(last, i->second)) && (!next || before(i->second, next))) {
                     next = i->second;
                 }
@@ -3884,7 +4140,12 @@ static bool is_module_initialization_resource_read(const char* path, int mode) {
 
         module_root = module_path;
         struct stat sb;
-        if (stat(module_path, &sb) || !S_ISDIR(sb.st_mode)) {
+        // the module's file or directory must be there: a path that cannot be looked at (a directory that was removed,
+        // the source path that a module in a compiled program keeps) does not tell which directory is the module's
+        if (stat(module_path, &sb) || (!S_ISDIR(sb.st_mode) && !S_ISREG(sb.st_mode))) {
+            return false;
+        }
+        if (!S_ISDIR(sb.st_mode)) {
             size_t sep = module_root.find_last_of("/\\");
             if (sep == std::string::npos) {
                 // A module name alone does not establish a safe resource directory.
@@ -3894,14 +4155,12 @@ static bool is_module_initialization_resource_read(const char* path, int mode) {
         }
     }
 
-    std::unique_ptr<char, decltype(&free)> canonical_root(realpath(module_root.c_str(), nullptr), &free);
-    std::unique_ptr<char, decltype(&free)> canonical_path(realpath(path, nullptr), &free);
-    if (!canonical_root || !canonical_path) {
+    std::string root;
+    std::string target;
+    if (q_canonical_path(module_root.c_str(), root) || q_canonical_path(path, target)) {
         return false;
     }
 
-    std::string root(canonical_root.get());
-    std::string target(canonical_path.get());
     if (target.compare(0, root.size(), root)) {
         return false;
     }
@@ -3909,11 +4168,11 @@ static bool is_module_initialization_resource_read(const char* path, int mode) {
 }
 
 bool QoreSandboxComposition::checkCanonicalFilesystemAccess(QoreSandboxManager& sm, const char* canon,
-        const char* path, int mode, ExceptionSink* xsink) {
+        const char* path, int mode, int procfs, ExceptionSink* xsink) {
     if (is_module_initialization_resource_read(canon, mode)) {
         return true;
     }
-    return checkCanonicalAccess(sm.fs_mgr, canon, path, mode, xsink);
+    return checkCanonicalAccess(sm.fs_mgr, canon, path, mode, procfs, xsink);
 }
 
 bool QoreSandboxManager::checkFilesystemAccess(const char* path, int mode, ExceptionSink* xsink) {
@@ -4305,6 +4564,21 @@ bool qore_object_program_is_restricted(const QoreObject* obj) {
         return true;
     }
     return qore_program_is_restricted(obj->getProgram());
+}
+
+bool qore_weak_reference_by_sandbox_intern() {
+    return qore_caller_is_sandboxed() || qore_calling_class_is_restricted();
+}
+
+bool qore_weak_reference_is_sandbox_made(const QoreValue v) {
+    switch (v.getType()) {
+        case NT_WEAKREF_LIST:
+            return v.get<const WeakListReferenceNode>()->isSandboxMade();
+        case NT_WEAKREF_HASH:
+            return v.get<const WeakHashReferenceNode>()->isSandboxMade();
+        default:
+            return false;
+    }
 }
 
 bool qore_calling_class_is_restricted() {
@@ -4823,6 +5097,21 @@ void qore_program_private::dropPendingCreatorSandbox() {
     }
 }
 
+void qore_program_private::keepPendingCreatorSandbox(QoreParseCreatorSandbox& pcs) const {
+    assert(!pcs.sm && !pcs.policy);
+    if (pending_creator_sandbox) {
+        pending_creator_sandbox->ref();
+        pcs.sm = pending_creator_sandbox;
+    }
+    if (pending_creator_policy) {
+        pending_creator_policy->ref();
+        pcs.policy = pending_creator_policy;
+    }
+    // restricted code on the call stack is sandboxed (see pendCreatorSandbox())
+    pcs.sandboxed = pcs.restricted = pending_restricted_caller;
+    pcs.mark_restricted = pending_restricted_mark;
+}
+
 int qore_program_private::commitPendingCreatorSandbox(ExceptionSink* xsink) {
     // the classes that the commit commits are decided with it (see initSandboxAccess()); set only when the commit
     // goes ahead, cleared when it ends
@@ -4938,6 +5227,21 @@ bool qore_program_has_module_lifetime(const QoreProgram* pgm) {
     return pgm && qore_module_lifetime_flag.load(std::memory_order_acquire)
         && qore_program_private::get(*const_cast<QoreProgram*>(pgm))->module_lifetime.load(
             std::memory_order_acquire);
+}
+
+bool qore_program_id_has_module_lifetime(qore_program_id_t id) {
+    if (!id) {
+        return false;
+    }
+    ModuleProgramPins& pins = module_program_pins();
+    std::lock_guard<std::mutex> l(pins.m);
+    // the Programs stay allocated while they are listed, also once they have been deleted
+    for (const QoreProgram* pgm : pins.pgms) {
+        if (pgm->getProgramId() == id) {
+            return true;
+        }
+    }
+    return false;
 }
 
 void qore_get_module_lifetime_programs(std::vector<QoreProgram*>& pgms) {
@@ -6019,6 +6323,10 @@ static QoreListNode* qore_call_private_data_visitor(Visitor visitor, Holder* pd,
     return values;
 }
 
+//! the walks of the thread that its cancellation or an interrupt or a limit of its code stopped
+/** see qore_value_check_stops() */
+static thread_local constinit unsigned qore_value_check_stop_count = 0;
+
 #ifdef DEBUG
 //! the try-lock of the next publication walk of the thread that reports busy (1 for the first), 0 for none (tests,
 //! qore#6945)
@@ -6337,6 +6645,15 @@ public:
         host_walk = host;
     }
 
+    //! Makes the check of a publication wait for the locks of objects and of captured variables (qore#9880)
+    /** As the check of a registration does; called after setPublication(), only by a thread that holds no such lock.  A
+        lock that a private-data visitor finds held still fails the check as busy (see busy())
+    */
+    void setWaitForLocks() {
+        assert(publication && pub_host);
+        no_wait = false;
+    }
+
     //! Makes the check the check of a registration of code that no sandbox governs (qore#6948)
     /** It then checks what the marking walk of a host registration marks, as the check of a publication of host code
         does (see setPublication()): a reference is followed to the storage that it designates, a weak reference to a
@@ -6469,17 +6786,16 @@ public:
     //! calls it once every value of the registration or publication is checked
     bool checkWeakTargets() {
         for (const void* p : weak_targets) {
-            // or a list or a hash that a registered graph holds (qore#8936; see
-            // QoreRegisteredGraphMarker::checkWeakTargets())
-            if (!visited.count(p) && !qore_weak_target_is_graph_registered(static_cast<const AbstractQoreNode*>(p))) {
+            // also refused if another registered value holds it: the mark of its registered graph is not proof, as it
+            // stays when the list or hash leaves the graph (qore#9599)
+            if (!visited.count(p)) {
                 return fail("a weak reference to a hash or a list that the value does not also hold through a strong "
                     "reference");
             }
         }
         // the ones that the values of declarations hold: what the value or the values of the declarations hold
         for (const void* p : decl_weak_targets) {
-            if (!visited.count(p) && !decl_visited.count(p)
-                    && !qore_weak_target_is_graph_registered(static_cast<const AbstractQoreNode*>(p))) {
+            if (!visited.count(p) && !decl_visited.count(p)) {
                 return fail("a weak reference to a hash or a list that the value does not also hold through a strong "
                     "reference");
             }
@@ -6501,6 +6817,12 @@ public:
         return !unmarkable;
     }
 
+    //! the state of the calling code stopped the walk
+    void setStopped() {
+        stopped_by_limit = true;
+        ++qore_value_check_stop_count;
+    }
+
     //! Counts a step of the walk, a value visited or a hop of a chain of references, and applies the checkpoint every
     //! 4096 steps; returns false if the walk is refused (bound or stop)
     bool countStep() {
@@ -6514,7 +6836,7 @@ public:
             }
             if (shared_count) {
                 if (qore_check_cancel(nullptr, "registered object check")) {
-                    stopped_by_limit = true;
+                    setStopped();
                     return fail("a value whose check the limits of the sandbox of the calling code stopped");
                 }
             } else {
@@ -6524,13 +6846,13 @@ public:
 #ifdef DEBUG
                 // a test stops the check here, as a limit of the sandbox would
                 if (qore_dbg_registered_change_check_stop_take()) {
-                    stopped_by_limit = true;
+                    setStopped();
                     return fail("a value whose check was stopped at a checkpoint (debug test)");
                 }
 #endif
                 if (publication && !pub_governed ? qore_check_cancel_no_limits("publication check")
                         : qore_check_cancel(nullptr, publication ? "publication check" : "registration check")) {
-                    stopped_by_limit = true;
+                    setStopped();
                     return fail("a value whose check the cancellation or an interrupt of the thread, or a limit of "
                         "the sandbox of the calling code, stopped");
                 }
@@ -6754,6 +7076,10 @@ private:
             return true;
         }
         held.values.back() = QoreValue(n);
+        // the code of a sandbox that made it can hold the list or hash as well, wherever the value holds it (qore#9599)
+        if (qore_weak_reference_is_sandbox_made(v)) {
+            return fail("a weak reference to a hash or a list that code that a sandbox governs made");
+        }
         weak_targets.push_back(n);
         return true;
     }
@@ -6845,7 +7171,7 @@ private:
     QoreRegisteredObjectList* collect = nullptr;
     //! true if objects that sandboxed code created are refused (see setRefuseTenantMade())
     bool refuse_tenant_made = false;
-    //! true for the check of a publication: no lock is waited for (see setPublication())
+    //! true for the check of a publication: no lock is waited for (see setPublication() and setWaitForLocks())
     bool no_wait = false;
     //! the registered object whose lock the thread holds, or nullptr (see setLockedObject())
     const qore_object_private* locked_obj = nullptr;
@@ -7279,7 +7605,9 @@ private:
             qore_private_data_visit_decl_values = false;
             QoreListNode* values;
             {
-                QoreThreadFlagScope nw(qore_private_data_visit_no_wait, qore_private_data_visit_no_wait || no_wait);
+                // (a publication that waits for the locks of objects waits for no lock of private data, qore#9880)
+                QoreThreadFlagScope nw(qore_private_data_visit_no_wait, qore_private_data_visit_no_wait || no_wait
+                    || publication);
                 // the object is recorded as one that reads the state of its private data (a mutation context, for
                 // example), also by a publication, which registers the objects that it reaches as a registration
                 // does: a change made to that state through another object is checked against it (qore#6948); a
@@ -7288,6 +7616,14 @@ private:
                 QoreVisitObjectScope vo(obj);
                 values = qore_call_private_data_visitor(visitor, i.second, held.values);
             }
+#ifdef DEBUG
+            // a test takes a lock of private data as held by another thread, for a publication that waits for the locks
+            // of objects (qore#9880)
+            if (values && publication && !no_wait && qore_dbg_publication_busy_take()) {
+                values = nullptr;
+                qore_private_data_visit_busy = true;
+            }
+#endif
             // the values that declarations hold are checked, but not collected for the mark: they stay reachable
             // only through the declarations, with the access checks of the language (qore#6948)
             bool decl_values = qore_private_data_visit_decl_values;
@@ -7525,7 +7861,8 @@ private:
         qore_private_data_visit_decl_values = false;
         QoreListNode* values;
         {
-            QoreThreadFlagScope nw(qore_private_data_visit_no_wait, qore_private_data_visit_no_wait || no_wait);
+            QoreThreadFlagScope nw(qore_private_data_visit_no_wait, qore_private_data_visit_no_wait || no_wait
+                || publication);
             values = qore_call_private_data_visitor(visitor, ref, held.values);
         }
         bool decl_values = qore_private_data_visit_decl_values;
@@ -7986,6 +8323,18 @@ public:
         roots.back() = v.refSelf();
     }
 
+    //! gives the walk the registered object \a obj that a store of \a member, or a merge of the members of the hashes
+    //! of \a values (\a member nullptr), changes with no lock held: its members are read when the walk ends, under its
+    //! lock, as those of a locked object are (see acceptWeakTargetsOfLockedObject() and acceptWeakTargetsOfOriginal());
+    //! the caller keeps the object, \a member and \a values until then (qore#9599)
+    void acceptWeakTargetsOfStore(const qore_object_private* obj, const char* member, const QoreValue* values,
+            size_t count) {
+        store_obj = obj;
+        store_member = member;
+        store_values = values;
+        store_count = count;
+    }
+
     //! the values that stores recorded on the pins of the objects marked are given to \a out once they are read,
     //! referenced (qore#9569)
     void setRecordedOut(std::vector<QoreValue>* out) {
@@ -8049,13 +8398,13 @@ public:
                     return 1;
                 }
             }
+            // a weak reference to a list or a hash whose target the walk did not reach through a strong reference
+            // refuses the value (qore#6948)
+            if (!checkWeakTargets()) {
+                return -1;
+            }
         } catch (...) {
             setFailure(QRMR_OUT_OF_MEMORY, nullptr);
-            return -1;
-        }
-        // a weak reference to a list or a hash whose target the walk did not reach through a strong reference
-        // refuses the value (qore#6948)
-        if (!checkWeakTargets()) {
             return -1;
         }
         // the whole graph is marked: every object that the walk read is done now, as everything that it holds is
@@ -8168,10 +8517,24 @@ private:
     //! the lists and hashes that weak references of the walk designate (kept referenced in keep; see
     //! checkWeakTargets())
     std::vector<const void*> weak_targets;
+    //! as weak_targets, for the weak references that code that a sandbox governs made (qore#9599)
+    std::vector<const void*> sandbox_weak_targets;
     //! the member of the locked object whose change the walk checks, whose other members may hold the targets of weak
     //! references strongly (acceptWeakTargetsOfLockedObject())
     std::string weak_holder_member;
     bool weak_holder_set = false;
+    //! the value that the change replaces, which the caller keeps referenced (see acceptWeakTargetsOfOriginal())
+    QoreValue original;
+    //! further values that it replaces: apart, so that a change of one value allocates no memory for it
+    std::vector<QoreValue> more_originals;
+    //! the registered object that a store or a merge made with no lock held changes, or nullptr (see
+    //! acceptWeakTargetsOfStore())
+    const qore_object_private* store_obj = nullptr;
+    //! the member that the store changes, or nullptr for a merge: the keys of the hashes of store_values
+    const char* store_member = nullptr;
+    //! the values that the store or merge was given, which the caller keeps until the walk ends
+    const QoreValue* store_values = nullptr;
+    size_t store_count = 0;
     //! the object whose lock another thread holds, referenced, see run()
     QoreObject* blocked_obj = nullptr;
     //! the variable that a closure captured whose lock another thread holds (the closure is kept referenced), see
@@ -8537,6 +8900,7 @@ private:
         }
         if (governed ? qore_check_cancel(nullptr, "registered object marking")
                 : qore_check_cancel_no_limits("registered object marking")) {
+            ++qore_value_check_stop_count;
             setFailure(QRMR_CANCELLED, nullptr);
             return true;
         }
@@ -8553,44 +8917,50 @@ private:
             return;
         }
         keep.back() = QoreValue(n);
-        weak_targets.push_back(n);
+        (qore_weak_reference_is_sandbox_made(v) ? sandbox_weak_targets : weak_targets).push_back(n);
     }
 
     //! returns true if the walk reached the list or hash that each weak reference that it found designates through a
     //! strong reference as well: it is then marked as the rest of the graph is, whatever the order in which the
     //! references were found; or, for a change of a member of a registered object (see
-    //! acceptWeakTargetsOfLockedObject()), if another member of the object holds it through a strong reference; records
-    //! the failure otherwise (qore#6948); may throw std::bad_alloc
+    //! acceptWeakTargetsOfLockedObject()), if another member of the object holds it through a strong reference; or, for
+    //! a change of a registered value, if the value had a weak reference to it before the change (see
+    //! acceptWeakTargetsOfOriginal()) and the change of a member does not drop it; records the failure otherwise
+    //! (qore#6948).  A list or a hash that only another registered value holds is refused: its mark
+    //! (qore_weak_target_mark_registered()) is not proof that a registered graph holds it, as the mark stays when it
+    //! leaves the graph (qore#9599); may throw std::bad_alloc
     bool checkWeakTargets() {
         std::unordered_set<const void*> held;
         // the lists and hashes of the member that the change replaces, which it drops
         std::unordered_set<const void*> dropped;
-        bool held_read = false;
+        // the lists and hashes that weak references of the value designated before the change
+        std::unordered_set<const void*> designated;
+        bool read = false;
+        // reads the three sets once, only if a weak reference needs them
+        auto read_sets = [&] () -> bool {
+            if (read) {
+                return true;
+            }
+            read = true;
+            return readHolderSets(held, dropped, designated);
+        };
+        // one that code that a sandbox governs made: that code can hold the list or hash as well, so that the value
+        // holds it is not enough; accepted only if the value had a weak reference to it already
+        for (const void* p : sandbox_weak_targets) {
+            if (!read_sets() || !designated.count(p) || dropped.count(p)) {
+                setFailure(QRMR_WEAK_SANDBOX_MADE, nullptr);
+                return false;
+            }
+        }
         for (const void* p : weak_targets) {
             if (visited.count(p)) {
                 continue;
             }
-            if (weak_holder_set && locked) {
-                if (!held_read) {
-                    held_read = true;
-                    if (!readLockedHolders(held, dropped)) {
-                        setFailure(QRMR_WEAK_TARGET, nullptr);
-                        return false;
-                    }
-                }
-                if (held.count(p)) {
-                    continue;
-                }
-                // a list or hash of the value that the change replaces: nothing would hold it any more
-                if (dropped.count(p)) {
-                    setFailure(QRMR_WEAK_TARGET, nullptr);
-                    return false;
-                }
+            if (!read_sets()) {
+                setFailure(QRMR_WEAK_TARGET, nullptr);
+                return false;
             }
-            // a list or hash that a registered graph holds (qore#8936): its owner is registered, so a change of it,
-            // through the owner or through a weak reference, follows the rule of the owner; the weak reference does
-            // not take it out of the registered values (qore#6948)
-            if (qore_weak_target_is_graph_registered(static_cast<const AbstractQoreNode*>(p))) {
+            if (held.count(p) || (designated.count(p) && !dropped.count(p))) {
                 continue;
             }
             setFailure(QRMR_WEAK_TARGET, nullptr);
@@ -8604,44 +8974,118 @@ private:
         weak_holder_set = true;
     }
 
-    //! adds the lists and hashes that the members of the locked object other than weak_holder_member hold through
-    //! strong references of lists and hashes to \a held (the thread holds the object's lock: its members are read in
-    //! place, and no object is entered), and those of weak_holder_member, which the change replaces, to \a dropped;
-    //! false if they are nested too deeply or too many (refused, fail-closed); may throw std::bad_alloc
-    bool readLockedHolders(std::unordered_set<const void*>& held, std::unordered_set<const void*>& dropped) {
-        if (!locked->data) {
-            return true;
+    void acceptWeakTargetsOfOriginal(const QoreValue v, bool more) override {
+        if (more) {
+            more_originals.push_back(v);
+            return;
         }
-        std::vector<std::pair<const AbstractQoreNode*, size_t>> todo;
-        ConstHashIterator i(locked->data);
-        while (i.next()) {
-            const QoreValue v = i.get();
-            if (weak_holder_member == i.getKey()) {
-                if ((v.getType() == NT_LIST || v.getType() == NT_HASH)
-                        && !readHeldContainers(v.getInternalNode(), dropped)) {
-                    return false;
-                }
-                continue;
-            }
-            if (v.getType() == NT_LIST || v.getType() == NT_HASH) {
-                todo.emplace_back(v.getInternalNode(), 0);
-            }
-        }
-        return readHeldContainers(todo, held);
+        original = v;
+        more_originals.clear();
     }
 
-    //! adds \a n and the lists and hashes that it holds through strong references of lists and hashes to \a held;
-    //! false if they are nested too deeply or too many; may throw std::bad_alloc
-    static bool readHeldContainers(const AbstractQoreNode* n, std::unordered_set<const void*>& held) {
+    //! returns true if the change replaces the member \a key of the object that readHolders() reads
+    bool replacesMember(const char* key) const {
+        if (!store_obj) {
+            return weak_holder_member == key;
+        }
+        if (store_member) {
+            return !strcmp(store_member, key);
+        }
+        for (size_t i = 0; i < store_count; ++i) {
+            if (store_values[i].getType() == NT_HASH && store_values[i].get<const QoreHashNode>()->existsKey(key)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    //! reads the sets that checkWeakTargets() compares the targets with: \a held and \a dropped, see readHolders();
+    //! \a designated: the targets of the weak references of the values that the change replaces; false to refuse the
+    //! value; may throw std::bad_alloc
+    bool readHolderSets(std::unordered_set<const void*>& held, std::unordered_set<const void*>& dropped,
+            std::unordered_set<const void*>& designated) {
+        if (store_obj) {
+            // the walk holds no lock.  A member that another thread changes after this and before the store has the
+            // same result as one that it changes after the store
+            QoreSafeVarRWReadLocker sl(store_obj->rml);
+            return store_obj->status != OS_DELETED && readHolders(store_obj, held, dropped, &designated);
+        }
+        if (weak_holder_set && locked && !readHolders(locked, held, dropped)) {
+            return false;
+        }
+        return readOriginalWeakTargets(designated);
+    }
+
+    //! adds the lists and hashes that the members of \a o that the change does not replace hold through strong
+    //! references of lists and hashes to \a held, also those of its private:internal members,
+    //! and those of the members that it replaces to \a dropped, with those of a member of another class context that
+    //! has the same name (refused, fail-closed); \a designated, if not nullptr, gets the targets of the weak
+    //! references of the members replaced.  The thread holds the object's lock: its members are read in place, and no
+    //! object is entered.  False if they are nested too deeply or too many (refused, fail-closed); may throw
+    //! std::bad_alloc
+    bool readHolders(const qore_object_private* o, std::unordered_set<const void*>& held,
+            std::unordered_set<const void*>& dropped, std::unordered_set<const void*>* designated = nullptr) {
         std::vector<std::pair<const AbstractQoreNode*, size_t>> todo;
-        todo.emplace_back(n, 0);
-        return readHeldContainers(todo, held);
+        std::vector<std::pair<const AbstractQoreNode*, size_t>> todo_dropped;
+        auto add = [this, &todo, &todo_dropped, designated] (const QoreHashNode* h) {
+            ConstHashIterator i(h);
+            while (i.next()) {
+                const QoreValue v = i.get();
+                bool replaced = replacesMember(i.getKey());
+                if (v.getType() == NT_LIST || v.getType() == NT_HASH) {
+                    (replaced ? todo_dropped : todo).emplace_back(v.getInternalNode(), 0);
+                } else if (replaced && designated) {
+                    addWeakTarget(v, *designated);
+                }
+            }
+        };
+        if (o->data) {
+            add(o->data);
+        }
+        if (o->internal_data) {
+            o->internal_data->forEach([&add] (qore_classid_t, const QoreHashNode* h) {
+                add(h);
+                return false;
+            });
+        }
+        return readHeldContainers(todo, held) && readHeldContainers(todo_dropped, dropped, designated);
+    }
+
+    //! adds the lists and hashes that the values that the change replaces (acceptWeakTargetsOfOriginal()) designate
+    //! through weak references, in themselves or in the lists and hashes that they hold through strong references, to
+    //! \a targets; false if they are nested too deeply or too many (refused, fail-closed); may throw std::bad_alloc
+    bool readOriginalWeakTargets(std::unordered_set<const void*>& targets) {
+        std::vector<std::pair<const AbstractQoreNode*, size_t>> todo;
+        auto add = [&todo, &targets] (const QoreValue v) {
+            if (v.getType() == NT_LIST || v.getType() == NT_HASH) {
+                todo.emplace_back(v.getInternalNode(), 0);
+            } else {
+                addWeakTarget(v, targets);
+            }
+        };
+        add(original);
+        for (const QoreValue& v : more_originals) {
+            add(v);
+        }
+        std::unordered_set<const void*> read;
+        return readHeldContainers(todo, read, &targets);
+    }
+
+    //! adds the list or hash that \a v designates, if it is a weak reference to one, to \a targets: compared by address
+    //! only, with targets that the walk keeps referenced
+    static void addWeakTarget(const QoreValue v, std::unordered_set<const void*>& targets) {
+        if (v.getType() == NT_WEAKREF_LIST) {
+            targets.insert(v.get<const WeakListReferenceNode>()->borrow());
+        } else if (v.getType() == NT_WEAKREF_HASH) {
+            targets.insert(v.get<const WeakHashReferenceNode>()->borrow());
+        }
     }
 
     //! adds the lists and hashes of \a todo and those that they hold through strong references of lists and hashes to
-    //! \a held; false if they are nested too deeply or too many; may throw std::bad_alloc
+    //! \a held, and, if \a targets is not nullptr, the lists and hashes that weak references in them designate to
+    //! \a targets; false if they are nested too deeply or too many; may throw std::bad_alloc
     static bool readHeldContainers(std::vector<std::pair<const AbstractQoreNode*, size_t>>& todo,
-            std::unordered_set<const void*>& held) {
+            std::unordered_set<const void*>& held, std::unordered_set<const void*>* targets = nullptr) {
         size_t count = 0;
         while (!todo.empty()) {
             const AbstractQoreNode* n = todo.back().first;
@@ -8653,9 +9097,11 @@ private:
             if (++count > QoreDetachedValueCheck::maxNodes() || depth > QoreDetachedValueCheck::MaxDepth) {
                 return false;
             }
-            auto add = [&todo, depth] (const QoreValue e) {
+            auto add = [&todo, depth, targets] (const QoreValue e) {
                 if (e.getType() == NT_LIST || e.getType() == NT_HASH) {
                     todo.emplace_back(e.getInternalNode(), depth + 1);
+                } else if (targets) {
+                    addWeakTarget(e, *targets);
                 }
             };
             if (n->getType() == NT_LIST) {
@@ -9747,6 +10193,10 @@ bool qore_provenance_refuses_host_publication(const QoreSandboxContext& ctx) {
     return qore_provenance_names_sandbox(ctx) && !qore_provenance_is_trusted_sandbox(ctx);
 }
 
+unsigned qore_value_check_stops() {
+    return qore_value_check_stop_count;
+}
+
 bool qore_sandbox_value_is_detached(const QoreValue v, std::string* desc, bool deep, bool governed,
         bool* bound_callback, bool* sandboxed_capability) {
     QoreDetachedValueCheck check(desc, deep);
@@ -10579,7 +11029,11 @@ std::string qore_registered_mark_failure_desc(const QoreRegisteredMarkFailure& f
             return "the value holds a weak reference to a hash or a list that it does not also hold through a strong "
                 "reference, so the hash or list cannot be marked as registered, and a change made to it through "
                 "another reference would not be checked; a weak reference is accepted only to a hash or a list of the "
-                "value itself";
+                "value itself or, for a write of a member of a registered object, of another member of the object";
+        case QRMR_WEAK_SANDBOX_MADE:
+            return "the value holds a weak reference to a hash or a list that code that a sandbox governs made: that "
+                "code can hold the hash or list as well, and a change made to it through the weak reference or another "
+                "reference would not be checked";
         case QRMR_REFERENCE:
             return std::string("the value holds a reference to ") + (fail.reference_storage
                 ? fail.reference_storage : "storage that cannot be determined") + " (as an element, a member, or "
@@ -10675,7 +11129,7 @@ namespace {
 int qore_mark_registered_values_intern(const QoreValue* values, size_t count, bool governed,
         QoreRegisteredMarkFailure& fail, ExceptionSink* xsink, bool no_wait, bool checked, const char* what,
         const char* class_name, bool publication, std::vector<QoreValue>* recorded = nullptr,
-        bool host_store = false) noexcept {
+        bool host_store = false, const QoreRegisteredStoreTarget& target = {}) noexcept {
     try {
         QoreRegisteredGraphMarker* marker = new QoreRegisteredGraphMarker(governed, checked, what, class_name,
             publication);
@@ -10684,6 +11138,10 @@ int qore_mark_registered_values_intern(const QoreValue* values, size_t count, bo
             marker->setHostStore();
         }
         marker->setRecordedOut(recorded);
+        if (target.obj) {
+            assert(!no_wait);
+            marker->acceptWeakTargetsOfStore(target.obj, target.member, values, count);
+        }
         for (size_t i = 0; i < count; ++i) {
             walk->addValue(values[i]);
         }
@@ -10713,13 +11171,14 @@ int qore_sandbox_mark_registered_values(const QoreValue* values, size_t count, b
 }
 
 int qore_registered_mark_before_store(const QoreValue* values, size_t count, bool governed, const char* what,
-        const char* class_name, ExceptionSink* xsink, bool no_wait, bool task) noexcept {
+        const char* class_name, ExceptionSink* xsink, const QoreRegisteredStoreTarget& target, bool no_wait,
+        bool task) noexcept {
     QoreRegisteredMarkFailure fail;
     // a store of code that no sandbox governs in a registered object makes the check of its registration (qore#9346);
     // an exempted submission of work does not, as its task records the sandbox of the caller that the code acts for,
     // and runs under it (qore#8245)
     if (qore_mark_registered_values_intern(values, count, governed, fail, xsink, no_wait, false, what, class_name,
-            false, nullptr, !governed && !task)) {
+            false, nullptr, !governed && !task, target)) {
         qore_registered_raise_mark_error(fail, what, class_name, xsink);
         return -1;
     }
@@ -10766,6 +11225,9 @@ struct QorePublication {
     //! true for a strict publication (qore#8992): an object that the value reaches and that the publication does not
     //! freeze must be frozen (shared) or a constant of the process (see select())
     bool strict = false;
+    //! true for a publication of host code that waits for the locks of the objects and of the captured variables that
+    //! the value reaches, as a registration does (qore#9880)
+    bool wait_locks = false;
     //! for a strict publication: the objects that the value reaches up to the frozen objects that it reaches, as the
     //! check of a published value walks it (qore#8992), referenced; the strict refusals of select() apply only to them,
     //! as the members of a frozen object are governed by the rules of shared objects
@@ -11000,9 +11462,9 @@ static void qore_publication_mark_checked(const QoreRegisteredObjectList& objs, 
 
 //! The check of a publication (qore#6945): returns 0 if \a values pass, else a code of
 //! qore_process_wide_registration_decision() (3, 5, 7, 8, 13 or 4), with \a desc set; collects the objects that it
-//! visits in \a collect if not nullptr
+//! visits in \a collect if not nullptr; \a wait_locks: see QorePublication::wait_locks
 int qore_publication_check(const QoreValue* values, size_t count, bool governed, QoreRegisteredObjectList* collect,
-        std::string& desc, bool checked_leaves = false, bool* markable = nullptr) {
+        std::string& desc, bool checked_leaves = false, bool* markable = nullptr, bool wait_locks = false) {
 #ifdef DEBUG
     qore_dbg_publication_walk_count_val.fetch_add(1, std::memory_order_relaxed);
 #endif
@@ -11010,6 +11472,9 @@ int qore_publication_check(const QoreValue* values, size_t count, bool governed,
         std::unique_ptr<QoreDetachedValueCheck> check(collect ? new QoreDetachedValueCheck(*collect, &desc)
             : new QoreDetachedValueCheck(&desc));
         check->setPublication(governed, !governed);
+        if (wait_locks && !governed) {
+            check->setWaitForLocks();
+        }
         if (checked_leaves) {
             check->setCheckedLeaves();
         }
@@ -11052,7 +11517,8 @@ static int qore_publication_strict_reach(const QoreValue* values, size_t count, 
     pub.strict_reach_set.clear();
     pub.strict_reach_governed = governed;
     pub.strict_reach_markable = false;
-    int rc = qore_publication_check(values, count, governed, &pub.strict_reach, desc, true, &pub.strict_reach_markable);
+    int rc = qore_publication_check(values, count, governed, &pub.strict_reach, desc, true, &pub.strict_reach_markable,
+        pub.wait_locks);
     if (rc) {
         return rc;
     }
@@ -11123,9 +11589,11 @@ void qore_registration_raise(int rc, const char* what, const std::string& desc, 
                 desc.c_str());
             return;
         case 7:
-            // a lock that another thread holds: the publication waits for none (qore#6945)
+            // a lock that another thread holds: the publication waits for none (qore#6945), or for none of private
+            // data (qore#9880)
             xsink->raiseException("SANDBOX-REGISTRATION-BUSY", "cannot %s: busy: %s; the publication waits for no "
-                "lock, nothing was marked as shared, and it can be made again once the lock is released", what,
+                "lock of internal data, nothing was marked as shared, and it can be made again once the lock is "
+                "released", what,
                 desc.c_str());
             return;
         case 8:
@@ -11256,10 +11724,12 @@ private:
 
     @param final_list the objects and variables of the last walk (referenced; the caller releases them)
 
+    @param wait_locks for a publication: see QorePublication::wait_locks
+
     @return 0 for OK, a code of qore_registration_raise() (\a desc is set), or -1 if an exception was raised
 */
 static int qore_host_recheck_marked(const char* what, QoreRegistrationValues& values, bool publication,
-        std::string& desc, QoreRegisteredObjectList& final_list, ExceptionSink* xsink) {
+        std::string& desc, QoreRegisteredObjectList& final_list, ExceptionSink* xsink, bool wait_locks = false) {
     // the objects and variables that a walk found already: each is marked once, and the walks end when one finds no
     // other (an object that the marking walk leaves unmarked, as it marks no object of some builtin classes, is not
     // marked again); the objects are kept referenced, so that their addresses are not reused
@@ -11277,7 +11747,8 @@ static int qore_host_recheck_marked(const char* what, QoreRegistrationValues& va
             final_list.release(xsink);
             values.addRecorded();
             int rc = publication
-                ? qore_publication_check(values.all.data(), values.all.size(), false, &final_list, desc)
+                ? qore_publication_check(values.all.data(), values.all.size(), false, &final_list, desc, false,
+                    nullptr, wait_locks)
                 : qore_process_wide_registration_decision(values.all.data(), values.all.size(), &desc, &final_list);
             if (rc) {
                 return rc;
@@ -11344,12 +11815,13 @@ static int qore_host_recheck_marked(const char* what, QoreRegistrationValues& va
     a class that sandboxed code declared, is refused; origin restrictions without a sandbox refuse nothing: qore#8245),
     then its graph is marked as
     registered (mark-first), then the registered graph is checked again, which collects the objects of the selected
-    classes: an object that was attached between the first check and the marks is checked too.  Waits for no lock.
+    classes: an object that was attached between the first check and the marks is checked too.  Waits for no lock,
+    except with QorePublication::wait_locks.
 */
 int qore_publication_host(const char* what, const QoreValue* values, size_t count, QorePublication& pub,
         ExceptionSink* xsink) {
     std::string desc;
-    int rc = qore_publication_check(values, count, false, nullptr, desc);
+    int rc = qore_publication_check(values, count, false, nullptr, desc, false, nullptr, pub.wait_locks);
     if (rc) {
         qore_registration_raise(rc, what, desc, true, xsink);
         return -1;
@@ -11366,8 +11838,14 @@ int qore_publication_host(const char* what, const QoreValue* values, size_t coun
     // what it holds (qore#9012)
     QoreRegisteredMarkFailure fail;
     QoreRegistrationValues marked(values, count, xsink);
-    if (qore_mark_registered_values_intern(values, count, false, fail, xsink, true, false, what, nullptr, true,
-            &marked.recorded)) {
+    int mark_rc;
+    {
+        // the lock of private data is not waited for, also when those of objects are (qore#9880)
+        QoreThreadFlagScope nw(qore_private_data_visit_no_wait, true);
+        mark_rc = qore_mark_registered_values_intern(values, count, false, fail, xsink, !pub.wait_locks, false, what,
+            nullptr, true, &marked.recorded);
+    }
+    if (mark_rc) {
         if (*xsink) {
             return -1;
         }
@@ -11421,7 +11899,7 @@ int qore_publication_host(const char* what, const QoreValue* values, size_t coun
     // the graph is registered: what a sandbox governs can add only data and registered objects from now on, so this
     // check sees the graph that is published; it collects its objects for the selection
     QoreRegisteredObjectList walked;
-    rc = qore_host_recheck_marked(what, marked, true, desc, walked, xsink);
+    rc = qore_host_recheck_marked(what, marked, true, desc, walked, xsink, pub.wait_locks);
     if (rc < 0) {
         walked.release(xsink);
         return -1;
@@ -11464,7 +11942,8 @@ int qore_process_wide_registration_of_intern(const char* what, const QoreValue* 
     if (!rc) {
         if (!governed) {
             walked.release(xsink);
-            // a publication of host code: checked, marked and checked again, waiting for no lock (qore#6945)
+            // a publication of host code: checked, marked and checked again, waiting for no lock (qore#6945) unless
+            // it is one that waits (qore#9880)
             if (pub) {
                 return qore_publication_host(what, values, count, *pub, xsink);
             }
@@ -11651,7 +12130,7 @@ struct DbgPublicationScope {
 
 int qore_freeze_published_objects_intern(const QoreValue value, const qore_classid_t* cids, size_t count,
         bool trusted_build, bool governed_creator, const QoreSandboxContext* creator, bool strict,
-        ExceptionSink* xsink, const char* what) {
+        ExceptionSink* xsink, const char* what, bool wait_locks) {
     assert(xsink);
     assert(what);
     assert(cids || !count);
@@ -11662,6 +12141,7 @@ int qore_freeze_published_objects_intern(const QoreValue value, const qore_class
     QorePublication pub(cids, count, trusted_build, trusted_build ? governed_creator : qore_caller_registration_governed(),
         trusted_build ? creator : nullptr);
     pub.strict = strict;
+    pub.wait_locks = wait_locks;
     if (qore_process_wide_registration_of_intern(what, &value, 1, xsink, &pub)) {
         return -1;
     }
@@ -12158,13 +12638,7 @@ QoreSandboxPolicyBarrierHelper::~QoreSandboxPolicyBarrierHelper() {
     @return the descriptor, or -1 with errno set
 */
 static int open_dir_nofollow(const std::string& dir) {
-#if defined(O_PATH)
-    const int dflags = O_PATH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC;
-#elif defined(O_SEARCH)
-    const int dflags = O_SEARCH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC;
-#else
-    const int dflags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC;
-#endif
+    const int dflags = qore_dir_lookup_flags;
     assert(!dir.empty() && dir[0] == '/');
     int fd;
     do {
@@ -12309,7 +12783,9 @@ static int pin_descriptor_alias(QoreSandboxManager* sm, const char* name, int mo
         return -1;
     }
     pin.canon = canon;
-    if (sm && !QoreSandboxComposition::checkCanonicalFilesystemAccess(*sm, pin.canon.c_str(), name, mode, xsink)) {
+    pin.procfs = q_procfs_fd(fd);
+    if (sm && !QoreSandboxComposition::checkCanonicalFilesystemAccess(*sm, pin.canon.c_str(), name, mode, pin.procfs,
+            xsink)) {
         return -1;
     }
     q_dbg_fs_swap_point(name);
@@ -12440,7 +12916,9 @@ static int q_pin_path_intern(QoreSandboxManager* sm, const char* name, int mode,
 
     // the policy is checked for the canonical path pinned, without resolving it again: the directory was opened along
     // it without following a link, so the decision applies to the directory pinned; the error names the path as given
-    if (sm && !QoreSandboxComposition::checkCanonicalFilesystemAccess(*sm, pin.canon.c_str(), name, mode, xsink)) {
+    pin.procfs = q_procfs_at(pin.dirfd, pin.leaf.c_str());
+    if (sm && !QoreSandboxComposition::checkCanonicalFilesystemAccess(*sm, pin.canon.c_str(), name, mode, pin.procfs,
+            xsink)) {
         return -1;
     }
     if (pin.dir_required) {
@@ -12699,7 +13177,7 @@ int q_sandbox_pin_path_managers(const std::vector<QoreSandboxManager*>& managers
     }
     for (size_t i = 1; i < managers.size(); ++i) {
         if (!QoreSandboxComposition::checkCanonicalFilesystemAccess(*managers[i], pin.canon.c_str(), name, mode,
-                xsink)) {
+                pin.procfs, xsink)) {
             return -1;
         }
     }
@@ -12881,7 +13359,7 @@ struct QorePinnedPath {
         } else {
             std::string canon = canon_dir == "/" ? std::string("/") + name : canon_dir + "/" + name;
             ok = QoreSandboxComposition::checkCanonicalFilesystemAccess(*sm, canon.c_str(),
-                displayName(name).c_str(), policy_need, xsink ? xsink : &local_xsink);
+                displayName(name).c_str(), policy_need, q_procfs_at(pin.dirfd, name), xsink ? xsink : &local_xsink);
         }
         if (!ok) {
             if (!xsink) {

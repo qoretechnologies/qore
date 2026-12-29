@@ -74,10 +74,35 @@ cd "${QORE_SRC_DIR}"
 # Number of parallel jobs (use sysctl on macOS)
 MAKE_JOBS="${MAKE_JOBS:-$(sysctl -n hw.ncpu)}"
 
-# Build directory - use a clean build each time
+# Configure with CMake using the package-manager prefix selected above
+case "$PM" in
+    macports)
+        CMAKE_PREFIX="/opt/local"
+        PM_PREFIX="/opt/local"
+        ;;
+    homebrew)
+        # Homebrew on Apple Silicon; include keg-only package prefixes for CMake
+        HB_PREFIX="${HB:-/opt/homebrew}"
+        CMAKE_PREFIX="${HB_PREFIX};${HB_PREFIX}/opt/icu4c;${HB_PREFIX}/opt/openssl@3;${HB_PREFIX}/opt/libxml2;${HB_PREFIX}/opt/ossp-uuid"
+        PM_PREFIX="${HB_PREFIX}"
+        ;;
+    *)
+        CMAKE_PREFIX=""
+        PM_PREFIX=""
+        ;;
+esac
+
+# With no argument, keep the current build-and-test job as the control.
 BUILD_DIR="${QORE_SRC_DIR}/build"
+if [ "${1:-}" = --test ]; then
+    bash test/docker_test/macos-build-artifact.sh unpack
+else
+# Build phase
 rm -rf "${BUILD_DIR}"
 mkdir -p "${BUILD_DIR}"
+if [ "${1:-}" = --build ]; then
+    touch "${BUILD_DIR}/before-configure"
+fi
 
 # install Rust/cargo if not available (needed for tree-sitter-cli)
 if ! command -v cargo > /dev/null 2>&1; then
@@ -124,24 +149,6 @@ if [ -z "$LLVM_PREFIX" ]; then
         LLVM_PREFIX="$(llvm-config --prefix)"
     fi
 fi
-
-# Configure with CMake using the package-manager prefix selected above
-case "$PM" in
-    macports)
-        CMAKE_PREFIX="/opt/local"
-        PM_PREFIX="/opt/local"
-        ;;
-    homebrew)
-        # Homebrew on Apple Silicon; include keg-only package prefixes for CMake
-        HB_PREFIX="${HB:-/opt/homebrew}"
-        CMAKE_PREFIX="${HB_PREFIX};${HB_PREFIX}/opt/icu4c;${HB_PREFIX}/opt/openssl@3;${HB_PREFIX}/opt/libxml2;${HB_PREFIX}/opt/ossp-uuid"
-        PM_PREFIX="${HB_PREFIX}"
-        ;;
-    *)
-        CMAKE_PREFIX=""
-        PM_PREFIX=""
-        ;;
-esac
 
 BASE_QORE_MODULE_DIR="${QORE_MODULE_DIR:-}"
 EXTRA_MODULE_DIRS=""
@@ -191,7 +198,11 @@ qore_ccache_setup
 cmake_module_dirs=$(printf '%s' "${EXTRA_MODULE_DIRS%:}" | tr : ';')
 # Apple make 3.81 cannot group parallel compiler diagnostics. Configure CMake and its recursive builds
 # with the same GNU make 4 that honors the logged build's MAKEFLAGS, or use Ninja's grouped output.
-if command -v gmake >/dev/null && gmake --output-sync=target --version >/dev/null 2>&1; then
+if [ "${1:-}" = --build ]; then
+    # The trial configures a clean tree once. With CONFIGURE_DEPENDS, Ninja -n cannot
+    # run VerifyGlobs and plans regeneration even before we move the build.
+    generator=(-G Ninja -DCMAKE_SUPPRESS_REGENERATION=ON)
+elif command -v gmake >/dev/null && gmake --output-sync=target --version >/dev/null 2>&1; then
     generator=(-G "Unix Makefiles" "-DCMAKE_MAKE_PROGRAM=$(command -v gmake)")
 elif command -v ninja >/dev/null; then
     generator=(-G Ninja)
@@ -219,6 +230,12 @@ qore_ci_build_logged "${BUILD_DIR}/build.log" cmake --build "${BUILD_DIR}" --par
 "${QORE_SRC_DIR}/test/docker_test/run-mongodb-cpp-tests.sh" --build "${BUILD_DIR}" "${MAKE_JOBS}"
 qore_ccache_finish
 qore_qmod_cache_finish "${QORE_SRC_DIR}" "${BUILD_DIR}"
+
+if [ "${1:-}" = --build ]; then
+    cd "${QORE_SRC_DIR}"
+    exec bash test/docker_test/macos-build-artifact.sh pack
+fi
+fi  # build phase
 
 echo "=== Running Tests ==="
 # Keep space for test logs and artifacts if several children crash. Set both limits so

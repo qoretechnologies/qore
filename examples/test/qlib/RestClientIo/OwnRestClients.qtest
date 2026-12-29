@@ -723,6 +723,21 @@ public class OwnRestClientsTest inherits QUnit::Test {
         remove handler.redirect;
     }
 
+    #! Skips the rest of a test case if the modules that make the requests are not library code
+    /** With %prepend-module-path alone they are not: their code then has no rights of its own when a tenant calls it, so
+        what the owner's code does for a tenant with a redirect or a retry is refused as it should be
+    */
+    private checkLibraryCode() {
+        hash<string, hash<auto>> modules = get_module_hash();
+        # only what the runtime says is not library code: without an answer, the test goes on
+        *list<string> l = select ("HttpClientIo", "HttpClientStreamingIo", "RestClientIo"),
+            modules{$1}.library === False;
+        if (l) {
+            testSkip(sprintf("%s not library code; add %s to QORE_MODULE_DIR, as run_tests.sh does",
+                l.join(", ") + (l.size() == 1 ? " is" : " are"), qlib));
+        }
+    }
+
     ownersCode() {
         # what the owner may do with its client, its code may do as well when a tenant calls it, also if the tenant made
         # the first request
@@ -737,6 +752,9 @@ public class OwnRestClientsTest inherits QUnit::Test {
         on_exit remove handler.redirect;
         assertEq(classes.size() + 6, cases.size());
         foreach *string redirect in ((NOTHING, other_url)) {
+            if (redirect) {
+                checkLibraryCode();
+            }
             handler.redirect = redirect;
             hash<auto> failed;
             foreach hash<auto> i in (cases.pairIterator()) {
@@ -815,22 +833,6 @@ public class OwnRestClientsTest inherits QUnit::Test {
             assertEq(followed, request(auto sub () { return finish(call, start(call)); }), key + ": owner again");
         }
 
-        # the first answer asks for another attempt
-        foreach bool own_code in ((True, False)) {
-            list<auto> retry = ("restDoRequestWithRetry", "GET", "/x", NOTHING, NOTHING,
-                new RestClientIo::RestRetryPolicy(<RestClientIo::RestRetryOptions>{"max_retries": 1}));
-            handler.unavailable = 1;
-            handler.gate.push(True);
-            handler.gate.push(True);
-            hash<auto> rv = tenantRequest(tenant("a"), rest, retry, own_code);
-            assertEq(0, handler.unavailable, sprintf("%y", rv));
-            if (own_code) {
-                assertRegex("was given by trusted code", rv.error, "retry: tenant");
-            } else {
-                assertEq(200, rv.result.status_code, sprintf("retry: owner's code: %y", rv.error));
-            }
-        }
-
         # an operation that the owner's code made: the code that starts it counts
         foreach bool own_code in ((True, False)) {
             Promise p();
@@ -892,6 +894,23 @@ public class OwnRestClientsTest inherits QUnit::Test {
         # the code of a Program cannot say for whom it sends a request
         HttpClientRequestScope scope(mgr, new HttpClientOwnerIdentity());
         assertThrows("COPY-ERROR", sub () { scope.copy(); });
+
+        checkLibraryCode();
+        # the first answer asks for another attempt
+        foreach bool own_code in ((True, False)) {
+            list<auto> retry = ("restDoRequestWithRetry", "GET", "/x", NOTHING, NOTHING,
+                new RestClientIo::RestRetryPolicy(<RestClientIo::RestRetryOptions>{"max_retries": 1}));
+            handler.unavailable = 1;
+            handler.gate.push(True);
+            handler.gate.push(True);
+            hash<auto> rv = tenantRequest(tenant("a"), rest, retry, own_code);
+            assertEq(0, handler.unavailable, sprintf("%y", rv));
+            if (own_code) {
+                assertRegex("was given by trusted code", rv.error, "retry: tenant");
+            } else {
+                assertEq(200, rv.result.status_code, sprintf("retry: owner's code: %y", rv.error));
+            }
+        }
     }
 
     copyForOtherOrigin() {
@@ -908,16 +927,6 @@ public class OwnRestClientsTest inherits QUnit::Test {
                 return (own_code
                     ? t.pgm.callFunction("direct", rest, "restGetAsync", ("/x",))
                     : t.pgm.callFunction("go", auto sub () { return rest.restGetAsync("/x"); })).get(30s).status_code;
-            },
-            "retries": auto sub (hash<auto> t, bool own_code) {
-                RestClientIo::RestClientIo rest = copy();
-                RestClientIo::RestRetryPolicy policy(<RestClientIo::RestRetryOptions>{"max_retries": 1});
-                return (own_code
-                    ? t.pgm.callFunction("direct", rest, "restDoRequestWithRetry", ("GET", "/x", NOTHING, NOTHING,
-                        policy))
-                    : t.pgm.callFunction("go", auto sub () {
-                        return rest.restDoRequestWithRetry("GET", "/x", NOTHING, NOTHING, policy);
-                    })).status_code;
             },
             "event stream": auto sub (hash<auto> t, bool own_code) {
                 RestClientIo::RestClientIo rest = copy();
@@ -936,8 +945,21 @@ public class OwnRestClientsTest inherits QUnit::Test {
                 }
                 return 200;
             },
+            "retries": auto sub (hash<auto> t, bool own_code) {
+                RestClientIo::RestClientIo rest = copy();
+                RestClientIo::RestRetryPolicy policy(<RestClientIo::RestRetryOptions>{"max_retries": 1});
+                return (own_code
+                    ? t.pgm.callFunction("direct", rest, "restDoRequestWithRetry", ("GET", "/x", NOTHING, NOTHING,
+                        policy))
+                    : t.pgm.callFunction("go", auto sub () {
+                        return rest.restDoRequestWithRetry("GET", "/x", NOTHING, NOTHING, policy);
+                    })).status_code;
+            },
         };
         foreach hash<auto> call in (calls.pairIterator()) {
+            if (call.key == "retries") {
+                checkLibraryCode();
+            }
             assertEq({"result": 200, "arrived": True}, request(auto sub () {
                 return call.value(tenant("a"), False);
             }), call.key + ": owner's code for a tenant");
@@ -1400,6 +1422,8 @@ public class OwnRestClientsTest inherits QUnit::Test {
             }
         }
         hash<string, string> other = {
+            "HttpAsyncSocketIoController": "keeps the event notifier of its listeners, which is made only for the "
+                "host's own calls",
             "MongoAtlasVectorStore": "the driver of the mongodb module does its I/O in the thread of the caller",
             "QoreChunkTextProcessor": "belongs to one pipeline",
             "QoreEmbedTextProcessor": "belongs to one pipeline",

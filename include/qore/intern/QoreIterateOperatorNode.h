@@ -43,14 +43,14 @@ public:
             : QoreSingleExpressionOperatorNode<QoreOperatorNode>(loc, exp) {
     }
 
-    DLLLOCAL virtual QoreString* getAsString(bool& del, int foff, ExceptionSink* xsink) const;
-    DLLLOCAL virtual int getAsString(QoreString& str, int foff, ExceptionSink* xsink) const;
+    DLLLOCAL virtual QoreString* getAsString(bool& del, int foff, ExceptionSink* xsink) const override;
+    DLLLOCAL virtual int getAsString(QoreString& str, int foff, ExceptionSink* xsink) const override;
 
-    DLLLOCAL virtual const char* getTypeName() const {
+    DLLLOCAL virtual const char* getTypeName() const override {
         return iterate_str.getBuffer();
     }
 
-    DLLLOCAL virtual QoreOperatorNode* copyBackground(ExceptionSink* xsink) const {
+    DLLLOCAL virtual QoreOperatorNode* copyBackground(ExceptionSink* xsink) const override {
         return copyBackgroundExplicit<QoreIterateOperatorNode>(xsink);
     }
 
@@ -70,15 +70,20 @@ protected:
 
     DLLLOCAL static QoreString& iterate_str;
 
-    DLLLOCAL virtual QoreValue evalImpl(bool& needs_deref, ExceptionSink* xsink) const;
-    DLLLOCAL virtual int parseInitImpl(QoreValue& val, QoreParseContext& parse_context);
+    DLLLOCAL virtual QoreValue evalImpl(bool& needs_deref, ExceptionSink* xsink) const override;
+    DLLLOCAL virtual int parseInitImpl(QoreValue& val, QoreParseContext& parse_context) override;
 
-    DLLLOCAL virtual const QoreTypeInfo* getTypeInfo() const {
+    DLLLOCAL virtual const QoreTypeInfo* getTypeInfo() const override {
         return returnTypeInfo;
     }
 
+    //! The operator that takes the elements counts them; see FunctionalOperator::countsElements()
+    DLLLOCAL virtual bool countsElements() const override {
+        return false;
+    }
+
     DLLLOCAL virtual FunctionalOperatorInterface* getFunctionalIteratorImpl(FunctionalValueType& value_type,
-            ExceptionSink* xsink) const;
+            ExceptionSink* xsink) const override;
 };
 
 class QoreFunctionalHashPairOperator : public FunctionalOperatorInterface {
@@ -86,9 +91,9 @@ public:
     DLLLOCAL QoreFunctionalHashPairOperator(const QoreHashNode* h, const QoreTypeInfo* value_type, ExceptionSink* xs);
     DLLLOCAL ~QoreFunctionalHashPairOperator();
 
-    DLLLOCAL virtual bool getNextImpl(ValueOptionalRefHolder& val, ExceptionSink* xsink);
+    DLLLOCAL virtual bool getNextImpl(ValueOptionalRefHolder& val, ExceptionSink* xsink) override;
 
-    DLLLOCAL virtual const QoreTypeInfo* getValueTypeImpl() const {
+    DLLLOCAL virtual const QoreTypeInfo* getValueTypeImpl() const override {
         return QoreTypeInfo::getHashPairType(iterator->getValueTypeInfo());
     }
 
@@ -103,9 +108,9 @@ public:
     DLLLOCAL QoreFunctionalBinaryByteOperator(BinaryNode* b, ExceptionSink* xs);
     DLLLOCAL ~QoreFunctionalBinaryByteOperator();
 
-    DLLLOCAL virtual bool getNextImpl(ValueOptionalRefHolder& val, ExceptionSink* xsink);
+    DLLLOCAL virtual bool getNextImpl(ValueOptionalRefHolder& val, ExceptionSink* xsink) override;
 
-    DLLLOCAL virtual const QoreTypeInfo* getValueTypeImpl() const {
+    DLLLOCAL virtual const QoreTypeInfo* getValueTypeImpl() const override {
         return bigIntTypeInfo;
     }
 
@@ -122,9 +127,9 @@ public:
     DLLLOCAL QoreFunctionalIterateRangeOperator(int64 stop, ExceptionSink* xs);
     DLLLOCAL ~QoreFunctionalIterateRangeOperator();
 
-    DLLLOCAL virtual bool getNextImpl(ValueOptionalRefHolder& val, ExceptionSink* xsink);
+    DLLLOCAL virtual bool getNextImpl(ValueOptionalRefHolder& val, ExceptionSink* xsink) override;
 
-    DLLLOCAL virtual const QoreTypeInfo* getValueTypeImpl() const {
+    DLLLOCAL virtual const QoreTypeInfo* getValueTypeImpl() const override {
         return bigIntTypeInfo;
     }
 
@@ -139,9 +144,9 @@ public:
     DLLLOCAL QoreFunctionalStringCharOperator(QoreStringNode* str, ExceptionSink* xs);
     DLLLOCAL ~QoreFunctionalStringCharOperator();
 
-    DLLLOCAL virtual bool getNextImpl(ValueOptionalRefHolder& val, ExceptionSink* xsink);
+    DLLLOCAL virtual bool getNextImpl(ValueOptionalRefHolder& val, ExceptionSink* xsink) override;
 
-    DLLLOCAL virtual const QoreTypeInfo* getValueTypeImpl() const {
+    DLLLOCAL virtual const QoreTypeInfo* getValueTypeImpl() const override {
         return charTypeInfo;
     }
 

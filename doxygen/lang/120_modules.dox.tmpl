@@ -222,6 +222,7 @@ ModuleName/
         @ref dataproviderintro "data provider" API for Cohere chat, embeddings, reranking, datasets, batch jobs, parsing, and transcription
     |user|@ref cohererestclientintro "CohereRestClient"|providing APIs for \
         communicating with Cohere REST APIs (registers an LlmProvider for mode <tt>cohere</tt>, an embedder backend <tt>cohere</tt>, a reranker backend <tt>cohere</tt>, and a <tt>cohere://</tt> connection scheme)
+    |user|@ref commandlinevaluesintro "CommandLineValues"|Reads the values given on the command line of a tool
     |user|@ref confluencedataproviderintro "ConfluenceDataProvider"|Provides a \
         @ref dataproviderintro "data provider" API for <a href="https://www.atlassian.com/software/confluence">Confluence</a> Cloud spaces, pages, blog posts and attachments, generated from Confluence's OpenAPI 3 description
     |user|@ref confluencerestclientintro "ConfluenceRestClient"|Provides a \
@@ -2390,7 +2391,7 @@ public namespace Bar {
       downstream code floors on the %Qore release version
       (<tt>%%requires &lt;Module&gt; &gt;= &lt;Qore version&gt;</tt>).
     - <b>Release notes:</b> always add an entry to the module's own release notes under the new version; add a
-      bullet to @ref release_notes (\c _updated_modules) <b>only</b> when released %Qore behaviour changes (unreleased
+      bullet to the module changes in the @ref release_notes <b>only</b> when released %Qore behaviour changes (unreleased
       functionality gets no language release-notes entry).
 
     @par Example: User Module Security Version Bump and Downstream Floor

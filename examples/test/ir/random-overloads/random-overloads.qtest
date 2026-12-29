@@ -1,0 +1,218 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - runs the generated code in child processes in every execution mode and compiled with qcc
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires FsUtil
+%requires ../../ExecModeHarness.qm
+%requires ../../TestInterpreter.qm
+
+%include ./OverloadGenerator.qc
+
+%exec-class RandomOverloadsTest
+
+#! Calls of overloaded methods select the same variant in every execution mode and in compiled code (qore#9756)
+/** The code of each class hierarchy is generated from a seed of its own: from the seeds in Regressions and from
+    RandomSeeds others.  Other seeds are tested with
+
+        QORE_TEST_OVERLOADS_SEED=<first seed> QORE_TEST_OVERLOADS_COUNT=<n> qore random-overloads.qtest
+
+    A failure gives the seed, the call, and the code of its hierarchy; add the seed to Regressions with the fix.
+*/
+class RandomOverloadsTest inherits QUnit::Test {
+    public {
+        #! seeds that gave calls for which compiled code selected another variant than the interpreter
+        const Regressions = (
+            # qore#9756: the parent's variant instead of one of the child, in every form of a static call
+            74, 276, 321,
+            # calls of an own method without an object
+            40, 104, 151,
+            # private variants, and closures in the body of the call
+            4, 42, 161, 393,
+        );
+        #! the first of the other seeds, and their number
+        const FirstSeed = 1000;
+        const RandomSeeds = 6;
+        #! the hierarchies in one program
+        const ProgramSize = 16;
+        #! the calls with a difference that a failure describes
+        const MaxReported = 3;
+    }
+
+    private {
+        list<int> seeds = ENV.QORE_TEST_OVERLOADS_SEED || ENV.QORE_TEST_OVERLOADS_COUNT
+            ? (map $1 + (ENV.QORE_TEST_OVERLOADS_SEED ?? FirstSeed).toInt(),
+                xrange((ENV.QORE_TEST_OVERLOADS_COUNT ?? ProgramSize).toInt()))
+            : Regressions + (map FirstSeed + $1, xrange(RandomSeeds));
+        TmpDir dir("qore-random-overloads-");
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string lib_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        string libs = sprintf("LD_LIBRARY_PATH='%s' DYLD_LIBRARY_PATH='%s'", lib_dir, lib_dir);
+        #! the code of each hierarchy
+        hash<string, string> hierarchies;
+        #! the names of the hierarchies of each program
+        list<list<string>> programs = ();
+        #! the output of each program with the AST interpreter: call -> variant or error
+        list<hash<string, string>> expected = ();
+    }
+
+    constructor() : QUnit::Test("RandomOverloads", "1.0", \ARGV) {
+        addTestCase("execution modes", \modeTest());
+        foreach int opt in (0, 3) {
+            addTestCase("compiled programs -O" + opt, \programTest(), (opt,));
+            addTestCase("compiled modules -O" + opt, \moduleTest(), (opt,));
+        }
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        foreach int seed in (seeds) {
+            string name = "s" + seed;
+            hierarchies{name} = usable((new OverloadGenerator(seed)).generate(name));
+        }
+        list<string> names = keys hierarchies;
+        while (names) {
+            push programs, extract names, 0, ProgramSize;
+        }
+        foreach list<string> p in (programs) {
+            File f();
+            f.open2(sprintf("%s/p%d.q", dir.path, $#), O_CREAT | O_WRONLY | O_TRUNC);
+            f.write(source(p) + "runAll();\n");
+        }
+    }
+
+    modeTest() {
+        for (int i = 0; i < programs.size(); ++i) {
+            hash<string, string> exp = getExpected(i);
+            # each call that parses prints one line with a label of its own
+            assertEq(callCount(i), exp.size(), "calls");
+            foreach string mode in (ExecModeHarness::ExecModes) {
+                if (mode != "ast") {
+                    checkCalls(mode, exp, interpret(mode, i));
+                }
+            }
+        }
+    }
+
+    programTest(int opt) {
+        string qcc = TestInterpreter::require_qcc_compiler();
+        for (int i = 0; i < programs.size(); ++i) {
+            string target = sprintf("%s/p%d.O%d", dir.path, i, opt);
+            compile(qcc, sprintf("-O%d -o '%s' '%s/p%d.q'", opt, target, dir.path, i));
+            checkCalls(sprintf("a program compiled with -O%d", opt), getExpected(i), parseOutput(
+                ExecModeHarness::run_any(sprintf("%s '%s'", libs, target), ExecModeHarness::NativeCheck::None)));
+            unlink(target);
+        }
+    }
+
+    moduleTest(int opt) {
+        string qcc = TestInterpreter::require_qcc_compiler();
+        for (int i = 0; i < programs.size(); ++i) {
+            # a directory without the source of the module, so that a module that cannot be loaded is an error
+            string name = sprintf("RandomOverloads%d", i);
+            string sub_dir = sprintf("%s/m%d.O%d", dir.path, i, opt);
+            mkdir(sub_dir);
+            write(sprintf("%s/%s.qm", dir.path, name), sprintf("%%modern\n%%disable-all-warnings\n"
+                "module %s { version = '1.0'; desc = 'random overloads'; "
+                "author = 'Qore Technologies, s.r.o.'; license = 'MIT'; }\n"
+                "public namespace %s {\n%s}\n", name, name, body(programs[i], "public ")));
+            write(sub_dir + "/use.q", sprintf("%%modern\n%%requires %s\n%s::runAll();\n", name, name));
+            compile(qcc, sprintf("-O%d -m -o '%s/%s.qmod' '%s/%s.qm'", opt, sub_dir, name, dir.path, name));
+            foreach string mode in (("ast", "jit")) {
+                string output = ExecModeHarness::run(sprintf("%s QORE_MODULE_DIR='%s' QORE_MODULE_DIR_ONLY=1 '%s' -b "
+                    "--enable-debug --exec-mode=%s '%s/use.q'", libs, sub_dir, qore_bin, mode, sub_dir),
+                    ExecModeHarness::NativeCheck::None);
+                checkCalls(sprintf("a module compiled with -O%d, loaded with %s", opt, mode), getExpected(i),
+                    parseOutput(output));
+            }
+        }
+    }
+
+    #! Returns the code of a hierarchy without the calls that do not parse
+    private static string usable(list<string> lines) {
+        # each round removes the calls of the errors that the parser reports
+        while (True) {
+            Program p(PO_NEW_STYLE);
+            try {
+                p.parse("%modern\n%disable-all-warnings\n" + OverloadGenerator::Common + lines.join("\n") + "\n",
+                    "generated");
+                return lines.join("\n") + "\n";
+            } catch (hash<ExceptionInfo> ex) {
+                int offset = 3 + (OverloadGenerator::Common =~ x/(\n)/g).size();
+                hash<string, bool> bad;
+                for (*hash<ExceptionInfo> e = ex; e; e = e.next) {
+                    int line = e.line - offset;
+                    # an error of anything but a call is an error of the generator
+                    if (line < 0 || lines[line] !~ /^    try/) {
+                        rethrow;
+                    }
+                    bad{line} = True;
+                }
+                lines = (map $1, lines, !bad{$#});
+            }
+        }
+    }
+
+    #! returns the number of calls in the hierarchies of a program
+    private int callCount(int i) {
+        return foldl $1 + $2, (map (select hierarchies{$1}.split("\n"), $1 =~ /^    try/).size(), programs[i]);
+    }
+
+    private string body(list<string> names, string access = "") {
+        return OverloadGenerator::Common + (map hierarchies{$1}, names).join("") + access + "sub runAll() {\n"
+            + (map sprintf("    run_%s(%s);\n", $1, OverloadGenerator::Args), names).join("") + "}\n";
+    }
+
+    private string source(list<string> names) {
+        return "%modern\n%disable-all-warnings\n" + body(names);
+    }
+
+    private static write(string path, string text) {
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(text);
+    }
+
+    private compile(string qcc, string args) {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s '%s' %s", libs, qcc, args));
+        assertEq(0, r.rc, args + ": " + r.out);
+    }
+
+    private hash<string, string> interpret(string mode, int i) {
+        return parseOutput(ExecModeHarness::run(sprintf("%s '%s' -b --enable-debug --exec-mode=%s '%s/p%d.q'", libs,
+            qore_bin, mode, dir.path, i), ExecModeHarness::NativeCheck::None));
+    }
+
+    #! the output of a program with the AST interpreter
+    private hash<string, string> getExpected(int i) {
+        return expected[i] ?? (expected[i] = interpret("ast", i));
+    }
+
+    private static hash<string, string> parseOutput(string output) {
+        return OverloadOutput::parse(output);
+    }
+
+    #! Compares the variants selected with those that the AST interpreter selected
+    private checkCalls(string what, hash<string, string> exp, hash<string, string> got) {
+        list<string> diff = OverloadOutput::diff(exp, got);
+        string desc = sprintf("%s: %d calls", what, exp.size());
+        if (diff) {
+            desc += sprintf(", %d of them do not select the variant that the interpreter selects "
+                "(the names give the seeds: s1 is QORE_TEST_OVERLOADS_SEED=1 QORE_TEST_OVERLOADS_COUNT=1)",
+                diff.size());
+            for (int i = 0; i < min(diff.size(), MaxReported); ++i) {
+                string name = diff[i].split(" ")[0];
+                desc += sprintf("\n%s: %y instead of %y\n%s", diff[i], got{diff[i]}, exp{diff[i]},
+                    (select hierarchies{name}.split("\n"), $1 !~ /^    try/
+                        || $1.find("\"" + diff[i] + " ") >= 0).join("\n"));
+            }
+        }
+        assertEq(0, diff.size(), desc);
+    }
+}

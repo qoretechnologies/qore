@@ -65,6 +65,15 @@ public class QoreIntDataTypeBase inherits QoreDataType {
         }
     }
 
+    #! sets the given option without any validation of the option
+    private setOptionIntern(string opt, auto value) {
+        QoreDataType::setOptionIntern(opt, value);
+        # integers outside the limits are converted
+        if (opt == "number.min" || opt == "number.max") {
+            setBaseTypeDirect(!exists options."number.min" && !exists options."number.max");
+        }
+    }
+
     #! returns the value if the value can be assigned to the type
     /** @param value the value to assign to the type
 
@@ -116,8 +125,8 @@ public class QoreIntDataTypeBase inherits QoreDataType {
         if (soft_type) {
             return self;
         }
-        return new QoreIntDataTypeBase(base_type_hash{NT_NOTHING} ? SoftIntOrNothingType : SoftIntType,
-            getOptions()).copyWithConstraints(constraints);
+        return keepNullOption(new QoreIntDataTypeBase(or_nothing_type ? SoftIntOrNothingType : SoftIntType,
+            getOptions())).copyWithConstraints(constraints);
     }
 }
 }

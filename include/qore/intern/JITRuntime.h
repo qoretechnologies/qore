@@ -693,8 +693,9 @@ void qore_rt_sync_local(LocalVar* var, uint64_t value);
 
 //! Wrap an object/hash/list value in a weak reference for weak assignment.
 //! Returns an owned value: a new weak-reference node for supported weak types,
-//! or an extra reference to unsupported node values.
-uint64_t qore_rt_make_weak_value(uint64_t value, ExceptionSink* xsink);
+//! or an extra reference to unsupported node values.  \a source is the operand of the assignment, which the statement
+//! holds: if it is a weak reference that code that a sandbox governs made, the new one is recorded as such (qore#9599).
+uint64_t qore_rt_make_weak_value_from(uint64_t value, uint64_t source, ExceptionSink* xsink);
 
 //! Convert an object/hash/list value to the opaque representation for opaque assignment.
 //! Returns an owned value: an opaque reference (which owns its target) for supported types,
@@ -705,6 +706,8 @@ uint64_t qore_rt_weak_share_copy(uint64_t value, ExceptionSink* xsink);
 uint64_t qore_rt_weak_share_copy_store(uint64_t value, uint64_t held, ExceptionSink* xsink);
 uint64_t qore_rt_take_store_value(uint64_t value, uint64_t* slot_a, uint64_t* slot_b);
 void qore_rt_add_assign_release_operand(uint64_t value, uint64_t* slot);
+uint64_t qore_rt_add_assign_stored_value(uint64_t value, uint64_t left, int32_t strip, ExceptionSink* xsink);
+void qore_rt_store_keeps_container();
 uint64_t qore_rt_weak_share_param(uint64_t value);
 uint64_t qore_rt_own_store_value(uint64_t value, uint64_t* slot_a, uint64_t* slot_b);
 uint64_t qore_rt_weak_share_borrowed_param(uint64_t value);
@@ -1165,8 +1168,10 @@ class StatementBlock;
 //! type: OBE_Unconditional=0, OBE_Success=1, OBE_Error=2
 //! compiled_fn is the native function pointer; handler_func provides all_body_locals
 //! for pre-instantiation/uninstantiation of handler locals.
+//! Raises STACK-LIMIT-EXCEEDED if the stack left is not enough for the handler, which is registered in any case
+//! (see qore_exit_block_check_stack()); xsink: nullptr if the registration does not check the stack
 void qore_rt_push_compiled_handler(int type, uint64_t (*compiled_fn)(ExceptionSink*),
-        const QoreIRFunction* handler_func);
+        const QoreIRFunction* handler_func, ExceptionSink* xsink);
 
 //! Get current handler count (called at function entry to save base).
 int64_t qore_rt_get_on_block_exit_count();
@@ -1234,12 +1239,25 @@ void qore_rt_set_code_parse_options(int64_t w0, int64_t w1, int64_t w2, int64_t 
 //! deopt path before re-executing via the AST interpreter.
 void qore_rt_discard_on_block_exit(int64_t saved_count);
 
+//! Starts the code of an exit block that native code runs as part of its function
+/** Drops the exit blocks registered after the first \a keep ones of the thread, without running them, and records that
+    one runs, until the entries after \a keep are dropped again, at the next exit block or at any end of the scope
+*/
+DLLEXPORT void qore_rt_start_inline_exit_block(int64_t keep);
+
 struct QoreAOTContext;
 
 //! Register an on_block_exit handler of AOT-compiled code: its body is a native function sharing the AOT context of
 //! the function that registers it
+/** Does not check the stack: called for a handler with OnBlockExitStatement::checksStack() \c false
+*/
 void qore_rt_push_compiled_handler_aot(QoreAOTContext* ctx, int type,
         uint64_t (*aot_fn)(QoreAOTContext*, ExceptionSink*));
+
+//! Registers a handler as qore_rt_push_compiled_handler_aot() does, and raises STACK-LIMIT-EXCEEDED if the stack left
+//! is not enough for it (see qore_exit_block_check_stack())
+void qore_rt_register_exit_block_aot(QoreAOTContext* ctx, int type,
+        uint64_t (*aot_fn)(QoreAOTContext*, ExceptionSink*), ExceptionSink* xsink);
 
 //! Pushes the call stack frame of a call that native code makes directly to a native entry of user code
 /** @param storage storage of the size and alignment given by qore_rt_native_call_frame_size() and
@@ -3511,6 +3529,12 @@ DLLEXPORT uint64_t qore_rt_to_string_checked_throwing(uint64_t val_bits, Excepti
 DLLEXPORT int64_t qore_rt_to_int_checked_throwing(uint64_t val_bits, ExceptionSink* xsink);
 DLLEXPORT double qore_rt_to_float_checked_throwing(uint64_t val_bits, ExceptionSink* xsink);
 }
+
+//! Returns the number of exit blocks that native code runs on the thread as part of its functions
+/** See qore_rt_start_inline_exit_block(); those that run in calls of their own are counted by
+    @ref QoreExitBlockRunning
+*/
+DLLLOCAL unsigned qore_native_exit_blocks_running();
 
 //! Returns the size of the storage of a call stack frame for qore_rt_push_native_call_frame()
 DLLLOCAL size_t qore_rt_native_call_frame_size();

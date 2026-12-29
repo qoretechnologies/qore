@@ -10,6 +10,7 @@
 %requires QUnit
 %requires RestClient
 %requires RestClientIo
+%requires json
 %requires ElasticSearchDataProvider
 
 %exec-class ElasticSearchRequestPathsTest
@@ -18,6 +19,8 @@
 class PathCaptureClient inherits RestClientIo::RestClientIo {
     public {
         list<string> paths = ();
+        #! The body of the last request
+        auto last_body;
     }
 
     constructor() : RestClientIo({"url": "http://127.0.0.1:9200", "data": "json"}) {
@@ -28,7 +31,13 @@ class PathCaptureClient inherits RestClientIo::RestClientIo {
     }
 
     hash<RestClient::RestResponseInfo> restPost(string path, auto body, *hash<auto> hdr) {
+        last_body = body;
         return add("POST", path);
+    }
+
+    hash<RestClient::RestResponseInfo> restDoRawRequest(string method, string path, auto body, *hash<auto> hdr) {
+        last_body = body;
+        return add(method, path);
     }
 
     hash<RestClient::RestResponseInfo> restPut(string path, auto body, *hash<auto> hdr) {
@@ -56,10 +65,15 @@ public class ElasticSearchRequestPathsTest inherits QUnit::Test {
 
     constructor() : Test("ElasticSearchRequestPathsTest", "1.0") {
         addTestCase("documents", \documentsTest());
+        addTestCase("the values of a document", \documentValuesTest());
         addTestCase("indexes", \indexesTest());
+        addTestCase("the arguments and the body of a search", \searchFieldsTest());
+        addTestCase("the operations of a bulk request", \bulkOperationsTest());
+        addTestCase("the pages of a scrolling search", \scrollTest());
         addTestCase("pipelines", \pipelinesTest());
         addTestCase("table", \tableTest());
         addTestCase("names that are no path segment", \refusedTest());
+        addTestCase("a connection with an API description", \connectionSchemaTest());
         set_return_value(main());
     }
 
@@ -98,6 +112,28 @@ public class ElasticSearchRequestPathsTest inherits QUnit::Test {
             request(new ElasticSearchDocumentCreateDataProvider(rest), {"index": "i/x", "routing": "a&b", "a": "1"}));
     }
 
+    #! A document can have values of all types that JSON has
+    documentValuesTest() {
+        hash<auto> document = {
+            "title": "Notes", "pages": 312, "price": 9.5, "in_stock": True, "tags": ("history", "computing"),
+            "author": {"name": "Ada", "born": 1815},
+        };
+        assertEq("POST idx/_doc",
+            request(new ElasticSearchDocumentCreateDataProvider(rest), {"index": "idx"} + document));
+        assertEq(document, rest.last_body);
+        assertEq("POST idx/_doc?refresh=true",
+            request(new ElasticSearchDocumentCreateDataProvider(rest), {"index": "idx", "refresh": "true"} + document));
+        assertEq(document, rest.last_body);
+
+        assertEq("POST idx/_update/7", request(new ElasticSearchDocumentUpdateDataProvider(rest),
+            {"index": "idx", "id": "7", "doc": document, "detect_noop": False}));
+        assertEq({"doc": document, "detect_noop": False}, rest.last_body);
+        # a field that the form does not have
+        assertEq("POST idx/_update/7", request(new ElasticSearchDocumentUpdateDataProvider(rest),
+            {"index": "idx", "id": "7", "doc": document, "fields": ("title",)}));
+        assertEq({"doc": document, "fields": ("title",)}, rest.last_body);
+    }
+
     #! Lists and patterns of indexes are kept
     indexesTest() {
         ElasticSearchIndexSearchDataProvider search(rest);
@@ -117,6 +153,164 @@ public class ElasticSearchRequestPathsTest inherits QUnit::Test {
         assertEq("POST a,b%2Fc/_search?scroll=1m%26x&size=5&routing=a%26b",
             request(new ElasticSearchScrollSearchDataProvider(rest),
                 {"index": "a,b/c", "scroll": "1m&x", "size": 5, "routing": "a&b"}));
+    }
+
+    #! A field with the suffix "_query" is an argument of the address, the field without it is a part of the body
+    searchFieldsTest() {
+        ElasticSearchIndexSearchDataProvider search(rest);
+        assertEq("POST idx/_search?from=20&size=10&timeout=2s", request(search, {
+            "index": "idx", "from_query": 20, "size_query": 10, "timeout_query": "2s",
+        }));
+        assertEq({}, rest.last_body);
+        hash<auto> body = {
+            "query": {"match": {"title": "notes"}},
+            "docvalue_fields": ("a", {"field": "b", "format": "epoch_millis"}),
+            "explain": True,
+            "from": 20,
+            "seq_no_primary_term": True,
+            "size": 10,
+            "_source": ("title", "author.*"),
+            "stats": ("g1", "g2"),
+            "stored_fields": "c",
+            "terminate_after": 5,
+            "timeout": "2s",
+            "version": True,
+        };
+        assertEq("POST idx/_search", request(search, {"index": "idx"} + body));
+        assertEq(body + {"stored_fields": ("c",)}, rest.last_body);
+        # the address splits a text at its commas; the body has a list of the names
+        foreach hash<auto> i in (
+                {"value": "title,date", "expected": ("title", "date")},
+                {"value": " title , author.* ,", "expected": ("title", "author.*")},
+                {"value": "title", "expected": ("title",)},
+                {"value": " , "},
+            ) {
+            foreach string name in ("stored_fields", "_source") {
+                request(search, {"index": "idx", name: i.value});
+                assertEq(i.expected ? {name: i.expected} : {}, rest.last_body, sprintf("%s: %y", name, i.value));
+            }
+        }
+        foreach hash<auto> i in (
+                {"value": "true", "expected": True}, {"value": "false", "expected": False},
+                {"value": True, "expected": True}, {"value": False, "expected": False},
+                {"value": ("a,b", "c"), "expected": ("a,b", "c")},
+                {"value": {"includes": "a"}, "expected": {"includes": "a"}},
+            ) {
+            request(search, {"index": "idx", "_source": i.value});
+            assertEq({"_source": i.expected}, rest.last_body, sprintf("_source: %y", i.value));
+        }
+        # an argument of the address keeps its text
+        assertEq("POST idx/_search?_source=title%2Cdate&stored_fields=a%2Cb", request(search, {
+            "index": "idx", "stored_fields_query": "a,b", "_source_query": "title,date",
+        }));
+        # a saved text gives the boolean value that the API documents
+        request(search, {"index": "idx", "version": "true", "seq_no_primary_term": "false"});
+        assertEq({"version": True, "seq_no_primary_term": False}, rest.last_body);
+        # each of these fields exists for the address, too
+        hash<auto> fields = search.getRequestType().getFields();
+        foreach string name in (keys (body - "query")) {
+            assertTrue(fields.hasKey(name + "_query"), name);
+        }
+        # both at once
+        assertEq("POST idx/_search?size=3", request(search, {"index": "idx", "size": 10, "size_query": 3}));
+        assertEq({"size": 10}, rest.last_body);
+        # every argument of the address is a field of the form
+        foreach string name in (ElasticSearchIndexSearchDataProvider::QueryArgs) {
+            assertTrue(fields.hasKey(name), name);
+        }
+
+        # the result is described as the API documents it
+        hash<auto> answer = {
+            "took": 3, "timed_out": False,
+            "_shards": {"total": 1, "successful": 1, "skipped": 0, "failed": 0},
+            "hits": {"total": {"value": 1, "relation": "eq"}, "hits": ({"_id": "1", "_source": {"a": "x"}},)},
+            "aggregations": {"by_author": {"buckets": ()}},
+        };
+        assertEq(answer, search.getResponseType().acceptsValue(answer));
+        assertEq(search.getResponseType().getName(),
+            DataProviderActionCatalog::getAppActionEx("ElasticSearch", "search-index").output_type.getName());
+    }
+
+    #! A connection with an API description returns the data provider for this description
+    connectionSchemaTest() {
+        foreach hash<auto> i in (
+                {"option": "swagger", "file": "Swagger/PetStore.swagger.yaml", "provider": "SwaggerDataProvider"},
+                {"option": "openapi3", "file": "OpenApi3/PetStore.openapi3.yaml", "provider": "OpenApi3DataProvider"},
+            ) {
+            ElasticSearchRestConnection conn({
+                "name": "test", "desc": "test", "url": "esrest://127.0.0.1:1",
+                "opts": {i.option: normalize_dir(get_script_dir() + "/../" + i.file)},
+            });
+            assertEq(i.provider, conn.getDataProvider().className(), i.option);
+            assertTrue(conn.getInfo().children_can_support_records, i.option);
+        }
+        # Qorus offers a connection only where its data provider can support what a user looks for
+        hash<auto> info = new ElasticSearchRestConnection({
+            "name": "test", "desc": "test", "url": "esrest://127.0.0.1:1",
+        }).getInfo();
+        assertTrue(info.children_can_support_apis);
+        assertTrue(info.children_can_support_records);
+    }
+
+    #! Every operation but a delete has a line after its action, or the API takes the next action for it
+    bulkOperationsTest() {
+        ElasticSearchBulkDataProvider bulk(rest);
+        hash<auto> script = {"source": "ctx._source.count++"};
+        assertEq("POST _bulk?refresh=wait_for", request(bulk, {"refresh": "wait_for", "operations": (
+            {"action": "update", "_index": "idx", "_id": "1", "script": script},
+            {"action": "update", "_index": "idx", "_id": "2", "script": script, "upsert": {"count": 1}},
+            {"action": "update", "_index": "idx", "_id": "3", "script": script, "upsert": {}},
+            {"action": "update", "_index": "idx", "_id": "4", "doc": {"a": 1}, "doc_as_upsert": True},
+            {"action": "update", "_index": "idx", "_id": "5", "doc": {"a": 1}, "doc_as_upsert": False},
+            {"action": "update", "_index": "idx", "_id": "6", "doc": {}},
+            {"action": "update", "_index": "idx", "_id": "7", "doc": {}, "script": script},
+            {"action": "delete", "_index": "idx", "_id": "8"},
+            {"action": "index", "_index": "idx", "_id": "9", "doc": {"b": 2}},
+            {"action": "create", "_index": "idx", "doc": {"c": 3}},
+        )}));
+        assertEq((
+            {"update": {"_index": "idx", "_id": "1"}}, {"script": script},
+            {"update": {"_index": "idx", "_id": "2"}}, {"script": script, "upsert": {"count": 1}},
+            {"update": {"_index": "idx", "_id": "3"}}, {"script": script, "upsert": {}},
+            {"update": {"_index": "idx", "_id": "4"}}, {"doc": {"a": 1}, "doc_as_upsert": True},
+            {"update": {"_index": "idx", "_id": "5"}}, {"doc": {"a": 1}, "doc_as_upsert": False},
+            {"update": {"_index": "idx", "_id": "6"}}, {"doc": {}},
+            {"update": {"_index": "idx", "_id": "7"}}, {"script": script},
+            {"delete": {"_index": "idx", "_id": "8"}},
+            {"index": {"_index": "idx", "_id": "9"}}, {"b": 2},
+            {"create": {"_index": "idx"}}, {"c": 3},
+        ), (map parse_json($1), rest.last_body.split("\n"), $1.val()));
+
+        # an operation without anything to write is refused before a request
+        int count = rest.paths.size();
+        foreach hash<auto> i in (
+                {"op": {"action": "update", "_id": "1"}, "error": "'doc' or 'script'"},
+                {"op": {"action": "update", "_id": "1", "doc_as_upsert": True}, "error": "'doc' or 'script'"},
+                {"op": {"action": "update", "_id": "1", "upsert": {"a": 1}}, "error": "'doc' or 'script'"},
+                {"op": {"action": "index", "_id": "1"}, "error": "Missing 'doc'"},
+                {"op": {"action": "create", "_id": "1"}, "error": "Missing 'doc'"},
+            ) {
+            assertThrows("ELASTICSEARCH-BULK-ERROR", i.error, \bulk.doRequest(), ({"operations": (i.op,)},),
+                sprintf("%y", i.op));
+        }
+        assertEq(count, rest.paths.size());
+    }
+
+    #! The search is cleared only if the form says so: the value of the field is a text
+    scrollTest() {
+        ElasticSearchScrollSearchDataProvider scroll(rest);
+        foreach auto clear in (NOTHING, False, "false") {
+            assertEq("POST _search/scroll", request(scroll, {"scroll_id": "s1", "scroll": "2m", "clear": clear}),
+                sprintf("%y", clear));
+            assertEq({"scroll": "2m", "scroll_id": "s1"}, rest.last_body);
+        }
+        foreach auto clear in (True, "true") {
+            assertEq("DELETE _search/scroll", request(scroll, {"scroll_id": "s1", "clear": clear}),
+                sprintf("%y", clear));
+        }
+        # the first request of a search has nothing to clear
+        assertEq("POST idx/_search?scroll=1m&size=5", request(scroll, {"index": "idx", "size": 5, "clear": False}));
+        assertEq({}, rest.last_body ?? {});
     }
 
     pipelinesTest() {

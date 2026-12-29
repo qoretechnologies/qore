@@ -59,12 +59,12 @@ public class FireworksSchema {
     public {
         const ControlProvenance = <FireworksSchemaProvenanceInfo>{
             "source_url": "https://docs.fireworks.ai/gateway.openapi.yaml",
-            "source_sha256": "53dd9744f09db2b79834b8fe6e5d673ee28c65f4fc57d3e24cbe494f41b58427",
-            "source_size": 647549,
-            "imported": 2026-09-08,
-            "source_paths": 139,
-            "source_operations": 213,
-            "source_schemas": 359,
+            "source_sha256": "61db2e52c2763fd7a7d71b9b18bb73c7590c30da33982ed6b106a0891e04cdb4",
+            "source_size": 1079866,
+            "imported": 2026-12-27,
+            "source_paths": 220,
+            "source_operations": 311,
+            "source_schemas": 614,
             "source_webhooks": 0,
             "api_version": "5.10.0",
         };
@@ -72,7 +72,7 @@ public class FireworksSchema {
             "source_url": "https://docs.fireworks.ai/gateway-extra.openapi.yaml",
             "source_sha256": "f25afc96c7fb5aee9cea53c7b3673962faa2f38796f4a77b3a90fe419d7ba502",
             "source_size": 2525,
-            "imported": 2026-09-08,
+            "imported": 2026-12-27,
             "source_paths": 1,
             "source_operations": 1,
             "source_schemas": 1,
@@ -81,20 +81,20 @@ public class FireworksSchema {
         };
         const TextProvenance = <FireworksSchemaProvenanceInfo>{
             "source_url": "https://docs.fireworks.ai/text-completion.openapi.yaml",
-            "source_sha256": "0badee79d7ea2e883c71ae9b6114a5948efd885e822c14c16c2a74e14ad940d2",
-            "source_size": 124217,
-            "imported": 2026-09-08,
+            "source_sha256": "7a630358a988d9a3a7d5749ca940fb3f9bed16e435469e13b9452f5395ac0332",
+            "source_size": 123264,
+            "imported": 2026-12-27,
             "source_paths": 2,
             "source_operations": 2,
-            "source_schemas": 43,
+            "source_schemas": 44,
             "source_webhooks": 0,
             "api_version": "0.1.0",
         };
         const ResponsesProvenance = <FireworksSchemaProvenanceInfo>{
             "source_url": "https://docs.fireworks.ai/responses.openapi.yaml",
-            "source_sha256": "b055e33b117adaa274b7af3897e4de38af1af075b5fce0de737e85caf590dd6d",
-            "source_size": 26919,
-            "imported": 2026-09-08,
+            "source_sha256": "b284d572b9f9fb528e64b0e30590b9b6cbded67a5ad2fa1b80a5da677814e12c",
+            "source_size": 25582,
+            "imported": 2026-12-27,
             "source_paths": 2,
             "source_operations": 4,
             "source_schemas": 10,
@@ -103,9 +103,9 @@ public class FireworksSchema {
         };
         const MessagesProvenance = <FireworksSchemaProvenanceInfo>{
             "source_url": "https://docs.fireworks.ai/anthropic-messages.openapi.json",
-            "source_sha256": "485f7a8351e771757eeb4cb5f82fabaa9807bfcea37ed3e3424db2c8b7b5a09b",
-            "source_size": 85644,
-            "imported": 2026-09-08,
+            "source_sha256": "fe057403ec9c4d8e85db4d0439ba4332e3d783304cc2305c07dfc98a16325453",
+            "source_size": 85946,
+            "imported": 2026-12-27,
             "source_paths": 1,
             "source_operations": 1,
             "source_schemas": 70,

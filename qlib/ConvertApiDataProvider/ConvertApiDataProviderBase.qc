@@ -49,6 +49,7 @@ public class ConvertApiDataProviderBase inherits DataProvider::AbstractDataProvi
                 "type": AbstractDataProviderType::get(AutoHashType),
                 "desc": "Options for creating a `ConvertApiRestClientIo` object if one is not provided "
                     "directly",
+                "sensitive_entries": SensitiveOptionEntries::ClientOptionEntries,
             },
         };
     }
@@ -138,8 +139,7 @@ public class ConvertApiDataProviderBase inherits DataProvider::AbstractDataProvi
         be read, and the REST client logs its requests
     */
     setLogger(*LoggerInterface logger) {
-        LoggerWrapper::setLogger(logger);
-        Logger::LoggerWrapper::setLoggerOf(rest, logger, self);
+        Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (rest,));
     }
 
     #! Returns the supported reference data types for this provider

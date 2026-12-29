@@ -182,6 +182,7 @@ class LlmReasoningOffTest inherits QUnit::Test {
             ),
             "together": (
                 ("openai/gpt-oss-120b", Budget0, {"reasoning_effort": "low"}),
+                ("MiniMaxAI/MiniMax-M3.1-Flash", Budget0, {"reasoning": {"enabled": False}}),
                 ("zai-org/GLM-5.2", Budget0, {"reasoning": {"enabled": False}}),
                 ("moonshotai/Kimi-K3", Off + {"reasoning_effort": "high"}, {"reasoning": {"enabled": False}}),
                 ("deepseek-ai/DeepSeek-R1", Budget0, {}),

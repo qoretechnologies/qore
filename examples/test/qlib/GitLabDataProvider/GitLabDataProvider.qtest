@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - schema action requests over loopback HTTP
 
 /** GitLabDataProvider.qtest Copyright 2026 Qore Technologies, s.r.o.
 
@@ -27,6 +28,7 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires Util
 %requires QUnit
+%requires ../../RestActionWire.qm
 %requires DataProvider
 %requires ConnectionProvider
 %requires GitLabDataProvider
@@ -178,6 +180,43 @@ class TestGitLabNewIssueProvider inherits GitLabDataProvider::GitLabNewIssueData
     }
 }
 
+#! A client for a service that filters projects by their last activity
+class ActivityRestClient inherits FakeGitLabRestClient {
+    public {
+        #! The projects
+        const Projects = (
+            {"id": 1, "last_activity_at": "2026-03-01T11:59:59.000Z"},
+            {"id": 2, "last_activity_at": "2026-03-01T11:59:59.999Z"},
+            {"id": 3, "last_activity_at": "2026-03-01T12:00:00.000Z"},
+            {"id": 4, "last_activity_at": "2026-03-01T12:00:00.001Z"},
+            {"id": 5, "last_activity_at": "2026-03-01T12:00:01.000Z"},
+        );
+
+        #! If the service includes a record exactly at the given time
+        bool inclusive;
+    }
+
+    constructor(bool inclusive) {
+        self.inclusive = inclusive;
+    }
+
+    private hash<RestClient::RestResponseInfo> record(string method, string path, auto body, *hash<auto> hdr) {
+        *date after = bound(path, "after");
+        *date before = bound(path, "before");
+        default_response = {"body": method != "GET" ? NOTHING : (select Projects,
+            (!after || date($1.last_activity_at) > after || (inclusive && date($1.last_activity_at) == after))
+            && (!before || date($1.last_activity_at) < before
+                || (inclusive && date($1.last_activity_at) == before)))};
+        return FakeGitLabRestClient::record(method, path, body, hdr);
+    }
+
+    #! Returns the time given with one of the options
+    *date bound(string path, string name) {
+        *list<*string> m = regex_extract(path, "[?&]last_activity_" + name + "=([^&]+)");
+        return m ? date(decode_url(m[0])) : NOTHING;
+    }
+}
+
 public class GitLabDataProviderTest inherits QUnit::Test {
     public {
         #! The operations the TypeScript application this module replaces exported
@@ -282,6 +321,7 @@ public class GitLabDataProviderTest inherits QUnit::Test {
     constructor() : Test("GitLabDataProviderTest", "1.0") {
         aset = GitLabSchema::getActionSet();
 
+        addTestCase("updated action fields over HTTP", \vendorWireTest());
         addTestCase("provenance", \provenanceTest());
         addTestCase("drift agreement", \driftTest());
         addTestCase("manifest coverage", \manifestCoverageTest());
@@ -299,7 +339,96 @@ public class GitLabDataProviderTest inherits QUnit::Test {
         addTestCase("event polling", \eventPollingTest());
         addTestCase("record tables", \recordTableTest());
         addTestCase("dates in record tables", \recordTableDateTest());
+        addTestCase("an issue by its identity", \issueIdentityTest());
+        addTestCase("the last activity of projects", \lastActivityTest());
         set_return_value(main());
+    }
+
+    # Both the deployment filter and the merge schedule are date-time values in GitLab 19.8.
+    private assertWireTime(string value) {
+        assertRegex("^2026-03-01T12:00:00([.]0+)?(Z|[+]00:00)$", value);
+        assertEq(2026-03-01T12:00:00Z, date(value));
+    }
+
+    private vendorWireTest() {
+        # Group details now declare scalar, record and list types for previously loose fields.
+        hash<string, AbstractDataField> group_fields =
+            aset.getOperationEx("getApiV4GroupsId").getResponseType().getFields();
+        assertEq(NT_DATE, group_fields.created_at.getType().getBaseTypeCode());
+        assertEq(NT_INT, group_fields.parent_id.getType().getBaseTypeCode());
+        assertEq(NT_BOOLEAN, group_fields.allow_personal_snippets.getType().getBaseTypeCode());
+        assertEq(NT_HASH, group_fields.default_branch_protection_defaults.getType().getBaseTypeCode());
+        assertEq(NT_LIST, group_fields.custom_attributes.getType().getBaseTypeCode());
+
+        # GitLab now declares the array around each listing's records.
+        foreach string action in ((
+            "getApiV4Users", "getApiV4ProjectsIdMilestones", "getApiV4ProjectsIdWikis", "getApiV4Topics",
+            "getApiV4Projects", "getApiV4ProjectsIdUsers", "getApiV4ProjectsIdMergeRequests",
+            "getApiV4GroupsIdMembers", "getApiV4ProjectsIdMembers", "getApiV4Issues", "getApiV4ProjectsIdIssues",
+            "getApiV4GroupsIdVariables", "getApiV4ProjectsIdDeployKeys", "getApiV4ProjectsIdRepositoryCommits",
+            "getApiV4ProjectsIdRepositoryCommitsShaComments", "getApiV4ProjectsIdVariables", "getApiV4Groups",
+            "getApiV4ProjectsIdRepositoryBranches",
+        )) {
+            hash<auto!> options = action =~ /Id/ ? {"id": 7} : {};
+            if (action == "getApiV4ProjectsIdRepositoryCommitsShaComments") {
+                options.sha = "abcdef";
+            } else if (action == "getApiV4ProjectsIdMilestones") {
+                options.search_title = "demo";
+            } else if (action == "getApiV4ProjectsIdMergeRequests") {
+                options.deployed_after = 2026-03-01T12:00:00Z;
+            }
+            assertTrue(aset.getOperationEx(action).getResponseType().getElementType().getFields().val(), action);
+            hash<auto> listing = RestActionWire::record(aset, action, options, ());
+            assertEq((), listing.answer, action);
+            if (options.search_title) {
+                assertRegex("search_title=demo", listing.path);
+            } else if (options.deployed_after) {
+                list<string> matches = listing.path =~ x/[?&]deployed_after=([^&]+)(?:&|$)/;
+                assertEq(1, matches.size());
+                assertWireTime(decode_url(matches[0]));
+            }
+        }
+
+        hash<auto> req = RestActionWire::record(aset, "postApiV4ProjectsIdRepositoryBranches",
+            {"id": 7, "branch": "demo", "ref": "main", "skip_ci": True}, {"name": "demo"}, NOTHING, 201);
+        assertTrue(req.body.skip_ci);
+        req = RestActionWire::record(aset, "postApiV4ProjectsIdRepositoryCommitsShaComments",
+            {"id": 7, "sha": "abcdef", "note": "sample"}, {});
+        assertFalse(exists req.body.line_type);
+        req = RestActionWire::record(aset, "putApiV4ProjectsIdIssuesIssueIid",
+            {"id": 7, "issue_iid": 2, "title": "demo", "lock_version": 3}, {});
+        assertEq(3, req.body.lock_version);
+        foreach string action in (("postApiV4ProjectsIdMergeRequests", "putApiV4ProjectsIdMergeRequestsMergeRequestIid")) {
+            bool create = action.startsWith("post");
+            hash<auto> args = {"id": 7, "title": "demo", "merge_after": 2026-03-01T12:00:00Z};
+            args += create ? {"source_branch": "demo", "target_branch": "main"}
+                : {"merge_request_iid": 2, "lock_version": 3};
+            assertFalse(exists aset.getActionInfo("Gitlab", action).options.approval_rules_attributes);
+            req = RestActionWire::record(aset, action, args, {}, NOTHING, create ? 201 : 200);
+            assertWireTime(req.body.merge_after);
+            if (!create) {
+                assertEq(3, req.body.lock_version);
+            }
+        }
+
+        foreach string scope in (("Groups", "Projects")) {
+            string del = "deleteApiV4" + scope + "IdVariablesKey";
+            assertNothing(aset.getOperationEx(del).getResponseType());
+            req = RestActionWire::record(aset, del, {"id": 7, "key": "DEMO"}, NOTHING, NOTHING, 204);
+            assertEq("DELETE", req.method);
+            foreach bool create in ((True, False)) {
+                string action = (create ? "postApiV4" : "putApiV4") + scope + (create ? "" : "Id");
+                hash<auto!> args = create ? {"name": "demo", "path": "demo"} : {"id": 7};
+                string field = scope == "Groups" ? "duo_auto_mode_availability" : "duo_code_review_decisions_enabled";
+                args{field} = scope == "Groups" ? "default_off" : True;
+                req = RestActionWire::record(aset, action, args, {}, NOTHING, create ? 201 : 200);
+                if (req.body.typeCode() == NT_STRING) {
+                    assertRegex(field, req.body);
+                } else {
+                    assertEq(args{field}, req.body{field});
+                }
+            }
+        }
     }
 
     private provenanceTest() {
@@ -334,7 +463,7 @@ public class GitLabDataProviderTest inherits QUnit::Test {
         foreach hash<RestSchemaActionInfo> info in (GitLabManifest::Manifest) {
             exported{info.method.upr() + " " + info.path} = True;
         }
-        # the hand-written action covers the one operation the schema cannot generate
+        # the hand-written action keeps the typed list of changes
         exported{"POST /api/v4/projects/{id}/repository/commits"} = True;
 
         # every operation the superseded application exported is still exported: an existing workflow
@@ -568,10 +697,10 @@ public class GitLabDataProviderTest inherits QUnit::Test {
 
         AbstractDataProviderType rt = cc.getRequestType();
         hash<string, AbstractDataField> fields = rt.getFields();
-        # the fields GitLab documents, which its own description does not declare
+        # the commit action includes the optional empty commit flag
         map assertTrue(exists fields{$1}, sprintf("the request declares %y", $1)),
             ("id", "branch", "commit_message", "actions", "start_branch", "start_sha", "start_project",
-             "author_email", "author_name", "force");
+             "author_email", "author_name", "force", "allow_empty");
 
         rest.push_response({"body": {"id": "abc123", "title": "chore: update"}});
         auto res = cc.doRequest({
@@ -602,6 +731,13 @@ public class GitLabDataProviderTest inherits QUnit::Test {
             "actions": ({"action": "update", "file_path": "README.md", "content": "hello"},),
         });
         assertEq("/api/v4/projects/4711/repository/commits", rest.last().path);
+
+        hash<auto> empty = {"id": "4711", "branch": "main", "commit_message": "test"};
+        assertThrows("INVALID-REQUEST", "actions", \cc.doRequest(), empty);
+        assertThrows("INVALID-REQUEST", "actions", \cc.doRequest(), empty + {"allow_empty": False});
+        rest.push_response({"body": {"id": "empty"}});
+        cc.doRequest(empty + {"allow_empty": True});
+        assertTrue(rest.lastBody().allow_empty);
 
         # the dropdowns it offers are the action set's, not a second copy
         assertEq({
@@ -830,6 +966,26 @@ public class GitLabDataProviderTest inherits QUnit::Test {
         GitLabNewCommitCommentDataProvider comments(rest, {"project": "1"});
         assertThrows("GITLAB-EVENT-ERROR", "\"commit\" option is required",
             \comments.observersReady());
+
+        # the action of each event says what is required, and its values reach the event (qore#10313): each event is
+        # created as when its action is started, with one required option less than it needs
+        hash<string, hash<DataProviderActionInfo>> actions = map {$1.action: $1},
+            DataProviderActionCatalog::getActions("Gitlab");
+        foreach string name in (ExpectedEvents) {
+            hash<string, hash<ActionOptionInfo>> options = actions{name}.options;
+            list<string> required = name == "new_commit_comment" ? ("project", "commit") : ("project",);
+            assertEq(sort(required), sort(map $1.key, options.pairIterator(), $1.value.required), name);
+            assertEq(GitLabManifest::RefProject, options.project.ref_data, name);
+
+            hash<auto> values = {};
+            foreach string option in (required) {
+                DataProviderDataContextHelper dch(values);
+                AbstractDataProvider event = events.getChildProviderEx(name);
+                assertThrows("GITLAB-EVENT-ERROR", sprintf("\"%s\" option is required", option),
+                    \cast<DelayedObservable>(event).observersReady(), NOTHING, name);
+                values{option} = "1";
+            }
+        }
     }
 
     private eventPollingTest() {
@@ -929,6 +1085,104 @@ public class GitLabDataProviderTest inherits QUnit::Test {
             assertTrue(i.value.data_dependent_options,
                 sprintf("%y resolves its options from the chosen table", i.key));
             assertTrue(i.value.data_provider_info.has_record);
+        }
+    }
+
+    # an issue is changed only if the service returned the issue that was asked for (qore#10169)
+    private issueIdentityTest() {
+        FakeGitLabRestClient rest();
+        AbstractDataProvider table = (new GitLabDataProvider::GitLabDataProvider(rest)).getChildProviderEx(
+            GitLabDataProvider::GitLabDataProvider::TablesChildName).getChildProviderEx("issues");
+        hash<string, code> writes = {
+            "PUT": int sub (hash<auto> o) { return table.updateRecords({"title": "new"}, {"iid": 42}, o); },
+            "DELETE": int sub (hash<auto> o) { return table.deleteRecords({"iid": 42}, o); },
+        };
+        hash<auto> options = {"id": 9, "state": "opened"};
+        string uri = "/api/v4/projects/9/issues/42";
+        # with an option that is compared with the record, the record is read first
+        foreach auto id in ((42, "42")) {
+            foreach hash<auto> i in (writes.pairIterator()) {
+                string label = i.key + ": " + id.type();
+                rest.reset();
+                rest.default_response = {"body": {"iid": id, "state": "opened"}};
+                assertEq(1, i.value(options), label);
+                assertEq(("GET " + uri, i.key + " " + uri), (map $1.method + " " + $1.path, rest.requests), label);
+
+                # another record, which fits the option, and then the record, which does not
+                rest.reset();
+                rest.default_response = {"body": {"iid": 43, "state": "opened"}};
+                assertThrows(i.key == "DELETE" ? "DELETE-RECORDS-ERROR" : "UPDATE-RECORDS-ERROR",
+                    "nothing was written.*table \"issues\".*\"iid\" 42$", i.value, options, label);
+                assertEq(("GET " + uri,), (map $1.method + " " + $1.path, rest.requests), label);
+                rest.reset();
+                rest.default_response = {"body": {"iid": id, "state": "closed"}};
+                assertEq(0, i.value(options), label);
+                assertEq(("GET " + uri,), (map $1.method + " " + $1.path, rest.requests), label);
+            }
+        }
+    }
+
+    # GitLab does not say if it includes a project exactly at the time given: the result is the same in both cases
+    private lastActivityTest() {
+        foreach bool inclusive in (False, True) {
+            ActivityRestClient rest(inclusive);
+            AbstractDataProvider table = (new GitLabDataProvider::GitLabDataProvider(rest)).getChildProviderEx(
+                GitLabDataProvider::GitLabDataProvider::TablesChildName).getChildProviderEx("projects");
+            foreach list<auto> i in ((
+                # condition, records, the time given for "after" and for "before"
+                ("@last_activity_at >= 2026-03-01T12:00:00Z", (3, 4, 5), 2026-03-01T11:59:59Z, NOTHING),
+                ("@last_activity_at <= 2026-03-01T12:00:00Z", (1, 2, 3), NOTHING, 2026-03-01T12:00:01Z),
+                ("@last_activity_at >= 2026-03-01T12:00:00Z && @last_activity_at <= 2026-03-01T12:00:00Z", (3,),
+                    2026-03-01T11:59:59Z, 2026-03-01T12:00:01Z),
+                ("@last_activity_at >= 2026-03-01T12:00:00.001Z", (4, 5), 2026-03-01T11:59:59.001Z, NOTHING),
+                # text with a time zone
+                ("@last_activity_at >= \"2026-03-01T14:00:00+02:00\"", (3, 4, 5), 2026-03-01T11:59:59Z, NOTHING),
+                # GitLab gets no bound: the condition is only evaluated here
+                ("@last_activity_at > 2026-03-01T12:00:00Z", (4, 5), NOTHING, NOTHING),
+                ("@last_activity_at < 2026-03-01T12:00:00Z", (1, 2), NOTHING, NOTHING),
+                ("@last_activity_at >= \"soon\"", (), NOTHING, NOTHING),
+            )) {
+                rest.reset();
+                string label = sprintf("%s, %s", i[0], inclusive ? "inclusive" : "exclusive");
+                assertEq(i[1], (map $1.id, table.searchRecords(DataProvider::parseDpqlExpression(i[0]))), label);
+                assertEq(1, rest.requests.size(), label);
+                assertEq(i[2], rest.bound(rest.last().path, "after"), label + ": after");
+                assertEq(i[3], rest.bound(rest.last().path, "before"), label + ": before");
+            }
+
+            # text that has the form of a date but is not one: GitLab gets no bound, a search finds nothing, and an
+            # update and a delete are refused before the first change
+            foreach string text in (("2026-02-30T12:00:00Z", "2026-13-01T12:00:00Z", "2026-03-01T25:00:00+01:00",
+                    "soon")) {
+                foreach string op in (">=", "<=") {
+                    hash<DataProvider::DataProviderExpression> cond = DataProvider::parseDpqlExpression(
+                        sprintf("@last_activity_at %s \"%s\"", op, text));
+                    string label = sprintf("%s %s, %s", op, text, inclusive ? "inclusive" : "exclusive");
+                    rest.reset();
+                    assertEq((), (map $1.id, table.searchRecords(cond)), label);
+                    assertEq(1, rest.requests.size(), label);
+                    assertNothing(rest.last().path =~ x/(last_activity_[a-z]+=)/, label + ": no bound");
+                    foreach bool update in (False, True) {
+                        rest.reset();
+                        assertThrows((update ? "UPDATE" : "DELETE") + "-RECORDS-ERROR",
+                            "WHERE-ERROR.*field \"last_activity_at\"", sub () {
+                                if (update) {
+                                    table.updateRecords({"name": "new"}, cond);
+                                } else {
+                                    table.deleteRecords(cond);
+                                }
+                            }, NOTHING, label);
+                        assertEq((), (map $1.method, rest.requests, $1.method != "GET"),
+                            label + ": nothing is changed");
+                    }
+                }
+            }
+
+            # only the records that fit are deleted
+            rest.reset();
+            assertEq(3, table.deleteRecords(DataProvider::parseDpqlExpression(
+                "@last_activity_at <= 2026-03-01T12:00:00Z")));
+            assertEq(("1", "2", "3"), (map ($1.path =~ x/([0-9]+)$/)[0], rest.requests, $1.method == "DELETE"));
         }
     }
 

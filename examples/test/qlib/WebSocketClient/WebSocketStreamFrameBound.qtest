@@ -1,0 +1,436 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - HTTP/2 and HTTP/3 (QUIC) connections, their flow control and the async I/O controller
+
+/*  WebSocketStreamFrameBound.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    The frames that the server's frame state of an HTTP/2 or HTTP/3 WebSocket stream holds: what a waiting message
+    costs, the frames that wait when the client ends its stream, control frames between the fragments of a message,
+    and the data that waits in the decoder while the handler takes messages.  The frames are sent by hand on streams
+    of one connection.  See design/websocket-receive-limit.md.
+*/
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%requires WebSocketUtil
+%requires WebSocketHandler
+%requires HttpClientIo
+%requires ../../TestCertificates.qm
+
+%exec-class WebSocketStreamFrameBoundTest
+
+#! Takes the messages of all connections; the first message of each connection waits for the gate
+class GateConnection inherits WebSocketConnection {
+    private {
+        GateHandler gate_handler;
+        bool first = True;
+    }
+
+    constructor(GateHandler handler) : WebSocketConnection(handler) {
+        gate_handler = handler;
+    }
+
+    gotMessage(binary msg) {
+        took(msg);
+    }
+
+    gotMessage(string msg) {
+        took(msg);
+    }
+
+    int gotRawMessage(hash<WsMsgInfo> msg) {
+        if (msg.op == WSOP_Ping) {
+            gate_handler.pings.push(True);
+        }
+        return WebSocketConnection::gotRawMessage(msg);
+    }
+
+    connectionClosed() {
+        gate_handler.closed.push(getCloseCode());
+        # the handler stays busy with the end of the connection until the test releases it
+        if (gate_handler.close_hold) {
+            gate_handler.close_hold.get();
+        }
+    }
+
+    private took(data msg) {
+        gate_handler.got.push(msg);
+        if (first && gate_handler.gate) {
+            first = False;
+            # the handler is busy: it takes no other message until the test releases it
+            gate_handler.gate.get();
+        }
+    }
+}
+
+class GateHandler inherits WebSocketHandler {
+    public {
+        #! the messages of all connections, in the order that the handler took them
+        Queue got();
+        #! the close code of each connection when it is closed
+        Queue closed();
+        #! a value for each PING that the handler took
+        Queue pings();
+        #! when set, the first message of each connection waits for a value
+        *Queue gate;
+        #! when set, the end of each connection waits for a value
+        *Queue close_hold;
+    }
+
+    constructor(*Queue gate, *hash<auto> opts) : WebSocketHandler(NOTHING, {"heartbeat": 3600} + opts) {
+        self.gate = gate;
+    }
+
+    WebSocketConnection getConnectionImpl(hash<auto> cx, hash<auto> hdr, string cid) {
+        return new GateConnection(self);
+    }
+}
+
+#! A handler that sets the limit of each stream only when the test releases it: the stream receives data before
+class LateLimitHandler inherits GateHandler {
+    public {
+        #! the handler waits for a value before it handles each request
+        Queue request_gate();
+    }
+
+    constructor(int max_message_size) : GateHandler(NOTHING, {"max_message_size": max_message_size}) {
+    }
+
+    hash<auto> handleRequest(hash<auto> cx, hash<auto> hdr, *data b) {
+        request_gate.get();
+        return GateHandler::handleRequest(cx, hdr, b);
+    }
+}
+
+class WebSocketStreamFrameBoundTest inherits QUnit::Test {
+    private {
+        #! a hang guard only, never a timing assertion: long enough for a slow host, such as under valgrind
+        const HangGuard = 1200s;
+        #! the stream window of a server stream (bytes), see WebSocketStreamReceiveLimit.qtest
+        const Windows = {
+            "2.0": 1024 * 1024,
+            "3.0": 256 * 1024,
+        };
+        #! the size of each chunk given to sendData()
+        const Chunk = 64 * 1024;
+        #! the number of messages that the client sends before it ends its stream: more than its window holds as empty
+        #! messages, and more than may wait (window/1280)
+        const EndCount = {
+            "2.0": 20000,
+            "3.0": 43000,
+        };
+    }
+
+    constructor() : QUnit::Test("WebSocketStreamFrameBound", "1.0") {
+        addTestCase("a message that waits takes no more memory than it counts with", \costTest());
+        foreach string ver in ("2.0", "3.0") {
+            string name = "HTTP/" + ver[0];
+            addTestCase(sprintf("%s: %d empty messages, a close frame and the end of the stream that wait all arrive",
+                name, EndCount{ver}), \endTest(), (ver, 0));
+            addTestCase(sprintf("%s: %d 20-byte messages, a close frame and the end of the stream that wait all "
+                "arrive", name, EndCount{ver}), \endTest(), (ver, 20));
+            addTestCase(name + ": a PING between the fragments of a message leaves their advance with the message",
+                \fragmentTest(), ver);
+            addTestCase(name + ": the data that waits in the decoder stays within the window while the handler takes "
+                "messages", \decoderTest(), ver);
+            addTestCase(name + ": the end of the stream is reported after an error found on the frame that waited",
+                \errorEndTest(), ver);
+        }
+        set_return_value(main());
+    }
+
+    private requireDebug() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the frame state's statistics are only in debug builds");
+        }
+    }
+
+    #! Returns the number of messages that may wait in the queue of a stream
+    private static int bound(string ver) {
+        return Windows{ver} / call_function("dbg_ws_waiting_message_cost");
+    }
+
+    #! Returns the statistics of the frame states
+    private static hash<auto> stats() {
+        return call_function("dbg_ws_frame_state_stats");
+    }
+
+    #! Returns the next value of a queue, or nothing if none comes before the hang guard
+    private static auto take(Queue q) {
+        try {
+            return q.get(HangGuard);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "QUEUE-TIMEOUT") {
+                rethrow;
+            }
+        }
+    }
+
+    #! Runs the test with a server and a client connection manager of the given HTTP version
+    private withServer(string ver, *Queue gate, code<nothing(GateHandler, HttpClientConnectionManager, string)> test,
+            *GateHandler handler) {
+        HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("test", LoggerLevel::getLevelInfo())});
+        on_exit server.stop();
+        if (!handler) {
+            handler = new GateHandler(gate);
+        }
+        on_exit if (gate) {
+            gate.push(True);
+        }
+        server.setDefaultHandler("ws", handler);
+        int port = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            "http_version": "auto",
+        }).port;
+        server.waitForAsyncIo();
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": ver == "3.0" ? "h3" : "h2",
+            "accept_all_certs": True,
+            # longer than every wait of a test: a request that times out closes the connection, which reports the end
+            # of its streams, and a check of an end that the server reports itself would pass for that reason
+            "request_timeout": 3 * HangGuard,
+            "connect_timeout": HangGuard,
+        });
+        on_exit delete mgr;
+        test(handler, mgr, sprintf("https://127.0.0.1:%d/", port));
+    }
+
+    #! Opens a WebSocket stream; reads the server's answer unless told not to
+    private HttpClientStreamHandle openStream(HttpClientConnectionManager mgr, string url, bool read_answer = True) {
+        HttpClientStreamHandle stream = mgr.acquireStream(url);
+        stream.startStreaming("CONNECT", "/", {
+            ":protocol": "websocket",
+            "Sec-WebSocket-Key": get_random_string(16).toBase64(),
+            "Sec-WebSocket-Version": "13",
+        }, True);
+        if (read_answer) {
+            readAnswer(stream);
+        }
+        return stream;
+    }
+
+    #! Reads the server's answer to the CONNECT of a stream
+    private readAnswer(HttpClientStreamHandle stream) {
+        auto rh = stream.readData(HangGuard);
+        assertEq(200, rh.status_code, "the server accepts the WebSocket connection");
+    }
+
+    #! Sends data on a stream in chunks
+    private static sendAll(HttpClientStreamHandle stream, binary data) {
+        for (int off = 0; off < data.size(); off += Chunk) {
+            stream.sendData(data.substr(off, min(Chunk, data.size() - off)));
+        }
+    }
+
+    #! Sends data on a stream in the background, as the client waits for credit while the handler is busy
+    /** @return a hash with keys \c sending (a Counter that is zero when the send has ended) and \c errors (a Queue of
+        its exceptions)
+    */
+    private static hash<auto> sendInBackground(HttpClientStreamHandle stream, binary data, bool end = False) {
+        Counter sending(1);
+        Queue errors();
+        background sub () {
+            on_exit sending.dec();
+            try {
+                sendAll(stream, data);
+                if (end) {
+                    stream.sendData(binary(), True);
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                errors.push(ex);
+            }
+        }();
+        return {"sending": sending, "errors": errors};
+    }
+
+    #! Waits for the background send to end; checks that it had no error
+    private waitSent(hash<auto> s) {
+        assertEq(0, s.sending.waitForZero(HangGuard), "the client's send ends");
+        assertEq(0, s.errors.size(), "the client's send has no error");
+    }
+
+    #! The payload of message i of the given size
+    private static binary payload(int i, int size) {
+        return size ? binary(sprintf("%0" + size + "d", i)) : binary();
+    }
+
+    costTest() {
+        requireDebug();
+        int measured = call_function("dbg_ws_message_cost", 10000);
+        if (measured < 0) {
+            testSkip("the heap cannot be measured with this C library");
+        }
+        assertGt(0, measured, "a waiting message takes memory");
+        # each waiting message counts with what it takes besides its data, so that their number bounds the memory
+        assertGe(measured, call_function("dbg_ws_waiting_message_cost"),
+            "the cost that a waiting message counts with covers what it takes");
+    }
+
+    endTest(string ver, int size) {
+        requireDebug();
+        Queue gate();
+        withServer(ver, gate, sub (GateHandler handler, HttpClientConnectionManager mgr, string url) {
+            int count = EndCount{ver};
+            call_function("dbg_ws_frame_state_reset_stats");
+            HttpClientStreamHandle stream = openStream(mgr, url);
+            # the messages, a close frame without a code, and the end of the stream
+            binary frames;
+            for (int i = 0; i < count; ++i) {
+                frames += ws_encode_message(payload(i, size), WSOP_Binary, True);
+            }
+            frames += ws_encode_message(binary(), WSOP_Close, True);
+            hash<auto> s = sendInBackground(stream, frames, True);
+            assertEq(payload(0, size), take(handler.got), "message 0");
+            # the handler is busy with message 0: decoding stops when the most messages that may wait wait
+            assertGe(1, call_function("dbg_ws_frame_state_wait", "pauses", 1, HangGuard), "decoding stops");
+            gate.push(True);
+            waitSent(s);
+            int i;
+            for (i = 1; i < count; ++i) {
+                auto msg = take(handler.got);
+                if (msg != payload(i, size)) {
+                    assertEq(payload(i, size), msg, sprintf("message %d", i));
+                    break;
+                }
+            }
+            assertEq(count, i, "all messages arrive in order");
+            # the close frame follows the messages: a close frame without a code is reported as 1005
+            assertEq(WSCC_NoStatusRcvd, take(handler.closed), "the close frame after the messages arrives");
+            # the bound on the number of waiting messages holds to the end of the stream
+            assertEq(bound(ver), stats().waiting_max, "no more messages wait than the bound");
+        });
+    }
+
+    fragmentTest(string ver) {
+        requireDebug();
+        withServer(ver, NOTHING, sub (GateHandler handler, HttpClientConnectionManager mgr, string url) {
+            int before = stats().advanced;
+            int size = Windows{ver} / 4;
+            list<HttpClientStreamHandle> streams = map openStream(mgr, url), xrange(3);
+            # the first fragment of a message on each stream, then a PING
+            foreach HttpClientStreamHandle stream in (streams) {
+                sendAll(stream, ws_encode_message(binary(strmul("f", size)), WSOP_Binary, True, False));
+                sendAll(stream, ws_encode_message(binary("p"), WSOP_Ping, True));
+            }
+            # the handler took the PINGs: their data is consumed, the fragments' is not
+            for (int i = 0; i < streams.size(); ++i) {
+                assertEq(True, take(handler.pings), sprintf("PING %d is taken", i));
+            }
+            assertGe(before + streams.size() * size, stats().advanced,
+                "the advance of the fragments stays in the budget after the PINGs were taken");
+            # the messages complete; taking them repays the advance
+            foreach HttpClientStreamHandle stream in (streams) {
+                sendAll(stream, ws_encode_message(binary(strmul("l", size)), WSOP_Continuation, True));
+            }
+            for (int i = 0; i < streams.size(); ++i) {
+                assertEq(binary(strmul("f", size) + strmul("l", size)), take(handler.got),
+                    sprintf("message %d arrives whole", i));
+            }
+            assertEq(before, stats().advanced, "the advance is repaid when the messages are taken");
+        });
+    }
+
+    decoderTest(string ver) {
+        requireDebug();
+        Queue gate();
+        withServer(ver, gate, sub (GateHandler handler, HttpClientConnectionManager mgr, string url) {
+            int window = Windows{ver};
+            call_function("dbg_ws_frame_state_reset_stats");
+            HttpClientStreamHandle stream = openStream(mgr, url);
+            # four windows of small messages: decoding stops and goes on many times as the handler takes them
+            int count = 4 * window / 22;
+            binary frames;
+            for (int i = 0; i < count; ++i) {
+                frames += ws_encode_message(payload(i, 16), WSOP_Binary, True);
+            }
+            hash<auto> s = sendInBackground(stream, frames);
+            assertEq(payload(0, 16), take(handler.got), "message 0");
+            assertGe(1, call_function("dbg_ws_frame_state_wait", "pauses", 1, HangGuard), "decoding stops");
+            gate.push(True);
+            waitSent(s);
+            int i;
+            for (i = 1; i < count; ++i) {
+                auto msg = take(handler.got);
+                if (msg != payload(i, 16)) {
+                    assertEq(payload(i, 16), msg, sprintf("message %d", i));
+                    break;
+                }
+            }
+            assertEq(count, i, "all messages arrive in order");
+            hash<auto> st = stats();
+            # the data in the decoder has its credit held back: the client cannot send more than the window
+            assertGe(st.buffered_max, window, "no more than the window waits in the decoder");
+            # decoding goes on when fewer than half of the bound wait: between two stops, at least half of the bound
+            # was decoded
+            assertGe(st.pauses, count / (bound(ver) / 2) + 1,
+                "decoding stops no more than once for every half of the bound of messages");
+        });
+    }
+    errorEndTest(string ver) {
+        requireDebug();
+        # the limit that the handler sets when it handles the request, after the stream received its data
+        int limit = 64;
+        LateLimitHandler lh(limit);
+        lh.close_hold = new Queue();
+        withServer(ver, NOTHING, sub (GateHandler handler, HttpClientConnectionManager mgr, string url) {
+            # the handler is released before the server stops, also when a check fails
+            on_exit {
+                lh.request_gate.push(True);
+                lh.close_hold.push(True);
+            }
+            call_function("dbg_ws_frame_state_reset_stats");
+            int count = bound(ver);
+            # the client sends before the handler has handled the request: as many empty messages as may wait, then a
+            # message larger than the limit that the handler sets, which waits in the decoder, and the end of the stream
+            HttpClientStreamHandle stream = openStream(mgr, url, False);
+            binary frames;
+            for (int i = 0; i < count; ++i) {
+                frames += ws_encode_message(binary(), WSOP_Binary, True);
+            }
+            frames += ws_encode_message(binary(strmul("y", limit + 36)), WSOP_Binary, True);
+            hash<auto> s = sendInBackground(stream, frames, True);
+            assertGe(1, call_function("dbg_ws_frame_state_wait", "pauses", 1, HangGuard), "decoding stops");
+            waitSent(s);
+            # the end of the stream arrives while the large message waits: it is reported after the frames that wait
+            assertGe(1, call_function("dbg_ws_frame_state_wait", "ends_noted", 1, HangGuard),
+                "the end is noted while decoding waits");
+            assertEq(0, stats().ends, "the end is not reported yet");
+            # the handler sets its limit and takes the messages: the frame that waited is refused on its header
+            lh.request_gate.push(True);
+            readAnswer(stream);
+            # the error ends the connection for the handler, which stays busy with its end
+            assertEq(WSCC_MessageTooBig, take(handler.closed), "the message over the limit closes the connection");
+            # the end of the stream noted before is reported after the error, while the handler has not returned
+            assertGe(1, call_function("dbg_ws_frame_state_wait", "ends", 1, HangGuard),
+                "the end of the stream is reported after the error");
+            assertEq(count, handler.got.size(), "the messages before the error arrive");
+            # the handler ends the connection, so that the server can stop
+            lh.close_hold.push(True);
+        }, lh);
+    }
+}

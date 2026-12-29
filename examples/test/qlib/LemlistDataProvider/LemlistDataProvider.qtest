@@ -96,6 +96,17 @@ class FakeLemlistHandler inherits AbstractHttpRequestHandler {
     }
 }
 
+#! Collects the events of a trigger
+class EventCollector inherits DataProvider::Observer {
+    public {
+        list<hash<auto>> events = ();
+    }
+
+    update(string event_id, hash<auto> data_) {
+        events += data_ + {"event_id": event_id};
+    }
+}
+
 public class LemlistDataProviderTest inherits QUnit::Test {
     private {
         string local_url;
@@ -129,6 +140,7 @@ public class LemlistDataProviderTest inherits QUnit::Test {
         addTestCase("negative tests", \negativeTests());
         addTestCase("corner case tests", \cornerCaseTests());
         addTestCase("connection tests", \connectionTests());
+        addTestCase("a connection with an API description", \connectionSchemaTest());
         addTestCase("action catalog tests", \actionCatalogTests());
         addTestCase("local server tests", \localServerTests());
 
@@ -137,6 +149,7 @@ public class LemlistDataProviderTest inherits QUnit::Test {
 
         # Webhook trigger tests
         addTestCase("webhook trigger tests", \webhookTriggerTests());
+        addTestCase("the triggers use the campaign of their forms", \triggerFormTests());
 
         # Try to set up connection for integration tests
         try {
@@ -456,6 +469,43 @@ public class LemlistDataProviderTest inherits QUnit::Test {
         assertTrue(conn.hasDataProvider());
         assertEq("Lemlist", conn.getAppName());
         assertEq("lemlist", conn.getType());
+        # Qorus offers a connection only where its data provider can support what a user looks for
+        hash<auto> info = conn.getInfo();
+        assertTrue(info.children_can_support_apis);
+        assertTrue(info.children_can_support_records);
+        assertTrue(info.children_can_support_observers);
+
+        # every action of the application starts at the data provider of the connection
+        AbstractDataProvider prov = conn.getDataProvider();
+        list<hash<DataProviderActionInfo>> actions = DataProviderActionCatalog::getActions(
+            LemlistDataProvider::AppName);
+        assertEq(29, actions.size());
+        foreach hash<DataProviderActionInfo> action in (actions) {
+            AbstractDataProvider p = prov.getChildProviderPath(action.path);
+            assertTrue(action.action_code == DPAT_EVENT ? p.supportsObservable() : (action.action_code == DPAT_API
+                ? p.supportsRequest() : p.supportsRead()), action.action);
+        }
+        # the paths of the generic data provider, which the connection returned before, are accepted and not offered
+        assertFalse(inlist("get", prov.getChildProviderNames()));
+        foreach string name in ("call", "delete", "get", "head", "options", "patch", "post", "put") {
+            assertEq(name, prov.getChildProviderEx(name).getName());
+        }
+        assertNothing(prov.getChildProvider("other"));
+    }
+
+    #! A connection with an API description returns the data provider for this description
+    connectionSchemaTest() {
+        foreach hash<auto> i in (
+                {"option": "swagger", "file": "Swagger/PetStore.swagger.yaml", "provider": "SwaggerDataProvider"},
+                {"option": "openapi3", "file": "OpenApi3/PetStore.openapi3.yaml", "provider": "OpenApi3DataProvider"},
+            ) {
+            LemlistRestClient::LemlistRestConnection conn({
+                "name": "test", "desc": "test", "url": "lemlist://127.0.0.1:1",
+                "opts": {i.option: normalize_dir(get_script_dir() + "/../" + i.file), "apikey": "x"},
+            });
+            assertEq(i.provider, conn.getDataProvider().className(), i.option);
+            assertTrue(conn.getInfo().children_can_support_records, i.option);
+        }
     }
 
     #! Requests against a local server
@@ -497,7 +547,7 @@ public class LemlistDataProviderTest inherits QUnit::Test {
         assertEq("Spring", result.name);
         assertEq(1, handler.requests.size());
         assertEq("POST", handler.requests[0].method);
-        assertEq("api/campaigns?version=v2", handler.requests[0].path);
+        assertEq("api/campaigns", handler.requests[0].path);
         assertEq(auth, handler.requests[0].authorization);
         assertEq({"name": "Spring"}, handler.requests[0].body);
 
@@ -506,7 +556,7 @@ public class LemlistDataProviderTest inherits QUnit::Test {
         result = provider.getChildProvider("delete-task").doRequest({"taskId": "tsk_1"});
         assertEq({"deleted": True}, result);
         assertEq("DELETE", handler.requests[0].method);
-        assertEq("api/tasks/tsk_1?version=v2", handler.requests[0].path);
+        assertEq("api/tasks/tsk_1", handler.requests[0].path);
 
         # an error response is raised with the response
         handler.requests = ();
@@ -518,7 +568,7 @@ public class LemlistDataProviderTest inherits QUnit::Test {
             assertEq(404, ex.arg.status_code);
             assertEq("campaign not found", ex.arg.body.message);
         }
-        assertEq("api/campaigns/missing?version=v2", handler.requests[0].path);
+        assertEq("api/campaigns/missing", handler.requests[0].path);
 
         # the client created from a connection (whose URL is always the Lemlist API URL) is asynchronous and
         # authenticates with the connection's API key; a copy of it keeps the authentication and API version
@@ -535,6 +585,37 @@ public class LemlistDataProviderTest inherits QUnit::Test {
         assertEq("cam_1", resp.body[0]._id);
         assertEq("api/campaigns?version=v2", handler.requests[0].path);
         assertEq(auth, handler.requests[0].authorization);
+
+        # the argument is sent only where the API documents it: with reads of the team, the activities, the list of
+        # campaigns and leads
+        LemlistRestClient::LemlistRestClient sync({"url": url, "apikey": "test-key"}, True);
+        foreach list<auto> row in ((
+            ("GET", "team", "?version=v2"),
+            ("GET", "/activities?type=emailsOpened", "&version=v2"),
+            ("GET", "campaigns/", "?version=v2"),
+            ("GET", "leads?email=a@example.com", "&version=v2"),
+            ("GET", "leads/a@example.com", "?version=v2"),
+            ("GET", "campaigns/cam_1/leads/a@example.com", "?version=v2"),
+            ("GET", "campaigns?version=v2", ""),
+            ("GET", "campaigns/cam_1", ""),
+            ("GET", "campaigns/cam_1/leads?limit=100", ""),
+            ("GET", "contacts/ctc_1", ""),
+            ("GET", "hooks", ""),
+            ("GET", "tasks", ""),
+            ("POST", "campaigns", ""),
+            ("POST", "campaigns/cam_1/leads/", ""),
+            ("POST", "hooks?campaignId=cam_1", ""),
+            ("DELETE", "hooks/hoo_1", ""),
+            ("DELETE", "campaigns/cam_1/leads/a@example.com", ""),
+            ("PATCH", "leads/a@example.com", ""),
+        )) {
+            string label = row[0] + " " + row[1];
+            string expected = "api/" + regex_subst(row[1], "^/", "") + row[2];
+            handler.requests = ();
+            sync.doRequest(row[0], row[1]);
+            copy.restDoRequest(row[0], row[1]);
+            assertEq((expected, expected), (map $1.path, handler.requests), label);
+        }
     }
 
     #! Action catalog tests - verify all actions are registered
@@ -1032,6 +1113,91 @@ public class LemlistDataProviderTest inherits QUnit::Test {
             if (m_options.verbose) {
                 printf("Example data for %s: type=%s, campaignId=%s\n",
                     eventName, exampleData.type, exampleData.campaignId);
+            }
+        }
+    }
+
+    #! A trigger with a campaign in its form reports the events of this campaign, and no others
+    triggerFormTests() {
+        checkJson();
+        if (DataProviderWebhook::hasWebhookSupport()) {
+            testSkip("the webhook API is already registered");
+        }
+        list<hash<auto>> webhooks = ();
+        list<hash<auto>> deleted = ();
+        DataProviderWebhook::registerWebhookApis(
+            hash<auto> sub (hash<auto> config) {
+                webhooks += config;
+                return {"url": sprintf("https://hooks.example.invalid/%d", webhooks.size()), "ctx": webhooks.size()};
+            },
+            sub (hash<auto> info) { deleted += info; }
+        );
+
+        HttpServer server(<HttpServerOptionInfo>{
+            "logger": new Logger("server", LoggerLevel::getLevelError()),
+        });
+        on_exit server.stop();
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        FakeLemlistHandler handler();
+        server.setHandler("lemlist", "", NOTHING, handler);
+        server.setDefaultHandler("lemlist", handler);
+        LemlistDataProvider::LemlistDataProvider prov({
+            "lemlistrestclient_options": {"url": "http://127.0.0.1:" + port + "/api"},
+            "apikey": "x",
+        });
+
+        list<hash<DataProviderActionInfo>> triggers = map $1,
+            DataProviderActionCatalog::getActions(LemlistDataProvider::AppName), $1.action_code == DPAT_EVENT;
+        assertEq(7, triggers.size());
+        foreach hash<DataProviderActionInfo> action in (triggers) {
+            assertEq(("campaignId",), keys action.options, action.action);
+            foreach *string campaign in ("cam_1", NOTHING, "") {
+                string label = sprintf("%s with the campaign %y", action.action, campaign);
+                handler.requests = ();
+                webhooks = ();
+                deleted = ();
+                EventCollector collector();
+                AbstractDataProvider source;
+                {
+                    # as an application does it: the values of the form are the context of the thread, which can have
+                    # values that are no options of the trigger
+                    DataProviderDataContextHelper dch({"campaignId": campaign, "apikey": "other", "limit": 1});
+                    source = prov.getChildProviderPath(action.path);
+                    source.registerObserver(collector);
+                    cast<DelayedObservable>(source).observersReady();
+                }
+                assertEq(1, webhooks.size(), label);
+                assertNRegex("version", handler.requests[0].path, label);
+                assertEq(1, handler.requests.size(), label);
+                assertEq("POST", handler.requests[0].method, label);
+                assertEq("Basic " + ":x".toBase64(), handler.requests[0].authorization, label);
+                string type = cast<LemlistBaseEventDataProvider>(source).getWebhookEventType();
+                hash<auto> body = {"targetUrl": "https://hooks.example.invalid/1", "type": type};
+                if (campaign.val()) {
+                    assertRegex("^api/hooks\\?(.*&)?campaignId=cam_1(&|$)", handler.requests[0].path, label);
+                    assertEq(body + {"campaignId": "cam_1"}, handler.requests[0].body, label);
+                } else {
+                    assertNRegex("campaignId", handler.requests[0].path, label);
+                    assertEq(body, handler.requests[0].body, label);
+                }
+
+                # the service sends events of both campaigns, one that names none, and one of another type
+                foreach hash<auto> event in (
+                        {"type": type, "campaignId": "cam_1", "leadId": "lea_1"},
+                        {"type": type, "campaignId": "cam_2", "leadId": "lea_2"},
+                        {"type": type, "leadId": "lea_3"},
+                        {"type": "other", "campaignId": "cam_1", "leadId": "lea_4"},
+                    ) {
+                    call_function(webhooks[0].callback, event);
+                }
+                assertEq(campaign.val() ? ("lea_1", "lea_3") : ("lea_1", "lea_2", "lea_3"),
+                    (map $1.leadId, collector.events), label);
+                assertEq((action.action_val,), keys (map {$1.event_id: True}, collector.events), label);
+
+                cast<DelayedObservable>(source).stopEvents();
+                assertEq("DELETE", handler.requests.last().method, label);
+                assertRegex("^api/hooks/cam_new", handler.requests.last().path, label);
+                assertEq(1, deleted.size(), label);
             }
         }
     }

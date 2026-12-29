@@ -17,6 +17,7 @@ const SigA = "%modern
 module SigA { version = \"1.0\"; desc = \"declarations used in the signatures of another module\"; author = \"Qore\";
     license = \"MIT\"; }
 public namespace NA {
+public int sub answer() { return 45; }
 public hashdecl H {
     int x;
 }
@@ -42,6 +43,7 @@ public class D {
 
     public {
         *hash<NA::H> mh;
+        const K = NA::answer();
         *NA::C mc;
         *NA::E me;
     }
@@ -136,9 +138,19 @@ class AOTMixedModuleSignatureHashTest inherits QUnit::Test {
         compile("SigB", src, aot_b_on_aot_a, (aot_a, src));
         compile("SigB", src, aot_b_on_src_a, (src,));
 
+        # Resolve the call to SigA before D is initialized in one source and one compiled module (qore#10212).
+        string early = tmp.path + "/early";
+        mkdir(early);
+        write(early + "/SigB.qm", replace(SigB, "public namespace NB {",
+            "const Earlier = NB::D::K;\npublic namespace NB {"));
+        string aot_early = tmp.path + "/aot-early";
+        compile("SigB", early, aot_early, (aot_a, early, src));
+
         # module path, expected module files
         list<list<auto>> cases = (
             ((src,), "SigA.qm SigB.qm"),
+            ((early, src), "SigA.qm SigB.qm"),
+            ((aot_early, aot_a, src), "SigA.qmod SigB.qmod"),
             ((aot_a, src), "SigA.qmod SigB.qm"),
             ((aot_b_on_aot_a, aot_a, src), "SigA.qmod SigB.qmod"),
             ((aot_b_on_aot_a, src), "SigA.qm SigB.qmod"),

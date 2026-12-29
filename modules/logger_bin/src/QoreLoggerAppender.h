@@ -35,6 +35,8 @@
 #include "qore_logger.h"
 #include "QoreLoggerEvent.h"
 
+#include <atomic>
+
 class QoreLoggerStoreMark;
 class QoreLoggerAppenderQueue;
 
@@ -74,9 +76,16 @@ public:
     DLLLOCAL QoreObject* getQueue();
 
     //! Opens logging resources
+    /** Waits for a close() that is still running in another thread; does nothing in the thread that runs it.  The open
+        event is processed without \c lock
+    */
     DLLLOCAL void open(ExceptionSink* xsink);
 
     //! Releases any resources allocated by the appender and closes it
+    /** The appender accepts no more events from the start of the call on.  The close event is processed without
+        \c lock: it can wait for a thread that logs to the appender.  Does nothing if another call closes the appender
+        already, as the code for which that call waits can close it as well
+    */
     DLLLOCAL void close(ExceptionSink* xsink);
 
     //! Returns @ref True if the appender is open and therefore active
@@ -176,8 +185,30 @@ protected:
     // The appender's name
     SimpleRefHolder<QoreStringNode> name;
 
-    //! An inactive appender won't accept any logging request
-    bool active = false;
+    //! An inactive appender won't accept any logging request; changed with \c lock held
+    std::atomic<bool> active{false};
+
+    //! What open() or close() is doing now
+    enum class Change { NONE, OPEN, CLOSE };
+
+    //! The lock of \c change and \c change_tid; taken before \c lock, and not held while events are processed
+    QoreThreadLock change_m;
+    QoreCondition change_cond;
+    //! read with \c change_m or \c lock held, changed with both held, except at the end of open() and close()
+    std::atomic<Change> change{Change::NONE};
+    //! The thread that runs open() or close()
+    int change_tid = 0;
+
+    //! Marks the start of open() or close()
+    /** @return true if the caller makes the change, and calls endChange() then; false if there is nothing to do
+    */
+    DLLLOCAL bool startChange(Change c);
+    DLLLOCAL void endChange();
+
+    //! Waits until an open() that another thread runs has ended, so that an event logged meanwhile is not dropped
+    /** Called without \c lock held
+    */
+    DLLLOCAL void waitForOpen();
 
     //! Filter chain; referenced by the filters internal member, or here after the object is destroyed (owns_refs);
     //! changed only with values_m held (qore#8061)
@@ -232,9 +263,6 @@ protected:
 
     //! Set direct flags
     DLLLOCAL void setDirect(ExceptionSink* xsink);
-
-    //! Pushes the given event on the queue or calls @ref processEvent() in case of synchronous processing
-    DLLLOCAL bool pushEventLocked(ExceptionSink* xsink, int64 type, QoreValue params = QoreValue());
 
     // Pushes data on the queue
     DLLLOCAL bool pushQueueLocked(ExceptionSink* xsink, int64 type, const QoreValue params);

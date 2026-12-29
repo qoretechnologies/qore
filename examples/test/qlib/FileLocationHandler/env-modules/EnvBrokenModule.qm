@@ -1,0 +1,17 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# a handler module of QORE_FILE_LOCATION_HANDLERS for FileLocationHandlerEnvModules.qtest whose initialization fails
+
+%modern
+
+module EnvBrokenModule {
+    version = "1.0";
+    desc = "fails when it is initialized (tests of the handler modules of the environment)";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+    init = sub () { throw "ENV-BROKEN-ERROR", "the module is broken"; };
+}
+
+public namespace EnvBrokenModule {
+}

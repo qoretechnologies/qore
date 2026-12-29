@@ -147,6 +147,7 @@ public class PaddleRecordTables {
                 },
             ),
             "search_options": ("include", "order_by"),
+            "neutral_search_options": "include",
         };
 
         #! The prices table
@@ -180,6 +181,7 @@ public class PaddleRecordTables {
                 },
             ),
             "search_options": ("include", "recurring", "order_by"),
+            "neutral_search_options": "include",
         };
 
         #! The transactions table
@@ -240,6 +242,7 @@ public class PaddleRecordTables {
                 },
             ),
             "search_options": ("include", "order_by"),
+            "neutral_search_options": "include",
         };
 
         #! The reports table's columns

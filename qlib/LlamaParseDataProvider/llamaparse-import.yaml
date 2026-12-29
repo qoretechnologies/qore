@@ -1,0 +1,9 @@
+# Copyright 2026 Qore Technologies, s.r.o.
+documents:
+  - name: LlamaParse
+    source: https://api.cloud.llamaindex.ai/api/openapi.json
+    output: llamaparse-openapi.json
+    manifest: LlamaParseDataProvider:LlamaParseManifest::Manifest
+    provenance: LlamaParseSchema.qc
+    drift: LlamaParseDataProvider:LlamaParseSchema::getActionSet()
+    json: true

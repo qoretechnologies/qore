@@ -36,6 +36,7 @@
 #include "qore/intern/HttpClientEventSink.h"
 #include "qore/intern/QuicCommon.h"
 #include "qore/intern/QoreHttpHeaderPairs.h"
+#include "qore/intern/QorePollOperationValues.h"
 #include "qore/intern/SendRateWindow.h"
 #include <qore/InputStream.h>
 #include <qore/QoreQueue.h>  // includes Queue class (AbstractPrivateData + QoreQueue)
@@ -51,6 +52,7 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cassert>
 #include <cstdint>
@@ -63,6 +65,7 @@
 #include <condition_variable>
 #include <queue>
 #include <string>
+#include <thread>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -160,6 +163,9 @@ struct QuicStreamInfo {
     /** All other body data is credited when it is received, also if it stays in @ref body (issue #9822)
     */
     QuicUncreditedBytes uncredited;
+    //! true if the connection gets the credit of the stream's data when it arrives, and only the stream's own credit
+    //! waits until it is read: the request waits for a handler (QuicSession::creditWaitingStream())
+    bool conn_credit_on_arrival = false;
     bool headers_complete = false;
     bool body_complete = false;
     //! True once the peer ended the stream with FIN (on HEADERS or after the body)
@@ -236,6 +242,8 @@ struct QuicStreamInfo {
         nghttp3 silently drops further writes on a stream the peer has closed.
     */
     bool peer_stop_sending = false;
+    //! The peer abandoned the stream: its reset was reported (QuicSession::takePendingPeerResetReports())
+    bool peer_reset_reported = false;
     //! Application error code accompanying STOP_SENDING/RESET_STREAM from the peer
     uint64_t peer_close_error_code = 0;
     //! True once the peer has reset its sending side of the stream (RESET_STREAM), with any error code
@@ -270,7 +278,8 @@ struct QuicStreamInfo {
     /** Set by @ref QuicSession::shutdownStreamReads() (the owning listener operation is aborted, e.g. for a server
         stop), but not by @ref QuicSession::shutdownStreamRead(), whose caller cancels a single read and tells a
         cancel from the end of the body by its own state; a body whose reads were aborted before FIN ends with an
-        \c HTTP-BODY-INCOMPLETE error instead of a clean EOF.
+        \c HTTP-BODY-INCOMPLETE error instead of a clean EOF.  Not set for a body of a request that the client's reset
+        or the close of the connection has ended before; a reset after it does not change who ended the body.
     */
     bool stream_data_aborted = false;
 };
@@ -312,6 +321,7 @@ struct QuicStreamingBodyData {
     size_t front_acked = 0;          //!< bytes of sent_bufs.front() already acknowledged
     uint64_t acked_total = 0;        //!< bytes of the stream acknowledged by the peer so far (never decreases)
     bool eof = false;                //!< InputStream signaled EOF
+    bool has_input_stream = false;   //!< the content comes from an InputStream, also once it has ended
     bool deferred = false;           //!< WOULDBLOCK returned, waiting for resume
     bool no_end_stream = false;      //!< Keep stream open after data exhausted (CONNECT tunnels)
     //! the limit of the staged data set with QuicSession::setStreamSendLimit(), 0 for the default
@@ -361,7 +371,170 @@ struct QuicReceivedPacket {
     ngtcp2_path path;       //!< network path (local + remote address)
 };
 
+class WebSocketStreamFrameState;
+
+//! What a registration of a stream or a tunnel held that has ended, or a body that was sent; each can be null
+struct EndedQuicReferences {
+    Queue* queue = nullptr;
+    std::shared_ptr<WebSocketStreamFrameState> frame_state;
+    //! a stream class of a binary module can hold any value
+    InputStream* input_stream = nullptr;
+
+    //! releases the references now, which can run code
+    DLLLOCAL void release() {
+        ExceptionSink xsink;
+        // the frame state can hold the last reference to a Queue
+        frame_state.reset();
+        if (queue) {
+            queue->deref(&xsink);
+            queue = nullptr;
+        }
+        if (input_stream) {
+            input_stream->deref(&xsink);
+            input_stream = nullptr;
+        }
+        xsink.clear();
+    }
+};
+
+//! Keeps the references of ended registrations while a step or an abort of a poll operation runs in this thread
+/** A poll operation holds the lock of its socket, and can hold locks of its own, while it reads the packet that ends a
+    stream.  The outermost scope releases the references when it ends, after the operation has left its locks: code
+    that the release runs can wait for a thread that uses the socket (qore#9742)
+*/
+class QuicReleaseScope {
+public:
+    DLLLOCAL QuicReleaseScope() : outermost(!current) {
+        if (outermost) {
+            current = this;
+        }
+    }
+
+    DLLLOCAL ~QuicReleaseScope() {
+        if (!outermost) {
+            return;
+        }
+        // code that the release runs can end other registrations: with no lock of the operation held any more
+        current = nullptr;
+        for (EndedQuicReferences& e : ended) {
+            e.release();
+        }
+    }
+
+    //! releases the references when the scope of this thread ends, or now if it has none or there is no memory
+    DLLLOCAL static void release(EndedQuicReferences& e) {
+        if (current) {
+            try {
+                current->ended.emplace_back();
+                std::swap(current->ended.back(), e);
+                return;
+            } catch (const std::bad_alloc&) {
+            }
+        }
+        e.release();
+    }
+
+    QuicReleaseScope(const QuicReleaseScope&) = delete;
+    QuicReleaseScope& operator=(const QuicReleaseScope&) = delete;
+
+private:
+    DLLLOCAL static thread_local constinit QuicReleaseScope* current;
+
+    std::vector<EndedQuicReferences> ended;
+    bool outermost;
+};
+
+//! The recursive lock of a QUIC session, which can release references once the thread has left the lock
+/** Callbacks of ngtcp2 and nghttp3 end registrations of Queues with the lock held by a caller further up that does not
+    know of them.  The values left in a Queue are released with it, which can run the destructors of objects, and code
+    that runs under the lock could wait for a thread that waits for it: the outermost unlock() therefore releases what
+    the registrations held, or leaves it to the QuicReleaseScope of the thread (qore#9742)
+*/
+class QuicSessionMutex {
+public:
+    DLLLOCAL void lock() {
+        m.lock();
+        if (!depth++) {
+            owner.store(std::this_thread::get_id(), std::memory_order_relaxed);
+        }
+    }
+
+    DLLLOCAL void unlock() {
+        assert(depth);
+        if (--depth) {
+            m.unlock();
+            return;
+        }
+        owner.store(std::thread::id(), std::memory_order_relaxed);
+        std::vector<EndedQuicReferences> release;
+        release.swap(ended);
+        m.unlock();
+        // this object can be gone from here on
+        for (EndedQuicReferences& e : release) {
+            QuicReleaseScope::release(e);
+        }
+    }
+
+    //! Releases the references: once the calling thread has left the lock, or at once if it does not hold it
+    /** Without memory to keep them, they are released at once too
+    */
+    DLLLOCAL void releaseUnlocked(EndedQuicReferences&& e) {
+        // only this thread can have stored its own ID
+        if (owner.load(std::memory_order_relaxed) == std::this_thread::get_id()) {
+            try {
+                ended.emplace_back();
+                std::swap(ended.back(), e);
+                return;
+            } catch (const std::bad_alloc&) {
+            }
+        }
+        QuicReleaseScope::release(e);
+    }
+
+private:
+    std::recursive_mutex m;
+    //! the thread that holds the lock
+    std::atomic<std::thread::id> owner{};
+    //! how often that thread holds it; protected by m
+    unsigned depth = 0;
+    //! protected by m
+    std::vector<EndedQuicReferences> ended;
+};
+
+//! Takes the consumer of a stream whose registration has ended, and releases it when it is destroyed
+/** Declare it before the lock of the session's queues (connect_data_mutex_, datagram_mutex_) is locked, so that the
+    consumer is released after that lock, and after the lock of the session (QuicSessionMutex::releaseUnlocked()): code
+    that runs under one of them could wait for a thread that waits for it, such as a registration check that reads the
+    Queues (QuicSession::getValuesForCheck(); qore#9742).
+
+    A Queue is empty when the application deletes it, but if the constructor of a class derived from Queue registers it
+    and then fails, its values stay in it: the release of the last reference then runs the destructors of the objects in
+    it, which can wait for a thread that uses the session
+*/
+class EndedQuicConsumer {
+public:
+    Queue* queue = nullptr;
+    std::shared_ptr<WebSocketStreamFrameState> frame_state;
+
+    DLLLOCAL explicit EndedQuicConsumer(QuicSessionMutex& m) : m(m) {
+    }
+
+    DLLLOCAL ~EndedQuicConsumer() {
+        if (queue || frame_state) {
+            m.releaseUnlocked({queue, std::move(frame_state)});
+        }
+    }
+
+    EndedQuicConsumer(const EndedQuicConsumer&) = delete;
+    EndedQuicConsumer& operator=(const EndedQuicConsumer&) = delete;
+
+private:
+    QuicSessionMutex& m;
+};
+
 //! QUIC session wrapper around ngtcp2 + nghttp3 (parallel to Http2Session)
+class HttpStreamAdvanceBudget;
+
 class QuicSession : public std::enable_shared_from_this<QuicSession> {
 public:
     //! Named constants for QUIC transport parameters
@@ -874,6 +1047,14 @@ public:
     */
     DLLLOCAL int64_t streamAckedBytes(int64_t stream_id);
 
+    //! Returns the number of bytes of the stream's data that the peer has not acknowledged yet
+    /** Data that was handed to nghttp3 can still be unsent when flow control blocks the stream, so it is included until
+        it is acknowledged, as is a pong frame kept for a full buffer.
+
+        @return the byte count, or -1 if the stream has no staged data record or takes no more data
+    */
+    DLLLOCAL int64_t streamBufferedBytes(int64_t stream_id);
+
     //! Take the next completed stream (transfers ownership)
     DLLLOCAL std::unique_ptr<QuicStreamInfo> takeCompletedStream();
 
@@ -950,7 +1131,7 @@ public:
 
     //! Enables saving client stream send progress snapshots across stream erasure
     DLLLOCAL void setTrackClientSendProgress(bool v) {
-        std::lock_guard<std::recursive_mutex> lock(mtx_);
+        std::lock_guard<QuicSessionMutex> lock(mtx_);
         track_client_send_progress_ = v;
     }
 
@@ -993,8 +1174,8 @@ public:
         is sent on them, and the removals of all sessions (the abort of the listener's operation, the close of the
         socket) do not either.
 
-        Locks: takes @ref mtx_, and may be called with the socket's lock held (the order is the one of
-        qore_socket_private::quic_sessions_lock: the socket's lock, the lock of the session map, mtx_).  It neither
+        Locks: takes @ref mtx_, and may be called with the socket's lock held, but not with the lock of its session map
+        (see qore_socket_private::quic_sessions_lock).  It neither
         takes nor releases a reference of a record, so no destructor runs under mtx_ here; the last reference of a
         record is released by a context without these locks, or by the destructor of the session, which runs without
         mtx_ held.  The last reference of a session must not be released with its own mtx_ held.
@@ -1007,7 +1188,7 @@ public:
 #ifdef DEBUG
     //! Debug-only: returns true while the dispatch of a stream runs (see hasHandlerStreams())
     DLLLOCAL bool dbgHasRunningDispatch() const {
-        std::lock_guard<std::recursive_mutex> lock(mtx_);
+        std::lock_guard<QuicSessionMutex> lock(mtx_);
         return hasRunningDispatchLocked();
     }
 
@@ -1086,7 +1267,7 @@ public:
     */
     DLLLOCAL void setApplicationReleasesStreams() {
         assert(!is_server_);
-        std::lock_guard<std::recursive_mutex> lock(mtx_);
+        std::lock_guard<QuicSessionMutex> lock(mtx_);
         application_releases_streams_ = true;
     }
 
@@ -1096,7 +1277,7 @@ public:
     */
     DLLLOCAL void setApplicationReadsNoDatagrams() {
         assert(!is_server_);
-        std::lock_guard<std::recursive_mutex> lock(mtx_);
+        std::lock_guard<QuicSessionMutex> lock(mtx_);
         application_reads_no_datagrams_ = true;
     }
 
@@ -1108,7 +1289,7 @@ public:
         @param stream_id the HTTP/3 stream ID
     */
     DLLLOCAL bool datagramsEnded(int64_t stream_id) const {
-        std::lock_guard<std::recursive_mutex> lock(mtx_);
+        std::lock_guard<QuicSessionMutex> lock(mtx_);
         return stream_id <= max_bidi_stream_id_ && !canTakeDatagramLocked(stream_id, false);
     }
 
@@ -1183,6 +1364,17 @@ public:
         @return true if credit was given, which is sent once the I/O thread handles the session
     */
     DLLLOCAL bool settleStreamCreditLocked(QuicStreamInfo& stream);
+
+    //! Lets the data of a dispatched request that waits for a handler use only the window of its own stream
+    /** The window of the connection is smaller than those of its streams together: without this, the unread data of
+        requests that wait would use it, and the request that a handler reads could not get the rest of its body, so
+        that they would wait for each other.  The stream's window still limits what the session keeps for it.
+
+        @param stream_id the HTTP/3 stream ID
+
+        @return true if the connection got credit that is still to be sent
+    */
+    DLLLOCAL bool creditWaitingStream(int64_t stream_id);
 
     //! When received body data is credited
     enum class BodyCredit {
@@ -1265,7 +1457,8 @@ public:
 
         Used by handler threads to incrementally read request body data.
         @param stream_id the HTTP/3 stream ID
-        @param complete [out] set to true if body_complete (END_STREAM received) or stream not found
+        @param complete [out] set to true if body_complete (END_STREAM received) or stream not found; on a server, also
+        if the client has reset the stream; the caller tests whether the connection has closed
         @param credit_due [out] if not null, set to true if credit was granted for the data taken (issue #5820): the
         caller wakes the socket's I/O thread to send it
         @return body data as BinaryNode*, or NOTHING if no data available
@@ -1281,11 +1474,17 @@ public:
     /** Called when @ref takeStreamData() reports a complete stream with no more data.
 
         @param stream_id the stream
+        @param ended_by set to who ended the body: "client", "connection" or "server", or to nullptr if this is not
+        known
+
         @return nullptr if the body ended with FIN, if the stream is an extended CONNECT tunnel, or if its read was
         canceled with @ref shutdownStreamRead(); otherwise a description of why the body ended before FIN: the peer
-        reset the stream, the stream was closed, or the reads of all streams were aborted
+        reset the stream, the stream or the connection was closed, or the reads of all streams were aborted
+
+        @note a client that asked the server to stop sending (STOP_SENDING) has not ended the body with it, as it can still
+        send it: if the server stops then, "server" is given
     */
-    DLLLOCAL const char* getStreamBodyIncompleteReason(int64_t stream_id) const;
+    DLLLOCAL const char* getStreamBodyIncompleteReason(int64_t stream_id, const char*& ended_by) const;
 
     //! Check if the QUIC handshake is complete
     DLLLOCAL bool isHandshakeComplete() const;
@@ -1370,7 +1569,7 @@ public:
     //! Debug-only: true if a request waits for the peer to show that it received it (see setPeerResponseTimeout());
     //! a test holds only a read pass of a connection with a request in flight with it (qore#9267)
     DLLLOCAL bool dbgAwaitsPeerResponse() const {
-        std::lock_guard<std::recursive_mutex> lock(mtx_);
+        std::lock_guard<QuicSessionMutex> lock(mtx_);
         return peerResponseDeadlineLocked() != 0;
     }
 #endif
@@ -1400,10 +1599,26 @@ public:
         request).  Protected by mtx_.
     */
     DLLLOCAL std::vector<int64_t> takePendingPeerResetReports() {
-        std::lock_guard<std::recursive_mutex> lock(mtx_);
+        std::lock_guard<QuicSessionMutex> lock(mtx_);
         std::vector<int64_t> rv;
         rv.swap(pending_peer_reset_reports_);
         return rv;
+    }
+
+    //! Returns true if the peer reset the stream of a request whose dispatch has not ended
+    /** Unlike the one-shot report (takePendingPeerResetReports()), the record is kept until the application releases
+        the stream (cleanupStream(), releaseStream()), and on a server also until the stream closes, so that whoever
+        starts to watch the stream later learns of the reset. A stream that the peer only stopped reading, without an
+        error, was not abandoned.
+    */
+    DLLLOCAL bool isStreamPeerReset(int64_t stream_id) const {
+        std::lock_guard<QuicSessionMutex> lock(mtx_);
+        auto it = streams_.find(stream_id);
+        if (it != streams_.end() && it->second->peer_reset_reported) {
+            return true;
+        }
+        auto pit = peer_reset_streams_.find(stream_id);
+        return pit != peer_reset_streams_.end() && pit->second != NGHTTP3_H3_NO_ERROR;
     }
 
     //! Returns and clears the IDs of the server CONNECT tunnel streams whose records were released
@@ -1411,7 +1626,7 @@ public:
         registrations of the streams (qore#7802).  Protected by mtx_.
     */
     DLLLOCAL std::vector<int64_t> takeReleasedServerTunnels() {
-        std::lock_guard<std::recursive_mutex> lock(mtx_);
+        std::lock_guard<QuicSessionMutex> lock(mtx_);
         std::vector<int64_t> rv;
         rv.swap(released_server_tunnels_);
         return rv;
@@ -1424,7 +1639,7 @@ public:
         of giving them a second end
     */
     DLLLOCAL std::vector<int64_t> getEndedServerTunnels() const {
-        std::lock_guard<std::recursive_mutex> lock(mtx_);
+        std::lock_guard<QuicSessionMutex> lock(mtx_);
         std::vector<int64_t> rv;
         for (const auto& [stream_id, tunnel] : cancelled_server_tunnels_) {
             if (!tunnel.returned) {
@@ -1452,7 +1667,7 @@ public:
         @param stream_id the stream whose response is watched
     */
     DLLLOCAL void watchResponseSend(int64_t stream_id) {
-        std::lock_guard<std::recursive_mutex> lock(mtx_);
+        std::lock_guard<QuicSessionMutex> lock(mtx_);
         if (isClosed() || isClosedStreamLocked(stream_id) || peer_reset_streams_.count(stream_id)
                 || locally_cancelled_streams_.count(stream_id) || isCancelledServerTunnelLocked(stream_id)) {
             response_send_results_.emplace_back(stream_id, false);
@@ -1463,15 +1678,14 @@ public:
 
     //! Drains the transmission results of watched responses (one-shot); see watchResponseSend()
     DLLLOCAL std::vector<std::pair<int64_t, bool>> takeResponseSendResults() {
-        std::lock_guard<std::recursive_mutex> lock(mtx_);
+        std::lock_guard<QuicSessionMutex> lock(mtx_);
         std::vector<std::pair<int64_t, bool>> rv;
         rv.swap(response_send_results_);
         return rv;
     }
 
     //! Returns true exactly once, after the session has closed
-    /** The caller ends the datagrams (@ref endDatagrams()) and wakes the readers of stream data
-        (@ref notifyStreamData()), which get no more of it.
+    /** The caller ends the reads of the session (@ref endReads()).
 
         Lets the H3 server poll operation report a per-session close to the
         controller exactly once, so a persistent dedicated handler thread on a
@@ -1480,7 +1694,7 @@ public:
         is safe.
     */
     DLLLOCAL bool reportCloseIfNew() {
-        std::lock_guard<std::recursive_mutex> lock(mtx_);
+        std::lock_guard<QuicSessionMutex> lock(mtx_);
         if (close_reported_ || !isClosed()) {
             return false;
         }
@@ -1497,7 +1711,7 @@ public:
 #ifdef DEBUG
     //! Debug-only: records that the session is removed because it is closed and no handler uses it (qore#9740)
     DLLLOCAL void dbgSetReaped() {
-        std::lock_guard<std::recursive_mutex> lock(mtx_);
+        std::lock_guard<QuicSessionMutex> lock(mtx_);
         dbg_reaped_ = true;
     }
 #endif
@@ -1509,8 +1723,11 @@ public:
     */
     DLLLOCAL void endDatagrams();
 
-    //! Wakes the controller-backed waiters for stream data, which then test the stream and the connection again
-    DLLLOCAL void notifyStreamData();
+    //! Ends the reads of a closed connection: those of its datagrams and of the data of its streams (issue #9817)
+    /** For the threads that see that the connection has closed (@ref isClosed()); the data received before the close
+        stays readable.  Only the first call wakes the readers: a read that registers later sees the close itself
+    */
+    DLLLOCAL void endReads();
 
     //! Check if session has been marked closed via markClosed()
     DLLLOCAL bool isMarkedClosed() const { return closed_.load(std::memory_order_acquire); }
@@ -1570,7 +1787,7 @@ public:
 
     //! Check if HTTP/3 layer is initialized
     DLLLOCAL bool isHttp3Ready() const {
-        std::lock_guard<std::recursive_mutex> lock(mtx_);
+        std::lock_guard<QuicSessionMutex> lock(mtx_);
         return h3_conn_ != nullptr;
     }
 
@@ -1610,7 +1827,7 @@ public:
         @param out_len set to the actual address length
     */
     DLLLOCAL void getRemoteAddrCopy(struct sockaddr_storage& out, socklen_t& out_len) const {
-        std::lock_guard<std::recursive_mutex> lock(mtx_);
+        std::lock_guard<QuicSessionMutex> lock(mtx_);
         memcpy(&out, &remote_addr_, remote_addrlen_);
         out_len = remote_addrlen_;
     }
@@ -1623,7 +1840,7 @@ public:
         @param out_len set to the actual address length
     */
     DLLLOCAL void getLocalAddrCopy(struct sockaddr_storage& out, socklen_t& out_len) const {
-        std::lock_guard<std::recursive_mutex> lock(mtx_);
+        std::lock_guard<QuicSessionMutex> lock(mtx_);
         memcpy(&out, &local_addr_, local_addrlen_);
         out_len = local_addrlen_;
     }
@@ -1783,8 +2000,8 @@ public:
         arrive.  A Queue that is deleted or set to an error state ends the delivery for good (Queue::clearError()
         does not resume it): the stream's data is discarded from then on, with its credit granted.  The data that
         waits when the registration is replaced is taken by the next one, and when the Queue is deregistered or a
-        frame state takes over, it is buffered or given to the frame state in its order, with its credit granted.
-        The data is moved by the I/O thread of the async I/O controller that serves the session.
+        frame state takes over, it is buffered or given to the frame state in its order; a server defers its credit
+        until a registration takes it.  The I/O thread of the async I/O controller of the session moves the data.
 
         Ownership: the caller transfers ownership of one reference (+1 ref) to
         QuicSession.  QuicSession will call deref() when the registration ends
@@ -1833,10 +2050,32 @@ public:
         @param msg_queue the Queue the state machine will push complete WS
             messages to; ownership of ONE reference is transferred (same
             contract as `registerConnectStreamQueue`).
+        @param wake_hash the socket's I/O identity hash, to wake its I/O thread with when the handler takes messages
+            and their stream credit is granted
+
+        On a server, the stream credit of the stream's data is granted as the handler takes the messages made from
+        it (and in advance for a message in progress, within the connection's budget; see HttpStreamAdvanceBudget)
     */
-    DLLLOCAL void registerConnectStreamFrameState(int64_t stream_id, Queue* msg_queue);
+    DLLLOCAL void registerConnectStreamFrameState(int64_t stream_id, Queue* msg_queue, const std::string& wake_hash);
 
     DLLLOCAL void setStreamWebSocketMessageLimit(int64_t stream_id, size_t size);
+
+    //! Returns true if a server frame state whose decoding waits for the handler can go on
+    DLLLOCAL bool hasConnectStreamFrameStatesToResume() const {
+        return ws_resume_->load(std::memory_order_acquire);
+    }
+
+    //! Decodes the data of the server frame states whose decoding waited for the handler to take a message
+    /** Called on the I/O thread, as the data is fed (see WebSocketStreamFrameState::setMessageBound())
+    */
+    DLLLOCAL void resumeConnectStreamFrameStates();
+
+    //! Returns the monotonic time (microseconds) of the last data given to a stream's frame state, 0 if none was
+    /** Can be called in any thread.
+
+        @return the time, or -1 if the stream has no frame state (any more)
+    */
+    DLLLOCAL int64_t getStreamWebSocketLastDataUs(int64_t stream_id) const;
 
     //! Deregister the WebSocket frame state for a CONNECT stream
     DLLLOCAL void deregisterConnectStreamFrameState(int64_t stream_id);
@@ -1911,6 +2150,13 @@ public:
             && !remote_enable_connect_protocol_.load(std::memory_order_acquire);
     }
 
+    //! Returns the number of request streams that have closed while their dispatch runs (server)
+    DLLLOCAL size_t getHeldStreamCount() const {
+        std::lock_guard<QuicSessionMutex> lock(mtx_);
+        return std::count_if(dispatched_requests_.begin(), dispatched_requests_.end(),
+            [] (const auto& i) { return i.second; });
+    }
+
     //! Cancel a QUIC stream (send RESET_STREAM + STOP_SENDING)
     /** @param stream_id the stream to cancel
         @param app_error_code application error code (e.g. NGHTTP3_H3_REQUEST_CANCELLED)
@@ -1959,28 +2205,32 @@ public:
         Queue is dereferenced and gets no sentinel).  Passing @c nullptr for @a queue is equivalent to
         @ref unregisterDatagramQueue().
 
+        The release of a replaced Queue that no other code holds releases its values too, after the locks of the
+        session.  An exception that a destructor raises then is discarded, as for each registration that ends
+        (@ref EndedQuicReferences): it is no error of this call, and the Queue can be released later by another
+        thread.
+
         @param stream_id the HTTP/3 stream ID (anchor stream)
         @param queue the @ref Queue to populate; may be @c nullptr to unregister
-        @param xsink exception sink for push errors during backfill drain
 
         @note Any datagrams already buffered in the internal deque at registration time
         are drained into the Queue in arrival order, so no frame is lost in the switch.
 
         @since %Qore 3.0
     */
-    DLLLOCAL void registerDatagramQueue(int64_t stream_id, Queue* queue, ExceptionSink* xsink);
+    DLLLOCAL void registerDatagramQueue(int64_t stream_id, Queue* queue);
 
     //! Unregister the @ref Queue previously registered for a stream's datagrams
     /** Subsequent datagrams for @a stream_id fall back to the internal deque path (so
         synchronous @c Socket::readQuicDatagram() callers continue to work).  The
-        registered Queue is dereferenced.
+        registered Queue is dereferenced after the locks of the session; an exception that this raises is discarded,
+        as in @ref registerDatagramQueue().
 
         @param stream_id the HTTP/3 stream ID
-        @param xsink exception sink for Queue deref
 
         @since %Qore 3.0
     */
-    DLLLOCAL void unregisterDatagramQueue(int64_t stream_id, ExceptionSink* xsink);
+    DLLLOCAL void unregisterDatagramQueue(int64_t stream_id);
 
     //! Get the maximum datagram payload size for this connection (RFC 9221)
     /** Returns the maximum payload that can be sent in a single QUIC DATAGRAM frame,
@@ -1996,6 +2246,18 @@ public:
         transport parameters.
     */
     DLLLOCAL bool isDatagramSupported() const;
+
+    //! Writes the packets that wait beside the data of the streams, before the connection is closed
+    /** These are the datagrams that an earlier write left unsent, and the frames that ngtcp2 has queued, such as the
+        RESET_STREAM of a stream that was refused or canceled: a CONNECTION_CLOSE is written without them, and discards
+        them.  No new data of a stream is taken, so no code of the application runs.
+
+        Best effort: ngtcp2 writes only acknowledgements while the congestion window is full, or before the time that
+        its pacing gives after the last packets.  Datagrams of the application (RFC 9221) that wait are not written.
+
+        @param packets gets the packets, to be sent by the caller, which keeps none for later; must be empty
+    */
+    DLLLOCAL void writeQueuedFrames(QuicPacketBatch& packets);
 
     //! Write a CONNECTION_CLOSE packet for graceful shutdown
     /** @param buf output buffer (must be at least 1280 bytes for minimum QUIC packet)
@@ -2033,7 +2295,7 @@ public:
 
     //! Clear dispatcher pointer (called before dispatcher destruction to prevent use-after-free)
     DLLLOCAL void clearDispatcher() {
-        std::lock_guard<std::recursive_mutex> lock(mtx_);
+        std::lock_guard<QuicSessionMutex> lock(mtx_);
         dispatcher_ = nullptr;
     }
 
@@ -2094,7 +2356,7 @@ public:
 
     //! Get the max stream ID from received GOAWAY (-1 if none received)
     DLLLOCAL int64_t getGoawayMaxStreamId() const {
-        std::lock_guard<std::recursive_mutex> lock(mtx_);
+        std::lock_guard<QuicSessionMutex> lock(mtx_);
         return goaway_max_stream_id_;
     }
 
@@ -2102,6 +2364,8 @@ public:
     /** @since %Qore 3.0
     */
     struct StreamInputStreamInfo {
+        //! before input_stream, so that the stream is counted until it has been released
+        UnknownStreamValues unknown_values;
         SimpleRefHolder<InputStream> input_stream;
         int stream_fd = -1;
         bool is_pollable = false;
@@ -2112,8 +2376,10 @@ public:
         bool is_regular_file = false;
 
         StreamInputStreamInfo() = default;
-        StreamInputStreamInfo(InputStream* is)
-            : input_stream(is), stream_fd(is->supportsNonBlockingIo() ? is->getPollableDescriptor() : -1),
+        //! Takes a reference of its own to the stream
+        StreamInputStreamInfo(InputStream* is, std::atomic<int>& unknown_count)
+            : unknown_values(is, unknown_count), input_stream((is->ref(), is)),
+              stream_fd(is->supportsNonBlockingIo() ? is->getPollableDescriptor() : -1),
               is_pollable(stream_fd >= 0) {
             if (is_pollable) {
                 struct stat st;
@@ -2126,6 +2392,27 @@ public:
     /** @since %Qore 3.0
     */
     DLLLOCAL void setStreamInputStream(int64_t stream_id, InputStream* is, ExceptionSink* xsink);
+
+    //! Adds the values in the Queues that are registered for the session's streams to \a values (qore#9742)
+    /** For the registration check of the socket (qore_socket_private::getValuesForCheck()), which calls it with the
+        lock of its sessions held.  No code runs under the locks taken here, connect_data_mutex_ and datagram_mutex_,
+        and the lock of a Queue, taken with them held, is a leaf lock.  mtx_ is not taken: it is held while packets
+        are processed and while Queues are released.
+
+        @param values the list to add the values to
+
+        @return 0 if all values were given, -1 if they cannot be read (now, if the check must not wait)
+
+        @throw std::bad_alloc is handled by the caller
+    */
+    DLLLOCAL int getValuesForCheck(QoreListNode& values) const;
+
+    //! Returns true if a stream that the session sends can hold values that are not known (qore#9742)
+    /** Such a stream is of a type of a binary module, see qore_input_stream_holds_no_values().  Read without a lock
+    */
+    DLLLOCAL bool hasUnknownStreamValues() const {
+        return unknown_stream_values_.load(std::memory_order_acquire) > 0;
+    }
 
     //! Returns true if there are active InputStreams being processed
     /** @since %Qore 3.0
@@ -2190,20 +2477,20 @@ public:
         (qore#7280)
     */
     DLLLOCAL bool hasInputStreamSendBound() const {
-        std::lock_guard<std::recursive_mutex> lock(mtx_);
+        std::lock_guard<QuicSessionMutex> lock(mtx_);
         return pump_bound_set_;
     }
 
     //! Returns the connection's minimum rate in bytes per second, or 0 if it has none (qore#7280)
     DLLLOCAL int64_t getSendMinRate() const {
-        std::lock_guard<std::recursive_mutex> lock(mtx_);
+        std::lock_guard<QuicSessionMutex> lock(mtx_);
         return pump_send_rate_.enabled() ? pump_send_rate_.getMinRate() : 0;
     }
 
     //! Returns the interval in milliseconds at which a send that waits for the client checks the connection's minimum
     //! rate, or -1 if the connection has no minimum rate (qore#7280)
     DLLLOCAL int getSendRateCheckIntervalMs() const {
-        std::lock_guard<std::recursive_mutex> lock(mtx_);
+        std::lock_guard<QuicSessionMutex> lock(mtx_);
         return pump_send_rate_.enabled() ? static_cast<int>(pump_send_rate_.getCheckIntervalMs()) : -1;
     }
 
@@ -2212,7 +2499,7 @@ public:
         by the next check of another wait
     */
     DLLLOCAL void endStreamSendRateWait(int64_t stream_id) {
-        std::lock_guard<std::recursive_mutex> lock(mtx_);
+        std::lock_guard<QuicSessionMutex> lock(mtx_);
         endSendRateWaitUnlocked(stream_id);
     }
 
@@ -2487,12 +2774,22 @@ private:
     //! Records a client-initiated bidirectional stream that ngtcp2 has opened; must be called with mtx_ held
     DLLLOCAL void noteBidiStreamOpenLocked(int64_t stream_id) {
         if ((stream_id & 3) == 0) {
-            open_bidi_streams_.insert(stream_id);
+            open_bidi_streams_.emplace(stream_id, false);
             if (stream_id > max_bidi_stream_id_) {
                 max_bidi_stream_id_ = stream_id;
             }
         }
     }
+
+    //! Lets the client open one more request stream (server); must be called with mtx_ held
+    DLLLOCAL void creditBidiStreamLocked();
+
+    //! Records that the dispatch of a request has returned, or that it is not dispatched (server)
+    /** Must be called with mtx_ held
+
+        @return true if the client got the credit for another stream, which the I/O thread must send
+    */
+    DLLLOCAL bool endRequestDispatchLocked(int64_t stream_id);
 
     //! Records a new request stream of a client whose application releases its streams; must be called with mtx_ held
     DLLLOCAL void noteApplicationStreamLocked(int64_t stream_id) {
@@ -2529,12 +2826,6 @@ private:
 
     //! Drops the datagrams kept for a stream (@ref datagram_queues_)
     DLLLOCAL void dropDatagrams(int64_t stream_id);
-
-    //! See @ref releaseStream()
-    /** @param stream_id the HTTP/3 stream ID
-        @param queue takes the Queue that was registered for the datagrams, to be released without the locks
-    */
-    DLLLOCAL void releaseStreamIntern(int64_t stream_id, ReferenceHolder<Queue>& queue);
 
     //! Returns true if a WebSocket connection can still use the stream of this record (hasHandlerStreams())
     /** The session holds one reference, and the stream context of the connection another; called with mtx_ held
@@ -2612,33 +2903,13 @@ private:
     */
     DLLLOCAL Queue* endDatagramRegistration(const DatagramRegistration& r);
 
-    //! Holds the Queue of an ended registration until the locks that its function takes are released
-    /** Declared before the lock guards, it is destroyed after them.  A lock that the caller holds is still held then:
-        mtx_ in streamCloseCallback() and in a cancel that the session makes itself.  endDatagrams() does not use it:
-        its Queues are released with mtx_ held at an idle close (closeIdleLocked()), and with the locks of the server's
-        operation and socket when the I/O thread of a server reports the close of a session.
-
-        A Queue is empty when the application deletes it, but if the constructor of a class derived from Queue registers
-        it and then fails, its values stay in it: the release of the last reference then runs the destructors of the
-        objects in it, which can wait for a thread that uses the session
-    */
-    struct EndedDatagramQueue {
-        ExceptionSink xsink;
-        ReferenceHolder<Queue> queue{&xsink};
-
-        DLLLOCAL ~EndedDatagramQueue() {
-            queue = nullptr;
-            xsink.clear();
-        }
-    };
-
     //! Pushes the end to the Queue registered for a stream's datagrams, if any, and releases the registration
     /** If memory runs out, the registration is released without the end
 
         @param stream_id the HTTP/3 stream ID
         @param ended takes the Queue
     */
-    DLLLOCAL void endDatagramQueue(int64_t stream_id, EndedDatagramQueue& ended);
+    DLLLOCAL void endDatagramQueue(int64_t stream_id, EndedQuicConsumer& ended);
 
     //! Pushes the end to a datagram Queue, whatever its size, as nothing may wait for room
     /** Must be called with datagram_mutex_ held; never throws: without memory for it, there is no end
@@ -3029,6 +3300,8 @@ private:
         close — no CONNECTION_CLOSE frame is sent.
     */
     std::atomic<bool> idle_closed_{false};
+    //! Set by the first call of endReads()
+    std::atomic<bool> reads_ended_{false};
     //! Keepalive grace deadline after the last stream completes; 0 = no cooldown active.
     /** Mirrors curl's `cf_ngtcp2_setup_keep_alive` policy ("disable keepalive when
         no streams pending") plus a defensive cooldown window.  When @c streams_
@@ -3108,7 +3381,10 @@ private:
         number of streams in progress.  Protected by mtx_.
     */
     // keyed by stream ID (std::hash): bounded by the streams that the session may have open (qore#7750)
-    std::unordered_set<int64_t> open_bidi_streams_;
+    /** The value is true once the header section of the stream's request has begun: before that, the stream is known to
+        ngtcp2 alone, and no request of it is handed over.
+    */
+    std::unordered_map<int64_t, bool> open_bidi_streams_;
 
     //! The highest client-initiated bidirectional stream ID that ngtcp2 has opened, or -1; protected by mtx_
     int64_t max_bidi_stream_id_ = -1;
@@ -3163,8 +3439,10 @@ private:
         \c QUIC-STREAM-RESET exception after the stream has been erased from
         streams_ by the normal close path.  Protected by mtx_.  An entry is
         removed when the application is done with its stream (releaseStream(),
-        cleanupStream(), removeClosedStream()), so a long-lived session does
-        not keep one for every stream the peer reset.
+        cleanupStream(), removeClosedStream()); on a server, that of a reset
+        with an error stays until ngtcp2 has closed the stream as well, unless
+        this side cancels the stream (cancelStream()).  So a long-lived session
+        does not keep one for every stream the peer reset.
     */
     // keyed by stream ID (std::hash): bounded by the streams that the session may have open (qore#7750)
     std::unordered_map<int64_t, uint64_t> peer_reset_streams_;
@@ -3264,9 +3542,17 @@ private:
             || streaming_body_data_.count(stream_id);
     }
 
-    //! Client: the stream credit deferred until the application consumes the data, per stream (issue #5820)
+    //! the stream credit deferred until the data is consumed, or on a server until a registration takes it, per stream
     // keyed by stream ID (std::hash): bounded by the streams that the session may have open (qore#7750)
     std::unordered_map<int64_t, size_t> deferred_stream_credit_;
+    //! the advance budget of the WebSocket messages in progress of a server's streams; made with the first frame state
+    std::shared_ptr<HttpStreamAdvanceBudget> ws_advance_budget_;
+    //! set by the queue of a server frame state whose decoding waits, when the handler has taken a message; the I/O
+    //! thread then resumes the frame states that wait (resumeConnectStreamFrameStates())
+    std::shared_ptr<std::atomic<bool>> ws_resume_ = std::make_shared<std::atomic<bool>>(false);
+
+    //! the number of streams that the session sends and whose values are not known; before the map, which lowers it
+    std::atomic<int> unknown_stream_values_{0};
 
     //! InputStream storage for I/O thread streaming (set by handler, read by I/O thread)
     /** @since %Qore 3.0
@@ -3462,6 +3748,11 @@ private:
     //! whose stream credit was withheld; called with connect_data_mutex_ held
     DLLLOCAL uint64_t takeConnectQueuePendingLocked(ConnectStreamQueue& e, std::deque<ConnectQueueData>& out);
 
+    //! Takes up to @p len bytes of the stream credit deferred for a stream, to be granted by the caller
+    /** Called with mtx_ held; returns the bytes taken
+    */
+    DLLLOCAL size_t takeDeferredStreamCreditLocked(int64_t stream_id, size_t len);
+
     //! Grants the stream credit of the data that a queue had no room for; called with mtx_ held
     DLLLOCAL void grantConnectQueueCreditLocked(int64_t stream_id, uint64_t credit);
 
@@ -3472,15 +3763,16 @@ private:
 
     //! Registers a frame state for a CONNECT stream; returns the I/O identity hash of the socket to wake to send the
     //! stream credit granted, if any (issue #5877)
-    DLLLOCAL std::string registerConnectStreamFrameStateIntern(int64_t stream_id, Queue* msg_queue);
+    DLLLOCAL std::string registerConnectStreamFrameStateIntern(int64_t stream_id, Queue* msg_queue,
+        const std::string& wake_hash);
 
-    //! Ends a registration: removes its room listener and releases its queue reference and its pending data;
+    //! Ends a registration: removes its room listener, gives its queue to \a ended and releases its pending data;
     //! returns the bytes whose stream credit was withheld; called with connect_data_mutex_ held
-    DLLLOCAL uint64_t finishConnectQueueLocked(ConnectStreamQueue& e, ExceptionSink* xsink);
+    DLLLOCAL uint64_t finishConnectQueueLocked(ConnectStreamQueue& e, EndedQuicConsumer& ended);
 
     //! Pushes the end of a stream to its queue after its pending data, which is pushed first without a limit, as no
     //! more of the stream's data can arrive; called with connect_data_mutex_ held
-    DLLLOCAL void endConnectQueueLocked(ConnectStreamQueue& e, ExceptionSink* xsink);
+    DLLLOCAL void endConnectQueueLocked(ConnectStreamQueue& e, EndedQuicConsumer& ended);
 
     //! The records of the close frames of the WebSocket streams, created when their frame state is registered and
     //! kept until the application has released the stream and its connection does not use it any more
@@ -3513,10 +3805,11 @@ private:
         registered for the same stream, the frame state wins.
     */
     // keyed by stream ID (std::hash): bounded by the streams that the session may have open (qore#7750)
-    std::unordered_map<int64_t, std::shared_ptr<class WebSocketStreamFrameState>>
+    std::unordered_map<int64_t, std::shared_ptr<WebSocketStreamFrameState>>
         connect_stream_frame_states_;
 
-    std::mutex connect_data_mutex_;  //!< protects connect_stream_data_, connect_stream_queues_, and connect_stream_frame_states_
+    //! protects connect_stream_data_, connect_stream_queues_, and connect_stream_frame_states_
+    mutable std::mutex connect_data_mutex_;
 
     //! Per-stream incoming datagram queue (RFC 9221/9297)
     /** Keyed by stream_id.  recvDatagramCallback routes datagrams here based on
@@ -3534,6 +3827,14 @@ private:
 
     //! the bidirectional streams that the client may have opened so far (server); protected by mtx_
     int64_t client_bidi_stream_limit_ = QUIC_INITIAL_MAX_STREAMS_BIDI;
+
+    //! the request streams whose dispatch runs (server), with true if the stream has closed; protected by mtx_
+    /** The client may open another stream when one has closed and its handler has returned: otherwise a client that
+        resets each request at once could have any number of handlers run at the same time.  Bounded by
+        @ref QUIC_INITIAL_MAX_STREAMS_BIDI, as a stream with an entry still counts as one of the client's streams.
+        Keyed by stream ID (std::hash), as @ref open_bidi_streams_
+    */
+    std::unordered_map<int64_t, bool> dispatched_requests_;
 
     //! Per-stream handler-registered Qore Queue for async datagram delivery (RFC 9221/9297)
     /** When an entry exists for a stream_id, @ref recvDatagramCallback pushes the datagram
@@ -3558,9 +3859,9 @@ private:
 
     mutable std::mutex datagram_mutex_;  //!< protects datagram_queues_, datagram_qqueues_ and datagram_queue_info_
 
-    //! Socket objects to wake when controller-backed datagram reads can make progress
+    //! I/O identity hashes of the sockets to wake when controller-backed datagram reads can make progress
     std::mutex datagram_waiters_mtx_;
-    std::unordered_map<QoreObject*, size_t> datagram_waiters_;
+    std::unordered_map<std::string, size_t> datagram_waiters_;
 
     DLLLOCAL void notifyDatagramData();
     DLLLOCAL void wakeDatagramWaiters();
@@ -3637,7 +3938,10 @@ private:
     //! callbacks call back into QuicSession methods (getOrCreateStream,
     //! markStreamComplete) that also need the lock. A non-recursive mutex
     //! would deadlock.
-    mutable std::recursive_mutex mtx_;
+    //!
+    //! What the registration of a Queue that ends under the lock held is released after it (see
+    //! QuicSessionMutex::releaseUnlocked())
+    mutable QuicSessionMutex mtx_;
 
     //! the datagrams that a send did not send, which the next processTimerAndWrite() puts first (qore#7414)
     QuicPacketBatch unsent_;
@@ -3648,18 +3952,19 @@ private:
     //! the time when each error of a send was logged last; protected by mtx_
     std::map<int, ngtcp2_tstamp> send_errors_logged_;
 
-    //! Socket objects to wake when stream drain notifications fire
+    //! I/O identity hashes of the sockets to wake when stream drain notifications fire
     std::mutex drain_waiters_mtx_;
-    std::unordered_map<QoreObject*, size_t> drain_waiters_;
+    std::unordered_map<std::string, size_t> drain_waiters_;
 
     DLLLOCAL void wakeStreamDrainWaiters();
 
-    //! Socket objects to wake when stream data notifications fire (server headers-only and client reads; qore#9949)
+    //! I/O identity hashes of the sockets to wake when stream data notifications fire (server headers-only and client
+    //! reads; qore#9949)
     /** Signaled by h3RecvDataCallback, markStreamComplete, and peer stream resets when data arrives or
         a stream completes/resets.  Used by the controller-backed readQuicStreamDataBlock() poll operation.
     */
     std::mutex stream_data_waiters_mtx_;
-    std::unordered_map<QoreObject*, size_t> stream_data_waiters_;
+    std::unordered_map<std::string, size_t> stream_data_waiters_;
     //! Fast-path flag indicating whether any socket is registered in stream_data_waiters_ (qore#9949)
     /** Updated under stream_data_waiters_mtx_ with memory_order_seq_cst so notifyStreamData() avoids
         locking stream_data_waiters_mtx_ when no waiter is registered while preventing lost wakes against
@@ -3670,20 +3975,25 @@ private:
     DLLLOCAL void wakeStreamDataWaiters();
 
 public:
+    //! Wake controller poll operations waiting for stream data
+    /** They test the stream and the connection again
+    */
+    DLLLOCAL void notifyStreamData();
+
     //! Wake controller poll operations waiting for stream drain
     DLLLOCAL void notifyStreamDrain();
 
     //! Register a controller socket operation waiting for stream drain notifications
-    DLLLOCAL void registerStreamDrainWaiter(QoreObject* sock_obj, ExceptionSink* xsink);
+    DLLLOCAL void registerStreamDrainWaiter(const std::string& sock_hash);
 
     //! Unregister a controller socket operation waiting for stream drain notifications
-    DLLLOCAL void unregisterStreamDrainWaiter(QoreObject* sock_obj, ExceptionSink* xsink);
+    DLLLOCAL void unregisterStreamDrainWaiter(const std::string& sock_hash);
 
     //! Register a controller socket operation waiting for QUIC stream data notifications
-    DLLLOCAL void registerStreamDataWaiter(QoreObject* sock_obj, ExceptionSink* xsink);
+    DLLLOCAL void registerStreamDataWaiter(const std::string& sock_hash);
 
     //! Unregister a controller socket operation waiting for QUIC stream data notifications
-    DLLLOCAL void unregisterStreamDataWaiter(QoreObject* sock_obj, ExceptionSink* xsink);
+    DLLLOCAL void unregisterStreamDataWaiter(const std::string& sock_hash);
 
     //! Marks every live stream as locally shut-down for read and wakes any pending @ref
     //! readQuicStreamDataBlock() callers
@@ -3722,10 +4032,10 @@ public:
     DLLLOCAL void shutdownStreamRead(int64_t stream_id);
 
     //! Register a controller socket operation waiting for QUIC datagram notifications
-    DLLLOCAL void registerDatagramWaiter(QoreObject* sock_obj, ExceptionSink* xsink);
+    DLLLOCAL void registerDatagramWaiter(const std::string& sock_hash);
 
     //! Unregister a controller socket operation waiting for QUIC datagram notifications
-    DLLLOCAL void unregisterDatagramWaiter(QoreObject* sock_obj, ExceptionSink* xsink);
+    DLLLOCAL void unregisterDatagramWaiter(const std::string& sock_hash);
 };
 
 #ifdef DEBUG
@@ -3791,6 +4101,10 @@ DLLLOCAL void qore_quic_test_hold_client_settings(bool hold);
 //! Debug-only: server connections closed from now on send nothing to their peer: no HTTP/3 GOAWAY and no
 //! CONNECTION_CLOSE, as for a server process that is killed (qore#6930)
 DLLLOCAL void qore_quic_test_silent_server_close(bool silent);
+
+//! Debug builds: SocketQuicServerPollOperation::processTimersAndSendAll() does nothing while this is set, so that a
+//! test can close the connections before what waits is sent (see QuicSession::writeQueuedFrames())
+DLLLOCAL void qore_quic_test_hold_server_output(bool hold);
 
 //! Debug-only: the active_connection_id_limit transport parameter of the server connections created from now on
 /** A server connection holds at most this number of the client's connection IDs, so the client provides it fewer

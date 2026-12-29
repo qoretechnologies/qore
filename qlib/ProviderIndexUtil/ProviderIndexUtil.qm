@@ -41,7 +41,7 @@
 %requires reflection
 
 module ProviderIndexUtil {
-    version = "1.11";
+    version = "1.13";
     desc = "user module for indexing data providers";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -299,6 +299,14 @@ if (inspection.diagnostics.truncated) {
 */
 /** @page providerindexutil_relnotes Release Notes
 
+
+    @section providerindexutil_v1_13 ProviderIndexUtil v1.13
+    - the internal cleanup that takes a lock also completes in a thread that is canceled
+      (<a href="https://github.com/qoretechnologies/qore/issues/10170">issue 10170</a>)
+
+    @section providerindexutil_v1_12 ProviderIndexUtil v1.12
+    - @ref ProviderIndexUtil::ProviderIndexUtil::getIndexedActionInfo() "ProviderIndexUtil::getIndexedActionInfo()" can
+      describe each type once, in a type table, which makes the descriptions of types that refer to each other smaller
 
     @section providerindexutil_v1_11 ProviderIndexUtil v1.11
     - what the process keeps of the index does not depend on the code that needed it first: metadata that was first

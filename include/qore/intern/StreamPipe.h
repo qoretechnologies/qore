@@ -43,7 +43,11 @@
  */
 class StreamPipe : public AbstractPrivateData {
 public:
-    DLLLOCAL StreamPipe(bool syncClose, int64 timeout, int64 bufferSize, ExceptionSink *xsink);
+    DLLLOCAL StreamPipe(bool syncClose, int64 timeout, int64 bufferSize);
+    //! Records the error that the operations of both streams raise from now on
+    /** Only the strings with keys \c err and \c desc are kept: any other value of the hash, which can hold an object of
+        the caller, is of no use here, and would live as long as the pipe
+    */
     DLLLOCAL void reportError(const QoreHashNode* ex);
     DLLLOCAL void rethrow(ExceptionSink *xsink);
 
@@ -59,7 +63,11 @@ private:
     int64 count;
     int64 readPtr;
     int64 timeout;
-    ReferenceHolder<QoreHashNode> exception;
+    //! true once an error has been reported
+    bool error = false;
+    //! the code and the description of the error; both are null if the reported hash does not have two strings
+    SimpleRefHolder<QoreStringNode> error_err;
+    SimpleRefHolder<QoreStringNode> error_desc;
 
     friend class PipeInputStream;
     friend class PipeOutputStream;

@@ -30,9 +30,8 @@ public namespace BitbucketDataProvider {
     The action IDs are those of the TypeScript application this module replaces, and they are <b>not</b>
     tidy.  That application derived each ID from the \c operationId of a vendored Swagger 2.0 document,
     falling back to a mangling of the path and method when the document declared none - which, for
-    Bitbucket, is most of them.  So five actions are named \c "getReportsForCommit",
-    \c "getDeploymentsForRepository", \c "searchTeam", \c "searchAccount" and \c "searchWorkspace", and the
-    rest are named \c "repositories_workspace_repo_slug_pullrequests_get".
+    Bitbucket, is most of them. The workspace search keeps its old ID even though the new endpoint
+    has no operation ID. Bitbucket retired the team and account searches in November 2026.
 
     Action identity is what existing workflows call, so these are preserved exactly rather than restyled.
     Where the current schema declares an \c operationId it is recorded and checked for drift; where it
@@ -469,6 +468,7 @@ public class BitbucketManifest {
                     "links": ServerOwnedOverlay,
                     "created_on": ServerOwnedOverlay,
                     "updated_on": ServerOwnedOverlay,
+                    "enforced_signed_commits": ServerOwnedOverlay,
                     "uuid": ServerOwnedOverlay,
                     "size": ServerOwnedOverlay,
                     "owner": ServerOwnedOverlay,
@@ -499,6 +499,7 @@ public class BitbucketManifest {
                     "links": ServerOwnedOverlay,
                     "created_on": ServerOwnedOverlay,
                     "updated_on": ServerOwnedOverlay,
+                    "enforced_signed_commits": ServerOwnedOverlay,
                     "uuid": ServerOwnedOverlay,
                     "size": ServerOwnedOverlay,
                     "owner": ServerOwnedOverlay,
@@ -715,6 +716,7 @@ public class BitbucketManifest {
                     "id": ServerOwnedOverlay,
                     "author": ServerOwnedOverlay,
                     "closed_by": ServerOwnedOverlay,
+                    "closed_on": ServerOwnedOverlay,
                     "comment_count": ServerOwnedOverlay,
                     "task_count": ServerOwnedOverlay,
                     "merge_commit": ServerOwnedOverlay,
@@ -763,6 +765,7 @@ public class BitbucketManifest {
                     "id": ServerOwnedOverlay,
                     "author": ServerOwnedOverlay,
                     "closed_by": ServerOwnedOverlay,
+                    "closed_on": ServerOwnedOverlay,
                     "comment_count": ServerOwnedOverlay,
                     "task_count": ServerOwnedOverlay,
                     "merge_commit": ServerOwnedOverlay,
@@ -888,71 +891,17 @@ public class BitbucketManifest {
             # --- Search ---
             <RestSchemaActionInfo>{
                 "action": "searchWorkspace",
-                "method": "GET",
-                "path": "/workspaces/{workspace}/search/code",
-                "operation_id": "searchWorkspace",
+                "method": "POST",
+                "path": "/workspaces/{workspace}/codesearch",
                 "display_name": "Search code in a workspace",
                 "short_desc": "Search the code in a workspace's repositories",
-                "desc": "Searches the code in every repository of a workspace.\n\n"
-                    "`search_query` takes Bitbucket's code search syntax, ex: `foo lang:python` or "
-                    "`\"exact phrase\" repo:my-repo`.",
+                "desc": "Set `query.search_term` to the text to find and `query.filters` to narrow the results. "
+                    "For the next page, repeat the query with the previous response's `id` as `request_id` "
+                    "and its `pagination.next_cursor`.",
                 "groups": (GroupSearch,),
-                "field_order": ("workspace", "search_query", "page", "pagelen"),
-                "fields": PagingOverlay + {
+                "field_order": ("workspace", "query", "config", "request_id", "pagination"),
+                "fields": {
                     "workspace": WorkspaceOverlay,
-                    "search_query": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Search query",
-                        "short_desc": "Bitbucket code search syntax, ex: \"foo lang:python\"",
-                        "preselected": True,
-                    },
-                },
-            },
-            <RestSchemaActionInfo>{
-                "action": "searchAccount",
-                "method": "GET",
-                "path": "/users/{selected_user}/search/code",
-                "operation_id": "searchAccount",
-                "display_name": "Search code in a user's repositories",
-                "short_desc": "Search the code in one user's repositories",
-                "desc": "Searches the code in the repositories of one user account.",
-                "groups": (GroupSearch,),
-                "field_order": ("selected_user", "search_query", "page", "pagelen"),
-                "fields": PagingOverlay + {
-                    "selected_user": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "User",
-                        "short_desc": "The account UUID in braces, or the account ID",
-                        "preselected": True,
-                    },
-                    "search_query": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Search query",
-                        "preselected": True,
-                    },
-                },
-            },
-            <RestSchemaActionInfo>{
-                "action": "searchTeam",
-                "method": "GET",
-                "path": "/teams/{username}/search/code",
-                "operation_id": "searchTeam",
-                "display_name": "Search code in a team's repositories",
-                "short_desc": "Search the code in a team's repositories (deprecated by Bitbucket)",
-                "desc": "Searches the code in a team's repositories.\n\n"
-                    "**Bitbucket has replaced teams with workspaces**, and this endpoint is deprecated; "
-                    "use **Search Code in a Workspace** instead. It is exported because the application "
-                    "this module replaces exported it, and removing an action silently breaks whatever "
-                    "still calls it.",
-                "groups": (GroupSearch,),
-                "field_order": ("username", "search_query", "page", "pagelen"),
-                "fields": PagingOverlay + {
-                    "username": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Team",
-                        "short_desc": "The team name; teams are Bitbucket's superseded name for workspaces",
-                        "preselected": True,
-                    },
-                    "search_query": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Search query",
-                        "preselected": True,
-                    },
                 },
             },
 

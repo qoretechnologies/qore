@@ -39,7 +39,7 @@ public class LlamaParseDataProviderCommon inherits DataProvider::AbstractDataPro
                 "short_desc": "LlamaParse REST API URL",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "URL of the LlamaParse REST API.",
-                "default_value": "https://api.cloud.llamaindex.ai/api/parsing",
+                "default_value": LlamaParseRestClient::LlamaParseRestClientBase::DefaultUrl,
             },
             "restclient": <DataProviderOptionInfo>{
                 "display_name": "REST client",
@@ -90,10 +90,23 @@ public class LlamaParseDataProviderCommon inherits DataProvider::AbstractDataPro
             # the TLS client options of the tls_options option; the server's TLS certificate and host name are
             # verified unless they opt out (qore#9130)
             rest = new LlamaParseRestClient::LlamaParseRestClientIo({
-                "url": copts.url,
+                "url": LlamaParseRestClient::LlamaParseRestConnection::normalizeUrl(copts.url),
                 "apikey": copts.apikey,
             } + HttpClientIo::http_client_tls_client_options(copts.tls_options));
         }
+    }
+
+    #! Sets the logger of the data provider and of its REST client
+    /** The REST client gets the logger only if the calling code may give it to it (see
+        @ref Logger::LoggerWrapper::mayGiveLoggerTo() "LoggerWrapper::mayGiveLoggerTo()"), and keeps its logger
+        otherwise
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code tried to change the logger
+        of a data provider that its sandbox did not create (see
+        @ref Logger::LoggerWrapper::setLogger() "LoggerWrapper::setLogger()")
+    */
+    setLogger(*LoggerInterface logger) {
+        Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (rest,));
     }
 }
 
@@ -102,10 +115,9 @@ public class LlamaParseDataProviderCommon inherits DataProvider::AbstractDataPro
     the action set itself; see
     @ref LlamaParseDataProvider::LlamaParseManifest "LlamaParseManifest" for what is exported and why.
 
-    Two children are hand-written, because neither can be generated:
+    Two children are hand-written.
 
-    - \c upload-file sends a \c multipart/form-data body, which
-      @ref restschemaactionsintro "RestSchemaActions" does not support
+    - \c upload-file accepts a local file path or in-memory data
     - \c parse-document parses a document and waits for the result, where the generated
       \c parse-file returns as soon as the job is started
 
@@ -177,6 +189,9 @@ public class LlamaParseDataProvider inherits RestSchemaActions::RestSchemaAction
         }
         if (options.restclient) {
             return options.restclient;
+        }
+        if (options.url) {
+            options.url = LlamaParseRestClient::LlamaParseRestConnection::normalizeUrl(options.url);
         }
         # the TLS client options of the tls_options option; the server's TLS certificate and host name are verified
         # unless they opt out (qore#9130)

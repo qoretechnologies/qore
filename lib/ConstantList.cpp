@@ -279,7 +279,8 @@ uint64_t qore_next_constant_init_seq() {
 ConstantEntry::ConstantEntry(const QoreProgramLocation* loc, const char* n, QoreValue val, const QoreTypeInfo* ti,
         bool n_pub, bool n_init, bool n_builtin, ClassAccess n_access, QoreParseTypeInfo* pti)
         : loc(loc), name(n), typeInfo(ti), parseTypeInfo(pti), val(val), in_init(false), pub(n_pub),
-        init(n_init), builtin(n_builtin), explicit_type(ti || pti), untyped_init(false), has_init_expr(false),
+        init(n_init), builtin(n_builtin), deferred_type(pti != nullptr), explicit_type(ti || pti),
+        untyped_init(false), has_init_expr(false),
         saved_val_set(false), aot_shell_pending(false), external_stub(false), external_stub_dependent(false),
         delayed_init(false), aot_parse_shell_value_set(false), runtime_dependent(false), mod_imported(false),
         // a constant created already initialized -- every builtin -- is finished now; one that still has to
@@ -307,9 +308,9 @@ ConstantEntry::ConstantEntry(const QoreProgramLocation* loc, const char* n, Qore
 
 ConstantEntry::ConstantEntry(const ConstantEntry& old)
         : loc(old.loc), pwo(old.pwo), semantic_policy(old.semantic_policy), name(old.name),
-        typeInfo(old.typeInfo.get()), user_code(old.user_code),
+        typeInfo(old.typeInfo.get()), initializer_kind(old.initializer_kind), user_code(old.user_code),
         in_init(false), pub(old.pub), init(true), builtin(old.builtin),
-        explicit_type(old.explicit_type),
+        deferred_type(old.deferred_type), explicit_type(old.explicit_type),
         untyped_init(old.untyped_init),
         has_init_expr(old.has_init_expr),
         saved_val_set(false),
@@ -738,6 +739,36 @@ void ConstantEntry::makeExternalStubDeclaration() {
     placeholder.discard(nullptr);
 }
 
+// The class parse context is already active.  Preserve the constant's options and diagnostic context
+// just as for type resolution during parseInit().
+int ConstantEntry::parseResolveSignatureType(const QoreClass* cls) {
+    if (!parseTypeInfo) {
+        return 0;
+    }
+    DeclarationTypeParamScopeHelper scope(cls, "constant", name.c_str());
+    ParseWarnHelper pwh(pwo);
+    AOTPreloadedSourceSymbolResolutionHelper source_symbols;
+    const QoreException* prev_tail = qore_parse_exception_tail();
+    int err = parseResolveDeclaredType();
+    if (err) {
+        if (ExceptionSink* xsink = qore_program_ops(getProgram()).getParseExceptionSink()) {
+            qore_describe_init_exceptions(*xsink, prev_tail, "constant", name.c_str(), loc);
+        }
+    }
+    return err;
+}
+
+// Resolve once, in the declaration's parse context.  Either a reference to the constant or the signature of
+// its class can need the type first.  Neither needs to evaluate the initializer to determine the declared type.
+int ConstantEntry::parseResolveDeclaredType() {
+    int err = 0;
+    if (parseTypeInfo) {
+        typeInfo = QoreParseTypeInfo::resolveAndDelete(parseTypeInfo, loc, err);
+        parseTypeInfo = nullptr;
+    }
+    return err;
+}
+
 int ConstantEntry::parseInit(ClassNs ptr) {
     //printd(5, "ConstantEntry::parseInit() this: %p '%s' pub: %d init: %d in_init: %d node: %p '%s' "
     //  "class context: %p '%s' ns: %p ('%s') pub: %d\n", this, name.c_str(), pub, init, in_init, node,
@@ -754,7 +785,7 @@ int ConstantEntry::parseInit(ClassNs ptr) {
 
     ConstantEntryInitHelper ceih(*this);
 
-    if (!val.hasNode() && !parseTypeInfo) {
+    if (!val.hasNode() && !deferred_type) {
         return 0;
     }
 
@@ -792,17 +823,7 @@ int ConstantEntry::parseInit(ClassNs ptr) {
         // the exceptions that the initialization raises are those after the last one of the parse sink now: the sink
         // holds the other exceptions of the parse too
         const QoreException* prev_tail = qore_parse_exception_tail();
-        // resolve a deferred explicit declared type here (rather than eagerly in the parser) so that forward
-        // references to hashdecls/classes declared later in the same module resolve correctly; the class/namespace
-        // parse context pushed above is in scope, matching the behavior of type inference
-        if (parseTypeInfo) {
-            int resolve_err = 0;
-            typeInfo = QoreParseTypeInfo::resolveAndDelete(parseTypeInfo, loc, resolve_err);
-            parseTypeInfo = nullptr;
-            if (resolve_err) {
-                err = resolve_err;
-            }
-        }
+        err = parseResolveDeclaredType();
 
         const QoreTypeInfo* declaredTypeInfo = explicit_type ? typeInfo.get() : nullptr;
         parse_context.expected_type_info = declaredTypeInfo;
@@ -1919,6 +1940,12 @@ ConstantEntry* ConstantList::parseCreateEntry(const QoreProgramLocation* loc, co
             // a date has the type of its subtype, as a date literal does (issue #5722)
             : QoreTypeInfo::getKnownValueType(value));
     ConstantEntry* ce = new ConstantEntry(loc, name, value, ti, pub, false, false, access, parseTypeInfo);
+    // Class constants can arrive directly or via the parser's temporary member list. Capture the original
+    // initializer kind here, before either list can resolve the expression or replace it with a stub.
+    // ti can be inferred from a literal. Only the original arguments say whether a type was written.
+    if (!typeInfo && !parseTypeInfo) {
+        ce->initializer_kind = value.getTypeName();
+    }
     if (parsingExternalStubDeclarations()) {
         ce->makeExternalStubDeclaration();
     }
@@ -2242,27 +2269,15 @@ void ConstantList::parseAdd(const QoreProgramLocation* loc, const std::string& n
         return;
     }
 
-    // when an explicit declared type is deferred (parseTypeInfo set), do not infer the type from the value here;
-    // keep typeInfo null and let ConstantEntry::parseInit() resolve parseTypeInfo when hashdecls/classes are committed
-    const QoreTypeInfo* ti = parseTypeInfo
-        ? typeInfo
-        : (typeInfo || (val.hasNode() && val.getInternalNode()->needs_eval()) ? typeInfo
-            // a date has the type of its subtype, as a date literal does (issue #5722)
-            : QoreTypeInfo::getKnownValueType(val));
-    ConstantEntry* ce = new ConstantEntry(loc, name.c_str(), val, ti, false, false, false, access, parseTypeInfo);
-    if (parsingExternalStubDeclarations()) {
-        ce->makeExternalStubDeclaration();
-    }
+    ConstantEntry* ce = parseCreateEntry(loc, name.c_str(), val, typeInfo, false, access, parseTypeInfo);
     cnemap.append(cnemap_t::value_type(ce->getName(), ce));
 }
 
 int ConstantList::parseInit() {
     int err = 0;
-    for (cnemap_t::iterator i = cnemap.begin(), e = cnemap.end(); i != e; ++i) {
-        //printd(5, "ConstantList::parseInit() this: %p '%s' %p (class: %p '%s' ns: %p '%s')\n", this, i->first,
-        //  i->second->node, ptr.getClass(), ptr.getClass() ? ptr.getClass()->name.c_str() : "n/a", ptr.getNs(),
-        //  ptr.getNs() ? ptr.getNs()->name.c_str() : "n/a");
-        if (i->second->parseInit(ptr) && !err) {
+    // by index: constants can be appended meanwhile, which are initialized already
+    for (size_t i = 0, e = cnemap.size(); i < e; ++i) {
+        if ((cnemap.begin() + i)->second->parseInit(ptr) && !err) {
             err = -1;
         }
     }
@@ -2356,9 +2371,10 @@ QoreHashNode* ConstantList::getInfo() {
     return h.release();
 }
 
-void ConstantList::parseRemove(const char* name, ExceptionSink* xsink) {
+void ConstantList::parseTake(const char* name, std::vector<ConstantEntry*>& removed) {
     cnemap_t::iterator i = cnemap.find(name);
     if (i != cnemap.end()) {
+        removed.push_back(i->second);
         // the marking is removed with the entry, before the entry can be freed
         std::vector<const ConstantEntry*>::const_iterator ii = findInherited(i->second);
         if (ii != inherited.end()) {
@@ -2366,12 +2382,10 @@ void ConstantList::parseRemove(const char* name, ExceptionSink* xsink) {
         }
         // the key of the value in the map points into the name of the entry, which is freed with the entry: the value
         // is erased before the entry is released, so that the map never holds a key of a freed entry
-        ConstantEntry* ce = i->second;
         // the count of the initialized constants does not include the removed one any more
         if (static_cast<size_t>(i - cnemap.begin()) < runtime_init_hwm) {
             --runtime_init_hwm;
         }
         cnemap.erase(i);
-        ce->deref(xsink);
     }
 }

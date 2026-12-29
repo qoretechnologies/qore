@@ -262,6 +262,32 @@ public:
         curr->var[curr->pos].uninstantiate(xsink);
     }
 
+    //! uninstantiates \a local, a variable of the frame that runs, whose entry does not have to be the top one
+    /** The IR interpreter instantiates a variable at its first use, so a variable of an enclosing scope can be above
+        it, and an exception can leave a variable of a loop's head on the stack until its frame ends (qore#9916)
+
+        @return true if entries above the variable's were moved: a pointer to one of them is not valid any more
+    */
+    DLLLOCAL bool uninstantiate(const LocalVar* local, ExceptionSink* xsink) {
+        uninstantiateIntern();
+        LocalVarValue& var = curr->var[curr->pos];
+        if (__builtin_expect(var.local_var == local && !var.frame_boundary, 1)) {
+            var.uninstantiate(xsink);
+            return false;
+        }
+        ++curr->pos;
+        return uninstantiateBelowTop(local, xsink);
+    }
+
+    //! removes the newest entry of \a local, which is below the top of the stack, and moves those above it down by one
+    /** Searches the current frame only.  An entry that is not there is an error of the caller: an assertion in a debug
+        build, otherwise nothing is removed.
+
+        @return true if an entry was removed
+    */
+    DLLLOCAL QORE_INTERN_NOINLINE QORE_INTERN_COLD bool uninstantiateBelowTop(const LocalVar* local,
+            ExceptionSink* xsink);
+
     DLLLOCAL void uninstantiateSelf() {
         uninstantiateIntern();
         curr->var[curr->pos].uninstantiateSelf();

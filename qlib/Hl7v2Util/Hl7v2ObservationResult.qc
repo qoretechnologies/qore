@@ -28,7 +28,8 @@ public namespace Hl7v2Util {
     public const Hl7v2DefaultVersionId = "2.5.1";
 
     #! Builds an HL7 v2 ORU^R01 observation result message
-    /** @param opts message options:
+    /** @param opts message options; the options and the hashes in them can be plain or typed hashes, and a typed hash
+        needs to declare only the members that it gives:
         - \c message_control_id: required idempotency key for \c MSH-10
         - \c sending_application, \c sending_facility, \c receiving_application, \c receiving_facility:
           optional \c MSH routing fields
@@ -63,16 +64,19 @@ string msg = Hl7v2Util::hl7v2_build_oru_r01({
         @endcode
     */
     public string sub hl7v2_build_oru_r01(hash<auto> opts) {
-        string message_control_id = hl7v2RequireString(opts, "message_control_id", "ORU^R01 option");
-        hash<auto> patient = hl7v2RequireHash(opts, "patient", "ORU^R01 option");
-        list<auto> observations = hl7v2RequireNonEmptyList(opts, "observations", "ORU^R01 option");
-        hash<auto> order = exists opts.order ? hl7v2RequireHash(opts, "order", "ORU^R01 option") : {};
+        # a plain copy without the hashdecl of the options, as reading a member that a typed hash does not declare
+        # raises an exception (qore#10245); the hashes in the options are read as plain hashes with cast<hash>
+        hash<auto> h += opts;
+        string message_control_id = hl7v2RequireString(h, "message_control_id", "ORU^R01 option");
+        hash<auto> patient = hl7v2RequireHash(h, "patient", "ORU^R01 option");
+        list<auto> observations = hl7v2RequireNonEmptyList(h, "observations", "ORU^R01 option");
+        hash<auto> order = exists h.order ? hl7v2RequireHash(h, "order", "ORU^R01 option") : {};
 
-        string timestamp = exists opts.timestamp
-            ? hl7v2FormatTimestamp(opts.timestamp, "ORU^R01 option \"timestamp\"")
+        string timestamp = exists h.timestamp
+            ? hl7v2FormatTimestamp(h.timestamp, "ORU^R01 option \"timestamp\"")
             : format_date("YYYYMMDDHHmmSS", now());
-        string version_id = exists opts.version_id
-            ? hl7v2RequireString(opts, "version_id", "ORU^R01 option")
+        string version_id = exists h.version_id
+            ? hl7v2RequireString(h, "version_id", "ORU^R01 option")
             : Hl7v2DefaultVersionId;
 
         Hl7v2Base base();
@@ -81,15 +85,15 @@ string msg = Hl7v2Util::hl7v2_build_oru_r01({
             "tag": "MSH",
             "fields": (
                 Hl7v2Delimiters::DefaultEncodingCharacters,
-                hl7v2OptionalString(opts, "sending_application"),
-                hl7v2OptionalString(opts, "sending_facility"),
-                hl7v2OptionalString(opts, "receiving_application"),
-                hl7v2OptionalString(opts, "receiving_facility"),
+                hl7v2OptionalString(h, "sending_application"),
+                hl7v2OptionalString(h, "sending_facility"),
+                hl7v2OptionalString(h, "receiving_application"),
+                hl7v2OptionalString(h, "receiving_facility"),
                 timestamp,
                 "",
                 ("ORU", "R01", "ORU_R01"),
                 message_control_id,
-                hl7v2OptionalString(opts, "processing_id", "P"),
+                hl7v2OptionalString(h, "processing_id", "P"),
                 version_id
             ),
         });

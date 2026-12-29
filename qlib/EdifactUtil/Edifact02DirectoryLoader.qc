@@ -26,10 +26,36 @@
 public namespace EdifactUtil {
     #! Loader for EDIFACT directory flat files
     /** This loader expects UN/EDIFACT directory flat files to be present in a directory.
-        Until a concrete format is provided, the loader can cache raw file contents
-        for later parsing.
+        The loader reads flat directory records and the message segment table, including boxed groups.
     */
     public class EdifactDirectoryLoader {
+        #! Decode once per file. A drawing rule distinguishes a DOS directory from broken UTF-8.
+        private string readDirectoryFile(string path, *string encoding) {
+            binary data = FileLocationHandler::getBinaryFileFromLocation(path);
+            string text = binary_to_string(data, encoding ?? "UTF-8");
+            if (text.isEncodingValid()) {
+                return encoding ? convert_encoding(text, "UTF-8") : text;
+            }
+            # The legacy format uses CP850 rules and corners. Only infer the encoding for
+            # this repertoire. Other single-byte files require an explicit encoding.
+            string bytes = binary_to_string(data, "ISO-8859-1");
+            bool dos = !encoding && bytes =~ /\x{c4}(?:\x{c4}|\x{bf}|\x{d9}|\x{c1})/;
+            int n = 0;
+            foreach string line in (bytes.split("\n")) {
+                ++n;
+                if (dos ? line =~ /[^\x00-\x7f\x{91}\x{92}\x{b3}\x{bf}\x{c1}\x{c4}\x{d9}\x{e4}\x{e8}\x{e9}\x{f1}\x{f3}\x{fc}]/
+                        : !binary_to_string(binary(line), encoding ?? "UTF-8").isEncodingValid()) {
+                    throw "EDIFACT-DIR-ERROR", sprintf("%s line %d: invalid directory encoding",
+                        get_masked_url(path), n);
+                }
+            }
+            # Splitting on a single LF byte can hide an invalid multibyte sequence.
+            if (!dos) {
+                throw "EDIFACT-DIR-ERROR", sprintf("%s: invalid directory encoding", get_masked_url(path));
+            }
+            return convert_encoding(binary_to_string(data, "CP850"), "UTF-8");
+        }
+
         private int parseMaxToken(string token) {
             if (token.lwr() == "n") {
                 return -1;
@@ -80,7 +106,7 @@ public namespace EdifactUtil {
             return NOTHING;
         }
 
-        private hash<string, string> loadRawFiles(string dir, list<string> files) {
+        private hash<string, string> loadRawFiles(string dir, list<string> files, *string encoding) {
             hash<string, string> out = {};
             foreach string name in (files) {
                 # only a file can be read: a directory with the name (EDMD) is not
@@ -89,7 +115,7 @@ public namespace EdifactUtil {
                     path = findFileByPrefix(dir, name);
                 }
                 if (path) {
-                    string contents = FileLocationHandler::getTextFileFromLocation(path);
+                    string contents = readDirectoryFile(path, encoding);
                     out{name} = contents;
                 }
             }
@@ -104,7 +130,7 @@ public namespace EdifactUtil {
         }
 
         private hash<string, hash<EdifactMessageDef>> parseMessagesFromEdmdDir(string dir, string release,
-                bool strict = False) {
+                bool strict = False, *string encoding) {
             hash<string, hash<EdifactMessageDef>> msgs = new hash<string, hash<EdifactMessageDef>>();
             Dir d();
             d.chdir(dir);
@@ -114,36 +140,24 @@ public namespace EdifactUtil {
                     continue;
                 }
                 string path = resolvePath(dir, entry);
-                string contents = FileLocationHandler::getTextFileFromLocation(path);
-                *hash<EdifactMessageDef> msg = parseMessageFromEdmd(contents, strict);
+                string contents = readDirectoryFile(path, encoding);
+                *hash<EdifactMessageDef> msg;
+                try {
+                    msg = parseMessageFromEdmd(contents, strict);
+                } catch (hash<ExceptionInfo> ex) {
+                    if (ex.err != "EDIFACT-EDMD-ERROR") {
+                        rethrow;
+                    }
+                    throw ex.err, sprintf("%s: %s", get_masked_url(path), ex.desc);
+                }
                 if (msg) {
                     msgs{msg.type} = msg;
-                } else if (strict) {
+                } else {
                     # the path is given with any password masked (qore#9022)
                     throw "EDIFACT-EDMD-ERROR", sprintf("invalid EDMD message file: %y", get_masked_url(path));
                 }
             }
             return msgs;
-        }
-
-        private list<hash<EdifactMessageNode>> applyMessageStatus(
-                list<hash<EdifactMessageNode>> nodes, hash<string, hash<auto>> status_map) {
-            for (int i = 0; i < nodes.size(); i++) {
-                hash<EdifactMessageNode> node = nodes[i];
-                if (node.pos && status_map{node.pos}) {
-                    node.status = status_map{node.pos}.status;
-                    node.min = status_map{node.pos}.min;
-                    node.max = status_map{node.pos}.max;
-                    if (!node.name && status_map{node.pos}.name) {
-                        node.name = status_map{node.pos}.name;
-                    }
-                }
-                if (node.children.size()) {
-                    node.children = applyMessageStatus(node.children, status_map);
-                }
-                nodes[i] = node;
-            }
-            return nodes;
         }
 
         private int getNodeChildrenCount(list<hash<EdifactMessageNode>> nodes, list<int> path) {
@@ -183,7 +197,7 @@ public namespace EdifactUtil {
                 if (!in_index) {
                     continue;
                 }
-                *list m = (line =~ x/^\s*([A-Z0-9]{3})\s+(.+?)\s*$/);
+                *list m = (line =~ x/^\s*(?:[+*#|X-]\s+)?([A-Z0-9]{3})\s+(.+?)\s*$/);
                 if (m) {
                     index += {"tag": m[0], "name": trim(m[1])};
                 }
@@ -191,76 +205,83 @@ public namespace EdifactUtil {
             return index;
         }
 
-        private list<hash<EdifactMessageNode>> parseStructureFromSegmentTable(list<string> lines, bool strict = False) {
+        #! The table supplies every position and cardinality. Plain tables can give the nesting
+        #! in the clarification instead, while a boxed table closes groups after its last child.
+        private list<hash<EdifactMessageNode>> parseStructureFromSegmentTable(list<string> lines,
+                hash<string, int> indents, bool strict) {
             list<hash<EdifactMessageNode>> root = ();
             list<hash<auto>> stack = ();
-            bool in_table = False;
+            # The table of contents can mention the section before the actual table.
+            int start = lines.size();
+            while (start && lines[start - 1].find("Segment table") == -1) {
+                --start;
+            }
+            if (!start) {
+                return root;
+            }
             bool header_found = False;
-
-            foreach string raw in (lines) {
-                string line = sanitizeLine(raw);
-                if (line.find("Segment table") != -1) {
-                    in_table = True;
-                    continue;
-                }
-                if (line =~ /^\s*4\.[4-9]/ || line =~ /^\s*5\./) {
-                    in_table = False;
-                }
-                if (!in_table) {
-                    continue;
+            bool boxed = False;
+            hash<string, bool> seen();
+            for (int i = start; i < lines.size(); ++i) {
+                int n = i + 1;
+                string line = sanitizeLine(lines[i]);
+                if (line =~ /^\s*(?:4\.[4-9]|5\.)/) {
+                    break;
                 }
                 if (strict && line.find("\t") != -1) {
-                    throw "EDIFACT-EDMD-ERROR", "tab indentation not allowed in segment table";
+                    throw "EDIFACT-EDMD-ERROR", sprintf("line %d: tab indentation not allowed in segment table", n);
                 }
                 if (line.find("Pos") != -1 && line.find("Tag") != -1 && line.find("Name") != -1) {
                     header_found = True;
                     continue;
                 }
-                *list m = (line =~ x/^\s*(\d{4})(\s+)(.+)$/);
-                if (!m) {
-                    if (header_found && line =~ x/^\s+\S/) {
-                        # ignore wrapped/continued lines in segment table
-                        continue;
+                if (line !~ /^\s*[0-9]/) {
+                    if (header_found && line =~ /\s[MC]\s+(\d+|n)[─┐│┘┤┴ ]*$/) {
+                        throw "EDIFACT-EDMD-ERROR", sprintf("line %d: invalid position", n);
                     }
                     continue;
                 }
+                # Wrapped names can have vertical group lines on both physical rows.
+                if (line !~ /[MC]\s+(\d+|n)[─┐│┘┤┴ ]*$/ && i + 1 < lines.size()
+                        && lines[i + 1] =~ /^\s{5,}\S/) {
+                    line =~ s/[ │]+$//;
+                    line += " " + trim(lines[++i]);
+                }
+                *list m = (line =~ x/^\s*(\d{4,5})(\s+(?:[+*#|X-]\s+)?)(.+?)[\s─]+([MC])\s+(\d+|n)([─┐│┘┤┴ ]*)$/);
+                if (!m) {
+                    throw "EDIFACT-EDMD-ERROR", sprintf("line %d: invalid row, no segment structure found", n);
+                }
                 if (strict && !header_found) {
-                    throw "EDIFACT-EDMD-ERROR", "missing segment table header";
+                    throw "EDIFACT-EDMD-ERROR", sprintf("line %d: missing segment table header", n);
                 }
-                int pos = int(m[0]);
-                int indent = m[1].size();
-                string rest = m[2];
-
-                *hash<EdifactMessageNode> node;
-                if (*list gm = (rest =~ x/^Segment group\s+(\d+)(?:\s*:\s*(.+?)|\s+([A-Z0-9].+?))?\s+[MC]\s+\d+\s*$/)) {
-                    string gid = "SG" + gm[0];
-                    *string gname = gm[1] ?? gm[2];
-                    node = <EdifactMessageNode>{
-                        "kind": "group",
-                        "id": gid,
-                        "pos": sprintf("%04d", pos),
-                        "name": gname ? trim(gname) : NOTHING,
-                        "status": "C",
-                        "min": 0,
-                        "max": 0,
-                        "children": (),
-                    };
-                } else if (*list sm = (rest =~ x/^([A-Z0-9]{3})\s+(.+?)\s+[MC]\s+\d+\s*$/)) {
-                    node = <EdifactMessageNode>{
-                        "kind": "segment",
-                        "id": sm[0],
-                        "pos": sprintf("%04d", pos),
-                        "name": trim(sm[1]),
-                        "status": "C",
-                        "min": 0,
-                        "max": 0,
-                        "children": (),
-                    };
+                string pos = m[0];
+                if (seen{pos}) {
+                    throw "EDIFACT-EDMD-ERROR", sprintf("line %d: duplicate position %s", n, pos);
+                }
+                seen{pos} = True;
+                int indent = indents{pos} ?? m[1].size();
+                string tail = trim(m[5] ?? "") ?? "";
+                boxed = boxed || tail.size() > 0;
+                string id;
+                string name;
+                bool group = False;
+                if (*list gm = (m[2] =~ x/^[─-]*\s*Segment group\s+(\d+)(?:\s*:?\s+(.+))?$/)) {
+                    group = True;
+                    id = "SG" + gm[0];
+                    name = gm[1] ?? ("Segment group " + gm[0]);
+                } else if (*list sm = (m[2] =~ x/^([A-Z0-9]{3})\s+(.+)$/)) {
+                    id = sm[0];
+                    name = sm[1];
                 } else {
-                    continue;
+                    throw "EDIFACT-EDMD-ERROR", sprintf("line %d: invalid tag or segment group", n);
                 }
-
-                while (stack && stack.last().indent >= indent) {
+                hash<EdifactMessageNode> node = <EdifactMessageNode>{
+                    "kind": group ? "group" : "segment",
+                    "id": id, "name": name, "pos": pos,
+                    "status": m[3], "min": m[3] == "M" ? 1 : 0,
+                    "max": parseMaxToken(m[4]), "children": (),
+                };
+                while (!boxed && stack && stack.last().indent >= indent) {
                     pop stack;
                 }
                 list<int> current_path;
@@ -273,11 +294,25 @@ public namespace EdifactUtil {
                     root += node;
                     current_path = (root.size() - 1,);
                 }
-                if (node.kind == "group") {
+                if (group) {
                     stack += {"indent": indent, "path": current_path};
                 }
+                for (int j = 0; j < tail.length(); ++j) {
+                    string ch = tail[j];
+                    if (ch == "┘" || ch == "┴") {
+                        if (!stack) {
+                            throw "EDIFACT-EDMD-ERROR", sprintf("line %d: unmatched group end", n);
+                        }
+                        pop stack;
+                    }
+                }
             }
-
+            if (!root && header_found) {
+                throw "EDIFACT-EDMD-ERROR", sprintf("line %d: no segment structure found", start);
+            }
+            if (boxed && stack) {
+                throw "EDIFACT-EDMD-ERROR", sprintf("line %d: unclosed segment group", lines.size());
+            }
             return root;
         }
 
@@ -312,15 +347,13 @@ public namespace EdifactUtil {
             }
 
             if (!msg_type) {
-                if (strict) {
-                    throw "EDIFACT-EDMD-ERROR", "missing Message Type header";
-                }
-                return NOTHING;
+                throw "EDIFACT-EDMD-ERROR", "line 1: missing Message Type header";
             }
 
             list<hash<EdifactMessageNode>> root = ();
             list<hash<auto>> stack = ();
 
+            hash<string, int> indents();
             bool in_clarif = False;
             foreach string raw in (lines) {
                 string line = sanitizeLine(raw);
@@ -334,11 +367,12 @@ public namespace EdifactUtil {
                 if (!in_clarif) {
                     continue;
                 }
-                *list m = (line =~ x/^\s*(\d{4})(\s+)(.+)$/);
+                *list m = (line =~ x/^\s*(\d{4,5})(\s+(?:[+*#|X-]\s+)?)(.+)$/);
                 if (!m) {
                     continue;
                 }
-                int pos = int(m[0]);
+                string pos = m[0];
+                indents{pos} = m[1].size();
                 int indent = m[1].size();
                 string rest = m[2];
 
@@ -349,7 +383,7 @@ public namespace EdifactUtil {
                     node = <EdifactMessageNode>{
                         "kind": "group",
                         "id": gid,
-                        "pos": sprintf("%04d", pos),
+                        "pos": pos,
                         "name": gname ? trim(gname) : NOTHING,
                         "status": "C",
                         "min": 0,
@@ -360,7 +394,7 @@ public namespace EdifactUtil {
                     node = <EdifactMessageNode>{
                         "kind": "segment",
                         "id": sm[0],
-                        "pos": sprintf("%04d", pos),
+                        "pos": pos,
                         "name": trim(sm[1]),
                         "status": "C",
                         "min": 0,
@@ -389,68 +423,13 @@ public namespace EdifactUtil {
                 }
             }
 
-            if (!root.size()) {
-                root = parseStructureFromSegmentTable(lines, strict);
+            list<hash<EdifactMessageNode>> table = parseStructureFromSegmentTable(lines, indents, strict);
+            if (table) {
+                root = table;
             }
-            if (strict && !root.size()) {
-                throw "EDIFACT-EDMD-ERROR", sprintf("no segment structure found for message %y", msg_type);
-            }
-
-            hash<string, hash<auto>> status_map = {};
-            bool in_table = False;
-            bool header_found = False;
-            foreach string raw in (lines) {
-                string line = sanitizeLine(raw);
-                if (line.find("Segment table") != -1) {
-                    in_table = True;
-                    continue;
-                }
-                if (line =~ /^\s*4\.[4-9]/ || line =~ /^\s*5\./) {
-                    in_table = False;
-                }
-                if (!in_table) {
-                    continue;
-                }
-                if (strict && line.find("\t") != -1) {
-                    throw "EDIFACT-EDMD-ERROR", "tab indentation not allowed in segment table";
-                }
-                if (line.find("Pos") != -1 && line.find("Tag") != -1 && line.find("Name") != -1) {
-                    header_found = True;
-                    continue;
-                }
-                if (*list gm = (line =~ x/^\s*(\d{4}).*Segment group\s+(\d+)(?:\s*:\s*(.+?)|\s+([A-Z0-9].+?))?\s+([MC])\s+(\d+|n)\s*$/i)) {
-                    if (strict && !header_found) {
-                        throw "EDIFACT-EDMD-ERROR", "missing segment table header";
-                    }
-                    string pos = gm[0];
-                    *string gname = gm[2] ?? gm[3];
-                    if (gname) {
-                        gname = trim(gname);
-                    }
-                    status_map{pos} = {
-                        "status": gm[4],
-                        "min": gm[4] == "M" ? 1 : 0,
-                        "max": parseMaxToken(gm[5]),
-                        "name": gname ?? ("Segment group " + gm[1]),
-                    };
-                    continue;
-                }
-                if (*list sm = (line =~ x/^\s*(\d{4})\s+([A-Z0-9]{3})\s+(.+?)\s+([MC])\s+(\d+|n)\s*$/i)) {
-                    if (strict && !header_found) {
-                        throw "EDIFACT-EDMD-ERROR", "missing segment table header";
-                    }
-                    string pos = sm[0];
-                    status_map{pos} = {
-                        "status": sm[3],
-                        "min": sm[3] == "M" ? 1 : 0,
-                        "max": parseMaxToken(sm[4]),
-                        "name": trim(sm[2]),
-                    };
-                }
-            }
-
-            if (status_map.size()) {
-                root = applyMessageStatus(root, status_map);
+            if (!root) {
+                throw "EDIFACT-EDMD-ERROR", sprintf("line %d: no segment structure found for message %y",
+                    lines.size(), msg_type);
             }
             if (strict && root.size()) {
                 validateStructure(root);
@@ -493,7 +472,7 @@ public namespace EdifactUtil {
                 if (!line.size()) {
                     continue;
                 }
-                if (*list m = (line =~ x/^\s*(\d{4})\s+(.+?)(?:\s+\[[A-Z]\])?\s*$/)) {
+                if (*list m = (line =~ x/^[ +*#|X-]{0,5}(\d{4})\s+(.+?)(?:\s+\[[A-Z]\])?\s*$/)) {
                     current_element = m[0];
                     out{current_element} = {
                         "codes": {},
@@ -509,15 +488,15 @@ public namespace EdifactUtil {
                     out{current_element}.desc = m[0];
                     continue;
                 }
-                if (line =~ x/^\s*Repr:\s*/) {
+                if (line =~ /^\s*Repr:\s*/) {
                     continue;
                 }
-                if (*list m = (line =~ x/^\s{1,5}([A-Za-z0-9]{1,17})\s+(.+?)\s*$/)) {
+                if (*list m = (line =~ x/^[ +*#|X-]{0,4}\s([A-Za-z0-9]{1,17})\s+(.+?)\s*$/)) {
                     current_code = m[0];
                     out{current_element}.codes{current_code} = m[1];
                     continue;
                 }
-                if (current_code && line =~ x/^\s{10,}\S/) {
+                if (current_code && line =~ /^\s{10,}\S/) {
                     out{current_element}.codes{current_code} += " " + trim(line);
                 }
             }
@@ -544,22 +523,59 @@ public namespace EdifactUtil {
             return NOTHING;
         }
 
-        private parseElementsFromEDED(EdifactSchema schema, string contents) {
+        #! A single length is exact. Two dots introduce an upper bound.
+        private hash<auto> representation(string text, string path, int n) {
+            *list m = (text =~ x/^(an|a|n)(\.\.)?([0-9]+)$/i);
+            if (!m || !int(m[2])) {
+                throw "EDIFACT-DIR-ERROR", sprintf("%s line %d: invalid representation", get_masked_url(path), n);
+            }
+            return {"type": m[0], "min_length": m[1] ? 0 : int(m[2]), "max_length": int(m[2])};
+        }
+
+        #! Join continuations only while the numbered part lacks its status and cardinality.
+        private list<string> partLines(string contents) {
+            list<string> lines = contents.split("\n");
+            for (int i = 0; i < lines.size(); ++i) {
+                string line = sanitizeLine(lines[i]);
+                if (line !~ /^ {0,3}\d{3}\s/) {
+                    continue;
+                }
+                int start = i;
+                while (line !~ /\s[MC]\s+\S+(?:\s+\S+)?\s*$/ && i + 1 < lines.size()
+                        && lines[i + 1] =~ /^\s{5,}\S/) {
+                    line += " " + trim(lines[++i]);
+                    lines[i] = "";
+                }
+                lines[start] = line;
+            }
+            return lines;
+        }
+
+        private parseElementsFromEDED(EdifactSchema schema, string contents, string path) {
             list<string> lines = contents.split("\n");
             *hash<EdifactElementDef> current;
             string desc;
+            int desc_line = -1;
+            int n = 0;
+            int header = 0;
             foreach string raw in (lines) {
+                ++n;
                 string line = sanitizeLine(raw);
                 if (!line.size()) {
                     continue;
                 }
-                if (*list m = (line =~ x/^\s*(\d{4})\s+(.+?)(?:\s+\[[A-Z]\])?\s*$/)) {
+                if (*list m = (line =~ x/^\s*[+*#|X-]?\s*(\d{4})\s+(.+?)(?:\s+\[[A-Z]\])?\s*$/)) {
                     if (current) {
+                        if (!current.type) {
+                            throw "EDIFACT-DIR-ERROR", sprintf("%s line %d: missing representation",
+                                get_masked_url(path), header);
+                        }
                         if (desc) {
                             current.desc = desc;
                         }
                         schema.element_defs{current.id} = current;
                     }
+                    header = n;
                     current = <EdifactElementDef>{
                         "id": m[0],
                         "name": trim(m[1]),
@@ -575,19 +591,26 @@ public namespace EdifactUtil {
                 }
                 if (*list m = (line =~ x/^\s*Desc:\s*(.+)$/)) {
                     desc = m[0];
+                    desc_line = n;
                     continue;
                 }
-                if (*list m = (line =~ x/^\s*Repr:\s*([a-z]+)\.\.([0-9]+)\s*$/i)) {
-                    current.type = m[0];
-                    current.min_length = 0;
-                    current.max_length = int(m[1]);
+                if (*list m = (line =~ x/^\s*Repr:\s*(.*)$/i)) {
+                    hash<auto> rep = representation(trim(m[0]), path, n);
+                    current.type = rep.type;
+                    current.min_length = rep.min_length;
+                    current.max_length = rep.max_length;
                     continue;
                 }
-                if (desc && line =~ x/^\s{5,}\S/) {
+                if (desc && desc_line == n - 1 && line =~ /^\s{5,}\S/ && line !~ /^\s*\w+:/) {
+                    desc_line = n;
                     desc += " " + trim(line);
                 }
             }
             if (current) {
+                if (!current.type) {
+                    throw "EDIFACT-DIR-ERROR", sprintf("%s line %d: missing representation",
+                        get_masked_url(path), header);
+                }
                 if (desc) {
                     current.desc = desc;
                 }
@@ -595,16 +618,19 @@ public namespace EdifactUtil {
             }
         }
 
-        private parseCompositesFromEDCD(EdifactSchema schema, string contents) {
-            list<string> lines = contents.split("\n");
+        private parseCompositesFromEDCD(EdifactSchema schema, string contents, string path) {
+            list<string> lines = partLines(contents);
             *hash<EdifactCompositeDef> current;
             string desc;
+            int desc_line = -1;
+            int n = 0;
             foreach string raw in (lines) {
+                ++n;
                 string line = sanitizeLine(raw);
                 if (!line.size()) {
                     continue;
                 }
-                if (*list m = (line =~ x/^\s*(C\d{3})\s+(.+?)\s*$/)) {
+                if (*list m = (line =~ x/^\s*[+*#|X-]?\s*(C\d{3})\s+(.+?)\s*$/)) {
                     if (current) {
                         if (desc) {
                             current.desc = desc;
@@ -624,9 +650,11 @@ public namespace EdifactUtil {
                 }
                 if (*list m = (line =~ x/^\s*Desc:\s*(.+)$/)) {
                     desc = m[0];
+                    desc_line = n;
                     continue;
                 }
-                if (*list m = (line =~ x/^\s*(\d{3})\s+(\d{4})\s+(.+?)\s+([MC])\s+([a-z]+)\.\.([0-9]+)\s*$/i)) {
+                if (*list m = (line =~ x/^\s*(\d{3})[ +*#|X-]+(\d{4})\s+(.+?)\s+([MC])\s+(\S+)\s*$/i)) {
+                    @discard(representation(m[4], path, n));
                     current.components += <EdifactComponentDef>{
                         "id": m[1],
                         "status": m[3],
@@ -636,7 +664,12 @@ public namespace EdifactUtil {
                     };
                     continue;
                 }
-                if (desc && line =~ x/^\s{5,}\S/) {
+                if (line =~ /^ {0,3}\d{3}\s/) {
+                    throw "EDIFACT-DIR-ERROR", sprintf("%s line %d: invalid component or segment element",
+                        get_masked_url(path), n);
+                }
+                if (desc && desc_line == n - 1 && line =~ /^\s{5,}\S/ && line !~ /^\s*\w+:/) {
+                    desc_line = n;
                     desc += " " + trim(line);
                 }
             }
@@ -648,16 +681,19 @@ public namespace EdifactUtil {
             }
         }
 
-        private parseSegmentsFromEDSD(EdifactSchema schema, string contents) {
-            list<string> lines = contents.split("\n");
+        private parseSegmentsFromEDSD(EdifactSchema schema, string contents, string path) {
+            list<string> lines = partLines(contents);
             *hash<EdifactSegmentDef> current;
             string desc;
+            int desc_line = -1;
+            int n = 0;
             foreach string raw in (lines) {
+                ++n;
                 string line = sanitizeLine(raw);
                 if (!line.size()) {
                     continue;
                 }
-                if (*list m = (line =~ x/^\s*([A-Z]{3})\s+(.+?)\s*$/)) {
+                if (*list m = (line =~ x/^\s*(?:[+*#|X-]\s+)?([A-Z]{3})\s+(.+?)\s*$/)) {
                     if (current) {
                         if (desc) {
                             current.desc = desc;
@@ -677,9 +713,13 @@ public namespace EdifactUtil {
                 }
                 if (*list m = (line =~ x/^\s*Function:\s*(.+)$/)) {
                     desc = m[0];
+                    desc_line = n;
                     continue;
                 }
-                if (*list m = (line =~ x/^\s*(\d{3})\s+([A-Z0-9]{4})\s+(.+?)\s+([MC])\s+(\d+)(?:\s+([a-z]+)\.\.([0-9]+))?\s*$/i)) {
+                if (*list m = (line =~ x/^\s*(\d{3})[ +*#|X-]+([A-Z0-9]{4})\s+(.+?)\s+([MC])\s+(\d+)(?:\s+(\S+))?\s*$/i)) {
+                    if (m[5]) {
+                        @discard(representation(m[5], path, n));
+                    }
                     current.segment_elements += <EdifactSegmentElementDef>{
                         "id": m[1],
                         "status": m[3],
@@ -690,7 +730,12 @@ public namespace EdifactUtil {
                     };
                     continue;
                 }
-                if (desc && line =~ x/^\s{5,}\S/) {
+                if (line =~ /^ {0,3}\d{3}\s/) {
+                    throw "EDIFACT-DIR-ERROR", sprintf("%s line %d: invalid component or segment element",
+                        get_masked_url(path), n);
+                }
+                if (desc && desc_line == n - 1 && line =~ /^\s{5,}\S/ && line !~ /^\s*\w+:/) {
+                    desc_line = n;
                     desc += " " + trim(line);
                 }
             }
@@ -706,6 +751,9 @@ public namespace EdifactUtil {
         /** @param dir directory path containing EDIFACT directory files
             @param release release identifier (ex: "D01B")
             @param opts options:
+                - encoding: character encoding for the whole file. By default valid UTF-8 is preserved.
+                  A DOS directory with box drawing and the legacy directory character repertoire falls
+                  back to CP850. For other encodings give an explicit name such as ISO-8859-1.
                 - files: list of file names to read
                 - raw_storage: "paths" (default: the paths of the files) or "contents" (the contents of the files);
                   a name that is not that of a file or directory in \a dir is that of the first file whose name is
@@ -718,18 +766,23 @@ public namespace EdifactUtil {
         */
         EdifactSchema loadFromFlatDir(string dir, string release, *hash<auto> opts) {
             check_caller_file_access(sprintf("the EDIFACT directory %y", dir));
+            if (!is_dir(dir)) {
+                throw "EDIFACT-DIR-ERROR", sprintf("directory not found: %s", get_masked_url(dir));
+            }
             list<string> files = opts.files ?? ("EDMD", "EDSD", "EDCD", "EDED", "EDCL");
             string raw_storage = opts.raw_storage ?? "paths";
             bool do_parse = opts.parse ?? True;
+            *string encoding = opts.encoding;
             EdifactSchema schema(release);
             schema.meta.source = "flat-dir";
+            schema.meta.loader_version = DirectoryLoaderVersion;
             schema.meta.release = release;
             schema.meta.source_dir = dir;
             schema.meta.raw_storage = raw_storage;
             schema.meta.parsed = False;
 
             if (raw_storage == "contents") {
-                schema.raw.files = loadRawFiles(dir, files);
+                schema.raw.files = loadRawFiles(dir, files, encoding);
             } else if (raw_storage == "paths") {
                 hash<string, string> paths = {};
                 foreach string name in (files) {
@@ -760,26 +813,26 @@ public namespace EdifactUtil {
                     }
                 }
                 if (eded_path) {
-                    parseElementsFromEDED(schema, FileLocationHandler::getTextFileFromLocation(eded_path));
+                    parseElementsFromEDED(schema, readDirectoryFile(eded_path, encoding), eded_path);
                 }
                 if (edcd_path) {
-                    parseCompositesFromEDCD(schema, FileLocationHandler::getTextFileFromLocation(edcd_path));
+                    parseCompositesFromEDCD(schema, readDirectoryFile(edcd_path, encoding), edcd_path);
                 }
                 if (edsd_path) {
-                    parseSegmentsFromEDSD(schema, FileLocationHandler::getTextFileFromLocation(edsd_path));
+                    parseSegmentsFromEDSD(schema, readDirectoryFile(edsd_path, encoding), edsd_path);
                 }
                 if (edmd_dir) {
                     bool strict_edmd = opts.strict ?? False;
-                    schema.message_defs = parseMessagesFromEdmdDir(edmd_dir, release, strict_edmd);
+                    schema.message_defs = parseMessagesFromEdmdDir(edmd_dir, release, strict_edmd, encoding);
                 }
                 if (edcl_path) {
                     schema.codelists.edcl = parseCodelistsFromEdcl(
-                        FileLocationHandler::getTextFileFromLocation(edcl_path)
+                        readDirectoryFile(edcl_path, encoding)
                     );
                 }
                 if (uncl_path) {
                     schema.codelists.uncl = parseCodelistsFromUncl(
-                        FileLocationHandler::getTextFileFromLocation(uncl_path)
+                        readDirectoryFile(uncl_path, encoding)
                     );
                 }
                 schema.meta.parsed = True;
@@ -805,6 +858,12 @@ public namespace EdifactUtil {
                 schema.meta.parsed_files = parsed_files;
             }
 
+            if (do_parse ? !schema.element_defs && !schema.segment_defs && !schema.composite_defs
+                    && !schema.message_defs && !schema.codelists.uncl && !schema.codelists.edcl
+                    : !schema.raw.files) {
+                throw "EDIFACT-DIR-ERROR", sprintf("no directory records for release %y in %s",
+                    release, get_masked_url(dir));
+            }
             return schema;
         }
     }

@@ -20,7 +20,62 @@ public class IndexedDataProviderInfoTest inherits QUnit::Test {
         addTestCase("empty and unset members are kept", \emptyAndUnsetMembers());
         addTestCase("a type that cannot be described without its provider is not restored", \unrestorableType());
         addTestCase("the internal flag of an expression is kept", \internalExpression());
+        addTestCase("without type tables, each type is described in full", \noTables());
+        addTestCase("with type tables, each type is described once", \tablesForm());
+        addTestCase("types are restored from their type tables", \tablesRestored());
+        addTestCase("the size of type tables follows the number of types", \tablesSize());
+        addTestCase("a description gets only the part of the table that it needs", \builderDescription());
+        addTestCase("the records of a union are in its table", \unionDescription());
+        addTestCase("the record type of other fields is in the table", \otherFieldsDescription());
         set_return_value(main());
+    }
+
+    #! Returns two record types that refer to each other, and one that refers to none
+    private static hash<string, HashDataType> getLinkedTypes() {
+        HashDataType order("QoreTestOrder");
+        HashDataType customer("QoreTestCustomer");
+        order.addField(new QoreDataField("id", "the order's ID", AbstractDataProviderTypeMap."int"));
+        order.addField(new QoreDataField("customer", "the order's customer", customer));
+        customer.addField(new QoreDataField("name", "the customer's name", AbstractDataProviderTypeMap."string"));
+        customer.addField(new QoreDataField("orders", "the customer's orders",
+            new ListDataType("list<QoreTestOrder>", order, True)));
+        HashDataType address("QoreTestAddress");
+        address.addField(new QoreDataField("city", "the city", AbstractDataProviderTypeMap."string"));
+        return {"order": order, "customer": customer, "address": address};
+    }
+
+    #! Returns data provider info whose options, events and messages have the given types
+    private static hash<DataProviderInfo> getInfo(hash<string, HashDataType> types) {
+        hash<string, hash<DataProviderOptionInfo>> options = map {$1.key: <DataProviderOptionInfo>{
+            "display_name": $1.key,
+            "short_desc": $1.key,
+            "desc": $1.key,
+            "type": ($1.value, AbstractDataProviderTypeMap."string"),
+        }}, types.pairIterator();
+        hash<string, hash<DataProviderMessageInfo>> messages = map {$1.key: <DataProviderMessageInfo>{
+            "desc": $1.key,
+            "type": $1.value,
+        }}, types.pairIterator();
+        return <DataProviderInfo>{
+            "name": "test",
+            "display_name": "Test",
+            "type": "QoreTestDataProvider",
+            "create_options": options,
+            "expressions": {"==": DataProviderGenericExpressions."=="},
+            "events": messages,
+            "messages": messages,
+        };
+    }
+
+    #! Returns the number of type descriptions in a description, without those in its type table
+    private static int countTypes(*hash<DataTypeInfo> info) {
+        if (!info) {
+            return 0;
+        }
+        int rv = 1 + countTypes(info.element_type) + countTypes(info.default_field_type_info);
+        map rv += countTypes($1.type), info.fields.iterator();
+        map rv += countTypes($1), info.union_types;
+        return rv;
     }
 
     #! Returns data provider info with every kind of type-bearing member
@@ -214,5 +269,207 @@ public class IndexedDataProviderInfoTest inherits QUnit::Test {
             $1.key != "internal";
         assertFalse(old.hasKey("internal"));
         assertEq(False, cast<hash<IndexedDataProviderExpressionInfo>>(old).internal);
+    }
+
+    #! Returns a value without the unique keys that are different in another value of the same form
+    private static auto withoutChangedKeys(auto v, auto other) {
+        switch (v.typeCode()) {
+            case NT_HASH:
+                return map {$1.key: withoutChangedKeys($1.value, other{$1.key})}, v.pairIterator(),
+                    $1.key != "unique_key" || $1.value == other.unique_key;
+            case NT_LIST:
+                return map withoutChangedKeys($1, other[$#]), v;
+        }
+        return v;
+    }
+
+    #! Without the argument the info is the same as before it was added: the description of each type by getInfo()
+    noTables() {
+        hash<DataProviderInfo> info = getInfo(getLinkedTypes());
+        hash<IndexedDataProviderInfo> indexed = DataProvider::getIndexedInfo(info);
+        # some generic types are created for each call, so their unique keys differ in each answer; without the argument
+        # and with False, everything is the same except the keys that differ between two calls without the argument
+        hash<IndexedDataProviderInfo> again = DataProvider::getIndexedInfo(info);
+        string expected = make_json(withoutChangedKeys(again, indexed));
+        assertEq(expected, make_json(withoutChangedKeys(indexed, again)));
+        assertEq(expected, make_json(withoutChangedKeys(DataProvider::getIndexedInfo(info, False), indexed)));
+
+        code json = string sub (auto v) { return make_json(withoutIdentity(v)); };
+        foreach hash<auto> i in (info.create_options.pairIterator()) {
+            list<auto> type_info = indexed.create_options{i.key}.type_info;
+            assertEq(json((map $1.getInfo(), i.value.type)), json(type_info), i.key);
+            assertEq(i.value.type[0].getInfo().unique_key, type_info[0].unique_key, i.key);
+        }
+        foreach string key in (("events", "messages")) {
+            foreach hash<auto> i in (info{key}.pairIterator()) {
+                assertEq(json(i.value.type.getInfo()), json(indexed{key}{i.key}.type_info), key + "/" + i.key);
+            }
+        }
+        hash<DataProviderExpressionInfo> eq = info.expressions."==";
+        hash<auto> eq_indexed = indexed.expressions."==";
+        assertEq(json((map $1.type.getInfo(), eq.args)), json((map $1.type_info, eq_indexed.args)));
+        assertEq(json(eq.return_type.getInfo()), json(eq_indexed.return_type_info));
+        # neither type tables nor references
+        string all = make_json(indexed);
+        assertEq(-1, all.find("type_ref"));
+        assertEq(-1, all.find("type_graph"));
+    }
+
+    tablesForm() {
+        hash<DataProviderInfo> info = getInfo(getLinkedTypes());
+        hash<IndexedDataProviderInfo> indexed = DataProvider::getIndexedInfo(info, True);
+        # plain data
+        assertEq("Test", parse_json(make_json(indexed)).display_name);
+
+        hash<DataTypeInfo> order = indexed.create_options.order.type_info[0];
+        assertEq("QoreTestOrder", order.name);
+        assertEq("hash", order.base_type);
+        assertTrue(order.type_ref.val());
+        assertEq(NOTHING, order.fields);
+        # the types that the order needs, each once, and not the address
+        assertEq(("QoreTestCustomer", "QoreTestOrder"), sort(map $1.name, order.type_graph.iterator()));
+        hash<DataTypeInfo> described = order.type_graph{order.type_ref};
+        assertEq("QoreTestOrder", described.name);
+        assertEq(("id", "customer"), keys described.fields);
+        assertEq("int", described.fields.id.type.name);
+        hash<DataTypeInfo> customer = order.type_graph{described.fields.customer.type.type_ref};
+        assertEq("QoreTestCustomer", customer.name);
+        assertEq(order.type_ref, customer.fields.orders.type.element_type.type_ref);
+
+        hash<DataTypeInfo> address = indexed.create_options.address.type_info[0];
+        assertEq(("QoreTestAddress",), map $1.name, address.type_graph.iterator());
+
+        # a type without fields is described in place and has no table
+        hash<DataTypeInfo> str = indexed.create_options.order.type_info[1];
+        assertEq("string", str.name);
+        assertEq(NOTHING, str.type_ref);
+        assertEq(NOTHING, str.type_graph);
+
+        # the same type has the same description everywhere
+        assertEq(order, indexed.events.order.type_info);
+        assertEq(order, indexed.messages.order.type_info);
+
+        # the members without types are the same as without tables
+        hash<IndexedDataProviderInfo> plain = DataProvider::getIndexedInfo(info);
+        assertEq(plain.name, indexed.name);
+        assertEq(plain.create_options.order.desc, indexed.create_options.order.desc);
+        assertEq(plain.events.order.desc, indexed.events.order.desc);
+        assertEq(plain.expressions."==".symbol, indexed.expressions."==".symbol);
+        assertEq(keys plain, keys indexed);
+    }
+
+    tablesRestored() {
+        hash<DataProviderInfo> info = getInfo(getLinkedTypes());
+        hash<IndexedDataProviderInfo> indexed = DataProvider::getIndexedInfo(info, True);
+        hash<DataProviderInfo> restored = DataProvider::restoreIndexedInfo(indexed);
+        foreach string name in (keys info.create_options) {
+            foreach AbstractDataProviderType type in (info.create_options{name}.type) {
+                AbstractDataProviderType rt = restored.create_options{name}.type[$#];
+                assertEq(withoutIdentity(type.getInfoGraph()), withoutIdentity(rt.getInfoGraph()), name + " " + $#);
+            }
+            assertEq(withoutIdentity(info.events{name}.type.getInfoGraph()),
+                withoutIdentity(restored.events{name}.type.getInfoGraph()), name + " event");
+            assertEq(withoutIdentity(info.messages{name}.type.getInfoGraph()),
+                withoutIdentity(restored.messages{name}.type.getInfoGraph()), name + " message");
+        }
+        AbstractDataProviderType order = restored.create_options.order.type[0];
+        hash<auto> v = {"id": 1, "customer": {"name": "a", "orders": ({"id": 2, "customer": {"name": "b"}},)}};
+        assertEq(v, order.acceptsValue(v));
+        v.customer.orders[0].id = "x";
+        assertThrows("TYPE-VALUE-ERROR", sub () { order.acceptsValue(v); });
+
+        # both forms restore the same expression types
+        hash<DataProviderInfo> plain = DataProvider::restoreIndexedInfo(DataProvider::getIndexedInfo(info));
+        assertEq((map $1.type.getName(), plain.expressions."==".args), (map $1.type.getName(),
+            restored.expressions."==".args));
+        assertEq(plain.expressions."==".return_type.getName(), restored.expressions."==".return_type.getName());
+    }
+
+    #! Each record refers to the next one twice, so the complete description doubles with each record
+    tablesSize() {
+        const int Records = 6;
+        *HashDataType next;
+        for (int i = Records; i > 0; --i) {
+            HashDataType type("QoreTestRecord" + i);
+            type.addField(new QoreDataField("id", "the ID", AbstractDataProviderTypeMap."int"));
+            if (next) {
+                type.addField(new QoreDataField("left", "the first record", next));
+                type.addField(new QoreDataField("right", "the second record", next));
+            }
+            next = type;
+        }
+        hash<DataProviderInfo> info = getInfo({"record": next});
+        # a record, its ID and its type for other fields in each of the 63 records
+        assertEq(3 * ((1 << Records) - 1),
+            countTypes(DataProvider::getIndexedInfo(info).create_options.record.type_info[0]));
+        hash<DataTypeInfo> desc = DataProvider::getIndexedInfo(info, True).create_options.record.type_info[0];
+        assertEq(1, countTypes(desc));
+        assertEq(Records, desc.type_graph.size());
+        # each record with its ID, its type for other fields and, but for the last one, two references
+        assertEq(5 * Records - 2, (foldl $1 + $2, (map countTypes($1), desc.type_graph.iterator())));
+    }
+
+    builderDescription() {
+        hash<string, HashDataType> types = getLinkedTypes();
+        DataTypeGraphBuilder builder();
+        hash<DataTypeInfo> address = builder.add(types.address);
+        hash<DataTypeInfo> order = builder.add(types.order);
+        hash<DataTypeInfo> list_type = builder.add(new ListDataType("list<QoreTestAddress>", types.address));
+        hash<DataTypeInfo> num = builder.add(AbstractDataProviderTypeMap."int");
+        assertEq(3, builder.getTypes().size());
+
+        assertEq((address.type_ref,), keys builder.getDescription(address).type_graph);
+        assertEq(2, builder.getDescription(order).type_graph.size());
+        # a type described in place that refers to a type of the table
+        assertEq(NOTHING, list_type.type_ref);
+        assertEq((address.type_ref,), keys builder.getDescription(list_type).type_graph);
+        # a type that refers to none
+        assertEq(num, builder.getDescription(num));
+
+        AbstractDataProviderType restored = AbstractDataProviderType::get(builder.getDescription(list_type));
+        assertEq(({"city": "Prague"},), restored.acceptsValue(({"city": "Prague"},)));
+
+        # the description of another builder's type
+        DataTypeGraphBuilder other();
+        assertThrows("DATA-TYPE-GRAPH-ERROR", "QoreTestOrder", \other.getDescription(), order);
+    }
+
+    #! A union with a record as one alternative and a list of another record as the other
+    unionDescription() {
+        hash<string, HashDataType> types = getLinkedTypes();
+        HashDataType item("QoreTestItem");
+        item.addField(new QoreDataField("count", "the count", AbstractDataProviderTypeMap."int"));
+        QoreUnionDataType union_type((types.address, new ListDataType("list<QoreTestItem>", item, True)));
+        DataTypeGraphBuilder builder();
+        # another type in the table that the union does not need
+        builder.add(types.order);
+        hash<DataTypeInfo> desc = builder.getDescription(builder.add(union_type));
+        assertEq(5, builder.getTypes().size());
+        assertEq(sort(("QoreTestAddress", "QoreTestItem", union_type.getName())),
+            sort(map $1.name, desc.type_graph.iterator()));
+
+        AbstractDataProviderType restored = AbstractDataProviderType::get(desc);
+        assertEq({"city": "Prague"}, restored.acceptsValue({"city": "Prague"}));
+        assertEq(({"count": 1}, {"count": 2}), restored.acceptsValue(({"count": 1}, {"count": 2})));
+        assertThrows("TYPE-VALUE-ERROR", sub () { restored.acceptsValue(({"count": "x"},)); });
+        assertThrows("TYPE-VALUE-ERROR", sub () { restored.acceptsValue({"town": "Prague"}); });
+    }
+
+    #! A hash type without fields that accepts any field with a record as its value
+    otherFieldsDescription() {
+        hash<string, HashDataType> types = getLinkedTypes();
+        HashDataType addresses("QoreTestAddresses");
+        addresses.setDefaultOtherFieldType(types.address);
+        DataTypeGraphBuilder builder();
+        hash<DataTypeInfo> desc = builder.getDescription(builder.add(addresses));
+        # the type has no fields, so it is described in place
+        assertEq(NOTHING, desc.type_ref);
+        assertEq(("QoreTestAddress",), map $1.name, desc.type_graph.iterator());
+
+        AbstractDataProviderType restored = AbstractDataProviderType::get(desc);
+        hash<auto> v = {"home": {"city": "Prague"}, "work": {"city": "Brno"}};
+        assertEq(v, restored.acceptsValue(v));
+        assertThrows("TYPE-VALUE-ERROR", sub () { restored.acceptsValue({"home": {"city": 1}}); });
+        assertThrows("TYPE-VALUE-ERROR", sub () { restored.acceptsValue({"home": {"town": "Prague"}}); });
     }
 }

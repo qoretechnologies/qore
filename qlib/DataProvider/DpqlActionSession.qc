@@ -112,8 +112,18 @@ public const DpqlPreservesSandboxDenials = True;
     applications and applications listed in a host-configured provider index (\c QORE_PROVIDER_INDEX_DIR) are
     resolved; when no provider index is configured, sandboxed code does not load data provider modules on demand,
     and an unloaded application raises \c CONTEXT-ERROR explaining that its module is not loaded.
+
+    @note A session has one context and is not made for use by several threads at the same time.
 */
 public class DpqlActionSession {
+    private:internal {
+        #! The greatest number of type descriptions made for the fields of one answer
+        /** Half of them, as many as getInfo() makes for one description, can be used for the first field, and half of
+            those that are left for each field after it
+        */
+        const MaxAnswerTypes = 2 * Priv::MaxTypeParts;
+    }
+
     public {
         #! Default token format
         const string DefaultTokenFormat = "token-span";
@@ -254,6 +264,28 @@ public class DpqlActionSession {
     /** For \c dpql-set-context with an \c \@app/action provider spec, sandboxed callers resolve only
         already-registered applications or applications listed in a host-configured provider index; without a
         configured index, sandboxed code does not load data provider modules on demand and raises \c CONTEXT-ERROR.
+
+        If \c dpql-set-context ends with an error before the context is changed, the session keeps the context that it
+        had.  An error in the destructor of the old provider is raised after the change: the session has the new context
+        then.  The session gives up the old provider and does not delete it: a provider that is also used elsewhere,
+        such as one that its factory keeps, stays valid.
+
+        The type of a field that needs too many type descriptions (see
+        @ref DataProvider::AbstractDataProviderType::getInfo() "AbstractDataProviderType::getInfo()") has a shortened
+        description in the answer to \c dpql-set-context, with
+        @ref DataProvider::DataTypeInfo::shortened "shortened" set; the session itself uses the complete type.  Such a
+        description in the \c fields argument of another action is refused with \c TYPE-ARG-ERROR, unless it has the
+        path of a registered type: the field must be left out there, or \c fields as a whole, so that the fields of the
+        context are used.
+
+        At most 20000 type descriptions are made for the fields of one answer, also counting those made for a type
+        that is then shortened, and one more for each field.  A field can have half of those that are left, so large
+        types can be shortened, and which ones depends on the size and the order of the fields: the fields are
+        described in the order of the provider's record type.  A type that refers to no other type is always complete.
+        The complete type of a field is that of the field in the record type of the provider (see
+        @ref DataProvider::AbstractDataProvider::getRecordType() "AbstractDataProvider::getRecordType()").
+
+        The logger of the session is given to the new provider when the context is accepted.
     */
     hash<auto> handleAction(string action, *hash<auto> args) {
         switch (action) {
@@ -379,34 +411,41 @@ public class DpqlActionSession {
         }
 
         AbstractDataProvider next_provider = getProviderFromSpec(args.provider, args.subtype);
-        # the logger, read once, is passed on only to an object that the caller may change (issue 6842, qore#9623)
+        # the answer is complete before the context is changed, so the session keeps its context after an error
+        *hash<string, AbstractDataField> next_fields = getRecordType(next_provider, rtype, args.options,
+            args.recordOptions);
+        *hash<string, hash<DataProviderExpressionInfo>> next_provider_expressions
+            = next_provider.getExpressionsWithOptions(args.options);
+        # Merge base expressions with provider expressions; provider takes priority
+        *hash<string, hash<DataProviderExpressionInfo>> next_expressions
+            = base_expressions + next_provider_expressions;
+        hash<auto> rv = {
+            "provider": args.provider,
+            "recordType": rtype,
+            "recordRequiresSearchOptions": next_provider.recordRequiresSearchOptions(),
+            "fields": formatFields(next_fields),
+            "expressions": getExpressionInfo(next_expressions),
+        };
+
+        # the provider of a refused context keeps the logger that it had, as it can be used elsewhere; the logger, read
+        # once, is passed on only to an object that the caller may change (issue 6842, qore#9623)
         *LoggerInterface l = logger;
         if (l && Logger::LoggerWrapper::mayGiveLoggerTo(next_provider, l, self)) {
             Logger::LoggerWrapper::setLoggerOf(next_provider, l, self);
         }
 
-        *hash<string, AbstractDataField> next_fields = getRecordType(next_provider, rtype, args.options,
-            args.recordOptions);
-        *hash<string, hash<DataProviderExpressionInfo>> next_expressions
-            = next_provider.getExpressionsWithOptions(args.options);
-
-        delete provider;
+        *AbstractDataProvider prev_provider = provider;
         provider = next_provider;
         fields = next_fields;
         # Store provider expressions separately for search context validation
-        provider_expressions = next_expressions;
-        # Merge base expressions with provider expressions; provider takes priority
-        expressions = base_expressions + next_expressions;
+        provider_expressions = next_provider_expressions;
+        expressions = next_expressions;
         record_type = rtype;
         provider_spec = args.provider;
+        # released and not deleted: a factory can return a provider that it keeps
+        remove prev_provider;
 
-        return {
-            "provider": provider_spec,
-            "recordType": record_type,
-            "recordRequiresSearchOptions": provider.recordRequiresSearchOptions(),
-            "fields": formatFields(fields),
-            "expressions": getExpressionInfo(expressions),
-        };
+        return rv;
     }
 
     private hash<auto> handleTokenize(*hash<auto> args) {
@@ -924,10 +963,83 @@ public class DpqlActionSession {
         hash<string, AbstractDataField> result;
         foreach string name in (keys fields_info) {
             hash<auto> info = fields_info{name};
-            AbstractDataProviderType type = Priv::get_data_type(info.type ?? info."type.name" ?? "any");
+            AbstractDataProviderType type = DpqlActionSession::getOverrideType(name,
+                info.type ?? info."type.name" ?? "any");
             result{name} = new QoreDataField(name, info.desc ?? info.short_desc, type);
         }
         return result;
+    }
+
+    #! Returns the type of a field that the caller describes
+    /** @param name the name of the field
+        @param type the description or the name of the type
+
+        @throw TYPE-ARG-ERROR the description is shortened, and it has no path of a registered type
+    */
+    private:internal static AbstractDataProviderType getOverrideType(string name, auto type) {
+        try {
+            return Priv::get_data_type(type);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "TYPE-ARG-ERROR" || type.typeCode() != NT_HASH || !type.shortened) {
+                rethrow;
+            }
+            rethrow ex.err, sprintf("the type of field %s cannot be made from its description in \"fields\", which is "
+                "shortened; leave the field out of \"fields\", or set the context with the provider and do not give "
+                "\"fields\"", AbstractDataProvider::getErrorName(name));
+        }
+    }
+
+    #! Returns the description of a field, with a shortened description of a type that needs too many descriptions
+    /** @param field the field
+        @param left the number of type descriptions that can still be made for the answer; those made for the field are
+        taken off, also if its type is shortened.  The field can have half of them, so that a large type leaves some for
+        the fields after it, and always one, so that a type that refers to no other type is described completely
+    */
+    private:internal static hash<DataFieldInfo> getFieldInfo(AbstractDataField field, reference<int> left) {
+        int allowed = max(left / 2, 1);
+        *int outer = Priv::ileft;
+        Priv::ileft = allowed;
+        on_exit {
+            # negative if a description was refused
+            left -= allowed - max(Priv::ileft, 0);
+            Priv::ileft = outer;
+        }
+        try {
+            return field.getInfo();
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != Priv::TypeInfoLimitError) {
+                rethrow;
+            }
+        }
+        return field.getLocalInfo() + <DataFieldInfo>{
+            "type": Priv::get_shortened_info(field.getType()),
+        };
+    }
+
+    #! Returns the description of a field; an error, except the denial of a sandbox or policy, names the field
+    private static hash<auto> getNamedFieldInfo(string name, AbstractDataField field, reference<int> left) {
+        try {
+            return DpqlActionSession::getFieldInfo(field, \left);
+        } catch (hash<ExceptionInfo> ex) {
+            if (!dp_is_sandbox_denial_error(ex.err)) {
+                *string desc = DpqlActionSession::getFieldErrorText(ex.desc, name);
+                if (desc) {
+                    rethrow ex.err, desc, ex.arg;
+                }
+            }
+            rethrow;
+        }
+    }
+
+    #! Returns the description of an error as text with the name of the field
+    /** @param desc the description of the error, which is not always a string
+        @param name the name of the field
+
+        @return the text, or @ref nothing if the description cannot be written as valid text
+    */
+    private static *string getFieldErrorText(auto desc, string name) {
+        return Priv::get_error_text(desc, "field " + AbstractDataProvider::getErrorName(name),
+            "the field cannot be described");
     }
 
     private list<hash<auto>> getFieldInfoList(*hash<string, AbstractDataField> field_map) {
@@ -936,8 +1048,9 @@ public class DpqlActionSession {
         }
 
         list<hash<auto>> info = ();
+        int left = MaxAnswerTypes;
         foreach hash<auto> i in (field_map.pairIterator()) {
-            info += i.value.getInfo();
+            info += getNamedFieldInfo(i.key, i.value, \left);
         }
         return info;
     }
@@ -947,8 +1060,9 @@ public class DpqlActionSession {
             return {};
         }
         hash<string, hash<auto>> info = {};
+        int left = MaxAnswerTypes;
         foreach hash<auto> i in (field_map.pairIterator()) {
-            info{i.key} = i.value.getInfo();
+            info{i.key} = getNamedFieldInfo(i.key, i.value, \left);
         }
         return info;
     }

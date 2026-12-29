@@ -1,0 +1,44 @@
+#!/usr/bin/env qore
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: LGPL-2.1-or-later
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../../TestInterpreter.qm
+%exec-class ParseFirstExceptionOnlyTest
+
+# QoreProgram::parseFile() with only_first_except; the cases are in the native test parse_first_exception_only.cpp, as
+# no Qore code can set the flag
+class ParseFirstExceptionOnlyTest inherits QUnit::Test {
+    constructor() : Test("only the first exception of each parse", "1.0") {
+        addTestCase("C++ embedding API: each parse reports its first error", \nativeParse());
+        set_return_value(main());
+    }
+
+    private nativeParse() {
+        string qore = TestInterpreter::qore_interpreter();
+        string native = ENV.QORE_PARSE_FIRST_EXCEPTION_TEST ?? dirname(qore) + "/qore-parse-first-exception-test";
+        if (!is_file(native)) {
+            testSkip("the native test executable qore-parse-first-exception-test is not available");
+            return;
+        }
+        TmpDir tmp("qore-parse-first-exception-");
+        int rc;
+        string output = backquote(sprintf("'%s' '%s' 2>&1", replace(native, "'", "'\\''"),
+            replace(tmp.path, "'", "'\\''")), \rc);
+        assertEq(0, rc, output);
+        # two files have two errors each: one of them is skipped, and is counted; no other file has a skipped error
+        string file = "";
+        string skipped = "";
+        foreach string line in (output.split("\n")) {
+            if (line.equalPartial("file: ")) {
+                file = line.substr(6);
+            } else if (line =~ /skipped/) {
+                skipped += file + ": " + line + "\n";
+            }
+        }
+        assertEq("two.q: 1 exception(s) skipped\nconstant.q: 1 exception(s) skipped\n", skipped, output);
+        assertTrue(output =~ /^PASS: /m, output);
+    }
+}

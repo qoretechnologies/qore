@@ -1,0 +1,542 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires reflection
+%requires Logger
+%requires QoreLlmTypes
+%requires ElasticSearchLoggerAppender
+%requires OpenSearchLoggerAppender
+%requires McpServerHandler
+%requires HttpServerUtil
+%requires ProviderIndexUtil
+%requires HttpServer
+%requires AsyncSocketIo
+%requires HttpServerAsyncIo
+%requires WebSocketHandler
+
+%exec-class QlibOnExitCancelledCleanupCommit3Test
+
+#! Inline executor for LlmAsyncOperation tests
+class Commit3InlineLlmExecutor inherits QoreLlmUtils::LlmAsyncExecutor {
+    execute(code<nothing()> task) {
+        task();
+    }
+}
+
+#! Minimal AbstractHttpRequestHandler for persistent-thread cleanup tests
+class Commit3PersistentHandler inherits HttpServer::AbstractHttpRequestHandler {
+    hash<auto> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return {"code": 200, "body": "ok"};
+    }
+}
+
+#! Minimal WebSocketHandler for WebSocketConnection::markIoEnded() test
+class Commit3WsHandler inherits WebSocketHandler::WebSocketHandler {
+    constructor() : WebSocketHandler::WebSocketHandler() {
+    }
+}
+
+#! Tests that remaining qlib short-lock cleanup helpers complete in a cancelled thread (qore#10170)
+class QlibOnExitCancelledCleanupCommit3Test inherits QUnit::Test {
+    constructor() : QUnit::Test("QlibOnExitCancelledCleanupCommit3Test", "1.0", \ARGV) {
+        addTestCase("QoreLlmTypes: setCompleting, markDone, setWorker, LlmAsyncDrainStarter::close",
+            \testQoreLlmTypes());
+        addTestCase("ElasticSearchLoggerAppender: BulkQueue::done and dropSender",
+            \testElasticSearchBulkQueue());
+        addTestCase("OpenSearchLoggerAppender: BulkQueue::done and dropSender",
+            \testOpenSearchBulkQueue());
+        addTestCase("McpServerHandler: McpCallCancelRegistry::dispatched",
+            \testMcpCallCancelRegistry());
+        addTestCase("HttpServerUtil: clearPersistentThread and persistentClosed",
+            \testHttpServerUtilPersistent());
+        addTestCase("ProviderIndexUtil: ProviderIndexDiagnosticScope::end",
+            \testProviderIndexDiagnosticScope());
+        addTestCase("HttpServer: StopReservation::end, DedicatedConnectionHolder::release, ExternalConnectionKeeper::connectionEnded",
+            \testHttpServerHelpers());
+        addTestCase("HttpServerAsyncIo: markH3OperationEnded, endH3Drain, deregisterPersistentQueue",
+            \testHttpServerAsyncIo());
+        addTestCase("WebSocketHandler: WebSocketConnection::markIoEnded",
+            \testWebSocketMarkIoEnded());
+        set_return_value(main());
+    }
+
+    private auto getMemberVal(object obj, string member_name) {
+        return cast<NormalMember>(Class::getClass(obj).getMember(member_name)).getValue(obj);
+    }
+
+    private setMemberVal(object obj, string member_name, auto val) {
+        cast<NormalMember>(Class::getClass(obj).getMember(member_name)).setValue(obj, val);
+    }
+
+    private auto getPrivateMember(object obj, string cls_name, string member_name) {
+        return cast<NormalMember>(Class::forName(cls_name).getMember(member_name)).getValue(obj);
+    }
+
+    private setPrivateMember(object obj, string cls_name, string member_name, auto val) {
+        cast<NormalMember>(Class::forName(cls_name).getMember(member_name)).setValue(obj, val);
+    }
+
+    #! Runs \a setup in a background thread, cancels the thread while waiting, and runs \a cleanup in on_exit
+    /** Returns a hash with \c tid, \c wait_err (the cancellation error from waiting), and \c cleanup_err (NOTHING
+        when \a cleanup completed without throwing).
+    */
+    private hash<auto> runCancelledOnExit(*code<nothing()> setup, code<nothing()> cleanup) {
+        Counter entered(1);
+        Counter hold(1);
+        on_exit if (hold.getCount() > 0) {
+            hold.dec();
+        }
+        Queue q();
+        int tid = background sub () {
+            *string wait_err;
+            *string cleanup_err;
+            {
+                on_exit {
+                    try {
+                        cleanup();
+                    } catch (hash<ExceptionInfo> ex) {
+                        cleanup_err = ex.err + ": " + ex.desc;
+                    }
+                    q.push({"tid": gettid(), "wait_err": wait_err, "cleanup_err": cleanup_err});
+                }
+                if (setup) {
+                    setup();
+                }
+                try {
+                    entered.dec();
+                    hold.waitForZero();
+                } catch (hash<ExceptionInfo> ex) {
+                    wait_err = ex.err;
+                    rethrow;
+                }
+            }
+        }();
+        assertEq(0, entered.waitForZero(10s), "worker thread must reach wait point");
+        cancel_thread(tid);
+        hash<auto> res = q.get(15s);
+        assertEq("THREAD-CANCELLED", res.wait_err, "worker thread must be cancelled");
+        assertNothing(res.cleanup_err, sprintf("cleanup must complete in cancelled thread (got %y)", res.cleanup_err));
+        return res;
+    }
+
+    testQoreLlmTypes() {
+        # 1. LlmAsyncOperation::setCompleting(False) and markDone()
+        {
+            Commit3InlineLlmExecutor exec();
+            QoreLlmUtils::LlmAsyncOperation op(exec);
+            Class cls = Class::forName("QoreLlmUtils::LlmAsyncOperation");
+            NormalMethod set_completing = cast<NormalMethod>(cls.getMethod("setCompleting"));
+            NormalMethod mark_done = cast<NormalMethod>(cls.getMethod("markDone"));
+
+            runCancelledOnExit(
+                sub () {
+                    set_completing.call(op, True);
+                },
+                sub () {
+                    set_completing.call(op, False);
+                    mark_done.call(op);
+                });
+
+            assertEq(0, getMemberVal(op, "completing_tid"),
+                "setCompleting(False) must clear completing_tid in a cancelled thread");
+            assertTrue(getMemberVal(op, "done"),
+                "markDone() must set done = True in a cancelled thread");
+            object starter = getMemberVal(op, "starter");
+            assertTrue(getMemberVal(starter, "closed"),
+                "markDone() must close starter in a cancelled thread");
+        }
+
+        # 2. LlmThreadPoolState::setWorker(False)
+        {
+            QoreLlmUtils::LlmThreadPoolExecutor tpe(1);
+            on_exit tpe.shutdown();
+            object tpe_state = getPrivateMember(tpe, "QoreLlmUtils::LlmThreadPoolExecutor", "state");
+            Class state_cls = Class::getClass(tpe_state);
+            object state = state_cls.newObject(1);
+            NormalMethod set_worker = cast<NormalMethod>(state_cls.getMethod("setWorker"));
+
+            hash<auto> res = runCancelledOnExit(
+                sub () {
+                    set_worker.call(state, True);
+                },
+                sub () {
+                    set_worker.call(state, False);
+                });
+
+            hash<auto> tids = getMemberVal(state, "worker_tids");
+            assertFalse(tids.hasKey(string(res.tid)),
+                "setWorker(False) must remove worker tid in a cancelled thread");
+        }
+
+        # 3. LlmAsyncDrainStarter::close() directly (clearing notifier and held)
+        {
+            Commit3InlineLlmExecutor exec();
+            QoreLlmUtils::LlmAsyncOperation op(exec);
+            object op_starter = getMemberVal(op, "starter");
+            Class starter_cls = Class::getClass(op_starter);
+            object starter = starter_cls.newObject(sub (*hash<ExceptionInfo> ex) {});
+            EventNotifier n();
+            setMemberVal(starter, "notifier", n);
+            setMemberVal(starter, "held", new Mutex());
+            NormalMethod close_m = cast<NormalMethod>(starter_cls.getMethod("close"));
+
+            runCancelledOnExit(NOTHING, sub () {
+                close_m.call(starter);
+            });
+
+            assertTrue(getMemberVal(starter, "closed"),
+                "LlmAsyncDrainStarter::close() must set closed = True in a cancelled thread");
+            assertNothing(getMemberVal(starter, "notifier"),
+                "LlmAsyncDrainStarter::close() must clear notifier in a cancelled thread");
+            assertNothing(getMemberVal(starter, "held"),
+                "LlmAsyncDrainStarter::close() must clear held in a cancelled thread");
+        }
+    }
+
+    testElasticSearchBulkQueue() {
+        Logger::LoggerLayoutPattern layout();
+        ElasticSearchLoggerAppender::ElasticSearchLoggerAppender app("es-test", layout, {
+            "url": "http://127.0.0.1:1",
+            "index": "test-idx",
+        });
+        NormalMethod get_bq = cast<NormalMethod>(
+            Class::forName("ElasticSearchLoggerAppender::ElasticSearchLoggerAppender").getMethod("getBulkQueue"));
+        object bq = get_bq.call(app);
+        Class cls = Class::getClass(bq);
+        NormalMethod add_m = cast<NormalMethod>(cls.getMethod("add"));
+        NormalMethod take_m = cast<NormalMethod>(cls.getMethod("take"));
+        NormalMethod done_m = cast<NormalMethod>(cls.getMethod("done"));
+        NormalMethod claim_m = cast<NormalMethod>(cls.getMethod("claimSender"));
+        NormalMethod drop_m = cast<NormalMethod>(cls.getMethod("dropSender"));
+
+        add_m.call(bq, ("line1", "line2"));
+        hash<auto> batch = take_m.call(bq);
+        int claim = claim_m.call(bq);
+        assertTrue(claim > 0, "claimSender() must return a positive claim");
+
+        runCancelledOnExit(NOTHING, sub () {
+            done_m.call(bq, batch);
+            drop_m.call(bq, claim);
+        });
+
+        assertEq(0, getMemberVal(bq, "events"),
+            "ElasticSearch BulkQueue::done() must decrement events in a cancelled thread");
+        assertEq(0, bq.active.getCount(),
+            "ElasticSearch BulkQueue::done() must decrement active WaitGroup in a cancelled thread");
+        assertEq(0, getMemberVal(bq, "sender"),
+            "ElasticSearch BulkQueue::dropSender() must clear sender claim in a cancelled thread");
+    }
+
+    testOpenSearchBulkQueue() {
+        Logger::LoggerLayoutPattern layout();
+        OpenSearchLoggerAppender::OpenSearchLoggerAppender app("os-test", layout, {
+            "url": "http://127.0.0.1:1",
+            "index": "test-idx",
+        });
+        NormalMethod get_bq = cast<NormalMethod>(
+            Class::forName("OpenSearchLoggerAppender::OpenSearchLoggerAppender").getMethod("getBulkQueue"));
+        object bq = get_bq.call(app);
+        Class cls = Class::getClass(bq);
+        NormalMethod add_m = cast<NormalMethod>(cls.getMethod("add"));
+        NormalMethod take_m = cast<NormalMethod>(cls.getMethod("take"));
+        NormalMethod done_m = cast<NormalMethod>(cls.getMethod("done"));
+        NormalMethod claim_m = cast<NormalMethod>(cls.getMethod("claimSender"));
+        NormalMethod drop_m = cast<NormalMethod>(cls.getMethod("dropSender"));
+
+        add_m.call(bq, ("line1", "line2", "line3"));
+        hash<auto> batch = take_m.call(bq);
+        int claim = claim_m.call(bq);
+        assertTrue(claim > 0, "claimSender() must return a positive claim");
+
+        runCancelledOnExit(NOTHING, sub () {
+            done_m.call(bq, batch);
+            drop_m.call(bq, claim);
+        });
+
+        assertEq(0, getMemberVal(bq, "events"),
+            "OpenSearch BulkQueue::done() must decrement events in a cancelled thread");
+        assertEq(0, bq.active.getCount(),
+            "OpenSearch BulkQueue::done() must decrement active WaitGroup in a cancelled thread");
+        assertEq(0, getMemberVal(bq, "sender"),
+            "OpenSearch BulkQueue::dropSender() must clear sender claim in a cancelled thread");
+    }
+
+    testMcpCallCancelRegistry() {
+        McpServerHandler::McpServerHandler handler();
+        object reg = getPrivateMember(handler, "McpServerHandler::McpServerHandler", "cancel_registry");
+        Class cls = Class::getClass(reg);
+        NormalMethod begin_m = cast<NormalMethod>(cls.getMethod("begin"));
+        NormalMethod add_m = cast<NormalMethod>(cls.getMethod("add"));
+        NormalMethod take_m = cast<NormalMethod>(cls.getMethod("take"));
+        NormalMethod begin_dispatch_m = cast<NormalMethod>(cls.getMethod("beginDispatch"));
+        NormalMethod dispatched_m = cast<NormalMethod>(cls.getMethod("dispatched"));
+        NormalMethod end_m = cast<NormalMethod>(cls.getMethod("end"));
+        NormalMethod get_info_m = cast<NormalMethod>(cls.getMethod("getInfo"));
+
+        string key = "req-cancel-1";
+        begin_m.call(reg, key);
+        add_m.call(reg, key, sub () {}, False);
+        take_m.call(reg, (key,));
+        list<code> handlers = begin_dispatch_m.call(reg, key);
+        assertEq(1, handlers.size(), "beginDispatch() must return the registered handler");
+
+        runCancelledOnExit(NOTHING, sub () {
+            dispatched_m.call(reg, key);
+        });
+
+        hash<auto> scopes = getMemberVal(reg, "scopes");
+        assertEq(0, scopes{key}.dispatching,
+            "McpCallCancelRegistry::dispatched() must decrement dispatching to 0 in a cancelled thread");
+        # Verify end() returns immediately without blocking on dispatching
+        end_m.call(reg, key);
+        assertEq(0, get_info_m.call(reg).requests,
+            "McpCallCancelRegistry::end() must complete once dispatched() cleared dispatching");
+    }
+
+    testHttpServerUtilPersistent() {
+        Commit3PersistentHandler handler();
+        bool closed_cb_called = False;
+
+        hash<auto> res = runCancelledOnExit(
+            sub () {
+                handler.setPersistent(True);
+                handler.notifyClosed(sub () {
+                    closed_cb_called = True;
+                });
+            },
+            sub () {
+                handler.persistentClosed();
+                handler.clearPersistentThread();
+            });
+
+        assertTrue(closed_cb_called,
+            "AbstractHttpRequestHandler::persistentClosed() must invoke close callback in a cancelled thread");
+        hash<auto> notifs = getPrivateMember(handler, "HttpServer::AbstractHttpRequestHandler",
+            "_persistent_notifications");
+        assertFalse(notifs.hasKey(string(res.tid)),
+            "AbstractHttpRequestHandler::persistentClosed() must remove notification entry in a cancelled thread");
+        hash<auto> pthreads = getPrivateMember(handler, "HttpServer::AbstractHttpRequestHandler",
+            "_persistent_threads");
+        assertFalse(pthreads.hasKey(string(res.tid)),
+            "AbstractHttpRequestHandler::clearPersistentThread() must remove persistent thread entry in a cancelled thread");
+    }
+
+    testProviderIndexDiagnosticScope() {
+        Counter entered(1);
+        Counter hold(1);
+        on_exit if (hold.getCount() > 0) {
+            hold.dec();
+        }
+        Queue q();
+        int tid = background sub () {
+            try {
+                ProviderIndexUtil::ProviderIndexUtil::inspect(sub () {
+                    entered.dec();
+                    hold.waitForZero();
+                });
+                q.push({"err": NOTHING, "funcs": ()});
+            } catch (hash<ExceptionInfo> ex) {
+                list<string> funcs = map string($1.function), ex.callstack;
+                q.push({"err": ex.err, "funcs": funcs});
+            }
+        }();
+        assertEq(0, entered.waitForZero(10s), "inspect() body must reach wait point");
+        cancel_thread(tid);
+        hash<auto> res = q.get(15s);
+        assertEq("THREAD-CANCELLED", res.err, "inspect() must propagate THREAD-CANCELLED");
+        # Without defer_thread_cancel(), scope.end() itself throws THREAD-CANCELLED before getDiagnostics() runs
+        assertFalse(inlist("ProviderIndexDiagnosticScope::end", res.funcs),
+            sprintf("ProviderIndexDiagnosticScope::end() must not fail with THREAD-CANCELLED (callstack: %y)",
+                res.funcs));
+        assertTrue(inlist("ProviderIndexDiagnosticScope::getDiagnostics", res.funcs),
+            sprintf("scope.end() must complete so cancellation is raised in getDiagnostics() (callstack: %y)",
+                res.funcs));
+    }
+
+    testHttpServerHelpers() {
+        Logger::Logger logger("commit3-http-server", LoggerLevel::getLevelFatal());
+        HttpServer::HttpServer srv(<HttpServerOptionInfo>{"logger": logger});
+        object srv_keeper = getPrivateMember(srv, "HttpServer::HttpServer", "external_connections");
+        Namespace priv_ns = Class::getClass(srv_keeper).getNamespace();
+
+        # 1. StopReservation::end()
+        {
+            Class cls = priv_ns.getClass("StopReservation");
+            StaticMethod end_m = cast<StaticMethod>(cls.getStaticMethod("end"));
+            Counter reservation(1);
+            assertEq(1, reservation.getCount());
+
+            runCancelledOnExit(NOTHING, sub () {
+                end_m.call(reservation);
+            });
+
+            assertEq(0, reservation.getCount(),
+                "StopReservation::end() must decrement reservation Counter in a cancelled thread");
+        }
+
+        # 2. DedicatedConnectionHolder::release() and ExternalConnectionKeeper::connectionEnded()
+        {
+            Class keeper_cls = priv_ns.getClass("ExternalConnectionKeeper");
+            Class rh_cls = priv_ns.getClass("RequestHelper");
+            Class holder_cls = priv_ns.getClass("DedicatedConnectionHolder");
+
+            object keeper = keeper_cls.newObject();
+            WaitGroup cThreads();
+            WaitGroup dThreads();
+            cThreads.add();
+            object rh = rh_cls.newObject(cThreads, dThreads);
+            object holder = holder_cls.newObject(rh, keeper);
+            # Drop the test-local reference so holder.release() destroys RequestHelper
+            remove rh;
+            cast<NormalMethod>(holder_cls.getMethod("accept")).call(holder);
+            assertEq(1, getMemberVal(keeper, "count"));
+
+            NormalMethod release_m = cast<NormalMethod>(holder_cls.getMethod("release"));
+            runCancelledOnExit(NOTHING, sub () {
+                release_m.call(holder);
+            });
+
+            assertNothing(getMemberVal(holder, "rh"),
+                "DedicatedConnectionHolder::release() must clear rh in a cancelled thread");
+            assertEq(0, getMemberVal(keeper, "count"),
+                "ExternalConnectionKeeper::connectionEnded() must decrement count to 0 in a cancelled thread");
+            assertEq(0, cThreads.getCount(),
+                "DedicatedConnectionHolder::release() must release RequestHelper cThreads count");
+            # Wait briefly for ExternalConnectionKeeper's background waitForConnections() thread to exit cleanly
+            date deadline = now_us() + 5s;
+            while (getMemberVal(keeper, "waiting") && now_us() < deadline) {
+                usleep(2ms);
+            }
+            assertFalse(getMemberVal(keeper, "waiting"),
+                "ExternalConnectionKeeper waiting thread must exit once connectionEnded() decrements count to 0");
+        }
+    }
+
+    testHttpServerAsyncIo() {
+        Logger::Logger logger("commit3-http-async", LoggerLevel::getLevelFatal());
+        AsyncSocketIo::AsyncSocketIoController io_ctrl(False, logger);
+        HttpServerAsyncIo::HttpAsyncSocketIoController ctrl(io_ctrl, logger);
+
+        Class ctrl_cls = Class::getClass(ctrl);
+        Namespace priv_ns = ctrl_cls.getNamespace().getParentNamespace().getNamespace("Priv");
+        Class lds_cls = priv_ns.getClass("HttpListenerDrainState");
+        Class tok_cls = priv_ns.getClass("HttpDrainToken");
+
+        # 1. markH3OperationEnded()
+        {
+            string owner = "h3-owner-mark";
+            object lds = lds_cls.newObject();
+            setPrivateMember(ctrl, "HttpServerAsyncIo::HttpAsyncSocketIoController", "listener_states", {
+                owner: lds,
+            });
+            NormalMethod mark_m = cast<NormalMethod>(ctrl_cls.getMethod("markH3OperationEnded"));
+
+            runCancelledOnExit(NOTHING, sub () {
+                mark_m.call(ctrl, owner);
+            });
+
+            assertTrue(lds.h3_op_ended,
+                "HttpAsyncSocketIoController::markH3OperationEnded() must set h3_op_ended in a cancelled thread");
+        }
+
+        # 2. endH3Drain()
+        {
+            string owner = "h3-owner-drain";
+            # HttpDrainToken constructor calls add(), incrementing each Counter from 0 to 1
+            Counter server_drain_cnt(0);
+            Counter listener_drain_cnt(0);
+            object srv_tok = tok_cls.newObject(server_drain_cnt);
+            object lds_tok = tok_cls.newObject(listener_drain_cnt);
+            assertEq(1, server_drain_cnt.getCount());
+            assertEq(1, listener_drain_cnt.getCount());
+            object lds = lds_cls.newObject();
+            lds.draining = True;
+            lds.h3_token = lds_tok;
+
+            setPrivateMember(ctrl, "HttpServerAsyncIo::HttpAsyncSocketIoController", "draining", True);
+            setPrivateMember(ctrl, "HttpServerAsyncIo::HttpAsyncSocketIoController", "server_draining", True);
+            setPrivateMember(ctrl, "HttpServerAsyncIo::HttpAsyncSocketIoController", "h3_stop_tokens", 1);
+            setPrivateMember(ctrl, "HttpServerAsyncIo::HttpAsyncSocketIoController", "h3_drain_tokens", {
+                owner: srv_tok,
+            });
+            setPrivateMember(ctrl, "HttpServerAsyncIo::HttpAsyncSocketIoController", "listener_states", {
+                owner: lds,
+            });
+
+            # Drop test-local token refs so endH3Drain() releases the last references
+            remove srv_tok;
+            remove lds_tok;
+
+            NormalMethod end_h3_m = cast<NormalMethod>(ctrl_cls.getMethod("endH3Drain"));
+            bool ended_rv = False;
+            runCancelledOnExit(NOTHING, sub () {
+                ended_rv = end_h3_m.call(ctrl, owner);
+            });
+
+            assertTrue(ended_rv, "HttpAsyncSocketIoController::endH3Drain() must return True when draining");
+            assertEq(0, server_drain_cnt.getCount(),
+                "endH3Drain() must release server drain token in a cancelled thread");
+            assertEq(0, listener_drain_cnt.getCount(),
+                "endH3Drain() must release listener drain token in a cancelled thread");
+            assertEq(0, getPrivateMember(ctrl, "HttpServerAsyncIo::HttpAsyncSocketIoController", "h3_stop_tokens"),
+                "endH3Drain() must decrement h3_stop_tokens in a cancelled thread");
+            assertTrue(lds.h3_op_ended,
+                "endH3Drain() must set lds.h3_op_ended = True in a cancelled thread");
+            hash<auto> h3_toks = getPrivateMember(ctrl, "HttpServerAsyncIo::HttpAsyncSocketIoController",
+                "h3_drain_tokens");
+            assertFalse(h3_toks.hasKey(owner),
+                "endH3Drain() must remove h3_drain_tokens{owner} in a cancelled thread");
+        }
+
+        # 3. deregisterPersistentQueue() (both persistent_queues and persistent_session_tokens)
+        {
+            string key = "sock-hash-cancel-1";
+            Queue pq();
+            ctrl.registerPersistentQueue(key, pq);
+            string tok = ctrl.getSessionToken(key);
+
+            hash<auto> queues_before = getPrivateMember(ctrl, "HttpServerAsyncIo::HttpAsyncSocketIoController",
+                "persistent_queues");
+            hash<auto> tokens_before = getPrivateMember(ctrl, "HttpServerAsyncIo::HttpAsyncSocketIoController",
+                "persistent_session_tokens");
+            assertTrue(queues_before.hasKey(key), "registerPersistentQueue() must populate persistent_queues");
+            assertTrue(tokens_before.hasKey(tok), "registerPersistentQueue() must populate persistent_session_tokens");
+
+            runCancelledOnExit(NOTHING, sub () {
+                ctrl.deregisterPersistentQueue(key, pq);
+            });
+
+            hash<auto> queues_after = getPrivateMember(ctrl, "HttpServerAsyncIo::HttpAsyncSocketIoController",
+                "persistent_queues");
+            hash<auto> tokens_after = getPrivateMember(ctrl, "HttpServerAsyncIo::HttpAsyncSocketIoController",
+                "persistent_session_tokens");
+            assertFalse(queues_after.hasKey(key),
+                "deregisterPersistentQueue() must remove persistent_queues{key} in a cancelled thread");
+            assertFalse(tokens_after.hasKey(tok),
+                "deregisterPersistentQueue() must remove persistent_session_tokens{tok} in a cancelled thread");
+        }
+    }
+
+    testWebSocketMarkIoEnded() {
+        Commit3WsHandler handler();
+        WebSocketHandler::WebSocketConnection wsc(handler);
+
+        assertFalse(getPrivateMember(wsc, "WebSocketHandler::WebSocketConnection", "io_ended"));
+        runCancelledOnExit(NOTHING, sub () {
+            wsc.markIoEnded();
+        });
+
+        assertTrue(getPrivateMember(wsc, "WebSocketHandler::WebSocketConnection", "io_ended"),
+            "WebSocketConnection::markIoEnded() must set io_ended = True in a cancelled thread");
+        assertTrue(getPrivateMember(wsc, "WebSocketHandler::WebSocketConnection", "io_pending"),
+            "WebSocketConnection::markIoEnded() must set io_pending = True in a cancelled thread");
+    }
+}

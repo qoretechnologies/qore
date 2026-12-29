@@ -33,6 +33,7 @@
 #include "qore/intern/ssl_constants.h"
 #include "qore/intern/QC_FtpClient.h"
 #include "qore/intern/QC_Queue.h"
+#include "qore/intern/QC_SSLTrustStore.h"
 #include "qore/intern/QoreIoClassesOps.h"
 #include "qore/intern/QoreObjectIntern.h"
 
@@ -1250,6 +1251,41 @@ nothing FtpClient::setSslVerifyCert(*bool verify) [flags=NAMED_ARGS] {
         return QoreValue();
     }
     return mode != SSL_VERIFY_NONE;
+}
+
+//! Sets or clears the in-memory trust store that the server is verified against in the TLS connections of the client
+/** @par Example:
+    @code{.py}
+FtpClient ftp("ftps://ftp.example.com");
+ftp.setSslTrustStore(new SSLTrustStore(new SSLCertificate(ReadOnlyFile::readTextFile("/etc/pki/ca.pem"))));
+ftp.setSslVerifyCert(True);
+    @endcode
+
+    @param store the trust store with the CA certificates that the server is verified against, in place of the CA
+    certificates of the process; @ref nothing: the CA certificates of the process are used again
+
+    The trust store is used for the control connection and the data connections.  The setting applies to connections
+    set up afterwards; a connection that is already established is not affected.
+
+    @note the verification mode is not changed: the server is verified according to
+    @ref Qore::FtpClient::setSslVerifyCert() "FtpClient::setSslVerifyCert()" or, without that setting, the
+    process-wide TLS verification mode (see set_global_tls_verify_mode())
+
+    @see
+    - @ref Qore::FtpClient::setSslVerifyCert() "FtpClient::setSslVerifyCert()"
+    - @ref Qore::Socket::setSslTrustStore() "Socket::setSslTrustStore()"
+
+    @since %Qore 3.0
+*/
+nothing FtpClient::setSslTrustStore(*SSLTrustStore[QoreSSLTrustStore] store) [flags=NAMED_ARGS] {
+    // a store in an object that a process-wide registration accepted is checked and marked (qore#6948)
+    QoreRegisteredStore rs(self);
+    if (rs.check(args, "set the TLS trust store of", xsink)) {
+        return QoreValue();
+    }
+    // the client takes a reference of its own; the holder releases the one from the argument
+    qore_ftp_client_ops(f).setSslTrustStore(store ? *store : nullptr);
+    rs.end();
 }
 
 //! Returns the name of the cipher for an encrypted connection or @ref nothing if an encrypted connection is not established

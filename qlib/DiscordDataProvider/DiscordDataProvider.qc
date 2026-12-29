@@ -53,6 +53,7 @@ public class DiscordDataProvider inherits DiscordDataProviderBase {
                 "type": AbstractDataProviderTypeMap."*hash",
                 "desc": "Options to the `DiscordRestClientIo` constructor; only used if a `DiscordRestClientIo` "
                     "object is created for a call",
+                "sensitive_entries": SensitiveOptionEntries::ClientOptionEntries,
             },
             "oauth2_client_id": <DataProviderOptionInfo>{
                 "display_name": "OAuth2 client ID",

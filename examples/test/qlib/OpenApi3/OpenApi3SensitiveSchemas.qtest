@@ -1,0 +1,343 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o. SPDX-License-Identifier: MIT
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires OpenApi3
+%requires json
+
+%exec-class OpenApi3SensitiveSchemasTest
+
+#! A schema that describes a credential says so in every field and option that it describes
+class OpenApi3SensitiveSchemasTest inherits QUnit::Test {
+    private {
+        #! the declarations of the credentials in the Login schema
+        const LoginDeclarations = {
+            "#/components/schemas/Login/properties/code": True,
+            "#/components/schemas/Login/properties/key": True,
+            "#/components/schemas/Login/properties/headers": SensitiveOptionEntries::HttpHeaderEntries,
+        };
+    }
+
+    constructor() : QUnit::Test("OpenApi3SensitiveSchemasTest", "1.0") {
+        addTestCase("properties declared with the option", \optionTest());
+        addTestCase("a property with the same name and schema", \sameSchemaTest());
+        addTestCase("the extension in a document", \extensionTest());
+        addTestCase("a declaration in a composition", \compositionTest());
+        addTestCase("several declarations of a value", \severalDeclarationsTest());
+        addTestCase("a declaration beside a reference", \referenceTest());
+        addTestCase("locations that cannot be declared", \locationTest());
+        addTestCase("a serialized document", \serializationTest());
+        addTestCase("a document given as a hash", \hashDocumentTest());
+        set_return_value(main());
+    }
+
+    #! Returns a document with a schema with credentials that two others use
+    private static OpenApi3Schema getDocument(*hash<auto> code_extensions, *hash<auto> sensitive_schemas) {
+        return OpenApi3Loader::fromString(make_json({
+            "openapi": "3.0.3", "info": {"title": "Sensitive", "version": "1"}, "paths": {},
+            "components": {"schemas": {
+                "Login": {"type": "object", "required": ("code",), "properties": {
+                    "code": {"type": "string"} + code_extensions,
+                    "user": {"type": "string"},
+                    "headers": {"type": "object", "additionalProperties": {"type": "string"}},
+                    "key": {"anyOf": ({"type": "string"}, {"type": "null"})},
+                }},
+                "Request": {"type": "object", "properties": {
+                    "login": {"$ref": "#/components/schemas/Login"},
+                    "more": {"type": "array", "items": {"$ref": "#/components/schemas/Login"}},
+                }},
+                "Filter": {"type": "object", "properties": {
+                    "code": {"type": "string"} + code_extensions,
+                    "headers": {"type": "object", "additionalProperties": {"type": "string"}},
+                }},
+                "Merged": {"allOf": (
+                    {"type": "object", "properties": {"code": {"type": "string", "description": "a"}}},
+                    {"$ref": "#/components/schemas/Login"},
+                )},
+                "Wrapped": {"allOf": ({"type": "string"} + code_extensions,)},
+                "Holder": {"type": "object", "properties": {
+                    "wrapped": {"$ref": "#/components/schemas/Wrapped"},
+                }},
+            }},
+        }), True, sensitive_schemas ? {"sensitive_schemas": sensitive_schemas} : NOTHING);
+    }
+
+    #! Returns the declared fields of the Login schema at the two places where it is used
+    private static list<hash<string, AbstractDataField>> getLoginFields(OpenApi3Schema doc) {
+        hash<string, AbstractDataField> request = doc.components.schemas.Request.getDataType().getFields();
+        return (
+            request.login.getDeclaredType().getFields(),
+            request.more.getDeclaredType().getElementType().getFields(),
+        );
+    }
+
+    hashDocumentTest() {
+        # the hashes and lists of a literal have types of their own
+        hash<auto> doc = {
+            "openapi": "3.0.3", "info": {"title": "Sensitive", "version": "1"}, "paths": {},
+            "components": {"schemas": {"Login": {"type": "object", "properties": {
+                "code": {"type": "string"},
+                "either": {"anyOf": ({"type": "object", "properties": {"pin": {"type": "string"}}},)},
+            }}}},
+        };
+        string before = make_json(doc);
+        OpenApi3Schema schema(new Logger("test"), "hash", doc, {"sensitive_schemas": {
+            "#/components/schemas/Login/properties/code": True,
+            "#/components/schemas/Login/properties/either/anyOf/0/properties/pin": True,
+        }});
+        hash<string, AbstractDataField> fields = schema.components.schemas.Login.getDataType().getFields();
+        assertTrue(fields.code.getAttributes().sensitive);
+        assertEq(before, make_json(doc), "the hash of the caller is not changed");
+    }
+
+    optionTest() {
+        OpenApi3Schema doc = OpenApi3SensitiveSchemasTest::getDocument(NOTHING, LoginDeclarations);
+        foreach hash<string, AbstractDataField> fields in (OpenApi3SensitiveSchemasTest::getLoginFields(doc)) {
+            assertTrue(fields.code.getAttributes().sensitive, "a required field");
+            assertTrue(fields.key.getAttributes().sensitive, "a composition");
+            assertNothing(fields.headers.getAttributes().sensitive);
+            assertEq(SensitiveOptionEntries::HttpHeaderEntries, fields.headers.getAttributes().sensitive_entries);
+            assertNothing(fields.user.getAttributes(){"sensitive", "sensitive_entries"});
+        }
+
+        # an option with this type is judged by its fields
+        hash<auto> options = {"o": {"type": doc.components.schemas.Request.getDataType(), "desc": "o"}};
+        assertNothing(SensitiveOptionEntries::get(options, {"o": {"login": {"user": "u"}}}, True));
+        assertEq(("login", "more"), SensitiveOptionEntries::get(options, {
+            "o": {
+                "login": {"code": "1"},
+                "more": ({"headers": {"Cookie": "a"}},),
+            },
+        }, True).o.names);
+    }
+
+    extensionTest() {
+        foreach auto declared in ((True, "yes", {"rule": 1})) {
+            OpenApi3Schema doc = OpenApi3SensitiveSchemasTest::getDocument({"x-qore-sensitive": declared});
+            foreach hash<string, AbstractDataField> fields in (OpenApi3SensitiveSchemasTest::getLoginFields(doc)) {
+                assertTrue(fields.code.getAttributes().sensitive, sprintf("%y", declared));
+            }
+            # the only member of "allOf" gives a schema without a type its type, and this too
+            assertTrue(doc.components.schemas.Holder.getDataType().getFields().wrapped.getAttributes().sensitive,
+                sprintf("%y", declared));
+        }
+        OpenApi3Schema doc = OpenApi3SensitiveSchemasTest::getDocument({"x-qore-sensitive": False});
+        assertNothing(OpenApi3SensitiveSchemasTest::getLoginFields(doc)[0].code.getAttributes().sensitive);
+        doc = OpenApi3SensitiveSchemasTest::getDocument({
+            "x-qore-sensitive": {"rule": SensitiveOptionEntries::RuleHttpHeaders, "names": ("X-A",)},
+        });
+        assertEq(<SensitiveEntriesInfo>{"rule": SensitiveOptionEntries::RuleHttpHeaders, "names": ("X-A",)},
+            OpenApi3SensitiveSchemasTest::getLoginFields(doc)[0].code.getAttributes().sensitive_entries);
+    }
+
+    #! Schemas with the same name and content are one schema object: a declaration for one must not reach the other
+    sameSchemaTest() {
+        OpenApi3Schema doc = OpenApi3SensitiveSchemasTest::getDocument(NOTHING, LoginDeclarations);
+        hash<string, AbstractDataField> fields = doc.components.schemas.Filter.getDataType().getFields();
+        assertNothing(fields.code.getAttributes(){"sensitive", "sensitive_entries"});
+        assertNothing(fields.headers.getAttributes(){"sensitive", "sensitive_entries"});
+    }
+
+    compositionTest() {
+        # the member of "allOf" that has the declaration is not the first one with the property
+        OpenApi3Schema doc = OpenApi3SensitiveSchemasTest::getDocument(NOTHING, LoginDeclarations);
+        hash<string, AbstractDataField> fields = doc.components.schemas.Merged.getDataType().getFields();
+        assertTrue(fields.code.getAttributes().sensitive);
+        assertTrue(fields.key.getAttributes().sensitive);
+        # the declaration of the whole value is kept if the other one is for entries
+        doc = OpenApi3SensitiveSchemasTest::getDocument({"x-qore-sensitive": True}, {
+            "#/components/schemas/Merged/allOf/0/properties/code": SensitiveOptionEntries::HttpHeaderEntries,
+        });
+        fields = doc.components.schemas.Merged.getDataType().getFields();
+        assertTrue(fields.code.getAttributes().sensitive);
+        assertNothing(fields.code.getAttributes().sensitive_entries);
+        doc = OpenApi3SensitiveSchemasTest::getDocument({
+            "x-qore-sensitive": SensitiveOptionEntries::HttpHeaderEntries,
+        }, {
+            "#/components/schemas/Merged/allOf/0/properties/code": True,
+        });
+        fields = doc.components.schemas.Merged.getDataType().getFields();
+        assertTrue(fields.code.getAttributes().sensitive);
+    }
+
+    #! Returns the declarations of the fields of an object with the given schemas for them
+    private static hash<string, hash<auto>> getAttributes(hash<auto> properties, *hash<auto> schemas,
+            string version = "3.1.0") {
+        OpenApi3Schema doc = OpenApi3Loader::fromString(make_json({
+            "openapi": version, "info": {"title": "Sensitive", "version": "1"}, "paths": {},
+            "components": {"schemas": {
+                "Holder": {"type": "object", "properties": properties},
+            } + schemas},
+        }), True);
+        hash<string, hash<auto>> rv = {};
+        foreach hash<auto> i in (doc.components.schemas.Holder.getDataType().getFields().pairIterator()) {
+            rv{i.key} = i.value.getAttributes(){"sensitive", "sensitive_entries"} ?? {};
+        }
+        return rv;
+    }
+
+    #! What one of the members of "allOf" declares is declared for the value, in any order
+    severalDeclarationsTest() {
+        hash<auto> headers = {"rule": SensitiveOptionEntries::RuleHttpHeaders};
+        hash<auto> options = {"rule": SensitiveOptionEntries::RuleClientOptions};
+        # one document with a property for each case
+        hash<auto> properties = {};
+        hash<string, hash<auto>> expected = {};
+        foreach hash<auto> type in (({"type": "object"}, {"type": "string"},
+            {"type": "object", "properties": {"a": {"type": "string"}}})) {
+            foreach hash<auto> i in ((
+                ("a": headers, "b": True, "result": True),
+                ("a": headers, "b": "yes", "result": True),
+                ("a": headers, "b": options, "result": True),
+                ("a": headers, "b": {"rule": 1}, "result": True),
+                ("a": headers, "b": NOTHING, "result": headers),
+                ("a": headers, "b": headers, "result": headers),
+                ("a": headers + {"names": ("X-A",)}, "b": headers + {"names": ("X-B", "X-A")},
+                    "names": ("X-A", "X-B")),
+                ("a": headers + {"names_option": "n"}, "b": headers, "names_option": "n"),
+                ("a": headers + {"names_option": "n"}, "b": headers + {"names_option": "m"}, "result": True),
+            )) {
+                hash<auto> a = type + {"x-qore-sensitive": i.a};
+                hash<auto> b = type + (i.b ? {"x-qore-sensitive": i.b} : NOTHING);
+                foreach list<hash<auto>> members in (((a, b), (b, a), (a, type, b), ({"allOf": (a, type)}, b))) {
+                    # also if the schema has a type, or a declaration, of its own
+                    foreach hash<auto> own in (({}, {"type": type.type}, {"x-qore-sensitive": i.a})) {
+                        string desc = sprintf("%y: %y", own, members);
+                        properties{desc} = own + {"allOf": members};
+                        expected{desc} = i;
+                    }
+                }
+            }
+        }
+        hash<string, hash<auto>> found = OpenApi3SensitiveSchemasTest::getAttributes(properties);
+        assertEq(keys expected, keys found);
+        foreach string desc in (keys expected) {
+            hash<auto> i = expected{desc};
+            hash<auto> attr = found{desc};
+            if (i.result === True) {
+                assertTrue(attr.sensitive, desc);
+                assertNothing(attr.sensitive_entries, desc);
+                continue;
+            }
+            assertNothing(attr.sensitive, desc);
+            assertEq(SensitiveOptionEntries::RuleHttpHeaders, attr.sensitive_entries.rule, desc);
+            assertEq(i.names ? sort(i.names) : NOTHING, attr.sensitive_entries.names
+                ? sort(attr.sensitive_entries.names)
+                : NOTHING, desc);
+            assertEq(i.names_option, attr.sensitive_entries.names_option, desc);
+        }
+    }
+
+    #! The extension beside "$ref" declares this use of the schema
+    referenceTest() {
+        hash<auto> schemas = {
+            "Plain": {"type": "string"},
+            "Object": {"type": "object", "properties": {"a": {"type": "string"}}},
+            "Composed": {"allOf": ({"$ref": "#/components/schemas/Object"},
+                {"type": "object", "properties": {"b": {"type": "string"}}})},
+            "Headers": {"type": "object",
+                "x-qore-sensitive": {"rule": SensitiveOptionEntries::RuleHttpHeaders}},
+        };
+        foreach string version in (("3.0.3", "3.1.0")) {
+            foreach string name in (keys schemas) {
+                hash<auto> ref = {"$ref": "#/components/schemas/" + name};
+                hash<auto> declared = ref + {"x-qore-sensitive": True};
+                string desc = version + " " + name;
+                hash<string, hash<auto>> attr = OpenApi3SensitiveSchemasTest::getAttributes({
+                    "declared": declared,
+                    "member": {"allOf": (declared,)},
+                    # another use of the same schema is not declared
+                    "plain": ref,
+                }, schemas, version);
+                assertEq({"sensitive": True}, attr.declared, desc);
+                assertEq({"sensitive": True}, attr.member, desc);
+                assertNothing(attr.plain.sensitive, desc);
+                assertEq(name == "Headers", exists attr.plain.sensitive_entries, desc);
+            }
+        }
+
+        # the schema that is referred to is complete in the copy, also one that has itself as a property, and one
+        # that is declared later
+        OpenApi3Schema doc = OpenApi3Loader::fromString(make_json({
+            "openapi": "3.1.0", "info": {"title": "Sensitive", "version": "1"}, "paths": {},
+            "components": {"schemas": {
+                "Holder": {"type": "object", "properties": {
+                    "o": {"$ref": "#/components/schemas/Node", "x-qore-sensitive": True},
+                    "xml": {"$ref": "#/components/schemas/Node", "x-qore-sensitive": True, "xml": {"name": "x"}},
+                }},
+                "Node": {"allOf": (
+                    {"type": "object", "properties": {"text": {"type": "string"}}, "xml": {"name": "n"}},
+                    {"type": "object", "properties": {
+                        "secret": {"$ref": "#/components/schemas/Node", "x-qore-sensitive": True},
+                        "next": {"$ref": "#/components/schemas/Node"},
+                    }},
+                ), "xml": {"name": "node"}},
+            }},
+        }), True);
+        hash<string, AbstractSchemaObject> props = doc.components.schemas.Holder.properties;
+        assertEq("node", cast<SchemaObject>(props.o).xml.name, "the XML description of the schema");
+        assertEq("x", cast<SchemaObject>(props.xml).xml.name, "the one of the reference");
+        # a schema that refers to itself is copied before it is read to its end
+        props = doc.components.schemas.Node.properties;
+        assertEq("node", cast<SchemaObject>(props.secret).xml.name, "in the schema itself");
+        hash<string, AbstractDataField> fields = doc.components.schemas.Holder.getDataType().getFields();
+        foreach AbstractDataField field in (fields.iterator()) {
+            assertTrue(field.getAttributes().sensitive, field.getName());
+            hash<string, AbstractDataField> node = field.getDeclaredType().getFields();
+            assertEq(("text", "secret", "next"), keys node);
+            assertTrue(node.secret.getAttributes().sensitive);
+            assertNothing(node.next.getAttributes().sensitive);
+        }
+        hash<string, hash<DataProviderOptionInfo>> options = {
+            "o": <DataProviderOptionInfo>{"type": doc.components.schemas.Node.getDataType(), "desc": "o"},
+        };
+        assertNothing(AbstractDataProvider::getSensitiveEntries(options, {"o": {"next": {"text": "a"}}}));
+        assertEq(("next",), AbstractDataProvider::getSensitiveEntries(options,
+            {"o": {"next": {"next": {"secret": {"text": "a"}}}}}).o.names);
+
+        # the option can declare a reference
+        doc = OpenApi3SensitiveSchemasTest::getDocument(NOTHING,
+            {"#/components/schemas/Request/properties/login": True});
+        fields = doc.components.schemas.Request.getDataType().getFields();
+        assertTrue(fields.login.getAttributes().sensitive);
+        assertNothing(fields.more.getAttributes().sensitive);
+    }
+
+    locationTest() {
+        foreach hash<auto> i in ((
+            ("location": "Login", "value": True, "err": "OPENAPI3-OPTION-ERROR", "desc": "not that of a property"),
+            ("location": "#/components/schemas/Login", "value": True, "err": "OPENAPI3-OPTION-ERROR",
+                "desc": "not that of a property"),
+            ("location": "#/components/schemas/Request/properties/more/items", "value": True,
+                "err": "OPENAPI3-OPTION-ERROR", "desc": "not that of a property"),
+            ("location": "#/components/schemas/Login/properties/other", "value": True, "err": "INVALID-REFERENCE",
+                "desc": "no \"other\""),
+            ("location": "#/components/schemas/Merged/allOf/7/properties/code", "value": True,
+                "err": "INVALID-REFERENCE", "desc": "no \"7\""),
+            ("location": "#/components/schemas/Login/properties/code", "value": "yes",
+                "err": "OPENAPI3-OPTION-ERROR", "desc": "expecting True"),
+            ("location": "#/components/schemas/Login/properties/code", "value": False,
+                "err": "OPENAPI3-OPTION-ERROR", "desc": "expecting True"),
+            ("location": "#/components/schemas/Login/properties/code", "value": {"rule": 1},
+                "err": "OPENAPI3-OPTION-ERROR", "desc": "Login/properties/code"),
+        )) {
+            hash<auto> declarations = {};
+            declarations{i.location} = i.value;
+            assertThrows(i.err, i.desc, sub () {
+                OpenApi3SensitiveSchemasTest::getDocument(NOTHING, declarations);
+            }, NOTHING, sprintf("%s: %y", i.location, i.value));
+        }
+    }
+
+    serializationTest() {
+        OpenApi3Schema doc = OpenApi3SensitiveSchemasTest::getDocument(NOTHING, LoginDeclarations);
+        OpenApi3Schema copy = Serializable::deserialize(doc.serialize());
+        hash<string, AbstractDataField> fields = OpenApi3SensitiveSchemasTest::getLoginFields(copy)[0];
+        assertTrue(fields.code.getAttributes().sensitive);
+        assertEq(SensitiveOptionEntries::RuleHttpHeaders, fields.headers.getAttributes().sensitive_entries.rule);
+    }
+}

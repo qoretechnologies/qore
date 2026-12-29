@@ -40,6 +40,10 @@ class FullBufferSocket inherits Socket {
         *string progress_error;
         #! True if the progress count is not known (-1), as for a stream or session that is gone
         bool unknown_progress = False;
+        #! the count of the bytes that wait in the stream's send buffer
+        int buffered = 0;
+        #! the error raised by a read of that count
+        *string buffered_error;
         #! the result of every drain wait, if set: -1 reports a stream that has ended
         *int drain_result;
     }
@@ -92,6 +96,21 @@ class FullBufferSocket inherits Socket {
         return readProgress();
     }
 
+    int getHttp2StreamBufferedBytes(int stream_id) {
+        return readBuffered();
+    }
+
+    int getQuicStreamBufferedBytes(int session_id, int stream_id) {
+        return readBuffered();
+    }
+
+    private int readBuffered() {
+        if (buffered_error) {
+            throw buffered_error, "no count";
+        }
+        return buffered;
+    }
+
     #! returns the progress count, which grows with each of the next progress_reads reads
     private int readProgress() {
         if (progress_error) {
@@ -135,6 +154,34 @@ class FullBufferSocket inherits Socket {
     }
 }
 
+#! calls the given code on the async I/O controller's I/O thread
+class IoThreadCall inherits Qore::AbstractPollOperation<auto> {
+    private {
+        code call;
+    }
+
+    constructor(code call) {
+        self.call = call;
+    }
+
+    string getGoal() {
+        return "call";
+    }
+
+    string getState() {
+        return "calling";
+    }
+
+    bool goalReached() {
+        return False;
+    }
+
+    *hash<SocketPollInfo> continuePoll() {
+        call();
+        return NOTHING;
+    }
+}
+
 class StreamContextSendTimeoutTest inherits QUnit::Test {
     constructor() : Test("StreamContextSendTimeoutTest", "1.0") {
         addTestCase("the errors that mean the end of a stream", \streamEndErrorTest());
@@ -159,6 +206,10 @@ class StreamContextSendTimeoutTest inherits QUnit::Test {
         addTestCase("HTTP/3: the acknowledged byte count of a server stream", \h3AckedBytesTest());
         addTestCase("HTTP/3: an unknown progress count does not extend the wait", \h3UnknownProgressTest());
         addTestCase("HTTP/3: a stream that ended with its buffer full ends the wait", \h3EndedTest());
+        addTestCase("HTTP/2: the bytes that wait in the send buffer", \bufferedTest(), (2, ("HTTP2-ERROR",
+            "HTTP2-HANDLER-SOCKET-ERROR")));
+        addTestCase("HTTP/3: the bytes that wait in the send buffer", \bufferedTest(), (3, (
+            "HTTP3-HANDLER-SOCKET-ERROR",)));
         addTestCase("the arguments of the methods that end the waits of a stream", \endDrainWaitsTest());
         map addTestCase(sprintf("HTTP/%d: no send waits once the waits have ended", $1), \endSendWaitsTest(), $1),
             (2, 3);
@@ -290,6 +341,44 @@ class StreamContextSendTimeoutTest inherits QUnit::Test {
         assertEq(-1, plain.getQuicStreamAckedBytes(1, 0), "no session");
         assertThrows("QUIC-ERROR", "invalid session_id", \plain.getQuicStreamAckedBytes(), (0, 0));
         assertThrows("QUIC-ERROR", "invalid stream_id", \plain.getQuicStreamAckedBytes(), (1, -1));
+        assertEq(-1, plain.getQuicStreamBufferedBytes(1, 0), "no session");
+        assertThrows("QUIC-ERROR", "invalid session_id", \plain.getQuicStreamBufferedBytes(), (0, 0));
+        assertThrows("QUIC-ERROR", "invalid stream_id", \plain.getQuicStreamBufferedBytes(), (1, -1));
+        assertThrows("HTTP2-ERROR", "invalid stream_id", \plain.getHttp2StreamBufferedBytes(), -1);
+        assertThrows("HTTP2-ERROR", "no HTTP/2 session", \plain.getHttp2StreamBufferedBytes(), 1);
+        # a call that can wait for the I/O thread is refused there
+        foreach hash<auto> i in ({
+            "HTTP/2": sub () { plain.getHttp2StreamBufferedBytes(1); },
+            "HTTP/3": sub () { plain.getQuicStreamBufferedBytes(1, 0); },
+        }.pairIterator()) {
+            hash<SocketPollResultInfo> result = AsyncIoController::submit(<SocketPollOperationInfo>{
+                "sock": new EventNotifier(),
+                "spop": new IoThreadCall(i.value),
+                "owner": "stream-context-send-timeout",
+                "to": 60s,
+            }).get(60s);
+            assertEq("SOCKET-SYNC-ON-IO-THREAD-ERROR", result.ex.err, i.key + " on the I/O thread");
+        }
+    }
+
+    #! an ended session, or a request whose handler has closed its socket, has no data; other errors are raised
+    bufferedTest(int version, list<string> ended_errors) {
+        FullBufferSocket sock(0);
+        AbstractStreamContext ctx = version == 2
+            ? new Http2StreamContext(sock, 1, new Queue(), True)
+            : new Http3StreamContext(sock, 1, 0, NOTHING, new Queue(), True);
+        sock.buffered = 25;
+        assertEq(25, ctx.getBufferedBytes());
+        sock.buffered = -1;
+        assertEq(0, ctx.getBufferedBytes(), "a stream that is gone");
+        foreach string err in (ended_errors) {
+            sock.buffered_error = err;
+            assertEq(0, ctx.getBufferedBytes(), err);
+        }
+        foreach string err in ("SOCKET-SYNC-ON-IO-THREAD-ERROR", "OTHER-ERROR") {
+            sock.buffered_error = err;
+            assertThrows(err, \ctx.getBufferedBytes());
+        }
     }
 
     endDrainWaitsTest() {

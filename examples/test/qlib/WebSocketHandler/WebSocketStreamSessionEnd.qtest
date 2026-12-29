@@ -395,7 +395,8 @@ class WebSocketStreamSessionEndTest inherits QUnit::Test {
         on_exit delete mgr;
         HttpClientIo::HttpClientStreamHandle stream = startConnect(mgr, "/reject");
         int session_id = reject_handler.sessions.get(HangGuard);
-        # the client gets the body of the rejection as the first data of the stream
+        # the client gets the status of the rejection first, and then its body
+        assertEq(404, stream.readData(HangGuard).status_code, "the first item has the status");
         auto body = stream.readData(HangGuard);
         assertEq(Type::Binary, body.type(), "the rejection has arrived");
         assertRegex("no tunnel here", body.toString(), "the body of the rejection");

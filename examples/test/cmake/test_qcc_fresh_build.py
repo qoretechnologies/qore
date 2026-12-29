@@ -28,6 +28,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import sys
 import subprocess
 import tempfile
 import unittest
@@ -75,6 +76,268 @@ class QccFreshBuildTest(unittest.TestCase):
         directory = tempfile.TemporaryDirectory(prefix="qore-qcc-fresh-build-")
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)
+
+    def group_project(self, generator=None):
+        generator = generator or ("Ninja" if shutil.which("ninja") else "Unix Makefiles")
+        source = self.root / ("source-" + generator.replace(" ", ""))
+        build = self.root / ("build-" + generator.replace(" ", ""))
+        source.mkdir()
+        helpers = "\n".join(f'set(QORE_QCC_{helper.upper().replace("-", "_")}_HELPER '
+                            f'"{(ROOT / "tools" / ("qore-qo-" + helper)).as_posix()}")' for helper in HELPERS)
+        (source / "CMakeLists.txt").write_text(f'''cmake_minimum_required(VERSION 3.14...3.31)
+project(QccGroupEdit NONE)
+include("{(ROOT / "cmake" / "QoreMacros.cmake").as_posix()}")
+set(QORE_QCC_EXECUTABLE "{self.qcc.as_posix()}")
+set(QORE_EXECUTABLE "{self.qore.as_posix()}")
+{helpers}
+file(GLOB parts "${{CMAKE_SOURCE_DIR}}/*.qc")
+QORE_QCC_COMPILE_OBJECTS(objects GROUP Probe OUTPUT_DIR ${{CMAKE_BINARY_DIR}}/qo
+    SCRIPT_DIR ${{CMAKE_BINARY_DIR}}/scripts SOURCES ${{parts}} PARSE_OPTIONS PO_MODERN STAMPS_VAR stamps
+    BOOTSTRAP_AGGREGATE_OUTPUT ${{CMAKE_BINARY_DIR}}/group.qo BOOTSTRAP_AGGREGATE_SYMBOL probe
+    BOOTSTRAP_AGGREGATE_NATIVE_REGISTERS)
+add_custom_target(objects ALL)
+add_dependencies(objects qore_qcc_Probe_incremental_plan)
+add_custom_target(consumer DEPENDS ${{stamps}})
+''')
+        env = dict(self.env, QORE_QCC_SUBSET_PARSE="0")
+
+        def rebuild():
+            for args in (["-S", str(source), "-B", str(build), "-G", generator],
+                         ["--build", str(build), "--parallel", "3"]):
+                result = subprocess.run([CMAKE, *args], env=env, text=True, timeout=300,
+                                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+                self.assertEqual(0, result.returncode, result.stdout[-3000:])
+            return result.stdout
+
+        return source, build, rebuild
+
+    def test_member_result(self):
+        """One planner pass answers the member recipes, until a relevant input changes."""
+        source, build, rebuild = self.group_project()
+        paths = [source / f"part{i}.qc" for i in range(5)]
+        for i, peer in enumerate((1, 0, 0, 2, 3)):
+            paths[i].write_text(f"class Part{i} {{ int use(Part{peer} x) {{ return x.result(); }} "
+                                f"int result() {{ return {i}; }} }}\n")
+        paths[4].write_text("%include part3.qc\n" + paths[4].read_text())
+        rebuild()
+        scripts = build / "scripts"
+        objects = [build / "qo" / (source_id(str(p.resolve())) + ".qo") for p in paths]
+        scc = build / "qo" / ".qcc-scc"
+        stamp = scc / ".qcc-batch-bootstrap.stamp"
+        table = scc / ".qcc-incremental-plan.stamp"
+        context = scripts / ".qcc-context"
+        graph = scripts / ".qcc-context.graph-snapshot.json"
+        if not (sys.platform.startswith("linux") or sys.platform == "darwin"):
+            self.assertFalse(table.read_bytes())
+            return
+        self.assertTrue(table.read_text().startswith("current-v1 "))
+
+        def current(i, expected, output=None):
+            p = subprocess.run([self.qcc, "--plan-current", context, graph, stamp, table, paths[i],
+                                output or objects[i]], env=self.env, stdout=subprocess.PIPE,
+                               stderr=subprocess.STDOUT, text=True, timeout=30)
+            self.assertEqual(expected, p.returncode == 0 and p.stdout.strip() == "current", (i, p.stdout))
+
+        def recipe(i, fast):
+            marker = self.root / ("lookup-" + str(i))
+            wrapper = self.root / "count-qore"
+            wrapper.write_text('#!/bin/sh\n: > "$LOOKUP"\nexec "$REAL_QORE" "$@"\n')
+            wrapper.chmod(0o700)
+            env = dict(self.env, QORE_QCC_PLAN_TOOL=str(self.qcc), QORE_QCC_PREREQUISITES_ORDERED="1",
+                       QORE_QCC_GRAPH_SNAPSHOT=str(graph), QORE_QCC_BATCH_BOOTSTRAP_STAMP=str(stamp),
+                       QORE_QCC_QORE_EXECUTABLE=str(wrapper), REAL_QORE=str(self.qore), LOOKUP=str(marker))
+            p = subprocess.run([ROOT / "tools/qore-qo-incremental", objects[i], paths[i], scripts / "qcc-single.sh"],
+                               env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=60)
+            self.assertEqual(0, p.returncode, p.stdout)
+            self.assertEqual(not fast, marker.exists())
+
+        for i in range(len(paths)):
+            current(i, True)
+        current(1, False, objects[0])
+        recipe(0, True)
+        current(1, True)  # validation of a peer only advanced its success stamp
+        original = table.read_bytes()
+        table.write_bytes(original[:-1])
+        current(0, False)
+        recipe(1, False)
+        table.write_bytes(original)
+        current(0, True)
+        # Replacing one artifact invalidates the entire component, even at the
+        # same size and with the original mtime restored.
+        index = Path(str(objects[1]) + ".idx.json")
+        old = index.stat()
+        index.write_bytes(index.read_bytes())
+        os.utime(index, ns=(old.st_atime_ns, old.st_mtime_ns))
+        current(0, False)
+        current(4, True)
+        Path(str(objects[0]) + ".declaration-contract.stamp").touch()
+        current(2, False)
+        current(4, True)
+        # Only depfile edges are frozen. A reverse source edge merges
+        # two formerly separate components before any contract is written.
+        order = ROOT / "tools/qore-qo-source-order"
+        env = dict(self.env, QORE_QCC_GRAPH_SNAPSHOT=str(graph))
+
+        def component():
+            return subprocess.check_output([self.qore, order, "--scc-for", context, objects[4]],
+                                           env=env, text=True, timeout=30).split("\t")[1]
+
+        key = component()
+        old_source = paths[3].read_text()
+        paths[3].write_text("%include part4.qc\n" + old_source)
+        self.assertNotEqual(key, component())
+        current(4, False)
+        paths[3].write_text(old_source + "# digest has not been regenerated\n")
+        rows = self.root / "rows"
+        rows.touch()
+        env["QORE_QCC_PLAN_ROWS"] = str(rows)
+        subprocess.run([self.qore, order, "--scc-source-stale", "--rebuild-closure", "--all-members",
+                        "--batch-stamp", stamp, context], env=env, check=True, timeout=30,
+                       stdout=subprocess.PIPE)
+        self.assertFalse(rows.read_bytes())
+        paths[3].write_text(old_source)
+        rebuild()
+        current(4, True)
+        graph.touch()
+        current(4, False)
+        table.rename(self.root / "expired")
+        rebuild()
+        current(4, True)
+        context.touch()
+        current(4, False)
+        recipe(4, False)
+
+    def test_member_concurrent_consumers(self):
+        """A second build publishes a new plan while a stamp consumer is waiting."""
+        import time
+
+        for generator in ("Ninja", "Unix Makefiles"):
+            if not shutil.which("ninja" if generator == "Ninja" else "make"):
+                continue
+            with self.subTest(generator=generator):
+                source, build, rebuild = self.group_project(generator)
+                paths = [source / f"part{i}.qc" for i in range(3)]
+                for i, path in enumerate(paths):
+                    path.write_text(f"class Part{i} {{ int result() {{ return {i}; }} }}\n")
+                gate = source / "gate"
+                gate.write_text("""#!/bin/sh
+set -eu
+if [ "${HOLD:-}" = yes ]; then
+    touch "$SYNC/entered"
+    for i in $(seq 1 600); do
+        [ ! -f "$SYNC/go" ] || break
+        sleep 0.1
+    done
+    test -f "$SYNC/go"
+fi
+exec "$HELPER" "$@"
+""")
+                gate.chmod(0o700)
+                project = source / "CMakeLists.txt"
+                project.write_text(project.read_text().replace("file(GLOB parts",
+                    f'set(QORE_QCC_INCREMENTAL_HELPER "{gate}")\nfile(GLOB parts'))
+                rebuild()
+                args = [CMAKE, "--build", str(build), "--target", "consumer", "--parallel", "1"]
+                env = dict(self.env, SYNC=str(source), HELPER=str(ROOT / "tools/qore-qo-incremental"),
+                           QORE_QCC_SUBSET_PARSE="0")
+                table = build / "qo/.qcc-scc/.qcc-incremental-plan.stamp"
+                # Force only the ordered member commands to run.
+                (build / "scripts/qcc-single.sh").touch()
+                objects = sorted((build / "qo").glob("*.qo"))
+                self.assertEqual(len(objects), 3)
+                with (source / "first.log").open("w") as log, subprocess.Popen(
+                        args, env=dict(env, HOLD="yes"), stdout=log, stderr=subprocess.STDOUT) as first:
+                    try:
+                        for _ in range(300):
+                            if (source / "entered").exists() or first.poll() is not None:
+                                break
+                            time.sleep(0.1)
+                        self.assertTrue((source / "entered").exists(), (source / "first.log").read_text())
+                        prior = table.stat().st_ino
+                        paths[1].write_text(paths[1].read_text() + "# second build\n")
+                        subprocess.run(args, env=env, check=True, timeout=45, stdout=subprocess.PIPE)
+                        self.assertNotEqual(prior, table.stat().st_ino)
+                        published = [p.read_bytes() for p in objects]
+                    finally:
+                        (source / "go").touch()
+                        first.wait(timeout=45)
+                self.assertEqual(first.returncode, 0, (source / "first.log").read_text())
+                self.assertEqual(published, [p.read_bytes() for p in objects])
+                self.assertTrue(all(Path(str(p) + ".stamp").is_file() for p in objects))
+
+    def test_group_edits(self):
+        """Four of the first twenty edits are in one cycle. The rest are separate components."""
+        source, build, rebuild = self.group_project()
+        paths = [source / f"part{i:03}.qc" for i in range(224)]
+        for i, path in enumerate(paths):
+            # A ring of eight mutual dependencies with a wide fan-out.
+            peer = (i + 1) % 8 if i < 8 else 0
+            include = "%include part001.qc\n" if i == 0 else ""
+            path.write_text(f"{include}class Part{i} {{\n"
+                            f"    int use(Part{peer} x) {{ return x.result(); }}\n"
+                            f"    int result() {{ return {i}; }}\n}}\n")
+
+        def snapshot():
+            return {p.name: (p.stat().st_mtime_ns, hashlib.sha256(p.read_bytes()).digest())
+                    for p in (build / "qo").glob("*.qo")}
+
+        def products():
+            return {str(p.relative_to(build)): hashlib.sha256(p.read_bytes()).digest()
+                    for pattern in ("*.qo", "*.qo.d", "*.qo.idx.json", "*.qo.*-contract.stamp")
+                    for p in build.rglob(pattern)}
+
+        def check_clean(label):
+            expected = products()
+            build.rename(self.root / label)
+            rebuild()
+            self.assertEqual(expected, products())
+            # Continue the next edit from the incremental tree.
+            build.rename(self.root / f"{label}-clean")
+            (self.root / label).rename(build)
+
+        rebuild()
+        before = snapshot()
+        self.assertEqual(len(paths), len(before))
+        selected = paths[:4] + paths[8:]
+        for path in selected[:20]:
+            path.touch()
+        rebuild()
+        self.assertEqual(before, snapshot())
+        for count in (20, 200):
+            aggregate = build / "group.qo"
+            original = aggregate.read_bytes()
+            contracts = {p: p.read_bytes() for p in (build / "qo").glob("*.qo.*-contract.stamp")}
+            self.assertEqual(len(paths) * 4, len(contracts))
+            for path in selected[:count]:
+                with path.open("a") as f:
+                    f.write(f"\n# edit {count}\n")
+            log = rebuild()
+            self.assertNotIn("compiling the group in one shared parse", log)
+            self.assertNotIn("script-context .qo", log)
+            self.assertIn(f"refreshed source metadata for {count} of {len(paths)} objects", log)
+            self.assertNotEqual(original, aggregate.read_bytes())
+            self.assertEqual(contracts, {p: p.read_bytes() for p in contracts})
+            after = snapshot()
+            edited = {source_id(str(p.resolve())) + ".qo" for p in selected[:count]}
+            self.assertEqual(edited, {name for name in after if after[name][1] != before[name][1]})
+            self.assertEqual(edited, {name for name in after if after[name][0] != before[name][0]})
+            check_clean(f"comments-{count}")
+            before = snapshot()
+
+        # A declaration edit in the ring must reach consumers. A missing edge
+        # record cannot prove that the old lowering is reusable either.
+        consumer = source_id(str(paths[-1].resolve())) + ".qo"
+        previous = snapshot()[consumer]
+        paths[0].write_text(paths[0].read_text().replace("int result()", "int result(int n = 0)")
+                            .replace("return 0;", "return n;"))
+        self.assertIn("compiling the group in one shared parse", rebuild())
+        self.assertNotEqual(previous[1], snapshot()[consumer][1])
+        check_clean("declaration")
+        (build / "qo" / (source_id(str(paths[0].resolve())) + ".qo.d")).unlink()
+        with paths[0].open("a") as f:
+            f.write("\n# another edit\n")
+        self.assertIn("compiling the group in one shared parse", rebuild())
+        check_clean("missing-depfile")
 
     def write_project(self, source, conflicting=True):
         """Writes the project of a group of two sources, which with @p conflicting cannot compile together."""

@@ -107,7 +107,7 @@ int QoreLogicalNotOperatorNode::parseInitImpl(QoreValue& val, QoreParseContext& 
 
     // evaluate immediately if possible
     if (!err && exp.isValue()) {
-        SimpleRefHolder<QoreLogicalNotOperatorNode> th(this);
+        ParseNodeReplaceHolder th(this, val);
         val = !semantic_policy.getAsBool(exp);
     }
 

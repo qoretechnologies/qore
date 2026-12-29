@@ -7,3 +7,97 @@ documents:
     manifest: JinaDataProvider:JinaManifest::Manifest
     provenance: JinaSchema.qc
     json: true
+    normalize:
+      - reason: The vendor's document of 2026-12-27 does not have the classifier operations any more, but no public statement
+          says that they are gone, and https://jina.ai/classifier still describes them. The former document named no server;
+          the retained one names the address that it was read from.
+        retain_operations:
+          source: jina-retained-openapi.json
+          operations:
+            - POST /v1/classify
+            - POST /v1/train
+            - GET /v1/classifiers
+            - DELETE /v1/classifiers/{classifier_id}
+      - reason: The document does not have the request for the model elser-v2 any more, but no public statement says that the
+          model is gone, and the response still declares its usage data (ELSERV2EmbeddingUsage).
+        replace_values:
+          - pointer: '#/paths/~1v1~1embeddings/post/requestBody/content/application~1json/schema/oneOf'
+            expected:
+              - $ref: '#/components/schemas/EmbeddingsV2Request'
+              - $ref: '#/components/schemas/EmbeddingsV3Request'
+              - $ref: '#/components/schemas/EmbeddingsV4Request'
+              - $ref: '#/components/schemas/EmbeddingsV5Request'
+              - $ref: '#/components/schemas/CodeEmbeddings500MRequest'
+              - $ref: '#/components/schemas/CodeEmbeddings1500MRequest'
+              - $ref: '#/components/schemas/ClipV1Request'
+              - $ref: '#/components/schemas/ClipV2Request'
+              - $ref: '#/components/schemas/ColbertV1Request'
+              - $ref: '#/components/schemas/ColbertV2Request'
+            replacement:
+              - $ref: '#/components/schemas/EmbeddingsV2Request'
+              - $ref: '#/components/schemas/EmbeddingsV3Request'
+              - $ref: '#/components/schemas/EmbeddingsV4Request'
+              - $ref: '#/components/schemas/EmbeddingsV5Request'
+              - $ref: '#/components/schemas/CodeEmbeddings500MRequest'
+              - $ref: '#/components/schemas/CodeEmbeddings1500MRequest'
+              - $ref: '#/components/schemas/ClipV1Request'
+              - $ref: '#/components/schemas/ClipV2Request'
+              - $ref: '#/components/schemas/ColbertV1Request'
+              - $ref: '#/components/schemas/ColbertV2Request'
+              - properties:
+                  embedding_type:
+                    anyOf:
+                      - type: string
+                        enum:
+                          - float
+                          - base64
+                          - binary
+                          - ubinary
+                      - items:
+                          type: string
+                          enum:
+                            - float
+                            - base64
+                            - binary
+                            - ubinary
+                        type: array
+                      - type: 'null'
+                    title: Embedding Type
+                    description: 'Output encoding format: `float`, `base64`, `binary`, `ubinary`, or a list of these.'
+                  model:
+                    type: string
+                    const: elser-v2
+                    title: Model
+                    description: The sparse embedding model to use.
+                  input:
+                    anyOf:
+                      - type: string
+                      - $ref: '#/components/schemas/TextDoc'
+                      - items:
+                          anyOf:
+                            - type: string
+                            - $ref: '#/components/schemas/TextDoc'
+                        type: array
+                    title: Input
+                    description: 'Text to embed: a string, `TextDoc`, or a list of items.'
+                  task:
+                    anyOf:
+                      - type: string
+                        enum:
+                          - retrieval.query
+                          - retrieval.passage
+                      - type: 'null'
+                    title: Task
+                    description: 'Task optimization: `retrieval.query` for queries, `retrieval.passage` for documents.'
+                type: object
+                required:
+                  - model
+                  - input
+                title: ELSERV2Request
+                description: ELSER v2 request schema.
+                example:
+                  input:
+                    - What is machine learning?
+                    - How does AI work?
+                  model: elser-v2
+                  task: retrieval.query

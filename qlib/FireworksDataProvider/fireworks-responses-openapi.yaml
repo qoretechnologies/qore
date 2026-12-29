@@ -1,13 +1,13 @@
 openapi: "3.1.0"
 info:
   title: "Fireworks Responses API"
-  description: "Fireworks Responses API for conversation management and tool execution (Data retention: 30 days)"
+  description: "Fireworks Responses API for conversation management and tool execution (Data retention: up to 30 days; stored responses can be evicted earlier)"
   version: "0.6.1"
 paths:
   /v1/responses:
     post:
       summary: "Create Response"
-      description: "Creates a model response, optionally interacting with custom tools via the Model Context Protocol (MCP). This endpoint supports conversational continuation and streaming.\n\nExplore our cookbooks for detailed examples:\n\n- [Basic MCP Usage](https://github.com/fw-ai/cookbook/blob/main/archived/learn/response-api/fireworks_mcp_examples.ipynb)\n- [Streaming with MCP](https://github.com/fw-ai/cookbook/blob/main/archived/learn/response-api/fireworks_mcp_with_streaming.ipynb)\n- [Conversational History with `previous_response_id`](https://github.com/fw-ai/cookbook/blob/main/archived/learn/response-api/fireworks_previous_response_cookbook.ipynb)\n- [Basic Streaming](https://github.com/fw-ai/cookbook/blob/main/archived/learn/response-api/fireworks_streaming_example.ipynb)\n- [Controlling Response Storage](https://github.com/fw-ai/cookbook/blob/main/archived/learn/response-api/mcp_server_with_store_false_argument.ipynb)"
+      description: "Creates a model response, optionally interacting with custom tools via the Model Context Protocol (MCP). This endpoint supports conversational continuation and streaming."
       operationId: "create_response_v1_responses_post"
       security:
       - BearerAuth: []
@@ -18,13 +18,13 @@ paths:
             schema:
               $ref: "#/components/schemas/CreateResponse"
       responses:
-        200:
+        "200":
           description: "Successful Response"
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Response"
-        422:
+        "422":
           description: "Validation Error"
           content:
             application/json:
@@ -61,13 +61,13 @@ paths:
           - type: "null"
           title: "Before"
       responses:
-        200:
+        "200":
           description: "Successful Response"
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ResponseList"
-        422:
+        "422":
           description: "Validation Error"
           content:
             application/json:
@@ -87,13 +87,13 @@ paths:
           type: "string"
           title: "Response Id"
       responses:
-        200:
+        "200":
           description: "Successful Response"
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Response"
-        422:
+        "422":
           description: "Validation Error"
           content:
             application/json:
@@ -115,13 +115,13 @@ paths:
           title: "Response Id"
         description: "The ID of the response to delete"
       responses:
-        200:
+        "200":
           description: "Successful Response"
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/DeleteResponse"
-        422:
+        "422":
           description: "Validation Error"
           content:
             application/json:
@@ -195,7 +195,7 @@ components:
           - type: "boolean"
           - type: "null"
           title: "Store"
-          description: "Whether to store the response. When set to false, the response will not be stored and will not be retrievable via the API. This is useful for ephemeral or sensitive data. See an example in our [Controlling Response Storage cookbook](https://github.com/fw-ai/cookbook/blob/main/archived/learn/response-api/mcp_server_with_store_false_argument.ipynb). Default is True."
+          description: "Whether to store the response. When set to false, the response will not be stored and will not be retrievable via the API. This is useful for ephemeral or sensitive data. Default is True."
           default: true
         stream:
           anyOf:
@@ -237,7 +237,7 @@ components:
             type: "array"
           - type: "null"
           title: "Tools"
-          description: "A list of MCP tools the model may call. See our cookbooks for examples on [basic MCP usage](https://github.com/fw-ai/cookbook/blob/main/archived/learn/response-api/fireworks_mcp_examples.ipynb) and [streaming with MCP](https://github.com/fw-ai/cookbook/blob/main/archived/learn/response-api/fireworks_mcp_with_streaming.ipynb)."
+          description: "A list of MCP tools the model may call."
         top_p:
           anyOf:
           - type: "number"

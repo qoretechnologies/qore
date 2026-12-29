@@ -39,7 +39,7 @@
 # do not ignore argument errors
 
 %requires(reexport) Mime >= 1.3
-%requires(reexport) WebSocketClient >= 2.16
+%requires(reexport) WebSocketClient >= 2.24
 %requires(reexport) ConnectionProvider >= 3.1
 %requires AsyncSocketIo
 %requires HttpClientIo
@@ -50,7 +50,7 @@
 %requires json
 
 module DiscordWebSocketClient {
-    version = "1.7";
+    version = "1.9";
     desc = "User module for communicating with the Discord WebSocket API gateway";
     author = "David Nichols <david@qore.org>";
     url = "https://qore.org";
@@ -97,6 +97,16 @@ module DiscordWebSocketClient {
     host's close, which makes no reconnect.
 
     @section discordwebsocketclientrelnotes Release Notes
+
+    @subsection discordwebsocketclientv1_9 DiscordWebSocketClient v1.9
+    - copying a client is refused with \c COPY-ERROR; previously the deletion of the copy closed the connections of the
+      original (<a href="https://github.com/qoretechnologies/qore/issues/10009">issue 10009</a>)
+    - the client keeps its URL and its TLS options if the code that reconnects it may not close its connection manager
+    - requires %WebSocketClient 2.24
+
+    @subsection discordwebsocketclientv1_8 DiscordWebSocketClient v1.8
+    - the internal cleanup that takes a lock also completes in a thread that is canceled
+      (<a href="https://github.com/qoretechnologies/qore/issues/10170">issue 10170</a>)
 
     @subsection discordwebsocketclientv1_7 DiscordWebSocketClient v1.7
     - the options \c headers and \c api that the caller gives to the client are used instead of being replaced by the
@@ -786,6 +796,10 @@ DiscordWebSocketClient ws();
 
     #! Deletes the object
     destructor() {
+        # the timers and the heartbeat thread are those of the original (qore#10009)
+        if (isRefusedCopy()) {
+            return;
+        }
         # the heartbeat thread, if it runs this destructor, is detached when it is stopped (see stopHeartbeatThread())
         destructor_tid = gettid();
         # Cancel timers still on the controller, then drain callbacks already dispatched under this owner.
@@ -1133,12 +1147,19 @@ hash<auto> h = ws.getInfo();
     */
     private cancelStaleHelloWatchdog() {
         int current = getCurrentConnectionId();
-        bool stale;
-        {
+        int timer_id = 0;
+        defer_thread_cancel(sub () {
             AutoLock al(hello_watchdog_lock);
-            stale = hello_watchdog_timer && hello_watchdog_cid >= 0 && hello_watchdog_cid != current;
-            if (stale) {
-                cancelHelloWatchdogTimerUnlocked();
+            if (hello_watchdog_timer && hello_watchdog_cid >= 0 && hello_watchdog_cid != current) {
+                timer_id = hello_watchdog_timer;
+                hello_watchdog_timer = 0;
+            }
+        });
+        if (timer_id) {
+            AsyncSocketIo::AsyncSocketIoController controller = AsyncSocketIo::getGlobalAsyncIoController();
+            try {
+                controller.cancelTimer(timer_id);
+            } catch (hash<ExceptionInfo> ex) {
             }
         }
     }
@@ -1397,9 +1418,11 @@ hash<auto> h = ws.getInfo();
                 logWarn("Reconnect message received, but no resume_gateway_url is present");
             } else {
                 logInfo("Reconnect to %y", mask_diagnostic_url(resume_gateway_url));
-                url = setupUrl(resume_gateway_url);
-                # the gateway chooses the URL: a server of another origin is verified (qore#9124)
-                verifyOtherOrigin(url);
+                string new_url = setupUrl(resume_gateway_url);
+                # the gateway chooses the URL: a server of another origin is verified (qore#9124); the client keeps
+                # its URL if its TLS options may not be changed
+                verifyOtherOrigin(new_url);
+                url = new_url;
                 string http_url = url;
                 http_url =~ s/^ws/http/;
                 http_opts.url = http_url;
@@ -1435,6 +1458,7 @@ hash<auto> h = ws.getInfo();
         if (!opt_out && !exists http_opts.ssl_pinned_cert && !client_cert) {
             return;
         }
+        checkTlsOptionsChange();
         remove http_opts{"accept_all_certs", "ssl_pinned_cert"};
         # the client certificate is not presented to a server of another origin
         if (client_cert) {

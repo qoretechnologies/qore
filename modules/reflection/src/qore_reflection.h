@@ -36,6 +36,10 @@
 #include "qore/Qore.h"
 #include "qore/QoreSandboxManager.h"
 
+#include <cassert>
+#include <cstring>
+#include <string>
+
 //! ClassAccessInfo hashdecl
 DLLLOCAL extern const TypedHashDecl* hashdeclClassAccessInfo;
 
@@ -59,6 +63,35 @@ DLLLOCAL inline const QoreTypeInfo* qore_reflection_get_type_from_string(const c
         *pgm = runtime_pgm;
     }
     return qore_reflection_get_type_from_string(typestr, runtime_pgm, xsink);
+}
+
+//! Returns a name for an error message: its first part if it is long, as it can come from outside
+DLLLOCAL inline std::string qore_reflection_get_name_shown(const char* name) {
+    constexpr size_t MaxShown = 200;
+    size_t len = strnlen(name, MaxShown + 1);
+    if (len <= MaxShown) {
+        return std::string(name, len);
+    }
+    // the name is not cut within a UTF-8 character
+    len = MaxShown;
+    while (len && (static_cast<unsigned char>(name[len]) & 0xc0) == 0x80) {
+        --len;
+    }
+    return std::string(name, len) + "...";
+}
+
+//! Changes the exception for a name in serialized data that gives no type to \c DESERIALIZATION-ERROR with the reason
+/** Any other exception is not changed
+*/
+DLLLOCAL inline void qore_reflection_rename_deserialization_error(ExceptionSink* xsink) {
+    assert(*xsink);
+    QoreStringValueHelper err(xsink->getExceptionErr());
+    if (strcmp(err->c_str(), "UNKNOWN-TYPE") && strcmp(err->c_str(), "UNKNOWN-TYPED-HASH")) {
+        return;
+    }
+    // the description of the exception stays after this text
+    QoreStringMaker reason("%s: ", err->c_str());
+    xsink->renamePrependLastException("DESERIALIZATION-ERROR", "%s", reason.c_str());
 }
 
 //! The private-data visitors of the classes whose objects designate declarations: they give the values that the

@@ -1,0 +1,157 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#! @file RestActionTestServer.qm a local server for the tests of modules whose actions call a vendor's REST API
+
+/*  RestActionTestServer.qm Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+
+%requires HttpServer
+%requires HttpServerUtil
+%requires Logger
+%requires Mime
+%requires TestConnectionCount
+%requires Util
+%requires json
+
+module RestActionTestServer {
+    version = "1.0";
+    desc = "local server for the tests of REST actions";
+    author = "David Nichols <david@qore.org>";
+    url = "http://qore.org";
+    license = "MIT";
+}
+
+#! Contains the server and what it records
+public namespace RestActionTestServer {
+#! A request that the server received
+public hashdecl ReceivedRequest {
+    #! the HTTP method
+    string method;
+
+    #! the path without the query
+    string path;
+
+    #! the arguments of the query
+    *hash<auto> query;
+
+    #! the headers, with names in lower case
+    hash<auto> hdr;
+
+    #! the body as it was sent
+    *string body;
+}
+
+#! Records each request and answers it with JSON text prepared by the test
+public class RestActionHandler inherits AbstractHttpRequestHandler {
+    private {
+        #! "METHOD path" -> the answer
+        hash<string, hash<HttpResponseInfo>> answers;
+
+        #! the requests in their order
+        list<hash<ReceivedRequest>> requests();
+    }
+
+    #! Sets the answer to a request; a request without one is answered with 404
+    synchronized setAnswer(string request, auto body, int code = 200) {
+        answers{request} = <HttpResponseInfo>{
+            "code": code,
+            "hdr": {"Content-Type": MimeTypeJson},
+            "body": make_json(body),
+        };
+    }
+
+    #! Returns the requests received since the last call
+    synchronized list<hash<ReceivedRequest>> takeRequests() {
+        list<hash<ReceivedRequest>> rv = requests;
+        requests = cast<list<hash<ReceivedRequest>>>(());
+        return rv;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        # the port can have belonged to a server of another test
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
+        hash<auto> target = parse_uri_query(hdr.path);
+        string path = target.method.val() ? target.method : hdr.path;
+        if (path !~ /^\//) {
+            path = "/" + path;
+        }
+        return record(<ReceivedRequest>{
+            "method": hdr.method,
+            "path": path,
+            "query": target.params,
+            "hdr": hdr,
+            "body": body.typeCode() == NT_BINARY ? binary_to_string(body, "UTF-8") : body,
+        });
+    }
+
+    private synchronized hash<HttpResponseInfo> record(hash<ReceivedRequest> req) {
+        push requests, req;
+        return answers{req.method + " " + req.path} ?? <HttpResponseInfo>{
+            "code": 404,
+            "hdr": {"Content-Type": MimeTypeJson},
+            "body": make_json({"error": "no answer for " + req.method + " " + req.path}),
+        };
+    }
+}
+
+#! A server on the loopback interface; it ends with the object
+public class RestActionServer {
+    public {
+        #! the handler of all requests
+        RestActionHandler handler();
+
+        #! the URL for the client
+        string url;
+    }
+
+    private {
+        HttpServer server;
+    }
+
+    constructor() {
+        server = new HttpServer(<HttpServerOptionInfo>{
+            "logger": new Logger("server", LoggerLevel::getLevelError()),
+        });
+        on_error server.stop();
+        server.setHandler("actions", "", NOTHING, handler);
+        server.setDefaultHandler("actions", handler);
+        url = sprintf("http://127.0.0.1:%d",
+            server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port);
+    }
+
+    destructor() {
+        server.stop();
+    }
+
+    #! Returns the only request received since the last call
+    hash<ReceivedRequest> takeRequest() {
+        list<hash<ReceivedRequest>> l = handler.takeRequests();
+        if (l.size() != 1) {
+            throw "TEST-ERROR", sprintf("one request expected; got %d: %y", l.size(),
+                (map $1.method + " " + $1.path, l));
+        }
+        return l[0];
+    }
+}
+}

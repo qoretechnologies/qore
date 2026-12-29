@@ -114,13 +114,17 @@ public class A2aEventDataProvider inherits A2aClientDataProviderBase, DataProvid
         bool started;
         bool ready;
         bool callbacks_set;
+        #! registers callbacks with the client; not set if the code that created this object may not
+        *code<nothing(string, code<nothing(string, hash<auto>)>)> callback_setter;
         Mutex m();
     }
 
     constructor(A2aClient a2a) : A2aClientDataProviderBase(a2a) {
+        initCallbackSetter();
     }
 
     constructor(*hash<auto> options) : A2aClientDataProviderBase(options) {
+        initCallbackSetter();
     }
 
     destructor() {
@@ -223,6 +227,13 @@ public class A2aEventDataProvider inherits A2aClientDataProviderBase, DataProvid
         }
     }
 
+    #! Gets the right to register callbacks from the code that creates this object, as other code can start it
+    private:internal initCallbackSetter() {
+        if (SandboxManager::isObjectOwnedByCaller(a2a)) {
+            callback_setter = a2a.getCallbackSetter();
+        }
+    }
+
     #! Starts the event provider and registers A2aClient callbacks
     private start() {
         m.lock();
@@ -231,8 +242,8 @@ public class A2aEventDataProvider inherits A2aClientDataProviderBase, DataProvid
         if (started) {
             return;
         }
-        started = True;
         registerCallbacks();
+        started = True;
 
         notifyObservers(EVENT_A2A_CONNECTED, {
             "event": EVENT_A2A_CONNECTED,
@@ -260,14 +271,19 @@ public class A2aEventDataProvider inherits A2aClientDataProviderBase, DataProvid
         if (callbacks_set) {
             return;
         }
+        # refuses a client that the sandboxed code that created this object did not own
+        code<nothing(string, code<nothing(string, hash<auto>)>)> set_callback = callback_setter
+            ?? a2a.getCallbackSetter();
         callbacks_set = True;
-        a2a.setCallback("onTaskStatusUpdate", sub (string task_id, hash<auto> data) {
+        # a provider that did not start keeps no callback in the client
+        on_error unregisterCallbacks();
+        set_callback("onTaskStatusUpdate", sub (string task_id, hash<auto> data) {
             emitTaskStatusUpdate(task_id, data);
         });
-        a2a.setCallback("onTaskArtifactUpdate", sub (string task_id, hash<auto> data) {
+        set_callback("onTaskArtifactUpdate", sub (string task_id, hash<auto> data) {
             emitTaskArtifactUpdate(task_id, data);
         });
-        a2a.setCallback("onTaskMessageUpdate", sub (string task_id, hash<auto> data) {
+        set_callback("onTaskMessageUpdate", sub (string task_id, hash<auto> data) {
             emitTaskMessageUpdate(task_id, data);
         });
     }
@@ -281,6 +297,57 @@ public class A2aEventDataProvider inherits A2aClientDataProviderBase, DataProvid
         a2a.removeCallback("onTaskStatusUpdate");
         a2a.removeCallback("onTaskArtifactUpdate");
         a2a.removeCallback("onTaskMessageUpdate");
+    }
+}
+
+#! The data provider of the triggers for A2A task events
+/** An agent sends the events of a task only to a client that streams or resubscribes to this task, and nothing does it
+    with the client of a trigger, so a trigger would wait forever.  It raises an exception when it is started instead.
+
+    Code that makes streaming calls with its own client gets their events with @ref A2aEventDataProvider
+
+    @since A2aClientDataProvider 1.4
+*/
+public class A2aTaskTriggerDataProvider inherits A2aEventDataProvider {
+    public {
+        #! Provider info
+        const ProviderInfo = <DataProviderInfo>{
+            "name": "task-triggers",
+            "desc": "Triggers for events of A2A tasks; they cannot receive events yet",
+            "type": "A2aTaskTriggerDataProvider",
+            "supports_observable": True,
+            "supports_connections": True,
+            "connection_event": EVENT_A2A_CONNECTED,
+            "disconnection_event": EVENT_A2A_DISCONNECTED,
+        };
+    }
+
+    #! Creates the object with the given A2A client
+    constructor(A2aClient a2a) : A2aEventDataProvider(a2a) {
+    }
+
+    #! Returns the data provider name
+    string getName() {
+        return ProviderInfo.name;
+    }
+
+    #! Returns the data provider description
+    *string getDesc() {
+        return ProviderInfo.desc;
+    }
+
+    #! Raises an exception, as the trigger cannot receive events
+    /** @throw A2A-TRIGGER-ERROR this trigger cannot receive events yet
+    */
+    observersReady() {
+        throw "A2A-TRIGGER-ERROR", "this trigger cannot receive events yet: an A2A agent sends the events of a task "
+            "only to the client that sent the message, and no action receives them; the action \"Get task\" returns "
+            "the status of a task";
+    }
+
+    #! Returns data provider static info
+    private hash<DataProvider::DataProviderInfo> getStaticInfoImpl() {
+        return ProviderInfo;
     }
 }
 }

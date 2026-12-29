@@ -72,8 +72,8 @@ if (!published.summary.qualification.complete || published.summary.qualification
     throw "INSTALL-QUALIFICATION-ERROR", "published index did not retain the qualified inventory";
 }
 hash<auto> model_option = readback.actioninfomap{App}."create-transcript".options.speech_models;
-if ((map $1.value, model_option.element_allowed_values) != ("universal-3-5-pro", "universal-2")
-        || model_option.element_allowed_values[0].display_name != "Universal-3.5 Pro") {
+if ((map $1.value, model_option.element_allowed_values) != ("assemblyai-stt-3-7", "universal-3-5-pro", "universal-2")
+        || model_option.element_allowed_values[0].display_name != "AssemblyAI-STT-3.7") {
     throw "INSTALL-QUALIFICATION-ERROR", "published structured choices changed wire values or labels";
 }
 AbstractDataProviderType format_type = AbstractDataProviderType::get(

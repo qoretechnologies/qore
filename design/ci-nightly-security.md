@@ -40,9 +40,11 @@ A GitLab pipeline schedule of the project `mirror/qore` runs on `develop` with t
 - The commit of a nightly pipeline already has a pipeline of its own, whose result is the required GitHub status of
   the commit.  `ci-github-status.sh` therefore posts nothing when `QORE_CI_NIGHTLY` is set (`pending`, `passed` and
   `final` all end at once), and the nightly jobs post no per-job status.
-- No merge request pipeline has the nightly jobs, also when the variable is set, and a schedule without the variable,
-  or with another value of it, is an ordinary pipeline: every rule and the status script compare the value with
-  `security`.  `tree-already-tested` runs only for a push, so the nightly pipeline always tests the tree.
+- No merge request pipeline has the nightly jobs, also when the variable is set, and a schedule without the variable
+  is an ordinary pipeline.  The variable has one other value, `vendor-api`, for the nightly pipeline of the vendors' API
+  documents ([ci-vendor-api-documents.md](ci-vendor-api-documents.md)).  With any other value `ci-github-status.sh`
+  fails and posts nothing, so the first job (`resolve-qore-test-base-images`) fails and no build or test runs.  `tree-already-tested` runs only for a push, and counts
+  only the pipelines of pushes: a nightly pipeline that passed never stands for the tests of its commit.  So the nightly pipeline always tests the tree.
 
 ## Alerting
 

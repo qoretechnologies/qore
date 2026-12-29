@@ -56,4 +56,12 @@ fi
 # as in run_tests.sh: a valgrind that the command is or starts schedules its threads fairly (qore#8560); the caller's
 # options last
 export VALGRIND_OPTS="--fair-sched=yes${VALGRIND_OPTS:+ $VALGRIND_OPTS}"
+# x86_64: gcm_ghash_avx in OpenSSL's crypto/modes/asm/ghash-x86_64.pl (seen in 3.5.5) sets registers to zero by copying
+# them and computing x XOR x (at .Lshort_avx and .Ltail_avx).  Valgrind takes the result for undefined when the
+# register was, and reports the use of a GCM tag that has the right value.  Without the CPU's MOVBE bit OpenSSL uses
+# gcm_ghash_clmul instead, and keeps AES-NI.  No valgrind option sets a variable for the program it runs, so this is
+# done only when the command itself is valgrind; a value that the caller gives is kept.
+if [[ ${1##*/} == valgrind && -z ${OPENSSL_ia32cap+x} && $(uname -m) == x86_64 ]]; then
+    export OPENSSL_ia32cap='~0x40000000000000'
+fi
 "$@"

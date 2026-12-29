@@ -1941,6 +1941,16 @@ static bool type_owner_group_referenced(const QoreTypeOwner* m) {
     return !m->type_owner_retired && m->getTypeOwnerReferenceCount() > (m->type_owner_group_hold ? 1 : 0);
 }
 
+//! Empties the list of the members of its group that a member holds without a reference
+//! (QoreTypeOwner::type_owner_group_held); the caller holds ctl
+static void type_owner_group_clear_held(QoreTypeOwner* o) {
+    for (QoreTypeOwner* n : o->type_owner_group_held) {
+        assert(n->type_owner_group_held_by);
+        --n->type_owner_group_held_by;
+    }
+    o->type_owner_group_held.clear();
+}
+
 //! Takes again the references to other members of its group that a member held without a reference
 //! (QoreTypeOwner::type_owner_group_held), when it leaves the group or before it is destroyed; the
 //! caller holds ctl (qore#8817)
@@ -1951,7 +1961,7 @@ static void type_owner_group_retake_held(QoreTypeOwner* o) {
     for (QoreTypeOwner* n : o->type_owner_group_held) {
         n->refTypeOwner();
     }
-    o->type_owner_group_held.clear();
+    type_owner_group_clear_held(o);
 }
 
 //! Makes a retired declaration keep what it holds without references (QoreTypeOwner::type_owner_retired_held); the
@@ -1998,7 +2008,7 @@ static void type_owner_retire_held(QoreTypeOwner* o, std::vector<QoreTypeOwner*>
     for (QoreTypeOwner* n : o->type_owner_group_held) {
         keep(n);
     }
-    o->type_owner_group_held.clear();
+    type_owner_group_clear_held(o);
     for (QoreTypeOwner* n : refs) {
         keep(n);
         release_list.push_back(n);
@@ -3084,9 +3094,13 @@ bool qore_type_owner_released(QoreTypeOwner* owner) {
         if (g && owner->type_owner_group_live) {
             owner->type_owner_group_live = false;
             --g->live;
-            if (!derived) {
+            // a member that is not retired and holds it without a reference (a subclass, for example) can use all of
+            // it, as a retired declaration cannot be used: it is then kept for the group as it is, also if it is
+            // retired otherwise, and is retired when it is released after it left the group
+            if (!derived || owner->type_owner_group_held_by) {
+                derived = false;
                 if (g->live) {
-                    // live members can name it: it is kept for the group until a sweep finds that none does
+                    // live members can name or hold it: it is kept for the group until a sweep finds that none does
                     type_owner_group_hold(g, owner, release_list);
                     rv = true;
                     goto release;
@@ -3107,10 +3121,11 @@ bool qore_type_owner_released(QoreTypeOwner* owner) {
                     // a former member that held it without a reference (a subclass, for example) references it
                     // again: the release of that reference decides it (qore#8817)
                     rv = true;
-                } else if (!owner->type_owner_kept_by) {
+                } else if (!type_owner_retires(owner)) {
                     rv = false;
                 } else {
-                    // a former member that is retired when it is released (below) keeps it: it is retired
+                    // a former member that is retired when it is released (below) keeps it, or a derived type names
+                    // it: it is retired
                     derived = true;
                 }
                 if (!derived) {
@@ -3122,6 +3137,8 @@ bool qore_type_owner_released(QoreTypeOwner* owner) {
             // is never freed before library cleanup, can name the types of a declaration without a reference
             return false;
         }
+        // no member that is not retired holds it without a reference
+        assert(!owner->type_owner_group_held_by);
         owner->type_owner_retired = true;
         // a retired declaration keeps what it holds until it is freed, without references: its type checks read its
         // base classes, for example (qore#8817)
@@ -4696,7 +4713,9 @@ QoreTypeOwnerBatch::~QoreTypeOwnerBatch() {
                         release_list.push_back(n);
                     } catch (std::bad_alloc&) {
                         o->type_owner_group_held.pop_back();
+                        continue;
                     }
+                    ++n->type_owner_group_held_by;
                 }
             }
         }
@@ -6536,6 +6555,8 @@ public:
 }
 
 void delete_qore_types() {
+    // those that the deletion of the modules handed over
+    qore_release_deferred_type_decl_refs();
     // the retired class, hashdecl and enum declarations are freed first, as their destructors purge their types
     // from the caches deleted below; from now on, a declaration whose last reference is released is freed
     {
@@ -8528,6 +8549,8 @@ public:
     std::vector<const TypedHashDecl*> hashdecls;
     std::vector<QoreClass*> classes;
     std::vector<const QoreEnumDecl*> enums;
+    //! the next one in the list of qore_deferred_type_decl_refs
+    qore_type_decl_refs_private* next_deferred = nullptr;
 
     //! References the declarations that \a ti and the types in it refer to; \a p is created with the first one
     /** A type is a finite tree of types: the declarations are not entered, so no type is visited twice on a path
@@ -8840,8 +8863,128 @@ private:
 
     //! References a class for addMortal() if it is mortal
     DLLLOCAL static void addMortalClass(std::unique_ptr<qore_type_decl_refs_private>& p, const QoreClass* qc) {
-        if (qc && !qore_class_private::get(*const_cast<QoreClass*>(qc))->type_owner.isTypeOwnerSystem()) {
+        if (isMortalClass(qc)) {
             get(p).addClass(qc);
+        }
+    }
+
+    DLLLOCAL static bool isMortalClass(const QoreClass* qc) {
+        return qc && !qore_class_private::get(*const_cast<QoreClass*>(qc))->type_owner.isTypeOwnerSystem();
+    }
+
+    DLLLOCAL static bool isMortalHashDecl(const TypedHashDecl* hd) {
+        return hd && !typed_hash_decl_private::get(*hd)->type_owner.isTypeOwnerSystem();
+    }
+
+public:
+    //! Calls \a f for \a ti and for each type that it is built on, at any depth, until \a f returns true
+    /** The declarations are not entered.  Each part is visited once, however often it occurs, so the walk ends for
+        every type; it only reads the types and makes none.
+
+        @return true if \a f returned true
+    */
+    template <typename F>
+    DLLLOCAL static bool forEachPart(const QoreTypeInfo* ti, F f) {
+        type_vec_t pending;
+        std::unordered_set<const QoreTypeInfo*> seen;
+        while (true) {
+            if (ti) {
+                if (f(ti)) {
+                    return true;
+                }
+                getParts(ti, [&pending, &seen] (const QoreTypeInfo* part) {
+                    if (part && seen.insert(part).second) {
+                        pending.push_back(part);
+                    }
+                });
+            }
+            if (pending.empty()) {
+                return false;
+            }
+            ti = pending.back();
+            pending.pop_back();
+        }
+    }
+
+    //! References the mortal declarations that \a ti names itself, not those of its parts; the caller holds the type
+    //! lock
+    DLLLOCAL static void addOwnMortal(std::unique_ptr<qore_type_decl_refs_private>& p, const QoreTypeInfo* ti) {
+        // at its depth limit, the walk does not enter the parts of the type
+        addMortal(p, ti, QORE_TYPE_WALK_MAX_DEPTH);
+        // the declaration of a type parameter, which gives its bound
+        if (const QoreTypeParameterTypeInfo* tpi = qore_get_type_parameter_type_info(ti)) {
+            addMortalClass(p, tpi->getOwnerClass());
+            const TypedHashDecl* hd = tpi->getOwnerHashDecl();
+            if (isMortalHashDecl(hd)) {
+                get(p).addHashDecl(hd);
+            }
+        }
+    }
+
+    //! Returns true if \a ti is a mortal derived type or names a mortal declaration itself; takes no reference
+    DLLLOCAL static bool isOrNamesMortal(const QoreTypeInfo* ti) {
+        if (QoreTypeInfo::isMortal(ti)) {
+            return true;
+        }
+        for (const QoreReturnSpec& rs : ti->return_vec) {
+            const QoreTypeSpec& spec = rs.spec;
+            if (const TypedHashDecl* hd = spec.getHashDecl()) {
+                if (isMortalHashDecl(hd)) {
+                    return true;
+                }
+            } else if (const QoreParameterizedClassTypeInfo* pti = spec.getParameterizedClassTypeInfo()) {
+                if (isMortalClass(pti->getBaseClass())) {
+                    return true;
+                }
+            } else if (const QoreClass* qc = spec.getClass()) {
+                if (isMortalClass(qc)) {
+                    return true;
+                }
+            } else if (const QoreEnumDecl* ed = spec.getEnum()) {
+                if (!qore_enum_decl_private::get(*ed)->type_owner.isTypeOwnerSystem()) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+private:
+    //! Calls \a add for each type that \a ti is directly built on
+    template <typename A>
+    DLLLOCAL static void getParts(const QoreTypeInfo* ti, A add) {
+        // getUnionType() gives no union if the first member takes any value (ex: union<any, code<X()>>)
+        if (ti->isUnion()) {
+            for (const QoreTypeInfo* member : static_cast<const QoreUnionTypeInfo*>(ti)->getMemberTypes()) {
+                add(member);
+            }
+        }
+        if (const QoreWildcardTypeInfo* wti = QoreTypeInfo::getWildcardType(ti)) {
+            add(wti->getBound());
+        }
+        if (const QoreComplexCodeTypeInfo* cti = QoreTypeInfo::getComplexCodeType(ti)) {
+            add(cti->getReturnType());
+            for (const QoreTypeInfo* param : cti->getParamTypes()) {
+                add(param);
+            }
+        }
+        for (const QoreReturnSpec& rs : ti->return_vec) {
+            const QoreTypeSpec& spec = rs.spec;
+            if (const TypedHashDecl* hd = spec.getHashDecl()) {
+                for (const QoreTypeInfo* arg : typed_hash_decl_private::get(*hd)->getTypeArgs()) {
+                    add(arg);
+                }
+            } else if (const QoreParameterizedClassTypeInfo* pti = spec.getParameterizedClassTypeInfo()) {
+                for (const QoreTypeInfo* arg : pti->getTypeArgs()) {
+                    add(arg);
+                }
+            } else if (const QoreWildcardTypeInfo* wti = spec.getWildcardTypeInfo()) {
+                add(wti->getBound());
+            } else if (const QoreTypeInfo* elem = spec.getElementType()) {
+                add(elem);
+            } else if (const QoreTypeInfo* target = spec.getComplexReference()) {
+                add(target);
+            }
         }
     }
 };
@@ -8921,6 +9064,36 @@ QoreTypeDeclRefs::~QoreTypeDeclRefs() {
     delete priv;
 }
 
+void QoreTypeDeclRefs::clear() {
+    qore_type_decl_refs_private* p = priv;
+    priv = nullptr;
+    delete p;
+}
+
+std::atomic<qore_type_decl_refs_private*> qore_deferred_type_decl_refs{nullptr};
+
+void QoreTypeDeclRefs::defer() noexcept {
+    if (!priv) {
+        return;
+    }
+    // the list is only added to here and only taken as a whole, so it needs no lock
+    qore_type_decl_refs_private* head = qore_deferred_type_decl_refs.load(std::memory_order_relaxed);
+    do {
+        priv->next_deferred = head;
+    } while (!qore_deferred_type_decl_refs.compare_exchange_weak(head, priv, std::memory_order_release,
+        std::memory_order_relaxed));
+    priv = nullptr;
+}
+
+void qore_release_deferred_type_decl_refs() {
+    qore_type_decl_refs_private* p = qore_deferred_type_decl_refs.exchange(nullptr, std::memory_order_acquire);
+    while (p) {
+        qore_type_decl_refs_private* next = p->next_deferred;
+        delete p;
+        p = next;
+    }
+}
+
 void QoreTypeDeclRefs::add(const type_vec_t& types) {
     // the type arguments of generic code are mostly types that name no declaration (ex: int): then neither the lock
     // nor a walk of the types is needed (issue #6126)
@@ -8962,6 +9135,30 @@ void QoreTypeDeclRefs::addMortal(const QoreTypeInfo* ti) {
         throw;
     }
     priv = p.release();
+}
+
+void QoreTypeDeclRefs::addMortalParts(const QoreTypeInfo* ti) {
+    std::unique_ptr<qore_type_decl_refs_private> p(priv);
+    priv = nullptr;
+    try {
+        // under the type lock, as for add()
+        AutoLocker al(ctl);
+        qore_type_decl_refs_private::forEachPart(ti, [&p] (const QoreTypeInfo* part) {
+            qore_type_decl_refs_private::addOwnMortal(p, part);
+            return false;
+        });
+    } catch (...) {
+        // the references already taken are kept until the object is destroyed, as they are not released under the lock
+        priv = p.release();
+        throw;
+    }
+    priv = p.release();
+}
+
+bool QoreTypeDeclRefs::namesMortal(const QoreTypeInfo* ti) {
+    return qore_type_decl_refs_private::forEachPart(ti, [] (const QoreTypeInfo* part) {
+        return qore_type_decl_refs_private::isOrNamesMortal(part);
+    });
 }
 
 void QoreTypeDeclRefs::getUnmarkedDeclTypes(const QoreTypeInfo* ti, type_vec_t& types) {
@@ -9666,8 +9863,8 @@ static const QoreTypeInfo* parse_and_resolve_type_string(const char* type_str, c
 
     // Parse the type string into a QoreParseTypeInfo with proper structure
     QoreParseTypeInfo* pti = qore_parse_type_string_to_pti(type_str);
-    if (!pti) return nullptr;
-
+    // it is still set if an exception leaves the resolution
+    ON_BLOCK_EXIT([&pti] { delete pti; });
     return QoreParseTypeInfo::resolveAndDelete(pti, loc, err);
 }
 
@@ -10162,6 +10359,11 @@ static const QoreTypeInfo* get_substituted_or_nothing_arg(const QoreTypeInfo* ar
             return os->getTypeParameterType(arg_tpi->getIndex(), true);
         }
         return arg;
+    }
+    // A reference can match NOTHING through its target, but *T makes the reference itself optional
+    // (qore#10004). An already optional reference has a second return spec and falls through.
+    if (const QoreTypeInfo* target = QoreTypeInfo::getUniqueReturnComplexReference(arg)) {
+        return qore_get_complex_reference_or_nothing_type(target);
     }
     return get_or_nothing_type_check(arg);
 }
@@ -10705,9 +10907,8 @@ const QoreTypeInfo* getTypeInfoForValue(const AbstractQoreNode* n) {
             if (cr) {
                 QoreFunction* f = cr->getFunction();
                 if (f && f->hasSingleCallVariant()) {
-                    AbstractFunctionSignature* sig = f->getUniqueSignature();
-                    if (sig) {
-                        const QoreTypeInfo* ti = sig->getRuntimeCodeTypeInfo();
+                    if (f->getUniqueSignature()) {
+                        const QoreTypeInfo* ti = QoreSignatureTypeAccess(*f, *f->first()).getCodeType();
                         if (qore_type_contains_type_parameter(ti)) {
                             if (const auto* cri = dynamic_cast<const ResolvedCallReferenceNodeIntern*>(cr)) {
                                 if (const QoreTypeInfo* receiver = cri->getCallReceiverTypeInfo()) {
@@ -15395,11 +15596,6 @@ const QoreTypeInfo* QoreParseTypeInfo::resolveAny(const QoreProgramLocation* loc
     return rv ? rv : resolveClass(loc, *cscope, or_nothing, err);
 }
 
-const QoreTypeInfo* QoreParseTypeInfo::resolveAndDelete(const QoreProgramLocation* loc, int& err) {
-    std::unique_ptr<QoreParseTypeInfo> holder(this);
-    return resolve(loc, err);
-}
-
 const QoreTypeInfo* QoreParseTypeInfo::resolveClass(const QoreProgramLocation* loc, const NamedScope& cscope,
         bool or_nothing, int& err) {
     const QoreTypeInfo* type_param = qore_resolve_parse_type_parameter(cscope, or_nothing, loc, err);
@@ -18201,4 +18397,15 @@ bool qore_arith_container_rule_matches(const QoreTypeInfo* rule_ti, const QoreTy
         }
     }
     return false;
+}
+
+bool qore_arith_may_give_nothing(const QoreValue& left, const QoreTypeInfo* lti, const QoreValue& right,
+        const QoreTypeInfo* rti) {
+    const bool left_hidden = qore_operator_may_give_nothing(left);
+    const bool right_hidden = qore_operator_may_give_nothing(right);
+    return (left_hidden || right_hidden)
+        && (left_hidden || QoreTypeInfo::parseReturns(lti, NT_NOTHING) != QTI_NOT_EQUAL
+            || qore_parse_hash_literal_value_may_be_nothing(left))
+        && (right_hidden || QoreTypeInfo::parseReturns(rti, NT_NOTHING) != QTI_NOT_EQUAL
+            || qore_parse_hash_literal_value_may_be_nothing(right));
 }

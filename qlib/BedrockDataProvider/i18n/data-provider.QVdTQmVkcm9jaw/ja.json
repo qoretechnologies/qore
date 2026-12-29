@@ -1904,8 +1904,8 @@
           "message": "メタデータ属性を含むナレッジベースデータソースが返されます…"
         },
         "app.QVdTQmVkcm9jaw.type.YWN0aW9uOlkzSmxZWFJsTFdWMllXeDFZWFJwYjI0dGFtOWk6KlJldHJpZXZhbEZpbHRlck9uZU9mI2Y4ZGEyNjY1OTZiYTg5N2MzZjVmNDMyYTEzN2M3MTRmOTRjNTcwY2ViYzY4MjY5MzE0NmY2NGNkZTRiNDZiZjg.field.bGlzdENvbnRhaW5z.desc": {
-          "source": "Knowledge base data sources are returned if they contain a metadata attribute whose name matches the key and whose value is a list that contains the value as one of its members.\n\nThe following example would return data sources with an animals attribute that is a list containing a cat member (for example, `[\"dog\", \"cat\"] `): `\"listContains\": { \"key\": \"animals\", \"value\": \"cat\" }`",
-          "message": "知識ベースのデータソースは、キーと一致する名前を持つメタデータ属性と、その値がそのメンバーの1つを含むリストを持つ値を持つ場合、返されます。\n\n以下の例は、動物属性がリストで猫メンバーを含む（例：`[\"dog\", \"cat\"] `）データソースを返します：`\"listContains\": { \"key\": \"animals\", \"value\": \"cat\" }`"
+          "source": "Knowledge base data sources are returned if they contain a metadata attribute whose name matches the key and whose value is a list that contains the value as one of its members.\n\nThe following example would return data sources with an animals attribute that is a list containing a cat member (for example, `[\"dog\", \"cat\"]`): `\"listContains\": { \"key\": \"animals\", \"value\": \"cat\" }`",
+          "message": "知識ベースのデータソースは、キーと一致する名前を持つメタデータ属性と、その値がそのメンバーの1つを含むリストを持つ値を持つ場合、返されます。\n\n以下の例は、動物属性がリストで猫メンバーを含む（例：`[\"dog\", \"cat\"]`）データソースを返します：`\"listContains\": { \"key\": \"animals\", \"value\": \"cat\" }`"
         },
         "app.QVdTQmVkcm9jaw.type.YWN0aW9uOlkzSmxZWFJsTFdWMllXeDFZWFJwYjI0dGFtOWk6KlJldHJpZXZhbEZpbHRlck9uZU9mIzg3NmNjNDNhZmY1ODM5NDAzYjFiNWUwNTJjZDY2Njk0ZjEzYTQzOWJkMGQxMDM4OGYwZmIyZTQ5ODI3NTlkZjA.field.c3RyaW5nQ29udGFpbnM.display_name": {
           "source": "String contains",
@@ -11412,8 +11412,8 @@
           "message": "指定されたAmazon Bedrockモデルにメッセージを送信します"
         },
         "app.QVdTQmVkcm9jaw.action.Y29udmVyc2U.desc": {
-          "source": "Sends messages to the specified Amazon Bedrock model. `Converse` provides a consistent interface that works with all models that support messages. This allows you to write code once and use it with different models. If a model has unique inference parameters, you can also pass those unique parameters to the model.\n\nAmazon Bedrock doesn't store any text, images, or documents that you provide as content. The data is only used to generate the response.\n\nYou can submit a prompt by including it in the `messages` field, specifying the `modelId` of a foundation model or inference profile to run inference on it, and including any other fields that are relevant to your use case.\n\nYou can also submit a prompt from Prompt management by specifying the ARN of the prompt version and including a map of variables to values in the `promptVariables` field. You can append more messages to the prompt by using the `messages` field. If you use a prompt from Prompt management, you can't include the following fields in the request: `additionalModelRequestFields`, `inferenceConfig`, `system`, or `toolConfig`. Instead, these fields must be defined through Prompt management. For more information, see [Use a prompt from Prompt management](https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-management-use.html).\n\nFor information about the Converse API, see *Use the Converse API* in the *Amazon Bedrock User Guide*. To use a guardrail, see *Use a guardrail with the Converse API* in the *Amazon Bedrock User Guide*. To use a tool with a model, see *Tool use (Function calling)* in the *Amazon Bedrock User Guide*\n\nFor example code, see *Converse API examples* in the *Amazon Bedrock User Guide*.\n\nThis operation requires permission for the `bedrock:InvokeModel` action.\n\nTo deny all inference access to resources that you specify in the modelId field, you need to deny access to the `bedrock:InvokeModel` and `bedrock:InvokeModelWithResponseStream` actions. Doing this also denies access to the resource through the base inference actions ([InvokeModel](https://docs.aws.amazon.com/bedrock/latest/APIReference/API_runtime_InvokeModel.html) and [InvokeModelWithResponseStream](https://docs.aws.amazon.com/bedrock/latest/APIReference/API_runtime_InvokeModelWithResponseStream.html)). For more information see [Deny access for inference on specific models](https://docs.aws.amazon.com/bedrock/latest/userguide/security_iam_id-based-policy-examples.html#security_iam_id-based-policy-examples-deny-inference).\n\nFor troubleshooting some of the common errors you might encounter when using the `Converse` API, see [Troubleshooting Amazon Bedrock API Error Codes](https://docs.aws.amazon.com/bedrock/latest/userguide/troubleshooting-api-error-codes.html) in the Amazon Bedrock User Guide",
-          "message": "指定されたAmazon Bedrockモデルにメッセージを送信します。`Converse`は、メッセージをサポートするすべてのモデルで動作する一貫したインターフェースを提供します。これにより、一度コードを書いて、異なるモデルで使用することができます。モデルに固有の推論パラメータがある場合は、それらの固有パラメータをモデルに渡すこともできます。\n\nAmazon Bedrockは、コンテンツとして提供されるテキスト、画像、文書を保存しません。データは応答を生成するためにのみ使用されます。\n\n`messages`フィールドに含めてプロンプトを送信し、推論を実行するための基礎モデルまたは推論プロファイルの`modelId`を指定し、使用ケースに関連する他のフィールドを含めることができます。\n\nプロンプト管理からプロンプトを送信することもできます。プロンプトバージョンのARNを指定し、`promptVariables`フィールドに変数と値のマップを含めます。`messages`フィールドを使用してプロンプトにさらにメッセージを追加できます。プロンプト管理からプロンプトを使用する場合、リクエストに以下のフィールドを含めることはできません：`additionalModelRequestFields`、`inferenceConfig`、`system`、または`toolConfig`。代わりに、これらのフィールドはプロンプト管理を通じて定義する必要があります。詳細については、[Use a prompt from Prompt management](https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-management-use.html)を参照してください。\n\nConverse APIの詳細については、*Amazon Bedrock User Guide*の*Use the Converse API*を参照してください。ガードレールを使うには、*Amazon Bedrock User Guide*の*Use a guardrail with the Converse API*を参照してください。モデルとツールを使用するには、*Amazon Bedrock User Guide*の*Tool use (Function calling)*を参照してください。\n\n例コードについては、*Amazon Bedrock User Guide*の*Converse API examples*を参照してください。\n\nこの操作には`bedrock:InvokeModel`アクションの権限が必要です。\n\nmodelIdフィールドで指定するリソースへのすべての推論アクセスを拒否するには、`bedrock:InvokeModel`および`bedrock:InvokeModelWithResponseStream`アクションへのアクセスを拒否する必要があります。これにより、基本推論アクション（[InvokeModel](https://docs.aws.amazon.com/bedrock/latest/APIReference/API_runtime_InvokeModel.html)および[InvokeModelWithResponseStream](https://docs.aws.amazon.com/bedrock/latest/APIReference/API_runtime_InvokeModelWithResponseStream.html)）を通じてのリソースへのアクセスも拒否されます。詳細については、[Deny access for inference on specific models](https://docs.aws.amazon.com/bedrock/latest/userguide/security_iam_id-based-policy-examples.html#security_iam_id-based-policy-examples-deny-inference)を参照してください。\n\n`Converse` APIを使用する際に遭遇する可能性のある一般的なエラーのトラブルシューティングについては、Amazon Bedrock User Guideの[Troubleshooting Amazon Bedrock API Error Codes](https://docs.aws.amazon.com/bedrock/latest/userguide/troubleshooting-api-error-codes.html)を参照してください"
+          "source": "Sends messages to the specified Amazon Bedrock model. `Converse` provides a consistent interface that works with all models that support messages. This allows you to write code once and use it with different models. If a model has unique inference parameters, you can also pass those unique parameters to the model.\n\nData retention for this request depends on the applicable account or project configuration and the model's data retention policy.\n\nYou can submit a prompt by including it in the `messages` field, specifying the `modelId` of a foundation model or inference profile to run inference on it, and including any other fields that are relevant to your use case.\n\nYou can also submit a prompt from Prompt management by specifying the ARN of the prompt version and including a map of variables to values in the `promptVariables` field. You can append more messages to the prompt by using the `messages` field. If you use a prompt from Prompt management, you can't include the following fields in the request: `additionalModelRequestFields`, `inferenceConfig`, `system`, or `toolConfig`. Instead, these fields must be defined through Prompt management. For more information, see [Use a prompt from Prompt management](https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-management-use.html).\n\nFor information about the Converse API, see *Use the Converse API* in the *Amazon Bedrock User Guide*. To use a guardrail, see *Use a guardrail with the Converse API* in the *Amazon Bedrock User Guide*. To use a tool with a model, see *Tool use (Function calling)* in the *Amazon Bedrock User Guide*\n\nFor example code, see *Converse API examples* in the *Amazon Bedrock User Guide*.\n\nThis operation requires permission for the `bedrock:InvokeModel` action on both the inference target and the project. If you omit `projectIdentifier` or specify `default`, this includes permission on the default project for your account.\n\nTo deny all inference access to resources that you specify in the modelId field, you need to deny access to the `bedrock:InvokeModel` and `bedrock:InvokeModelWithResponseStream` actions. Doing this also denies access to the resource through the base inference actions ([InvokeModel](https://docs.aws.amazon.com/bedrock/latest/APIReference/API_runtime_InvokeModel.html) and [InvokeModelWithResponseStream](https://docs.aws.amazon.com/bedrock/latest/APIReference/API_runtime_InvokeModelWithResponseStream.html)). For more information see [Deny access for inference on specific models](https://docs.aws.amazon.com/bedrock/latest/userguide/security_iam_id-based-policy-examples.html#security_iam_id-based-policy-examples-deny-inference).\n\nFor troubleshooting some of the common errors you might encounter when using the `Converse` API, see [Troubleshooting Amazon Bedrock API Error Codes](https://docs.aws.amazon.com/bedrock/latest/userguide/troubleshooting-api-error-codes.html) in the Amazon Bedrock User Guide",
+          "message": "指定されたAmazon Bedrockモデルにメッセージを送信します。`Converse`は、メッセージをサポートするすべてのモデルで動作する一貫したインターフェースを提供します。これにより、一度コードを書いて、異なるモデルで使用することができます。モデルに固有の推論パラメータがある場合は、それらの固有パラメータをモデルに渡すこともできます。\n\nこのリクエストのデータ保持は、適用されるアカウントまたはプロジェクトの設定とモデルのデータ保持ポリシーによって決まります。\n\n`messages`フィールドに含めてプロンプトを送信し、推論を実行するための基礎モデルまたは推論プロファイルの`modelId`を指定し、使用ケースに関連する他のフィールドを含めることができます。\n\nプロンプト管理からプロンプトを送信することもできます。プロンプトバージョンのARNを指定し、`promptVariables`フィールドに変数と値のマップを含めます。`messages`フィールドを使用してプロンプトにさらにメッセージを追加できます。プロンプト管理からプロンプトを使用する場合、リクエストに以下のフィールドを含めることはできません：`additionalModelRequestFields`、`inferenceConfig`、`system`、または`toolConfig`。代わりに、これらのフィールドはプロンプト管理を通じて定義する必要があります。詳細については、[Use a prompt from Prompt management](https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-management-use.html)を参照してください。\n\nConverse APIの詳細については、*Amazon Bedrock User Guide*の*Use the Converse API*を参照してください。ガードレールを使うには、*Amazon Bedrock User Guide*の*Use a guardrail with the Converse API*を参照してください。モデルとツールを使用するには、*Amazon Bedrock User Guide*の*Tool use (Function calling)*を参照してください。\n\n例コードについては、*Amazon Bedrock User Guide*の*Converse API examples*を参照してください。\n\nこの操作には推論先とプロジェクトの両方で `bedrock:InvokeModel` 権限が必要です。`projectIdentifier` を省略するか `default` を指定した場合、アカウントの既定のプロジェクトに対する権限も必要です。\n\nmodelIdフィールドで指定するリソースへのすべての推論アクセスを拒否するには、`bedrock:InvokeModel`および`bedrock:InvokeModelWithResponseStream`アクションへのアクセスを拒否する必要があります。これにより、基本推論アクション（[InvokeModel](https://docs.aws.amazon.com/bedrock/latest/APIReference/API_runtime_InvokeModel.html)および[InvokeModelWithResponseStream](https://docs.aws.amazon.com/bedrock/latest/APIReference/API_runtime_InvokeModelWithResponseStream.html)）を通じてのリソースへのアクセスも拒否されます。詳細については、[Deny access for inference on specific models](https://docs.aws.amazon.com/bedrock/latest/userguide/security_iam_id-based-policy-examples.html#security_iam_id-based-policy-examples-deny-inference)を参照してください。\n\n`Converse` APIを使用する際に遭遇する可能性のある一般的なエラーのトラブルシューティングについては、Amazon Bedrock User Guideの[Troubleshooting Amazon Bedrock API Error Codes](https://docs.aws.amazon.com/bedrock/latest/userguide/troubleshooting-api-error-codes.html)を参照してください"
         },
         "app.QVdTQmVkcm9jaw.action.Y29udmVyc2U.option.bW9kZWxJZA.display_name": {
           "source": "Model ID",
@@ -13692,8 +13692,8 @@
           "message": "モデルを呼び出す操作を実行する。"
         },
         "app.QVdTQmVkcm9jaw.action.aW52b2tlLW1vZGVs.desc": {
-          "source": "Invokes the specified Amazon Bedrock model to run inference using the prompt and inference parameters provided in the request body. You use model inference to generate text, images, and embeddings.\n\nFor example code, see *Invoke model code examples* in the *Amazon Bedrock User Guide*.\n\nThis operation requires permission for the `bedrock:InvokeModel` action.\n\nTo deny all inference access to resources that you specify in the modelId field, you need to deny access to the `bedrock:InvokeModel` and `bedrock:InvokeModelWithResponseStream` actions. Doing this also denies access to the resource through the Converse API actions ([Converse](https://docs.aws.amazon.com/bedrock/latest/APIReference/API_runtime_Converse.html) and [ConverseStream](https://docs.aws.amazon.com/bedrock/latest/APIReference/API_runtime_ConverseStream.html)). For more information see [Deny access for inference on specific models](https://docs.aws.amazon.com/bedrock/latest/userguide/security_iam_id-based-policy-examples.html#security_iam_id-based-policy-examples-deny-inference).\n\nFor troubleshooting some of the common errors you might encounter when using the `InvokeModel` API, see [Troubleshooting Amazon Bedrock API Error Codes](https://docs.aws.amazon.com/bedrock/latest/userguide/troubleshooting-api-error-codes.html) in the Amazon Bedrock User Guide",
-          "message": "リクエスト本文で指定されたプロンプトと推論パラメータを使用して、指定されたAmazon Bedrockモデルを実行するための推論を呼び出します。モデル推論は、テキスト、画像、埋め込みの生成に使用されます。\n\n例コードについては、*Amazon Bedrock User Guide* の *Invoke model code examples* を参照してください。\n\nこの操作には `bedrock:InvokeModel` アクションの権限が必要です。\n\nモデルId フィールドで指定するリソースへのすべての推論アクセスを拒否するには、`bedrock:InvokeModel` および `bedrock:InvokeModelWithResponseStream` アクションへのアクセスを拒否する必要があります。これにより、Converse APIアクション（[Converse](https://docs.aws.amazon.com/bedrock/latest/APIReference/API_runtime_Converse.html) および [ConverseStream](https://docs.aws.amazon.com/bedrock/latest/APIReference/API_runtime_ConverseStream.html)）を通じてのリソースへのアクセスも拒否されます。詳細については、[特定のモデルの推論アクセスを拒否する](https://docs.aws.amazon.com/bedrock/latest/userguide/security_iam_id-based-policy-examples.html#security_iam_id-based-policy-examples-deny-inference)を参照してください。\n\n`InvokeModel` APIを使用する際に遭遇する可能性のある一般的なエラーのトラブルシューティングについては、Amazon Bedrock User Guideの [Troubleshooting Amazon Bedrock API Error Codes](https://docs.aws.amazon.com/bedrock/latest/userguide/troubleshooting-api-error-codes.html) を参照してください。"
+          "source": "Invokes the specified Amazon Bedrock model to run inference using the prompt and inference parameters provided in the request body. You use model inference to generate text, images, and embeddings.\n\nFor example code, see *Invoke model code examples* in the *Amazon Bedrock User Guide*.\n\nThis operation requires permission for the `bedrock:InvokeModel` action on both the inference target and the project. If you omit `projectIdentifier` or specify `default`, this includes permission on the default project for your account.\n\nTo deny all inference access to resources that you specify in the modelId field, you need to deny access to the `bedrock:InvokeModel` and `bedrock:InvokeModelWithResponseStream` actions. Doing this also denies access to the resource through the Converse API actions ([Converse](https://docs.aws.amazon.com/bedrock/latest/APIReference/API_runtime_Converse.html) and [ConverseStream](https://docs.aws.amazon.com/bedrock/latest/APIReference/API_runtime_ConverseStream.html)). For more information see [Deny access for inference on specific models](https://docs.aws.amazon.com/bedrock/latest/userguide/security_iam_id-based-policy-examples.html#security_iam_id-based-policy-examples-deny-inference).\n\nFor troubleshooting some of the common errors you might encounter when using the `InvokeModel` API, see [Troubleshooting Amazon Bedrock API Error Codes](https://docs.aws.amazon.com/bedrock/latest/userguide/troubleshooting-api-error-codes.html) in the Amazon Bedrock User Guide",
+          "message": "リクエスト本文で指定されたプロンプトと推論パラメータを使用して、指定されたAmazon Bedrockモデルを実行するための推論を呼び出します。モデル推論は、テキスト、画像、埋め込みの生成に使用されます。\n\n例コードについては、*Amazon Bedrock User Guide* の *Invoke model code examples* を参照してください。\n\nこの操作には推論先とプロジェクトの両方で `bedrock:InvokeModel` 権限が必要です。`projectIdentifier` を省略するか `default` を指定した場合、アカウントの既定のプロジェクトに対する権限も必要です。\n\nモデルId フィールドで指定するリソースへのすべての推論アクセスを拒否するには、`bedrock:InvokeModel` および `bedrock:InvokeModelWithResponseStream` アクションへのアクセスを拒否する必要があります。これにより、Converse APIアクション（[Converse](https://docs.aws.amazon.com/bedrock/latest/APIReference/API_runtime_Converse.html) および [ConverseStream](https://docs.aws.amazon.com/bedrock/latest/APIReference/API_runtime_ConverseStream.html)）を通じてのリソースへのアクセスも拒否されます。詳細については、[特定のモデルの推論アクセスを拒否する](https://docs.aws.amazon.com/bedrock/latest/userguide/security_iam_id-based-policy-examples.html#security_iam_id-based-policy-examples-deny-inference)を参照してください。\n\n`InvokeModel` APIを使用する際に遭遇する可能性のある一般的なエラーのトラブルシューティングについては、Amazon Bedrock User Guideの [Troubleshooting Amazon Bedrock API Error Codes](https://docs.aws.amazon.com/bedrock/latest/userguide/troubleshooting-api-error-codes.html) を参照してください。"
         },
         "app.QVdTQmVkcm9jaw.action.aW52b2tlLW1vZGVs.option.bW9kZWxJZA.display_name": {
           "source": "Model ID",
@@ -18886,6 +18886,142 @@
         "app.QVdTQmVkcm9jaw.type.YWN0aW9uOmMzUmhjblF0WVhONWJtTXRhVzUyYjJ0bDpBc3luY0ludm9rZVMzT3V0cHV0RGF0YUNvbmZpZyMxZmE5NDI4MmFlZTJjZGRiOWUwMTc5NmQ3ZGMyNmRlZGIyZWQyYzA5NmMzODFhMzhiMjZiN2M0ODM2N2VjNmUy.field.czNVcmk.desc": {
           "source": "An object URI starting with `s3://`.",
           "message": "`s3://`で始まるオブジェクトURI。"
+        },
+        "app.QVdTQmVkcm9jaw.action.Y3JlYXRlLWd1YXJkcmFpbA.option.Y29udGV4dHVhbEdyb3VuZGluZ1BvbGljeUNvbmZpZw.field.dGllckNvbmZpZw.display_name": {
+          "source": "Tier config",
+          "message": "ティア設定"
+        },
+        "app.QVdTQmVkcm9jaw.action.Y3JlYXRlLWd1YXJkcmFpbA.option.Y29udGV4dHVhbEdyb3VuZGluZ1BvbGljeUNvbmZpZw.field.dGllckNvbmZpZw.short_desc": {
+          "source": "The tier that your guardrail uses for contextual grounding",
+          "message": "ガードレールが使用するコンテキストグラウンディングの階層"
+        },
+        "app.QVdTQmVkcm9jaw.action.Y3JlYXRlLWd1YXJkcmFpbA.option.Y29udGV4dHVhbEdyb3VuZGluZ1BvbGljeUNvbmZpZw.field.dGllckNvbmZpZw.desc": {
+          "source": "The tier that your guardrail uses for contextual grounding.",
+          "message": "ガードレールが使用するコンテキストグラウンディングの階層。"
+        },
+        "app.QVdTQmVkcm9jaw.type.YWN0aW9uOlkzSmxZWFJsTFdkMVlYSmtjbUZwYkE6Kkd1YXJkcmFpbENvbnRleHR1YWxHcm91bmRpbmdUaWVyQ29uZmlnI2NjNjEwODFhMzAxNWMyNDkzODJlOGE1MGMyMmYzZGEzZDI4ZDFiMjczMmVlMTA2NDU0NDczZTRlNzgwNzllMTk.field.dGllck5hbWU.display_name": {
+          "source": "Tier name",
+          "message": "ティア名"
+        },
+        "app.QVdTQmVkcm9jaw.type.YWN0aW9uOlkzSmxZWFJsTFdkMVlYSmtjbUZwYkE6Kkd1YXJkcmFpbENvbnRleHR1YWxHcm91bmRpbmdUaWVyQ29uZmlnI2NjNjEwODFhMzAxNWMyNDkzODJlOGE1MGMyMmYzZGEzZDI4ZDFiMjczMmVlMTA2NDU0NDczZTRlNzgwNzllMTk.field.dGllck5hbWU.short_desc": {
+          "source": "The tier that your guardrail uses for contextual grounding",
+          "message": "ガードレールが使用するコンテキストグラウンディングの階層"
+        },
+        "app.QVdTQmVkcm9jaw.type.YWN0aW9uOlkzSmxZWFJsTFdkMVlYSmtjbUZwYkE6Kkd1YXJkcmFpbENvbnRleHR1YWxHcm91bmRpbmdUaWVyQ29uZmlnI2NjNjEwODFhMzAxNWMyNDkzODJlOGE1MGMyMmYzZGEzZDI4ZDFiMjczMmVlMTA2NDU0NDczZTRlNzgwNzllMTk.field.dGllck5hbWU.desc": {
+          "source": "The tier that your guardrail uses for contextual grounding. Valid values include:\n\n- `CLASSIC` tier – Provides established contextual grounding functionality supporting English, French, and Spanish languages.\n\n- `STANDARD` tier – Provides a more robust solution than the `CLASSIC` tier, with support for reasoning, conversational content and more comprehensive language support. This tier requires that your guardrail use [cross-Region inference](https://docs.aws.amazon.com/bedrock/latest/userguide/guardrails-cross-region.html).",
+          "message": "ガードレールが使用するコンテキストグラウンディングの階層。指定できる値は次のとおりです。\n\n- `CLASSIC` は英語、フランス語、スペイン語に対応する実績のあるコンテキストグラウンディング機能を提供します。\n\n- `STANDARD` は `CLASSIC` よりも堅牢で、推論、会話コンテンツ、より多くの言語に対応します。ガードレールで[クロスリージョン推論](https://docs.aws.amazon.com/bedrock/latest/userguide/guardrails-cross-region.html)を使用する必要があります。"
+        },
+        "app.QVdTQmVkcm9jaw.type.YWN0aW9uOlkzSmxZWFJsTFdkMVlYSmtjbUZwYkE6Kkd1YXJkcmFpbENvbnRleHR1YWxHcm91bmRpbmdUaWVyQ29uZmlnI2NjNjEwODFhMzAxNWMyNDkzODJlOGE1MGMyMmYzZGEzZDI4ZDFiMjczMmVlMTA2NDU0NDczZTRlNzgwNzllMTk.field.dGllck5hbWU.allowed-value.c3RyaW5nOkNMQVNTSUM.display_name": {
+          "source": "CLASSIC",
+          "message": "CLASSIC"
+        },
+        "app.QVdTQmVkcm9jaw.type.YWN0aW9uOlkzSmxZWFJsTFdkMVlYSmtjbUZwYkE6Kkd1YXJkcmFpbENvbnRleHR1YWxHcm91bmRpbmdUaWVyQ29uZmlnI2NjNjEwODFhMzAxNWMyNDkzODJlOGE1MGMyMmYzZGEzZDI4ZDFiMjczMmVlMTA2NDU0NDczZTRlNzgwNzllMTk.field.dGllck5hbWU.allowed-value.c3RyaW5nOlNUQU5EQVJE.display_name": {
+          "source": "STANDARD",
+          "message": "STANDARD"
+        },
+        "app.QVdTQmVkcm9jaw.action.Z2V0LWZvdW5kYXRpb24tbW9kZWw.option.cHJvamVjdElkZW50aWZpZXI.display_name": {
+          "source": "Project identifier",
+          "message": "プロジェクト識別子"
+        },
+        "app.QVdTQmVkcm9jaw.action.Z2V0LWZvdW5kYXRpb24tbW9kZWw.option.cHJvamVjdElkZW50aWZpZXI.short_desc": {
+          "source": "The ID or Amazon Resource Name (ARN) of a project",
+          "message": "プロジェクトの ID または Amazon リソースネーム（ARN）"
+        },
+        "app.QVdTQmVkcm9jaw.action.Z2V0LWZvdW5kYXRpb24tbW9kZWw.option.cHJvamVjdElkZW50aWZpZXI.desc": {
+          "source": "The ID or Amazon Resource Name (ARN) of a project. Amazon Bedrock uses the project's trusted access program participation when determining whether to return the model. The project must belong to your account in the same AWS Region and partition as the request.\n\nIf you omit this parameter or specify `default`, Amazon Bedrock uses your account's participation, including organization inheritance.\n\nA project that doesn't exist or is archived causes a `ValidationException`. A model outside the project's available model catalog causes a `ResourceNotFoundException`.: Identifies a project by bare id or by full project ARN. An ARN must belong to the caller's account and this Region. When sent in a request path, an ARN's slash must be percent-encoded.",
+          "message": "プロジェクトの ID または Amazon リソースネーム（ARN）。Amazon Bedrock は信頼されたアクセスプログラムへのプロジェクトの参加状況に基づき、モデルを返すかどうかを決めます。プロジェクトは自分のアカウントに属し、リクエストと同じ AWS リージョンおよびパーティションにある必要があります。\n\n省略するか `default` を指定すると、Amazon Bedrock は組織から継承した参加状況を含むアカウントの参加状況を使います。\n\n存在しないプロジェクトやアーカイブ済みのプロジェクトでは `ValidationException` が発生します。プロジェクトで利用できるカタログにないモデルでは `ResourceNotFoundException` が発生します。ID のみ、または完全なプロジェクト ARN を指定します。ARN は呼び出し元のアカウントとこのリージョンに属する必要があります。リクエストパスでは ARN 内のスラッシュをパーセントエンコードしてください。"
+        },
+        "app.QVdTQmVkcm9jaw.action.Z2V0LWluZmVyZW5jZS1wcm9maWxl.option.cHJvamVjdElkZW50aWZpZXI.display_name": {
+          "source": "Project identifier",
+          "message": "プロジェクト識別子"
+        },
+        "app.QVdTQmVkcm9jaw.action.Z2V0LWluZmVyZW5jZS1wcm9maWxl.option.cHJvamVjdElkZW50aWZpZXI.short_desc": {
+          "source": "The ID or Amazon Resource Name (ARN) of a project",
+          "message": "プロジェクトの ID または Amazon リソースネーム（ARN）"
+        },
+        "app.QVdTQmVkcm9jaw.action.Z2V0LWluZmVyZW5jZS1wcm9maWxl.option.cHJvamVjdElkZW50aWZpZXI.desc": {
+          "source": "The ID or Amazon Resource Name (ARN) of a project. Amazon Bedrock uses the project's trusted access program participation when determining whether to return a system-defined inference profile. The project must belong to your account in the same AWS Region and partition as the request.\n\nIf you omit this parameter or specify `default`, Amazon Bedrock uses your account's participation, including organization inheritance.\n\nA project that doesn't exist or is archived causes a `ValidationException`. Specifying a project other than `default` for an application inference profile also causes a `ValidationException`.: Identifies a project by bare id or by full project ARN. An ARN must belong to the caller's account and this Region. When sent in a request path, an ARN's slash must be percent-encoded.",
+          "message": "プロジェクトの ID または Amazon リソースネーム（ARN）。Amazon Bedrock は信頼されたアクセスプログラムへのプロジェクトの参加状況に基づき、システム定義の推論プロファイルを返すかどうかを決めます。プロジェクトは自分のアカウントに属し、リクエストと同じ AWS リージョンおよびパーティションにある必要があります。\n\n省略するか `default` を指定すると、Amazon Bedrock は組織から継承した参加状況を含むアカウントの参加状況を使います。\n\n存在しないプロジェクトやアーカイブ済みのプロジェクトでは `ValidationException` が発生します。アプリケーション推論プロファイルに `default` 以外のプロジェクトを指定しても `ValidationException` が発生します。ID のみ、または完全なプロジェクト ARN を指定します。ARN は呼び出し元のアカウントとこのリージョンに属する必要があります。リクエストパスでは ARN 内のスラッシュをパーセントエンコードしてください。"
+        },
+        "app.QVdTQmVkcm9jaw.action.bGlzdC1mb3VuZGF0aW9uLW1vZGVscw.option.cHJvamVjdElkZW50aWZpZXI.display_name": {
+          "source": "Project identifier",
+          "message": "プロジェクト識別子"
+        },
+        "app.QVdTQmVkcm9jaw.action.bGlzdC1mb3VuZGF0aW9uLW1vZGVscw.option.cHJvamVjdElkZW50aWZpZXI.short_desc": {
+          "source": "The ID or Amazon Resource Name (ARN) of a project",
+          "message": "プロジェクトの ID または Amazon リソースネーム（ARN）"
+        },
+        "app.QVdTQmVkcm9jaw.action.bGlzdC1mb3VuZGF0aW9uLW1vZGVscw.option.cHJvamVjdElkZW50aWZpZXI.desc": {
+          "source": "The ID or Amazon Resource Name (ARN) of a project. Amazon Bedrock uses the project's trusted access program participation when determining which models to return. The project must belong to your account in the same AWS Region and partition as the request.\n\nIf you omit this parameter or specify `default`, Amazon Bedrock uses your account's participation, including organization inheritance. A project that doesn't exist or is archived causes a `ValidationException`.: Identifies a project by bare id or by full project ARN. An ARN must belong to the caller's account and this Region. When sent in a request path, an ARN's slash must be percent-encoded.",
+          "message": "プロジェクトの ID または Amazon リソースネーム（ARN）。Amazon Bedrock は信頼されたアクセスプログラムへのプロジェクトの参加状況に基づき、返すモデルを決めます。プロジェクトは自分のアカウントに属し、リクエストと同じ AWS リージョンおよびパーティションにある必要があります。\n\n省略するか `default` を指定すると、Amazon Bedrock は組織から継承した参加状況を含むアカウントの参加状況を使います。 存在しないプロジェクトやアーカイブ済みのプロジェクトでは `ValidationException` が発生します。ID のみ、または完全なプロジェクト ARN を指定します。ARN は呼び出し元のアカウントとこのリージョンに属する必要があります。リクエストパスでは ARN 内のスラッシュをパーセントエンコードしてください。"
+        },
+        "app.QVdTQmVkcm9jaw.action.bGlzdC1pbmZlcmVuY2UtcHJvZmlsZXM.option.cHJvamVjdElkZW50aWZpZXI.display_name": {
+          "source": "Project identifier",
+          "message": "プロジェクト識別子"
+        },
+        "app.QVdTQmVkcm9jaw.action.bGlzdC1pbmZlcmVuY2UtcHJvZmlsZXM.option.cHJvamVjdElkZW50aWZpZXI.short_desc": {
+          "source": "The ID or Amazon Resource Name (ARN) of a project",
+          "message": "プロジェクトの ID または Amazon リソースネーム（ARN）"
+        },
+        "app.QVdTQmVkcm9jaw.action.bGlzdC1pbmZlcmVuY2UtcHJvZmlsZXM.option.cHJvamVjdElkZW50aWZpZXI.desc": {
+          "source": "The ID or Amazon Resource Name (ARN) of a project. Amazon Bedrock uses the project's trusted access program participation when determining which system-defined inference profiles to return. The project must belong to your account in the same AWS Region and partition as the request.\n\nIf you omit this parameter or specify `default`, Amazon Bedrock uses your account's participation, including organization inheritance.\n\nA project that doesn't exist or is archived causes a `ValidationException`. Specifying a project other than `default` with `typeEquals` set to `APPLICATION` also causes a `ValidationException`. Omit `typeEquals` or set it to `SYSTEM_DEFINED` to list system-defined inference profiles for the project.: Identifies a project by bare id or by full project ARN. An ARN must belong to the caller's account and this Region. When sent in a request path, an ARN's slash must be percent-encoded.",
+          "message": "プロジェクトの ID または Amazon リソースネーム（ARN）。Amazon Bedrock は信頼されたアクセスプログラムへのプロジェクトの参加状況に基づき、返すシステム定義の推論プロファイルを決めます。プロジェクトは自分のアカウントに属し、リクエストと同じ AWS リージョンおよびパーティションにある必要があります。\n\n省略するか `default` を指定すると、Amazon Bedrock は組織から継承した参加状況を含むアカウントの参加状況を使います。\n\n存在しないプロジェクトやアーカイブ済みのプロジェクトでは `ValidationException` が発生します。`default` 以外のプロジェクトで `typeEquals` に `APPLICATION` を指定しても `ValidationException` が発生します。プロジェクトのシステム定義プロファイルを一覧表示するには `typeEquals` を省略するか `SYSTEM_DEFINED` にします。ID のみ、または完全なプロジェクト ARN を指定します。ARN は呼び出し元のアカウントとこのリージョンに属する必要があります。リクエストパスでは ARN 内のスラッシュをパーセントエンコードしてください。"
+        },
+        "app.QVdTQmVkcm9jaw.action.dXBkYXRlLWd1YXJkcmFpbA.option.Y29udGV4dHVhbEdyb3VuZGluZ1BvbGljeUNvbmZpZw.field.dGllckNvbmZpZw.display_name": {
+          "source": "Tier config",
+          "message": "ティア設定"
+        },
+        "app.QVdTQmVkcm9jaw.action.dXBkYXRlLWd1YXJkcmFpbA.option.Y29udGV4dHVhbEdyb3VuZGluZ1BvbGljeUNvbmZpZw.field.dGllckNvbmZpZw.short_desc": {
+          "source": "The tier that your guardrail uses for contextual grounding",
+          "message": "ガードレールが使用するコンテキストグラウンディングの階層"
+        },
+        "app.QVdTQmVkcm9jaw.action.dXBkYXRlLWd1YXJkcmFpbA.option.Y29udGV4dHVhbEdyb3VuZGluZ1BvbGljeUNvbmZpZw.field.dGllckNvbmZpZw.desc": {
+          "source": "The tier that your guardrail uses for contextual grounding.",
+          "message": "ガードレールが使用するコンテキストグラウンディングの階層。"
+        },
+        "app.QVdTQmVkcm9jaw.type.YWN0aW9uOmRYQmtZWFJsTFdkMVlYSmtjbUZwYkE6Kkd1YXJkcmFpbENvbnRleHR1YWxHcm91bmRpbmdUaWVyQ29uZmlnI2NjNjEwODFhMzAxNWMyNDkzODJlOGE1MGMyMmYzZGEzZDI4ZDFiMjczMmVlMTA2NDU0NDczZTRlNzgwNzllMTk.field.dGllck5hbWU.display_name": {
+          "source": "Tier name",
+          "message": "ティア名"
+        },
+        "app.QVdTQmVkcm9jaw.type.YWN0aW9uOmRYQmtZWFJsTFdkMVlYSmtjbUZwYkE6Kkd1YXJkcmFpbENvbnRleHR1YWxHcm91bmRpbmdUaWVyQ29uZmlnI2NjNjEwODFhMzAxNWMyNDkzODJlOGE1MGMyMmYzZGEzZDI4ZDFiMjczMmVlMTA2NDU0NDczZTRlNzgwNzllMTk.field.dGllck5hbWU.short_desc": {
+          "source": "The tier that your guardrail uses for contextual grounding",
+          "message": "ガードレールが使用するコンテキストグラウンディングの階層"
+        },
+        "app.QVdTQmVkcm9jaw.type.YWN0aW9uOmRYQmtZWFJsTFdkMVlYSmtjbUZwYkE6Kkd1YXJkcmFpbENvbnRleHR1YWxHcm91bmRpbmdUaWVyQ29uZmlnI2NjNjEwODFhMzAxNWMyNDkzODJlOGE1MGMyMmYzZGEzZDI4ZDFiMjczMmVlMTA2NDU0NDczZTRlNzgwNzllMTk.field.dGllck5hbWU.desc": {
+          "source": "The tier that your guardrail uses for contextual grounding. Valid values include:\n\n- `CLASSIC` tier – Provides established contextual grounding functionality supporting English, French, and Spanish languages.\n\n- `STANDARD` tier – Provides a more robust solution than the `CLASSIC` tier, with support for reasoning, conversational content and more comprehensive language support. This tier requires that your guardrail use [cross-Region inference](https://docs.aws.amazon.com/bedrock/latest/userguide/guardrails-cross-region.html).",
+          "message": "ガードレールが使用するコンテキストグラウンディングの階層。指定できる値は次のとおりです。\n\n- `CLASSIC` は英語、フランス語、スペイン語に対応する実績のあるコンテキストグラウンディング機能を提供します。\n\n- `STANDARD` は `CLASSIC` よりも堅牢で、推論、会話コンテンツ、より多くの言語に対応します。ガードレールで[クロスリージョン推論](https://docs.aws.amazon.com/bedrock/latest/userguide/guardrails-cross-region.html)を使用する必要があります。"
+        },
+        "app.QVdTQmVkcm9jaw.type.YWN0aW9uOmRYQmtZWFJsTFdkMVlYSmtjbUZwYkE6Kkd1YXJkcmFpbENvbnRleHR1YWxHcm91bmRpbmdUaWVyQ29uZmlnI2NjNjEwODFhMzAxNWMyNDkzODJlOGE1MGMyMmYzZGEzZDI4ZDFiMjczMmVlMTA2NDU0NDczZTRlNzgwNzllMTk.field.dGllck5hbWU.allowed-value.c3RyaW5nOkNMQVNTSUM.display_name": {
+          "source": "CLASSIC",
+          "message": "CLASSIC"
+        },
+        "app.QVdTQmVkcm9jaw.type.YWN0aW9uOmRYQmtZWFJsTFdkMVlYSmtjbUZwYkE6Kkd1YXJkcmFpbENvbnRleHR1YWxHcm91bmRpbmdUaWVyQ29uZmlnI2NjNjEwODFhMzAxNWMyNDkzODJlOGE1MGMyMmYzZGEzZDI4ZDFiMjczMmVlMTA2NDU0NDczZTRlNzgwNzllMTk.field.dGllck5hbWU.allowed-value.c3RyaW5nOlNUQU5EQVJE.display_name": {
+          "source": "STANDARD",
+          "message": "STANDARD"
+        },
+        "app.QVdTQmVkcm9jaw.action.Y29udmVyc2U.option.cHJvamVjdElkZW50aWZpZXI.display_name": {
+          "source": "Project identifier",
+          "message": "プロジェクト識別子"
+        },
+        "app.QVdTQmVkcm9jaw.action.Y29udmVyc2U.option.cHJvamVjdElkZW50aWZpZXI.short_desc": {
+          "source": "The ID or Amazon Resource Name (ARN) of the project to use for this invocation",
+          "message": "今回の呼び出しで使用するプロジェクトの ID または Amazon リソースネーム（ARN）"
+        },
+        "app.QVdTQmVkcm9jaw.action.Y29udmVyc2U.option.cHJvamVjdElkZW50aWZpZXI.desc": {
+          "source": "The ID or Amazon Resource Name (ARN) of the project to use for this invocation. The project must be active and belong to your AWS account and the AWS Region to which you send the request. Specify `default` or omit this field to use the default project for your account.\n\nFor a non-default project, the inference target must resolve to a foundation model or system-defined inference profile. Application inference profiles don't support non-default projects.",
+          "message": "今回の呼び出しで使用するプロジェクトの ID または Amazon リソースネーム（ARN）。プロジェクトはアクティブで、自分の AWS アカウントと送信先の AWS リージョンに属する必要があります。アカウントの既定のプロジェクトを使うには `default` を指定するか、このフィールドを省略します。\n\nそれ以外のプロジェクトでは推論先が基盤モデルまたはシステム定義の推論プロファイルに解決される必要があります。アプリケーション推論プロファイルは既定のプロジェクトにのみ対応します。"
+        },
+        "app.QVdTQmVkcm9jaw.action.aW52b2tlLW1vZGVs.option.cHJvamVjdElkZW50aWZpZXI.display_name": {
+          "source": "Project identifier",
+          "message": "プロジェクト識別子"
+        },
+        "app.QVdTQmVkcm9jaw.action.aW52b2tlLW1vZGVs.option.cHJvamVjdElkZW50aWZpZXI.short_desc": {
+          "source": "The ID or Amazon Resource Name (ARN) of the project to use for this invocation",
+          "message": "今回の呼び出しで使用するプロジェクトの ID または Amazon リソースネーム（ARN）"
+        },
+        "app.QVdTQmVkcm9jaw.action.aW52b2tlLW1vZGVs.option.cHJvamVjdElkZW50aWZpZXI.desc": {
+          "source": "The ID or Amazon Resource Name (ARN) of the project to use for this invocation. The project must be active and belong to your AWS account and the AWS Region to which you send the request. Specify `default` or omit this field to use the default project for your account.\n\nFor a non-default project, the inference target must resolve to a foundation model or system-defined inference profile. Application inference profiles don't support non-default projects.",
+          "message": "今回の呼び出しで使用するプロジェクトの ID または Amazon リソースネーム（ARN）。プロジェクトはアクティブで、自分の AWS アカウントと送信先の AWS リージョンに属する必要があります。アカウントの既定のプロジェクトを使うには `default` を指定するか、このフィールドを省略します。\n\nそれ以外のプロジェクトでは推論先が基盤モデルまたはシステム定義の推論プロファイルに解決される必要があります。アプリケーション推論プロファイルは既定のプロジェクトにのみ対応します。"
         }
       }
     }

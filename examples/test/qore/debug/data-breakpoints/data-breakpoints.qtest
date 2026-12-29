@@ -169,6 +169,31 @@ sub blocks() {
 sub set_go(*object o) {
     go = o;
 }
+
+our *code attach;
+
+int sub more(int n) {
+    return n + 20;
+}
+
+sub moved() {
+    try {
+        on_error {
+            int n = 0;
+            while (n < 1 || (int v = more(n))) {
+                int b = n;
+                v = b + 10;
+                ++n;          # L:moved_watch
+                if (n > 2) {
+                    break;
+                }
+            }
+        }
+        attach();
+        throw "MOVED-ERROR", "moved";
+    } catch (hash<ExceptionInfo> ex) {
+    }
+}
 ';
 
 #! the code of the library tenant of the merge refused by the sandboxed write rule: the class of the object, whose
@@ -421,6 +446,8 @@ class DataBreakpointTest inherits QUnit::Test {
         addTestCase("program deleted or removed with data breakpoints", \lifetimeTest());
         addTestCase("default onDataBreakpoint()", \defaultCallbackTest());
         addTestCase("onDataBreakpointExpired() for a block that ended", \blockExpiredTest());
+        addTestCase("local variable whose slot moves: ast", \movedSlotTest(), (EM_AST,));
+        addTestCase("local variable whose slot moves: ir", \movedSlotTest(), (EM_IR,));
         set_return_value(main());
     }
 
@@ -1388,5 +1415,34 @@ class DataBreakpointTest inherits QUnit::Test {
         assertEq(tid, exp[0].tid);
         assertEq(1, step_lines.after, "the data breakpoint ended before the statement after the reuse of its slot");
         assertFalse(d.getDataBreakpoints(pgm.getProgram())[0].active);
+    }
+
+    #! The data breakpoint of a local variable follows its slot
+    /** The debugger is attached by the function that runs, as a call that starts with a debugger runs on the AST
+        interpreter, and before the handler starts, as the IR interpreter makes the step events of a handler only if a
+        debugger is attached when it starts. The IR interpreter instantiates the variables of the body of a handler
+        that it runs on an exception at their first use: the entry of the variable of the loop's head is above that of
+        the variable of the loop's body, and moves when the end of the body removes the lower one. The AST interpreter
+        moves no entry
+    */
+    movedSlotTest(Qore::ExecMode mode) {
+        Program pgm(PO_MODERN | PO_ALLOW_DEBUGGER);
+        pgm.setExecMode(mode);
+        pgm.parse(Code, "data-breakpoints");
+        pgm.run();
+        DataDebugger d();
+        on_exit d.removeProgram(pgm.getProgram());
+
+        int id;
+        d.setLineAction(lines.moved_watch, sub (ProgramControl p) {
+            id = d.addDataBreakpoint(p, <DataBreakpointTarget>{"var": "v", "frame": 2});
+        });
+        pgm.setGlobalVarValue("attach", sub () { d.addProgram(pgm.getProgram()); });
+        runInThread(pgm, "moved");
+        pgm.setGlobalVarValue("attach", NOTHING);
+        assertGt(0, id);
+        assertEq(((10, 21), (21, 11), (11, 22), (22, 12)), (map ($1.hits[0].old_value, $1.hits[0].new_value),
+            d.dataEvents()));
+        assertEq((id,), d.expiredEvents()[0].ids);
     }
 }

@@ -24,6 +24,13 @@ class NamedFieldsType inherits QoreDataType {
     }
 }
 
+#! A type whose values are sensitive
+class SensitiveHashType inherits HashDataType {
+    constructor() : HashDataType("sensitive_hash") {
+        tags = {"sensitive": True};
+    }
+}
+
 class ObservedProvider inherits AbstractDataProvider {
     public {
         int calls = 0;
@@ -177,6 +184,134 @@ class RequestObservationTest inherits QUnit::Test {
         assertEq(expected, observations[-1].response);
         assertFalse(observations[-1].complete);
         assertFalse(sprintf("%y", observations[-1]) =~ /first-secret|second-secret/);
+        # a field that declares which entries are sensitive
+        HashDataType with_headers("with_headers");
+        with_headers.addQoreFields({
+            "headers": {
+                "type": AbstractDataProviderTypeMap."*hash",
+                "sensitive_entries": SensitiveOptionEntries::NamedHttpHeaderEntries,
+            },
+            "sensitive_headers": {"type": AbstractDataProviderTypeMap."*list"},
+        });
+        p.input = p.output = with_headers;
+        hash<auto> hdr_request = {"headers": {"Accept": "plain", "X-Tenant": "first-secret"}};
+        assertEq(hdr_request, p.doRequestObserved(hdr_request, NOTHING, \capture()));
+        assertEq({"headers": {"Accept": "plain", "X-Tenant": DataProviderRedactedValue}},
+            observations[-1].effective_request);
+        assertFalse(observations[-1].complete);
+        hdr_request = {"headers": {"Accept": "first-secret"}, "sensitive_headers": ("accept",)};
+        assertEq(hdr_request, p.doRequestObserved(hdr_request, NOTHING, \capture()));
+        assertEq({"Accept": DataProviderRedactedValue}, observations[-1].effective_request.headers);
+        hdr_request = {"headers": {"Accept": "plain"}};
+        assertEq(hdr_request, p.doRequestObserved(hdr_request, NOTHING, \capture()));
+        assertEq(hdr_request, observations[-1].effective_request);
+        assertTrue(observations[-1].complete);
+        # the value of a sensitive field beside the headers
+        with_headers.addQoreFields({
+            "password": {"type": AbstractDataProviderTypeMap."*string", "sensitive": True},
+            "pin": {"type": AbstractDataProviderTypeMap."*string", "attr": {"sensitive": True}},
+        });
+        foreach string name in (("password", "pin")) {
+            hdr_request = {"headers": {"Accept": "s3cret-pass", "User-Agent": "plain"}, name: "s3cret-pass"};
+            assertEq(hdr_request, p.doRequestObserved(hdr_request, NOTHING, \capture()));
+            assertEq({"headers": {"Accept": DataProviderRedactedValue, "User-Agent": "plain"},
+                name: DataProviderRedactedValue}, observations[-1].effective_request, name);
+        }
+        # a type that is sensitive, beside the headers, as their own type, and inside a field
+        HashDataType inner("inner");
+        inner.addQoreFields({
+            "code": {"type": AbstractDataProviderTypeMap."int", "sensitive": True},
+            "name": {"type": AbstractDataProviderTypeMap."int"},
+            # a value that is not searched for, and that the rule for clients shows
+            "flag": {"type": AbstractDataProviderTypeMap."*bool", "sensitive": True},
+            "headers": {"type": AbstractDataProviderTypeMap."*hash"},
+            "more": {"type": AbstractDataProviderTypeMap."*hash"},
+        });
+        ListDataType inner_list("inner_list", inner);
+        HashDataType typed("typed");
+        typed.addQoreFields({
+            "headers": {
+                "type": AbstractDataProviderTypeMap."*hash",
+                "sensitive_entries": SensitiveOptionEntries::HttpHeaderEntries,
+            },
+            "tagged": {
+                "type": new SensitiveHashType(),
+                "sensitive_entries": SensitiveOptionEntries::HttpHeaderEntries,
+            },
+            "client": {"type": inner, "sensitive_entries": SensitiveOptionEntries::ClientOptionEntries},
+            "plain": {"type": inner_list},
+        });
+        p.input = p.output = typed;
+        hdr_request = {
+            "headers": {"Accept": "s3cret-pass", "User-Agent": "918273", "Accept-Language": "plain",
+                "Cache-Control": "746352"},
+            "tagged": {"Accept": "s3cret-pass"},
+            "client": {"code": 918273, "name": 1, "flag": False, "headers": {"Accept": "plain", "X": new Mutex()},
+                "more": {"a": new Mutex()}},
+            "plain": ({"code": 746352, "name": 2},),
+        };
+        p.doRequestObserved(hdr_request, NOTHING, \capture());
+        assertEq({
+            "headers": {"Accept": DataProviderRedactedValue, "User-Agent": DataProviderRedactedValue,
+                "Accept-Language": "plain", "Cache-Control": DataProviderRedactedValue},
+            "tagged": DataProviderRedactedValue,
+            "client": {"code": DataProviderRedactedValue, "name": 1, "flag": DataProviderRedactedValue,
+                "headers": {"Accept": "plain", "X": DataProviderRedactedValue}, "more": DataProviderRedactedValue},
+            "plain": ({"code": DataProviderRedactedValue, "name": 2},),
+        }, observations[-1].effective_request);
+        # the options of a client in a hash whose type does not describe them: the headers that are known to be harmless
+        # are shown, with and without other entries that are not
+        HashDataType flags("flags");
+        flags.addQoreFields({
+            "flag": {"type": AbstractDataProviderTypeMap."*bool", "sensitive": True},
+            "headers": {"type": AbstractDataProviderTypeMap."*hash"},
+        });
+        HashDataType accept("accept");
+        accept.addQoreFields({"Accept": {"type": AbstractDataProviderTypeMap."*string", "sensitive": True}});
+        HashDataType options_type("options");
+        options_type.addQoreFields({
+            "headers": {
+                "type": new QoreUnionDataType((AbstractDataProviderType::get(StringType), accept)),
+            },
+            "timeout": {"type": AbstractDataProviderTypeMap."*int"},
+        });
+        HashDataType undescribed("undescribed");
+        undescribed.addQoreFields({
+            "client": {
+                "type": AbstractDataProviderTypeMap."*hash",
+                "sensitive_entries": SensitiveOptionEntries::ClientOptionEntries,
+            },
+            "typed": {
+                "type": flags.getOrNothingType(),
+                "sensitive_entries": SensitiveOptionEntries::ClientOptionEntries,
+            },
+            "union": {
+                "type": options_type.getOrNothingType(),
+                "sensitive_entries": SensitiveOptionEntries::ClientOptionEntries,
+            },
+        });
+        p.input = p.output = undescribed;
+        hdr_request = {"client": {"timeout": 1, "headers": {"Accept": "plain"}}};
+        p.doRequestObserved(hdr_request, NOTHING, \capture());
+        assertEq(hdr_request, observations[-1].effective_request);
+        assertTrue(observations[-1].complete);
+        p.doRequestObserved({"client": hdr_request.client + {"token": "a"}}, NOTHING, \capture());
+        assertEq({"client": hdr_request.client + {"token": DataProviderRedactedValue}},
+            observations[-1].effective_request);
+        assertFalse(observations[-1].complete);
+        hdr_request.client.headers."X" = "a";
+        p.doRequestObserved(hdr_request, NOTHING, \capture());
+        assertEq({"client": {"timeout": 1, "headers": {"Accept": "plain", "X": DataProviderRedactedValue}}},
+            observations[-1].effective_request);
+        # only a type makes an entry sensitive
+        p.doRequestObserved({"typed": {"flag": True, "headers": {"Accept": "plain"}}}, NOTHING, \capture());
+        assertEq({"typed": {"flag": DataProviderRedactedValue, "headers": {"Accept": "plain"}}},
+            observations[-1].effective_request);
+        assertFalse(observations[-1].complete);
+        # an alternative of a union says that a header is sensitive: the value is not shown at all
+        p.doRequestObserved({"union": {"timeout": 1, "headers": {"Accept": "plain"}}}, NOTHING, \capture());
+        assertNothing(observations[-1].effective_request);
+        assertFalse(observations[-1].complete);
         p.input = p.output = new NamedFieldsType();
         hash<auto> named = {"field_name": "public", "token": "private"};
         assertEq(named, p.doRequestObserved(named, NOTHING, \capture()));

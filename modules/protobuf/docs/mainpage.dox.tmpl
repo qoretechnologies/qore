@@ -39,6 +39,12 @@
     \c PROTOBUF-DECODE-ERROR or \c PROTOBUF-JSON-ERROR), and the conversion also stops with
     \c STACK-LIMIT-EXCEEDED if the thread's stack would be exhausted; it needs 256 KB of free stack.
 
+    The time and memory of a conversion follow the size of its result: a hash that is used several times in the data is
+    converted each time, and a decoded message also has the default values of fields that are not set.  The size of the
+    data is not limited.  A conversion raises \c THREAD-CANCELLED if the thread is cancelled: this is checked regularly
+    while values are converted from or to hashes.  The protobuf library's own functions, which read and write binary
+    data and JSON text, cannot be interrupted; a cancellation takes effect after they return.
+
     When a message is converted to JSON, the message in a \c google.protobuf.Any value is a level also: values that
     contain each other to more than 100 levels raise \c PROTOBUF-DEPTH-ERROR, and a value that cannot be parsed raises
     \c PROTOBUF-JSON-ERROR.  This conversion needs 512 KB of free stack.  In a value that can contain others, values of

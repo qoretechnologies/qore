@@ -69,6 +69,8 @@ class RestSchemaImportToolTest inherits QUnit::Test {
         addTestCase("a local source is read relative to the spec", \localSourceTest());
         addTestCase("the provenance records the upstream URL of a vendored source", \sourceUrlTest());
         addTestCase("a source_url that is not a URL is rejected", \badSourceUrlTest());
+        addTestCase("operations that the document does not declare are retained", \retainTest());
+        addTestCase("an incomplete entry of retained operations is rejected", \badRetainTest());
         set_return_value(main());
     }
 
@@ -89,9 +91,12 @@ class RestSchemaImportToolTest inherits QUnit::Test {
     /** @return the exit status and output of the import, which runs in the directory above the spec, where no
         source document exists
     */
-    private hash<auto> importLocalSource(TmpDir tmp, string extra = "") {
+    private hash<auto> importLocalSource(TmpDir tmp, string extra = "", *hash<auto> retained) {
         string spec_dir = tmp.path + "/spec";
         mkdir(spec_dir);
+        if (retained) {
+            writeFile(spec_dir + "/retained.json", make_json(retained));
+        }
         writeFile(spec_dir + "/source.json", make_json(Source));
         writeFile(spec_dir + "/TestSchema.qc", ProvenanceSource);
         writeFile(spec_dir + "/import.yaml", "documents:
@@ -100,7 +105,7 @@ class RestSchemaImportToolTest inherits QUnit::Test {
   output: test-openapi.json
   op:
   - GET /items
-  provenance: TestSchema.qc
+" + (retained ? "  - GET /former\n" : "") + "  provenance: TestSchema.qc
   json: true
 " + extra);
         # the repository's modules come first; the runner's module directories (binary modules) stay available
@@ -153,5 +158,40 @@ class RestSchemaImportToolTest inherits QUnit::Test {
         assertRegex("\"source_url\": \"https://example\\.com/old\\.yaml\",",
             File::readTextFile(tmp.path + "/spec/TestSchema.qc"), "the provenance is unchanged");
         assertFalse(is_file(tmp.path + "/spec/test-openapi.json"), "nothing is imported");
+    }
+
+    #! the spec names the document of the retained operations relative to itself, and the report names the operations
+    private retainTest() {
+        TmpDir tmp("rest-schema-import-tool-");
+        hash<auto> former = Source + {"paths": {"/former": {"get": Source.paths."/items".get}}};
+        hash<auto> res = importLocalSource(tmp, "  normalize:
+  - reason: no public statement says that it is gone
+    retain_operations:
+      source: retained.json
+      operations: [GET /former]
+", former);
+        assertEq(0, res.status, "the import succeeds: " + res.output);
+        assertRegex("retained: 1 operation.*\n    GET /former \\(the document declares GET /items with the same "
+            "operationId: the vendor may have moved it\\)\n", res.output);
+        hash<auto> pruned = parse_json(File::readTextFile(tmp.path + "/spec/test-openapi.json"));
+        assertEq(("/former", "/items"), sort(keys pruned.paths));
+        assertEq({"source": "retained.json", "source_sha256": make_json(former).toSHA256(),
+            "operations": ("GET /former",)}, pruned."x-qore-normalized"[0].retain_operations);
+        # the checksum is that of the vendor's document
+        assertRegex(sprintf("\"source_sha256\": \"%s\",", make_json(Source).toSHA256()),
+            File::readTextFile(tmp.path + "/spec/TestSchema.qc"));
+    }
+
+    #! an entry must name the document and the operations
+    private badRetainTest() {
+        foreach string entry in ("{source: retained.json}", "{operations: [GET /former]}", "retained.json") {
+            TmpDir tmp("rest-schema-import-tool-");
+            hash<auto> res = importLocalSource(tmp, "  normalize:
+  - reason: r
+    retain_operations: " + entry + "\n", Source);
+            assertNeq(0, res.status, entry + ": " + res.output);
+            assertRegex("must have \"source\" and \"operations\"", res.output, entry);
+            assertFalse(is_file(tmp.path + "/spec/test-openapi.json"), entry);
+        }
     }
 }

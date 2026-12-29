@@ -37,6 +37,7 @@
 #include "qore/SocketPollOperationBase.h"
 #include "qore/SocketPollOperation.h"
 #include "qore/QoreSocketObject.h"
+#include "qore/QoreCounter.h"
 #include "qore/QoreQueue.h"
 #include "qore/QoreThreadLock.h"
 #include "qore/WebSocketFrameCodec.h"
@@ -232,6 +233,17 @@ public:
     */
     DLLLOCAL void requestClose(uint16_t code, const char* reason, ExceptionSink* xsink);
 
+    //! Waits until the close frame of a close in progress has been written to the socket, or the operation has ended
+    /** The frame is written by the I/O thread, so the wait needs no callback worker; not for the I/O thread.  The wait
+        can be cancelled.
+
+        @param timeout_ms the longest time to wait in milliseconds; 0 or less: does not wait
+        @param xsink exception sink
+
+        @return 0 if there is nothing (more) to wait for, 1 at the timeout, -1 if an exception was raised
+    */
+    DLLLOCAL int waitCloseSent(int timeout_ms, ExceptionSink* xsink);
+
     //! Raises WEBSOCKET-CLOSING-ERROR once the close handshake has started or the operation has ended
     /** No data frame may be sent after a close frame (RFC 6455 section 5.5.1); can be called from any thread
 
@@ -370,7 +382,8 @@ private:
     //! as they arrive (issue #5861)
     size_t fragment_bytes = 0;
 
-    //! the bytes still to discard of a frame rejected on its header (issue #5878)
+    //! the bytes still to discard of a frame rejected on its header (issue #5878); the maximum value discards all that
+    //! arrives, after a protocol error or the server's close frame
     uint64_t skip_bytes = 0;
 
     //! set when the peer sent a frame that is a protocol error: once the close frame is written, the connection ends
@@ -417,6 +430,10 @@ private:
     std::atomic<bool> closing{false};
     //! True once a close frame was put in the data to send; I/O thread only (see drainSendQueue())
     bool close_frame_queued = false;
+    //! Zero once the close frame was written or the operation ended; see waitCloseSent()
+    QoreCounter close_sent_counter{1};
+    //! True once @ref close_sent_counter was decremented: it is done once, by any thread
+    std::atomic<bool> close_sent_marked{false};
     //! True once requestClose() has queued a close request; read without a lock by getWsState()
     std::atomic<bool> close_requested{false};
     //! The close code: the server's once its close frame has arrived
@@ -546,6 +563,15 @@ private:
         @return true if the state was set, false if the operation had ended
     */
     DLLLOCAL bool setWsStateValue(WsState s, const char* site = nullptr);
+
+    //! Wakes the threads in waitCloseSent(); any thread, any number of calls
+    DLLLOCAL void markCloseSent() {
+        if (!close_sent_marked.exchange(true, std::memory_order_acq_rel)) {
+            ExceptionSink xsink;
+            close_sent_counter.dec(&xsink);
+            assert(!xsink);
+        }
+    }
 
     //! Returns true while a close started by the client waits for the server's close frame
     /** The close handshake ends when the server's close frame arrives (RFC 6455 section 5.5.1), when the

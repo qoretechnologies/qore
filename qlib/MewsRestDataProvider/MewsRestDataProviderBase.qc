@@ -52,6 +52,19 @@ public class MewsRestDataProviderBase inherits DataProvider::AbstractDataProvide
             Swagger schema validator installed
     */
     constructor(RestClient::AbstractRestClient rest, *SwaggerDataProvider::SwaggerDataProvider sdp) {
+        initRestClient(rest, sdp);
+    }
+
+    #! Sets the REST client and the Swagger data provider; called by every constructor that has a client
+    /** @param rest the Mews-flavored REST client
+        @param sdp an optional pre-built SwaggerDataProvider (defaults to one constructed from the Swagger schema of
+        the client)
+
+        @throw MEWS-CLIENT-ERROR if \a rest is not a Mews-flavored client or has no Swagger schema validator installed
+
+        @since MewsRestDataProvider 1.5
+    */
+    private initRestClient(RestClient::AbstractRestClient rest, *SwaggerDataProvider::SwaggerDataProvider sdp) {
         if (!(rest instanceof MewsRestClient::MewsRestClientBase)) {
             throw "MEWS-CLIENT-ERROR", sprintf("expected a MewsRestClient or MewsRestClientIo "
                 "instance; got %y instead", rest.className());
@@ -72,11 +85,17 @@ public class MewsRestDataProviderBase inherits DataProvider::AbstractDataProvide
         }
     }
 
-    #! Accepts a LoggerInterface object for logging (or clears it)
+    #! Sets the logger of the data provider, its REST client, and its Swagger data provider
+    /** Each target gets the logger only if the calling code may give it to it (see
+        @ref Logger::LoggerWrapper::mayGiveLoggerTo() "LoggerWrapper::mayGiveLoggerTo()"), and keeps its logger
+        otherwise
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code tried to change the logger
+        of a data provider that its sandbox did not create (see
+        @ref Logger::LoggerWrapper::setLogger() "LoggerWrapper::setLogger()")
+    */
     setLogger(*LoggerInterface logger) {
-        LoggerWrapper::setLogger(logger);
-        Logger::LoggerWrapper::setLoggerOf(rest, logger, self);
-        Logger::LoggerWrapper::setLoggerOf(sdp, logger, self);
+        Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (rest, sdp,));
     }
 
     static AbstractRestClient getRestConnection(*hash<auto> options) {

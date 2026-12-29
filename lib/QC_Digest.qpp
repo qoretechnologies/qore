@@ -168,7 +168,8 @@ qclass Digest [arg=QoreDigest* d; ns=Qore; flags=final,noQoreValues];
 Digest sha("sha256");
     @endcode
 
-    @throw DIGEST-ERROR unknown digest, or the digest name contains a NUL character
+    @throw DIGEST-ERROR unknown digest, a digest without a fixed length (\c "shake128" and \c "shake256"), or the digest
+    name contains a NUL character
     @throw DIGEST-CALCULATION-ERROR error initializing the digest (should not normally happen)
 */
 Digest::constructor(string digest) {

@@ -1,0 +1,316 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires Logger
+%requires DataProvider
+%requires MailMessage
+%requires SmtpClient
+
+%exec-class LentSmtpClientLogTest
+
+# the host and the borrowers parse the same code
+const CommonCode = '
+%modern
+%requires Logger
+%requires DataProvider
+%requires MailMessage
+%requires SmtpClient
+
+our list<string> messages;
+
+# a client that logs without a server
+class LoggingClient inherits SmtpClient::SmtpClient {
+    constructor() : SmtpClient::SmtpClient("smtp://127.0.0.1:1") {
+    }
+
+    use(string msg) {
+        log("info " + msg);
+        logDbg("debug " + msg);
+    }
+}
+
+# records what a provider logs
+class RecordingLogger inherits Logger::LoggerWrapper {
+    private {
+        string name;
+    }
+
+    constructor(string name = "logger") {
+        self.name = name;
+    }
+
+    info(string msg) {
+        push messages, name + " " + vsprintf(msg, argv);
+    }
+
+    debug(string msg) {
+        push messages, name + " " + vsprintf(msg, argv);
+    }
+}
+
+object sub make_client() {
+    return new LoggingClient();
+}
+
+list<auto> sub take_messages() {
+    list<auto> rv = messages ?? ();
+    remove messages;
+    return rv;
+}
+
+string sub set_log(object client, string method, bool clear) {
+    *code log = clear ? NOTHING : sub (string msg) { push messages, method + " " + msg; };
+    try {
+        call_object_method(client, method, log);
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+    return "set";
+}
+
+object sub make_provider(object client) {
+    object rv = new SmtpClient::SmtpClientSendEmailDataProvider(cast<SmtpClient::SmtpClient>(client));
+    rv.setLogger(new RecordingLogger());
+    return rv;
+}
+
+object sub make_provider_from_options() {
+    return new SmtpClient::SmtpClientSendEmailDataProvider({"url": "smtp://127.0.0.1:1"});
+}
+
+# a provider that library code makes from a URL; its parent is not kept here
+object sub make_factory_provider() {
+    return DataProvider::getFactoryObject("smtpclient/send-email", {"url": "smtp://127.0.0.1:1"});
+}
+
+object sub make_parent() {
+    SmtpClient::SmtpClientDataProvider rv({"url": "smtp://127.0.0.1:1"});
+    rv.setLogger(new RecordingLogger());
+    return rv;
+}
+
+object sub get_child(object parent, *string logger) {
+    object rv = parent.getChildProviderEx("send-email");
+    if (logger) {
+        rv.setLogger(new RecordingLogger(logger));
+    }
+    return rv;
+}
+
+string sub replace_client(object provider, object client) {
+    try {
+        provider.smtp = client;
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+    return "set";
+}
+
+# the send fails, as nothing listens; the client logs the message and the error
+string sub send(object client) {
+    MailMessage::Message msg("a@example.com", "test");
+    msg.addTO("b@example.com");
+    msg.setBody("text");
+    try {
+        client.sendMessage(msg);
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+    return "sent";
+}
+';
+
+#! Only the owner of an SMTP client sets the code that gets the log messages of all of its users
+class LentSmtpClientLogTest inherits QUnit::Test {
+    public {
+        const Setters = {
+            "setInfoLogClosure": "info",
+            "setDebugLogClosure": "debug",
+        };
+    }
+
+    constructor() : QUnit::Test("LentSmtpClientLog", "1.0", \ARGV) {
+        addTestCase("borrowers", \borrowerTest());
+        addTestCase("owners", \ownerTest());
+        addTestCase("provider with a client that was lent", \lentProviderTest());
+        addTestCase("provider with an own client", \ownProviderTest());
+        addTestCase("provider that a factory makes", \factoryProviderTest());
+        addTestCase("child of a provider that was lent", \lentParentTest());
+        addTestCase("child of an own provider", \ownParentTest());
+        addTestCase("the client of a provider that was lent", \replaceClientTest());
+        addTestCase("the client of a provider made from options that was lent", \replaceOptionsClientTest());
+        set_return_value(main());
+    }
+
+    private Program program(*bool uncontrolled) {
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        p.parse(CommonCode, "code");
+        if (exists uncontrolled) {
+            SandboxManager sm();
+            sm.setUncontrolledApiPolicy(uncontrolled);
+            sm.setIsolationDomain("tenant-a");
+            sm.setNetworkDefaultPolicy(True);
+            p.setSandboxManager(sm);
+        }
+        return p;
+    }
+
+    #! Sandboxed code neither sets nor removes the log code of a client that it was lent
+    borrowerTest() {
+        Program host = program();
+        foreach bool uncontrolled in ((False, True)) {
+            Program tenant = program(uncontrolled);
+            foreach hash<auto> i in (Setters.pairIterator()) {
+                string label = sprintf("%s uncontrolled: %y", i.key, uncontrolled);
+                object client = host.callFunction("make_client");
+                assertEq("set", host.callFunction("set_log", client, i.key, False), label);
+                foreach bool clear in ((False, True)) {
+                    assertEq("SANDBOX-OBJECT-ACCESS-ERROR", tenant.callFunction("set_log", client, i.key, clear),
+                        label);
+                }
+                client.use("text");
+                assertEq((sprintf("%s SmtpClient: %s text", i.key, i.value),), host.callFunction("take_messages"),
+                    label);
+                assertEq((), tenant.callFunction("take_messages"), label);
+            }
+        }
+    }
+
+    #! The host, and sandboxed code for a client of its own, set and remove the log code
+    ownerTest() {
+        hash<string, Program> pgms = {
+            "host": program(),
+            "tenant": program(True),
+        };
+        foreach hash<auto> p in (pgms.pairIterator()) {
+            foreach hash<auto> i in (Setters.pairIterator()) {
+                string label = p.key + " " + i.key;
+                object client = p.value.callFunction("make_client");
+                assertEq("set", p.value.callFunction("set_log", client, i.key, False), label);
+                client.use("text");
+                assertEq((sprintf("%s SmtpClient: %s text", i.key, i.value),),
+                    p.value.callFunction("take_messages"), label);
+                assertEq("set", p.value.callFunction("set_log", client, i.key, True), label);
+                client.use("text");
+                assertEq((), p.value.callFunction("take_messages"), label);
+            }
+        }
+        # the host sets it for a client of the sandboxed code, too
+        object client = pgms.tenant.callFunction("make_client");
+        assertEq("set", pgms.host.callFunction("set_log", client, "setInfoLogClosure", False));
+    }
+
+    #! Sandboxed code makes a provider with a client that it was lent; the client keeps its log code
+    lentProviderTest() {
+        Program host = program();
+        foreach bool uncontrolled in ((False, True)) {
+            string label = sprintf("uncontrolled: %y", uncontrolled);
+            Program tenant = program(uncontrolled);
+            object client = host.callFunction("make_client");
+            map assertEq("set", host.callFunction("set_log", client, $1, False), label), keys Setters;
+            object provider = tenant.callFunction("make_provider", client);
+            assertEq("send-email", provider.getName(), label);
+            client.use("text");
+            assertEq((map sprintf("%s SmtpClient: %s text", $1.key, $1.value), Setters.pairIterator()),
+                host.callFunction("take_messages"), label);
+            assertEq((), tenant.callFunction("take_messages"), label);
+        }
+    }
+
+    #! The log messages of a client go to the logger of a provider that its owner makes with it
+    ownProviderTest() {
+        foreach Program p in ((program(), program(True))) {
+            object client = p.callFunction("make_client");
+            object provider = p.callFunction("make_provider", client);
+            assertEq("send-email", provider.getName());
+            client.use("text");
+            assertEq(("logger SmtpClient: info text", "logger SmtpClient: debug text"),
+                p.callFunction("take_messages"));
+        }
+    }
+
+    #! The client of a provider that a factory makes from a URL can be used after the parent provider is gone
+    factoryProviderTest() {
+        # the error of the same send without a provider in between
+        string err = program().callFunction("send", program().callFunction("make_client"));
+        foreach hash<auto> i in ({
+            "host": program(),
+            "tenant": program(False),
+            "tenant with uncontrolled APIs": program(True),
+        }.pairIterator()) {
+            object provider = i.value.callFunction("make_factory_provider");
+            assertEq(err, i.value.callFunction("send", provider.smtp), i.key);
+        }
+    }
+
+    #! Sandboxed code gets a child of a provider that it was lent: the client logs with the code of the provider
+    lentParentTest() {
+        Program host = program();
+        foreach bool uncontrolled in ((False, True)) {
+            string label = sprintf("uncontrolled: %y", uncontrolled);
+            Program tenant = program(uncontrolled);
+            object parent = host.callFunction("make_parent");
+            object child = tenant.callFunction("get_child", parent);
+            assertEq("SANDBOX-OBJECT-ACCESS-ERROR", tenant.callFunction("set_log", child.smtp, "setInfoLogClosure",
+                False), label);
+            host.callFunction("send", child.smtp);
+            assertRegex("^logger SmtpClient: ", host.callFunction("take_messages")[0], label);
+            assertEq((), tenant.callFunction("take_messages"), label);
+        }
+    }
+
+    #! The client of an own provider, made from a URL, logs with the logger of the child that sends with it
+    ownParentTest() {
+        foreach hash<auto> i in ({
+            "host": program(),
+            "tenant": program(False),
+            "tenant with uncontrolled APIs": program(True),
+        }.pairIterator()) {
+            object child = i.value.callFunction("get_child", i.value.callFunction("make_parent"), "child");
+            i.value.callFunction("send", child.smtp);
+            assertRegex("^child SmtpClient: ", i.value.callFunction("take_messages")[0], i.key);
+        }
+    }
+
+    #! Sandboxed code does not replace the client that a lent provider sends the messages of all of its users with
+    replaceClientTest() {
+        Program host = program();
+        foreach bool uncontrolled in ((False, True)) {
+            Program tenant = program(uncontrolled);
+            checkReplaceClient(host, tenant, host.callFunction("make_provider", host.callFunction("make_client")),
+                tenant.callFunction("make_provider", tenant.callFunction("make_client")),
+                sprintf("uncontrolled: %y", uncontrolled));
+        }
+    }
+
+    #! The same for a provider that makes its client itself from its constructor options
+    replaceOptionsClientTest() {
+        Program host = program();
+        foreach bool uncontrolled in ((False, True)) {
+            Program tenant = program(uncontrolled);
+            checkReplaceClient(host, tenant, host.callFunction("make_provider_from_options"),
+                tenant.callFunction("make_provider_from_options"), sprintf("uncontrolled: %y", uncontrolled));
+        }
+    }
+
+    #! Only the owner of a provider replaces its client
+    /** @param lent a provider of the host
+        @param own a provider of the borrower
+    */
+    private checkReplaceClient(Program host, Program tenant, object lent, object own, string label) {
+        object client = lent.smtp;
+        assertEq("SANDBOX-OBJECT-ACCESS-ERROR",
+            tenant.callFunction("replace_client", lent, tenant.callFunction("make_client")), label);
+        assertEq(client.uniqueHash(), lent.smtp.uniqueHash(), label);
+        # the owners replace the client
+        assertEq("set", host.callFunction("replace_client", lent, host.callFunction("make_client")), label);
+        assertEq("set", tenant.callFunction("replace_client", own, tenant.callFunction("make_client")), label);
+    }
+}

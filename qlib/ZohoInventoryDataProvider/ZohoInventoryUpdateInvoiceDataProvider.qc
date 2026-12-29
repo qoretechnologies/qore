@@ -57,7 +57,7 @@ public class ZohoInventoryUpdateInvoiceDataProvider inherits ZohoInventoryDataPr
 
     #! Returns the request type
     private *AbstractDataProviderType getRequestTypeImpl() {
-        return new ZohoInventoryInvoiceUpdateDataType();
+        return new ZohoInventoryUpdateInvoiceRequestDataType();
     }
 
     #! Returns the response type
@@ -68,8 +68,8 @@ public class ZohoInventoryUpdateInvoiceDataProvider inherits ZohoInventoryDataPr
     #! Makes a request and returns the response
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
         *string org_id = getOrganizationIdFromReq(\req);
-        string invoice_id = remove req.invoice_id;
-        hash<auto> response = doPut(sprintf("/invoices/%s", invoice_id), req, org_id);
+        string id = getPathId("invoice_id", (remove req.invoice_id) ?? request_options.invoice_id, "update");
+        hash<auto> response = doPut("/invoices/" + id, req, org_id);
         return response.invoice;
     }
 

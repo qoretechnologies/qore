@@ -1059,6 +1059,14 @@ public:
     DLLLOCAL bool isTrustedModulePath(const char* path, std::string* load_path = nullptr,
             const QoreModuleFoundIn* found_in = nullptr) const;
 
+    //! Returns true if a directory of the module search is a directory of library code itself, in any spelling
+    /** By its canonical path, as isTrustedModulePath() judges it: a directory with a \c ".." in its path or one that
+        is reached through a link is the same directory (qore#10198); false for a directory below one of library code
+
+        Reads only data that is set once by init(), so it needs no lock.
+    */
+    DLLLOCAL bool isTrustedModuleDir(const char* dir) const;
+
     //! Gives the Program of an AOT module being initialized the sandbox that the Program of its source module gets
     /** As for a source module (see loadSeparatedModule()), a module that is not library code (see
         isTrustedModulePath()) is governed by the sandbox of the Program loading it, or of the sandboxed code that

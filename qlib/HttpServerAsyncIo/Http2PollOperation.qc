@@ -174,7 +174,9 @@ public class Http2PollOperation inherits Http2PollOperationBase, HttpConnectionP
     #! Returns the number of registrations of the connection's streams
     /** For diagnostics and tests, as Http3ServerPollOperation::getStreamRegistrationInfo() for HTTP/3.
 
-        @return a hash with the key \c listeners: the number of stream listeners (@ref registerStreamListener())
+        @return a hash with the keys \c listeners: the number of stream listeners (@ref registerStreamListener()), and
+        \c peer_closed: the streams with a listener that the client has reset, or that were closed already when the
+        listener was registered
 
         @since %HttpServerAsyncIo 1.4
     */
@@ -182,7 +184,7 @@ public class Http2PollOperation inherits Http2PollOperationBase, HttpConnectionP
         # pinned for the method: see @ref httpasyncio_lock_pin
         Mutex slm_pin = stream_listener_mutex;
         AutoLock al(stream_listener_mutex);
-        return {"listeners": stream_listeners.size()};
+        return {"listeners": stream_listeners.size(), "peer_closed": getPeerClosedStreamCount()};
     }
 
     #! Registers a listener to be notified when stream data arrives
@@ -204,8 +206,13 @@ public class Http2PollOperation inherits Http2PollOperationBase, HttpConnectionP
         @param stream_id the HTTP/2 stream ID
         @param listener an object with a notifyIo() method (e.g., WebSocketConnection); an exception that it raises in
         the call made by this method is raised to the caller, and the listener stays registered
+
+        @throw PERMISSION-DENIED \a listener is an object of a class of code that may not control threads, as its
+        \c notifyIo() method is called on other threads (see @ref sandbox_thread_callables); it is not registered
     */
     registerStreamListener(int stream_id, object listener) {
+        # notifyIo() is called on a controller worker
+        check_thread_callable(listener, "Http2PollOperation::registerStreamListener()");
         # pinned for the method: see @ref httpasyncio_lock_pin
         Mutex slm_pin = stream_listener_mutex;
         # a listener that is replaced is released after the lock, as its destructor can run any code
@@ -215,6 +222,8 @@ public class Http2PollOperation inherits Http2PollOperationBase, HttpConnectionP
             # a copy: see watchResponseSend()
             old = stream_listeners{stream_id};
             stream_listeners{stream_id} = listener;
+            # with the lock, so that the operation watches the streams that have a listener
+            watchStream(stream_id);
         }
         # The listener looks at the stream once by itself: onStreamData() drops a notification that comes before the
         # listener is registered, and a stream that the client has reset produces no other one.  The data is in the
@@ -240,6 +249,7 @@ public class Http2PollOperation inherits Http2PollOperationBase, HttpConnectionP
         {
             AutoLock al(stream_listener_mutex);
             old = remove stream_listeners{stream_id};
+            unwatchStream(stream_id);
         }
     }
 
@@ -268,6 +278,28 @@ public class Http2PollOperation inherits Http2PollOperationBase, HttpConnectionP
         if (listener) {
             listener.notifyIo();
         }
+    }
+
+    #! Marks response-send watches closed if there are no stream listeners or watched responses to notify
+    /** Allows the controller to skip spawning a background notification thread when an HTTP/2 connection ends with
+        no registered stream listeners or watched response callbacks (qore#10250).
+
+        @return @ref True if there are stream listeners or watched responses that still need notification via
+        @ref notifyStreamListenersClosed(); @ref False if there were none (and response-send watches are now closed)
+
+        @since %HttpServerAsyncIo 1.15
+    */
+    bool needsStreamCloseNotification() {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        Mutex slm_pin = stream_listener_mutex;
+        return defer_thread_cancel(bool sub () {
+            AutoLock al(stream_listener_mutex);
+            if (stream_listeners || response_send_callbacks) {
+                return True;
+            }
+            response_send_closed = True;
+            return False;
+        });
     }
 
     #! Notifies all registered stream listeners that the connection is closed

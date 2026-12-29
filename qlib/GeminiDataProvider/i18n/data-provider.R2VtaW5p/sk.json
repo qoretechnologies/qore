@@ -360,8 +360,8 @@
           "message": "Model, ktorý sa má použiť na generovanie"
         },
         "app.R2VtaW5p.action.Z2VuZXJhdGUtY29udGVudA.option.bW9kZWw.desc": {
-          "source": "The model name to use for generation (e.g., `gemini-2.5-flash`)",
-          "message": "Názov modelu, ktorý sa má použiť na generovanie (napr. `gemini-2.5-flash`)"
+          "source": "The model name to use for generation (e.g., `gemini-3.5-flash-lite`)",
+          "message": "Názov modelu, ktorý sa má použiť na generovanie (napr. `gemini-3.5-flash-lite`)"
         },
         "app.R2VtaW5p.action.Z2VuZXJhdGUtY29udGVudA.option.cHJvbXB0.display_name": {
           "source": "Prompt",
@@ -828,8 +828,8 @@
           "message": "Model, ktorý sa má použiť na generovanie"
         },
         "app.R2VtaW5p.action.c2ltcGxlLWNoYXQ.option.bW9kZWw.desc": {
-          "source": "The model name to use for generation (e.g., `gemini-2.5-flash`)",
-          "message": "Názov modelu, ktorý sa má použiť na generovanie (napr. `gemini-2.5-flash`)"
+          "source": "The model name to use for generation (e.g., `gemini-3.5-flash-lite`)",
+          "message": "Názov modelu, ktorý sa má použiť na generovanie (napr. `gemini-3.5-flash-lite`)"
         },
         "app.R2VtaW5p.action.c2ltcGxlLWNoYXQ.option.Y29udGVudA.display_name": {
           "source": "Content",
@@ -1004,8 +1004,8 @@
           "message": "Model, ktorý sa má použiť na generovanie"
         },
         "app.R2VtaW5p.action.c3RyZWFtLWNvbnRlbnQ.option.bW9kZWw.desc": {
-          "source": "The model name to use for generation (e.g., `gemini-2.5-flash`)",
-          "message": "Názov modelu, ktorý sa má použiť na generovanie (napr. `gemini-2.5-flash`)"
+          "source": "The model name to use for generation (e.g., `gemini-3.5-flash-lite`)",
+          "message": "Názov modelu, ktorý sa má použiť na generovanie (napr. `gemini-3.5-flash-lite`)"
         },
         "app.R2VtaW5p.action.c3RyZWFtLWNvbnRlbnQ.option.cHJvbXB0.display_name": {
           "source": "Prompt",
@@ -2236,8 +2236,8 @@
           "message": "Model, ktorý sa má použiť"
         },
         "app.R2VtaW5p.action.Y3JlYXRlLWNhY2hlZC1jb250ZW50.option.bW9kZWw.desc": {
-          "source": "The name of the model to use for cached content (e.g., `gemini-2.5-flash`)",
-          "message": "Názov modelu, ktorý sa má použiť pre obsah vo vyrovnávacej pamäti (napr. `gemini-2.5-flash`)"
+          "source": "The name of the model to use for cached content (e.g., `gemini-3.5-flash-lite`)",
+          "message": "Názov modelu, ktorý sa má použiť pre obsah vo vyrovnávacej pamäti (napr. `gemini-3.5-flash-lite`)"
         },
         "app.R2VtaW5p.action.Y3JlYXRlLWNhY2hlZC1jb250ZW50.option.cHJvbXB0.display_name": {
           "source": "Prompt",

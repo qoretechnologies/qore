@@ -41,6 +41,7 @@ public class LinearDataProviderBase inherits DataProvider::AbstractDataProvider 
                 "short_desc": "Options for creating a LinearRestClientIo",
                 "type": AbstractDataProviderType::get(AutoHashType),
                 "desc": "Options for creating a `LinearRestClientIo` object if one is not provided directly",
+                "sensitive_entries": SensitiveOptionEntries::ClientOptionEntries,
             },
             "token": <DataProviderOptionInfo>{
                 "display_name": "API token",

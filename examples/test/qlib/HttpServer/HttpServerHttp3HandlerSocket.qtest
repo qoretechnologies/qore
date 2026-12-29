@@ -129,7 +129,11 @@ class TenantH3Handler inherits AbstractHttpRequestHandler {
             \"own_stream\": try_it(sub () { s.isQuicStreamComplete(own, own_stream); }),
             \"other_stream\": try_it(sub () { s.isQuicStreamComplete(own, own_stream + 4); }),
             \"own_waits\": try_it(sub () { s.endQuicStreamDrainWaits(own, own_stream); }),
+            \"own_idle\": try_it(sub () { s.isQuicStreamIdle(own, own_stream, 0, 1); }),
+            \"other_idle\": try_it(sub () { s.isQuicStreamIdle(own, own_stream + 4, 0, 1); }),
             \"other_waits\": try_it(sub () { s.endQuicStreamDrainWaits(own, own_stream + 4); }),
+            \"own_buffer\": try_it(sub () { s.getQuicStreamBufferedBytes(own, own_stream); }),
+            \"other_buffer\": try_it(sub () { s.getQuicStreamBufferedBytes(own, own_stream + 4); }),
             \"other_stream_cancel\": try_it(sub () { s.cancelQuicStream(own, own_stream + 4); }),
             \"other_stream_response\": try_it(sub () {
                 s.submitQuicResponse(own, own_stream + 4, 200, NOTHING, \"x\");
@@ -488,7 +492,11 @@ list<auto> sub run_wait() {
             "own_stream": "ok",
             "other_stream": "HTTP3-HANDLER-SOCKET-ERROR",
             "own_waits": "ok",
+            "own_idle": "ok",
+            "other_idle": "HTTP3-HANDLER-SOCKET-ERROR",
             "other_waits": "HTTP3-HANDLER-SOCKET-ERROR",
+            "own_buffer": "ok",
+            "other_buffer": "HTTP3-HANDLER-SOCKET-ERROR",
             "other_stream_cancel": "HTTP3-HANDLER-SOCKET-ERROR",
             "other_stream_response": "HTTP3-HANDLER-SOCKET-ERROR",
             "send_bound": "HTTP3-HANDLER-SOCKET-ERROR",
@@ -649,7 +657,7 @@ list<auto> sub run_wait() {
             "url": sprintf("wss://localhost:%d/ded", port),
             "http_version": "3.0",
             "ssl_verify_cert": False,
-            "timeout": 10s,
+            "timeout": HangGuard,
         });
         try {
             wsc.connect();
@@ -687,8 +695,8 @@ list<auto> sub run_wait() {
         HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
             "protocol": "h3",
             "accept_all_certs": True,
-            "request_timeout": 10s,
-            "connect_timeout": 10s,
+            "request_timeout": HangGuard,
+            "connect_timeout": HangGuard,
         });
         on_exit delete mgr;
         HttpClientIo::HttpClientStreamHandle stream = mgr.acquireAndStartStreaming(
@@ -781,8 +789,8 @@ list<auto> sub run_wait() {
         return new HttpClientIo::HttpClientConnectionManager(<HttpClientIo::HttpClientConnectionManagerOptions>{
             "protocol": "h3",
             "accept_all_certs": True,
-            "request_timeout": 10s,
-            "connect_timeout": 10s,
+            "request_timeout": HangGuard,
+            "connect_timeout": HangGuard,
         });
     }
 
@@ -900,7 +908,7 @@ AbstractHttpRequestHandler sub get_handler() {
             "url": "https://localhost:" + port,
             "http_version": "3.0",
             "ssl_verify_cert": False,
-            "timeout": 10s,
+            "timeout": HangGuard,
         });
     }
 

@@ -45,6 +45,10 @@ class ToyAdmissionPolicy {
     *hash<SqlMutationDecisionInfo> event(hash<SqlMutationEventInfo> ev) {
         switch (ev.event) {
             case SQL_MUTATION_EVENT_PRE_EXEC: {
+                # reads are always admitted; the observer gets them only with SQL_MUTATION_MASK_ALL
+                if (ev.stmt_class == SQL_STMT_CLASS_READ) {
+                    return NOTHING;
+                }
                 # a mutation with no declaration cannot be accounted for, so refuse it
                 if (!ev.declared) {
                     return <SqlMutationDecisionInfo>{
@@ -53,9 +57,8 @@ class ToyAdmissionPolicy {
                         "desc": "the operation was issued without a mutation declaration",
                     };
                 }
-                # reads and operations that cannot grow storage are always admitted
-                if (ev.stmt_class == SQL_STMT_CLASS_READ
-                    || ev.info.effect != SQL_MUTATION_EFFECT_MAY_GROW) {
+                # operations that cannot grow storage are always admitted
+                if (ev.info.effect != SQL_MUTATION_EFFECT_MAY_GROW) {
                     return NOTHING;
                 }
                 # a replay of an operation that already holds a reservation reuses it

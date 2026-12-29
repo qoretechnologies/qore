@@ -80,6 +80,11 @@ public:
         return runtime_po.override.app_pgm_id;
     }
 
+    //! returns the remaining time in microseconds of the tightest captured wall or CPU time limit, or -1 if none
+    DLLLOCAL int64 timeLimitRemainingUs() const {
+        return sandbox.timeLimitRemainingUs();
+    }
+
     //! runs the code with its arguments in the captured context on the current thread and returns its value
     /** The context is applied with QoreCallContextScope in \a mode, then the code is checked as code that a
         MODULE_OWNED builtin runs for its caller in another thread, and runs; the previous context is restored when the

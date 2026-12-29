@@ -112,6 +112,13 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
 
         bool direct;
 
+        #! the certificate and the key of the control connection
+        string tls_cert = TestCert;
+        string tls_key = TestCert;
+        #! the certificate and the key of the data connections, if they are others than those of the control connection
+        *string data_tls_cert;
+        *string data_tls_key;
+
         #! if True, EPSV is refused so clients must fall back to PASV
         bool no_epsv;
         #! refuse REST, as servers that cannot restart transfers do
@@ -134,9 +141,17 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
         *code command_hook;
         #! if True, SIZE in ASCII mode (transfer_type != "I") is refused with 550 like stock pyftpdlib (qore#9356)
         bool refuse_size_in_ascii = False;
+        #! called when the control connection of a client has ended (see setSessionEndHook())
+        *code<nothing()> session_end_hook;
         #! optional override reply for SIZE as {"code": int, "msg": string} (qore#9356)
         *hash<auto> size_reply_override;
 
+        #! names listed as regular files in addition to the files of the directory (see setListedNames())
+        list<string> listed_names = ();
+        #! True if these names are listed before the files of the directory
+        bool listed_first = False;
+        #! the text before each name in the answers to NLST (see setNlstPrefix())
+        string nlst_prefix = "";
         const PollInterval = 250ms;
     }
 
@@ -177,6 +192,44 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
     */
     setNoEpsv(bool v = True) {
         no_epsv = v;
+    }
+
+    #! Sets the certificates of the server for FTPS
+    /** @param cert the certificate of the server
+        @param key the key of the certificate
+        @param data_cert the certificate for the data connections, if it is another one
+        @param data_key the key of \a data_cert
+    */
+    setTlsCertificate(string cert, string key, *string data_cert, *string data_key) {
+        tls_cert = cert;
+        tls_key = key;
+        data_tls_cert = data_cert;
+        data_tls_key = data_key;
+    }
+
+    #! Makes the server side of the TLS handshake of a data connection
+    private upgradeDataConnection(Socket ns) {
+        ns.setCertificate(data_tls_cert ?? tls_cert);
+        ns.setPrivateKey(data_tls_key ?? tls_key);
+        ns.upgradeServerToSSL();
+    }
+
+    #! Starts TLS on an active-mode data connection; the server is the TLS server here too (RFC 4217, 7)
+    /** Called after the 150 reply: a client may wait for it before it accepts the data connection.
+
+        @return @ref False if the client refused the TLS connection
+    */
+    private bool upgradeActive(Socket data) {
+        try {
+            upgradeDataConnection(data);
+            return True;
+        } catch (hash<ExceptionInfo> ex) {
+            if (!isSocketDisconnectError(ex, "SOCKET-SSL-ERROR") && ex.err != "SOCKET-SSL-ERROR") {
+                rethrow;
+            }
+        }
+        data.close();
+        return False;
     }
 
     #! Refuse REST, so that a client restarting a transfer gets an error
@@ -223,6 +276,22 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
         list_format = fmt;
     }
 
+    #! Lists the given names as regular files too, in the answers to \c NLST, \c MLSD and \c LIST in the UNIX format
+    /** No such files need to exist
+
+        @param names the names
+        @param first if @ref True, the names are listed before the files of the directory
+    */
+    setListedNames(list<string> names, bool first = False) {
+        listed_names = names;
+        listed_first = first;
+    }
+
+    #! Puts the given text before each name in the answers to \c NLST, as a server that answers with paths does
+    setNlstPrefix(string prefix) {
+        nlst_prefix = prefix;
+    }
+
     #! Calls the given code with each command that a client sends, before the command is executed
     setCommandHook(code command_hook) {
         self.command_hook = command_hook;
@@ -244,6 +313,11 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
     #! Refuses SIZE with 550 when the session's transfer type is not binary (TYPE I), as stock pyftpdlib does (qore#9356)
     setRefuseSizeInAscii(bool v = True) {
         refuse_size_in_ascii = v;
+    }
+
+    #! Calls the given code when the control connection of a client has ended
+    setSessionEndHook(*code<nothing()> session_end_hook) {
+        self.session_end_hook = session_end_hook;
     }
 
     #! Overrides every SIZE response with the given code and message (qore#9356)
@@ -341,6 +415,9 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
 
     private connectionThread(Socket ns) {
         on_exit cnt.dec();
+        on_exit if (session_end_hook) {
+            session_end_hook();
+        }
 
         #! True once PROT P has been negotiated, so data connections must be TLS too
         bool prot_p;
@@ -367,11 +444,12 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
                 # the 234 goes out in the clear; the handshake follows immediately on the same socket
                 ftpSend(ns, 234, "Proceed with negotiation.");
                 try {
-                    ns.setCertificate(TestCert);
-                    ns.setPrivateKey(TestCert);
+                    ns.setCertificate(tls_cert);
+                    ns.setPrivateKey(tls_key);
                     ns.upgradeServerToSSL();
                 } catch (hash<ExceptionInfo> ex) {
-                    if (isSocketDisconnectError(ex, "SOCKET-SSL-ERROR")) {
+                    # a client that refuses the certificate ends the handshake with a TLS error
+                    if (isSocketDisconnectError(ex, "SOCKET-SSL-ERROR") || ex.err == "SOCKET-SSL-ERROR") {
                         return;
                     }
                     rethrow;
@@ -510,6 +588,7 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
 
             if (cmd =~ /^STOR .+$/i) {
                 string file = (cmd =~ x/^STOR (.+)$/i)[0];
+                bool start_tls = False;
                 if (!data.isOpen()) {
                     if (port_info) {
                         if (broken.PORT) {
@@ -517,6 +596,7 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
                         }
                         # connect to the remote socket
                         data.connectINET(port_info.ip, port_info.port, 10s);
+                        start_tls = prot_p ?? False;
                     } else {
                         ftpSend(ns, 425, "Use EPASV first.");
                         continue;
@@ -544,6 +624,10 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
                     return;
                 }
                 ftpSend(ns, 150, "Opening BINARY mode data connection for %s.", file);
+                if (start_tls && !upgradeActive(data)) {
+                    ftpSend(ns, 425, "The TLS data connection was refused.");
+                    continue;
+                }
 
                 if (doBroken("stor", data))
                     break;
@@ -579,10 +663,12 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
                 # the restart offset applies to this transfer only
                 int offset = rest_offset;
                 rest_offset = 0;
+                bool start_tls = False;
                 if (!data.isOpen()) {
                     if (port_info) {
                         # active mode: connect to the address given with PORT
                         data.connectINET(port_info.ip, port_info.port, 10s);
+                        start_tls = prot_p ?? False;
                     } else {
                         ftpSend(ns, 425, "Use EPASV first.");
                         continue;
@@ -615,6 +701,10 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
                     return;
                 }
                 ftpSend(ns, 150, "Opening BINARY mode data connection for %s.", file);
+                if (start_tls && !upgradeActive(data)) {
+                    ftpSend(ns, 425, "The TLS data connection was refused.");
+                    continue;
+                }
 
                 if (doBroken("retr", data))
                     break;
@@ -668,10 +758,12 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
                     }
                     continue;
                 }
+                bool start_tls = False;
                 if (!data.isOpen()) {
                     if (port_info) {
                         # active mode: connect to the address given with PORT
                         data.connectINET(port_info.ip, port_info.port, 10s);
+                        start_tls = prot_p ?? False;
                     } else {
                         ftpSend(ns, 425, "Use EPASV first.");
                         continue;
@@ -688,6 +780,10 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
                     return;
                 }
                 ftpSend(ns, 150, "Here comes the directory listing.");
+                if (start_tls && !upgradeActive(data)) {
+                    ftpSend(ns, 425, "The TLS data connection was refused.");
+                    continue;
+                }
 
                 if (doBroken(long_list ? "list" : "nlst", data))
                     break;
@@ -707,9 +803,12 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
                         };
                         files = list_order == 1 ? sort(files, sorter) : sort_descending(files, sorter);
                     }
-                    string result;
+                    # an empty directory has an empty listing
+                    string result = "";
+                    string listed = "";
                     if (mlsd) {
                         map result += machineEntry($1.name, $1), files;
+                        map listed += sprintf("Type=file;Size=1;Perm=r; %s\r\n", $1), listed_names;
                     } else if (long_list) {
                         switch (list_format) {
                             case "dos":
@@ -723,13 +822,16 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
                             default:
                                 map result += sprintf("%s %4d %-8d %-8d %12d %s %s\r\n", $1.perm, $1.nlink,
                                     $1.uid, $1.gid, $1.size, $1.mtime.format("Mon DD YYYY"), $1.name), files;
+                                map listed += "-rw-r--r--    1 0        0               1 Jul 08 2016 " + $1 + "\r\n",
+                                    listed_names;
                                 break;
                         }
                     } else {
-                        map result += $1.name + "\r\n", files;
+                        map result += nlst_prefix + $1.name + "\r\n", files;
+                        map listed += $1 + "\r\n", listed_names;
                     }
-                    # an empty directory has an empty listing
-                    data.send(result ?? "");
+                    result = listed_first ? listed + result : result + listed;
+                    data.send(result);
                 }
 
                 data.close();
@@ -1028,13 +1130,11 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
                     # PROT P was negotiated: the client upgrades the data connection as soon as it
                     # connects, so the server has to meet it there or both sides wait for each other
                     try {
-                        ns.setCertificate(TestCert);
-                        ns.setPrivateKey(TestCert);
-                        ns.upgradeServerToSSL();
+                        upgradeDataConnection(ns);
                     } catch (hash<ExceptionInfo> ex) {
                         # a client that gave up on the transfer leaves a half-open data connection;
                         # treat it as no connection rather than killing the connection thread
-                        if (isSocketDisconnectError(ex, "SOCKET-SSL-ERROR")) {
+                        if (isSocketDisconnectError(ex, "SOCKET-SSL-ERROR") || ex.err == "SOCKET-SSL-ERROR") {
                             return;
                         }
                         rethrow;

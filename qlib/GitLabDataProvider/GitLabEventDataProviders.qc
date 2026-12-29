@@ -262,6 +262,19 @@ public class GitLabWatchDataProviderBase inherits DataProvider::AbstractTimestam
     private static string formatSince(date since) {
         return format_date("YYYY-MM-DDTHH:mm:SSZ", since);
     }
+
+    #! Sets the logger of the data provider and of its REST client
+    /** The REST client gets the logger only if the calling code may give it to it (see
+        @ref Logger::LoggerWrapper::mayGiveLoggerTo() "LoggerWrapper::mayGiveLoggerTo()"), and keeps its logger
+        otherwise
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code tried to change the logger
+        of a data provider that its sandbox did not create (see
+        @ref Logger::LoggerWrapper::setLogger() "LoggerWrapper::setLogger()")
+    */
+    setLogger(*LoggerInterface logger) {
+        Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (rest,));
+    }
 }
 
 #! Raised for each new commit in the watched project
@@ -729,21 +742,36 @@ public class GitLabEventsDataProvider inherits DataProvider::AbstractDataProvide
     }
 
     #! Returns the given event provider or @ref nothing if the event is unknown
-    /** The child returned here is a <b>template</b>: it carries the event's option declarations, and the
-        values are supplied when a subscription is created.  That is why the project is not required to
-        construct one - see @ref GitLabDataProvider::GitLabWatchDataProviderBase "GitLabWatchDataProviderBase".
+    /** The child carries the event's option declarations, and has the values of the options that are set on the
+        event's action if it is created to start the event (see
+        @ref DataProvider::DataProviderActionCatalog::createEventProvider()).  It is also created to list the
+        events, before any value is set.  That is why the project is not required to construct one - see
+        @ref GitLabDataProvider::GitLabWatchDataProviderBase "GitLabWatchDataProviderBase".
     */
     private *AbstractDataProvider getChildProviderImpl(string name) {
         *Class cls = EventMap{name};
         if (!cls) {
             return;
         }
-        return cast<AbstractDataProvider>(cls.newObject(rest));
+        return DataProviderActionCatalog::createEventProvider(cls, rest);
     }
 
     #! Returns data provider static info
     private hash<DataProviderInfo> getStaticInfoImpl() {
         return ProviderInfo;
+    }
+
+    #! Sets the logger of the data provider and of its REST client
+    /** The REST client gets the logger only if the calling code may give it to it (see
+        @ref Logger::LoggerWrapper::mayGiveLoggerTo() "LoggerWrapper::mayGiveLoggerTo()"), and keeps its logger
+        otherwise
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code tried to change the logger
+        of a data provider that its sandbox did not create (see
+        @ref Logger::LoggerWrapper::setLogger() "LoggerWrapper::setLogger()")
+    */
+    setLogger(*LoggerInterface logger) {
+        Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (rest,));
     }
 }
 }

@@ -219,6 +219,9 @@ public class AbstractWatchDataProviderBase inherits DataProvider::DelayedObserva
         @param checkpoint the previously stored checkpoint, if any
         @param saver a callback that durably stores a replacement checkpoint before returning
 
+        @throw SANDBOX-OBJECT-ACCESS-ERROR the caller is sandboxed and its sandbox did not create the provider: the
+        saver runs in the provider's polling thread, for all of its users; a provider that a factory makes for
+        sandboxed code is created by library code
         @throw WATCH-CHECKPOINT-ERROR if polling has already started
         @throw any exception raised while validating the provider-owned checkpoint or storing a
         replacement checkpoint
@@ -238,6 +241,7 @@ public class AbstractWatchDataProviderBase inherits DataProvider::DelayedObserva
         @since DataProvider 3.6
     */
     setCheckpointPersistence(*hash<auto> checkpoint, code<nothing(hash<auto>)> saver) {
+        SandboxManager::checkObjectOwnedByCaller(self, "change the checkpoint persistence of");
         AutoLock al(sleep_m);
         if (started) {
             throw "WATCH-CHECKPOINT-ERROR", "checkpoint persistence cannot be configured after polling has started";

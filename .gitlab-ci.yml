@@ -1,3 +1,17 @@
+# The mirror receives every branch. Only batches, develop, release lines and tags run CI on push.
+# Keep manual and scheduled runs available on any ref. Only the vendor API check names its pipeline.
+workflow:
+  name: $QORE_CI_PIPELINE_NAME
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_TAG
+    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH =~ /^(develop|master|batch\/.+|release\/.+|[0-9]+(\.[0-9]+)*\.(x|[0-9]+))$/
+    - if: $CI_PIPELINE_SOURCE == "push"
+      when: never
+    - if: $QORE_CI_NIGHTLY == "vendor-api"
+      variables:
+        QORE_CI_PIPELINE_NAME: "vendor API documents"
+    - when: always
+
 stages:
   - build
   - early-checks
@@ -110,7 +124,9 @@ variables:
 # The nightly pipeline (design/ci-nightly-security.md, qore#8628): a schedule on develop with the variable
 # QORE_CI_NIGHTLY=security runs only resolve-qore-test-base-images, build-ubuntu-amd64, nightly-security and
 # nightly-security-alert, and pipeline-passed and github-status, which post no GitHub status in it
-# (ci-github-status.sh).  Every other job extends .not-nightly, or (a job of .qmod-cache, whose rules choose its
+# (ci-github-status.sh).  The variable QORE_CI_NIGHTLY=vendor-api runs only vendor-api-documents and the same three jobs
+# that need no build (design/ci-vendor-api-documents.md); resolve-qore-test-base-images fails with any other value of
+# the variable (ci-github-status.sh).  Every other job extends .not-nightly, or (a job of .qmod-cache, whose rules choose its
 # runner) begins its own rules with the same "never" rule; as for a job without rules, no merge request pipeline runs
 # them.  examples/test/runner/test_ci_nightly_security.py checks that every job is in one pipeline or in both.
 .not-nightly:
@@ -118,6 +134,8 @@ variables:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
       when: never
     - if: $QORE_CI_NIGHTLY == "security"
+      when: never
+    - if: $QORE_CI_NIGHTLY == "vendor-api"
       when: never
     - when: on_success
 
@@ -233,6 +251,12 @@ tree-already-tested:
 # within each stage and dispatches pending jobs by ascending ID (qore#8904).
 build-ubuntu-amd64:
   extends: .qmod-cache
+  # in the nightly pipeline of the security tests, but not in that of the vendors' API documents; these rules replace
+  # those of .qmod-cache, which follow
+  rules:
+    - if: $QORE_CI_NIGHTLY == "vendor-api"
+      when: never
+    - !reference [.qmod-cache, rules]
   stage: build
   image: $QORE_TEST_BASE_UBUNTU_AMD64_IMAGE
   tags:
@@ -270,6 +294,8 @@ build-ubuntu-arm64:
   rules:
     - if: $QORE_CI_NIGHTLY == "security"
       when: never
+    - if: $QORE_CI_NIGHTLY == "vendor-api"
+      when: never
     - !reference [.qmod-cache, rules]
   stage: build
   image: $QORE_TEST_BASE_UBUNTU_ARM64_IMAGE
@@ -301,6 +327,8 @@ build-alpine-amd64:
   rules:
     - if: $QORE_CI_NIGHTLY == "security"
       when: never
+    - if: $QORE_CI_NIGHTLY == "vendor-api"
+      when: never
     - !reference [.qmod-cache, rules]
   stage: build
   image: $QORE_TEST_BASE_ALPINE_AMD64_IMAGE
@@ -330,6 +358,8 @@ build-alpine-arm64:
   # not in the nightly pipeline (see .not-nightly); these rules replace those of .qmod-cache, which follow
   rules:
     - if: $QORE_CI_NIGHTLY == "security"
+      when: never
+    - if: $QORE_CI_NIGHTLY == "vendor-api"
       when: never
     - !reference [.qmod-cache, rules]
   stage: build
@@ -376,6 +406,8 @@ build-perf:
   # not in the nightly pipeline (see .not-nightly); these rules replace those of .qmod-cache, which follow
   rules:
     - if: $QORE_CI_NIGHTLY == "security"
+      when: never
+    - if: $QORE_CI_NIGHTLY == "vendor-api"
       when: never
     - !reference [.qmod-cache, rules]
   stage: build
@@ -539,7 +571,7 @@ early-checks:
 test-tsan-ubuntu-amd64:
   extends: .parallel-tests
   stage: test
-  timeout: 60 minutes
+  timeout: 105 minutes
   needs: [resolve-qore-test-base-images, {job: tree-already-tested, optional: true}]
   image: $QORE_TEST_BASE_UBUNTU_AMD64_IMAGE
   tags:
@@ -587,6 +619,8 @@ test-ubuntu-arm64:
   extends: .parallel-tests
   stage: test
   parallel: 2
+  # one part after the other: more than two ARM test jobs at once overload the host that also runs both macOS jobs
+  resource_group: "arm-ubuntu-tests-$CI_PIPELINE_IID"
   timeout: 105 minutes
   needs: [resolve-qore-test-base-images, build-ubuntu-arm64, {job: tree-already-tested, optional: true}]
   image: $QORE_TEST_BASE_UBUNTU_ARM64_IMAGE
@@ -594,12 +628,14 @@ test-ubuntu-arm64:
     - k8s
     - arm64
   variables:
-    # The ARM VMs share their host with both macOS jobs.
+    # The ARM VMs share their host with both macOS jobs, which usually run during part 1/2 (see the script for 2/2).
     QORE_CI_MAX_TEST_JOBS: "6"
     TEST_TIMEOUT: "600"
     # the compiler of build-ubuntu-arm64: qcc links with it, and the release build of the performance tests uses it
     QORE_CI_COMPILER: "clang"
   script:
+    # part 2/2 starts when part 1/2 has ended; the macOS jobs have usually ended by then
+    - if [ "$CI_NODE_INDEX" = 2 ]; then export QORE_CI_MAX_TEST_JOBS=8; fi
     - test/docker_test/test-ubuntu.sh
   artifacts:
     when: on_failure
@@ -631,6 +667,8 @@ test-alpine-arm64:
   extends: .parallel-tests
   stage: test
   parallel: 2
+  # one part after the other: more than two ARM test jobs at once overload the host that also runs both macOS jobs
+  resource_group: "arm-alpine-tests-$CI_PIPELINE_IID"
   timeout: 105 minutes
   needs: [resolve-qore-test-base-images, build-alpine-arm64, {job: tree-already-tested, optional: true}]
   image: $QORE_TEST_BASE_ALPINE_ARM64_IMAGE
@@ -638,10 +676,12 @@ test-alpine-arm64:
     - k8s
     - arm64
   variables:
-    # The ARM VMs share their host with both macOS jobs.
+    # The ARM VMs share their host with both macOS jobs, which usually run during part 1/2 (see the script for 2/2).
     QORE_CI_MAX_TEST_JOBS: "6"
     TEST_TIMEOUT: "600"
   script:
+    # part 2/2 starts when part 1/2 has ended; the macOS jobs have usually ended by then
+    - if [ "$CI_NODE_INDEX" = 2 ]; then export QORE_CI_MAX_TEST_JOBS=8; fi
     - test/docker_test/test-alpine.sh
   artifacts:
     when: on_failure
@@ -887,6 +927,8 @@ test-macos:
   rules:
     - if: $QORE_CI_NIGHTLY == "security"
       when: never
+    - if: $QORE_CI_NIGHTLY == "vendor-api"
+      when: never
     - !reference [.qmod-cache, rules]
   stage: test
   timeout: 150 minutes
@@ -900,6 +942,8 @@ test-macos:
     QORE_DB_CONNSTR_MYSQL: ""
     QORE_TEST_OPTS: '-penable-debug'
     QORE_EXCLUDE_PERF_TESTS: "1"
+    # The trial inherits this profile so both jobs use the same test split.
+    QORE_TEST_DURATION_PROFILE: test-macos
   before_script:
     - . test/docker_test/tree-tested-skip.sh
     - |
@@ -926,6 +970,58 @@ test-macos:
       - crash-dumps/
       - build/build.log
     expire_in: 7 days
+
+# Measure one build and two restores after the existing shards, without
+# posting additional statuses or making the trial a merge requirement.
+.macos-trial:
+  extends: .qmod-cache
+  rules:
+    - if: '$CI_COMMIT_BRANCH !~ /^batch\/pr-i[efg]-[0-9]+$/'
+      when: never
+    - !reference [test-macos, rules]
+  tags:
+    - $QORE_QMOD_CACHE_MACOS_RUNNER_TAG
+  services: []
+  variables: !reference [test-macos, variables]
+  timeout: 150 minutes
+  before_script:
+    - . test/docker_test/tree-tested-skip.sh
+
+build-macos:
+  extends: .macos-trial
+  stage: test
+  allow_failure: true
+  needs:
+    - job: tree-already-tested
+      optional: true
+    - job: test-macos
+      artifacts: false
+  script:
+    - test/docker_test/test-macos.sh --build
+  artifacts:
+    paths:
+      - macos-build.tar.*
+    expire_in: 1 day
+
+test-macos-trial:
+  extends: .macos-trial
+  stage: test
+  parallel: 2
+  allow_failure: true
+  needs:
+    - job: tree-already-tested
+      optional: true
+    - job: build-macos
+      artifacts: true
+  script:
+    # A failed, allowed build counts as successful for needs.
+    - |
+        if [ ! -f macos-build.tar.zst ] && [ ! -f macos-build.tar.gz ]; then
+          echo "No macOS build artifact, skipping trial"
+          exit 0
+        fi
+        test/docker_test/test-macos.sh --test
+
 
 test-perf:
   extends: .not-nightly
@@ -990,6 +1086,8 @@ check-build-warnings:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
       when: never
     - if: $QORE_CI_NIGHTLY == "security"
+      when: never
+    - if: $QORE_CI_NIGHTLY == "vendor-api"
       when: never
     - when: always
   stage: test
@@ -1090,6 +1188,44 @@ nightly-security-alert:
       when: on_failure
   script:
     - python3 -I test/docker_test/ci-nightly-alert.py
+
+# Compares the vendors' API documents that the data provider modules were imported from with the newest ones, in a
+# nightly pipeline of its own (QORE_CI_NIGHTLY=vendor-api; design/ci-vendor-api-documents.md).  It needs no build: the
+# importer runs with the Qore and the modules of the image.  A new breaking difference fails the job; the exit code 69
+# (a document could not be fetched, or the image is older than the tree) is a warning.  The next night is the next
+# attempt, so nothing is retried but a job that the runner did not run.
+vendor-api-documents:
+  stage: test
+  image: $QORE_TEST_BASE_UBUNTU_AMD64_IMAGE
+  tags:
+    - k8s
+    - amd64
+  services: []
+  before_script: []
+  needs: [resolve-qore-test-base-images]
+  timeout: 30 minutes
+  retry:
+    max: 1
+    when: [runner_system_failure]
+  # 0.93 GiB at most and 110 s with one CPU and 40 documents (27 December 2026)
+  variables:
+    KUBERNETES_CPU_REQUEST: "1"
+    KUBERNETES_CPU_LIMIT: "2"
+    KUBERNETES_MEMORY_REQUEST: "1536Mi"
+    KUBERNETES_MEMORY_LIMIT: "4Gi"
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      when: never
+    - if: $QORE_CI_NIGHTLY == "vendor-api"
+  allow_failure:
+    exit_codes: [69]
+  script:
+    - python3 -I test/docker_test/check-vendor-api-documents.py --report vendor-api-report.json
+  artifacts:
+    when: always
+    paths:
+      - vendor-api-report.json
+    expire_in: 30 days
 
 # The required GitHub status of the pipeline (the context "${REPO_NAME}"; qore#7203).  GitHub keeps the last state of
 # a context, so it is posted by these two jobs only, never by a job that tests: when each test job posted its own

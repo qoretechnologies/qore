@@ -138,13 +138,18 @@ public class OcrEngine inherits HttpClientIo::AbstractOwnedObjects {
 
     #! Extracts text from image binary data
     /** @param image_data raw image bytes (PNG, JPEG, TIFF, BMP, GIF)
+        @param page the page of a TIFF file, starting with 0; only the native mode has pages
         @return an @ref OcrResult hash with text, confidence, and optional blocks
 
         @throw OCR-ERROR if extraction fails
+        @throw OCR-LIMIT-ERROR the image is too large; see @ref qoreocrutilslimits
     */
-    hash<OcrResult> extractText(binary image_data) {
+    hash<OcrResult> extractText(binary image_data, int page = 0) {
         if (mode == "native") {
-            return extractTextNative(image_data);
+            return extractTextNative(image_data, page);
+        }
+        if (page) {
+            throw "OCR-ERROR", sprintf("only the native mode can read page %d of a file", page);
         }
         if (mode == "http") {
             return extractTextHttp(image_data);
@@ -153,9 +158,9 @@ public class OcrEngine inherits HttpClientIo::AbstractOwnedObjects {
     }
 
     #! Extracts text via native Tesseract
-    private hash<OcrResult> extractTextNative(binary image_data) {
+    private hash<OcrResult> extractTextNative(binary image_data, int page) {
 %ifndef NoOcr
-        hash<auto> meta = native_engine.extractTextWithMetadata(image_data);
+        hash<auto> meta = native_engine.extractTextWithMetadata(image_data, page);
         return <OcrResult>{
             "text": meta.text,
             "confidence": meta.confidence.toFloat(),

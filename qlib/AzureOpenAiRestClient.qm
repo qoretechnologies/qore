@@ -29,13 +29,13 @@
 %requires(reexport) RestClient >= 2.12
 %requires(reexport) RestClientIo
 %requires(reexport) ConnectionProvider >= 3.1
-%requires OpenAiRestClient >= 1.9
+%requires OpenAiRestClient >= 1.11
 %requires HttpClientIo >= 1.30
 %requires AzureAuth >= 1.2
 %requires QoreLlmTypes >= 1.5
 
 module AzureOpenAiRestClient {
-    version = "1.3";
+    version = "1.4";
     desc = "Authenticated synchronous and asynchronous Azure OpenAI REST clients and LLM provider "
         "with API key, Entra client credentials, and managed identity authentication";
     author = "Qore Technologies, s.r.o.";
@@ -61,11 +61,12 @@ module AzureOpenAiRestClient {
     the <tt>azure-openai</tt> connection scheme, and an LLM provider for the
     @ref qorellmutilsintro "QoreLlmUtils" agent stack. The connection supports the
     @ref azureopenaidataproviderintro "AzureOpenAiDataProvider" v1 actions. The separate LLM provider
-    retains deployment URLs for compatibility:
+    accepts both Azure URL forms:
 
-    - <b>URL routing</b>: chat completions are published per-deployment at
-      <tt>/openai/deployments/{deployment}/chat/completions?api-version=...</tt>
-      rather than the OpenAI global <tt>/v1/chat/completions</tt>
+    - <b>URL routing</b>: with a URL path of exactly \c /openai/v1 or \c /openai/v1/, the provider sends
+      chat completions to \c /openai/v1/chat/completions. The request model selects the deployment and
+      \c azure_api_version is ignored, even when supplied. Other roots keep the deployment route
+      <tt>/openai/deployments/{deployment}/chat/completions?api-version=...</tt>.
     - <b>Authentication</b>: supports three modes — \c api-key header,
       Entra ID client-credentials bearer, and managed-identity bearer (the
       latter two via @ref azureauthintro "AzureAuth")
@@ -73,14 +74,13 @@ module AzureOpenAiRestClient {
     The provider is a thin subclass of
     @ref OpenAiRestClient::OpenAiLlmProvider so all body construction,
     response parsing, streaming, and tool-call handling are inherited from
-    the OpenAI-compatible base.  Only @c getChatCompletionsPath() and the
-    auth-header helper are overridden.
+    the OpenAI-compatible base.
 
     @par Connection options
 
     - \c url (required): the Azure resource endpoint, e.g.
       \c "https://my-resource.openai.azure.com"
-    - \c azure_deployment (required for the LLM provider): the deployment name; v1 actions choose it per action
+    - \c azure_deployment (required for legacy LLM routes): the deployment name; v1 actions choose it per action
     - \c azure_api_version (optional): default \c "2024-10-21"
     - \c azure_auth_mode (optional, default \c "api_key"):
       \c "api_key", \c "entra_client_credentials", or
@@ -107,13 +107,6 @@ AzureOpenAiRestClientIo client({
 });
 auto models = client.restDoRequest("GET", "/openai/v1/models");
     @endcode
-
-    @par Capability gating
-
-    @ref AzureOpenAiRestClient::AzureOpenAiLlmProviderFactory::getInfo() returns a
-    @ref QoreLlmUtils::LlmProviderInfo computed statically from
-    \c azure_api_version: features only present in newer API versions are
-    advertised only when the configured version meets the minimum.
 
     @par Example
 
@@ -157,6 +150,11 @@ hash<ChatResponse> r = p.chat((<ChatMessage>{"role": "user", "content": "hi"},))
     given the same options, which apply only when it is reached over \c https (see @ref azureauthintro "AzureAuth").
 
     @section azureopenairestclientrelnotes Release Notes
+
+    @subsection azureopenairestclient_v1_4 AzureOpenAiRestClient v1.4
+    - @ref AzureOpenAiRestClient::AzureOpenAiLlmProvider accepts explicit v1 roots and forwards \c prompt_cache_key
+      on Azure v1 chat requests, including streams
+      (<a href="https://github.com/qoretechnologies/qore/issues/10325">issue 10325</a>)
 
     @subsection azureopenairestclient_v1_3 AzureOpenAiRestClient v1.3
     - the provider names its harmless options for @ref QoreLlmUtils::AbstractLlmProvider::getConfig() "getConfig()", and
@@ -575,8 +573,7 @@ public class AzureOpenAiRestConnection inherits RestClient::RestConnection {
 /** Inherits the OpenAI-compatible body construction, response parsing, and
     streaming pump.  Overrides:
 
-    - @ref getChatCompletionsPath() to emit
-      <tt>/openai/deployments/{deployment}/chat/completions?api-version=...</tt>
+    - @ref getChatCompletionsPath() to select the @ref azureopenairestclientintro "Azure route"
     - @ref buildAuthHeader() to dispatch between the three auth modes
 
     Tokens for Entra modes are cached and refreshed by
@@ -588,17 +585,17 @@ public class AzureOpenAiRestConnection inherits RestClient::RestConnection {
     @par LlmBackendConfig consumed
 
     - \c url (required): Azure resource endpoint
-    - \c model (optional, informational): typically equals the deployment
-      name; passed in the OpenAI body's \c model field where Azure ignores it
+    - \c model selects the deployment on v1 unless the request supplies a model. Legacy URLs select it by path.
     - \c api_key (optional): for \c api_key auth
-    - \c options.azure_deployment (required): deployment name for the URL
-    - \c options.azure_api_version (optional, default 2024-10-21)
+    - \c provider_options.azure_deployment (required except on v1): deployment name for the URL
+    - \c provider_options.azure_api_version (optional, default 2024-10-21, ignored on v1)
     - \c options.azure_auth_mode (optional, default "api_key")
     - \c options.azure_tenant_id, \c azure_client_id, \c azure_client_secret,
       \c azure_entra_scope: as documented above
 */
 public class AzureOpenAiLlmProvider inherits OpenAiRestClient::OpenAiLlmProvider {
     private:internal {
+        bool azure_v1;
         string deployment;
         string api_version;
         string auth_mode;
@@ -688,11 +685,7 @@ public class AzureOpenAiLlmProvider inherits OpenAiRestClient::OpenAiLlmProvider
         return getAzureLowestReasoningEffort(model);
     }
 
-    #! Azure routes by deployment name, so there is no default chat model
-    /** the model is selected by the \c azure_deployment connection option and
-        encoded in the request URL; this override keeps the inherited OpenAI
-        default from being sent as a model name
-    */
+    #! Use only a model supplied by the request or configuration on v1, and the URL deployment on legacy routes
     *string getDefaultModel() {
         return NOTHING;
     }
@@ -717,13 +710,15 @@ public class AzureOpenAiLlmProvider inherits OpenAiRestClient::OpenAiLlmProvider
 
     constructor(hash<QoreLlmUtils::LlmBackendConfig> config)
             : OpenAiRestClient::OpenAiLlmProvider(config) {
+        # Only an explicit v1 root selects model-based routing.
+        azure_v1 = (parse_url(config.url).path ?? "") =~ /^\/openai\/v1\/?$/;
         *string dep = config.provider_options.azure_deployment;
-        if (!dep.val()) {
+        if (!dep.val() && !azure_v1) {
             throw "LLM-CONFIG-ERROR",
                 "AzureOpenAiLlmProvider requires options.azure_deployment in "
                 "LlmBackendConfig";
         }
-        deployment = dep;
+        deployment = dep ?? "";
         api_version = config.provider_options.azure_api_version
             ?? AzureOpenAiRestClient::DefaultAzureApiVersion;
         auth_mode = config.provider_options.azure_auth_mode
@@ -780,20 +775,25 @@ public class AzureOpenAiLlmProvider inherits OpenAiRestClient::OpenAiLlmProvider
         return "azure-openai";
     }
 
-    #! Vendor endpoints are relative to the configured API root
-    /** @return ApiRelative; see OpenAiRestClient::OpenAiLlmProvider::getChatCompletionsPathMode()
-    */
-    RestClient::RestPathMode getChatCompletionsPathMode() {
-        return RestClient::RestPathMode::ApiRelative;
+    private bool supportsPromptCacheKey() {
+        return azure_v1 && isAzureOpenAiResource();
     }
 
-    #! Returns the Azure-deployment-routed chat completions path
+    #! The v1 path already includes the configured API root
+    RestClient::RestPathMode getChatCompletionsPathMode() {
+        return azure_v1 ? RestClient::RestPathMode::OriginAbsolute : RestClient::RestPathMode::ApiRelative;
+    }
+
+    #! Returns the chat completions path for the configured Azure API
     private string getChatCompletionsPath() {
+        if (azure_v1) {
+            return OpenAiLlmProvider::getChatCompletionsPath();
+        }
         return sprintf("/openai/deployments/%s/chat/completions?api-version=%s",
             encode_url(deployment, True), encode_url(api_version, True));
     }
 
-    #! Returns the configured deployment name
+    #! Returns the configured deployment name or an empty string if omitted on v1
     string getDeployment() {
         return deployment;
     }

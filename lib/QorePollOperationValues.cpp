@@ -33,6 +33,8 @@
 #include "qore/QoreSandboxManager.h"
 #include "qore/intern/QorePollOperationValues.h"
 #include "qore/intern/AsyncCompletionAction.h"
+#include "qore/intern/BinaryInputStream.h"
+#include "qore/intern/FileInputStream.h"
 #include "qore/intern/QC_HttpIdlePollOperationBase.h"
 #include "qore/intern/QC_SocketPollOperation.h"
 #include "qore/intern/QC_SocketPollOperationBase.h"
@@ -40,6 +42,8 @@
 #include "qore/intern/QoreQueueIntern.h"
 #include "qore/intern/SocketRecvHttpLinePollOperation.h"
 #include "qore/intern/SqlMutationContext.h"
+#include "qore/intern/StringInputStream.h"
+#include "qore/intern/TransformInputStream.h"
 #include "qore/intern/qore_socket_private.h"
 
 #include <new>
@@ -104,8 +108,8 @@ bool poll_operation_holds_socket_only(const std::type_info& t) {
         &typeid(SocketDataAvailablePollOperation),
         &typeid(HttpIdlePollOperationPriv),
         // the request received or the response, as strings and binary data, and the session of the socket: the queues
-        // and streams that code gives to an HTTP/2 or QUIC session with a Socket method belong to the socket, and the
-        // visitor of Socket does not give them (see the design document)
+        // and streams that code gives to an HTTP/2 or QUIC session with a Socket method belong to the socket, whose
+        // visitor judges them (qore_socket_private::getValuesForCheck(), qore#9742)
         &typeid(SocketHttp2ServerPollOperation),
         &typeid(SocketHttp2SendResponsePollOperation),
         &typeid(SocketHttp2FlushPollOperation),
@@ -165,25 +169,6 @@ int poll_operation_add_values(const SocketPollOperationBase* op, QoreListNode& v
     return v ? v->getValuesForCheck(values) : 0;
 }
 
-//! Holds the lock of an action while its values are read; as QorePollOperationValueLock, for a std::mutex
-class AsyncActionValueLock {
-public:
-    explicit AsyncActionValueLock(std::mutex& m) : lock(m, std::defer_lock) {
-        if (qore_private_data_visit_waits()) {
-            lock.lock();
-        } else if (!lock.try_lock()) {
-            qore_private_data_values_busy();
-        }
-    }
-
-    explicit operator bool() const {
-        return lock.owns_lock();
-    }
-
-private:
-    std::unique_lock<std::mutex> lock;
-};
-
 //! adds the list that the visitor of a class returned, which the walk reads as any list; -1 if it refused its object
 int async_action_add_list(QoreListNode* l, QoreListNode& values) {
     if (!l) {
@@ -227,7 +212,7 @@ int ObjectPromiseNotifierAction::getValuesForCheck(QoreListNode& values) const {
 }
 
 int ChannelAction::getValuesForCheck(QoreListNode& values) const {
-    AsyncActionValueLock l(mtx);
+    QoreMutexValueLock l(mtx);
     if (!l) {
         return -1;
     }
@@ -245,12 +230,12 @@ int ChannelAction::getValuesForCheck(QoreListNode& values) const {
 }
 
 int SseAction::getValuesForCheck(QoreListNode& values) const {
-    AsyncActionValueLock l(mtx);
+    QoreMutexValueLock l(mtx);
     return l ? async_action_add_queue(queue, notifier_obj, values) : -1;
 }
 
 int EventStreamAction::getValuesForCheck(QoreListNode& values) const {
-    AsyncActionValueLock l(mtx);
+    QoreMutexValueLock l(mtx);
     return l ? async_action_add_queue(queue, notifier_obj, values) : -1;
 }
 
@@ -284,6 +269,23 @@ QorePollOperationValueLock::QorePollOperationValueLock(QoreThreadLock& l) {
         return;
     }
     lock = &l;
+}
+
+QoreMutexValueLock::QoreMutexValueLock(std::mutex& m) : lock(m, std::defer_lock) {
+    if (qore_private_data_visit_waits()) {
+        lock.lock();
+    } else if (!lock.try_lock()) {
+        qore_private_data_values_busy();
+    }
+}
+
+bool qore_input_stream_holds_no_values(const InputStream* is) {
+    // a stream that reads another one through a transform, whose class is final, holds what the other one holds
+    while (typeid(*is) == typeid(TransformInputStream)) {
+        is = static_cast<const TransformInputStream*>(is)->getInputStream();
+    }
+    const std::type_info& t = typeid(*is);
+    return t == typeid(StringInputStream) || t == typeid(BinaryInputStream) || t == typeid(FileInputStream);
 }
 
 void PollOperationStreamObject::release(ExceptionSink* xsink) {

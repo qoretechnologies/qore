@@ -6314,7 +6314,7 @@ std::shared_ptr<qore_socket_private::DescriptorHold> qore_socket_private::Descri
     return std::shared_ptr<DescriptorHold>(new DescriptorHold(priv, priv.shared_fd), Deleter());
 }
 
-std::shared_ptr<void> qore_socket_private::holdGenerationWake(std::function<void()> wake) {
+std::shared_ptr<void> qore_socket_private::holdGenerationWake(std::function<void()> wake, bool open) {
     struct Registration {
         qore_socket_private& sock;
         std::shared_ptr<std::function<void()>> wake;
@@ -6335,7 +6335,7 @@ std::shared_ptr<void> qore_socket_private::holdGenerationWake(std::function<void
 
     auto hold = std::make_shared<Registration>(*this, std::move(wake));
     CloseLockHelper cl(*this);
-    if (sock != QORE_INVALID_SOCKET) {
+    if ((sock != QORE_INVALID_SOCKET) != open) {
         return nullptr;
     }
 #ifdef DEBUG
@@ -16438,7 +16438,8 @@ DLLLOCAL int qore_socket_check_unix_sandbox_rules(QoreSandboxManager& sm, const 
         return -1;
     }
     int mode = bind ? (QSEC_CREATE | QSEC_WRITE) : (QSEC_READ | QSEC_WRITE);
-    if (canon ? !QoreSandboxComposition::checkCanonicalFilesystemAccess(sm, canon, path, mode, xsink)
+    if (canon ? !QoreSandboxComposition::checkCanonicalFilesystemAccess(sm, canon, path, mode,
+                q_procfs_path(canon), xsink)
             : !sm.checkFilesystemAccess(path, mode, xsink)) {
         return -1;
     }
@@ -19226,6 +19227,8 @@ void qore_socket_poll_step_report_rejected(bool terminal) {
 
 QoreHashNode* qore_socket_poll_op_continue(SocketPollOperationBase* op, ExceptionSink* xsink, bool* rejected,
         bool* terminal) {
+    // declared first: what the step ends is released after the step
+    QuicReleaseScope release_scope;
     // a step nested in a wrapper's step reports a refusal, and whether it is terminal, to the wrapper's caller, unless
     // the wrapper asks for them itself
     QorePollStepRefusalReport report = qore_poll_step_refusal_report;
@@ -19264,6 +19267,8 @@ void ServerInnerAbortGate::wait(QoreThreadLock& lock, const void* self) {
 }
 
 void qore_socket_poll_op_abort(SocketPollOperationBase* op, ExceptionSink* xsink) {
+    // what the abort ends is released after it
+    QuicReleaseScope release_scope;
     if (SocketPollSocketOperationBase* sock_op = dynamic_cast<SocketPollSocketOperationBase*>(op)) {
         qore_socket_poll_socket_operation_base_ops ops(*sock_op);
         qore_socket_poll_op_abort_intern(op, ops, xsink);
@@ -26383,7 +26388,12 @@ int SocketHttp2FlushPollOperation::initLocked(ExceptionSink* xsink) {
         // Nested flush while a legacy public poll operation owns non-blocking
         // mode.  The fd is already non-blocking; do not claim or clear the
         // parent's non-block flag.
-        return sock->priv->checkAsyncSequenceAllowedForTid(xsink, NB_ALL, controller_deferred_tid);
+        if (sock->priv->checkAsyncSequenceAllowedForTid(xsink, NB_ALL, controller_deferred_tid)) {
+            return -1;
+        }
+        // the step of the parent operation waits for this one and cannot read the data of a stream (qore#10124)
+        stream_data_hold.hold(h2_session);
+        return 0;
     }
 
     int rc = controller_deferred_init
@@ -26393,13 +26403,25 @@ int SocketHttp2FlushPollOperation::initLocked(ExceptionSink* xsink) {
         return -1;
     }
     set_non_block = true;
+    // no other operation can read the data of a stream while this one has the socket (qore#10124)
+    stream_data_hold.hold(h2_session);
     return 0;
 }
 
 QoreHashNode* SocketHttp2FlushPollOperation::continuePoll(ExceptionSink* xsink) {
     auto clear_non_block = [&]() {
-        qore_socket_poll_claim::release(this);
+        AutoLocker al(sock->priv->m);
+        stream_data_hold.release();
+        qore_socket_poll_claim::releaseLocked(this);
     };
+    // a step that fails ends the operation, also if the object is kept
+    ON_BLOCK_EXIT([&]() {
+        if (*xsink) {
+            // abort() can run in another thread
+            AutoLocker al(sock->priv->m);
+            stream_data_hold.release();
+        }
+    });
 
     if (!initialized) {
         AutoLocker al(sock->priv->m);

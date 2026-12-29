@@ -25,6 +25,10 @@
 #! contains all public definitions in the DataProvider module
 public namespace DataProvider {
 #! This class represents an observable subject that will notify all of its registered observers
+/** Any code that has the object can register an observer, also sandboxed code that the object was lent to, and the
+    observers are called in the calls that send the events: lend an observable object only if the observers of the
+    borrower may run there; otherwise give the borrower an object of its own.
+*/
 public class Observable {
     private {
         #! maps from object hash -> object

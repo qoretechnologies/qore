@@ -1,0 +1,307 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# the worker of elevated-call-argument-release.qtest: calls code with arguments that hold objects, directly and
+# through sandbox capabilities, and prints how many of the objects were destroyed and whether the caller's values are
+# as before
+
+%exec-class ElevatedCallArgumentReleaseWorker
+
+our int destroyed;
+
+#! set if get_default() raises an exception
+our bool default_error;
+
+class Tracked {
+    destructor() {
+        ++destroyed;
+    }
+}
+
+const ConstantArguments = ({"a": 1}, True, 2);
+
+string sub describe(auto x, bool b, int i) {
+    return sprintf("%d %y %d", x.size(), b, i);
+}
+
+string sub function_hash(hash<auto> x, bool b = False, int i = 1) { return describe(x, b, i); }
+string sub function_list(list<auto> x, bool b = False, int i = 1) { return describe(x, b, i); }
+string sub function_auto(auto x, bool b = False, int i = 1) { return describe(x, b, i); }
+
+class Api {
+    string methodHash(hash<auto> x, bool b = False, int i = 1) { return describe(x, b, i); }
+    string methodList(list<auto> x, bool b = False, int i = 1) { return describe(x, b, i); }
+    string methodAuto(auto x, bool b = False, int i = 1) { return describe(x, b, i); }
+    static string staticHash(hash<auto> x, bool b = False, int i = 1) { return describe(x, b, i); }
+    static string staticList(list<auto> x, bool b = False, int i = 1) { return describe(x, b, i); }
+    static string staticAuto(auto x, bool b = False, int i = 1) { return describe(x, b, i); }
+}
+
+int sub get_default() {
+    if (default_error) {
+        throw "DEFAULT-ERROR";
+    }
+    return 1;
+}
+
+string sub default_raises(auto x, bool b = False, int i = get_default()) {
+    return describe(x, b, i);
+}
+
+#! a hash type whose conversion from another hash calls get_default()
+hashdecl Record {
+    int id = 0;
+    int value = get_default();
+}
+
+string sub with_records(auto x, list<hash<Record>> l, int i = 1) {
+    return describe(x, True, i + l.size());
+}
+
+int sub change_hash(hash<auto> x, bool b = False) {
+    x.added = 1;
+    remove x.a;
+    return x.size();
+}
+
+int sub change_list(list<auto> x, bool b = False) {
+    x += 1;
+    x[0] = 5;
+    return x.size();
+}
+
+int sub count_extra(hash<auto> x, ...) {
+    return argv.size();
+}
+
+int sub body_raises(hash<auto> x, bool b = False) {
+    remove x.a;
+    throw "BODY-ERROR";
+}
+
+#! returns the number of objects that are destroyed while the code runs that releases its argument
+int sub release_argument(hash<auto> x, bool b = False) {
+    int before = destroyed;
+    remove x.a;
+    return destroyed - before;
+}
+
+string sub nested_list(list<auto> x, hash<auto> h, bool b = False) {
+    x[0][0] = 5;
+    h.a.b = 5;
+    return sprintf("%y %y", x, h);
+}
+
+#! returns the result of a call with a list of arguments, or the error code of its exception
+auto sub call_list(code c, list<auto> args) {
+    try {
+        return call_function_args(c, args);
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+#! as call_list(), with the system policy
+auto sub call_list_with_policy(list<auto> args) {
+    try {
+        return SandboxManager::callWithSystemPolicy(\function_hash(), args);
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+class ElevatedCallArgumentReleaseWorker {
+    public {
+        const Count = 10;
+    }
+
+    constructor() {
+        hash<string, code> kinds = {
+            "direct": code sub (code c) { return c; },
+            "system policy": code sub (code c) { return SandboxManager::createSystemPolicyCall(c); },
+            "trusted build": code sub (code c) { return SandboxManager::createTrustedBuildCall(c); },
+            "system policy of a trusted build": code sub (code c) {
+                code build = SandboxManager::createTrustedBuildCall(c);
+                return SandboxManager::createSystemPolicyCall(auto sub () { return call_function_args(build, argv); });
+            },
+            "trusted build of a system policy": code sub (code c) {
+                code policy = SandboxManager::createSystemPolicyCall(c);
+                return SandboxManager::createTrustedBuildCall(auto sub () { return call_function_args(policy, argv); });
+            },
+            "callWithSystemPolicy() of a trusted build": code sub (code c) {
+                code build = SandboxManager::createTrustedBuildCall(c);
+                return auto sub () { return SandboxManager::callWithSystemPolicy(build, argv); };
+            },
+            "callWithSystemPolicy()": code sub (code c) {
+                return auto sub () { return SandboxManager::callWithSystemPolicy(c, argv); };
+            },
+        };
+        foreach hash<auto> i in (kinds.pairIterator()) {
+            releaseTest(i.key, i.value);
+            exceptionTest(i.key, i.value);
+            changeTest(i.key, i.value);
+            listTest(i.key, i.value);
+            threadTest(i.key, i.value);
+        }
+        policyCallTest();
+    }
+
+    #! prints the result of a call and how many objects of the arguments were destroyed
+    private static report(string label, code call) {
+        destroyed = 0;
+        auto rv;
+        for (int i = 0; i < Count; ++i) {
+            try {
+                rv = call();
+            } catch (hash<ExceptionInfo> ex) {
+                rv = ex.err;
+            }
+        }
+        printf("%s: %y, %d destroyed\n", label, rv, destroyed);
+    }
+
+    private static releaseTest(string kind, code elevate) {
+        Api api();
+        hash<string, hash<string, code>> targets = {
+            "function": {
+                "hash": \function_hash(), "list": \function_list(), "auto": \function_auto(),
+            },
+            "method": {
+                "hash": \api.methodHash(), "list": \api.methodList(), "auto": \api.methodAuto(),
+            },
+            "static method": {
+                "hash": \Api::staticHash(), "list": \Api::staticList(), "auto": \Api::staticAuto(),
+            },
+            "closure": {
+                "hash": string sub (hash<auto> x, bool b = False, int i = 1) { return describe(x, b, i); },
+                "list": string sub (list<auto> x, bool b = False, int i = 1) { return describe(x, b, i); },
+                "auto": string sub (auto x, bool b = False, int i = 1) { return describe(x, b, i); },
+            },
+        };
+        foreach hash<auto> target in (targets.pairIterator()) {
+            foreach hash<auto> type in (target.value.pairIterator()) {
+                code c = elevate(type.value);
+                string label = sprintf("%s: %s: %s", kind, target.key, type.key);
+                if (type.key == "list") {
+                    report(label + ": two defaults", auto sub () { return c((new Tracked(),)); });
+                    report(label + ": one default", auto sub () { return c((new Tracked(),), True); });
+                    report(label + ": no default", auto sub () { return c((new Tracked(),), True, 2); });
+                } else {
+                    report(label + ": two defaults", auto sub () { return c({"a": new Tracked()}); });
+                    report(label + ": one default", auto sub () { return c({"a": new Tracked()}, True); });
+                    report(label + ": no default", auto sub () { return c({"a": new Tracked()}, True, 2); });
+                }
+            }
+        }
+    }
+
+    private static exceptionTest(string kind, code elevate) {
+        code c = elevate(\default_raises());
+        default_error = True;
+        report(kind + ": default value raises", auto sub () { return c({"a": new Tracked()}); });
+        default_error = False;
+        report(kind + ": after a default value raised", auto sub () { return c({"a": new Tracked()}); });
+        code r = elevate(\with_records());
+        default_error = True;
+        report(kind + ": conversion fails", auto sub () { return r({"a": new Tracked()}, ({"id": 1},)); });
+        default_error = False;
+        report(kind + ": after a conversion failed", auto sub () { return r({"a": new Tracked()}, ({"id": 1},)); });
+    }
+
+    private static changeTest(string kind, code elevate) {
+        code ch = elevate(\change_hash());
+        code cl = elevate(\change_list());
+        hash<auto> h = {"a": 1, "b": 2};
+        list<auto> l = (1, 2);
+        printf("%s: changed argument: %y %y %y %y, caller: %y %y\n", kind, ch(h), ch(h, True), cl(l), cl(l, True), h,
+            l);
+    }
+
+    #! calls of callWithSystemPolicy() with a list that the caller keeps
+    private static policyCallTest() {
+        list<auto> args = ({"a": 1}, True, 2);
+        for (int i = 0; i < 2; ++i) {
+            printf("policy call: list: %s, caller: %y\n",
+                call_list_with_policy(args), args);
+            printf("policy call: literal list: %s\n",
+                call_list_with_policy(({"a": 1}, True, 2)));
+            printf("policy call: constant list: %s, constant: %y\n",
+                call_list_with_policy(ConstantArguments), ConstantArguments);
+        }
+        args = ({"a": 1},);
+        printf("policy call: list, two defaults: %s, caller: %y\n",
+            call_list_with_policy(args), args);
+        report("policy call: list with an object", auto sub () {
+            return call_list_with_policy(({"a": new Tracked()},));
+        });
+    }
+
+    #! two threads call the code with the same list at the same time
+    private static threadTest(string kind, code elevate) {
+        code c = elevate(\function_hash());
+        foreach list<auto> args in (({"a": 1},), ({"a": 1}, True, 2)) {
+            string expected = args.size() == 1 ? "1 False 1" : "1 True 2";
+            Counter start(1);
+            Queue results();
+            code run = sub () {
+                start.waitForZero();
+                int ok = 0;
+                try {
+                    for (int i = 0; i < 200; ++i) {
+                        if (call_function_args(c, args) == expected) {
+                            ++ok;
+                        }
+                    }
+                    results.push(ok);
+                } catch (hash<ExceptionInfo> ex) {
+                    results.push(ex.err);
+                }
+            };
+            background run();
+            background run();
+            start.dec();
+            printf("%s: list of %d in two threads: %y %y, caller: %y\n", kind, args.size(), results.get(),
+                results.get(), args);
+        }
+    }
+
+    #! calls with a list of arguments that the caller keeps
+    private static listTest(string kind, code elevate) {
+        code c = elevate(\function_hash());
+        foreach int size in ((1, 2, 3)) {
+            list<auto> args = map $1, ({"a": 1}, True, 2), $# < size;
+            string first = call_list(c, args);
+            string second = call_list(c, args);
+            printf("%s: list of %d: %s, %s, caller: %y\n", kind, size, first, second, args);
+        }
+        for (int i = 0; i < 2; ++i) {
+            printf("%s: literal list: %s\n", kind, call_list(c, ({"a": 1}, True, 2)));
+            printf("%s: constant list: %s, constant: %y\n", kind, call_list(c, ConstantArguments),
+                ConstantArguments);
+        }
+        code e = elevate(\count_extra());
+        list<auto> args = ({"a": 1}, {"b": 2}, (3,));
+        printf("%s: extra arguments: %y %y, caller: %y\n", kind, call_list(e, args),
+            call_list(e, args), args);
+        code n = elevate(\nested_list());
+        args = (((1, 2), (3, 4)), {"a": {"b": 1}});
+        printf("%s: nested values: %s, caller: %y\n", kind, call_list(n, args), args);
+        args = (((1, 2), (3, 4)), {"a": {"b": 1}}, True);
+        printf("%s: nested values, no default: %s, caller: %y\n", kind, call_list(n, args), args);
+        code r = elevate(\body_raises());
+        foreach list<auto> l in (({"a": 1},), ({"a": 1}, True)) {
+            for (int i = 0; i < 2; ++i) {
+                printf("%s: the code raises: %s, caller: %y\n", kind, call_list(r, l), l);
+            }
+        }
+        code w = elevate(\release_argument());
+        printf("%s: destroyed by the code called: %d %d\n", kind, w({"a": new Tracked()}),
+            w({"a": new Tracked()}, True));
+        report(kind + ": list with an object", auto sub () {
+            list<auto> l = ({"a": new Tracked()}, True, 2);
+            string rv = call_list(c, l);
+            return rv + (l[0].a instanceof Tracked ? ", kept" : ", lost");
+        });
+    }
+}

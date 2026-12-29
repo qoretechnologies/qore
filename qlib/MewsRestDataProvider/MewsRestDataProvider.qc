@@ -63,6 +63,7 @@ public class MewsRestDataProvider inherits MewsRestDataProviderBase {
                 "type": AbstractDataProviderTypeMap."*hash",
                 "desc": "Options to the `MewsRestClientIo` constructor; only used if a `MewsRestClientIo` "
                     "object is created for a call to the Mews server",
+                "sensitive_entries": SensitiveOptionEntries::ClientOptionEntries,
             },
         };
     }
@@ -76,7 +77,7 @@ public class MewsRestDataProvider inherits MewsRestDataProviderBase {
     #! Creates the object from constructor options
     constructor(*hash<auto> options) {
         *hash<auto> copts = checkOptions("CONSTRUCTOR-ERROR", ConstructorOptions, options);
-        rest = MewsRestDataProvider::getRestConnection(copts);
+        initRestClient(MewsRestDataProvider::getRestConnection(copts));
     }
 
     #! Creates the object from the REST client

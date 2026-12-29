@@ -148,11 +148,12 @@ public class ConditionTable {
                 hash<auto> sub () { return ConditionTable::op(o, get_arg()); }, refs, NOTHING, error ?? "WHERE-ERROR");
         };
         # each argument directly and as the value of a typed and of an untyped template reference
-        code add_all = sub (string o, list<hash<auto>> args) {
+        code add_all = sub (string o, list<hash<auto>> args, int ref_count = 1) {
             foreach hash<auto> a in (args) {
                 add(o, a.l, auto sub () { return a.v; }, 0, a.error);
-                add(o, "reference to " + a.l, auto sub () { return ConditionTable::ref(a.v); }, 1);
-                add(o, "untyped reference to " + a.l, auto sub () { return ConditionTable::ref(a.v, False); }, 1);
+                add(o, "reference to " + a.l, auto sub () { return ConditionTable::ref(a.v); }, ref_count);
+                add(o, "untyped reference to " + a.l, auto sub () { return ConditionTable::ref(a.v, False); },
+                    ref_count);
             }
         };
 
@@ -220,14 +221,15 @@ public class ConditionTable {
             add(o, "a pattern", auto sub () { return "."; });
         }
 
+        # "not" with a template reference is refused before resolving the reference (qore#10161)
         add_all(DP_SEARCH_OP_NOT, none + empty + (
             {"l": "a value", "v": f.hit},
             {"l": "{}", "v": {}},
             {"l": "()", "v": ()},
-        ));
-        # an operator that a template reference gives is not dispatched
+        ), 0);
+        # an operator that a template reference gives is refused before resolving the reference (qore#10161)
         add(DP_SEARCH_OP_NOT, "reference to an operator",
-            auto sub () { return ConditionTable::ref(ConditionTable::op(DP_SEARCH_OP_EQ, f.hit)); }, 1);
+            auto sub () { return ConditionTable::ref(ConditionTable::op(DP_SEARCH_OP_EQ, f.hit)); }, 0);
 
         foreach string known in (EqualOps + OrderOps) {
             rv += ConditionTable::withNot(sprintf("%s: %s with an unknown key", f.name, known), f.name,

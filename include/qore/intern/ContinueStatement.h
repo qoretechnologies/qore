@@ -34,6 +34,7 @@
 #define _QORE_CONTINUESTATEMENT_H
 
 #include "qore/intern/AbstractStatement.h"
+#include "qore/intern/StatementBlock.h"
 
 class ContinueStatement : public AbstractStatement {
 public:
@@ -65,6 +66,7 @@ private:
                 return -1;
             }
         }
+        ParseContinueStateHelper::recordContinue();
         return 0;
     }
 };

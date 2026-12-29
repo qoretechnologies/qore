@@ -944,8 +944,8 @@
           "message": "'true', щоб використовувати назву PR для коміту squash-злиття, або…"
         },
         "app.R2l0aHVi.action.cmVwb3MtdXBkYXRl.option.dXNlX3NxdWFzaF9wcl90aXRsZV9hc19kZWZhdWx0.desc": {
-          "source": "Either `true` to allow squash-merge commits to use pull request title, or `false` to use commit message. **This property is closing down. Please use `squash_merge_commit_title` instead.",
-          "message": "Або `true`, щоб дозволити комітам squash-merge використовувати заголовок pull request, або `false`, щоб використовувати повідомлення коміту. **Ця властивість застаріває. Будь ласка, використовуйте замість неї `squash_merge_commit_title`."
+          "source": "Either `true` to allow squash-merge commits to use pull request title, or `false` to use commit message. **This property is closing down. Please use `squash_merge_commit_title` instead.**",
+          "message": "Або `true`, щоб дозволити комітам squash-merge використовувати заголовок pull request, або `false`, щоб використовувати повідомлення коміту. **Ця властивість застаріває. Будь ласка, використовуйте замість неї `squash_merge_commit_title`.**"
         },
         "app.R2l0aHVi.action.cmVwb3MtdXBkYXRl.option.c3F1YXNoX21lcmdlX2NvbW1pdF90aXRsZQ.display_name": {
           "source": "Squash merge commit title",
@@ -1988,8 +1988,8 @@
           "message": "'true', щоб використовувати назву PR для коміту squash-злиття, або…"
         },
         "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWluLW9yZw.option.dXNlX3NxdWFzaF9wcl90aXRsZV9hc19kZWZhdWx0.desc": {
-          "source": "Either `true` to allow squash-merge commits to use pull request title, or `false` to use commit message. **This property is closing down. Please use `squash_merge_commit_title` instead.",
-          "message": "Або `true`, щоб дозволити комітам squash-merge використовувати заголовок pull request, або `false`, щоб використовувати повідомлення коміту. **Ця властивість застаріває. Будь ласка, використовуйте замість неї `squash_merge_commit_title`."
+          "source": "Either `true` to allow squash-merge commits to use pull request title, or `false` to use commit message. **This property is closing down. Please use `squash_merge_commit_title` instead.**",
+          "message": "Або `true`, щоб дозволити комітам squash-merge використовувати заголовок pull request, або `false`, щоб використовувати повідомлення коміту. **Ця властивість застаріває. Будь ласка, використовуйте замість неї `squash_merge_commit_title`.**"
         },
         "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWluLW9yZw.option.c3F1YXNoX21lcmdlX2NvbW1pdF90aXRsZQ.display_name": {
           "source": "Squash merge commit title",
@@ -2124,8 +2124,8 @@
           "message": "Вказує типи репозиторіїв, які потрібно повернути"
         },
         "app.R2l0aHVi.action.cmVwb3MtbGlzdC1mb3Itb3Jn.option.dHlwZQ.desc": {
-          "source": "Specifies the types of repositories you want returned.",
-          "message": "Вказує типи репозиторіїв, які потрібно повернути."
+          "source": "Specifies the types of repositories you want returned.\n\n- `all`: All repositories the caller can access in the organization.\n- `public`: Public repositories.\n- `private`: Private repositories.\n- `forks`: Repositories that are forks of another repository.\n- `sources`: Repositories that are not forks.\n- `member`: Repositories that the authenticated user has access to through direct collaboration or organization permissions, such as team membership or organization ownership.\n\nThese filters can overlap. For example, a fork can be public or private, and either a fork or a source repository can be returned by `member`. Only one `type` value can be specified per request. All results are subject to the caller's access permissions.\n\nFor more information, see \"[Repository terminology](https://docs.github.com/repositories/creating-and-managing-repositories/about-repositories#repository-terminology).\"",
+          "message": "Типи репозиторіїв для повернення.\n\n- `all` — усі доступні ініціатору запиту репозиторії організації.\n- `public` — публічні.\n- `private` — приватні.\n- `forks` — форки інших репозиторіїв.\n- `sources` — репозиторії, які не є форками.\n- `member` — доступні автентифікованому користувачеві завдяки прямій співпраці або правам в організації, наприклад членству в команді чи володінню організацією.\n\nФільтри можуть перетинатися. Форк може бути публічним або приватним, а `member` може повернути форк або вихідний репозиторій. У запиті можна вказати лише одне значення `type`. На всі результати поширюються права доступу ініціатора запиту.\n\nДив. [Термінологію репозиторіїв](https://docs.github.com/repositories/creating-and-managing-repositories/about-repositories#repository-terminology)."
         },
         "app.R2l0aHVi.action.cmVwb3MtbGlzdC1mb3Itb3Jn.option.dHlwZQ.allowed-value.c3RyaW5nOmFsbA.display_name": {
           "source": "all",
@@ -3024,8 +3024,8 @@
           "message": "Список фільтрів полів завдань у форматі 'field_slug:value', розділений комами"
         },
         "app.R2l0aHVi.action.aXNzdWVzLWxpc3QtZm9yLXJlcG8.option.aXNzdWVfZmllbGRfdmFsdWVz.desc": {
-          "source": "A comma-separated list of issue field filters in `field_slug:value` format.\nOnly issues matching all specified field values are returned.\nRequires issue fields to be enabled for the repository. Issue fields are\nnot available for user-owned repositories, and field availability for\norganization-owned public repositories depends on the organization's\nvisibility settings. For example, `priority:Urgent,severity:High` filters\nissues where the `priority` field is `Urgent` AND the `severity` field is\n`High`.",
-          "message": "Список фільтрів полів завдань у форматі `field_slug:value`, розділений комами.\nПовертаються лише завдання, які відповідають усім зазначеним значенням полів.\nВимагає увімкнення полів завдань для репозиторію. Поля завдань\nнедоступні для репозиторіїв користувачів, а доступність полів для\nпублічних репозиторіїв організацій залежить від налаштувань\nвидимості організації. Наприклад, `priority:Urgent,severity:High` фільтрує\nзавдання, де поле `priority` має значення `Urgent` ТА поле `severity` має значення\n`High`."
+          "source": "A comma-separated list of issue field filters in `field_slug:value` format.\nOnly issues matching all specified field values are returned.\nRequires issue fields to be enabled for the repository. Supports both\nuser-owned and organization-owned repositories. Field availability depends\non the owner's issue field visibility settings and the caller's access.\nFor example, `priority:Urgent,severity:High` filters\nissues where the `priority` field is `Urgent` AND the `severity` field is\n`High`.",
+          "message": "Розділені комами фільтри полів завдань у форматі `field_slug:value`. Повертаються лише завдання, що відповідають усім значенням. Поля завдань мають бути ввімкнені в репозиторії користувача або організації. Доступність полів залежить від налаштувань видимості власника та прав ініціатора запиту. Наприклад, `priority:Urgent,severity:High` вимагає значення `Urgent` для `priority` і `High` для `severity`."
         },
         "app.R2l0aHVi.action.aXNzdWVzLWxpc3Q.display_name": {
           "source": "List my issues",
@@ -3380,8 +3380,8 @@
           "message": "Масив значень полів завдання, які слід встановити для цього завдання"
         },
         "app.R2l0aHVi.action.aXNzdWVzLWNyZWF0ZQ.option.aXNzdWVfZmllbGRfdmFsdWVz.desc": {
-          "source": "An array of issue field values to set on this issue. Each field value must include the field ID and the value to set. Issue fields are only available for organization-owned repositories with the feature enabled. Field values are silently dropped otherwise.",
-          "message": "Масив значень полів завдання, які слід встановити для цього завдання. Кожне значення поля має містити ID поля та значення для встановлення. Поля завдань доступні лише для репозиторіїв організацій з увімкненою відповідною функцією. В іншому разі значення полів просто відкидаються."
+          "source": "An array of issue field values to set on this issue. Each field value must include the field ID and the value to set. Issue fields must be enabled for the repository owner. Field values are silently dropped otherwise.",
+          "message": "Масив значень полів цього завдання. Кожен елемент має містити ID поля та значення. Якщо для власника репозиторію не ввімкнено поля завдань, значення відкидаються без попередження."
         },
         "app.R2l0aHVi.action.aXNzdWVzLWNyZWF0ZQ.option.aXNzdWVfZmllbGRfdmFsdWVz.field.ZmllbGRfaWQ.display_name": {
           "source": "Field ID",
@@ -3700,12 +3700,12 @@
           "message": "Duplicate Issue Id"
         },
         "app.R2l0aHVi.action.aXNzdWVzLXVwZGF0ZQ.option.ZHVwbGljYXRlX2lzc3VlX2lk.short_desc": {
-          "source": "The ID of the issue to mark as the canonical duplicate when 'state_reason' is…",
-          "message": "ID проблеми для позначення як канонічного дубліката, коли 'state_reason' є…"
+          "source": "The ID of the issue that this issue duplicates, used when marking this issue…",
+          "message": "ID початкового завдання під час позначення цього завдання як дубліката…"
         },
         "app.R2l0aHVi.action.aXNzdWVzLXVwZGF0ZQ.option.ZHVwbGljYXRlX2lzc3VlX2lk.desc": {
-          "source": "The ID of the issue to mark as the canonical duplicate when `state_reason` is `duplicate`. The issue must exist and be accessible to the authenticated user. Ignored when `state_reason` is not `duplicate`.",
-          "message": "Ідентифікатор завдання, яке слід позначити як канонічний дублікат, коли `state_reason` має значення `duplicate`. Завдання має існувати та бути доступним автентифікованому користувачу. Ігнорується, якщо `state_reason` не має значення `duplicate`."
+          "source": "The ID of the issue that this issue duplicates, used when marking this issue as a duplicate with `status: Duplicate` or `state_reason: duplicate`. The issue must exist and be accessible to the authenticated user.",
+          "message": "ID початкового завдання під час позначення цього завдання як дубліката за допомогою `status: Duplicate` або `state_reason: duplicate`. Завдання має існувати й бути доступним автентифікованому користувачеві."
         },
         "app.R2l0aHVi.action.aXNzdWVzLXVwZGF0ZQ.option.aXNzdWVfZmllbGRfdmFsdWVz.display_name": {
           "source": "Issue field values",
@@ -6126,6 +6126,86 @@
         "app.R2l0aHVi.action.bmV3X2NvbW1pdF9jb21tZW50.desc": {
           "source": "Fires when a comment is made directly on a commit.\n\nThis is a comment on a **commit**, not on an issue or in a pull request review - those are separate GitHub events this application does not subscribe to. The delivery carries the `comment`, with the `commit_id` it is attached to and, for a comment on a diff line, the `path` and `position`.",
           "message": "Спрацьовує, коли коментар залишено безпосередньо до коміту.\n\nЦе коментар до **коміту**, а не до завдання чи в огляді pull-запиту — це окремі події GitHub, на які ця програма не підписана. Надсилання містить `comment` разом із `commit_id`, до якого його прикріплено, а для коментаря до рядка diff — `path` та `position`."
+        },
+        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWZvci1hdXRoZW50aWNhdGVkLXVzZXI.option.aGFzaF9hbGdvcml0aG0.display_name": {
+          "source": "Hash algorithm",
+          "message": "Алгоритм хешування"
+        },
+        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWZvci1hdXRoZW50aWNhdGVkLXVzZXI.option.aGFzaF9hbGdvcml0aG0.short_desc": {
+          "source": "The hash algorithm to be used for this repository",
+          "message": "Алгоритм хешування для цього репозиторію"
+        },
+        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWZvci1hdXRoZW50aWNhdGVkLXVzZXI.option.aGFzaF9hbGdvcml0aG0.desc": {
+          "source": "The hash algorithm to be used for this repository.  This value cannot be changed after repository creation.\n\n- `sha1` - Use the SHA-1 hash algorithm.\n- `sha256` - Use the SHA-256 hash algorithm, which requires Git 2.30 or newer.\n\n> [!NOTE]\n> Repositories with the SHA-256 hash algorithm are in preview and subject to change.",
+          "message": "Алгоритм хешування для цього репозиторію. Після створення репозиторію його не можна змінити.\n\n- `sha1` — використовувати SHA-1.\n- `sha256` — використовувати SHA-256. Потрібен Git 2.30 або новіший.\n\n> [!NOTE]\n> Репозиторії із SHA-256 доступні для попереднього перегляду й можуть змінитися."
+        },
+        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWZvci1hdXRoZW50aWNhdGVkLXVzZXI.option.aGFzaF9hbGdvcml0aG0.allowed-value.c3RyaW5nOnNoYTE.display_name": {
+          "source": "sha1",
+          "message": "sha1"
+        },
+        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWZvci1hdXRoZW50aWNhdGVkLXVzZXI.option.aGFzaF9hbGdvcml0aG0.allowed-value.c3RyaW5nOnNoYTI1Ng.display_name": {
+          "source": "sha256",
+          "message": "sha256"
+        },
+        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWluLW9yZw.option.aGFzaF9hbGdvcml0aG0.display_name": {
+          "source": "Hash algorithm",
+          "message": "Алгоритм хешування"
+        },
+        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWluLW9yZw.option.aGFzaF9hbGdvcml0aG0.short_desc": {
+          "source": "The hash algorithm to be used for this repository",
+          "message": "Алгоритм хешування для цього репозиторію"
+        },
+        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWluLW9yZw.option.aGFzaF9hbGdvcml0aG0.desc": {
+          "source": "The hash algorithm to be used for this repository.  This value cannot be changed after repository creation.\n\n- `sha1` - Use the SHA-1 hash algorithm.\n- `sha256` - Use the SHA-256 hash algorithm, which requires Git 2.30 or newer.\n\n> [!NOTE]\n> Repositories with the SHA-256 hash algorithm are in preview and subject to change.",
+          "message": "Алгоритм хешування для цього репозиторію. Після створення репозиторію його не можна змінити.\n\n- `sha1` — використовувати SHA-1.\n- `sha256` — використовувати SHA-256. Потрібен Git 2.30 або новіший.\n\n> [!NOTE]\n> Репозиторії із SHA-256 доступні для попереднього перегляду й можуть змінитися."
+        },
+        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWluLW9yZw.option.aGFzaF9hbGdvcml0aG0.allowed-value.c3RyaW5nOnNoYTE.display_name": {
+          "source": "sha1",
+          "message": "sha1"
+        },
+        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWluLW9yZw.option.aGFzaF9hbGdvcml0aG0.allowed-value.c3RyaW5nOnNoYTI1Ng.display_name": {
+          "source": "sha256",
+          "message": "sha256"
+        },
+        "app.R2l0aHVi.action.cmVwb3MtbGlzdC1jb2xsYWJvcmF0b3Jz.option.cGVybWlzc2lvbg.allowed-value.c3RyaW5nOm1vZGVyYXRl.display_name": {
+          "source": "moderate",
+          "message": "moderate"
+        },
+        "app.R2l0aHVi.action.aXNzdWVzLWNyZWF0ZQ.option.c3RhdHVz.display_name": {
+          "source": "Status",
+          "message": "Статус"
+        },
+        "app.R2l0aHVi.action.aXNzdWVzLWNyZWF0ZQ.option.c3RhdHVz.short_desc": {
+          "source": "The initial status of the issue",
+          "message": "Початковий статус завдання"
+        },
+        "app.R2l0aHVi.action.aXNzdWVzLWNyZWF0ZQ.option.c3RhdHVz.desc": {
+          "source": "The initial status of the issue. Can be `Draft`, `Backlog`, `Todo`, `In progress`, or `In review`. If omitted, the issue starts in `Backlog`. If you do not have permission to set the status, the supplied value is ignored and the issue starts in `Backlog`. Cannot be `null` or an empty string. Ignored when issue statuses aren't available in the repository. Issue statuses are in public preview and subject to change.",
+          "message": "Початковий статус завдання. Можливі значення: `Draft`, `Backlog`, `Todo`, `In progress` або `In review`. Якщо пропустити, використовується `Backlog`. Без дозволу значення ігнорується й установлюється `Backlog`. Не можна вказати `null` або порожній рядок. Якщо статуси завдань недоступні в репозиторії, значення ігнорується. Функція доступна для публічного попереднього перегляду й може змінитися."
+        },
+        "app.R2l0aHVi.action.aXNzdWVzLWNyZWF0ZQ.option.cGFyZW50X2lzc3VlX2lk.display_name": {
+          "source": "Parent issue ID",
+          "message": "ID батьківського завдання"
+        },
+        "app.R2l0aHVi.action.aXNzdWVzLWNyZWF0ZQ.option.cGFyZW50X2lzc3VlX2lk.short_desc": {
+          "source": "The id of the parent issue to add this issue to as a sub-issue",
+          "message": "ID завдання, до якого це завдання буде додано як підзавдання"
+        },
+        "app.R2l0aHVi.action.aXNzdWVzLWNyZWF0ZQ.option.cGFyZW50X2lzc3VlX2lk.desc": {
+          "source": "The id of the parent issue to add this issue to as a sub-issue. _NOTE: Only users with triage access to both the parent issue's repository and this repository can set the parent issue._",
+          "message": "ID завдання, до якого це завдання буде додано як підзавдання. _Примітка: лише користувачі з правом сортування в обох репозиторіях можуть установити батьківське завдання._"
+        },
+        "app.R2l0aHVi.action.aXNzdWVzLXVwZGF0ZQ.option.c3RhdHVz.display_name": {
+          "source": "Status",
+          "message": "Статус"
+        },
+        "app.R2l0aHVi.action.aXNzdWVzLXVwZGF0ZQ.option.c3RhdHVz.short_desc": {
+          "source": "The status to give the issue",
+          "message": "Статус для призначення завданню"
+        },
+        "app.R2l0aHVi.action.aXNzdWVzLXVwZGF0ZQ.option.c3RhdHVz.desc": {
+          "source": "The status to give the issue. Can be `Draft`, `Backlog`, `Todo`, `In progress`, `In review`, `Done`, `Not planned`, or `Duplicate`. If omitted, the current status is preserved unless `state` or `state_reason` changes. Setting a status also updates `state` and `state_reason` as needed. If provided, `state` and `state_reason` must be consistent with the requested status. Changing the status to `Duplicate` requires `duplicate_issue_id`. Cannot be `null` or an empty string. The status and other applied field changes are saved together. If the status cannot be saved, those field changes are rolled back. Ignored when issue statuses aren't available in the repository. Issue statuses are in public preview and subject to change.",
+          "message": "Статус для призначення завданню. Можливі значення: `Draft`, `Backlog`, `Todo`, `In progress`, `In review`, `Done`, `Not planned` або `Duplicate`. Якщо пропустити, статус зберігається, доки не зміниться `state` або `state_reason`. Установлення статусу за потреби оновлює `state` і `state_reason`. Якщо вказано `state` і `state_reason`, вони мають відповідати бажаному статусу. Для `Duplicate` потрібен `duplicate_issue_id`. Не можна вказати `null` або порожній рядок. Статус і зміни інших полів зберігаються разом. Якщо статус не вдається зберегти, зміни скасовуються. Якщо статуси недоступні в репозиторії, значення ігнорується. Функція доступна для публічного попереднього перегляду й може змінитися."
         }
       }
     }

@@ -34,7 +34,7 @@
 %requires QoreRagTypes
 
 module FireworksRestClient {
-    version = "1.4";
+    version = "1.5";
     desc = "user module for calling Fireworks AI REST services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -120,6 +120,10 @@ printf("%Y\n", ans.body);
     variables.
 
     @section FireworksRestClientRelnotes Release Notes
+
+    @subsection FireworksRestClientv1_5 FireworksRestClient v1.5
+    - @ref QoreRagUtils::FireworksEmbedder "FireworksEmbedder" sends more than 2048 texts, the most that the service
+      takes in one request, in several requests
 
     @subsection FireworksRestClientv1_4 FireworksRestClient v1.4
     - what \c FireworksEmbedder makes for the first request belongs to the code that created the object, so that an
@@ -460,6 +464,11 @@ public class FireworksEmbedder inherits AbstractEmbedder, HttpClientIo::Abstract
     public {
         const DefaultModel = "accounts/fireworks/models/qwen3-embedding-8b";
         const Backend = "fireworks";
+
+        #! The most texts that Fireworks takes in one request
+        /** See https://docs.fireworks.ai/api-reference/creates-an-embedding-vector-representing-the-input-text
+        */
+        const MaxTextsPerRequest = 2048;
     }
 
     private {
@@ -487,18 +496,38 @@ public class FireworksEmbedder inherits AbstractEmbedder, HttpClientIo::Abstract
         return rv[0];
     }
 
+    #! Encodes a batch of texts into vectors
+    /** More than @ref MaxTextsPerRequest texts are sent in several requests, one after the other, which share the time
+        budget of the call (\c retry_timeout, see @ref AbstractEmbedder); if one of them fails, the call fails with its
+        error and returns no vectors
+
+        @param texts the input texts
+        @param opts optional per-call options; see @ref AbstractEmbedder::encodeBatch()
+
+        @return the vectors in the order of the texts
+    */
     list<list<float>> encodeBatch(list<string> texts, *hash<auto> opts) {
         if (!texts) {
             return ();
         }
         opts = embedderRequestOptions(config, opts, Backend);
+        FireworksRestClient::FireworksRestClientIo client = pickRestClient(opts);
+        list<list<float>> result = ();
+        for (int i = 0; i < texts.size(); i += MaxTextsPerRequest) {
+            result += encodeRequest(client, texts[i .. i + MaxTextsPerRequest - 1], opts);
+        }
+        return result;
+    }
 
+    #! Encodes the texts of one request
+    private list<list<float>> encodeRequest(FireworksRestClient::FireworksRestClientIo client, list<string> texts,
+            hash<auto> opts) {
         hash<auto> body = {
             "model": model_name,
             "input": texts,
         };
 
-        hash<auto> resp = pickRestClient(opts).restPostWithRetry("/embeddings", body,
+        hash<auto> resp = client.restPostWithRetry("/embeddings", body,
             NOTHING, opts._embedder_retry_policy);
 
         *list<auto> data = resp.body.data;

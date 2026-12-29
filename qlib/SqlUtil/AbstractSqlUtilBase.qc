@@ -223,8 +223,8 @@ string desc = AbstractSqlUtilBase::makeDatasourceDesc(ds);
 
         @return a key made from the driver name, the user name, the database name, the host and the port of the
         datasource: <tt><em>driver</em>:<em>user</em>\@<em>db</em>[%<em>host</em>][:<em>port</em>]</tt>, where each
-        \c "\\", \c ":", \c "@" and \c "%" in the driver name, the user name, the database name and the host is
-        escaped with a \c "\\", so that two connections that differ in any of them never get the same key
+        <tt>\\</tt>, \c ":", \c "@" and \c "%" in the driver name, the user name, the database name and the host is
+        escaped with a <tt>\\</tt>, so that two connections that differ in any of them never get the same key
 
         @note the key contains the user name and the database name, so it must not be shown in exception messages or
         logs; use makeDatasourceDesc() for messages

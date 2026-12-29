@@ -26,6 +26,8 @@ class DropsSensitiveConnection inherits AbstractConnection {
     public {
         #! the option whose sensitive flag the connection drops
         static string option = "api_token";
+        #! the sensitive entries of the option that the connection declares
+        static *hash<SensitiveEntriesInfo> entries;
         #! if the connection drops the flag; False: it keeps the flag that the registered scheme declares
         static bool drop = True;
     }
@@ -43,6 +45,7 @@ class DropsSensitiveConnection inherits AbstractConnection {
         if (DropsSensitiveConnection::drop) {
             rv.options{DropsSensitiveConnection::option}.sensitive = False;
         }
+        rv.options{DropsSensitiveConnection::option}.sensitive_entries = DropsSensitiveConnection::entries;
         return rv;
     }
 
@@ -184,16 +187,20 @@ class ConnectionSchemeSensitiveOptionsTest inherits QUnit::Test {
         addTestCase("the name rule", \nameRuleTest());
         addTestCase("the type rule", \typeRuleTest());
         addTestCase("the declarations of options", \optionsTest());
+        addTestCase("hashes of headers and cookies", \headerRuleTest());
         addTestCase("a test scheme with an unmarked credential option fails the guard", \unmarkedSchemeTest());
         addTestCase("a connection that drops the sensitive flag fails the guard", \droppedFlagTest());
         addTestCase("a connection that drops the sensitive flag of an option with a plain name fails the guard",
             \droppedPlainFlagTest());
+        addTestCase("a connection that does not declare the sensitive entries of an option",
+            \droppedEntriesTest());
         addTestCase("a scheme whose connection cannot be created fails the guard", \noCreateTest());
         addTestCase("one failing scheme does not stop the others", \failingSchemeTest());
         addTestCase("every option hash of a data provider is checked", \providerOptionsTest());
         addTestCase("the options that a connection shows", \shownOptionsTest());
         addTestCase("the qlib connection schemes", \qlibSchemesTest());
         addTestCase("the qlib data provider factories", \qlibFactoriesTest());
+        addTestCase("the declarations of client options, proxies and flags", \qlibDeclarationsTest());
         addTestCase("the datasource option of the database data providers", \datasourceOptionsTest());
         set_return_value(main());
     }
@@ -354,6 +361,37 @@ class ConnectionSchemeSensitiveOptionsTest inherits QUnit::Test {
         AbstractConnection conn = new DropsSensitiveConnection({"name": "x", "desc": "x",
             "url": "audit-drop://localhost", "opts": {"api_token": "SECRET"}});
         assertEq("SECRET", conn.getInfo().opts.api_token);
+    }
+
+    droppedEntriesTest() {
+        # the registered scheme declares which entries of the option are sensitive
+        DropsSensitiveConnection::option = "extra";
+        on_exit DropsSensitiveConnection::option = "api_token";
+        on_exit remove DropsSensitiveConnection::entries;
+        hash<ConnectionSchemeInfo> info = getTestSchemeInfo(Class::forName("DropsSensitiveConnection"),
+            {"extra": False});
+        info.options.extra.sensitive_entries = SensitiveOptionEntries::NamedHttpHeaderEntries;
+
+        # the connection declares nothing, or something else
+        foreach auto entries in ((NOTHING, SensitiveOptionEntries::HttpHeaderEntries)) {
+            DropsSensitiveConnection::entries = entries;
+            list<hash<SensitiveOptionFinding>> findings =
+                ConnectionSchemeOptionAudit::checkScheme("audit-drop", info);
+            assertEq(1, findings.size());
+            assertEq("extra", findings[0].option);
+            assertEq("connection", findings[0].source);
+            assertRegex("registered scheme declares which of its entries are sensitive", findings[0].reason);
+        }
+
+        # the connection declares the same
+        DropsSensitiveConnection::entries = SensitiveOptionEntries::NamedHttpHeaderEntries;
+        assertEq((), ConnectionSchemeOptionAudit::checkScheme("audit-drop", info));
+
+        # the connection declares the option sensitive as a whole
+        remove DropsSensitiveConnection::entries;
+        DropsSensitiveConnection::drop = False;
+        on_exit DropsSensitiveConnection::drop = True;
+        assertEq((), ConnectionSchemeOptionAudit::checkScheme("audit-drop", info));
     }
 
     droppedPlainFlagTest() {
@@ -580,6 +618,87 @@ class ConnectionSchemeSensitiveOptionsTest inherits QUnit::Test {
         list<hash<SensitiveOptionFinding>> findings = SensitiveOptionAudit::checkDataProviderFactories(filter);
         assertGt(50, checked);
         assertEq((), (map sprintf("%s (%s): %s: %s", $1.owner, $1.source, $1.option, $1.reason), findings));
+    }
+
+    headerRuleTest() {
+        # any entry of a hash of headers or cookies can be a credential, so the option must say which ones are
+        foreach string name in ("headers", "ping_headers", "requestHeaders", "header", "hdr", "cookies") {
+            foreach auto type in (("hash", "*hash", "hash<auto>", ("string", "hash"), "any", "auto",
+                AutoHashOrNothingType)) {
+                # the types of data providers are objects of the DataProvider module
+                auto t = type instanceof Type ? AbstractDataProviderType::get(type) : type;
+                hash<auto> opts = {name: {"type": t, "desc": "x"}};
+                list<hash<SensitiveOptionFinding>> findings = SensitiveOptionAudit::checkOptions("own", "src", opts);
+                assertEq((name,), (map $1.option, findings), sprintf("%s: %y", name, type));
+                assertRegex("sensitive", findings[0].reason);
+
+                # declared as a whole or allowed
+                assertEq((), SensitiveOptionAudit::checkOptions("own", "src",
+                    {name: opts{name} + {"sensitive": True}}));
+                # declared by its entries: not enough for cookies, whose name says that all of them are credentials
+                assertEq(name == "cookies" ? (name,) : (), (map $1.option, SensitiveOptionAudit::checkOptions("own",
+                    "src", {name: opts{name} + {"sensitive_entries": SensitiveOptionEntries::HttpHeaderEntries}})),
+                    name + ": entries");
+                assertEq((), SensitiveOptionAudit::checkOptions("own", "src", opts, {name: "a reason"}));
+            }
+        }
+        # the rule for the options of a client does not find the headers
+        assertRegex("client-options.*http-headers", SensitiveOptionAudit::checkOptions("own", "src", {"headers": {
+            "type": "hash", "sensitive_entries": SensitiveOptionEntries::ClientOptionEntries}})[0].reason);
+        # the reason says what is missing
+        assertRegex("sensitive_entries", SensitiveOptionAudit::checkOptions("own", "src",
+            {"headers": {"type": "hash"}})[0].reason);
+
+        # neither the titles of columns nor names in which the word is only a part are hashes of headers
+        assertEq((), SensitiveOptionAudit::checkOptions("own", "src", {
+            "headers": {"type": AbstractDataProviderType::get(new Type("softlist<string>"))},
+            "header_lines": {"type": "int"},
+            "headerless": {"type": "hash"},
+            "options": {"type": "hash"},
+        }));
+        assertFalse(SensitiveOptionAudit::isHeaderOption("headers"), "no declaration");
+    }
+
+    qlibDeclarationsTest() {
+        # the options of clients that a data provider gives to the client that it creates declare their entries
+        list<string> mods = loadModules(getQlibModules("registerFactory"));
+        hash<string, bool> mod_set = map {$1: True}, mods;
+        int clients = 0;
+        int proxies = 0;
+        list<string> missing = ();
+        foreach string name in (sort(DataProvider::listFactories() ?? ())) {
+            AbstractDataProviderFactory factory = DataProvider::getFactoryEx(name);
+            if (!mod_set{Class::getClass(factory).getModuleName()}) {
+                continue;
+            }
+            foreach hash<auto> i in (factory.getInfo().provider_info.constructor_options.pairIterator()) {
+                if (i.key =~ /client_options$/) {
+                    ++clients;
+                    if (i.value.sensitive_entries.rule != SensitiveOptionEntries::RuleClientOptions
+                        && !i.value.sensitive) {
+                        missing += name + ": " + i.key;
+                    }
+                } else if (i.key == "proxy") {
+                    ++proxies;
+                    if (!i.value.sensitive) {
+                        missing += name + ": " + i.key;
+                    }
+                }
+            }
+        }
+        assertEq((), missing);
+        assertGt(50, clients);
+        assertGt(0, proxies);
+
+        # a flag is no credential: it is shown (it was declared sensitive by mistake)
+        load_module("Pop3Client");
+        hash<auto> pop3 = ConnectionSchemeCache::getSchemeEx("pop3").options;
+        assertFalse(pop3.tls.sensitive);
+        assertTrue(pop3.token.sensitive);
+        load_module("Pop3ClientDataProvider");
+        hash<auto> opts = Class::forName("Pop3ClientDataProvider::Pop3ClientDataProviderBase")
+            .getConstant("ConstructorOptions").getValue();
+        assertFalse(opts.tls.sensitive);
     }
 
     datasourceOptionsTest() {

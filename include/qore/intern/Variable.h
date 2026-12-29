@@ -1616,6 +1616,9 @@ private:
     //! setWeakSourceResolution()): an element that does not exist (also an index beyond the start of a list) is no
     //! lvalue, without an exception, as an rvalue read of it gives no value (qore#7242)
     bool weak_source_resolution : 1 = false;
+    //! set when the source of the weak assignment is a weak reference that code that a sandbox governs made: the one
+    //! that is stored is made from it (see lockWeakAssignmentSource(), qore#9599); kept for the retries of the store
+    bool weak_source_sandbox_made : 1 = false;
     //! set when the lvalue rejected the value an operation converted for it; see ~LValueHelper()
     bool write_rejected : 1 = false;
     //! set when a member lvalue with a write-back was changed
@@ -1706,6 +1709,11 @@ private:
         //! value that the write stores holds no list or hash that a weak reference designates, and the lists and hashes
         //! that weak references in it designate are marked (qore#9701); no work of the destructor
         ColdLentPath = 4096,
+        //! the new container has several alternatives, to be resolved by the next step or store
+        ColdUnionChoice = 8192,
+        //! the value to assign to a local variable is stored without the share copy (keepWeakContainer()); no work of
+        //! the destructor (qore#9670)
+        KeepWeakContainer = 16384,
         //! the work of the destructor with the lvalue's locks held: the bits above, tested with one instruction
         ColdLockedWork = ColdVivified | ColdRegisteredWrite | ColdRegisteredCell | ColdWeakWriteLocked,
         //! the work of the destructor after the locks: the bits above, tested with one instruction
@@ -1715,6 +1723,9 @@ private:
         BindRetryEnabled = 4,
         //! bind_retry was given by the store site (setBindRetry()); no work of the destructor (qore#7391)
         BindRetryGiven = 8,
+        //! the local variable that the helper was made for holds a reference (noteLocalReference()); no work of the
+        //! destructor (qore#9670)
+        LocalHoldsReference = 32768,
         //! bind_retry is valid
         BindRetrySet = ColdBindRetryAllocated | BindRetryGiven,
     };
@@ -1749,11 +1760,16 @@ private:
     //! the container that values are removed from; set by startContainerRemoval()
     const AbstractQoreNode* removal_container = nullptr;
 
+    //! Creates a list for an indexed write, preserving a union slot for rollback (qore#9993)
+    DLLLOCAL QoreListNode* vivifyList(size_t index);
+    DLLLOCAL void trackUnionContainer(const QoreUnionTypeInfo* alternatives);
+    DLLLOCAL int selectUnionContainer(const QoreValue* value, qore_type_t next);
+
     //! an entry created while navigating to the lvalue target
     /** a container entry (a hash key or list elements) or a container created for an lvalue slot that had no
         value.  A rejected assignment removes these in reverse order, so that the entries created to reach the
-        target do not outlive it.  A container created in place of a value of another type is not recorded, since
-        that value was already released to make room for it and cannot be restored.
+        target do not outlive it.  When an indexed write replaces another alternative of a union with a
+        list, keep the previous value for rollback too.
     */
     struct VivifiedEntry {
         //! the hash that received a new key, if any
@@ -1768,6 +1784,12 @@ private:
         QoreLValueGeneric* slot_val = nullptr;
         //! the value slot that received a new container, if any
         QoreValue* slot_qv = nullptr;
+        //! restore a newly created union member if its operation fails (even after selection)
+        bool rollback_on_error = false;
+        //! the choices for the first store into this container, consumed before descending
+        const QoreUnionTypeInfo* alternatives = nullptr;
+        //! the alternative replaced by a container in a union slot (qore#9993)
+        std::unique_ptr<ValueHolder> previous;
     };
     typedef std::vector<VivifiedEntry> vivvec_t;
     vivvec_t vivified;
@@ -2378,6 +2400,28 @@ public:
         cold_flags |= BindRetryEnabled;
     }
 
+    //! a container that a weak reference designates is assigned to the local variable as it is, not as a copy
+    /** For the store of the value of a += of the local (QoreIRAddAssignValue): the operation has already copied it if
+        the local takes a copy (qore_rt_add_assign_stored_value()), and a use of the value holds a reference to it,
+        which would make it look shared (qore#9670)
+    */
+    DLLLOCAL void keepWeakContainer() {
+        cold_flags |= KeepWeakContainer;
+    }
+
+    //! the local variable that the helper was made for holds a reference: the helper designates another lvalue
+    DLLLOCAL void noteLocalReference() {
+        cold_flags |= LocalHoldsReference;
+    }
+
+    //! returns true if the local variable that the helper was made for holds a reference
+    /** A value converted for the type of the variable itself has not been checked for the lvalue assigned then: a
+        destructor that the operation ran can have assigned the reference after the conversion (qore#9670)
+    */
+    DLLLOCAL bool localHoldsReference() const {
+        return cold_flags & LocalHoldsReference;
+    }
+
     //! returns true if the store failed because its check recorded references to bind (see enableBindRetry())
     /** Tested only after assign() (or the operation that assigns) failed; the retry is allocated only then
     */
@@ -2881,9 +2925,8 @@ public:
     //! records the declared type of a reference that was resolved on the path and names the current value (qore#6435)
     DLLLOCAL void noteReferenceType(const QoreTypeInfo* ti);
 
-    //! returns true if a slot that navigation added to a list whose element type does not take NOTHING still holds
-    //! NOTHING: such a list cannot hold NOTHING (qore#6435); defined inline in Variable.cpp, so only usable there
-    DLLLOCAL inline bool vivifiedTypedListHole() const;
+    //! A list hole, unresolved union or failed creation must not outlive the operation.
+    DLLLOCAL inline bool incompleteVivification() const;
 
     //! Enters the Program of a reference that the lvalue is reached through until the lvalue has been used
     /** The Program's teardown waits until the helper is destroyed, so that it cannot release the variable while the

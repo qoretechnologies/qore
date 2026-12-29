@@ -676,6 +676,7 @@ class CiConfigTest(unittest.TestCase):
             body,
             r"rules:\n\s+- if: \$CI_PIPELINE_SOURCE == \"merge_request_event\"\n\s+when: never\n"
             r"\s+- if: \$QORE_CI_NIGHTLY == \"security\"\n\s+when: never\n"
+            r"\s+- if: \$QORE_CI_NIGHTLY == \"vendor-api\"\n\s+when: never\n"
             r"\s+- when: always\b",
         )
         for job, _ in cbw.BUILD_JOBS.values():

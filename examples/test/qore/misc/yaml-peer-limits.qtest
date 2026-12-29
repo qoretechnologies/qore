@@ -601,6 +601,10 @@ const ReaderAllowlist = {
     "qlib/AsyncApi.qm": {
         "return parse_yaml(s);": {"count": 1, "reason": NoStringReason},
     },
+    "qlib/CommandLineValues.qm": {
+        "case \"yaml\": return parse_yaml(read_text(text));": {"count": 1,
+            "reason": "file or URL that the user of a tool names on its command line"},
+    },
     "qlib/OpenApi3.qm": {
         "return parse_yaml(s);": {"count": 1, "reason": NoStringReason},
     },
@@ -640,8 +644,6 @@ const ReaderAllowlist = {
         "auto parsed = parse_yaml(content);": {"count": 1, "reason": "local file with a data schema"},
     },
     "qlib/Util.qm": {
-        "case \"yaml\": return parse_yaml(get_string_file_data(value));": {"count": 1,
-            "reason": "file or URL that the author of the string with the placeholder has selected"},
         "return parse_yaml(arg);": {"count": 2, "reason": "command-line argument of the user"},
     },
     "qlib/YamlDocumentDataProvider/YamlDocumentReadDataProvider.qc": {

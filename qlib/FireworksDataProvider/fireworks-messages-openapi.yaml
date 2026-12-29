@@ -12,7 +12,7 @@ paths:
       description: "**Anthropic-compatible endpoint.**\n\nSend a structured list of input messages with text and/or image content, and the model will generate the next message in the conversation.\n\nThe Messages API can be used for either single queries or stateless multi-turn conversations.\n\n**Fireworks Quickstarts:**\n- [Serverless Quickstart](/getting-started/quickstart)\n- [Deployments Quickstart](/getting-started/ondemand-quickstart)"
       operationId: "messages_post"
       responses:
-        200:
+        "200":
           description: "Message object."
           content:
             application/json:
@@ -694,6 +694,15 @@ components:
           description: "Whether to incrementally stream the response using server-sent events.\n\nSee [streaming](/guides/querying-text-models) for details."
           title: "Stream"
           type: "boolean"
+        service_tier:
+          type: "string"
+          enum:
+          - "auto"
+          - "standard_only"
+          - "priority"
+          - "spot"
+          title: "Service Tier"
+          description: "The service tier to use for the request. Set \"priority\" for Priority tier or \"spot\" for Spot."
         system:
           anyOf:
           - type: "string"

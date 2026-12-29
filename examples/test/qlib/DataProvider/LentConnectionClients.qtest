@@ -1,0 +1,90 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes of its own binary started without an execution mode, whose sandboxed Programs set their own execution modes
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires HttpServer
+%requires HttpServerUtil
+%requires Mime
+%requires ../../TestInterpreter.qm
+
+%exec-class LentConnectionClientsTest
+
+#! Serves the card of an A2A agent
+class CardHandler inherits AbstractHttpRequestHandler {
+    hash<auto> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return <HttpHandlerResponseInfo>{
+            "code": 200,
+            "hdr": {"Content-Type": MimeTypeJson},
+            "body": "{\"name\": \"test\", \"description\": \"test\", \"version\": \"1.0\", "
+                "\"url\": \"http://127.0.0.1/\", \"capabilities\": {}, \"skills\": []}",
+        };
+    }
+}
+
+#! Sandboxed code owns the client that a connection makes for it, but not one that the connection keeps
+/** ConnectionProvider reads \c QORE_CONNECTION_PROVIDERS from the environment of the process, so each check runs in a
+    process of its own with the test provider (lent-connection-clients), named so that it is loaded as a library module
+*/
+class LentConnectionClientsTest inherits QUnit::Test {
+    private {
+        HttpServer server();
+        string url;
+
+        const Modes = ("ast", "ir", "jit", "tiered");
+    }
+
+    constructor() : QUnit::Test("LentConnectionClients", "1.0", \ARGV) {
+        on_exit {
+            server.stop();
+        }
+        server.setDefaultHandler("card", new CardHandler());
+        url = sprintf("a2a://127.0.0.1:%d/",
+            server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port);
+
+        foreach string mode in (Modes) {
+            string m = mode;
+            addTestCase("a client that the connection makes, " + m, sub () { newClientTest(m); });
+            addTestCase("a client that the connection keeps, " + m, sub () { keptClientTest(m); });
+        }
+        set_return_value(main());
+    }
+
+    private newClientTest(string mode) {
+        foreach bool uncontrolled in ((False, True)) {
+            assertEq("set", run(mode, uncontrolled, "a2a", "a2a"), sprintf("uncontrolled: %y", uncontrolled));
+        }
+    }
+
+    private keptClientTest(string mode) {
+        foreach bool uncontrolled in ((False, True)) {
+            foreach string kind in (("a2a", "mcp")) {
+                assertEq("SANDBOX-OBJECT-ACCESS-ERROR", run(mode, uncontrolled, kind, kind + "-keeping"),
+                    sprintf("%s uncontrolled: %y", kind, uncontrolled));
+            }
+        }
+    }
+
+    #! Runs the check in a child process with the test provider and returns its result
+    private string run(string mode, bool uncontrolled, string kind, string name) {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        string dir = realpath(get_script_dir() + "lent-connection-clients");
+        string mod_dir = realpath(get_script_dir() + "../../../../qlib") + ":" + dir
+            + (ENV.QORE_MODULE_DIR ? ":" + ENV.QORE_MODULE_DIR : "");
+        string vars = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_MODULE_DIR=%s "
+            "LENT_TEST_A2A_URL=%s QORE_CONNECTION_PROVIDERS=LentClientConnectionProvider", quote(libqore_dir),
+            quote(libqore_dir), quote(libqore_dir), quote(mod_dir), quote(url));
+        return trim(backquote(sprintf("%s %s -b %s %s %s %s %s 2>&1", vars, quote(qore_bin), quote(dir + "/child.q"),
+            mode, uncontrolled ? "1" : "0", kind, name)));
+    }
+
+    private static string quote(string s) {
+        return "'" + replace(s, "'", "'\\''") + "'";
+    }
+}

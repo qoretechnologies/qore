@@ -1,0 +1,237 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    Tests that a RestHandler can take the argument "action" of a request as any other argument
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires HttpServer
+%requires RestHandler
+%requires json
+
+%exec-class RestHandlerActionArgumentTest
+
+#! Answers with the name of the method that was called, and with what it got
+class EchoRestClass inherits AbstractRestClass {
+    string name() {
+        return "echo";
+    }
+
+    hash<HttpHandlerResponseInfo> get(hash<auto> cx, *hash<auto> ah) {
+        return RestHandlerActionArgumentTest::answer("get", cx, ah);
+    }
+
+    hash<HttpHandlerResponseInfo> post(hash<auto> cx, *hash<auto> ah) {
+        return RestHandlerActionArgumentTest::answer("post", cx, ah);
+    }
+
+    hash<HttpHandlerResponseInfo> postOpened(hash<auto> cx, *hash<auto> ah) {
+        return RestHandlerActionArgumentTest::answer("postOpened", cx, ah);
+    }
+
+    hash<HttpHandlerResponseInfo> options(hash<auto> cx, *hash<auto> ah) {
+        return RestHandlerActionArgumentTest::answer("options", cx, ah);
+    }
+}
+
+#! A handler with methods of its own and one REST class
+class ActionHandler inherits RestHandler {
+    constructor() {
+        addClass(new EchoRestClass());
+    }
+
+    hash<HttpHandlerResponseInfo> post(hash<auto> cx, *hash<auto> ah) {
+        return RestHandlerActionArgumentTest::answer("root post", cx, ah);
+    }
+
+    hash<HttpHandlerResponseInfo> postOpened(hash<auto> cx, *hash<auto> ah) {
+        return RestHandlerActionArgumentTest::answer("root postOpened", cx, ah);
+    }
+}
+
+#! The same for messages whose field "action" has its own meaning
+class MessageHandler inherits ActionHandler {
+    bool usesActionArgument() {
+        return False;
+    }
+}
+
+class RestHandlerActionArgumentTest inherits QUnit::Test {
+    private {
+        #! The HTTP server of each handler
+        hash<string, object> servers;
+        hash<string, object> handlers;
+        hash<string, int> ports;
+    }
+
+    constructor() : Test("RestHandlerActionArgument", "1.0") {
+        addTestCase("by default the argument names the method", \defaultTest());
+        addTestCase("a message keeps its field", \messageTest());
+        addTestCase("the field has any type", \typeTest());
+        addTestCase("the argument in the query", \queryTest());
+        addTestCase("the path names the method as before", \pathTest());
+        addTestCase("a request with the method OPTIONS", \optionsTest());
+        addTestCase("a body that is read after the request is dispatched", \chunkedTest());
+        addTestCase("a call outside the HTTP server", \externalTest());
+
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        handlers = {"default": new ActionHandler(), "message": new MessageHandler()};
+        foreach hash<auto> i in (handlers.pairIterator()) {
+            HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("server", LoggerLevel::getLevelFatal())});
+            servers{i.key} = server;
+            server.setDefaultHandler("rest", i.value);
+            ports{i.key} = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        }
+    }
+
+    globalTearDown() {
+        map $1.stop(), servers.iterator();
+    }
+
+    #! What each method of this test answers
+    static hash<HttpHandlerResponseInfo> answer(string method, hash<auto> cx, *hash<auto> ah) {
+        return <HttpHandlerResponseInfo>{"code": 200, "body": {"method": method, "args": ah, "body": cx.body}};
+    }
+
+    #! Sends a request and returns the status and the answer
+    private hash<auto> send(string handler, string method, string path, auto body, *bool chunked) {
+        # listener-tls: plain-http - the test's own HTTP server on its plain loopback port
+        HTTPClient client({"url": sprintf("http://127.0.0.1:%d", ports{handler}), "timeout": 20s,
+            "connect_timeout": 20s, "error_passthru": True});
+        hash<auto> hdr = {"Accept": "application/json"};
+        if (exists body) {
+            hdr."Content-Type" = "application/json";
+        }
+        hash<auto> h;
+        if (chunked) {
+            list<string> parts = (make_json(body),);
+            h = client.sendWithSendCallback(*string sub () { return shift parts; }, method, path, hdr);
+        } else {
+            h = client.send(exists body ? make_json(body) : NOTHING, method, path, hdr);
+        }
+        *hash<auto> answer = h.status_code == 200 ? parse_json(h.body) : NOTHING;
+        return {"code": h.status_code, "text": h.body} + answer;
+    }
+
+    #! Checks that a method got the whole message
+    private check(string method, auto message, hash<auto> rv, string what) {
+        assertEq(200, rv.code, sprintf("%s: %y", what, rv.text));
+        assertEq(method, rv.method, what);
+        assertEq(message, rv.args, what + ": the arguments");
+        assertEq(message, rv.body, what + ": the body");
+    }
+
+    defaultTest() {
+        assertTrue(handlers."default".usesActionArgument());
+        foreach hash<auto> i in ({"/": "root postOpened", "/echo": "postOpened"}.pairIterator()) {
+            hash<auto> rv = send("default", "POST", i.key, {"action": "opened", "number": 7});
+            assertEq((200, i.value), (rv.code, rv.method), i.key);
+            assertEq({"number": 7}, rv.args, i.key);
+            rv = send("default", "POST", i.key + "?action=opened", {"number": 7});
+            assertEq((200, i.value, {"number": 7}), (rv.code, rv.method, rv.args), i.key);
+            # no method has this name
+            assertEq(501, send("default", "POST", i.key, {"action": "closed"}).code, i.key);
+            # and this is no name
+            assertEq(400, send("default", "POST", i.key, {"action": {"id": 1}}).code, i.key);
+        }
+    }
+
+    messageTest() {
+        assertFalse(handlers.message.usesActionArgument());
+        # also if there is a method with the name in the field: the sender does not choose it
+        foreach string action in ("closed", "opened", "", "x y/../z") {
+            hash<auto> message = {"action": action, "issue": {"action": "inner", "number": 7}};
+            check("root post", message, send("message", "POST", "/", message), sprintf("the handler, %y", action));
+            check("post", message, send("message", "POST", "/echo", message), sprintf("a REST class, %y", action));
+        }
+        # a list has no arguments
+        hash<auto> rv = send("message", "POST", "/", ({"action": "opened"}, {"action": "closed"}));
+        assertEq((200, "root post"), (rv.code, rv.method), rv.text);
+        assertEq(({"action": "opened"}, {"action": "closed"}), rv.body);
+    }
+
+    typeTest() {
+        foreach auto value in (({"id": 1}, 5, 0, 1.5, True, False, ("opened", "closed"), {}, ())) {
+            hash<auto!> message = {"id": 7};
+            message.action = value;
+            check("root post", message, send("message", "POST", "/", message), sprintf("the handler, %y", value));
+            check("post", message, send("message", "POST", "/echo", message), sprintf("a REST class, %y", value));
+        }
+    }
+
+    queryTest() {
+        hash<auto> rv = send("message", "GET", "/echo?action=opened&x=1", NOTHING);
+        assertEq((200, "get", {"action": "opened", "x": "1"}), (rv.code, rv.method, rv.args), rv.text);
+        # the query goes before the body, as for any other argument
+        rv = send("message", "POST", "/echo?action=opened", {"action": {"id": 1}, "x": 1});
+        assertEq((200, "post"), (rv.code, rv.method), rv.text);
+        assertEq({"action": "opened", "x": 1}, rv.args);
+        assertEq({"action": {"id": 1}, "x": 1}, rv.body);
+    }
+
+    pathTest() {
+        hash<auto> message = {"action": "closed", "number": 7};
+        check("root postOpened", message, send("message", "POST", "/opened", message), "the handler");
+        check("postOpened", message, send("message", "POST", "/echo/opened", message), "a REST class");
+        # no class and no method
+        assertEq(404, send("message", "POST", "/other", message).code);
+    }
+
+    optionsTest() {
+        hash<auto> rv = send("message", "OPTIONS", "/echo?action=opened", NOTHING);
+        assertEq((200, "options", {"action": "opened"}), (rv.code, rv.method, rv.args), rv.text);
+        rv = send("default", "OPTIONS", "/echo?action=opened&x=1", NOTHING);
+        assertEq((200, "options", {"x": "1"}), (rv.code, rv.method, rv.args), rv.text);
+    }
+
+    chunkedTest() {
+        hash<auto> message = {"action": "opened", "number": 7};
+        check("root post", message, send("message", "POST", "/", message, True), "the handler");
+        check("post", message, send("message", "POST", "/echo", message, True), "a REST class");
+    }
+
+    externalTest() {
+        hash<auto> message = {"action": {"id": 1}, "number": 7};
+        MessageHandler handler = handlers.message;
+        foreach hash<auto> i in ({"": "root post", "echo": "post"}.pairIterator()) {
+            hash<auto> rv = handler.handleExternalRequest("POST", i.key, message);
+            assertEq({"method": i.value, "args": message, "body": message}, rv);
+            rv = handler.handleExternalRequest("POST", i.key + "?action=opened", {"number": 7});
+            assertEq((i.value, {"action": "opened", "number": 7}), (rv.method, rv.args));
+            rv = handler.handleExternalRequest("POST", i.key + "/opened", message);
+            assertEq((i.value + "Opened", message), (rv.method, rv.args));
+        }
+        ActionHandler old = handlers."default";
+        assertEq("root postOpened", old.handleExternalRequest("POST", "?action=opened", {"number": 7}).method);
+        assertThrows("INVALID-REST-ARGS", "not assigned to a string", \old.handleExternalRequest(),
+            ("POST", "echo", message));
+    }
+}

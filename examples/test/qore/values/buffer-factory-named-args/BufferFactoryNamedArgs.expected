@@ -1,0 +1,22 @@
+filled_rev=[7, 7, 7]
+filled_fwd=[7, 7, 7]
+filled_mix=[7, 7, 7]
+sized_named=[0, 0, 0]
+filled_str=["hi", "hi"]
+filled_null=[null, null, null]
+eval_val=[7, 7, 7] order=["value", "size"]
+invoke_filled=[11, 11]
+inst_default=[7, 7, 7]
+static_default=[9, 9]
+hashdecl_default=[7, 7, 7]
+global_init=[5, 5, 5, 5]
+neg_new_hash=PARSE-TYPE-ERROR
+neg_new_hd=PARSE-TYPE-ERROR
+neg_new_list=PARSE-TYPE-ERROR
+neg_new_buf=PARSE-TYPE-ERROR
+neg_vrn_hash=PARSE-TYPE-ERROR
+neg_vrn_hd=PARSE-TYPE-ERROR
+neg_vrn_list=PARSE-TYPE-ERROR
+neg_vrn_buf=PARSE-EXCEPTION
+neg_filled_unknown=PARSE-TYPE-ERROR
+neg_sized_unknown=PARSE-TYPE-ERROR

@@ -1,0 +1,494 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%prepend-module-path "${SCRIPT_DIR}"
+%requires QUnit
+%requires SqlUtil
+%requires BulkSqlUtil
+%requires FreetdsSqlUtil
+%requires DataProvider
+%requires ./MssqlTestIsolation.qm
+%requires ./TestRunIsolation.qm
+
+%try-module freetds
+%define NoFreetds
+%endtry
+
+%exec-class MssqlDatetimeOffsetBindsTest
+
+#! Dates for \c datetimeoffset columns are stored and compared as the instants that they are (issue #10364)
+/** The offline cases check the bound values with a driver that has the bind type and with one that does not.  The other
+    cases run when \c QORE_DB_CONNSTR_FREETDS is set for a SQL Server database; their connection has a time zone with
+    daylight saving time, as the local time of a repeated hour does not tell the instant.
+*/
+class MssqlDatetimeOffsetBindsTest inherits QUnit::Test {
+    public {
+        #! the first and the second 02:30 of 25 October 2026 in Prague
+        const First = 2026-10-25T00:30:00Z;
+        const Second = 2026-10-25T01:30:00Z;
+        const Summer = 2026-07-01T12:30:00.250Z;
+
+        const TableName = "dto_10364";
+        const KeyTableName = "dto_10364_key";
+
+        const Strategies = {
+            "auto": AbstractTable::UpsertAuto,
+            "insert first": AbstractTable::UpsertInsertFirst,
+            "update first": AbstractTable::UpsertUpdateFirst,
+            "select first": AbstractTable::UpsertSelectFirst,
+        };
+    }
+
+    private {
+        *Datasource ds;
+        string skip = "QORE_DB_CONNSTR_FREETDS is not set";
+        #! if the driver binds a date with the type "datetimeoffset"
+        bool binds_instants = False;
+        *Table table;
+        *Table key_table;
+    }
+
+    constructor() : Test("MssqlDatetimeOffsetBinds", "1.0", \ARGV) {
+        addTestCase("values are bound with their type", \offlineTyped());
+        addTestCase("a driver without the bind type gets the values as before", \offlineOlderDriver());
+        addTestCase("inserts", \insertTest());
+        addTestCase("updates", \updateTest());
+        addTestCase("upserts", \upsertTest());
+        addTestCase("upserts by a datetimeoffset key", \upsertKeyTest());
+        addTestCase("upserts without MERGE", \upsertWithoutMergeTest());
+        addTestCase("bulk operations", \bulkTest());
+        addTestCase("where clauses", \whereTest());
+        addTestCase("expressions", \expressionTest());
+        addTestCase("a table lent to restricted code", \lentTableTest());
+        addTestCase("a serialized table", \serializationTest());
+        addTestCase("an older driver works as before", \olderDriverTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+%ifndef NoFreetds
+        if (!ENV.QORE_DB_CONNSTR_FREETDS) {
+            return;
+        }
+        try {
+            hash<auto> config = parse_datasource(MssqlRunDatabase::getConnectionString(ENV.QORE_DB_CONNSTR_FREETDS,
+                "MssqlDatetimeOffsetBinds"));
+            config.options.timezone = "Europe/Prague";
+            Datasource d(config);
+            d.open();
+            ds = d;
+        } catch (hash<ExceptionInfo> ex) {
+            skip = sprintf("cannot connect to SQL Server: %s: %s", ex.err, ex.desc);
+            return;
+        }
+        ds.exec(sprintf("create table %s (id int not null primary key, c datetimeoffset(6) null, k datetime2(6) null)",
+            TableName));
+        ds.exec(sprintf("create table %s (c datetimeoffset(0) not null primary key, id int null)", KeyTableName));
+        ds.commit();
+        table = new Table(ds, TableName);
+        key_table = new Table(ds, KeyTableName);
+        try {
+            ds.selectRow("select %v as d", {"type": "datetimeoffset", "value": Summer});
+            binds_instants = True;
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "TDS-BIND-ERROR") {
+                rethrow;
+            }
+        }
+        ds.rollback();
+%else
+        skip = "no freetds module";
+%endif
+    }
+
+    globalTearDown() {
+        if (ds) {
+            ds.rollback();
+            delete table;
+            delete key_table;
+            delete ds;
+        }
+        MssqlRunDatabase::teardown();
+    }
+
+    #! Skips the case without a database or with a driver that does not have the bind type, else empties the tables
+    private setupRows(bool older = False) {
+        if (!ds) {
+            TestRun::skipOrFail(skip);
+        }
+        if (binds_instants == older) {
+            testSkip(older ? "the driver has the bind type" : "the driver does not have the bind type");
+        }
+        ds.exec("delete from " + TableName);
+        ds.exec("delete from " + KeyTableName);
+        # the rows are written without SqlUtil and without a bound date
+        map ds.exec("insert into " + TableName + " (id, c, k) values (%v, %v, %v)", $# + 1, instantText($1), $1),
+            (First, Second, Summer);
+        ds.exec("insert into " + TableName + " (id) values (4)");
+    }
+
+    private static string instantText(date d) {
+        return d.format("YYYY-MM-DD HH:mm:SS.us Z");
+    }
+
+    #! Returns the instants in the table by ID, read as text in UTC, or @ref nothing if there are no rows
+    private *hash<string, *date> instants(string name = TableName) {
+        *hash<auto> h = ds.select(sprintf("select id, convert(varchar(40), convert(datetime2(6), switchoffset(c, 0)), "
+            "121) t from %s order by id", name));
+        if (!h.id) {
+            return;
+        }
+        TimeZone utc("UTC");
+        return map {string(h.id[$#]): h.t[$#] ? utc.date(h.t[$#], "YYYY-MM-DD HH:mm:SS.us") : NOTHING}, h.id;
+    }
+
+    #! Returns the IDs of the rows found
+    private list<auto> ids(auto cond) {
+        return (map $1.id, table.selectRows({"columns": ("id",), "where": cond, "orderby": "id"})) ?? ();
+    }
+
+    private static hash<auto> typed(date d) {
+        return {"type": "datetimeoffset", "value": d};
+    }
+
+    private OffsetDatasource offline(bool has_type) {
+%ifdef NoFreetds
+        testSkip("freetds module unavailable");
+%endif
+        return new OffsetDatasource(has_type);
+    }
+
+    private static FreetdsTable offlineTable(AbstractDatasource ods) {
+        FreetdsTable t(ods, "t");
+        t.setupTable({
+            "columns": {
+                "id": {"native_type": "int", "notnull": True},
+                "c": {"native_type": "datetimeoffset"},
+                "k": {"native_type": "datetime2"},
+            },
+            "primary_key": {"name": "pk_t", "columns": ("id",)},
+        });
+        return t;
+    }
+
+    offlineTyped() {
+        OffsetDatasource ods = offline(True);
+        FreetdsTable t = MssqlDatetimeOffsetBindsTest::offlineTable(ods);
+        if (!ods.versionHasType()) {
+            testSkip("the freetds module is older than 1.6");
+        }
+        # only the value of the datetimeoffset column is given its type
+        t.insert({"id": 1, "c": First, "k": Second});
+        assertEq((1, typed(First), Second), ods.last().args);
+        assertEq(1, ods.asked, "the driver is asked once");
+        t.update({"c": Second, "k": First}, {"c": First});
+        assertEq((typed(Second), First, typed(First)), ods.last().args);
+        assertEq(1, ods.asked, "the driver is asked once");
+        # values that are no instants are bound as they are
+        t.insert({"id": 1, "c": NULL, "k": First});
+        assertEq((1, NULL, First), ods.last().args);
+        t.insert({"id": 1, "c": "2026-07-01 12:30:00 +00:00"});
+        assertEq((1, "2026-07-01 12:30:00 +00:00"), ods.last().args);
+        t.insert({"id": 1, "c": typed(Second)});
+        assertEq((1, typed(Second)), ods.last().args);
+        t.insert({"id": 1, "c": 1D});
+        assertEq((1, 1D), ods.last().args);
+        # the values of several rows
+        assertEq((typed(First), typed(Second), NULL), t.getRowBindArgs({"c": (First, Second, NULL)})[0]);
+        assertEq(((First, Second),), t.getRowBindArgs({"k": (First, Second)}));
+        # an SQL literal has the offset, too
+        assertRegex("c in \\(cast\\('2026-10-25 00:30:00.000000 \\+00:00' as datetimeoffset\\(6\\)\\)\\)",
+            t.getSelectSql({"where": {"c": op_in((First,))}}));
+    }
+
+    offlineOlderDriver() {
+        OffsetDatasource ods = offline(False);
+        FreetdsTable t = MssqlDatetimeOffsetBindsTest::offlineTable(ods);
+        t.insert({"id": 1, "c": First, "k": Second});
+        assertEq((1, First, Second), ods.last().args);
+        t.update({"c": Second}, {"c": First});
+        assertEq((Second, First), ods.last().args);
+        assertEq(((First, Second),), t.getRowBindArgs({"c": (First, Second)}));
+        assertEq(ods.versionHasType() ? 1 : 0, ods.asked, "the driver is asked once at most");
+        # another error is not taken for an older driver
+        ods.error = "TDS-EXEC-ERROR";
+        FreetdsTable t2 = MssqlDatetimeOffsetBindsTest::offlineTable(ods);
+        if (ods.versionHasType()) {
+            assertThrows("TDS-EXEC-ERROR", \t2.insert(), {"id": 1, "c": First});
+        }
+    }
+
+    insertTest() {
+        setupRows();
+        on_exit ds.rollback();
+        table.insert({"id": 11, "c": First, "k": Summer});
+        table.insert({"id": 12, "c": Second});
+        # several rows
+        table.insert({"id": (13, 14), "c": (First, Second)});
+        table.insertFromIterator(new ListIterator(({"id": 15, "c": First}, {"id": 16, "c": Second})));
+        table.insert({"id": 17, "c": NULL});
+        # a date with another offset is the same instant
+        table.insert({"id": 18, "c": 2026-10-24T20:30:00-04:00});
+        *hash<string, *date> h = instants();
+        assertEq({"11": First, "12": Second, "13": First, "14": Second, "15": First, "16": Second, "17": NOTHING,
+            "18": First}, h - ("1", "2", "3", "4"));
+        # a column without an offset takes the local time as before
+        assertEq({"c": First, "k": Summer}, table.selectRow({"columns": ("c", "k"), "where": {"id": 11}}));
+    }
+
+    updateTest() {
+        setupRows();
+        on_exit ds.rollback();
+        assertEq(1, table.update({"c": Summer}, {"c": Second}));
+        assertEq({"1": First, "2": Summer, "3": Summer, "4": NOTHING}, instants());
+        assertEq(1, table.del({"c": First}));
+        assertEq(("2", "3", "4"), keys instants());
+    }
+
+    upsertTest() {
+        foreach hash<auto> i in (Strategies.pairIterator()) {
+            setupRows();
+            on_exit ds.rollback();
+            table.upsert({"id": 1, "c": Second}, i.value);
+            table.upsert({"id": 2, "c": First}, i.value);
+            table.upsert({"id": 5, "c": Second}, i.value);
+            assertEq({"1": Second, "2": First, "3": Summer, "4": NOTHING, "5": Second}, instants(), i.key);
+        }
+        setupRows();
+        on_exit ds.rollback();
+        # an insert-only and an update-only upsert
+        code upsert = table.getUpsertClosure({"id": 1, "c": First}, AbstractTable::UpsertInsertOnly);
+        upsert({"id": 6, "c": Second});
+        upsert = table.getUpsertClosure({"id": 1, "c": First}, AbstractTable::UpsertUpdateOnly);
+        upsert({"id": 1, "c": Second});
+        assertEq({"1": Second, "2": Second, "3": Summer, "4": NOTHING, "6": Second}, instants());
+        table.update({"c": First}, {"id": 1});
+        # the value in the table is compared with the value given, not with the bound one
+        upsert = table.getUpsertClosure({"id": 1, "c": First}, AbstractTable::UpsertSelectFirst);
+        assertEq(AbstractTable::UR_Unchanged, upsert({"id": 1, "c": First}));
+        assertEq(AbstractTable::UR_Updated, upsert({"id": 1, "c": Second}));
+    }
+
+    upsertKeyTest() {
+        foreach hash<auto> i in (Strategies.pairIterator()) {
+            setupRows();
+            on_exit ds.rollback();
+            key_table.upsert({"c": First, "id": 1}, i.value);
+            key_table.upsert({"c": Second, "id": 2}, i.value);
+            # the key is rounded as the column stores it
+            key_table.upsert({"c": First + 100ms, "id": 3}, i.value);
+            assertEq({"2": Second, "3": First}, instants(KeyTableName), i.key);
+        }
+        setupRows();
+        on_exit ds.rollback();
+        key_table.insert({"c": (First, Second, Summer), "id": (1, 2, 3)});
+        assertEq(2, key_table.find({"c": Second}).id);
+        key_table.upsertFromIterator(new ListIterator(({"c": First, "id": 5}, {"c": Second, "id": 6})),
+            AbstractTable::UpsertAuto, {"delete_others": True});
+        assertEq({"5": First, "6": Second}, instants(KeyTableName));
+    }
+
+    upsertWithoutMergeTest() {
+        # the statements for a server without "merge"
+        foreach hash<auto> i in ((Strategies - "auto").pairIterator()) {
+            setupRows();
+            on_exit ds.rollback();
+            NoMergeTable t(ds, TableName);
+            t.upsert({"id": 1, "c": Second}, i.value);
+            t.upsert({"id": 2, "c": First}, i.value);
+            t.upsert({"id": 5, "c": Second}, i.value);
+            assertEq({"1": Second, "2": First, "3": Summer, "4": NOTHING, "5": Second}, instants(), i.key);
+
+            NoMergeTable kt(ds, KeyTableName);
+            kt.upsert({"c": First, "id": 1}, i.value);
+            kt.upsert({"c": Second, "id": 2}, i.value);
+            kt.upsert({"c": First, "id": 3}, i.value);
+            assertEq({"2": Second, "3": First}, instants(KeyTableName), i.key);
+            # rows with nothing but the key
+            foreach AbstractTable at in ((kt, key_table.getTable())) {
+                ds.exec("delete from " + KeyTableName);
+                map at.upsert({"c": $1}, i.value), (First, Second, First);
+                assertEq(2, ds.selectRow("select count(1) n from " + KeyTableName).n, i.key);
+                assertEq(1, ds.selectRow(sprintf("select count(1) n from %s where c = "
+                    "convert(datetimeoffset(0), '2026-10-25 01:30:00 +00:00')", KeyTableName)).n, i.key);
+            }
+        }
+    }
+
+    bulkTest() {
+        setupRows();
+        on_exit ds.rollback();
+        {
+            BulkInsertOperation op(table, {"block_size": 2});
+            map op.queueData({"id": 10 + $1, "c": $1 % 2 ? Second : First}), (1, 2, 3, 4, 5);
+            op.flush();
+        }
+        {
+            BulkUpsertOperation op(table, {"block_size": 2});
+            map op.queueData({"id": $1, "c": $1 % 2 ? Second : First}), (1, 2, 3, 4, 15, 16);
+            op.flush();
+        }
+        assertEq({"1": Second, "2": First, "3": Second, "4": First, "11": Second, "12": First, "13": Second,
+            "14": First, "15": Second, "16": First}, instants());
+        code update = table.getBulkUpdateClosure({"c": First}, {"id": 1});
+        assertEq(3, update({"c": (First, Second, NULL)}, {"id": (1, 2, 3)}));
+        assertEq({"1": First, "2": Second, "3": NOTHING}, instants(){("1", "2", "3")});
+        # by the instant
+        table.del({"id": op_gt(2)});
+        update = table.getBulkUpdateClosure({"id": 1}, {"c": First});
+        assertEq(2, update({"id": (21, 22)}, {"c": (First, Second)}));
+        assertEq({"21": First, "22": Second}, instants());
+    }
+
+    whereTest() {
+        setupRows();
+        on_exit ds.rollback();
+        assertEq((1,), ids({"c": First}));
+        assertEq((2,), ids({"c": Second}));
+        assertEq((1, 3), ids({"c": op_lt(Second)}));
+        assertEq((1, 3), ids({"c": op_le(First)}));
+        assertEq((2,), ids({"c": op_gt(First)}));
+        assertEq((2,), ids({"c": op_ge(Second)}));
+        assertEq((1, 2), ids({"c": op_between(First, Second)}));
+        assertEq((1, 3), ids({"c": op_in((First, Summer))}));
+        assertEq((2,), ids({"c": op_not(op_in((First, Summer)))}));
+        assertEq((1, 3), ids(wop_or({"c": First}, {"c": Summer})));
+        assertEq((4,), ids({"c": NULL}));
+        # a column without an offset is compared as before
+        assertEq((3,), ids({"k": Summer}));
+        # a column of a joined table
+        key_table.insert({"c": Second, "id": 7});
+        assertEq((2,), map $1.id, table.selectRows({"columns": ("t.id",), "alias": "t",
+            "join": join_inner(key_table, "kt", {"c": "c"}), "where": {"kt.c": Second}}));
+    }
+
+    expressionTest() {
+        setupRows();
+        on_exit ds.rollback();
+        hash<DataProviderFieldReference> f = <DataProviderFieldReference>{"field": "c"};
+        code exp = hash<DataProviderExpression> sub (string op, list<auto> args) {
+            return <DataProviderExpression>{"exp": op, "args": args};
+        };
+        assertEq((2,), ids(exp(DP_SEARCH_OP_EQ, (f, Second))));
+        assertEq((2,), ids(exp(DP_SEARCH_OP_EQ, (Second, f))));
+        assertEq((1, 3), ids(exp(DP_SEARCH_OP_LT, (f, Second))));
+        assertEq((1, 3), ids(exp(DP_SEARCH_OP_IN, (f, First, Summer))));
+        assertEq((1, 3), ids(exp(DP_SEARCH_OP_IN, (f, (First, Summer)))));
+        assertEq((3,), ids(exp(DP_OP_AND, (exp(DP_SEARCH_OP_IN, (f, (First, Summer))),
+            exp(DP_SEARCH_OP_NE, (f, First))))));
+        assertEq((1, 2), ids(exp(DP_SEARCH_OP_BETWEEN, (f, First, Second))));
+        assertEq((1,), ids(exp(DP_OP_AND, (exp(DP_SEARCH_OP_GE, (f, First)), exp(DP_SEARCH_OP_LT, (f, Second))))));
+    }
+
+    lentTableTest() {
+        setupRows();
+        on_exit ds.rollback();
+        foreach int opts in ((PO_NO_DATABASE, PO_NO_DATABASE | PO_NO_MODULES | PO_NO_REFLECTION, PO_LOCKDOWN)) {
+            # a new table: the restricted code is the first to give it a date
+            Table lent(ds, TableName);
+            Program p(PO_NEW_STYLE | opts);
+            p.parse("sub add(object t, int id, date d) { t.insert({'id': id, 'c': d}); }
+auto sub find(object t, date d) { return t.selectRows({'columns': ('id',), 'where': {'c': d}, 'orderby': 'id'}); }",
+                "lent");
+            p.callFunction("add", lent, 11, Second);
+            assertEq(({"id": 2}, {"id": 11}), p.callFunction("find", lent, Second), string(opts));
+            ds.exec("delete from " + TableName + " where id = 11");
+        }
+    }
+
+    serializationTest() {
+        setupRows();
+        on_exit ds.rollback();
+        AbstractTable t = (new Table(ds, TableName)).getTable();
+        t.insert({"id": 11, "c": Second});
+        # what the driver can do is asked again where the table is read
+        assertFalse(sprintf("%y", Serializable::deserializeToData(Serializable::serialize(t))) =~
+            /driver_binds_instants/);
+    }
+
+    olderDriverTest() {
+        setupRows(True);
+        on_exit ds.rollback();
+        # what is stored depends on the time zone of the connection: only that the statements work is checked
+        table.insert({"id": 11, "c": First});
+        table.upsert({"id": 12, "c": Second});
+        table.update({"c": Summer}, {"id": 11});
+        assertEq(("1", "2", "3", "4", "11", "12"), keys instants());
+    }
+}
+
+#! A datasource that records the SQL and the arguments that it is given and does not connect
+class OffsetDatasource inherits Datasource {
+    public {
+        #! the statements with their arguments
+        list<hash<auto>> recorded = ();
+        #! how often the driver was asked for the bind type
+        int asked = 0;
+        #! the error for a value with the bind type, if there is one
+        *string error;
+    }
+
+    constructor(bool has_type) : Datasource("freetds:user/pass@db") {
+        error = has_type ? NOTHING : "TDS-BIND-ERROR";
+    }
+
+    #! Returns @ref True "True" if the loaded driver has the version with the bind type
+    bool versionHasType() {
+        return compare_version(get_module_hash().freetds.version, "1.6") >= 0;
+    }
+
+    hash<auto> last() {
+        return recorded.last();
+    }
+
+    auto getServerVersion() {
+        return "Microsoft SQL Server 2022 (RTM) - 16.0.1000.6";
+    }
+
+    string getDriverRealName() {
+        return "mssql";
+    }
+
+    auto select(string sql, ...) {
+        return {};
+    }
+
+    auto selectRow(string sql, ...) {
+        if (sql =~ /schema_name\(\)/) {
+            return {"schema": "dbo"};
+        }
+        if (argv[0].type === "datetimeoffset") {
+            ++asked;
+            if (error) {
+                throw error, "unknown explicit bind type 'datetimeoffset'";
+            }
+        }
+    }
+
+    auto vexec(string sql, *softlist<auto> args) {
+        recorded += {"sql": sql, "args": args ?? ()};
+        return 1;
+    }
+
+    auto exec(string sql, ...) {
+        recorded += {"sql": sql, "args": argv ?? ()};
+        return 1;
+    }
+
+    commit() {
+    }
+
+    rollback() {
+    }
+}
+
+#! A table on a server without "merge"
+class NoMergeTable inherits FreetdsTable {
+    constructor(AbstractDatasource ds, string name) : FreetdsTable(ds, name) {
+        ss_has_merge = False;
+    }
+}

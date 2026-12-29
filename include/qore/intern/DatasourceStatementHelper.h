@@ -68,8 +68,9 @@ public:
         helperDestructorImpl(s, xsink);
     }
 
-    DLLLOCAL Datasource* helperEndAction(char cmd, bool new_transaction, ExceptionSink* xsink) {
-        return helperEndActionImpl(cmd, new_transaction, xsink);
+    //! A newly acquired connection with no statement or transaction to finish is released without a commit.
+    DLLLOCAL Datasource* helperEndAction(char cmd, bool new_transaction, ExceptionSink* xsink, bool not_started = false) {
+        return helperEndActionImpl(cmd, new_transaction, xsink, not_started);
     }
 
     DLLLOCAL DatasourceStatementHelper* helperRefSelf() {
@@ -104,7 +105,8 @@ public:
     virtual Datasource* helperStartActionNoConnectImpl(ExceptionSink* xsink, bool& new_transaction,
         bool& connected) = 0;
     virtual void helperEndActionNoConnectImpl(bool new_transaction) = 0;
-    virtual Datasource* helperEndActionImpl(char cmd, bool new_transaction, ExceptionSink* xsink) = 0;
+    virtual Datasource* helperEndActionImpl(char cmd, bool new_transaction, ExceptionSink* xsink,
+        bool not_started) = 0;
     virtual DatasourceStatementHelper* helperRefSelfImpl() = 0;
     virtual bool helperHeldByCurrentThreadImpl(Datasource* ds) = 0;
 };

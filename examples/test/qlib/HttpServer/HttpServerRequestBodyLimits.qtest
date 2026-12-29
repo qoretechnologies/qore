@@ -216,6 +216,7 @@ class HttpServerRequestBodyLimitsTest inherits QUnit::Test {
         addTestCase("HTTP/1.1: no minimum rate", \h1NoRateTest());
         addTestCase("HTTP/1.1: a trailer section that arrives line by line", \h1TrailerTest());
         addTestCase("HTTP/1.1: a client that closes the connection", \h1CloseTest());
+        addTestCase("HTTP/1.1: a client that closes only its sending side", \h1HalfCloseTest());
         addTestCase("HTTP/1.1: requests that follow a body at once", \h1PipelineTest());
         addTestCase("HTTP/1.1: requests that are refused without their body", \h1RefusedTest());
         addTestCase("HTTP/1.1: a client that goes on sending after a refusal", \h1SendingTest());
@@ -462,6 +463,36 @@ class HttpServerRequestBodyLimitsTest inherits QUnit::Test {
         s.send("5\r\nhello\r\n0\r\nx: y\r\nz: a\r\n\r\n");
         assertEq({"code": 200, "close": False, "body": "size 5"}, response(s));
         assertEq("body", handler.calls.get(Guard));
+    }
+
+    #! A client that closes only its sending side before the end of its body has not sent a request that can be served
+    h1HalfCloseTest() {
+        int port = listen(Limits + {"request_body_timeout": 0});
+        foreach *int length in ((Small, Large, NOTHING)) {
+            Socket s = post(port, "body", length);
+            on_exit s.close();
+            # a part of the body
+            s.send(exists length ? "abc" : "3\r\nabc\r\n");
+            s.shutdownWrite();
+            string label = exists length ? "Content-Length: " + length : "chunked";
+            *string answer;
+            try {
+                answer = s.recv(0, Guard);
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("SOCKET-CLOSED", ex.err, label);
+            }
+            # no answer today with a Content-Length; the client can still read one, but not a success
+            if (answer) {
+                assertRegex("^HTTP/1\\.1 [45][0-9][0-9] ", answer, label + ": no success status");
+            }
+        }
+        # the server goes on, and none of the requests is served
+        Socket s = post(port, "body", 3);
+        on_exit s.close();
+        s.send("abc");
+        assertEq({"code": 200, "close": False, "body": "size 3"}, response(s));
+        assertEq("body", handler.calls.get(Guard));
+        assertTrue(handler.calls.empty());
     }
 
     h1CloseTest() {

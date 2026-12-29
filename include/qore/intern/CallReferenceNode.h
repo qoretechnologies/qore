@@ -330,6 +330,19 @@ public:
     DLLLOCAL virtual int parseInit(QoreValue& val, QoreParseContext& parse_context);
 };
 
+//! Raises a parse error for a use of the current object in an expression that is evaluated without one
+/** The value of a switch case is evaluated without an object, also in a method (PF_CONST_EXPRESSION).
+
+    @param loc the location of the use
+    @param parse_context the context of the expression
+    @param what the use, ex: \c "call"
+    @param name the name of the method
+
+    @return 0 for OK, -1 if the error was raised
+*/
+DLLLOCAL int qore_parse_check_self_method_use(const QoreProgramLocation* loc, const QoreParseContext& parse_context,
+        const char* what, const char* name);
+
 class UnresolvedCallReferenceNode : public UnresolvedProgramCallReferenceNode {
 public:
     DLLLOCAL UnresolvedCallReferenceNode(const QoreProgramLocation* loc, char* n_str) : UnresolvedProgramCallReferenceNode(loc, n_str) {

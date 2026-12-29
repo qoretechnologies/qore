@@ -49,7 +49,8 @@ public class ZohoInvoiceRecurringInvoicesDataProvider inherits ZohoInvoiceDataPr
                 "display_name": "Organization",
                 "short_desc": "Zoho Invoice organization",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
-                "desc": "The Zoho Invoice organization ID (handled automatically by REST client)",
+                "desc": "The ID of the Zoho Invoice organization whose records are returned; if there is none, that of "
+                    "the REST client is used. A search for one record requires one of them",
             },
             "recurring_invoice_id": <DataProviderOptionInfo>{
                 "display_name": "Recurring invoice ID",
@@ -117,9 +118,12 @@ public class ZohoInvoiceRecurringInvoicesDataProvider inherits ZohoInvoiceDataPr
     #! Returns an iterator for records matching the search criteria
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond,
             *hash<auto> search_options) {
-        # If recurring_invoice_id is provided, fetch single recurring invoice (for DPAT_FIND_SINGLE)
-        if (search_options.recurring_invoice_id) {
-            hash<auto> response = doGet(sprintf("/recurringinvoices/%s", search_options.recurring_invoice_id));
+        # a search with the key of the ID is for one record (DPAT_FIND_SINGLE): an ID without a value is refused, so
+        # that no other record is returned; without the key, it is a search for all records
+        if (search_options.hasKey("recurring_invoice_id")) {
+            string id = getPathId("recurring_invoice_id", search_options.recurring_invoice_id, "get");
+            hash<auto> response = doGet(sprintf("/recurringinvoices/%s", id), NOTHING,
+                getRequiredOrganizationId(search_options.organization_id));
             return new DefaultRecordIterator<hash<auto>>(new ListHashIterator((response.recurring_invoice,)), where_cond, search_options);
         }
 
@@ -141,7 +145,7 @@ public class ZohoInvoiceRecurringInvoicesDataProvider inherits ZohoInvoiceDataPr
             params.per_page = search_options.per_page;
         }
 
-        hash<auto> response = doGet("/recurringinvoices", params);
+        hash<auto> response = doGet("/recurringinvoices", params, getSearchOrganizationId(search_options));
         return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(response.recurring_invoices ?? ()), where_cond, search_options);
     }
 

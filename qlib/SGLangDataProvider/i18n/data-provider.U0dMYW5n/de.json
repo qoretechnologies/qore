@@ -912,8 +912,8 @@
           "message": "Den KV-Cache des SGLang-Servers leeren"
         },
         "app.U0dMYW5n.action.Zmx1c2gtY2FjaGU.desc": {
-          "source": "Instructs the SGLang server to flush its KV cache.  Useful after switching workloads or for freeing memory.  Safe to call at any time; does not interrupt in-flight requests.",
-          "message": "Weist den SGLang-Server an, seinen KV-Cache zu leeren. Nützlich nach dem Wechsel von Arbeitslasten oder zum Freigeben von Speicher. Kann jederzeit sicher aufgerufen werden; unterbricht keine laufenden Anfragen."
+          "source": "Instructs the SGLang server to flush its KV cache.  Useful after switching workloads or for freeing memory.  SGLang refuses it with an error while requests are running or waiting, and does not interrupt them.",
+          "message": "Weist den SGLang-Server an, seinen KV-Cache zu leeren. Nützlich nach dem Wechsel von Arbeitslasten oder zum Freigeben von Speicher. Solange Anfragen laufen oder warten, lehnt SGLang den Aufruf mit einem Fehler ab; diese Anfragen werden nicht unterbrochen."
         }
       }
     }

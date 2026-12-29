@@ -1,0 +1,246 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#! @file A2aStandInAgent.qm a stand-in for an A2A agent, which records its requests, for tests of clients
+
+/*  A2aStandInAgent.qm Copyright (C) 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+
+%requires json
+%requires Mime
+%requires Logger
+%requires HttpServer
+%requires HttpServerUtil
+
+module A2aStandInAgent {
+    version = "1.0";
+    desc = "test module: a stand-in for an A2A agent";
+    author = "Qore Technologies, s.r.o.";
+    url = "http://qore.org";
+    license = "MIT";
+}
+
+#! A stand-in for an A2A agent on a port of 127.0.0.1
+/** It answers as the A2A specification defines it for its protocol version, which can differ from the server module of
+    Qore, and records the calls and how often its agent card was read
+*/
+public class A2aStandInAgent inherits HttpServer::AbstractHttpRequestHandler {
+    public {
+        #! The address of the agent without the scheme
+        string host;
+    }
+
+    private {
+        HttpServer::HttpServer server;
+        Mutex lck();
+        #! \c "0.3" or \c "1.0"
+        string version;
+        #! The calls: the method, the parameters, and the version header
+        list<hash<auto>> calls = ();
+        #! How often the agent card was read
+        int cards = 0;
+        #! How many reads of the agent card are refused first
+        int refused;
+        #! The HTTP status of the answer to a read of the agent card, if the agent does not give its card
+        *int card_status;
+        #! The HTTP status of the answer to a read of the card of version 1.0
+        int v10_status = 404;
+        #! The path of the agent card, without the first \c "/"
+        string card_path = ".well-known/agent-card.json";
+        #! The body of the answer to a read of the agent card, if it is not the card of the agent
+        *string card_body;
+        #! The interfaces in the card of version 1.0, if they are not the one of the agent
+        *list<hash<auto>> interfaces;
+        #! The HTTP status of the answers to calls, if they are refused
+        *int call_status;
+        #! If True, the agent knows only the methods of its version
+        bool strict = False;
+        #! The result of the next calls
+        auto result;
+    }
+
+    #! Starts the agent
+    /** @param version the protocol version of the agent
+        @param refused how many reads of the agent card are refused first
+    */
+    constructor(string version, int refused = 0) {
+        self.version = version;
+        self.refused = refused;
+        server = new HttpServer::HttpServer(<HttpServerOptionInfo>{
+            "logger": new Logger::Logger("agent", Logger::LoggerLevel::getLevelError()),
+        });
+        server.setDefaultHandler("agent", self);
+        host = sprintf("127.0.0.1:%d", server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+        }).port);
+    }
+
+    #! Stops the agent
+    stop() {
+        server.stop();
+    }
+
+    #! Sets the result of the next calls; \c NULL gives the JSON value \c null
+    setResult(auto result) {
+        lck.lock();
+        on_exit lck.unlock();
+        self.result = result;
+    }
+
+    #! Sets the HTTP status of the answers to reads of the agent card, for an agent that does not give it
+    /** @param status the status for the address of version 0.3; @ref nothing to give the card
+        @param v10_status the status for the address of version 1.0
+    */
+    setCardStatus(*int status, int v10_status = 404) {
+        lck.lock();
+        on_exit lck.unlock();
+        card_status = status;
+        self.v10_status = v10_status;
+    }
+
+    #! Sets the path of the agent card, without the first \c "/", for an agent that has it at an address of its own
+    setCardPath(string path) {
+        lck.lock();
+        on_exit lck.unlock();
+        card_path = path;
+    }
+
+    #! Sets the body of the answers to reads of the agent card; @ref nothing to give the card of the agent
+    setCardBody(*string body) {
+        lck.lock();
+        on_exit lck.unlock();
+        card_body = body;
+    }
+
+    #! Sets the interfaces in the card of version 1.0; @ref nothing to give the one of the agent
+    setInterfaces(*list<hash<auto>> interfaces) {
+        lck.lock();
+        on_exit lck.unlock();
+        self.interfaces = interfaces;
+    }
+
+    #! Sets the HTTP status of the answers to calls, for an agent that refuses them; @ref nothing to answer them
+    setCallStatus(*int status) {
+        lck.lock();
+        on_exit lck.unlock();
+        call_status = status;
+    }
+
+    #! From now on the agent refuses the methods of the other protocol version
+    setStrict() {
+        lck.lock();
+        on_exit lck.unlock();
+        strict = True;
+    }
+
+    #! Returns the calls so far and forgets them
+    list<hash<auto>> takeCalls() {
+        lck.lock();
+        on_exit lck.unlock();
+        list<hash<auto>> rv = calls;
+        calls = ();
+        return rv;
+    }
+
+    #! Returns how often the agent card was read
+    int getCardCount() {
+        lck.lock();
+        on_exit lck.unlock();
+        return cards;
+    }
+
+    #! Answers a request
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        lck.lock();
+        on_exit lck.unlock();
+        if (hdr.method == "GET") {
+            # an agent of either version has its card at one address; the server gives the path without the first "/"
+            if (hdr.path == ".well-known/a2a-agent-card") {
+                return makeResponse(v10_status, "not here");
+            }
+            if (hdr.path == ".well-known/agent-card.json" || hdr.path == card_path) {
+                ++cards;
+            }
+            if (hdr.path != card_path) {
+                return makeResponse(404, "not here");
+            }
+            if (card_status) {
+                return makeResponse(card_status, "refused");
+            }
+            if (refused > 0) {
+                --refused;
+                return makeResponse(503, "later");
+            }
+            return makeResponse({"Content-Type": MimeTypeJson}, 200, card_body ?? make_json(getCard()));
+        }
+        hash<auto> request = parse_json(body.typeCode() == NT_BINARY ? body.toString() : body);
+        calls += {
+            "path": hdr.path,
+            "method": request.method,
+            "params": request.params,
+            "version": hdr."a2a-version",
+        };
+        if (call_status) {
+            return makeResponse(call_status, "refused");
+        }
+        # the names of the methods of version 0.3 have a "/"
+        if (strict && (request.method.find("/") >= 0) != (version == "0.3")) {
+            return makeResponse({"Content-Type": MimeTypeJson}, 200, make_json({
+                "jsonrpc": "2.0",
+                "id": request.id,
+                "error": {"code": -32601, "message": "Method not found"},
+            }));
+        }
+        return makeResponse({"Content-Type": MimeTypeJson}, 200, make_json({
+            "jsonrpc": "2.0",
+            "id": request.id,
+            "result": exists result ? result : getTask(request.method),
+        }));
+    }
+
+    #! Returns the agent card
+    private hash<auto> getCard() {
+        hash<auto> card = {
+            "name": "agent",
+            "description": "a stand-in",
+            "version": "1",
+            "capabilities": {"streaming": False},
+            "defaultInputModes": ("text/plain",),
+            "defaultOutputModes": ("text/plain",),
+            "skills": (),
+        };
+        string url = "http://" + host;
+        return card + (version == "1.0"
+            ? {"supportedInterfaces": interfaces
+                ?? ({"url": url, "protocolBinding": "JSONRPC", "protocolVersion": "1.0"},)}
+            : {"url": url, "protocolVersion": "0.3.0", "preferredTransport": "JSONRPC"});
+    }
+
+    #! Returns a task as the answer to the given method: version 1.0 has it in \c "task" as the answer to a message
+    private hash<auto> getTask(string method) {
+        if (version == "1.0") {
+            hash<auto> task = {"id": "t7", "contextId": "c7", "status": {"state": "TASK_STATE_COMPLETED"}};
+            return method == "SendMessage" ? {"task": task} : task;
+        }
+        return {"kind": "task", "id": "t7", "contextId": "c7", "status": {"state": "completed"}};
+    }
+}

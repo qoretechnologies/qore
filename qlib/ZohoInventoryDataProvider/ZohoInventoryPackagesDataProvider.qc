@@ -91,7 +91,9 @@ public class ZohoInventoryPackagesDataProvider inherits ZohoInventoryDataProvide
             params.package_number = search_options.package_number;
         }
         hash<auto> response = doGet("/packages", params);
-        return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(response.packages ?? ()), where_cond, search_options);
+        # the documentation of the API has the list under the name "package"
+        list<auto> records = response.packages ?? response."package" ?? ();
+        return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(records), where_cond, search_options);
     }
 
     #! Returns static provider info

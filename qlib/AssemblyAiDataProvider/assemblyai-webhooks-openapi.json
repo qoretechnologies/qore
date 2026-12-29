@@ -2,7 +2,7 @@
   "openapi": "3.0.3",
   "info": {
     "title": "AssemblyAI Voice Agent Webhooks API",
-    "description": "Subscribe to session and call lifecycle events for your voice agents. AssemblyAI\nPOSTs a signed JSON payload to your URL when each event fires. See\n[Webhooks](/voice-agents/voice-agent-api/webhooks).\n",
+    "description": "Subscribe to session and call lifecycle events for your voice agents. AssemblyAI\nPOSTs a signed JSON payload to your URL when each event fires. See\n[Webhooks](https://www.assemblyai.com/docs/voice-agents/voice-agent-api/webhooks).\n",
     "version": "1.0.0",
     "termsOfService": "https://www.assemblyai.com/legal/terms-of-service",
     "contact": {

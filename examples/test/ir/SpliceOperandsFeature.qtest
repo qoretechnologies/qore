@@ -17,6 +17,13 @@
     SpliceOperandsWithoutValue.qtest for the results.
 */
 class SpliceOperandsFeatureTest inherits QUnit::Test {
+    private {
+        #! QORE_AOT_FEAT2_LVPATH_OPERANDS_GIVEN
+        const OperandsGiven = 1;
+        #! QORE_AOT_FEAT2_EXIT_BLOCK_STACK: each exit block requires it
+        const ExitBlockStack = 2;
+    }
+
     constructor() : Test("SpliceOperandsFeature", "1.0", \ARGV) {
         addTestCase("the feature of given splice and extract operands", \givenOperandsTest());
         set_return_value(main());
@@ -33,18 +40,18 @@ class SpliceOperandsFeatureTest inherits QUnit::Test {
         string env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", shellQuote(libqore_dir),
             shellQuote(libqore_dir), shellQuote(libqore_dir));
         TmpDir tmp("aot-feature-words-");
-        hash<string, bool> code = {
-            "splice l, 1": False,
-            "splice l, 1, 1, 9": False,
-            "extract l, 1, NOTHING": False,
-            "splice l, 1, x": True,
-            "extract l, 1, x": True,
-            "splice l, 1, 1, x": True,
-            "extract l, 1, x, x": True,
-            "code c = auto sub () { splice l, 1, 2; return l; }; c()": False,
-            "code c = auto sub () { splice l, 1, x; return l; }; c()": True,
-            "on_exit { splice l, 1, 2; } l += 5": False,
-            "on_exit { splice l, 1, x; } l += 5": True,
+        hash<string, int> code = {
+            "splice l, 1": 0,
+            "splice l, 1, 1, 9": 0,
+            "extract l, 1, NOTHING": 0,
+            "splice l, 1, x": OperandsGiven,
+            "extract l, 1, x": OperandsGiven,
+            "splice l, 1, 1, x": OperandsGiven,
+            "extract l, 1, x, x": OperandsGiven,
+            "code c = auto sub () { splice l, 1, 2; return l; }; c()": 0,
+            "code c = auto sub () { splice l, 1, x; return l; }; c()": OperandsGiven,
+            "on_exit { splice l, 1, 2; } l += 5": ExitBlockStack,
+            "on_exit { splice l, 1, x; } l += 5": ExitBlockStack | OperandsGiven,
         };
         foreach hash<auto> i in (code.pairIterator()) {
             string src = tmp.path + "/src.q";
@@ -61,7 +68,9 @@ class SpliceOperandsFeatureTest inherits QUnit::Test {
                 shellQuote(obj)), \rc);
             assertEq(0, rc, i.key);
             assertRegex("feature_flags", out, i.key);
-            assertEq(i.value, out =~ /feature_flags2/, i.key);
+            # the word is only written if it is not 0
+            *string word = (out =~ x/feature_flags2\W+(?:0x)?([0-9a-f]+)/)[0];
+            assertEq(i.value, word ? word.toInt(16) : 0, i.key);
             unlink(obj);
         }
     }

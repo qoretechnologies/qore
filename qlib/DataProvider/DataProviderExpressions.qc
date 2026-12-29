@@ -43,6 +43,159 @@ auto sub dp_eval_arg(hash<auto> rec, hash<DataProviderExpression> exp, int index
     return AbstractDataProvider::evalGenericExpressionValue(rec, exp.args[index], template_context);
 }
 
+#! The size in bytes of the tag in values made with an authenticated cipher
+/** @since DataProvider 3.64
+*/
+const DpCipherTagSize = 16;
+
+#! The size in bytes of the random nonce in values made with an authenticated cipher
+/** This size is accepted by all authenticated ciphers that have a nonce
+
+    @since DataProvider 3.64
+*/
+const DpCipherNonceSize = 12;
+
+#! The size in bytes of the random nonce that is used as additional data with a SIV cipher, which has no nonce
+/** RFC 5297 recommends at least 128 bits for a random nonce
+
+    @since DataProvider 3.64
+*/
+const DpCipherSivNonceSize = 16;
+
+#! Encrypts a value like the \c encrypt expression, which returns the result of this function as a hex string
+/** @par Example:
+    @code{.py}
+binary key = get_random_bytes(32);
+binary encrypted = dp_encrypt("aes256", "text", key);
+string text = dp_decrypt("aes256", encrypted, key).toString("UTF-8");
+    @endcode
+
+    With an authenticated cipher (the \c aead key of @ref Qore::get_cipher_info() "get_cipher_info()" is @ref True; ex:
+    \c "aes256", which is AES-256 in GCM mode), the result holds all that @ref dp_decrypt() needs besides the key and
+    the \a iv argument:
+
+    |!\a iv|!Result
+    |given|the encrypted data, the tag (16 bytes)
+    |not given|a random nonce, the encrypted data, the tag (16 bytes)
+
+    The random nonce has 12 bytes.  SIV ciphers (ex: \c "aes-256-siv") have no nonce: for them it has 16 bytes, and it
+    is used as additional authenticated data, as the \a iv argument is if it is given.
+
+    With any other cipher, the result is that of @ref Qore::encrypt() "encrypt()": the encrypted data only.  If no \a iv
+    argument is given, the default of that function is used, which is always the same.
+
+    @param cipher the name of the cipher; a short name such as \c "aes256" must be given in lower case (see
+    @ref cipher_names)
+    @param value the data to encrypt
+    @param key the key
+    @param iv the initialization vector or nonce; use one only once with a key
+
+    @return the encrypted value
+
+    @throw ENCRYPT-ERROR unknown cipher; invalid key or initialization vector; the cipher cannot be used here, such as
+    the ciphers for TLS records
+
+    @note
+    - CCM ciphers accept less than 16 MiB of data with a nonce of 12 bytes
+    - with random nonces of 12 bytes, do not encrypt more than about 2^32 values with the same key
+
+    @see
+    - @ref dp_decrypt()
+    - @ref authenticated_encryption
+
+    @since DataProvider 3.64
+*/
+public binary sub dp_encrypt(string cipher, data value, data key, *data iv) {
+    *hash<auto> info = get_cipher_info(cipher);
+    if (!info.aead) {
+        return encrypt(cipher, value, key, iv);
+    }
+    if (exists iv && !iv.size()) {
+        throw "ENCRYPT-ERROR", sprintf("encrypt: the initialization vector for the algorithm %y is empty", cipher);
+    }
+
+    bool siv = info.type == "SIV";
+    binary prefix;
+    if (!exists iv) {
+        prefix = get_random_bytes(siv ? DpCipherSivNonceSize : DpCipherNonceSize);
+        iv = prefix;
+    }
+    binary tag;
+    binary encrypted;
+    try {
+        encrypted = siv
+            ? encrypt(cipher, value, key, NOTHING, \tag, DpCipherTagSize, iv)
+            : encrypt(cipher, value, key, iv, \tag, DpCipherTagSize);
+    } catch (hash<ExceptionInfo> ex) {
+        rethrow ex.err, "encrypt: " + ex.desc;
+    }
+    return prefix + encrypted + tag;
+}
+
+#! Decrypts a value like the \c decrypt expression
+/** @par Example:
+    @code{.py}
+string text = dp_decrypt("aes256", encrypted, key).toString("UTF-8");
+    @endcode
+
+    With an authenticated cipher, the value must have the form described for @ref dp_encrypt(): the last 16 bytes are
+    the tag, and the value starts with the nonce if no \a iv argument is given.  The data is returned only if the tag shows
+    that the value, the key and the initialization vector are those of the encryption.
+
+    With any other cipher, the result is that of @ref Qore::decrypt_to_binary() "decrypt_to_binary()".
+
+    @param cipher the name of the cipher; a short name such as \c "aes256" must be given in lower case (see
+    @ref cipher_names)
+    @param value the encrypted value as binary data; use @ref Qore::parse_hex_string() "parse_hex_string()" for the hex
+    string of the \c encrypt expression
+    @param key the key
+    @param iv the initialization vector or nonce that was given for the encryption; none if none was given then
+
+    @return the decrypted data
+
+    @throw DECRYPT-ERROR unknown cipher; invalid key or initialization vector; the value is too short or not authentic;
+    the cipher cannot be used here, such as the ciphers for TLS records
+
+    @see
+    - @ref dp_encrypt()
+    - @ref authenticated_encryption
+
+    @since DataProvider 3.64
+*/
+public binary sub dp_decrypt(string cipher, data value, data key, *data iv) {
+    *hash<auto> info = get_cipher_info(cipher);
+    if (!info.aead) {
+        return decrypt_to_binary(cipher, value, key, iv);
+    }
+    if (exists iv && !iv.size()) {
+        throw "DECRYPT-ERROR", sprintf("decrypt: the initialization vector for the algorithm %y is empty", cipher);
+    }
+
+    bool siv = info.type == "SIV";
+    int nonce_size = exists iv ? 0 : (siv ? DpCipherSivNonceSize : DpCipherNonceSize);
+    binary bytes = binary(value);
+    int data_size = bytes.size() - nonce_size - DpCipherTagSize;
+    if (data_size < 0) {
+        throw "DECRYPT-ERROR", sprintf("decrypt: the value has %d byte%s, but a value encrypted with the algorithm %y "
+            "%s has at least %d bytes: %sthe tag (%d)", bytes.size(), bytes.size() == 1 ? "" : "s", cipher,
+            nonce_size ? "without an initialization vector" : "and an initialization vector",
+            nonce_size + DpCipherTagSize, nonce_size ? sprintf("the nonce (%d) and ", nonce_size) : "",
+            DpCipherTagSize);
+    }
+    if (nonce_size) {
+        iv = bytes.substr(0, nonce_size);
+    }
+    binary encrypted = bytes.substr(nonce_size, data_size);
+    binary tag = bytes.substr(nonce_size + data_size, DpCipherTagSize);
+    try {
+        return siv
+            ? decrypt_to_binary(cipher, encrypted, key, NOTHING, tag, iv)
+            : decrypt_to_binary(cipher, encrypted, key, iv, tag);
+    } catch (hash<ExceptionInfo> ex) {
+        rethrow ex.err, "decrypt: " + ex.desc;
+    }
+}
+
 #! Returns why a value cannot be the operand of exists, or nothing if it can
 /** The operand of @ref DP_OP_EXISTS is a field reference (<tt>\@a</tt>, <tt>\@a.b</tt>) that can be followed by
     accessors that each read one key (<tt>{b}</tt>, <tt>.b</tt>) or one position (<tt>[0]</tt>, <tt>[-1]</tt>)
@@ -325,6 +478,36 @@ auto sub dp_find_in_value(auto value, list<hash<auto>> steps, *reference<bool> e
     return value;
 }
 
+#! The regular expression options for a pattern from dp_get_like_regex(): as with \c LIKE in SQL, a wildcard also
+#! matches a line end, and the end of the pattern is the end of the text
+const DpLikeRegexOptions = RE_DotAll | RE_DollarEndOnly;
+
+#! Returns the regular expression for a pattern of the expression operator @ref DP_OP_LIKE "like"
+/** @param pattern the pattern; \c "%" matches any sequence of characters and \c "_" any single character
+
+    @return a regular expression to be used with @ref DpLikeRegexOptions
+*/
+string sub dp_get_like_regex(string pattern) {
+    # escape all characters with a meaning in a regular expression except % and _
+    string re = regex_subst(pattern, "([.*^$+?{}\\[\\]|()\\\\])", "\\\\$1", RE_Global);
+    re = regex_subst(re, "_", ".", RE_Global);
+    # the empty part after a wildcard at the end is needed too
+    list<string> parts = re.split("%", False, True);
+    int last = parts.size() - 1;
+    if (last < 1) {
+        return "^" + re + "$";
+    }
+    string rv = "^" + parts[0];
+    # a part between two wildcards is looked for once, from the end of the one before it: another place for it cannot
+    # make the rest match, and trying them all can take exponential time
+    for (int i = 1; i < last; ++i) {
+        if (parts[i].val()) {
+            rv += "(?>.*?" + parts[i] + ")";
+        }
+    }
+    return rv + ".*" + parts[last] + "$";
+}
+
 #! Evaluates a locale-sensitive string predicate with an on-demand i18n dependency
 #! Returns an operand of a binary operation for arithmetic or comparison with the other operand
 /** A float operand is converted to a number with @ref DataProvider::floatToNumber() when the other operand is a
@@ -532,8 +715,53 @@ bool sub dp_ge(auto a, auto b) {
 
 #! Returns True if the value equals an element of the list, as with inlist(), comparing with dp_eq()
 bool sub dp_inlist(auto value, auto values) {
+    # Prepare the left operand only at the first numeric comparison. Text against text still compares the
+    # original strings, and a match before the first numeric element needs no conversion (#10228).
+    int value_kind = value.typeCode();
+    bool text = value_kind == NT_STRING;
+    bool floating = value_kind == NT_FLOAT;
+    bool large_whole = floating && value.abs() >= 1e15 && value - value == 0.0 && value == floor(value);
+    auto prepared;
+    bool outside;
     foreach auto v in (values) {
-        if (dp_eq(value, v)) {
+        int kind = v.typeCode();
+        if (kind == value_kind) {
+            if (value == v) {
+                return True;
+            }
+        } else if (text && (kind == NT_INT || kind == NT_NUMBER || kind == NT_FLOAT)) {
+            if (!exists prepared) {
+                outside = exists dp_range_order(value, v);
+                prepared = outside ? value : dp_cmp_text(value, v);
+            }
+            # A string left unchanged by dp_cmp_text() leaves the other operand unchanged too.
+            if (!outside && (prepared.typeCode() == NT_STRING ? prepared == v
+                    : prepared == dp_cmp_operand(v, prepared))) {
+                return True;
+            }
+        } else if (large_whole && (kind == NT_INT || kind == NT_NUMBER)) {
+            # For a whole float with at least 16 digits the exact conversion is independent of the other number.
+            if (!exists prepared) {
+                prepared = dp_cmp_operand(value, v);
+            }
+            if (prepared == v) {
+                return True;
+            }
+        } else if (floating && kind == NT_NUMBER) {
+            # dp_cmp_operand also accepts the 16- or 17-digit form of a fraction that rounds to this float.
+            if (v.toFloat() == value && v != floor(v)) {
+                if (dp_eq(value, v)) {
+                    return True;
+                }
+            } else {
+                if (!exists prepared) {
+                    prepared = DataProvider::floatToNumber(value);
+                }
+                if (prepared == v) {
+                    return True;
+                }
+            }
+        } else if (dp_eq(value, v)) {
             return True;
         }
     }
@@ -2824,19 +3052,11 @@ public const hash<auto> ExtendedExpressionImplementations = {
         "impl": auto sub (hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
             string str = dp_eval_arg(rec, exp, 0, tc);
             string pattern = dp_eval_arg(rec, exp, 1, tc);
-            # Convert LIKE pattern to regex: escape regex metacharacters, then convert % and _
-            # First escape all regex-special chars except % and _
-            string re = regex_subst(pattern, "([.^$+?{}\\[\\]|()\\\\])", "\\\\$1", RE_Global);
-            # Convert LIKE wildcards to regex equivalents
-            re = regex_subst(re, "%", ".*", RE_Global);
-            re = regex_subst(re, "_", ".", RE_Global);
-            # Anchor the pattern
-            re = "^" + re + "$";
-            int opts;
+            int opts = DpLikeRegexOptions;
             if (dp_eval_arg(rec, exp, 2, tc)) {
-                opts = RE_Caseless;
+                opts |= RE_Caseless;
             }
-            return regex(str, re, opts);
+            return regex(str, dp_get_like_regex(pattern), opts);
         },
     },
 
@@ -3794,7 +4014,9 @@ public const hash<auto> ExtendedExpressionImplementations = {
             "name": DP_FUNC_ENCRYPT,
             "display_name": "encrypt",
             "short_desc": "Encrypts data",
-            "desc": "Returns encrypted data as a hex string",
+            "desc": "Returns encrypted data as a hex string; with an authenticated algorithm such as "
+                "aes256 (recommended), a tag is added at the end and, if no initialization vector is "
+                "given, a random nonce at the start",
             "symbol": "encrypt()",
             "groups": "Encryption and Hashing",
             "args": (DataProviderSignatureDataType, DataProviderSignatureStringType,
@@ -3830,7 +4052,7 @@ public const hash<auto> ExtendedExpressionImplementations = {
             string cipher = dp_eval_arg(rec, exp, 1, tc);
             data key = dp_eval_arg(rec, exp, 2, tc);
             *data iv = dp_eval_arg(rec, exp, 3, tc);
-            return encrypt(cipher, val, key, iv).toHex();
+            return dp_encrypt(cipher, val, key, iv).toHex();
         },
     },
     DP_FUNC_DECRYPT: {
@@ -3839,7 +4061,9 @@ public const hash<auto> ExtendedExpressionImplementations = {
             "name": DP_FUNC_DECRYPT,
             "display_name": "decrypt",
             "short_desc": "Decrypts data",
-            "desc": "Returns decrypted binary data",
+            "desc": "Returns decrypted binary data; with an authenticated algorithm such as aes256, the "
+                "value must hold the tag and, if no initialization vector is given, the nonce that "
+                "the encryption added",
             "symbol": "decrypt()",
             "groups": "Encryption and Hashing",
             "args": (DataProviderSignatureDataType, DataProviderSignatureStringType,
@@ -3875,7 +4099,7 @@ public const hash<auto> ExtendedExpressionImplementations = {
             string cipher = dp_eval_arg(rec, exp, 1, tc);
             data key = dp_eval_arg(rec, exp, 2, tc);
             *data iv = dp_eval_arg(rec, exp, 3, tc);
-            return decrypt_to_binary(cipher, val, key, iv);
+            return dp_decrypt(cipher, val, key, iv);
         },
     },
 

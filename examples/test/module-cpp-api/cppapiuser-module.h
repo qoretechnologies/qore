@@ -90,6 +90,7 @@ DLLLOCAL int64 cppapiuser_get_owned_probe_destroyed();
 #include "QC_MemberAccessorProbe.h"
 #include "QC_SharedObjectProbe.h"
 #include "QC_UnlistedShapeProbe.h"
+#include "QC_StreamProbe.h"
 #include "QC_ExtraArgsProbe.h"
 
 #endif // _QORE_CPPAPIUSER_MODULE_H

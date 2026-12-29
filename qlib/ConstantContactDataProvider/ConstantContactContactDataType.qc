@@ -305,11 +305,17 @@ public class ConstantContactUpdateContactRequestDataType inherits HashDataType {
                 "desc": "The unique identifier of the contact to update",
             },
         } + ConstantContactCreateContactRequestDataType::Fields + {
+            "birthday_month": ConstantContactCreateContactRequestDataType::Fields.birthday_month + {
+                "desc": "The birthday month of the contact (`1`-`12`); `0` empties the birthday",
+            },
+            "birthday_day": ConstantContactCreateContactRequestDataType::Fields.birthday_day + {
+                "desc": "The birthday day of the contact (`1`-`31`); `0` empties the birthday",
+            },
             "update_source": {
                 "type": StringOrNothingType,
                 "display_name": "Update source",
                 "short_desc": "Source of the update",
-                "desc": "The source of the update",
+                "desc": "The source of the update; `Account` if it is left out",
                 "allowed_values": (
                     <AllowedValueInfo>{"value": "Account", "display_name": "Account",
                         "desc": "Updated by the account owner"},

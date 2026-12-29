@@ -236,6 +236,13 @@ public:
    */
    DLLLOCAL virtual const QoreTypeInfo* getTypeInfo() const { return nullptr; }
 
+   //! Returns true if the operator can give no value although its result type does not accept NOTHING
+   /** foldl and foldr give no value for an empty list, while their type is that of the values that they combine, and
+       so do operators that can give the missing value of such an operand as their result.  Known after the parse
+       initialization of the operator.
+   */
+   DLLLOCAL virtual bool mayGiveNothing() const { return false; }
+
    DLLLOCAL void ignoreReturnValue() {
       ref_rv = false;
       ignoreReturnValueImpl();
@@ -269,6 +276,14 @@ public:
 
    DLLLOCAL virtual QoreOperatorNode* copyBackground(ExceptionSink *xsink) const = 0;
 };
+
+//! Returns true if the expression \a v is an operator that can give no value although its type does not show it
+/** To be called only after the parse initialization of the expression; see QoreOperatorNode::mayGiveNothing()
+*/
+static inline bool qore_operator_may_give_nothing(const QoreValue& v) {
+    const AbstractQoreNode* n = v.hasNode() ? v.getInternalNode() : nullptr;
+    return n && n->getType() == NT_OPERATOR && static_cast<const QoreOperatorNode*>(n)->mayGiveNothing();
+}
 
 //! Notes that the expression that is parsed for Program::getExpression() can store a value in its Program (qore#9790)
 /** Does nothing in the parse of other code
@@ -387,7 +402,7 @@ public:
     DLLLOCAL QoreSingleExpressionOperatorNode* makeSpecialization() {
         QoreValue e = exp;
         exp = QoreValue();
-        SimpleRefHolder<QoreSingleExpressionOperatorNode> del(this);
+        ParseNodeReplaceHolder del(this);
         O* rv = new O(this->loc, e);
         if (!this->ref_rv)
             rv->ignoreReturnValue();
@@ -453,7 +468,7 @@ public:
     DLLLOCAL QoreSingleValueExpressionOperatorNode* makeSpecialization() {
         QoreValue e = exp;
         exp.clear();
-        SimpleRefHolder<QoreSingleValueExpressionOperatorNode> del(this);
+        ParseNodeReplaceHolder del(this);
         O* rv = new O(this->loc, e);
         if (!this->ref_rv)
             rv->ignoreReturnValue();
@@ -519,7 +534,7 @@ public:
     DLLLOCAL QoreBinaryOperatorNode* makeSpecialization() {
         QoreValue l = left, r = right;
         left = right = QoreValue();
-        SimpleRefHolder<QoreBinaryOperatorNode> del(this);
+        ParseNodeReplaceHolder del(this);
         U* rv = new U(this->loc, l, r);
         if (!this->ref_rv)
             rv->ignoreReturnValue();
@@ -675,9 +690,9 @@ protected:
 #define OP_COMMON protected:\
     DLLLOCAL static QoreString& op_str;\
 public:\
-    DLLLOCAL virtual QoreString* getAsString(bool& del, int foff, ExceptionSink* xsink) const {del = false;return &op_str;}\
-    DLLLOCAL virtual int getAsString(QoreString& str, int foff, ExceptionSink* xsink) const {qore_string_private::get(str)->concatAsciiName(op_str);return 0;}\
-    DLLLOCAL virtual const char* getTypeName() const {return op_str.getBuffer();}
+    DLLLOCAL virtual QoreString* getAsString(bool& del, int foff, ExceptionSink* xsink) const override {del = false;return &op_str;}\
+    DLLLOCAL virtual int getAsString(QoreString& str, int foff, ExceptionSink* xsink) const override {qore_string_private::get(str)->concatAsciiName(op_str);return 0;}\
+    DLLLOCAL virtual const char* getTypeName() const override {return op_str.getBuffer();}
 
 template <unsigned int N, class T = QoreOperatorNode>
 class QoreNOperatorNodeBase : public T {

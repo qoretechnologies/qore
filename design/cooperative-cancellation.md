@@ -807,13 +807,29 @@ exception: it works on a copy, so the list it was given is unchanged.
 
 Every execution mode checks at the same elements, but for the native folds:
 
-- AST: `QoreElementCancelCheck` (`FunctionalOperatorInterface.h`) in the functional iterators whose source is no
-  operator, and in the loops of the hash forms and of the folds;
+- AST: `QoreElementCancelCheck` (`FunctionalOperatorInterface.h`) in the functional iterators and in the loops of the
+  hash forms and of the folds.  An operator that takes its elements from another operator asks that one whether it
+  counts them (`FunctionalOperator::countsElements()`, a pure virtual function, so a new operator has to answer): `map`,
+  map/select, `select` and the lazy streaming operators do; a range (`a..b`), `keys`, the square brackets operators
+  (an index list, a slice, several selectors), `iterate` and the result of `first`, `any`, `all` and `count` do not, so
+  the operator that takes their elements counts (qore#10378).  One difference stays: for selectors with a range that
+  has a negative offset (`l[0, -n..-1]`) in a pure expression, IR builds the selectors first, and the check of that
+  range comes before the one for the elements, so the exception names the range;
 - IR: `QoreIROpcode::CheckCancelEvery` with the points `QoreIRCancelPoint::Map` to `TakeUntilElement`
   (`qore_ir_cancel_point_is_element_limit()`) at the head of the loop, before its test for the end; the specialized
   opcodes (`FoldlSumInt`, `MapScaleInt`, `SelectPositiveInt`, ...) run their loops in parts of 100 elements
   (`qore_for_each_element()`).  These opcodes can now raise an exception, so they have an exception target inside a
-  `try` block;
+  `try` block.  In the IR interpreter (`qore#10249`), `buildInterpreterAnalysis()` fuses each element-limit
+  `CheckCancelEvery` without changing the IR or the AOT format (so JIT, tiered and AOT lowering see the unchanged IR):
+  - before `IteratorNext` or `IteratorNextSelectors`, the first iteration arms a countdown (`element_limit_left`,
+    initialised to `-1` when unarmed) and operation label on the loop's `FunctionalOperatorInterface`, steps directly
+    into `IteratorNext` (which calls `FunctionalOperatorInterface::getNextForIR()`, leaving `getNext()` untouched for
+    AST and native callers), and skips the loop's counter `Phi` and `AddInt` (`QORE_IR_SKIP_DEAD_COUNTER`) whenever
+    nothing else in the function reads them;
+  - before a single-use `GeInt`/`LtInt` + `BrIf` on a list-indexed loop (`Map`, `Select`, `Fold`, `FoldReverse`),
+    `CheckCancelEvery` runs the unsigned `% 100` check (with `qore_check_element_limits()` out of line) and branches in
+    a single dispatch, falling through to `GeInt`/`LtInt` if a preceding `Phi` destructor already raised an exception
+    (`qore#9915`);
 - native code (JIT, tiered, AOT): the test is inline (`QoreIRToLLVM::emitElementLimitCheck()`): a variable counts the
   elements down to the next check, one decrement and one branch for each element, and at 0 the code calls
   `qore_rt_check_element_limits()`.  The call decides whether the count is a multiple of 100, and returns the number of
@@ -1248,6 +1264,44 @@ if (td && td->dtor_cancel_defer_count) return false; // a trusted destructor: ne
   controls (a gate that sandboxed code is to open) cannot be ended by a cancellation or a program
   interrupt, which are deferred; only a sandbox limit ends it.  A host that must be able to stop such
   calls gives the sandbox a wall-time limit (`SandboxManager::setWallTimeLimit()`).
+
+**Destructors of Qore code: left out when the release of exceptions has no end.**  The release of an
+exception can run a destructor that raises the next one, and so on.  `qore_es_private::releaseExceptions()`
+releases them in a loop, and after 100 exceptions (`QORE_EXCEPTION_RELEASE_MAX`) it sets a
+`QoreDestructorSkipHelper`: while it exists, `QoreDestructorCancelHelper::skip()` is true for the destructor
+of every class that is not part of a library module, so untrusted user code cannot keep the release from ending;
+the destructor of a trusted class (host `qlib` RAII such as `FsUtil::TmpDir`, a builtin class) still runs,
+as its cleanup is wanted.  The exception budget is kept on the thread (`QoreExceptionReleaseScope`), so a nested
+release that a destructor starts shares it, and after `QORE_EXCEPTION_RELEASE_HARD_MAX` exceptions the release
+ends even if a trusted or builtin destructor keeps raising (for example a builtin destructor that runs a
+Qore callback), releasing what remains without reporting it.  The object's members and private data are
+released as described below, so an `AutoLock` member still unlocks.  The helper counts the destructors and
+records up to five class names for the exception `EXCEPTION-RELEASE-ERROR` that ends the release.
+
+Three built-in destructors run %Qore code during a release and are guarded so that at the hard limit no method
+of a script runs in them, while a builtin method still runs (as decided for the release): the connection pool
+(`QoreConnectionPool::destroyResourceImpl()`, `destroyResource`), the SQL mutation declaration
+(`SqlMutationDeclaration`, `popMutationDeclaration`) and the thread resource
+(`AbstractQoreThreadResource::cleanup()`, `cleanup`).  The thread-resource guard is reached by a test: when a
+thread exits with an unhandled exception whose argument
+holds still-set thread resources, releasing that argument deletes each one by its last deref and the thread
+resource's `destructor()` runs `cleanup()` during the release.  `cleanup()` is a method, not a destructor, so the
+soft-cap destructor skip does not bound it, and after `QORE_EXCEPTION_RELEASE_HARD_MAX` cleanups the guard leaves
+the rest out (the thread-resource-chain case of the test, with exactly the hard-cap count of cleanups run).  In
+that natural refcount->0 deletion the object's data is still valid, so `cleanup()` runs its body; the
+`OBJECT-ALREADY-DELETED` that issue #3551 clears comes instead from an explicit delete of a still-set resource.
+The pool-chain case of the test shows the connection-pool path's own bound: a pool whose `destroyResource()`
+raises an exception holding the next pool chains one release into the next, but the release count does not grow with
+the chain.  `RObject::deleteOrDefer()` deletes recursively only to `QORE_OBJECT_DELETE_RECURSION_DEPTH` and defers
+the rest to the thread's deletion loop, so each nested release returns its count and the peak stays near that depth,
+never reaching the hard cap; what ends a long chain is the stack accounting (`QoreElidedStackHelper` charges the
+elided recursion's stack to the stack-depth check).  The connection-pool hard-cap guard in
+`QoreConnectionPool::destroyResourceImpl()` is nonetheless reached by a test: a trusted (library-module) destructor
+chain drives the release to the hard cap with its last exception holding a pool, whose `destroyResource()` the guard
+then skips (the pool-guard case of the test).  The hard-limit mechanism itself is proved end to end by the trusted
+and trusted-holder chains (`examples/test/qore/misc/exception-release.qtest`).  The SQL mutation declaration needs a
+live datasource, so with no database driver in the build it is not exercised; it remains because a Qorus or driver
+caller could reach it.
 
 **Sandboxed classes: skipped when a request is pending.**  For a sandboxed class,
 `QoreDestructorCancelHelper` saves both deferral depths and sets them to zero for the destructor (a

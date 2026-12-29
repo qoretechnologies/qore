@@ -542,8 +542,8 @@ public class ConfluenceManifest {
                 "display_name": "List spaces",
                 "short_desc": "List the spaces on the site",
                 "desc": "Lists spaces.\n\n"
-                    "`type` separates a personal space from a global one, and `status` selects archived "
-                    "spaces as well as current ones.",
+                    "`type` separates a personal space from a global one, and `status` selects current, archived or "
+                    "trashed spaces.",
                 "groups": (GroupSpaces,),
                 "field_order": ("keys", "type", "status", "sort", "limit", "cursor"),
                 "fields": PagingOverlay,

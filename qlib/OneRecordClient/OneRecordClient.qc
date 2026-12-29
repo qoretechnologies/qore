@@ -109,6 +109,12 @@ public class OneRecordClient inherits HttpClientIo::AbstractOwnedObjects {
     }
 
     private:internal {
+        #! the identity of the object that the connections belong to
+        /** A copy has the members of the original, also this one, but another identity, whichever class's \c copy()
+            method refuses it or fails: its destructor leaves the connections of the original open (qore#10009)
+        */
+        *string holder_id;
+
         #! The connection manager of the requests to another origin, created at the first one (qore#9130)
         *HttpClientIo::HttpClientConnectionManager other_mgr;
 
@@ -149,6 +155,7 @@ public class OneRecordClient inherits HttpClientIo::AbstractOwnedObjects {
         of the code that makes a request applies to its connection (qore#9899)
     */
     constructor(string url, *hash<OneRecordClientOptions> opts) {
+        holder_id = get_object_unique_hash(self);
         self.url = url;
         url_path = parse_url(url).path ?? "";
         connect_timeout = opts.connect_timeout ?? DefaultConnectTimeout;
@@ -179,8 +186,26 @@ public class OneRecordClient inherits HttpClientIo::AbstractOwnedObjects {
         mgr = new HttpClientIo::HttpClientConnectionManager(mgr_opts);
     }
 
+    #! A client cannot be copied: its connections belong to it alone (qore#10009)
+    /** To get another client with connections of its own, create one with the same arguments
+
+        @throw COPY-ERROR always
+
+        @note The destructor of a subclass also runs for the refused copy, which has the members of the original
+
+        @since OneRecordClient 1.9
+    */
+    copy() {
+        throw "COPY-ERROR", sprintf("a %s cannot be copied, as its connections belong to it alone: create another one",
+            self.className());
+    }
+
     #! Destroys the client
     destructor() {
+        # not for a copy that was refused
+        if (holder_id != get_object_unique_hash(self)) {
+            return;
+        }
         try {
             close();
         } catch (hash<ExceptionInfo> ex) {
@@ -568,7 +593,7 @@ public class OneRecordClient inherits HttpClientIo::AbstractOwnedObjects {
                     {"status_code": resp.status_code, "error": error_body};
             }
 
-            hash<auto> result = {
+            hash<auto!> result = {
                 "headers": {
                     "status_code": resp.status_code,
                     "type": resp.headers."type",

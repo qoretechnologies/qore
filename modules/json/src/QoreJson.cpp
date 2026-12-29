@@ -44,6 +44,7 @@
 
 #include <cassert>
 #include <cerrno>
+#include <charconv>
 #include <climits>
 #include <cmath>
 #include <cstdlib>
@@ -931,15 +932,15 @@ static int do_json_value(QoreString* str, QoreValue v, int format, int depth,
         if (std::isnan(f) || std::isinf(f)) {
             str->concat("null");
         } else {
-            // the rounding heuristic operates on its entire string argument (it looks for the first '.' and
-            // 'e'), and nested values are written directly into the output, so the number is formatted in its
-            // own buffer (with the output encoding) before being appended
-            QoreString tmp(str->getEncoding());
-            // as "%.25g" in the C locale: the decimal point does not depend on the locale (qore#8421)
-            q_concat_float_g(tmp, f, 25);
-            // apply noise reduction algorithm
-            qore_apply_rounding_heuristic(tmp, 6, 8);
-            str->concat(tmp.c_str(), tmp.size());
+            // Keep the integer spelling used by %.25g so that parse_json() still reads an int or number.
+            // Otherwise use the shortest round-trip representation, independent of the locale (#10327).
+            char buf[32];  // sign and up to 25 integer digits, or 17 significant digits and an exponent
+            auto end = buf + sizeof(buf);
+            auto result = std::abs(f) < 1e25 && std::trunc(f) == f
+                ? std::to_chars(buf, end, f, std::chars_format::fixed, 0)
+                : std::to_chars(buf, end, f);
+            assert(result.ec == std::errc());
+            str->concat(buf, result.ptr - buf);
         }
         return 0;
     }

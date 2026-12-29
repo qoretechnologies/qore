@@ -35,6 +35,18 @@
           "source": "Read/write timeout in milliseconds",
           "message": "Časový limit čtení/zápisu v milisekundách"
         },
+        "connection.TWVtY2FjaGVkRGF0YVByb3ZpZGVy.scheme.TWVtY2FjaGVkQ29ubmVjdGlvbg.option.bWF4X3Jlc3BvbnNlX3NpemU.desc": {
+          "source": "Maximum size in bytes of a Memcached response body (and cumulative multi-get/stats total); 0 disables the limit",
+          "message": "Maximální velikost těla odpovědi Memcached v bajtech (a celkový součet u multi-get/stats); 0 vypne omezení"
+        },
+        "connection.TWVtY2FjaGVkRGF0YVByb3ZpZGVy.scheme.TWVtY2FjaGVkQ29ubmVjdGlvbg.option.bWF4X3Jlc3BvbnNlX3NpemU.display_name": {
+          "source": "Maximum response size",
+          "message": "Maximální velikost odpovědi"
+        },
+        "connection.TWVtY2FjaGVkRGF0YVByb3ZpZGVy.scheme.TWVtY2FjaGVkQ29ubmVjdGlvbg.option.bWF4X3Jlc3BvbnNlX3NpemU.short_desc": {
+          "source": "Maximum response body size in bytes (0 = no limit)",
+          "message": "Maximální velikost těla odpovědi v bajtech (0 = bez omezení)"
+        },
         "connection.TWVtY2FjaGVkRGF0YVByb3ZpZGVy.scheme.TWVtY2FjaGVkQ29ubmVjdGlvbg.short_desc": {
           "source": "Connection to a memcached server",
           "message": "Připojení k serveru memcached"

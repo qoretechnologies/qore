@@ -2631,11 +2631,11 @@ int qore_socket_server_guard_check(int kind, ExceptionSink* xsink) {
     name gives only its length and the offset of its first byte that is not allowed (or that it is empty), as a field
     given as <tt>"name: value"</tt> would give its value, and the error of a value names the field only if its name is
     an ASCII HTTP token.  A name must also be an ASCII HTTP token (RFC 9110 section 5.6.2: not empty, with only ASCII
-    letters, digits and <tt>!#$%&'*+-.^_`|~</tt>, so without white space, \c ":", another separator or a character that
-    is not ASCII), as a name such as <tt>"Host "</tt> or one with \c ":" would be read as another field, over HTTP/2
-    and HTTP/3 (the \c submitHttp2* and \c submitQuic* methods), for an HTTP/1.1 request sent by the HTTP/1.1 client
-    poll operation (which @ref Qore::HTTPClient "HTTPClient" uses) and for an HTTP/1.1 response sent by the 3.0
-    operations startPollSendHttpResponse(), startPollSendHttpResponseAndReadHeader(),
+    letters, digits, the backtick and <tt>!#$%&'*+-.^_|~</tt>, so without white space, \c ":", another separator or a
+    character that is not ASCII), as a name such as <tt>"Host "</tt> or one with \c ":" would be read as another field,
+    over HTTP/2 and HTTP/3 (the \c submitHttp2* and \c submitQuic* methods), for an HTTP/1.1 request sent by
+    the HTTP/1.1 client poll operation (which @ref Qore::HTTPClient "HTTPClient" uses) and for an HTTP/1.1 response
+    sent by the 3.0 operations startPollSendHttpResponse(), startPollSendHttpResponseAndReadHeader(),
     startPollSendHttpResponseWithStream(), startPollSendHttpResponseWithStreamAndReadHeader(),
     startPollSendHttpChunkedResponseAndReadHeader(), startPollSendHttpChunkedResponseWithStream() and
     sendHTTPResponseHeader(), and by the HTTP/1.1 send methods of earlier versions (ex: sendHTTPMessage(),
@@ -7592,6 +7592,9 @@ sock.setEventQueue(queue);
     @param argument an argument that will be included in each event hash in the \c "arg" key
     @param with_data if @ref True, then the actual raw data transferred / received is also included in the events
 
+    @note the queue receives the complete headers of every HTTP message sent and received with this object, logins
+    included: lend the object only to code that may see them
+
     @throw QUEUE-ERROR the Queue passed has a maximum size set
 
     @see @ref event_handling for more information
@@ -9150,8 +9153,8 @@ int Socket::submitHttp2PushPromise(int stream_id, string path, *hash<auto> heade
     @param headers hash of response headers
     @param body the response body (optional)
 
-    @throw HTTP2-ERROR no HTTP/2 session active or submission failed, or a \c content-length header that does not
-    match the length of a non-empty body (qoretechnologies/qore#7212)
+    @throw HTTP2-ERROR no HTTP/2 session active or submission failed, a response was already submitted for the stream,
+    or a \c content-length header that does not match the length of a non-empty body (qoretechnologies/qore#7212)
     @throw HTTP-HEADER-ERROR a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding; neither is given, and nothing is sent; or a header name is not an HTTP token or is a pseudo-header field that cannot be given here, or a string value cannot be converted to UTF-8 (since %Qore 3.0); see @ref socket_http_fields
 
     @since %Qore 3.0
@@ -9216,12 +9219,15 @@ nothing Socket::setHttp3ConnectProtocolEnabled(bool enabled = True) [flags=NAMED
     This is designed for HTTP/2 multiplexing where the read operation stays on the I/O
     thread and CONNECT responses are submitted from handler threads.
 
+    If the client has closed or reset the stream already, the response is not sent and no exception is raised; data
+    sent on the stream afterwards raises an exception.
+
     @param stream_id the HTTP/2 stream ID from the CONNECT request
     @param status_code the HTTP status code to send (200 to accept, 4xx to reject); must be a final status
         (200 - 599): an informational (1xx) status raises \c HTTP2-ERROR (qoretechnologies/qore#7212)
     @param headers hash of response headers
 
-    @throw HTTP2-ERROR no HTTP/2 session active or submission failed
+    @throw HTTP2-ERROR no HTTP/2 session active, a response was already submitted for the stream, or submission failed
     @throw HTTP-HEADER-ERROR a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding; neither is given, and nothing is sent; or a header name is not an HTTP token or is a pseudo-header field that cannot be given here, or a string value cannot be converted to UTF-8 (since %Qore 3.0); see @ref socket_http_fields
 
     @since %Qore 3.0
@@ -9389,7 +9395,8 @@ int Socket::waitForHttp2StreamFlushed(int stream_id, timeout timeout_ms = 5s) [f
         (200 - 599): an informational (1xx) status raises \c HTTP2-ERROR (qoretechnologies/qore#7212)
     @param headers response headers
 
-    @throw HTTP2-ERROR if no HTTP/2 session is active or submission fails
+    @throw HTTP2-ERROR if no HTTP/2 session is active, if a response was already submitted for the stream, or if
+    submission fails
     @throw HTTP-HEADER-ERROR a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding; neither is given, and nothing is sent; or a header name is not an HTTP token or is a pseudo-header field that cannot be given here, or a string value cannot be converted to UTF-8 (since %Qore 3.0); see @ref socket_http_fields
 
     @since %Qore 3.0
@@ -9624,6 +9631,14 @@ nothing Socket::setHttp2StreamSendLimit(int stream_id, int limit) [flags=NAMED_A
     returns \c 1 without submitting headers, so the caller can fall back to handler-thread
     streaming.
 
+    If the socket is used by an I/O thread, the call waits for that thread to submit the response.  A
+    \c THREAD-CANCELLED exception from this wait does not mean that the response was not submitted: the caller must not
+    send another response on the stream.
+
+    If the call fails, the body can be assigned to no thread: a caller that uses it again calls
+    @ref Qore::StreamBase::reassignThread() "StreamBase::reassignThread()" first; after a \c THREAD-CANCELLED
+    exception, it must not, as the session can have the body.
+
     @param stream_id the HTTP/2 stream ID
     @param status_code the HTTP status code
     @param headers optional response headers
@@ -9632,7 +9647,8 @@ nothing Socket::setHttp2StreamSendLimit(int stream_id, int limit) [flags=NAMED_A
     @return 0 = accepted for I/O thread streaming; 1 = not I/O-thread-safe, caller should
     use handler-thread fallback
 
-    @throw HTTP2-ERROR if no HTTP/2 session is available or submission fails
+    @throw HTTP2-ERROR if no HTTP/2 session is available, if a response was already submitted for the stream, or if
+    submission fails
     @throw HTTP-HEADER-ERROR a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding; neither is given, and nothing is sent; or a header name is not an HTTP token or is a pseudo-header field that cannot be given here, or a string value cannot be converted to UTF-8 (since %Qore 3.0); see @ref socket_http_fields
 
     @since %Qore 3.0
@@ -9642,14 +9658,8 @@ int Socket::submitHttp2StreamingResponseWithStream(int stream_id, int status_cod
     if (socket_check_final_status(status_code, "HTTP2-ERROR", xsink)) {
         return QoreValue();
     }
-    // Pass raw pointer; only release from SimpleRefHolder if C++ takes ownership (rv == 0).
-    // If rv == 1 (not I/O-thread-safe), the SimpleRefHolder destructor will deref the body.
-    int rv = s->submitHttp2StreamingResponseWithStream((int32_t)stream_id, status_code, headers,
-        *body, xsink);
-    if (!rv && !*xsink) {
-        body.release();
-    }
-    return rv;
+    // the session takes a reference of its own, as with submitQuicStreamingResponseWithStream()
+    return s->submitHttp2StreamingResponseWithStream((int32_t)stream_id, status_code, headers, *body, xsink);
 }
 
 //! Returns a poll operation that flushes pending HTTP/2 outgoing data
@@ -9662,6 +9672,14 @@ int Socket::submitHttp2StreamingResponseWithStream(int stream_id, int status_cod
     Under the @ref HttpServerAsyncIo "HttpServerAsyncIo" controller this is
     not needed — the I/O thread's existing flush poll operation drives the
     session.
+
+    The operation ends when the frames and the data that were given to the session have been written; streams may stay
+    open.  While the peer's flow-control window holds data back, the operation waits for the peer.  If the peer closes
+    the connection when only such data is left, the operation ends without an exception, and the data is not sent; if
+    other output is outstanding, a step of the operation raises an exception: \c SOCKET-SEND-ERROR if the write fails,
+    \c HTTP2-ERROR if the peer has closed the connection.
+    The operation does not read the @ref Qore::InputStream "InputStream" of a response (see
+    @ref submitHttp2StreamingResponseWithStream()).
 
     @par Example:
     @code{.py}
@@ -10527,6 +10545,72 @@ int Socket::getHttp2StreamTakenBytes(int stream_id) [flags=CONSTANT,NAMED_ARGS] 
     return qore_socket_object_h2_stream_taken(s, stream_id, xsink);
 }
 
+//! Returns if a WebSocket stream of a server's HTTP/2 connection had no data to read for a time
+/** Data that has arrived and that the connection has not read yet, as its I/O thread is late, is no idle time.  If the
+    connection must read again before this can be said, the call wakes it and returns @ref nothing; the caller asks
+    again a little later.  While an operation of the server sends on the connection, the connection is not read, and
+    this cannot be said until the send has ended.
+
+    @par Example:
+    @code{.py}
+    *bool idle = sock.isHttp2StreamIdle(stream_id, since_us, 30000000);
+    @endcode
+
+    @param stream_id the stream ID
+    @param since_us a time of the monotonic clock in microseconds (@ref clock_get_monotonic_us()): the idle time starts
+    then, or with the last data received on the stream if that is later
+    @param idle_us the idle time in microseconds
+
+    @return @ref True if the stream had no data to read for the idle time, or if the idle time has passed and no more
+    data can come on it, as it or its connection has ended; @ref False if the idle time has not passed; @ref nothing if
+    this cannot be said yet
+
+    @throw HTTP2-ERROR the stream ID is invalid
+    @throw SOCKET-SYNC-ON-IO-THREAD-ERROR called on the async I/O controller's I/O thread
+
+    @since %Qore 3.0
+*/
+*bool Socket::isHttp2StreamIdle(int stream_id, int since_us, int idle_us) [flags=NAMED_ARGS] {
+    if (stream_id < 0) {
+        xsink->raiseException("HTTP2-ERROR", "invalid stream_id %lld: must be >= 0", (long long)stream_id);
+        return QoreValue();
+    }
+    return qore_socket_object_h2_stream_idle(s, stream_id, since_us, idle_us, xsink);
+}
+
+//! Returns the number of bytes that wait in the send buffer of an HTTP/2 stream
+/** The data waits there until the peer grants flow-control credit for it; the data that the connection has taken from
+    the buffer (see @ref getHttp2StreamTakenBytes()) is not included.
+
+    @par Example:
+    @code{.py}
+    int waiting = sock.getHttp2StreamBufferedBytes(stream_id);
+    @endcode
+
+    @param stream_id the stream ID
+
+    @return the byte count, or -1 if the session is closed or has no such stream (also a stream reset with
+    @ref resetHttp2Stream())
+
+    @throw HTTP2-ERROR no HTTP/2 session is active
+    @throw SOCKET-SYNC-ON-IO-THREAD-ERROR called on the async I/O controller's I/O thread
+
+    @see @ref getQuicStreamBufferedBytes()
+
+    @since %Qore 3.0
+*/
+int Socket::getHttp2StreamBufferedBytes(int stream_id) [flags=CONSTANT,NAMED_ARGS] {
+    SocketSyncPoll::assertNotOnIoThread("Socket", "getHttp2StreamBufferedBytes", xsink);
+    if (*xsink) {
+        return -1;
+    }
+    if (stream_id < 0) {
+        xsink->raiseException("HTTP2-ERROR", "invalid stream_id %lld: must be >= 0", (long long)stream_id);
+        return -1;
+    }
+    return qore_socket_object_h2_stream_buffered(s, stream_id, xsink);
+}
+
 //! Returns the number of bytes of a client-side HTTP/3 stream's data that the peer has acknowledged
 /** The count never decreases; a sender that waits for a full send buffer to drain (see
     @ref waitForQuicClientStreamDrain()) can tell from it whether the peer still takes the data: a wait during which
@@ -10611,8 +10695,13 @@ int Socket::getQuicSessionId() [guard=none] {
     sock.cancelQuicStream(session_id, stream_id);
     @endcode
 
+    A server must still call @ref cleanupQuicStream() for a stream whose request was taken with the option
+    \c "headers_only", also after this call: the client can open the next stream only then.
+
     @param session_id the QUIC session ID
     @param stream_id the stream ID to cancel
+
+    @see @ref cleanupQuicStream()
 
     @throw QUIC-ERROR if no QUIC session with the given ID is active
 
@@ -11339,6 +11428,10 @@ nothing Socket::setQuicInputStreamSendBound(int session_id, int min_rate, timeou
     returns \c 1 without submitting headers, so the caller can fall back to handler-thread
     streaming.
 
+    If the call fails, the body can be assigned to no thread: a caller that uses it again calls
+    @ref Qore::StreamBase::reassignThread() "StreamBase::reassignThread()" first, but not after a
+    \c THREAD-CANCELLED exception, as the session can have the body.
+
     @param session_id the QUIC session ID
     @param stream_id the HTTP/3 stream ID
     @param status_code the HTTP status code
@@ -11349,8 +11442,9 @@ nothing Socket::setQuicInputStreamSendBound(int session_id, int min_rate, timeou
     use handler-thread fallback
 
     @throw QUIC-ERROR if the session or stream is not found or submission fails
-    @throw QUIC-STREAM-CLOSED the stream has closed before the response, as when the client reset it
-    (qoretechnologies/qore#7803)
+    @throw QUIC-HTTP3-ERROR invalid status code, or a response was already submitted for the stream
+    @throw QUIC-STREAM-CLOSED the stream has closed before the response or its body was taken, as when the client
+    reset it (qoretechnologies/qore#7803)
     @throw HTTP-HEADER-ERROR a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding; neither is given, and nothing is sent; or a header name is not an HTTP token or is a pseudo-header field that cannot be given here, or a string value cannot be converted to UTF-8 (since %Qore 3.0); see @ref socket_http_fields
 
     @since %Qore 3.0
@@ -11587,6 +11681,84 @@ int Socket::getQuicStreamAckedBytes(int session_id, int stream_id) [guard=none; 
     return qore_socket_object_quic_stream_acked(s, session_id, stream_id, xsink);
 }
 
+//! Returns if a WebSocket stream of a server's HTTP/3 connection had no data to read for a time
+/** Data that has arrived and that the connection has not read yet, as its I/O thread is late, is no idle time.  If the
+    connection must read again before this can be said, the call wakes it and returns @ref nothing; the caller asks
+    again a little later.  While an operation of the server sends on the connection, the connection is not read, and
+    this cannot be said until the send has ended.
+
+    @par Example:
+    @code{.py}
+    *bool idle = sock.isQuicStreamIdle(session_id, stream_id, since_us, 30000000);
+    @endcode
+
+    @param session_id the QUIC session ID
+    @param stream_id the stream ID
+    @param since_us a time of the monotonic clock in microseconds (@ref clock_get_monotonic_us()): the idle time starts
+    then, or with the last data received on the stream if that is later
+    @param idle_us the idle time in microseconds
+
+    @return @ref True if the stream had no data to read for the idle time, or if the idle time has passed and no more
+    data can come on it, as it or its connection has ended; @ref False if the idle time has not passed; @ref nothing if
+    this cannot be said yet
+
+    @throw QUIC-ERROR the session or stream ID is invalid
+    @throw SOCKET-SYNC-ON-IO-THREAD-ERROR called on the async I/O controller's I/O thread
+
+    @since %Qore 3.0
+*/
+*bool Socket::isQuicStreamIdle(int session_id, int stream_id, int since_us,
+        int idle_us) [guard=none; flags=NAMED_ARGS] {
+    if (session_id <= 0) {
+        xsink->raiseException("QUIC-ERROR", "invalid session_id %lld: must be > 0", (long long)session_id);
+        return QoreValue();
+    }
+    if (stream_id < 0) {
+        xsink->raiseException("QUIC-ERROR", "invalid stream_id %lld: must be >= 0", (long long)stream_id);
+        return QoreValue();
+    }
+    return qore_socket_object_quic_stream_idle(s, session_id, stream_id, since_us, idle_us, xsink);
+}
+
+//! Returns the number of bytes of a server-side HTTP/3 stream's data that the peer has not acknowledged yet
+/** This is the data that waits in the stream's send buffer and the data that was handed to the connection and is not
+    acknowledged: a connection keeps both, and data that was handed to it can still be unsent when flow control blocks
+    the stream.  The count can therefore be more than 0 for a short time after all data was sent.
+
+    @par Example:
+    @code{.py}
+    int waiting = sock.getQuicStreamBufferedBytes(session_id, stream_id);
+    @endcode
+
+    @param session_id the QUIC session ID
+    @param stream_id the HTTP/3 stream ID
+
+    @return the byte count, or -1 if the stream has no data record, if the session's connection has closed or is
+    closing, or if there is no such QUIC session; see @ref getQuicStreamAckedBytes()
+
+    @throw QUIC-ERROR the session or stream ID is invalid
+    @throw SOCKET-SYNC-ON-IO-THREAD-ERROR called on the async I/O controller's I/O thread
+
+    @see @ref getHttp2StreamBufferedBytes()
+
+    @since %Qore 3.0
+*/
+int Socket::getQuicStreamBufferedBytes(int session_id, int stream_id) [guard=none; flags=CONSTANT,NAMED_ARGS] {
+    SocketSyncPoll::assertNotOnIoThread("Socket", "getQuicStreamBufferedBytes", xsink);
+    if (*xsink) {
+        return -1;
+    }
+    if (session_id <= 0) {
+        xsink->raiseException("QUIC-ERROR", "invalid session_id %lld: must be > 0", (long long)session_id);
+        return -1;
+    }
+    if (stream_id < 0) {
+        xsink->raiseException("QUIC-ERROR", "invalid stream_id %lld: must be >= 0", (long long)stream_id);
+        return -1;
+    }
+    return qore_socket_object_quic_stream_buffered(s, session_id, stream_id, xsink);
+}
+
 //! Flushes pending HTTP/3 write data through the async I/O controller
 /** Runs one QUIC timer/write cycle for the given session on the async I/O
     controller thread and sends any generated packets on the UDP socket.
@@ -11775,11 +11947,13 @@ nothing Socket::submitQuicConnectResponse(int session_id, int stream_id, int sta
     @endcode
 
     @par Session Closure
-    If the QUIC session is closed while this method is waiting, the read ends at once, and not when the timeout expires.
-    If the client closed the connection, the connection failed, or its idle timeout expired, the data that arrived
-    before is returned first, and then a body that the client had not ended ends with an \c HTTP-BODY-INCOMPLETE
-    exception.  If the server closed the session (for example, because it is shutting down), a \c QUIC-ERROR
-    exception is raised.
+    If the client resets the stream or closes the connection, or if the connection is closed for another reason (e.g.,
+    its idle timeout, or because the server is shutting down), a call that is waiting ends immediately rather than when
+    the timeout expires.  The data that was received before is returned first.  The next call then raises an
+    \c HTTP-BODY-INCOMPLETE exception, or returns @ref nothing if the client had sent the complete body.  On the stream
+    of an extended CONNECT tunnel, whose data has no declared end, the call returns @ref nothing in both cases: after the
+    client's reset, and after the connection has closed.  The same applies if the socket is closed during the call.  On a
+    client, a call raises a \c QUIC-ERROR exception if the connection is closed.
 
     @param session_id the QUIC session ID (from \c cx."header-info".session_id)
     @param stream_id the HTTP/3 stream ID (from \c cx."header-info".stream_id)
@@ -11788,18 +11962,20 @@ nothing Socket::submitQuicConnectResponse(int session_id, int stream_id, int sta
     @return binary data if available, or @ref nothing if the stream is complete
     (END_STREAM received and no more buffered data), or if the read was canceled with @ref cancelQuicStreamRead()
 
-    @throw QUIC-ERROR if no QUIC session with the given ID is active, or if the session
-    is closed during the wait (e.g., server shutdown)
+    @throw QUIC-ERROR if no QUIC session with the given ID is active (for example, because the server has closed its
+    listener before the call), or if the session of a client is closed during the wait
     @throw QUIC-STREAM-TIMEOUT if the timeout expires before data arrives or the stream
     completes
     @throw HTTP-BODY-TOO-LARGE the request body exceeded the server's maximum request body size while it was buffered
-    @throw HTTP-HEADER-TOO-LARGE the trailer section of the body, or a chunk size line, is larger than the limit set with setMaxHeaderSize()
     before the request was dispatched; raised after all buffered data has been returned, instead of the end of the
     body
+    @throw HTTP-HEADER-TOO-LARGE the trailer section of the body, or a chunk size line, is larger than the limit set with setMaxHeaderSize()
     @throw HTTP-BODY-INCOMPLETE the request body ended before the client sent FIN: the client reset the stream, the
     stream or the connection was closed, or the server stopped reading it (for example, because the server is
-    stopping); raised after all buffered data has been returned, instead of the end of the body, so the data returned
-    is only a part of the body
+    stopping); raised after all buffered data has been returned, instead of the end of the body, so the data returned is
+    only a part of the body; the argument of the exception is a hash whose key \c ended_by tells who ended the body:
+    \c "client" (it reset the stream), \c "connection" (it was closed) or \c "server" (it stopped reading); the
+    argument is @ref nothing if this is not known
 
     @see @ref cleanupQuicStream()
     @see @ref isQuicStreamComplete()
@@ -11919,6 +12095,10 @@ bool Socket::isQuicStreamComplete(int session_id, int stream_id) [guard=none; fl
     headers-only dispatched stream.  Releases the stream's state (buffered data,
     per-stream notifier, completion flag) from the QuicSession and prevents
     stream-state accumulation on long-lived connections.
+
+    A request stream counts against the number of streams that the client can have open until it has closed and this
+    method has been called for it, also if the client resets it: a client whose streams are not released can open no
+    more of them.
 
     @par When to Call
     Call this method after @ref readQuicStreamDataBlock() returns @ref nothing
@@ -12268,6 +12448,9 @@ nothing Socket::submitQuicDatagram(int session_id, int stream_id, binary data) [
 
     Call @ref unregisterQuicDatagramQueue() when the handler is done reading.
 
+    If the Queue that is replaced is not used anywhere else, its values are released; an exception raised by a
+    destructor of one of them is discarded.
+
     @param session_id the QUIC session ID
     @param stream_id the HTTP/3 stream ID (anchor stream)
     @param queue the Queue to populate
@@ -12303,6 +12486,9 @@ nothing Socket::registerQuicDatagramQueue(int session_id, int stream_id,
 /** Subsequent datagrams for @a stream_id fall back to the internal buffered path
     used by legacy @ref readQuicDatagram() callers.  Idempotent — calling this
     without a prior register (or on a session that no longer exists) is a no-op.
+
+    If the Queue is not used anywhere else, its values are released; an exception raised by a destructor of one of
+    them is discarded.
 
     @param session_id the QUIC session ID
     @param stream_id the HTTP/3 stream ID

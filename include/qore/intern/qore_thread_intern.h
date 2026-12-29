@@ -49,6 +49,7 @@ class RuntimeConfig;
 #include <memory>
 #include <mutex>
 #include <new>
+#include <string>
 
 #include "qore/intern/QoreSandboxLimits.h"
 #include "qore/intern/QoreTypeOwner.h"
@@ -157,7 +158,8 @@ static_assert(qore_ir_lowering_retry_budget(1024 * 1024) == 1536 * 1024);
 // measured (qore#6861): the call path of a destructor needs up to 6.5 KB (IR/JIT debug build; AST 3.1 KB, AOT 2.6 KB),
 // so the destructor has about 25 KB for its body and the objects that it releases, and 48 KB of the guard (see
 // QORE_STACK_GUARD in macros-x86_64.h and macros-aarch64.h) remain for raising STACK-LIMIT-EXCEEDED and the native
-// frames of the functions that it calls
+// frames of the functions that it calls; 28 KB if an exit block that has QORE_EXIT_BLOCK_STACK_STEP runs it (see
+// QoreIRFrameCheck::getThreshold())
 #define QORE_DESTRUCTOR_STACK_SLICE (32 * 1024)
 #else
 // none where it has not been measured: such a destructor fails with STACK-LIMIT-EXCEEDED, chained to the exception
@@ -2375,6 +2377,8 @@ class ThreadData;
 */
 //! true once any Program had a restriction (see SyncParseOptions.h)
 DLLLOCAL extern std::atomic<bool> qore_program_restrictions_seen;
+//! true once any Program had options with PO_NO_EXTERNAL_INFO (see SyncParseOptions.h; qore#7507)
+DLLLOCAL extern std::atomic<bool> qore_no_external_info_used;
 //! true once any Program may not hold the DEBUGGER domain (see SyncParseOptions.h; qore#8782)
 DLLLOCAL extern std::atomic<bool> qore_program_debugger_lack_seen;
 
@@ -3347,10 +3351,15 @@ public:
 
     //! Counts an OS thread of \a m (referenced); waits while the limit is reached by threads that ended and are not
     //! joined yet
-    /** @return 0 for OK, -1 if the wait was cancelled or interrupted, or if the memory for the count could not be
-        allocated (\c MEMORY-ALLOCATION-ERROR); an exception was raised and nothing was counted
+    /** @param m sandbox manager to charge
+        @param xsink exception sink
+        @param limit_reached if non-null, set to true without raising if a thread that is ending cannot wait for
+        unjoined OS threads at the sandbox thread limit
+
+        @return 0 for OK, -1 if the limit was reached, the wait was cancelled or interrupted, or if the memory for the
+        count could not be allocated (\c MEMORY-ALLOCATION-ERROR); nothing was counted
     */
-    DLLLOCAL int charge(QoreSandboxManager* m, ExceptionSink* xsink);
+    DLLLOCAL int charge(QoreSandboxManager* m, ExceptionSink* xsink, bool* limit_reached = nullptr);
 
     //! Counts an OS thread of \a m (referenced) without waiting
     /** @return true if the thread is counted, false if the limit is reached (no exception is raised) or if the memory
@@ -3386,12 +3395,15 @@ private:
 class QoreInheritedSandbox {
 public:
     //! Captures the sandbox that governs the current thread for a thread that it starts
-    /** @param xsink raises \c THREAD-CREATION-FAILURE if the governing sandbox has reached its thread limit
+    /** @param xsink raises \c THREAD-CREATION-FAILURE if the governing sandbox has reached its thread limit (unless
+        \a limit_reached is given)
         @param rv set to the captured sandbox, or left empty if no sandbox governs the current thread
+        @param limit_reached if non-null, set to true without raising when the sandbox thread limit is reached
 
-        @return 0 for OK, -1 if an exception was raised
+        @return 0 for OK, -1 if the limit was reached or an exception was raised
     */
-    DLLLOCAL static int capture(ExceptionSink* xsink, std::unique_ptr<QoreInheritedSandbox>& rv);
+    DLLLOCAL static int capture(ExceptionSink* xsink, std::unique_ptr<QoreInheritedSandbox>& rv,
+        bool* limit_reached = nullptr);
 
     DLLLOCAL ~QoreInheritedSandbox();
 
@@ -3429,6 +3441,22 @@ private:
 */
 DLLLOCAL int q_start_thread_charged(ExceptionSink* xsink, q_thread_t f, void* arg, int flags,
         QoreOsThreadCharge* os_charge);
+
+//! Starts a thread like q_start_thread(), with optional sandbox-limit reporting and an exit counter decremented
+//! in q_run_thread() after the thread's teardown and sandbox slot release (qore#10392)
+/** @param xsink exception sink
+    @param f thread entry function
+    @param arg argument passed to \a f
+    @param sandbox_limited if non-null, initialized to false; if the thread is refused by the governing sandbox's
+    thread limit, set to true without raising an exception and -1 is returned
+    @param exit_counter if non-null, incremented only once the thread is ready to start (rolled back if thread
+    creation fails) and decremented in q_run_thread() after the thread has finished teardown and released its sandbox
+    thread slot
+
+    @return the new thread's TID, or -1 on error or sandbox thread limit refusal
+*/
+DLLLOCAL int q_start_thread_with_exit_counter(ExceptionSink* xsink, q_thread_t f, void* arg,
+        bool* sandbox_limited, QoreCounter* exit_counter);
 
 //! Finds the Program whose code called the running code: the caller Program (qore#6852)
 /** The caller Program is the first Program, from the running code outward, that is not a module's Program: library
@@ -3718,6 +3746,10 @@ DLLLOCAL void qore_dbg_release_thread_finish_hold();
 DLLLOCAL void qore_dbg_hold_next_reaper_release(int ms);
 //! Waits until the reaper is held by qore_dbg_hold_next_reaper_release(); returns false on timeout
 DLLLOCAL bool qore_dbg_wait_reaper_release_held(int timeout_ms);
+//! Holds ThreadPoolThread::worker() right after signaling stopCond->signal(), before end_thread_data() runs (qore#10250)
+DLLLOCAL void qore_dbg_hold_thread_pool_worker_exit(bool hold);
+//! Waits until at least one ThreadPoolThread::worker() is held by qore_dbg_hold_thread_pool_worker_exit()
+DLLLOCAL bool qore_dbg_wait_thread_pool_worker_exit_held(int timeout_ms);
 //! Releases the reaper that qore_dbg_hold_next_reaper_release() holds, if it is held, and returns when it continued
 DLLLOCAL void qore_dbg_release_reaper_release_hold();
 //! Waits until the background thread count (thread_counter) is at most \a count; returns false on timeout
@@ -3936,6 +3968,33 @@ DLLLOCAL bool runtime_no_external_info();
     Future, a Queue) can reach restricted code that is created later
 */
 DLLLOCAL bool qore_running_code_is_trusted();
+
+//! Marks the C++ code of the library that runs on an async I/O thread, while the object exists (qore#9181)
+/** The async I/O thread runs no Qore code of its own: the C++ steps of the operations, the refusals of their
+    submissions and the controller's other errors are raised there for the code that submitted the operation, with
+    text that is that code's own (its host names, paths and keys), as the errors that the C++ code of the library gives
+    to a Promise are (QorePromise::setError()).  While the scope is active and no Program is current on the thread,
+    qore_running_code_is_trusted() is false, so the exceptions raised there are not the host's
+    (QoreException::host_origin) and their text is not scrubbed for a receiver restricted from external information;
+    an exception raised again from the error of a store (a Queue that trusted code errored, for example) keeps the
+    origin that the store recorded.  Each exception of a chain keeps its own origin.
+
+    The steps of a C++ operation that runs them on a callback worker (SocketPollOperationBase::needsWorkerDispatch())
+    are not covered: their errors are raised in the Program of the operation's object, and are the host's for an
+    object of the host, so they are scrubbed for a receiver restricted from external information (more than needed,
+    never less).
+*/
+class QoreAsyncIoLibraryTextScope {
+public:
+    DLLLOCAL QoreAsyncIoLibraryTextScope();
+    DLLLOCAL ~QoreAsyncIoLibraryTextScope();
+
+    QoreAsyncIoLibraryTextScope(const QoreAsyncIoLibraryTextScope&) = delete;
+    QoreAsyncIoLibraryTextScope& operator=(const QoreAsyncIoLibraryTextScope&) = delete;
+
+private:
+    bool previous;
+};
 
 //! Returns true if the code running on the current thread is the code of a module whose code is trusted (qore#9181)
 /** Where the receiving code is restricted from external information (runtime_no_external_info()), library code that
@@ -4172,7 +4231,8 @@ static inline bool qore_compiled_code_strict_args() {
     constant is first read: qore#6189, and those of source code, evaluated when the declaring code is committed or
     when a constant is first read: qore#6205), never around the evaluation of code on behalf of a caller: a variant resolved
     when code is evaluated is checked against the options in effect for that evaluation, including the restrictions
-    of the Program it runs in.
+    of the Program it runs in.  Trusted build calls (SandboxManager::createTrustedBuildCall()) use the separate
+    QoreTrustedBuildParseOptionsHelper below instead.
 */
 class LoadTimeParseOptionsHelper {
 public:
@@ -4183,6 +4243,51 @@ public:
 
     DLLLOCAL LoadTimeParseOptionsHelper(const LoadTimeParseOptionsHelper&) = delete;
     DLLLOCAL LoadTimeParseOptionsHelper& operator=(const LoadTimeParseOptionsHelper&) = delete;
+
+private:
+    QoreParseOptions old_po;
+    QoreParseOptions old_mask;
+    QoreParseOptions old_value;
+    bool old_replace;
+    QoreParseOptions old_caller_restrictions;
+    uint64_t old_caller_restrictions_gen;
+    const QoreProgram* old_module_pgm;
+    qore_program_id_t old_app_pgm_id;
+    bool old_sandboxed;
+    bool old_reflection_app;
+    const QoreProgram* old_override_pgm;
+    const QoreProgram* old_code_pgm;
+};
+
+//! Suspends an outer caller's runtime parse options override for the duration of a trusted build
+/** Used only in SandboxBoundCallReference::callElevated() when entering a trusted build capability
+    (SandboxManager::createTrustedBuildCall(), paired with QoreModuleInitSandboxBarrierHelper(QoreTrustedBuildTag)).
+    Unlike LoadTimeParseOptionsHelper (which is restricted to AOT loading and module initialization), this helper
+    explicitly governs the body of a trusted build:
+    - A trusted build runs for the Program that registered the capability (@p trusted_program), not for the outer
+      caller's sandbox, application or module-call parse options override; its arguments and parameter conversions
+      run before callElevated() under the caller's own sandbox and parse options.
+    - Sandboxed code cannot reach this helper by its own choice: SandboxManager::createTrustedBuildCall() refuses
+      creation whenever a restricting sandbox governs the creator, the creator is restricted, or the callback has
+      restricted provenance or belongs to a restricted Program.
+    - Caller code invoked by the trusted build restores its own restrictions on entry: caller closures and user-class
+      methods enter the caller's Program (setting td->runtime_po_state.po and RuntimeConfig::po to the caller Program's
+      parse options with override_mask clear, setting current_pgm to the caller Program for its application ID, and
+      re-enabling runtime_module_call_inherits_caller_restrictions() for sandboxed caller code calling modules);
+      sandboxed closures and objects push QoreSandboxProvenanceHelper above the build barrier; builtin call references
+      created by restricted code check their captured creator parse options; and tasks or threads started with a
+      caller closure re-enter the caller's Program and push its provenance when invoking that closure.
+    - The destructor restores every saved field of td->runtime_po_state on both normal return and exception unwind.
+*/
+class QoreTrustedBuildParseOptionsHelper {
+public:
+    //! sets td->runtime_po_state.po to the parse options of @p trusted_program and suspends any caller override
+    DLLLOCAL explicit QoreTrustedBuildParseOptionsHelper(const QoreProgram& trusted_program);
+    //! restores the outer caller's runtime parse options and override
+    DLLLOCAL ~QoreTrustedBuildParseOptionsHelper();
+
+    DLLLOCAL QoreTrustedBuildParseOptionsHelper(const QoreTrustedBuildParseOptionsHelper&) = delete;
+    DLLLOCAL QoreTrustedBuildParseOptionsHelper& operator=(const QoreTrustedBuildParseOptionsHelper&) = delete;
 
 private:
     QoreParseOptions old_po;
@@ -5083,6 +5188,102 @@ DLLLOCAL void end_thread_cancellation(bool terminating = false);
 */
 DLLLOCAL uint64_t qore_thread_destructor_runs();
 
+struct qore_es_private;
+
+//! True while a release of exceptions on the current thread has reached its hard cap (see
+//! QoreExceptionReleaseScope): the few builtin destructors that run a Qore method check this and skip that call, so
+//! the release can end (qore_es_private::releaseExceptions())
+DLLLOCAL bool qore_exception_release_at_hard_cap() noexcept;
+
+//! Leaves out the destructors of Qore code that the current thread would run while the object exists
+/** Used for the release of exceptions whose destructors raise exceptions without an end, see
+    qore_es_private::releaseExceptions().  The members and the private data of an object whose destructor is left out
+    are released, as for a destructor that QoreDestructorCancelHelper::skip() leaves out; the destructors of builtin
+    classes are run.
+*/
+class QoreDestructorSkipHelper {
+public:
+    DLLLOCAL QoreDestructorSkipHelper();
+    DLLLOCAL ~QoreDestructorSkipHelper();
+
+    //! records a destructor that was left out
+    DLLLOCAL void add(const char* user_class) noexcept;
+
+    //! returns the number of destructors that were left out
+    DLLLOCAL size_t count() const {
+        return skipped;
+    }
+
+    //! raises the exception that names the classes of the destructors that were left out
+    /** @param exceptions the number of exceptions raised before the destructors were left out
+        @param xsink raises the exception
+    */
+    DLLLOCAL void raise(unsigned exceptions, ExceptionSink* xsink) const;
+
+    DLLLOCAL QoreDestructorSkipHelper(const QoreDestructorSkipHelper&) = delete;
+    DLLLOCAL QoreDestructorSkipHelper& operator=(const QoreDestructorSkipHelper&) = delete;
+
+private:
+    //! the most class names that are recorded
+    static constexpr size_t MaxNames = 5;
+    //! the thread's data, or nullptr if the thread has none (it runs no destructor of Qore code then)
+    ThreadData* td;
+    //! the helper in effect before, if any
+    QoreDestructorSkipHelper* prev = nullptr;
+    size_t skipped = 0;
+    std::vector<std::string> names;
+    bool more_names = false;
+};
+
+//! Tracks the release of a chain of exceptions on the current thread (qore_es_private::releaseExceptions())
+/** The release state is kept on the thread, not on the call, so a destructor whose own release raises again (it
+    clears another sink, re-entering the release) shares one budget with the release it ran under; otherwise each
+    nested release would start its own and the recursion would be unbounded.  The soft limit
+    (QORE_EXCEPTION_RELEASE_MAX) leaves out the destructors of Qore classes that are not part of a library
+    module; the hard cap
+    (QORE_EXCEPTION_RELEASE_HARD_MAX) leaves out every Qore destructor and lets only builtin destructors run, so a
+    release that keeps raising ends at the cap; a chain of nested releases whose count returns (object deletions
+    deferred past the deletion-recursion depth) is bounded instead by the stack-depth check.  The limit counts
+    exceptions, not rounds: the number seen at once is
+    the finished-and-reported count plus the chain the working sink still holds plus the starting chains of the
+    nested releases that are still running.  Only the thread that creates the helper reads or writes the state it
+    changes.
+*/
+class QoreExceptionReleaseScope {
+public:
+    //! @param starting_chain the number of exceptions in the chain this release begins with; a nested release (one
+    //! entered while another is still running on the thread) counts its starting chain against the limit while it
+    //! runs, the outermost release does not
+    //! @param working_sink the release's working sink, whose live exception count is part of the number seen at once
+    DLLLOCAL QoreExceptionReleaseScope(unsigned starting_chain, qore_es_private* working_sink);
+    DLLLOCAL ~QoreExceptionReleaseScope();
+
+    //! true for the outermost release on the thread: the one that holds the skip recorder and reports the summary
+    DLLLOCAL bool outermost() const noexcept;
+
+    //! records one finished turn of the release: \a n exceptions were reported and detached from the working sink
+    DLLLOCAL void addFinished(unsigned n) noexcept;
+
+    //! true once the release has reached its hard cap (QORE_EXCEPTION_RELEASE_HARD_MAX)
+    DLLLOCAL bool hitHardCap() const noexcept;
+
+    //! the greatest number of exceptions the release held at once since the outermost release started
+    DLLLOCAL unsigned peak() const noexcept;
+
+    DLLLOCAL QoreExceptionReleaseScope(const QoreExceptionReleaseScope&) = delete;
+    DLLLOCAL QoreExceptionReleaseScope& operator=(const QoreExceptionReleaseScope&) = delete;
+
+private:
+    //! the thread's data, or nullptr if it has none
+    ThreadData* td;
+    //! the thread's working-sink pointer saved on entry and restored on return, so a nested release gives the outer
+    //! one back when it ends
+    qore_es_private* prev_sink = nullptr;
+    //! the starting-chain count this release added to the thread's nested total (0 for the outermost), removed on
+    //! return
+    unsigned added_nested = 0;
+};
+
 //! Applies the cancellation rule for destructors to the destructor of one class in an object's class hierarchy
 /** Used around the code of each class's own destructor (not its base classes', which have their own helper); see
     "Destructors" in design/cooperative-cancellation.md:
@@ -5607,6 +5808,10 @@ DLLLOCAL void qore_set_last_exception_host_origin(ExceptionSink& xsink, bool hos
 //! Takes the first exception from \a xsink as ExceptionSink::getExceptionInfo() does, with its text as it was raised:
 //! a store that raises it again in another thread scrubs it there, for the code that receives it (qore#9181)
 DLLLOCAL QoreHashNode* qore_exception_take_raw_info(ExceptionSink& xsink);
+
+//! raises an exception whose code and description can have any type, as raiseExceptionArg() raises one with text; takes
+//! over the references of the values (qore#9945)
+DLLLOCAL void qore_raise_exception_values(ExceptionSink& xsink, QoreValue err, QoreValue desc, QoreValue arg);
 
 //! Returns true and sets \a pgm_id if an exception in \a xsink was raised by code that is sandboxed or acts for
 //! sandboxed code: the ID of the sandboxed Program of the first such exception, or 0 (qore#7139)
@@ -6211,6 +6416,12 @@ DLLLOCAL void qore_program_set_module_lifetime(QoreProgram& pgm);
 */
 DLLLOCAL bool qore_program_has_module_lifetime(const QoreProgram* pgm);
 
+//! Returns true if \a id is the ID of a Program with module lifetime while module lifetime is in effect
+/** Also for a Program that has been deleted, which stays allocated until qore_release_module_program_pins(); takes a
+    lock and compares the ID with those of all such Programs, so it is for the paths of errors
+*/
+DLLLOCAL bool qore_program_id_has_module_lifetime(qore_program_id_t id);
+
 //! true while module lifetime is in effect; see qore_module_lifetime_active()
 DLLLOCAL extern std::atomic<bool> qore_module_lifetime_flag;
 
@@ -6378,6 +6589,10 @@ enum : int {
     QDMCDP_WAIT_AFTER_CANCEL = 2,
     //! after the scan of the timers in its cancel round: the timer callbacks held
     QDMCDP_AFTER_TIMER_SCAN = 4,
+    //! before the Program of a user module that is deleted releases the first of its classes: the timer callbacks held
+    QDMCDP_MODULE_CLASS_RELEASE = 8,
+    //! after the user modules have been deleted: the timer callbacks held
+    QDMCDP_USER_MODULES_DELETED = 16,
 };
 
 //! Debug-only: the module cleanup's drain reaches \a point (a QDMCDP_* value); see
@@ -6520,6 +6735,14 @@ DLLLOCAL int qore_cancellable_sleep(int64 usecs, ExceptionSink* xsink, const cha
     the values assigned while the other data is cleared are released afterwards.
 */
 DLLLOCAL void clear_all_program_thread_local_data();
+
+//! Frees all program thread-local data hashes of the calling worker thread before it signals its stop (qore#10250)
+/** Like clear_all_program_thread_local_data(), except that it also frees the empty QoreHashNode entries in
+    ThreadProgramData::tld_map and unregisters the thread from each Program family root, so that a caller waiting for
+    ThreadPool::stop() / ThreadPool::stopWait() sees no worker thread-local hashes left behind before end_thread_data()
+    runs.
+*/
+DLLLOCAL void free_all_program_thread_local_data();
 
 //! Releases the values stored after clear_all_program_thread_local_data(), if there are any
 /** For a worker that can run %Qore code once more before its next task: a thread exit handler, the destructors of a
@@ -7349,6 +7572,8 @@ DLLLOCAL LocalVarValue* thread_instantiate_lvar(QoreValue nval, const LocalVar* 
 */
 DLLLOCAL void thread_discard_unbound_value(QoreValue& nval) noexcept;
 DLLLOCAL void thread_uninstantiate_lvar(ExceptionSink* xsink);
+//! uninstantiates \a local; see ThreadLocalVariableData::uninstantiate(const LocalVar*, ExceptionSink*)
+DLLLOCAL bool thread_uninstantiate_lvar(const LocalVar* local, ExceptionSink* xsink);
 DLLLOCAL void thread_uninstantiate_self();
 
 DLLLOCAL void thread_set_closure_parse_env(ClosureParseEnvironment* cenv);
@@ -7361,6 +7586,8 @@ DLLLOCAL ClosureVarValue* thread_instantiate_closure_var(const LocalVar* local, 
     QoreValue& nval, bool assign);
 DLLLOCAL void thread_instantiate_closure_var(ClosureVarValue* cvar);
 DLLLOCAL void thread_uninstantiate_closure_var(ExceptionSink* xsink);
+//! uninstantiates the variable \a id; see ThreadClosureVariableStack::uninstantiate(const char*, ExceptionSink*)
+DLLLOCAL void thread_uninstantiate_closure_var(const char* id, ExceptionSink* xsink);
 DLLLOCAL ClosureVarValue* thread_find_closure_var(const char* id);
 //! Returns true if the given ClosureVarValue is already present on the current thread's cvstack
 /** Used by CVecInstantiator to avoid re-pushing CVVs that are already in scope, which would
@@ -8317,6 +8544,14 @@ public:
             bool runtime) {
         set(xsink, pgm, runtime);
     }
+    //! Notes that the Program was entered for the destructor that is about to run
+    /** Its code can have the slice then, see QoreSandboxBudgetStack::noteDestructorEntry()
+    */
+    DLLLOCAL void noteDestructorEntry() {
+        if (restore) {
+            noteDestructorEntryIntern();
+        }
+    }
     //! Enters the Program for reference resolution, permitting re-entry under an existing tidmap hold (qore#8252)
     DLLLOCAL ProgramThreadCountContextHelper(ExceptionSink* xsink, QoreProgram* pgm, bool runtime, ReferenceReentry) {
         setForReference(xsink, pgm, runtime);
@@ -8460,6 +8695,16 @@ public:
             takeModuleThreadCount(rv);
         }
         return rv;
+    }
+
+    //! Hands the thread count that set() took over to the caller as takeThreadCount() does, but takes none
+    /** If set() entered a Program with module lifetime without its thread count, no count is taken: such a Program is
+        deleted only by the module cleanup, not by code (qore#9890)
+
+        @return the Program entered, with no Program if set() took no thread count
+    */
+    DLLLOCAL QoreReferenceProgramEntry takeCountedEntry() {
+        return thread_count_incremented ? takeThreadCount() : QoreReferenceProgramEntry();
     }
 
     //! Returns true if set() raised an exception: the thread did not enter the Program, or its entry or thread
@@ -8640,6 +8885,9 @@ private:
         address is taken (and so no stack protector code)
     */
     DLLLOCAL void enterSandboxBudgets(ThreadData* td, qore_program_private* pp);
+
+    //! see noteDestructorEntry()
+    DLLLOCAL void noteDestructorEntryIntern();
 };
 
 // the helper is in the frame of every call that enters a Program, and of each level of the IR interpreter's recursion
@@ -9649,6 +9897,9 @@ public:
 
 private:
     size_t old_limit = 0;
+    //! the thread's record of the limit moved by the helper before this one
+    size_t old_elided_limit = 0;
+    size_t old_elided_old_limit = 0;
     bool shifted = false;
 };
 
@@ -9663,11 +9914,23 @@ private:
     was running when the floor was set returns, which restores the limit.  A destructor that recurses without end
     raises STACK-LIMIT-EXCEEDED at the floor, and once the slice is used up, a destructor fails as it did without it.
     The rest of the guard, below the floor, remains for raising the exception and the native frames of the functions
-    called.  Nothing is done until a check fails, so that a destructor costs nothing more.
+    called.  Nothing is done until a check fails.  The call of a builtin destructor makes no check of its own, at any
+    limit, see @ref QCEF_BUILTIN_DESTRUCTOR.
 
-    The limit is never moved in a call into a sandbox with a stack size limit, whatever the object (also one of
-    trusted code, whose destructor runs within the sandbox's limit), or where a sandbox's stack is closed: a sandbox's
-    stack is never extended.
+    In a call into a sandbox with a stack size limit, the limit is moved in the same way, for the objects of the
+    sandboxed code and of trusted code alike, so that a lock that a destructor releases is not kept.  What the sandboxed
+    code can use beyond its limit is bounded:
+    - the floor is set once in a thread at a time: a destructor that runs in another one shares its floor, so that
+      destructors that call each other end at a fixed depth.  When the first one has returned, the next one can have the
+      slice, from the same limit: the depth is the same, and all other limits of the sandbox (wall time, CPU time,
+      memory) hold as before
+    - only a destructor that was called in the innermost call into a sandbox, or that is this call (that of an object
+      that the code of a sandbox created), gets it, not the code of a sandbox that a destructor calls
+    - the floor is never beyond the limit of another call into a sandbox, nor more than QORE_DESTRUCTOR_STACK_SLICE
+      bytes beyond the thread's own limit, as that of the sandbox is never beyond it.  In an exit block that has
+      QORE_EXIT_BLOCK_STACK_STEP it is counted from the end of the step, as without a sandbox: at most both together
+    - there is none where an exit block has no step (see QoreSandboxBudgetStack::getExitBlockStepLimit()), where a
+      sandbox's stack is closed, or where the entry into the Program was refused for its isolation
 */
 //@{
 //! Returns the number of destructors running in this thread; see RObject::DestructorRunHelper
@@ -9681,6 +9944,189 @@ DLLLOCAL void q_set_destructor_floor_depth(unsigned depth);
 
 //! Restores the stack limit that the floor replaced; called when the destructor that set it returns
 DLLLOCAL void q_destructor_stack_floor_leave();
+//@}
+
+//! @defgroup exit_block_stack Exit blocks at the stack limit
+/** The code of an exit block (on_exit, on_success, on_error) releases what the code before it took, so it must be able
+    to run whenever its block is left, also when the stack is used up:
+    - registering an exit block requires QORE_EXIT_BLOCK_STACK_RESERVE bytes of stack (a quarter of a stack or of a
+      sandbox's limit smaller than four times that, but never less than QORE_EXIT_BLOCK_STACK_STEP).  If they are not
+      left, the block is registered and STACK-LIMIT-EXCEEDED is raised there, before the code after it runs.  An exit
+      block runs in the frame that registered it, so a block whose registration required the reserve has it at a normal
+      exit too.  Of exit blocks that follow each other only one requires it
+      (StatementBlock::chooseExitBlockStackChecks()), so that what they release together is released when it fails, as
+      in "on_success commit(); on_error rollback();"
+    - a function that an exit block calls needs only the step, so that the rest of an exit block's work is done with the
+      stack that was required for it: the block runs with at least the reserve at a normal exit.  The same applies to
+      a destructor on its slice of the stack guard, see @ref destructor_stack_floor
+    - an exit block in the body of another one, at any depth of its statements, runs in the frame of that one and
+      requires no stack of its own
+    - a block that starts with less than the step because of STACK-LIMIT-EXCEEDED gets the step from the stack guard,
+      once: the blocks nested in it get no other
+    - code in exit blocks that exceeds the limit again and again (a function that calls itself in its exit block) would
+      double at each level: after QORE_EXIT_BLOCK_STACK_FAILURES failures within an outermost block, each further block
+      can use the reserve below its own start, and after twice as many the step only.  With the step, no function that
+      a block calls can register an exit block, so an outermost block keeps the reserve, until it has exceeded the limit
+      with all of it: the same block gets the step at the levels after that.  At most QORE_EXIT_BLOCK_STACK_REPEATED
+      blocks are told apart; then each block that is not one of them gets the step too, which bounds the cost for any
+      number of functions that call each other
+    - each level of such a function runs an outermost block in its turn, which could go down to the end of the stack
+      again: the count of an outermost block starts with a part (QORE_EXIT_BLOCK_STACK_UNWIND_SHARE) of the failures
+      that the exception being raised has collected already, so that the cost is not the square of the stack size.
+      A block that needs much stack fails a few times near the end of the stack only, and is not affected, unless
+      exit blocks have failed a thousand times before it
+
+    In a call into a sandbox with a stack size limit the step goes beyond the one limit in force, the thread's own or
+    that of the innermost such call, and never beyond that of another call; it is not given where another call's limit
+    is in force, nor beyond a sandbox's limit in a trusted build or a module's init closure, nor where a sandbox's
+    stack is closed (see QoreSandboxBudgetStack::getExitBlockStepLimit()).
+*/
+//@{
+//! The stack that registering an exit block requires
+#define QORE_EXIT_BLOCK_STACK_RESERVE (32 * 1024)
+
+//! The stack that an exit block that runs because of the stack limit can use in any case
+/** A block that calls a function that releases a lock and calls another function, which formats a log message, must run
+    to its end at every offset.  The smallest sizes with which it does, measured in steps of 2 KB in a debug build,
+    whose frames are the largest: x86_64 IR 18 KB, JIT 14 KB, AST at most 12 KB; aarch64 IR 16 KB, JIT 14 KB, AST 8 KB.
+    With 24 KB or more on x86_64, QORE_EXIT_BLOCK_STACK_RESERVE is too small for a block that calls a function with an
+    exit block.  With the slice of a destructor (QORE_DESTRUCTOR_STACK_SLICE) it leaves 28 KB of the stack guard to
+    native code
+*/
+#define QORE_EXIT_BLOCK_STACK_STEP (20 * 1024)
+
+static_assert(QORE_EXIT_BLOCK_STACK_STEP < QORE_EXIT_BLOCK_STACK_RESERVE);
+
+//! The number of times that the limit can be exceeded within an outermost exit block before its nested blocks get less
+#define QORE_EXIT_BLOCK_STACK_FAILURES 100
+
+//! The number of outermost exit blocks that can exceed the limit with the whole reserve before each other gets less
+#define QORE_EXIT_BLOCK_STACK_REPEATED 16
+
+//! The number of exceptions up to which the chain of a block keeps those of the stack limit in its exit blocks
+/** See qore_exit_block_merge().  With the exception that gives the number of the others, a program gets them all from
+    the exception hash (QORE_MAX_EXCEPTIONS), and the default report shows them (its limit is 10)
+*/
+#define QORE_EXIT_BLOCK_STACK_KEPT 8
+
+//! An outermost exit block counts one in this number of the failures since the stack limit was exceeded first
+#define QORE_EXIT_BLOCK_STACK_UNWIND_SHARE 10
+
+//! Checks the stack for an exit block that was just registered; returns 0, or -1 with STACK-LIMIT-EXCEEDED raised
+DLLLOCAL int qore_exit_block_check_stack(ExceptionSink* xsink);
+
+//! Returns the last entry of the call stack that the exception being raised keeps, or nullptr for all of them
+/** The entry that was current when the innermost exit block that runs because of the stack limit started, for an
+    exception of the stack limit raised in it
+*/
+DLLLOCAL const QoreStackLocation* qore_exit_block_call_stack_end();
+
+//! The number of exit blocks running on the thread that a @ref QoreExitBlockRunning counts
+/** Those that native code runs as part of its function are counted by its list of exit blocks instead (see
+    qore_native_exit_blocks_running())
+*/
+extern DLLLOCAL constinit thread_local unsigned q_exit_blocks_running;
+
+//! Counts an exit block as running on the thread, from start() to end() or its destruction
+class QoreExitBlockRunning {
+public:
+    DLLLOCAL QoreExitBlockRunning() = default;
+
+    DLLLOCAL QoreExitBlockRunning(QoreExitBlockRunning&& old) noexcept : counted(old.counted) {
+        old.counted = false;
+    }
+
+    DLLLOCAL ~QoreExitBlockRunning() {
+        end();
+    }
+
+    QoreExitBlockRunning(const QoreExitBlockRunning&) = delete;
+    QoreExitBlockRunning& operator=(const QoreExitBlockRunning&) = delete;
+
+    //! Starts the count, if it has not been started
+    DLLLOCAL void start() {
+        if (!counted) {
+            counted = true;
+            ++q_exit_blocks_running;
+        }
+    }
+
+    //! Ends the count, if it has been started
+    DLLLOCAL void end() {
+        if (counted) {
+            counted = false;
+            assert(q_exit_blocks_running);
+            --q_exit_blocks_running;
+        }
+    }
+
+private:
+    bool counted = false;
+};
+
+//! Counts an exit block as running, and sets the stack limit for its run while an exception is pending
+class QoreExitBlockStackHelper {
+public:
+    /** @param pending the sink with the exception that leaves the block, or nullptr
+        @param code identifies the exit block: its source block, the same for each run of it by the AST, the IR
+        interpreter and the JIT, or its function in a precompiled module or executable; never read
+    */
+    DLLLOCAL QoreExitBlockStackHelper(const ExceptionSink* pending, const void* code) {
+        running.start();
+        if (pending && pending->isException()) {
+            enter(*pending, code);
+        }
+    }
+
+    DLLLOCAL ~QoreExitBlockStackHelper() {
+        if (active) {
+            leave();
+        }
+    }
+
+    QoreExitBlockStackHelper(const QoreExitBlockStackHelper&) = delete;
+    QoreExitBlockStackHelper& operator=(const QoreExitBlockStackHelper&) = delete;
+
+    //! Returns the last entry of the call stack that an exception of the stack limit raised in the block keeps
+    DLLLOCAL const QoreStackLocation* getLocation() const {
+        return location;
+    }
+
+    //! Returns the stack limit that was in force before this block and those around it replaced it
+    /** @param current the stack limit in force
+    */
+    DLLLOCAL size_t getReplacedLimit(size_t current) const {
+        for (const QoreExitBlockStackHelper* h = this; h; h = h->outer) {
+            if (h->limit == current) {
+                current = h->saved_limit;
+            }
+        }
+        return current;
+    }
+
+private:
+    size_t saved_limit = 0;
+    size_t limit = 0;
+    //! the location that was current when the block started
+    const QoreStackLocation* location = nullptr;
+    //! the block that ran because of the stack limit when this one started, if any
+    const QoreExitBlockStackHelper* outer = nullptr;
+    bool active = false;
+    bool stepped = false;
+    bool floor_set = false;
+    QoreExitBlockRunning running;
+
+    //! Out of line: an exit block that runs without an exception pays only for the test
+    DLLLOCAL void enter(const ExceptionSink& pending, const void* code);
+    DLLLOCAL void leave();
+};
+
+//! Moves the exceptions that an exit block raised to the sink of its block
+/** The exceptions of the exit block that the stack limit raised and that would make the chain longer than
+    QORE_EXIT_BLOCK_STACK_KEPT exceptions are dropped, and one more exception, the last of the merged chain, gives
+    their number
+*/
+DLLLOCAL void qore_exit_block_merge(ExceptionSink& xsink, ExceptionSink& block_xsink);
 //@}
 
 //! sets the code being parsed: its name, its return type and, for the code of a method variant, the variant

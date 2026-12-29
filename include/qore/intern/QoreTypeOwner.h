@@ -366,6 +366,13 @@ public:
         others that it holds (type_owner_retired_held)
     */
     std::vector<QoreTypeOwner*> type_owner_group_held;
+    //! the number of entries of the members' type_owner_group_held lists that are this declaration; guarded by the
+    //! type lock
+    /** While it is not zero, a member that is not retired holds the declaration without a reference (it is the base
+        class of a subclass that is still used, for example) and can use all of it: the declaration is then kept for
+        the group when its last reference is released, and not retired, also if a derived type names it
+    */
+    size_t type_owner_group_held_by = 0;
     //! the declarations that the declaration holds without a reference since it was retired (qore#8817)
     /** A retired declaration keeps the mortal declarations that it holds beyond its names (getTypeOwnerHeldRefs(): its
         base classes, for example), whose data its type checks read, as a retired hashdecl keeps its members: they are

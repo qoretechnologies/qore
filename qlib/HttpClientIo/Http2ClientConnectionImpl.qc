@@ -134,18 +134,23 @@ public class Http2ClientConnection inherits HttpClientConnection {
         @throw HTTPCLIENT-REQUEST-HEADER-ERROR a header field is refused (see @ref httpclientio_request_headers)
     */
     int submitRequestImpl(string method, string path, *hash<auto> headers,
-            *data body, Promise promise) {
+            *data body, Promise promise, *reference<bool> sent) {
         checkRequestBody(method, headers, body);
-        return poll_op.submitRequest(method, path, headers, body, promise,
+        # sent when the submit returns: it raises an exception only for a request that its session did not take
+        int sid = poll_op.submitRequest(method, path, headers, body, promise,
             max_concurrent_streams);
+        sent = True;
+        return sid;
     }
 
     #! Submits a request using CompositeAction (Promise + EventNotifier) — HTTP/2
     int submitRequestWithNotifierImpl(string method, string path, *hash<auto> headers,
-            *data body, Promise promise, EventNotifier notifier) {
+            *data body, Promise promise, EventNotifier notifier, *reference<bool> sent) {
         checkRequestBody(method, headers, body);
-        return poll_op.submitRequestWithNotifier(method, path, headers, body, promise,
+        int sid = poll_op.submitRequestWithNotifier(method, path, headers, body, promise,
             notifier, max_concurrent_streams);
+        sent = True;
+        return sid;
     }
 
     #! Cancels a request (protocol-specific)
@@ -419,6 +424,27 @@ public class Http2ClientConnection inherits HttpClientConnection {
         return poll_op.getStreamLastDataUs(stream_id);
     }
 
+    #! Returns @ref True if a stream had no data to read for the idle period
+    /** @see HttpClientStreamHandle::isIdle()
+    */
+    bool isStreamIdle(int stream_id, int since_us, int idle_us) {
+        *bool rv = poll_op.isStreamIdle(stream_id, since_us, idle_us);
+        if (exists rv) {
+            return rv;
+        }
+        *AsyncSocketIoController ctl;
+        {
+            AutoLock al(lock);
+            ctl = controller_ref;
+        }
+        # without a controller, nothing reads the connection's data
+        if (!ctl) {
+            return True;
+        }
+        ctl.wakeSocket(sock: getSocketIntern());
+        return False;
+    }
+
     #! Submits a request with streaming support (HTTP/2-specific)
     /** @param method HTTP method
         @param path request path
@@ -428,6 +454,8 @@ public class Http2ClientConnection inherits HttpClientConnection {
         @param streaming if True, enable streaming mode
         @param notifier optional EventNotifier signaled after channel updates
         @param sse_install_eligible permits installing the SSE parser for a qualifying response
+        @param sent if given, set to @ref True as soon as the request can have reached the server, also when this call
+        then fails: such a request counts as sent (qore#10254)
 
         @return the stream ID
 
@@ -438,7 +466,8 @@ public class Http2ClientConnection inherits HttpClientConnection {
     */
     int submitRequestStreaming(string method, string path, *hash<auto> headers, *data body,
             Channel channel, bool streaming = False, *EventNotifier notifier,
-            bool sse_install_eligible = False) {
+            bool sse_install_eligible = False, *reference<bool> sent) {
+        sent = False;
         checkRequestBody(method, headers, body, streaming);
         if (!self.isReady()) {
             throwNotReadyForSubmit();
@@ -454,9 +483,11 @@ public class Http2ClientConnection inherits HttpClientConnection {
             method, http_client_diagnostic_target(path), streaming);
         int stream_id = poll_op.submitRequestStreaming(method, path, headers, body, channel,
             max_concurrent_streams, streaming, notifier, sse_install_eligible);
+        sent = True;
 
         # see dropSubmittedRequest()
         on_error defer_thread_cancel(\dropSubmittedRequest(), stream_id);
+        callAfterSubmitHookIfSet();
         if (ctl) {
             ctl.wakeSocket(sock: getSocketIntern());
         }
@@ -474,13 +505,16 @@ public class Http2ClientConnection inherits HttpClientConnection {
         @param body request body (optional)
         @param queue Queue for parsed SSE event delivery
         @param notifier optional EventNotifier signaled after queue updates
+        @param sent if given, set to @ref True as soon as the request can have reached the server, also when this call
+        then fails: such a request counts as sent (qore#10254)
 
         @return the stream ID
         @throw HTTPCLIENT-REQUEST-BODY-ERROR a GET request specifies a body or enables request-body streaming
         @throw HTTPCLIENT-REQUEST-HEADER-ERROR a header field is refused (see @ref httpclientio_request_headers)
     */
     int submitRequestSse(string method, string path, *hash<auto> headers, *data body,
-            Queue queue, *EventNotifier notifier) {
+            Queue queue, *EventNotifier notifier, *reference<bool> sent) {
+        sent = False;
         checkRequestBody(method, headers, body);
         if (!self.isReady()) {
             throwNotReadyForSubmit();
@@ -495,9 +529,11 @@ public class Http2ClientConnection inherits HttpClientConnection {
         log(LoggerLevel::DEBUG, "submitting SSE request: %s %s", method, http_client_diagnostic_target(path));
         int stream_id = poll_op.submitRequestSse(method, path, headers, body, queue,
             max_concurrent_streams, notifier);
+        sent = True;
 
         # see dropSubmittedRequest()
         on_error defer_thread_cancel(\dropSubmittedRequest(), stream_id);
+        callAfterSubmitHookIfSet();
         if (ctl) {
             ctl.wakeSocket(sock: getSocketIntern());
         }

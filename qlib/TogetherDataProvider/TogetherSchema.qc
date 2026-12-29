@@ -67,12 +67,12 @@ public class TogetherSchema {
         #! Provenance of the unmodified official schema used for both partitions
         const Provenance = <TogetherSchemaProvenanceInfo>{
             "source_url": "https://docs.together.ai/openapi.yaml",
-            "source_sha256": "b74f4746f29ad6c18d210c53c321c30d2d9aa934fbe5d3c8334dd1947e3a7c16",
-            "source_size": 816443,
-            "imported": 2026-09-08,
-            "source_paths": 142,
-            "source_operations": 199,
-            "source_schemas": 469,
+            "source_sha256": "77613d5006fa1606c17c10a01a536cdbde263e799fda4a48d204dbc030be2a02",
+            "source_size": 1056213,
+            "imported": 2026-12-27,
+            "source_paths": 147,
+            "source_operations": 198,
+            "source_schemas": 521,
             "source_webhooks": 0,
             "api_version": "2.0.0",
         };

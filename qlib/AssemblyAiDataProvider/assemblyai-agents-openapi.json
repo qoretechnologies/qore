@@ -2,7 +2,7 @@
   "openapi": "3.0.3",
   "info": {
     "title": "AssemblyAI Voice Agents API",
-    "description": "REST API for creating and managing reusable voice agents. An agent stores its\nsystem prompt, greeting, voice, and tools server-side, so you can deploy the same\nagent across the WebSocket API, a browser, or Twilio by referencing its `id`. See\n[Create an agent](/voice-agents/voice-agent-api/create-agent)\nfor a guided walkthrough.\n",
+    "description": "REST API for creating and managing reusable voice agents. An agent stores its\nsystem prompt, greeting, voice, and tools server-side, so you can deploy the same\nagent across the WebSocket API, a browser, or Twilio by referencing its `id`. See\n[Create an agent](https://www.assemblyai.com/docs/voice-agents/voice-agent-api/create-agent)\nfor a guided walkthrough.\n",
     "version": "1.0.0",
     "termsOfService": "https://www.assemblyai.com/legal/terms-of-service",
     "contact": {
@@ -210,7 +210,7 @@
     "/v1/sessions": {
       "get": {
         "summary": "List sessions",
-        "description": "List sessions for the authenticated account, newest first. Page forward by\npassing the previous response's `response_metadata.next_cursor` back as `cursor`.\n",
+        "description": "List sessions for the project that owns the API key, newest first. Results are\nscoped to that project, not your whole account, so use an API key from each\nproject whose sessions you want to list. Page forward by passing the previous\nresponse's `response_metadata.next_cursor` back as `cursor`.\n",
         "operationId": "listSessions",
         "x-fern-sdk-group-name": "Voice Agent API",
         "x-fern-sdk-method-name": "listSessions",
@@ -444,7 +444,7 @@
           "pre_connect_requests": {
             "type": "array",
             "maxItems": 2,
-            "description": "HTTPS lookups the platform runs, in order, before answering an inbound\nphone call. Each can send the call's facts (such as the caller's\nnumber) and values an earlier entry captured, and captures values from\nits JSON response for the greeting and the conversation. Telephony\nonly; ignored on WebSocket sessions. See\n[Pre-connect requests](/voice-agents/voice-agent-api/pre-connect-requests).\n",
+            "description": "HTTPS lookups the platform runs, in order, before answering an inbound\nphone call. Each can send the call's facts (such as the caller's\nnumber) and values an earlier entry captured, and captures values from\nits JSON response for the greeting and the conversation. Telephony\nonly; ignored on WebSocket sessions. See\n[Pre-connect requests](https://www.assemblyai.com/docs/voice-agents/voice-agent-api/pre-connect-requests).\n",
             "items": {
               "$ref": "#/components/schemas/PreConnectRequest"
             }

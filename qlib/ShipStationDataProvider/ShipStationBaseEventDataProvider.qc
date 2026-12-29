@@ -100,7 +100,7 @@ public class ShipStationBaseEventDataProvider inherits ShipStationDataProviderBa
 
         # Register webhook with ShipStation
         try {
-            hash<auto> body = {
+            hash<auto!> body = {
                 "target_url": webhook_info.url,
                 "event": getWebhookEventType(),
                 "friendly_name": sprintf("Qore %s webhook", getEventType()),

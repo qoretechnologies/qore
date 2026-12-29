@@ -29,14 +29,14 @@
 # SSLPrivateKey::hasPemPrivateKey() (qore#9124)
 %requires qore >= 3.0
 %requires Logger >= 1.12
-%requires AsyncSocketIo
+%requires AsyncSocketIo >= 3.10
 %requires HttpServerUtil >= 1.6
 %requires HttpUtil >= 1.4
 %requires Mime
 %requires Util >= 3.10
 
 module HttpClientIo {
-    version = "1.36";
+    version = "1.44";
     desc = "Unified HTTP/1.1, HTTP/2, and HTTP/3 client I/O";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -246,13 +246,13 @@ manager.closeAll();
 %requires HttpClientIo
 
 # Force HTTP/1.1
-auto mgr_h1 = new HttpClientConnectionManager({"protocol": "h1"});
+auto mgr_h1 = new HttpClientConnectionManager(<HttpClientConnectionManagerOptions>{"protocol": "h1"});
 
 # Force HTTP/2 only
-auto mgr_h2 = new HttpClientConnectionManager({"protocol": "h2"});
+auto mgr_h2 = new HttpClientConnectionManager(<HttpClientConnectionManagerOptions>{"protocol": "h2"});
 
 # Force HTTP/3 only (HTTPS required)
-auto mgr_h3 = new HttpClientConnectionManager({"protocol": "h3"});
+auto mgr_h3 = new HttpClientConnectionManager(<HttpClientConnectionManagerOptions>{"protocol": "h3"});
     @endcode
 
     @par UNIX Domain Sockets
@@ -275,7 +275,7 @@ manager.closeAll();
     @code{.py}
 %requires HttpClientIo
 
-HttpClientConnectionManager manager({"protocol": "h3"});
+HttpClientConnectionManager manager(<HttpClientConnectionManagerOptions>{"protocol": "h3"});
 manager.request("https://example.com", "GET", "/api/resource");
 # ... the network changes
 int migrated = manager.migrateAll();
@@ -337,6 +337,62 @@ if (state == HttpClientConnectionState::Draining) {
 
     @section httpclientio_relnotes Release Notes
 
+    @subsection httpclientio_v1_44 Version 1.44
+    - closing a connection manager on a callback worker of the I/O controller, or releasing its last reference there,
+      no longer waits for a connection race of the manager, also one that a request waits for, or for a request with
+      the \c max_response_body_size option, whose end needs a callback worker; before, other callbacks could be blocked
+      for up to the connect timeout plus 5 seconds
+      (see @ref HttpClientIo::HttpClientConnectionManager::closeAll() "HttpClientConnectionManager::closeAll()")
+    - added @ref HttpClientIo::HttpClientStreamHandle::isIdle() "HttpClientStreamHandle::isIdle()", which does not
+      take data that has arrived and was not read yet for idle time
+      (<a href="https://github.com/qoretechnologies/qore/issues/10349">issue 10349</a>)
+
+    @subsection httpclientio_v1_43 Version 1.43
+    - an asynchronous request that fails with an exception whose error code or description is not a string raises it
+      with the same values (<a href="https://github.com/qoretechnologies/qore/issues/9945">issue 9945</a>)
+
+    @subsection httpclientio_v1_42 Version 1.42
+    - sandboxed code whose request finds \c max_connections_per_host reached by a connection that is still being made
+      for code under another sandbox waits until the address of the connection is known, and its sandbox decides then;
+      before, the request was refused with \c NETWORK-ACCESS-DENIED at once, as it still is with a \c connect_timeout of
+      0 (see \c max_connections_per_host in @ref HttpClientIo::HttpClientConnectionManagerOptions)
+      (<a href="https://github.com/qoretechnologies/qore/issues/10221">issue 10221</a>)
+    - a request whose connection ends right after it was submitted counts as sent: it is sent again only if its method
+      is idempotent, so the server cannot receive a \c POST twice; the abstract submit methods of
+      @ref HttpClientIo::HttpClientConnection "HttpClientConnection" have a new last parameter, \c sent, for this
+      (<a href="https://github.com/qoretechnologies/qore/issues/10254">issue 10254</a>)
+
+    @subsection httpclientio_v1_41 Version 1.41
+    - connections for \c http and \c https URLs with the same host and port are kept in pools of their own: the pool key
+      of an \c https URL has the suffix \c "|tls" (see
+      @ref HttpClientIo::HttpClientConnectionManager::getPoolKey() "getPoolKey()"), also in the \c per_host statistics;
+      in addition, the manager does not send a request on a connection that does not match the scheme of its URL
+      (\c HTTPCLIENT-TLS-MISMATCH)
+    - \c max_connections_per_host applies to each of these pools, and
+      @ref HttpClientIo::HttpClientConnectionManager::getConnectionInfo() "getConnectionInfo()" with a URL returns only
+      the connections for the scheme of the URL
+
+    @subsection httpclientio_v1_40 Version 1.40
+    - @ref HttpClientIo::HttpClientStreamHandle::readData() "HttpClientStreamHandle::readData()" returns the status and
+      the headers of a streamed HTTP/2 response that ends with its headers together with the end of the stream;
+      before, it returned only the end, and the status was available from
+      @ref HttpClientIo::HttpClientStreamHandle::getResponse() "HttpClientStreamHandle::getResponse()"
+
+    @subsection httpclientio_v1_39 Version 1.39
+    - stream listener notifications kept during a sandboxed listener call now run their follow-up task in the
+      call context of the kept notification with the most time left (preferring untimed contexts), so external
+      notifications are not lost to an expired or nearly-expired listener time budget while notifications from
+      within a timed call remain bounded by that call's deadline
+      (<a href="https://github.com/qoretechnologies/qore/issues/10114">issue 10114</a>)
+
+    @subsection httpclientio_v1_37 Version 1.37
+    - @ref HttpClientIo::HttpClientStreamHandle::readData() "HttpClientStreamHandle::readData()" returns the status and
+      the headers of a streamed HTTP/3 response before its data also when the headers, the data and the end of the
+      stream arrive together, as with HTTP/2; before, the data was returned first, and the status only by
+      @ref HttpClientIo::HttpClientStreamHandle::getResponse() "HttpClientStreamHandle::getResponse()"; code that
+      takes every item for data failed before only if the headers and the data arrived apart, and now always fails with
+      HTTP/3
+
     @subsection httpclientio_v1_36 Version 1.36
     - a request with an automatic protocol and without HTTP/3 (through a proxy or with \c enable_http3 disabled) no
       longer fails with "closed without an error" if its HTTP/2 connection becomes ready while its state is read
@@ -368,14 +424,6 @@ if (state == HttpClientConnectionState::Draining) {
       using a retry (raising \c HTTPCLIENT-NOT-READY if called from a poll operation's \c continuePoll()), and a fixed
       \c "h2" protocol is no longer retried after a definitive ALPN refusal
       (<a href="https://github.com/qoretechnologies/qore/issues/10094">issue 10094</a>)
-    - if an object that is lent to sandboxed code cannot make what it keeps for its requests, the sandboxed code gets
-      the error code, but not the text and the argument of the exception, which can name a file or a server of the owner
-      (see @ref HttpClientIo::AbstractOwnedObjects::makeForOwner() "AbstractOwnedObjects::makeForOwner()";
-      <a href="https://github.com/qoretechnologies/qore/issues/10152">issue 10152</a>)
-    - @ref HttpClientIo::HttpClientStreamHandle::setTrailers() "HttpClientStreamHandle::setTrailers()" over HTTP/1.1
-      raises \c HTTPCLIENT-STATE-ERROR after the end of the request body, as
-      @ref HttpClientIo::HttpClientStreamHandle::sendData() "HttpClientStreamHandle::sendData()" does; the trailers
-      were dropped before
 
     @subsection httpclientio_v1_31 Version 1.31
     - added @ref HttpClientIo::HttpClientStreamHandle::getLastDataUs() "HttpClientStreamHandle::getLastDataUs()",
@@ -1141,9 +1189,15 @@ public namespace HttpClientIo {
             its waits together.  When the last creation in progress ends without a connection while requests still
             wait, the requests that it gives no place to are woken all at once and keep no place in the order: each
             looks at the pool again, and one that finds the places taken by creations that started meanwhile queues
-            again, behind the requests that wait then.  0 means no limit.  The connections of the targets of redirects
-            to another origin, which verify the server whatever the opt-out of the manager, are in a pool of their own,
-            with a limit of their own (qore#9124)
+            again, behind the requests that wait then.  If no pooled connection can take a request of sandboxed code,
+            and some are still being made for code under another sandbox, so that its sandbox cannot decide on their
+            addresses yet, the request waits until one of these is made or has failed and looks at the pool again; the
+            connect timeout with its grace period and the request's timeout bound these waits together, and with a
+            \c connect_timeout of zero there is no wait, and the connections that its sandbox cannot decide on are
+            refused as those that it does not allow.  A place that becomes free in another way does not end such a wait.
+            0 means no limit.  The connections of the targets of redirects to another origin, which verify the server
+            whatever the opt-out of the manager, are in a pool of their own, with a limit of their own (qore#9124); so
+            are the connections for \c http and for \c https URLs with the same host and port
         */
         int max_connections_per_host = DefaultMaxConnectionsPerHost;
 
@@ -1198,7 +1252,9 @@ public namespace HttpClientIo {
             A request that needs an HTTP/1.1 connection does not wait for other requests that create HTTP/1.1
             connections, as such a connection takes only the request of its creator; it waits only for a place of
             \c max_connections_per_host held by their creations in progress, bounded in the same way for each wait
-            (with zero it does not wait).
+            (with zero it does not wait).  The wait of sandboxed code for connections that are still being made for code
+            under another sandbox (see \c max_connections_per_host) is bounded in the same way, for all such waits of a
+            request together (with zero it does not wait).
 
             It is not a stale-connection detector.  Dead connections where the server sent FIN/RST are detected
             instantly by the async I/O thread (epoll/kqueue + recv(MSG_PEEK)) and evicted before reuse.  A reused
@@ -3259,7 +3315,8 @@ HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
     }
 
     #! Returns an endpoint key of a connection manager (\c "host:port", with an optional \c "|..." suffix) for a log
-    #! message or an exception, with its host as http_client_msg_host() gives it
+    #! message or an exception, with its host as http_client_msg_host() gives it and without the \c "|tls" of the key
+    #! of an \c https URL, which only separates the pools
     /** The key itself is not changed: it identifies the pool and the endpoint (qore#8827); a key whose end is not a
         port (no such key is made) is masked whole if it can hold credentials.
 
@@ -3278,8 +3335,11 @@ HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
             if (colon < 0 || port !~ /^[0-9]+\z/) {
                 return get_masked_host(key) ?? "";
             }
-            return sprintf("%s:%s%s", get_masked_host(key.substr(0, colon)) ?? "", port,
-                bar >= 0 ? tail.substr(bar) : "");
+            string suffix = bar >= 0 ? tail.substr(bar) : "";
+            if (suffix == "|tls" || suffix.find("|tls|") == 0) {
+                suffix = suffix.substr(4);
+            }
+            return sprintf("%s:%s%s", get_masked_host(key.substr(0, colon)) ?? "", port, suffix);
         } catch () {
             return "<masked>";
         }

@@ -377,9 +377,17 @@ public class ServerSentEventConnection inherits ConnectionProvider::AbstractConn
 
         @return a poll operation that validates the SSE server is reachable and responds correctly
 
+        @throw APP-SANDBOX-ACCESS-DENIED the caller is sandboxed, and the connection's module registers an app with
+        I/O that the sandbox does not control; see
+        @ref ConnectionProvider::AbstractConnection::checkSandboxAccess() "AbstractConnection::checkSandboxAccess()"
+
         @since ServerSentEventClient 1.1
     */
     Qore::AbstractPollOperation startPollConnect(*Logger::LoggerInterface logger) {
+        # the common path is one call: only a sandboxed caller is checked
+        if (SandboxManager::isRestricted()) {
+            checkSandboxAccess(True);
+        }
         # the ping is made from the connection's members, which restricted code that was lent the connection can
         # change: for such code, from a private copy with its creator's target (qore#7327)
         AbstractConnection src = getLentTargetSource();
@@ -521,7 +529,7 @@ public class SseConnectPollOperation inherits ConnectionProvider::HttpClientIoPo
 
     #! Returns the request headers for an SSE request
     private static hash<auto> getSseHeaders(*hash<auto> headers, *data sse_body) {
-        hash<auto> sse_headers = {
+        hash<auto!> sse_headers = {
             "Accept": MimeTypeSse,
             "Cache-Control": "no-cache",
         };

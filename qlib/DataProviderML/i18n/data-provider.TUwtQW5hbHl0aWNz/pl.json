@@ -4580,8 +4580,8 @@
           "message": "Automatycznie odczytuje tekst z plików PDF, obrazów i zeskanowanych dokumentów"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZG9jdW1lbnQtb2Ny.desc": {
-          "source": "Extracts text from any document format your users might upload — PDF files, photos of documents, scanned images, screenshots, and more.\n\nThe processor automatically detects the file type and applies the best extraction strategy:\n- **PDFs**: extracts the digital text layer (fast); scanned pages are automatically rasterized and OCR'd\n- **Images** (PNG, JPEG, TIFF, BMP, GIF, WebP): runs OCR directly\n- **SVG files**: renders to image first, then OCR\n\nEach record is enriched with:\n- `document_text` — the full extracted text\n- `document_format` — detected format (e.g., `PDF`, `JPEG`, `TIFF`)\n- `document_pages` — number of pages\n- `document_ocr_pages` — how many pages required OCR\n- `document_confidence` — mean page score (digital text 1.0, OCR uses its recognition score, blank or incompletely read PDF pages 0.0)\n- `document_page_results` — text, status, confidence, and any diagnostic per page\n- `document_review_pages` — zero-based indexes of partial or unreadable pages\n\n**Optional modules:** `pdf` (for PDFs), `imagemagick` (for WebP, HEIC, and 100+ other formats), `cairo` (for SVGs).",
-          "message": "Wyodrębnia tekst z dowolnego formatu dokumentu przesłanego przez użytkowników — plików PDF, zdjęć dokumentów, skanów, zrzutów ekranu i innych.\n\nProcesor automatycznie wykrywa typ pliku i stosuje najlepszą strategię wyodrębniania:\n- **Pliki PDF**: wyodrębnia cyfrową warstwę tekstową (szybko); zeskanowane strony są automatycznie rasteryzowane i przetwarzane przez OCR\n- **Obrazy** (PNG, JPEG, TIFF, BMP, GIF, WebP): bezpośrednio uruchamia OCR\n- **Pliki SVG**: najpierw renderuje do obrazu, a następnie stosuje OCR\n\nKażdy rekord jest wzbogacany o:\n- `document_text` — pełny wyodrębniony tekst\n- `document_format` — wykryty format (np. `PDF`, `JPEG`, `TIFF`)\n- `document_pages` — liczbę stron\n- `document_ocr_pages` — liczbę stron, które wymagały OCR\n- `document_confidence` — średnia ocena stron (tekst cyfrowy 1,0, wynik rozpoznawania dla OCR, puste strony PDF i strony bez pełnego odczytu 0,0)\n- `document_page_results` — tekst, stan, pewność i ewentualne informacje diagnostyczne dla każdej strony\n- `document_review_pages` — liczone od zera indeksy stron odczytanych częściowo lub nieczytelnych\n\n**Opcjonalne moduły:** `pdf` (dla plików PDF), `imagemagick` (dla formatów WebP, HEIC i ponad 100 innych), `cairo` (dla plików SVG)."
+          "source": "Extracts text from any document format your users might upload — PDF files, photos of documents, scanned images, screenshots, and more.\n\nThe processor automatically detects the file type and applies the best extraction strategy:\n- **PDFs**: extracts the digital text layer (fast); scanned pages are automatically rasterized and OCR'd\n- **Images** (PNG, JPEG, TIFF, BMP, GIF, WebP, HEIC, AVIF, ICO): runs OCR directly\n\nEach record is enriched with:\n- `document_text` — the full extracted text\n- `document_format` — detected format (e.g., `PDF`, `JPEG`, `TIFF`)\n- `document_pages` — number of pages\n- `document_ocr_pages` — how many pages required OCR\n- `document_confidence` — mean page score (digital text 1.0, OCR uses its recognition score, blank or incompletely read PDF pages 0.0)\n- `document_page_results` — text, status, confidence, and any diagnostic per page\n- `document_review_pages` — zero-based indexes of partial or unreadable pages\n\n**Optional modules:** `pdf` (for PDFs), `imagemagick` (for WebP, HEIC, AVIF, and ICO).",
+          "message": "Wyodrębnia tekst z dowolnego formatu dokumentu przesłanego przez użytkowników — plików PDF, zdjęć dokumentów, skanów, zrzutów ekranu i innych.\n\nProcesor automatycznie wykrywa typ pliku i stosuje najlepszą strategię wyodrębniania:\n- **Pliki PDF**: wyodrębnia cyfrową warstwę tekstową (szybko); zeskanowane strony są automatycznie rasteryzowane i przetwarzane przez OCR\n- **Obrazy** (PNG, JPEG, TIFF, BMP, GIF, WebP, HEIC, AVIF, ICO): bezpośrednio uruchamia OCR\n\nKażdy rekord jest wzbogacany o:\n- `document_text` — pełny wyodrębniony tekst\n- `document_format` — wykryty format (np. `PDF`, `JPEG`, `TIFF`)\n- `document_pages` — liczbę stron\n- `document_ocr_pages` — liczbę stron, które wymagały OCR\n- `document_confidence` — średnia ocena stron (tekst cyfrowy 1,0, wynik rozpoznawania dla OCR, puste strony PDF i strony bez pełnego odczytu 0,0)\n- `document_page_results` — tekst, stan, pewność i ewentualne informacje diagnostyczne dla każdej strony\n- `document_review_pages` — liczone od zera indeksy stron odczytanych częściowo lub nieczytelnych\n\n**Opcjonalne moduły:** `pdf` (dla plików PDF), `imagemagick` (dla formatów WebP, HEIC, AVIF i ICO)."
         },
         "app.TUwtQW5hbHl0aWNz.action.ZG9jdW1lbnQtb2Ny.option.ZG9jdW1lbnRfZmllbGQ.display_name": {
           "source": "Document field",
@@ -4592,8 +4592,8 @@
           "message": "Które pole zawiera dane binarne dokumentu"
         },
         "app.TUwtQW5hbHl0aWNz.action.ZG9jdW1lbnQtb2Ny.option.ZG9jdW1lbnRfZmllbGQ.desc": {
-          "source": "The name of the field in each record containing the document as binary data. Supported formats: PDF, PNG, JPEG, TIFF, BMP, GIF, WebP, SVG, and any other format supported by ImageMagick.",
-          "message": "Nazwa pola w każdym rekordzie zawierającego dokument jako dane binarne. Obsługiwane formaty: PDF, PNG, JPEG, TIFF, BMP, GIF, WebP, SVG oraz wszelkie inne formaty obsługiwane przez ImageMagick."
+          "source": "The name of the field in each record containing the document as binary data. Supported formats: PDF, PNG, JPEG, TIFF, BMP, GIF, WebP, HEIC, AVIF, and ICO.",
+          "message": "Nazwa pola w każdym rekordzie zawierającego dokument jako dane binarne. Obsługiwane formaty: PDF, PNG, JPEG, TIFF, BMP, GIF, WebP, HEIC, AVIF i ICO."
         },
         "app.TUwtQW5hbHl0aWNz.action.ZG9jdW1lbnQtb2Ny.option.bWltZV90eXBlX2ZpZWxk.display_name": {
           "source": "MIME type field",
@@ -4666,6 +4666,18 @@
         "app.TUwtQW5hbHl0aWNz.action.ZG9jdW1lbnQtb2Ny.option.c2Nhbm5lZF90aHJlc2hvbGQ.desc": {
           "source": "If a PDF page has fewer than this many characters of extractable text, it is treated as scanned and OCR is applied. Default: `50`.",
           "message": "Jeśli strona PDF zawiera mniej możliwych do wyodrębnienia znaków tekstu niż podana wartość, jest traktowana jako zeskanowana i stosowany jest OCR. Domyślnie: `50`."
+        },
+        "app.TUwtQW5hbHl0aWNz.action.ZG9jdW1lbnQtb2Ny.option.bWF4X3BhZ2Vz.display_name": {
+          "source": "Page limit",
+          "message": "Limit stron"
+        },
+        "app.TUwtQW5hbHl0aWNz.action.ZG9jdW1lbnQtb2Ny.option.bWF4X3BhZ2Vz.short_desc": {
+          "source": "The most pages that a document can have",
+          "message": "Największa liczba stron, jaką może mieć dokument"
+        },
+        "app.TUwtQW5hbHl0aWNz.action.ZG9jdW1lbnQtb2Ny.option.bWF4X3BhZ2Vz.desc": {
+          "source": "A PDF or TIFF document with more pages is refused with an error before any page is read. From 1 to 65,535. Default: `1000`.",
+          "message": "Dokument PDF lub TIFF z większą liczbą stron jest odrzucany z błędem przed odczytaniem jakiejkolwiek strony. Od 1 do 65 535. Domyślnie: `1000`."
         },
         "app.TUwtQW5hbHl0aWNz.action.dmlzaW9uLWV4dHJhY3Rpb24.display_name": {
           "source": "Analyze images with vision AI",

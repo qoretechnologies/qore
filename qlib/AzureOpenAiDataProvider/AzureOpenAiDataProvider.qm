@@ -25,17 +25,17 @@
 %requires qore >= 2.0
 %modern
 
-%requires(reexport) DataProvider >= 3.31
+%requires(reexport) DataProvider >= 3.68
 %requires(reexport) AzureOpenAiRestClient
 %requires(reexport) AzureAuth
 %requires RestClientIo
 %requires RestSchemaActions
-%requires OpenApi3
+%requires OpenApi3 >= 1.17
 
 module AzureOpenAiDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.2";
+    version = "1.4";
     desc = "Azure OpenAI actions for inference, media, files, batches, evaluation, and model customization";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -176,6 +176,9 @@ AbstractDataProvider p = DataProvider::getFactoryObjectFromString(
     @endcode
 
     @section azureopenaidataproviderrelnotes Release Notes
+
+    @subsection azureopenaidataprovider_v1_4 AzureOpenAiDataProvider v1.4
+    - credentials in the fields of action options are declared as sensitive (see @ref dataprovider_sensitive_entries)
 
     @subsection azureopenaidataprovider_v1_2 AzureOpenAiDataProvider v1.2
     - the API descriptions and their action sets are published for the whole process when they are built, so that all

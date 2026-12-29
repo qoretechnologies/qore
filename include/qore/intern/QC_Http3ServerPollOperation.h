@@ -425,21 +425,28 @@ public:
         event that @ref closeSessionStreams() reported only to the streams registered then, and a closed session
         sends no further events.  The stream is then recorded as peer-closed here, under the lock that
         @ref closeSessionStreams() runs under, so that the registration's replay check (@ref isStreamPeerClosed())
-        reports it; a session that closes later finds the registered stream (qore#6202).
+        reports it; a session that closes later finds the registered stream (qore#6202).  The same applies to a stream
+        that the peer reset before: the session keeps the record of the reset until the request's dispatch has ended.
 
         @param session_id the QUIC session of the stream
+        @param stream_id the QUIC stream
         @param stream_key composite key "session_id:stream_id"
 
         @return true if the session had closed when the listener registered: its listener then gets its close from
         the registration's replay, if not from the notification of the session's close (qore#7802)
     */
-    DLLLOCAL bool registerStreamCloseNotify(int64_t session_id, const std::string& stream_key) {
+    DLLLOCAL bool registerStreamCloseNotify(int64_t session_id, int64_t stream_id, const std::string& stream_key) {
         AutoLocker al(op_lock);
         close_notify_streams.insert(stream_key);
         // lock order: op_lock, then the socket's locks, as in deliverSessionLifecycleEvents()
         if (sock_obj && qore_socket_object_private(sock_obj).isQuicSessionClosedOrGone(session_id)) {
             peer_closed_streams.insert(stream_key);
             return true;
+        }
+        // a stream that is closed counts as well: the session has no record of a reset that came after the handler
+        // released the stream
+        if (sock_obj && qore_socket_object_private(sock_obj).isQuicStreamGone(session_id, stream_id)) {
+            peer_closed_streams.insert(stream_key);
         }
         return false;
     }
@@ -461,17 +468,31 @@ public:
 
     //! Returns true if the given stream can no longer carry data to the peer
     /** True when the peer reset the stream, when its QUIC session closed, or
-        when the whole listener operation is closed.
+        when the whole listener operation is closed.  The operation has a record only of a stream with a listener; for
+        the others, the session knows of the reset until the request's dispatch has ended.
 
+        @param session_id the QUIC session of the stream
+        @param stream_id the QUIC stream
         @param stream_key composite key "session_id:stream_id"
     */
-    DLLLOCAL bool isStreamPeerClosed(const std::string& stream_key) const {
+    DLLLOCAL bool isStreamPeerClosed(int64_t session_id, int64_t stream_id, const std::string& stream_key) const {
         if (h3_state.load(std::memory_order_acquire) == H3State::CLOSED) {
             return true;
         }
+        // lock order: op_lock, then the socket's locks, as in deliverSessionLifecycleEvents()
         AutoLocker al(op_lock);
-        return peer_closed_streams.find(stream_key) != peer_closed_streams.end();
+        return peer_closed_streams.find(stream_key) != peer_closed_streams.end()
+            || (sock_obj && qore_socket_object_private(sock_obj).isQuicStreamPeerClosed(session_id, stream_id));
     }
+
+    //! Ends a stream whose request was not processed: both sides are reset with H3_REQUEST_REJECTED
+    DLLLOCAL void refuseStream(int64_t session_id, int64_t stream_id, ExceptionSink* xsink);
+
+    //! Returns the number of the session's request streams that have closed while their dispatch runs
+    DLLLOCAL int64_t getHeldStreamCount(int64_t session_id) const;
+
+    //! Lets the unread data of a request that waits for a handler use only its stream's window
+    DLLLOCAL void creditWaitingStream(int64_t session_id, int64_t stream_id, ExceptionSink* xsink);
 
     //! Registers a Queue to receive the persistent-session close signal
     /** Bound to a QUIC session: when the peer resets a stream on that session or
@@ -811,13 +832,13 @@ private:
     */
     qore_keyed_string_set close_notify_streams;
 
-    //! Stream keys the peer reset, or whose QUIC session closed
-    /** Read by @ref isStreamPeerClosed() from worker threads; written by
-        @ref deliverSessionLifecycleEvents() / @ref closeSessionStreams() on the
-        I/O thread.  Protected by @c op_lock.  Entries are dropped by
-        @ref deregisterStreamCloseNotify() when the owner tears the stream down,
-        so the set stays bounded even though the H3 poll operation is
-        listener-scoped and long-lived.
+    //! Stream keys with a listener that the peer reset, or whose QUIC session closed
+    /** Read by @ref isStreamPeerClosed() from worker threads; written by @ref registerStreamCloseNotify() and, on the
+        I/O thread, by @ref deliverSessionLifecycleEvents() / @ref closeSessionStreams().  Protected by @c op_lock.
+        A reset of a stream without a listener is not recorded here: a client can reset any number of streams on a
+        connection, and nothing would remove their entries, as this operation lives as long as the listener.  Entries
+        are dropped by @ref deregisterStreamCloseNotify() and @ref takeStreamRelease(), so the set is bounded by the
+        registered listeners.
     */
     qore_keyed_string_set peer_closed_streams;
 

@@ -13,16 +13,16 @@
   },
   "servers": [
     {
-      "url": "https://agents.assemblyai.com",
-      "description": "Production server",
+      "url": "https://token.assemblyai.com",
+      "description": "Production server, nearest region. Use https://token.us.assemblyai.com or https://token.eu.assemblyai.com to mint within a data zone.",
       "x-fern-server-name": "Default"
     }
   ],
   "paths": {
     "/v1/token": {
-      "get": {
+      "post": {
         "summary": "Generate temporary Voice Agent token",
-        "description": "Generate a temporary authentication token for the Voice Agent API. Use this to\nconnect browser or other client-side applications to the Voice Agent API without\nexposing your permanent API key. See\n[Browser integration](/voice-agents/voice-agent-api/browser-integration)\nfor the full flow.\n\nEach token is one-time use and can only be used for a single session. All usage\nis attributed to the API key that generated the token.\n",
+        "description": "Generate a temporary authentication token for the Voice Agent API. Use this to\nconnect browser or other client-side applications to the Voice Agent API without\nexposing your permanent API key. See\n[Browser integration](https://www.assemblyai.com/docs/voice-agents/voice-agent-api/browser-integration)\nfor the full flow.\n\nEach token is one-time use and can only be used for a single session. All usage\nis attributed to the API key that generated the token.\n",
         "operationId": "generateVoiceAgentToken",
         "x-fern-sdk-group-name": "Voice Agent API",
         "x-fern-sdk-method-name": "generateVoiceAgentToken",
@@ -31,33 +31,49 @@
             "apiKey": []
           }
         ],
-        "parameters": [
-          {
-            "name": "expires_in_seconds",
-            "in": "query",
-            "description": "Token redemption window, in seconds. The token must be used to open a WebSocket connection within this window. If the window has elapsed when the WebSocket is opened, the server returns a `session.error` with code `unauthorized` on the first frame instead of `session.ready`. This does NOT cap the duration of the resulting voice agent session — once the WebSocket is open the session runs for up to `max_session_duration_seconds`.\n",
-            "required": true,
-            "schema": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 600,
-              "example": 300
-            }
-          },
-          {
-            "name": "max_session_duration_seconds",
-            "in": "query",
-            "description": "Maximum duration of the Voice Agent session started with this token, in seconds. There is no \"closing soon\" warning event before the session ends, so if you need to finalize gracefully (e.g. play a wrap-up message, save state), run a client-side timer using the value you passed here.\n",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "minimum": 60,
-              "maximum": 10800,
-              "example": 8640,
-              "default": 10800
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "product",
+                  "expires_in_seconds"
+                ],
+                "properties": {
+                  "product": {
+                    "type": "string",
+                    "description": "The product the token is minted for. Use `speech_to_speech` for the Voice Agent API. Other products are `streaming`, `sync`, `dictation`, `tts` and `llm_gateway`; the aliases `realtime`, `voice_agent` and `agent` are also accepted.\n",
+                    "example": "speech_to_speech"
+                  },
+                  "access": {
+                    "type": "object",
+                    "description": "Optional per-product settings that narrow what the token can open, keyed by product name. Products you leave out are not restricted. See [Temporary tokens](https://www.assemblyai.com/docs/temporary-tokens) for a tutorial.\n",
+                    "additionalProperties": {
+                      "$ref": "#/components/schemas/ProductAccess"
+                    }
+                  },
+                  "expires_in_seconds": {
+                    "type": "integer",
+                    "description": "Token redemption window, in seconds. The token must be used to open a WebSocket connection within this window. If the window has elapsed when the WebSocket is opened, the server returns a `session.error` with code `unauthorized` on the first frame instead of `session.ready`. This does NOT cap the duration of the resulting voice agent session — once the WebSocket is open the session runs for up to `max_session_duration_seconds`.\n",
+                    "minimum": 1,
+                    "maximum": 600,
+                    "example": 300
+                  },
+                  "max_session_duration_seconds": {
+                    "type": "integer",
+                    "description": "Maximum duration of the Voice Agent session started with this token, in seconds. There is no \"closing soon\" warning event before the session ends, so if you need to finalize gracefully (e.g. play a wrap-up message, save state), run a client-side timer using the value you passed here.\n",
+                    "minimum": 60,
+                    "maximum": 10800,
+                    "example": 8640,
+                    "default": 10800
+                  }
+                }
+              }
             }
           }
-        ],
+        },
         "responses": {
           "200": {
             "description": "Successfully generated a temporary token.",
@@ -139,6 +155,52 @@
       }
     },
     "schemas": {
+      "ProductAccess": {
+        "type": "object",
+        "description": "Settings for one product in the token's `access`.",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "default": true,
+            "description": "Set to `false` to stop the token from opening this product."
+          },
+          "models": {
+            "type": "object",
+            "description": "Limits per model id. Only `llm_gateway` takes `models`.",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ModelLimit"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "ModelLimit": {
+        "type": "object",
+        "description": "Limits for one LLM Gateway model. Unset limits use the defaults in the access tutorial.",
+        "properties": {
+          "rpm": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Requests per minute made with this token. Unset, the model gets 10."
+          },
+          "tpm": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Tokens per minute made with this token. Unset, it is derived from `rpm`."
+          },
+          "max_tokens": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "The largest `max_tokens` a request may set."
+          },
+          "max_prompt_size": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "The longest prompt, in characters. Unset, 5000."
+          }
+        },
+        "additionalProperties": false
+      },
       "Error": {
         "type": "object",
         "required": [

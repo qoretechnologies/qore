@@ -964,8 +964,8 @@
           "message": "用於選擇..."
         },
         "app.Q29oZXJl.action.Y2hhdA.option.c2FmZXR5X21vZGU.desc": {
-          "source": "Used to select the [safety instruction](https://docs.cohere.com/v2/docs/safety-modes) inserted into the prompt. Defaults to `CONTEXTUAL`.\nWhen `OFF` is specified, the safety instruction will be omitted.\n\nSafety modes are not yet configurable in combination with `tools` and `documents` parameters.\n\n**Note**: This parameter is only compatible newer Cohere models, starting with [Command R 08-2024](https://docs.cohere.com/docs/command-r#august-2024-release) and [Command R+ 08-2024](https://docs.cohere.com/docs/command-r-plus#august-2024-release).\n\n**Note**: `command-r7b-12-2024` and newer models only support `\"CONTEXTUAL\"` and `\"STRICT\"` modes.\n",
-          "message": "用於選擇插入到提示中的[安全指令](https://docs.cohere.com/v2/docs/safety-modes)。預設為 `CONTEXTUAL`。\n當指定 `OFF` 時，將省略安全指令。\n\n安全模式尚無法與 `tools` 和 `documents` 參數結合配置。\n\n**注意**：此參數僅相容於較新的 Cohere 型號，以 [Command R 08-2024](https://docs.cohere.com/docs/command-r#august-2024-release) 和 [Command R+ 08-2024](https://docs.cohere.com/docs/command-r-plus#august-2024-release) 開頭。\n\n**注意**：`command-r7b-12-2024` 及更新型號僅支援 `\"CONTEXTUAL\"` 和 `\"STRICT\"` 模式。"
+          "source": "Used to select the [safety instruction](https://docs.cohere.com/v2/docs/safety-modes) inserted into the prompt. Defaults to `CONTEXTUAL`.\nWhen `OFF` is specified, the safety instruction will be omitted.\n\nSafety modes are not yet configurable in combination with `tools` and `documents` parameters.\n\n**Note**: This parameter is only compatible newer Cohere models, starting with [Command R 08-2024](https://docs.cohere.com/docs/command-r#august-2024-release) and [Command R+ 08-2024](https://docs.cohere.com/docs/command-r-plus#august-2024-release).\n\n**Note**: [`command-r7b-12-2024`](https://docs.cohere.com/v2/docs/command-r7b) and newer models only support `\"CONTEXTUAL\"` and `\"STRICT\"` modes.\n",
+          "message": "選擇要插入提示的[安全指示](https://docs.cohere.com/v2/docs/safety-modes)。預設為 `CONTEXTUAL`。\n指定 `OFF` 時會省略安全指示。\n\n目前還無法同時設定安全模式與 `tools` 和 `documents` 參數。\n\n**注意**：此參數僅適用於 [Command R 08-2024](https://docs.cohere.com/docs/command-r#august-2024-release)、[Command R+ 08-2024](https://docs.cohere.com/docs/command-r-plus#august-2024-release) 及更新的 Cohere 模型。\n\n**注意**：[`command-r7b-12-2024`](https://docs.cohere.com/v2/docs/command-r7b) 及更新的模型只支援 `\"CONTEXTUAL\"` 和 `\"STRICT\"` 模式。\n"
         },
         "app.Q29oZXJl.action.Y2hhdA.option.c2FmZXR5X21vZGU.allowed-value.c3RyaW5nOkNPTlRFWFRVQUw.display_name": {
           "source": "Contextual",
@@ -1344,8 +1344,8 @@
           "message": "輸出嵌入的維數"
         },
         "app.Q29oZXJl.action.ZW1iZWQ.option.b3V0cHV0X2RpbWVuc2lvbg.desc": {
-          "source": "The number of dimensions of the output embedding. This is only available for `embed-v4` and newer models.\nPossible values are `256`, `512`, `1024`, and `1536`. The default is `1536`.",
-          "message": "輸出嵌入的維數。這僅適用於 `embed-v4` 和更新的型號。\n可能的值為 `256`、`512`、`1024` 和 `1536`。預設值為 `1536`。"
+          "source": "The number of dimensions of the output embedding. This is only available for [`embed-v4`](https://docs.cohere.com/docs/cohere-embed) and newer models.\nFor supported dimensions, please refer to the [Embed models](https://docs.cohere.com/docs/cohere-embed) page.",
+          "message": "輸出嵌入向量的維度數量。僅 [`embed-v4`](https://docs.cohere.com/docs/cohere-embed) 及更新的模型支援此設定。\n如需瞭解支援的維度，請參閱 [Embed 模型](https://docs.cohere.com/docs/cohere-embed)頁面。"
         },
         "app.Q29oZXJl.action.ZW1iZWQ.option.ZW1iZWRkaW5nX3R5cGVz.display_name": {
           "source": "Embedding types",
@@ -1448,8 +1448,8 @@
           "message": "Cohere 重新排序模型"
         },
         "app.Q29oZXJl.action.cmVyYW5r.option.bW9kZWw.desc": {
-          "source": "The identifier of the model to use, eg `rerank-v3.5`.",
-          "message": "要使用的模型的標識符，例如 `rerank-v3.5`。"
+          "source": "The identifier of one of the available [Rerank models](https://docs.cohere.com/docs/rerank).",
+          "message": "其中一個可用的 [Rerank 模型](https://docs.cohere.com/docs/rerank)識別碼。"
         },
         "app.Q29oZXJl.action.cmVyYW5r.option.cXVlcnk.display_name": {
           "source": "Query",
@@ -1498,6 +1498,62 @@
         "app.Q29oZXJl.action.cmVyYW5r.option.bWF4X3Rva2Vuc19wZXJfZG9j.desc": {
           "source": "Defaults to `4096`. Long documents will be automatically truncated to the specified number of tokens.",
           "message": "預設為 `4096`。長文檔將自動截斷為指定數量的標記。"
+        },
+        "app.Q29oZXJl.action.cmVyYW5r.option.cmVsZXZhbnRfc3BhbnM.display_name": {
+          "source": "Relevant spans",
+          "message": "相關文字片段"
+        },
+        "app.Q29oZXJl.action.cmVyYW5r.option.cmVsZXZhbnRfc3BhbnM.short_desc": {
+          "source": "When enabled, the API response will include the relevant spans of each…",
+          "message": "啟用後，API 回應將包含各…"
+        },
+        "app.Q29oZXJl.action.cmVyYW5r.option.cmVsZXZhbnRfc3BhbnM.desc": {
+          "source": "When enabled, the API response will include the relevant spans of each document that contributed to its rank. This feature is only supported for [Rerank v5](https://docs.cohere.com/docs/rerank) and newer models.",
+          "message": "啟用後，API 回應將包含各文件中影響其排名的相關文字片段。此功能僅由 [Rerank v5](https://docs.cohere.com/docs/rerank) 及更新的模型支援。"
+        },
+        "app.Q29oZXJl.action.cmVyYW5r.option.cmVsZXZhbnRfc3BhbnM.field.bWF4X3NwYW5z.display_name": {
+          "source": "Max spans",
+          "message": "文字片段數上限"
+        },
+        "app.Q29oZXJl.action.cmVyYW5r.option.cmVsZXZhbnRfc3BhbnM.field.bWF4X3NwYW5z.short_desc": {
+          "source": "The maximum number of relevant spans to include per document",
+          "message": "每份文件最多可包含的相關文字片段數"
+        },
+        "app.Q29oZXJl.action.cmVyYW5r.option.cmVsZXZhbnRfc3BhbnM.field.bWF4X3NwYW5z.desc": {
+          "source": "The maximum number of relevant spans to include per document. If not set, all relevant spans will be returned.",
+          "message": "每份文件最多可包含的相關文字片段數。未設定時會返回所有相關文字片段。"
+        },
+        "app.Q29oZXJl.action.cmVyYW5r.option.cmVsZXZhbnRfc3BhbnM.field.bW9kZQ.display_name": {
+          "source": "Mode",
+          "message": "模式"
+        },
+        "app.Q29oZXJl.action.cmVyYW5r.option.cmVsZXZhbnRfc3BhbnM.field.bW9kZQ.short_desc": {
+          "source": "One of '\"enabled\"' or '\"disabled\"'",
+          "message": "可指定 '\"enabled\"' 或 '\"disabled\"'"
+        },
+        "app.Q29oZXJl.action.cmVyYW5r.option.cmVsZXZhbnRfc3BhbnM.field.bW9kZQ.desc": {
+          "source": "One of `\"enabled\"` or `\"disabled\"`. Controls whether relevant spans will be returned in the API response.",
+          "message": "可指定 `\"enabled\"` 或 `\"disabled\"`。控制 API 回應是否返回相關文字片段。"
+        },
+        "app.Q29oZXJl.action.cmVyYW5r.option.cmVsZXZhbnRfc3BhbnM.field.bW9kZQ.allowed-value.c3RyaW5nOmVuYWJsZWQ.display_name": {
+          "source": "enabled",
+          "message": "已啟用"
+        },
+        "app.Q29oZXJl.action.cmVyYW5r.option.cmVsZXZhbnRfc3BhbnM.field.bW9kZQ.allowed-value.c3RyaW5nOmRpc2FibGVk.display_name": {
+          "source": "disabled",
+          "message": "已停用"
+        },
+        "app.Q29oZXJl.action.cmVyYW5r.option.cmVsZXZhbnRfc3BhbnM.field.dGhyZXNob2xk.display_name": {
+          "source": "Threshold",
+          "message": "門檻值"
+        },
+        "app.Q29oZXJl.action.cmVyYW5r.option.cmVsZXZhbnRfc3BhbnM.field.dGhyZXNob2xk.short_desc": {
+          "source": "Only spans with a relevance score higher than the specified threshold value…",
+          "message": "只會納入相關性分數高於指定門檻值的文字片段…"
+        },
+        "app.Q29oZXJl.action.cmVyYW5r.option.cmVsZXZhbnRfc3BhbnM.field.dGhyZXNob2xk.desc": {
+          "source": "Only spans with a relevance score higher than the specified threshold value will be included in the response. Defaults to `0.1`.",
+          "message": "回應只會納入相關性分數高於指定門檻值的文字片段。預設為 `0.1`。"
         },
         "app.Q29oZXJl.action.cmVyYW5r.option.cHJpb3JpdHk.display_name": {
           "source": "Priority",
@@ -1856,12 +1912,12 @@
           "message": "模型"
         },
         "app.Q29oZXJl.action.cGFyc2U.option.bW9kZWw.short_desc": {
-          "source": "The name of a compatible Cohere parse model",
-          "message": "相容的 Cohere 解析模型的名稱"
+          "source": "The name of a compatible…",
+          "message": "相容的…"
         },
         "app.Q29oZXJl.action.cGFyc2U.option.bW9kZWw.desc": {
-          "source": "The name of a compatible Cohere parse model.",
-          "message": "相容的 Cohere 解析模型的名稱。"
+          "source": "The name of a compatible [Cohere Parse model](https://docs.cohere.com/docs/parse).",
+          "message": "相容的 [Cohere Parse 模型](https://docs.cohere.com/docs/parse)名稱。"
         },
         "app.Q29oZXJl.action.cGFyc2U.option.ZG9jdW1lbnQ.display_name": {
           "source": "Document",
@@ -1952,12 +2008,12 @@
           "message": "模型"
         },
         "app.Q29oZXJl.action.dHJhbnNjcmliZQ.option.bW9kZWw.short_desc": {
-          "source": "ID of the model to use",
-          "message": "要使用的模型 ID"
+          "source": "ID of one of the available…",
+          "message": "其中一個可用的…"
         },
         "app.Q29oZXJl.action.dHJhbnNjcmliZQ.option.bW9kZWw.desc": {
-          "source": "ID of the model to use.",
-          "message": "要使用的模型的 ID。"
+          "source": "ID of one of the available [Cohere Transcribe models](https://docs.cohere.com/docs/transcribe).",
+          "message": "其中一個可用的 [Cohere Transcribe 模型](https://docs.cohere.com/docs/transcribe) ID。"
         },
         "app.Q29oZXJl.action.dHJhbnNjcmliZQ.option.bGFuZ3VhZ2U.display_name": {
           "source": "Language",
@@ -1968,8 +2024,8 @@
           "message": "輸入音訊的語言，提供在..."
         },
         "app.Q29oZXJl.action.dHJhbnNjcmliZQ.option.bGFuZ3VhZ2U.desc": {
-          "source": "The language of the input audio, supplied in [ISO-639-1](https://en.wikipedia.org/wiki/List_of_ISO_639_language_codes) format.",
-          "message": "輸入音訊的語言，以 [ISO-639-1](https://en.wikipedia.org/wiki/List_of_ISO_639_language_codes) 格式提供。"
+          "source": "The language of the input audio, supplied in [ISO-639-1](https://en.wikipedia.org/wiki/List_of_ISO_639_language_codes) format. Set to `auto` to let the model detect the language. `auto` is only supported by `cohere-transcribe-2.0`, `cohere-transcribe-2.0-nano`, and newer models.",
+          "message": "輸入音訊的語言，請使用 [ISO-639-1](https://en.wikipedia.org/wiki/List_of_ISO_639_language_codes) 格式。設為 `auto` 可讓模型偵測語言。只有 `cohere-transcribe-2.0`、`cohere-transcribe-2.0-nano` 及更新的模型支援 `auto`。"
         },
         "app.Q29oZXJl.action.dHJhbnNjcmliZQ.option.bGFuZ3VhZ2U.allowed-value.c3RyaW5nOmVu.display_name": {
           "source": "English",
@@ -2038,6 +2094,58 @@
         "app.Q29oZXJl.action.dHJhbnNjcmliZQ.option.dGVtcGVyYXR1cmU.desc": {
           "source": "The sampling temperature, between 0 and 1. Higher values like 0.8 make the output more random, while lower values like 0.2 make it more focused and deterministic.",
           "message": "採樣溫度，介於 0 和 1 之間。較高的值（如 0.8）使輸出更加隨機，而較低的值（如 0.2）使其更集中和確定性。"
+        },
+        "app.Q29oZXJl.action.dHJhbnNjcmliZQ.option.cmVzcG9uc2VfZm9ybWF0.display_name": {
+          "source": "Response format",
+          "message": "回應格式"
+        },
+        "app.Q29oZXJl.action.dHJhbnNjcmliZQ.option.cmVzcG9uc2VfZm9ybWF0.short_desc": {
+          "source": "The format of the response",
+          "message": "回應格式"
+        },
+        "app.Q29oZXJl.action.dHJhbnNjcmliZQ.option.cmVzcG9uc2VfZm9ybWF0.desc": {
+          "source": "The format of the response. `json` returns only the transcribed text. `verbose_json` also returns the audio duration, the language, and, when requested with `timestamp_granularities`, word-level timestamps. `verbose_json` is only supported by `cohere-transcribe-2.0`, `cohere-transcribe-2.0-nano`, and newer models.",
+          "message": "回應格式。`json` 只會返回轉錄文字。`verbose_json` 也會返回音訊總長與語言，並在透過 `timestamp_granularities` 要求時返回各單字的時間戳記。只有 `cohere-transcribe-2.0`、`cohere-transcribe-2.0-nano` 及更新的模型支援 `verbose_json`。"
+        },
+        "app.Q29oZXJl.action.dHJhbnNjcmliZQ.option.cmVzcG9uc2VfZm9ybWF0.allowed-value.c3RyaW5nOmpzb24.display_name": {
+          "source": "json",
+          "message": "JSON"
+        },
+        "app.Q29oZXJl.action.dHJhbnNjcmliZQ.option.cmVzcG9uc2VfZm9ybWF0.allowed-value.c3RyaW5nOnZlcmJvc2VfanNvbg.display_name": {
+          "source": "verbose_json",
+          "message": "詳細 JSON"
+        },
+        "app.Q29oZXJl.action.dHJhbnNjcmliZQ.option.dGltZXN0YW1wX2dyYW51bGFyaXRpZXM.display_name": {
+          "source": "Timestamp granularities",
+          "message": "時間戳記粒度"
+        },
+        "app.Q29oZXJl.action.dHJhbnNjcmliZQ.option.dGltZXN0YW1wX2dyYW51bGFyaXRpZXM.short_desc": {
+          "source": "The timestamp granularities to populate for this transcription",
+          "message": "此轉錄要填入的時間戳記粒度"
+        },
+        "app.Q29oZXJl.action.dHJhbnNjcmliZQ.option.dGltZXN0YW1wX2dyYW51bGFyaXRpZXM.desc": {
+          "source": "The timestamp granularities to populate for this transcription. `response_format` must be set to `verbose_json` to use timestamp granularities. Only `word` is supported. Only supported by `cohere-transcribe-2.0`, `cohere-transcribe-2.0-nano`, and newer models.",
+          "message": "此轉錄要填入的時間戳記粒度。若要指定時間戳記粒度，必須將 `response_format` 設為 `verbose_json`。僅支援 `word`，而且只適用於 `cohere-transcribe-2.0`、`cohere-transcribe-2.0-nano` 及更新的模型。"
+        },
+        "app.Q29oZXJl.action.dHJhbnNjcmliZQ.option.dHJhbnNjcmlwdF9tb2Rl.display_name": {
+          "source": "Transcript mode",
+          "message": "轉錄模式"
+        },
+        "app.Q29oZXJl.action.dHJhbnNjcmliZQ.option.dHJhbnNjcmlwdF9tb2Rl.short_desc": {
+          "source": "Controls whether disfluencies such as filler words and repetitions are kept",
+          "message": "控制是否保留贅詞和重複語句等不流暢的表達"
+        },
+        "app.Q29oZXJl.action.dHJhbnNjcmliZQ.option.dHJhbnNjcmlwdF9tb2Rl.desc": {
+          "source": "Controls whether disfluencies such as filler words and repetitions are kept. `verbatim` keeps them, `clean` removes them. Only supported by `cohere-transcribe-2.0`, `cohere-transcribe-2.0-nano`, and newer models. Earlier models such as `cohere-transcribe-03-2026` return an error when `clean` is set.",
+          "message": "控制是否保留贅詞和重複語句等不流暢的表達。`verbatim` 會保留，`clean` 會移除。僅 `cohere-transcribe-2.0`、`cohere-transcribe-2.0-nano` 及更新的模型支援。較早的模型（例如 `cohere-transcribe-03-2026`）在設為 `clean` 時會返回錯誤。"
+        },
+        "app.Q29oZXJl.action.dHJhbnNjcmliZQ.option.dHJhbnNjcmlwdF9tb2Rl.allowed-value.c3RyaW5nOnZlcmJhdGlt.display_name": {
+          "source": "verbatim",
+          "message": "逐字"
+        },
+        "app.Q29oZXJl.action.dHJhbnNjcmliZQ.option.dHJhbnNjcmlwdF9tb2Rl.allowed-value.c3RyaW5nOmNsZWFu.display_name": {
+          "source": "clean",
+          "message": "精簡"
         },
         "app.Q29oZXJl.action.dHJhbnNjcmliZQ.option.ZmlsZQ.display_name": {
           "source": "File",
@@ -2868,12 +2976,12 @@
           "message": "模型"
         },
         "app.Q29oZXJl.action.Y3JlYXRlLWVtYmVkLWpvYg.option.bW9kZWw.short_desc": {
-          "source": "ID of the embedding model",
-          "message": "嵌入模型的ID"
+          "source": "ID of one of the available…",
+          "message": "其中一個可用的…"
         },
         "app.Q29oZXJl.action.Y3JlYXRlLWVtYmVkLWpvYg.option.bW9kZWw.desc": {
-          "source": "ID of the embedding model.\n\nAvailable models and corresponding embedding dimensions:\n\n- `embed-english-v3.0` : 1024\n- `embed-multilingual-v3.0` : 1024\n- `embed-english-light-v3.0` : 384\n- `embed-multilingual-light-v3.0` : 384\n",
-          "message": "嵌入模型的 ID。\n\n可用型號和相應的嵌入尺寸：\n\n- `embed-english-v3.0`：1024\n- `embed-multilingual-v3.0`：1024\n- `embed-english-light-v3.0`：384\n- `embed-multilingual-light-v3.0`：384"
+          "source": "ID of one of the available [Embedding models](https://docs.cohere.com/docs/cohere-embed).\n",
+          "message": "其中一個可用的[嵌入模型](https://docs.cohere.com/docs/cohere-embed) ID。\n"
         },
         "app.Q29oZXJl.action.Y3JlYXRlLWVtYmVkLWpvYg.option.ZGF0YXNldF9pZA.display_name": {
           "source": "Dataset ID",

@@ -57,11 +57,12 @@ public:
       return mode;
    }
 
-   DLLLOCAL void close(ExceptionSink* xsink) override {
+protected:
+   DLLLOCAL void closeIntern(ExceptionSink* xsink) override {
       // errors in the data written (a character cut off at the end) are reported for the method called; the
       // method is not restored, as the stream cannot be used once it has been closed
       conv->setMethod("close");
-      TransformOutputStream::close(xsink);
+      TransformOutputStream::closeIntern(xsink);
    }
 
 private:

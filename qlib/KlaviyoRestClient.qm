@@ -34,7 +34,7 @@
 %requires(reexport) ConnectionProvider >= 3.1
 
 module KlaviyoRestClient {
-    version = "1.1";
+    version = "1.2";
     desc = "User module for calling Klaviyo REST API services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -109,6 +109,10 @@ printf("%d lists\n", result.body.data.size());
 
     @section klaviyorestclientrelnotes Release Notes
 
+    @subsection klaviyorestclientv1_2 KlaviyoRestClient v1.2
+    - requests are sent with API revision \c 2026-10-15, in which the campaign requests and responses have a new
+      form (<a href="https://github.com/qoretechnologies/qore/issues/10251">issue 10251</a>)
+
     @subsection klaviyorestclientv1_1 KlaviyoRestClient v1.1
     - clients that the connection creates for code it is lent to no longer expose the host's logger and update
       callback; requires RestClient 2.12 (see @ref sandbox_lent_ownership)
@@ -133,14 +137,14 @@ public class KlaviyoRestClientBase {
 
         #! The API revision this module speaks
         /** The revision the vendored description in the \c KlaviyoDataProvider module describes.  The two
-            must agree: an action generated from the 2026-07-15 description and sent against another
+            must agree: an action generated from the 2026-10-15 description and sent against another
             revision would be making a request the description does not describe.
 
             Klaviyo keeps a revision stable for a year and deprecated for a second, so this one is stable
-            until 2027-07-15 and removed on 2028-07-15.  Changing it is a re-import of that description
+            until 2027-10-15 and removed on 2028-10-15.  Changing it is a re-import of that description
             rather than an edit here.
         */
-        const ApiRevision = "2026-07-15";
+        const ApiRevision = "2026-10-15";
 
         #! Default OAuth2 authorization request URL
         const DefaultAuthUrl = "https://www.klaviyo.com/oauth/authorize";

@@ -82,12 +82,12 @@ public class MistralSchema {
         #! Where the vendored schema came from
         const Provenance = <MistralSchemaProvenanceInfo>{
             "source_url": "https://docs.mistral.ai/openapi.yaml",
-            "source_sha256": "7652f1307b3bc6cb7a10526c28788a430246f641cb9785a9f1b7b0dd912cdfae",
-            "source_size": 1548910,
-            "imported": 2026-11-25,
-            "source_paths": 251,
-            "source_operations": 347,
-            "source_schemas": 1106,
+            "source_sha256": "f9927e4a9ea7b6de550c6650ecd0ece20dc1fbe2553cf8e360c54cbe20ce8bc4",
+            "source_size": 1749788,
+            "imported": 2026-12-27,
+            "source_paths": 273,
+            "source_operations": 376,
+            "source_schemas": 1182,
             "source_webhooks": 0,
             "api_version": "1.0.0",
         };
@@ -169,7 +169,9 @@ public class MistralSchema {
             string path = MistralSchema::getSchemaPath();
             on_error rethrow $1.err, sprintf("%s (while loading the vendored Mistral API "
                 "description %y)", $1.desc, path);
-            OpenApi3::OpenApi3Schema doc = OpenApi3::OpenApi3Loader::fromFile(path);
+            OpenApi3::OpenApi3Schema doc = OpenApi3::OpenApi3Loader::fromFile(path, {
+                "sensitive_schemas": map {"#/components/schemas/" + $1: True}, MistralManifest::SensitiveSchemas,
+            });
             # the labels of an enumeration reached at several locations are given once, to its schema
             foreach hash<auto> entry in (MistralManifest::EnumDisplayNames.pairIterator()) {
                 doc.getSchemaObjectAt(entry.key).setEnumDisplayNames(entry.value);

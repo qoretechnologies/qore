@@ -12,8 +12,8 @@
           "message": "Tally REST 連線"
         },
         "connection.VGFsbHlSZXN0Q2xpZW50.scheme.VGFsbHlSZXN0Q29ubmVjdGlvbg.message.c2V0dXAtMQ.content": {
-          "source": "To connect to Tally, you need an API key:\n\n1. Sign in to your [Tally account](https://tally.so/)\n2. Go to **Settings** → **API**\n3. Click **Create API key**\n4. Copy the key and paste it in the `apikey` field above\n\n**Note**: API access requires a Tally Pro or Business plan",
-          "message": "要連接到 Tally，您需要 API 金鑰：\n\n1. 登入您的 [Tally 帳戶](https://tally.so/)\n2. 前往 **設定** → **API**\n3. 點選 **建立 API 金鑰**\n4. 複製金鑰並貼上至上方的 `apikey` 欄位\n\n**注意**：API 存取需 Tally Pro 或 Business 方案"
+          "source": "To connect to Tally, you need an API key:\n\n1. Sign in to your [Tally account](https://tally.so/)\n2. Go to **Settings** → **API**\n3. Click **Create API key**\n4. Copy the key and paste it in the `apikey` field above\n\n**Note**: The API is available on all Tally plans",
+          "message": "要連接到 Tally，您需要 API 金鑰：\n\n1. 登入您的 [Tally 帳戶](https://tally.so/)\n2. 前往 **設定** → **API**\n3. 點選 **建立 API 金鑰**\n4. 複製金鑰並貼上至上方的 `apikey` 欄位\n\n**注意**：所有 Tally 方案都可使用 API"
         },
         "connection.VGFsbHlSZXN0Q2xpZW50.scheme.VGFsbHlSZXN0Q29ubmVjdGlvbg.message.c2V0dXAtMQ.title": {
           "source": "How to Get Your Tally API Key",

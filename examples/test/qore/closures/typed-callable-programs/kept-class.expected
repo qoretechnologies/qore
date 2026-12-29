@@ -1,0 +1,5 @@
+Program exists: True
+type known: True True
+type not known: False True
+static method: True True
+object: 1

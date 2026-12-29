@@ -42,6 +42,7 @@
 #include "qore/intern/QC_Queue.h"
 #include "qore/intern/QoreQueueIntern.h"
 #include "qore/intern/QC_Socket.h"
+#include "qore/intern/QC_SSLTrustStore.h"
 #include "qore/intern/qore_socket_private.h"
 #include "qore/intern/QC_SocketPollOperation.h"
 #include "qore/intern/QoreUriReference.h"
@@ -55,6 +56,7 @@
 #include <memory>
 #include <mutex>
 #include <new>
+#include <utility>
 #include <vector>
 #include <cerrno>
 #include <cstdlib>
@@ -638,6 +640,11 @@ struct qore_ftp_private {
     //! The TLS verification mode of the connections; QORE_SSL_VERIFY_MODE_UNSET = the process-wide mode (qore#8721)
     std::atomic<int> ssl_verify_mode{QORE_SSL_VERIFY_MODE_UNSET};
 
+    //! guards ssl_trust_store; a leaf lock, as m is held during a transfer, and the setter must not wait for one
+    mutable QoreThreadLock ssl_trust_lock;
+    //! The trust store that verifies the server; nullptr = the CA certificates of the process; holds a reference
+    QoreSSLTrustStore* ssl_trust_store = nullptr;
+
     bool control_connected = false,
         loggedin = false,
         secure = false,
@@ -707,6 +714,26 @@ struct qore_ftp_private {
         }
     };
 
+    //! Closes the control connection unless the transfer reached the point where its final reply is read
+    /** While the final reply to a transfer command is pending, the control connection cannot be used further; the
+        next operation makes a new connection
+    */
+    struct FtpPendingReplyGuard {
+        qore_ftp_private* priv;
+        DLLLOCAL FtpPendingReplyGuard(qore_ftp_private* p) : priv(p) {
+        }
+        DLLLOCAL ~FtpPendingReplyGuard() {
+            if (priv) {
+                priv->disconnectIntern();
+            }
+        }
+        FtpPendingReplyGuard(const FtpPendingReplyGuard&) = delete;
+        FtpPendingReplyGuard& operator=(const FtpPendingReplyGuard&) = delete;
+        DLLLOCAL void dismiss() {
+            priv = nullptr;
+        }
+    };
+
     DLLLOCAL qore_ftp_private(const QoreString* url, ExceptionSink* xsink) {
         char buf[32];
         snprintf(buf, sizeof(buf), "ftp-%p", (void*)this);
@@ -725,6 +752,9 @@ struct qore_ftp_private {
     DLLLOCAL ~qore_ftp_private() {
         assert(!ctrl_op_obj);
         freeUrlFields();
+        if (ssl_trust_store) {
+            ssl_trust_store->deref();
+        }
         ExceptionSink xsink;
         clearStoredEventQueue(&xsink);
         clearStoredDataEventQueue(&xsink);
@@ -811,6 +841,11 @@ struct qore_ftp_private {
         qore_socket_private* sp = qore_socket_private::get(*my_socket_priv::getPriv(*sock)->socket);
         // the socket is not yet used by any other thread
         sp->setSslVerifyMode(ssl_verify_mode.load(std::memory_order_relaxed));
+        {
+            // the socket takes a reference of its own (qore#10227)
+            AutoLocker al(ssl_trust_lock);
+            sp->setSslTrustStore(ssl_trust_store);
+        }
         if (data && host) {
             sp->ssl_verify_host = host;
         }
@@ -1601,6 +1636,9 @@ struct qore_ftp_private {
             return -1;
         }
 
+        // the final reply to the transfer command is pending from here on
+        FtpPendingReplyGuard pending_reply(this);
+
         // 6. Block until accept (+ optional SSL) completes
         if (qore_ftp_wait_controller_queue(*accept_queue, "FTP PORT accept", xsink)) {
             qore_ftp_cancel_and_close_controller_socket(accept_priv->getListenerSocket());
@@ -1646,25 +1684,26 @@ struct qore_ftp_private {
             return -1;
         }
 
+        // with PROT P, the accept operation has made the TLS connection already
         FtpDataPollOperationPriv* data_op;
         if (send_input_stream) {
             send_input_stream->ref();
             data_op = new FtpDataPollOperationPriv(data_op_obj, accepted_sock,
-                secure_data, send_input_stream);
+                false, send_input_stream);
         } else if (!recv_mode) {
             BinaryNode* send_bin = new BinaryNode;
             if (send_len) {
                 send_bin->append(send_data_ptr, send_len);
             }
             data_op = new FtpDataPollOperationPriv(data_op_obj, accepted_sock,
-                secure_data, send_bin);
+                false, send_bin);
         } else if (recv_output_stream) {
             recv_output_stream->ref();
             data_op = new FtpDataPollOperationPriv(data_op_obj, accepted_sock,
-                secure_data, recv_output_stream);
+                false, recv_output_stream);
         } else {
             data_op = new FtpDataPollOperationPriv(data_op_obj, accepted_sock,
-                secure_data, true);
+                false, true);
         }
         data_op_obj->setPrivate(CID_FTPDATAPOLLOPERATION, data_op);
         ReferenceHolder<QoreObject> data_op_holder(data_op_obj, xsink);
@@ -1690,23 +1729,22 @@ struct qore_ftp_private {
             : qore_ftp_wait_controller_queue(*data_queue, "FTP PORT data transfer", xsink,
                 data_op->getDataSocket(), port_op, data_stats_guard.start_us)) {
             qore_ftp_cancel_and_close_controller_socket(data_op->getDataSocket());
-            // the reply to the transfer command is still pending, so the control connection cannot be used
-            // further; the next operation makes a new connection
-            disconnectIntern();
             return -1;
         }
 
-        // 9. Get received data
+        // 9. Get received data; the caller gets it only if the final reply is a success
+        SimpleRefHolder<BinaryNode> received;
         if (recv_output) {
             ValueHolder result(data_op->getOutput(), xsink);
             if (result->getType() == NT_BINARY) {
-                *recv_output = result.release().get<BinaryNode>();
+                received = result.release().get<BinaryNode>();
             } else {
-                *recv_output = new BinaryNode;
+                received = new BinaryNode;
             }
         }
 
         // 10. Read 226 completion response
+        pending_reply.dismiss();
         mr = recvResponseAsyncBlocking(code, xsink);
         if (*xsink) {
             return -1;
@@ -1715,6 +1753,9 @@ struct qore_ftp_private {
             xsink->raiseException("FTP-DATA-ERROR",
                 "transfer completion failed: %s", qore_ftp_reply_text(*mr).c_str());
             return -1;
+        }
+        if (recv_output) {
+            *recv_output = received.release();
         }
         return 0;
     }
@@ -3123,6 +3164,20 @@ void qore_ftp_client_ops::setControlEventQueueImpl(QoreFtpClient* b, ExceptionSi
 
 void qore_ftp_client_ops::setDataEventQueueImpl(QoreFtpClient* b, ExceptionSink* xsink, Queue* q, QoreValue arg, bool with_data) {
     b->priv->setDataEventQueue(xsink, q, arg, with_data);
+}
+
+void qore_ftp_client_ops::setSslTrustStoreImpl(QoreFtpClient* b, QoreSSLTrustStore* ts) {
+    if (ts) {
+        ts->ref();
+    }
+    {
+        AutoLocker al(b->priv->ssl_trust_lock);
+        std::swap(ts, b->priv->ssl_trust_store);
+    }
+    // the old one is released outside the lock
+    if (ts) {
+        ts->deref();
+    }
 }
 
 void qore_ftp_client_ops::cleanupImpl(QoreFtpClient* b, ExceptionSink* xsink) {

@@ -1,0 +1,126 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+
+%exec-class ExpressionDeclarationsNotAddedTest
+
+#! A declaration that is refused in the code of an expression is never added to the Program
+/** A second declaration of the same name therefore gets the same error as the first and no error for a name that exists
+    already, and no other Program can import the name; see expression-declarations.qtest for the kinds of declarations
+*/
+public class ExpressionDeclarationsNotAddedTest inherits QUnit::Test {
+    private {
+        #! public declarations of the kinds that a Program can import
+        const Source = "public class C { int v() { return 5; } } public hashdecl H { int a = 6; } our int g; "
+            "int sub f() { return 8; }";
+
+        #! functions that import each of these declarations from their Program into one that inherits none of them
+        const Importers = "Program sub target() { return new Program(PO_NEW_STYLE | PO_NO_INHERIT_USER_CLASSES "
+            "| PO_NO_INHERIT_USER_HASHDECLS | PO_NO_INHERIT_USER_FUNC_VARIANTS | PO_NO_INHERIT_GLOBAL_VARS); }"
+            "string sub import_class() { try { target().importClass(\"C\"); return \"imported\"; } "
+                "catch (hash<ExceptionInfo> ex) { return ex.err + \": \" + ex.desc; } }"
+            "string sub import_hashdecl() { try { target().importHashDecl(\"H\"); return \"imported\"; } "
+                "catch (hash<ExceptionInfo> ex) { return ex.err + \": \" + ex.desc; } }"
+            "string sub import_function() { try { target().importFunction(\"f\"); return \"imported\"; } "
+                "catch (hash<ExceptionInfo> ex) { return ex.err + \": \" + ex.desc; } }"
+            "string sub import_variable() { try { target().importGlobalVariable(\"g\"); return \"imported\"; } "
+                "catch (hash<ExceptionInfo> ex) { return ex.err + \": \" + ex.desc; } }";
+
+        #! kinds of declarations, each with the name of a declaration that the Program has and of one that it has not
+        const Kinds = {
+            "class": ("class %s { }", "C0", "C1"),
+            "hashdecl": ("hashdecl %s { int a; }", "H0", "H1"),
+            "enum": ("enum %s { A = 1 }", "E0", "E1"),
+            "typedef": ("typedef %s = int;", "T0", "T1"),
+            "constant": ("const %s = 1;", "X0", "X1"),
+            "function": ("int sub %s() { return 1; }", "f0", "f1"),
+        };
+    }
+
+    constructor() : QUnit::Test("ExpressionDeclarationsNotAddedTest", "1.0", \ARGV) {
+        addTestCase("the only error is the refusal", \onlyErrorTest());
+        addTestCase("a refused declaration cannot be imported", \importTest());
+        addTestCase("a valid expression after refused ones", \validTest());
+        set_return_value(main());
+    }
+
+    #! returns a Program with one declaration of each kind
+    private Program getTestProgram() {
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | PO_ALLOW_REPARSE);
+        p.parse("class C0 { int m() { return 1; } } hashdecl H0 { int a; } enum E0 { A = 1 } typedef T0 = int; "
+            "const X0 = 1; int sub f0() { return 1; }", "base");
+        return p;
+    }
+
+    #! returns the descriptions of the errors of the expression
+    private list<string> getErrors(Program p, string code) {
+        list<string> rv = ();
+        try {
+            Expression e(p, code, "refused");
+        } catch (hash<ExceptionInfo> ex) {
+            *hash<ExceptionInfo> i = ex;
+            while (i) {
+                push rv, i.desc;
+                i = i.next;
+            }
+        }
+        return rv;
+    }
+
+    onlyErrorTest() {
+        Program p = getTestProgram();
+        foreach hash<auto> kind in (Kinds.pairIterator()) {
+            string existing = sprintf(kind.value[0], kind.value[1]);
+            string added = sprintf(kind.value[0], kind.value[2]);
+            # the name of a declaration that the Program has
+            checkErrors(kind.key + ": existing name", 1, getErrors(p, "1); " + existing + "\n#"));
+            # the same new name twice
+            checkErrors(kind.key + ": two declarations", 2, getErrors(p, "1); " + added + " " + added + "\n#"));
+        }
+        # members of a namespace are refused with it
+        checkErrors("namespace", 2, getErrors(p, "1); namespace N { const Y = 1; } namespace N { const Y = 1; }\n#"));
+    }
+
+    #! checks that there is the given number of errors and that each one is the refusal
+    private checkErrors(string name, int count, list<string> errors) {
+        assertEq(count, errors.size(), sprintf("%s: %y", name, errors));
+        assertEq(count, (select errors, $1 =~ /cannot be declared in the code of an expression/).size(),
+            sprintf("%s: %y", name, errors));
+    }
+
+    importTest() {
+        Program p = getTestProgram();
+        p.parse(Importers, "importers");
+        checkErrors("declarations to import", 4, getErrors(p, "1); " + Source + "\n#"));
+        assertEq("CLASS-IMPORT-ERROR: can't find class \"C\" in the source Program", p.callFunction("import_class"),
+            "class");
+        assertEq("HASHDECL-IMPORT-ERROR: can't find hashdecl \"H\" in source Program",
+            p.callFunction("import_hashdecl"), "hashdecl");
+        assertEq("PROGRAM-IMPORTFUNCTION-NO-FUNCTION: function 'f' does not exist in the current program scope",
+            p.callFunction("import_function"), "function");
+        assertEq("PROGRAM-IMPORTGLOBALVARIABLE-EXCEPTION: There is no global variable \"g\"",
+            p.callFunction("import_variable"), "global variable");
+
+        # the same imports find the declarations when the code of the Program has them
+        p.parse(Source, "source");
+        assertEq("imported", p.callFunction("import_class"), "class");
+        assertEq("imported", p.callFunction("import_hashdecl"), "hashdecl");
+        assertEq("imported", p.callFunction("import_function"), "function");
+        assertEq("imported", p.callFunction("import_variable"), "global variable");
+    }
+
+    validTest() {
+        Program p = getTestProgram();
+        getErrors(p, "1); " + Source + "\n#");
+        assertEq(2, new Expression(p, "f0() + new C0().m()", "valid").eval());
+        # the Program accepts the declarations in its own code
+        p.parse(Source, "source");
+        assertEq(19, new Expression(p, "new C().v() + <H>{}.a + f()", "valid").eval());
+    }
+}

@@ -2588,8 +2588,8 @@
           "message": "サイト上のスペースを一覧表示"
         },
         "app.Q29uZmx1ZW5jZQ.action.Z2V0U3BhY2Vz.desc": {
-          "source": "Lists spaces.\n\n`type` separates a personal space from a global one, and `status` selects archived spaces as well as current ones.",
-          "message": "スペースを一覧表示します。\n\n`type` で個人スペースとグローバルスペースを区別し、`status` で現在のスペースだけでなくアーカイブされたスペースも選択します。"
+          "source": "Lists spaces.\n\n`type` separates a personal space from a global one, and `status` selects current, archived or trashed spaces.",
+          "message": "スペースを一覧表示します。\n\n`type` で個人用とグローバルを区別し、`status` で現在のスペース、アーカイブ済み、ゴミ箱内のいずれかを選びます。"
         },
         "app.Q29uZmx1ZW5jZQ.action.Z2V0U3BhY2Vz.option.a2V5cw.display_name": {
           "source": "Keys",
@@ -3730,6 +3730,10 @@
         "app.Q29uZmx1ZW5jZQ.action.bmV3X2F0dGFjaG1lbnQ.desc": {
           "source": "Fires for each new attachment.\n\nThe event carries the attachment record Confluence returns: its ID, file name, media type, size and the content it is attached to. **List Attachments** reads the same records, which the application this module replaces could not do at all.",
           "message": "新しい添付ファイルごとにトリガーされます。\n\nこのイベントは、Confluenceが返す添付ファイルレコード（ID、ファイル名、メディアタイプ、サイズ、添付先のコンテンツ）を伝達します。**List Attachments** も同じレコードを読み取りますが、このモジュールが置き換える以前のアプリケーションではまったく実行できませんでした。"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.Z2V0U3BhY2Vz.option.c3RhdHVz.allowed-value.c3RyaW5nOnRyYXNoZWQ.display_name": {
+          "source": "trashed",
+          "message": "trashed"
         }
       }
     }

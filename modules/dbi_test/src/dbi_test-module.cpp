@@ -316,6 +316,7 @@ public:
     int64 bulk_ends = 0;
     //! ordinary prepared-statement executions
     int64 stmt_execs = 0;
+    int64 stmt_exec_describes = 0;
     //! ordinary direct SQL executions
     int64 direct_execs = 0;
     //! commit calls
@@ -389,6 +390,7 @@ public:
         bulk_rows = 0;
         bulk_ends = 0;
         stmt_execs = 0;
+        stmt_exec_describes = 0;
         direct_execs = 0;
         commits = 0;
     }
@@ -1132,6 +1134,7 @@ static QoreValue dbitest_opt_get(const Datasource* ds, const char* opt) {
         stats->setKeyValue("blocks", conn->bulk_blocks, nullptr);
         stats->setKeyValue("rows", conn->bulk_rows, nullptr);
         stats->setKeyValue("ends", conn->bulk_ends, nullptr);
+        stats->setKeyValue("stmt_exec_describes", conn->stmt_exec_describes, nullptr);
         stats->setKeyValue("stmt_execs", conn->stmt_execs, nullptr);
         stats->setKeyValue("direct_execs", conn->direct_execs, nullptr);
         stats->setKeyValue("sql_execs", conn->stmt_execs + conn->direct_execs, nullptr);
@@ -1217,6 +1220,11 @@ static int dbitest_stmt_exec(SQLStatement* stmt, ExceptionSink* xsink) {
 }
 
 static int dbitest_stmt_exec_describe(SQLStatement* stmt, ExceptionSink* xsink) {
+    // This driver counts its metadata callback in stmt_execs as well.
+    Datasource* ds = stmt->getDatasource();
+    if (DbiTestConn* conn = ds ? get_conn(ds) : nullptr) {
+        ++conn->stmt_exec_describes;
+    }
     return dbitest_stmt_exec(stmt, xsink);
 }
 
@@ -1324,9 +1332,10 @@ static QoreListNode* dbitest_get_connect_targets(Datasource* ds, ExceptionSink* 
     that also supports earlier %Qore versions does; otherwise only the one that cannot report errors is registered
     @param select_row registers the native selectRow() method; otherwise selectRows() returns the result that the SQL
     selects (dbitest_select_rows_by_sql()), and the library's selectRow() fallback is used
+    @param exec_describe registers the metadata callback for prepared statements
 */
 static void dbitest_add_methods(qore_dbi_method_list& methods, bool bulk_load, bool close_sink,
-        bool select_row = true) {
+        bool select_row = true, bool exec_describe = true) {
     methods.add(QDBI_METHOD_OPEN, dbitest_open);
     methods.add(QDBI_METHOD_CLOSE, dbitest_close);
 #ifdef QDBI_METHOD_CLOSE_SINK
@@ -1365,7 +1374,9 @@ static void dbitest_add_methods(qore_dbi_method_list& methods, bool bulk_load, b
     methods.add(QDBI_METHOD_STMT_BIND_PLACEHOLDERS, dbitest_stmt_bind);
     methods.add(QDBI_METHOD_STMT_BIND_VALUES, dbitest_stmt_bind);
     methods.add(QDBI_METHOD_STMT_EXEC, dbitest_stmt_exec);
-    methods.add(QDBI_METHOD_STMT_EXEC_DESCRIBE, dbitest_stmt_exec_describe);
+    if (exec_describe) {
+        methods.add(QDBI_METHOD_STMT_EXEC_DESCRIBE, dbitest_stmt_exec_describe);
+    }
     methods.add(QDBI_METHOD_STMT_AFFECTED_ROWS, dbitest_stmt_affected_rows);
     methods.add(QDBI_METHOD_STMT_GET_OUTPUT, dbitest_stmt_get_output);
     methods.add(QDBI_METHOD_STMT_GET_OUTPUT_ROWS, dbitest_stmt_get_output_rows);
@@ -1606,6 +1617,12 @@ static void dbitest_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsink
     tx_methods.add(QDBI_METHOD_BEGIN_TRANSACTION, dbitest_begin_transaction);
     DBID_DBITEST_TX = DBI.registerDriver("dbitesttx", tx_methods, DBI_CAP_TRANSACTION_MANAGEMENT
         | DBI_CAP_SERVER_AUTOCOMMIT
+        | DBI_CAP_BIND_BY_VALUE | DBI_CAP_HAS_EXECRAW | DBI_CAP_HAS_SELECT_ROW | DBI_CAP_HAS_DESCRIBE);
+
+    // A driver that can only describe an executed result (qore#10030).
+    qore_dbi_method_list result_only;
+    dbitest_add_methods(result_only, true, true, true, false);
+    DBI.registerDriver("dbitestresultonly", result_only, DBI_CAP_TRANSACTION_MANAGEMENT
         | DBI_CAP_BIND_BY_VALUE | DBI_CAP_HAS_EXECRAW | DBI_CAP_HAS_SELECT_ROW | DBI_CAP_HAS_DESCRIBE);
 
     // A begin method alone does not mean that the server commits statements (qore#9797).

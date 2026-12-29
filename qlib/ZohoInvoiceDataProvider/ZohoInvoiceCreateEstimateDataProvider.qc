@@ -67,7 +67,13 @@ public class ZohoInvoiceCreateEstimateDataProvider inherits ZohoInvoiceDataProvi
 
     #! Makes a request and returns the response
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        hash<auto> response = doPost("/estimates", req);
+        string org_id = getRequiredOrganizationId(getOrganizationIdFromReq(\req));
+        # the API takes a number that it did not make itself only with this argument
+        string path = "/estimates";
+        if (req.estimate_number.val()) {
+            path += "?ignore_auto_number_generation=true";
+        }
+        hash<auto> response = doPost(path, req, org_id);
         return response.estimate;
     }
 

@@ -213,6 +213,7 @@ syn keyword qoreModule Swagger
 syn keyword qoreModule TableMapper
 syn keyword qoreModule TelnetClient
 syn keyword qoreModule TextWrap
+syn keyword qoreModule CommandLineValues
 syn keyword qoreModule UnitTest
 syn keyword qoreModule Util
 syn keyword qoreModule WebSocketClient

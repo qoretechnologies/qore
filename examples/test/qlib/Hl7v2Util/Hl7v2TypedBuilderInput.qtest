@@ -1,0 +1,306 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+# The functions and classes that build segments, messages and schemas take typed hashes that do not declare every member
+# that is looked for, like plain hashes with the same values (qore#10245): reading a member that a typed hash does not
+# declare raised INVALID-MEMBER.
+
+%try-module xml >= 1.3
+%define NoXml
+%endtry
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires Hl7v2Util
+
+%exec-class Hl7v2TypedBuilderInputTest
+
+#! a segment with simple field values
+hashdecl SimpleSegment {
+    string tag;
+    list<auto> fields;
+}
+
+#! a segment without fields
+hashdecl TagOnly {
+    string tag;
+}
+
+#! a segment with its text, but without fields
+hashdecl RawOnly {
+    string tag;
+    string raw;
+}
+
+#! the required options of an observation result message
+hashdecl RequiredOptions {
+    string message_control_id;
+    hash<auto> patient;
+    list<auto> observations;
+    # fixed, so that the messages can be compared
+    string timestamp;
+}
+
+#! more options
+hashdecl MoreOptions inherits RequiredOptions {
+    string version_id;
+    hash<auto> order;
+    *string sending_application;
+}
+
+#! options without the patient
+hashdecl NoPatient {
+    string message_control_id;
+}
+
+hashdecl Patient {
+    string id;
+    string family_name;
+}
+
+hashdecl Order {
+    string filler_order_number;
+    hash<auto> universal_service_id;
+}
+
+hashdecl Code {
+    string code;
+}
+
+hashdecl Observation {
+    string code;
+    int value;
+    hash<auto> units;
+}
+
+#! an observation without a value
+hashdecl NoValue {
+    string code;
+}
+
+#! options of the schema generators
+hashdecl VersionOption {
+    string version;
+}
+
+hashdecl LicenseOption {
+    string license;
+}
+
+hashdecl SourceOption {
+    string source;
+}
+
+#! a FHIR resource without the optional members
+hashdecl Resource {
+    string resourceType;
+    string type;
+    string title;
+    hash<auto> differential;
+}
+
+hashdecl VersionedResource inherits Resource {
+    string version;
+}
+
+hashdecl Element {
+    string path;
+    int min;
+}
+
+public class Hl7v2TypedBuilderInputTest inherits QUnit::Test {
+    public {
+        const Timestamp = "20260102030405";
+
+        const Xsd = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+            "<xs:schema xmlns:xs=\"http://www.w3.org/2001/XMLSchema\">\n"
+            "  <xs:simpleType name=\"ST.1\"><xs:restriction base=\"ST\"/></xs:simpleType>\n"
+            "  <xs:complexType name=\"ZZZ.CONTENT\"><xs:sequence>\n"
+            "    <xs:element ref=\"ZZZ.1\"/>\n"
+            "  </xs:sequence></xs:complexType>\n"
+            "  <xs:element name=\"ZZZ\" type=\"ZZZ.CONTENT\">\n"
+            "    <xs:annotation><xs:documentation>Test</xs:documentation></xs:annotation></xs:element>\n"
+            "  <xs:element name=\"ZZZ.1\" type=\"ST.1\">\n"
+            "    <xs:annotation><xs:documentation>Name</xs:documentation></xs:annotation></xs:element>\n"
+            "</xs:schema>\n";
+    }
+
+    constructor() : Test("Hl7v2TypedBuilderInputTest", "1.0") {
+        addTestCase("a segment", \segmentTest());
+        addTestCase("options of an observation result", \oruOptionsTest());
+        addTestCase("hashes in the options of an observation result", \oruNestedTest());
+        addTestCase("observation results that are refused", \oruNegativeTest());
+        addTestCase("FHIR resources and options", \fhirTest());
+        addTestCase("XML schemas and options", \xmlTest());
+        set_return_value(main());
+    }
+
+    segmentTest() {
+        Hl7v2Base base();
+        # simple field values
+        assertEq("ZZZ|a|b^c&d", base.formatSegment(<SimpleSegment>{"tag": "ZZZ", "fields": ("a", ("b", ("c", "d")))}));
+        assertEq("MSH|^~\\&|A", base.formatSegment(<SimpleSegment>{"tag": "MSH", "fields": ("^~\\&", "A")}));
+        # a parsed segment, typed and plain, keeps its text
+        hash<Hl7v2Segment> parsed = base.parseSegment("PID|1||1^^^M~2\\F\\");
+        assertEq("PID|1||1^^^M~2\\F\\", base.formatSegment(parsed));
+        hash<auto> plain += parsed;
+        assertEq("PID|1||1^^^M~2\\F\\", base.formatSegment(plain));
+        # the segment given is not changed
+        assertEq("hash<Hl7v2Segment>", parsed.fullType());
+
+        assertThrows("HL7V2-WRITE-ERROR", "segment must have `tag` and `fields` keys", \base.formatSegment(),
+            <TagOnly>{"tag": "ZZZ"});
+        assertThrows("HL7V2-WRITE-ERROR", "segment must have `tag` and `fields` keys", \base.formatSegment(),
+            <RawOnly>{"tag": "ZZZ", "raw": "ZZZ|1"});
+        assertThrows("HL7V2-PARSE-ERROR", "invalid HL7 v2 segment tag", \base.formatSegment(),
+            <SimpleSegment>{"tag": "zz", "fields": ("a",)});
+        # no tag: the same error as for a plain hash
+        assertThrows("RUNTIME-TYPE-ERROR", \base.formatSegment(), <VersionOption>{"version": "1"});
+        assertThrows("RUNTIME-TYPE-ERROR", \base.formatSegment(), {"version": "1"});
+    }
+
+    oruOptionsTest() {
+        hash<auto> h = {
+            "message_control_id": "M1",
+            "patient": {"id": "7", "family_name": "Doe"},
+            "observations": ({"code": "x", "value": 1},),
+            "timestamp": Timestamp,
+        };
+        string expected = "MSH|^~\\&|||||20260102030405||ORU^R01^ORU_R01|M1|P|2.5.1\r"
+            "PID|1||7^^^^MR||Doe^^^^|||\r"
+            "OBR|1|||RESULTS^Observation Results^L|||||||||||||||||||||F\r"
+            "OBX|1|NM|x^^||1||||||F|||\r";
+        assertEq(expected, hl7v2_build_oru_r01(h));
+        hash<RequiredOptions> required(h);
+        assertEq(expected, hl7v2_build_oru_r01(required));
+        assertEq("hash<RequiredOptions>", required.fullType());
+
+        h += {"version_id": "2.6", "order": {"result_status": "P"}};
+        expected = replace(replace(expected, "2.5.1", "2.6"), "F\r", "P\r");
+        expected = replace(expected, "||F|||", "||P|||");
+        assertEq(expected, hl7v2_build_oru_r01(h));
+        # a member that is declared but has no value
+        assertEq(expected, hl7v2_build_oru_r01(new hash<MoreOptions>(h)));
+        h.sending_application = "APP";
+        assertEq(replace(expected, "&||||", "&|APP|||"), hl7v2_build_oru_r01(new hash<MoreOptions>(h)));
+    }
+
+    oruNestedTest() {
+        string plain = hl7v2_build_oru_r01({
+            "message_control_id": "M1",
+            "patient": {"id": "7", "family_name": "Doe"},
+            "observations": ({"code": "x", "value": 1, "units": {"code": "mg"}},),
+            "timestamp": Timestamp,
+            "version_id": "2.6",
+            "order": {"filler_order_number": "F1", "universal_service_id": {"code": "U"}},
+        });
+        assertEq("MSH|^~\\&|||||20260102030405||ORU^R01^ORU_R01|M1|P|2.6\r"
+            "PID|1||7^^^^MR||Doe^^^^|||\r"
+            "OBR|1||F1|U^^|||||||||||||||||||||F\r"
+            "OBX|1|NM|x^^||1|mg^^|||||F|||\r", plain);
+        assertEq(plain, hl7v2_build_oru_r01(<MoreOptions>{
+            "message_control_id": "M1",
+            "patient": <Patient>{"id": "7", "family_name": "Doe"},
+            "observations": (<Observation>{"code": "x", "value": 1, "units": <Code>{"code": "mg"}},),
+            "timestamp": Timestamp,
+            "version_id": "2.6",
+            "order": <Order>{"filler_order_number": "F1", "universal_service_id": <Code>{"code": "U"}},
+        }));
+    }
+
+    oruNegativeTest() {
+        # a missing option is reported as for a plain hash
+        assertThrows("HL7V2-ORU-ERROR", "\"patient\" must be a hash", \hl7v2_build_oru_r01(),
+            <NoPatient>{"message_control_id": "M1"});
+        assertThrows("HL7V2-ORU-ERROR", "\"message_control_id\" must be a non-empty string",
+            \hl7v2_build_oru_r01(), <VersionOption>{"version": "1"});
+        hash<RequiredOptions> opts = <RequiredOptions>{
+            "message_control_id": "M1",
+            "patient": {"id": "7"},
+            "observations": (),
+            "timestamp": Timestamp,
+        };
+        assertThrows("HL7V2-ORU-ERROR", "\"observations\" must be a non-empty list", \hl7v2_build_oru_r01(), opts);
+        opts.observations = (<NoValue>{"code": "x"},);
+        assertThrows("HL7V2-ORU-ERROR", "observation value is required", \hl7v2_build_oru_r01(), opts);
+        opts.observations = ({"code": "x", "value": 1},);
+        opts.patient = <NoPatient>{"message_control_id": "M1"};
+        assertThrows("HL7V2-ORU-ERROR", "\"id\" must be a non-empty string", \hl7v2_build_oru_r01(), opts);
+    }
+
+    fhirTest() {
+        Hl7v2StructureDefinitionSchemaGenerator generator();
+        hash<auto> r = {
+            "resourceType": "StructureDefinition",
+            "type": "ZZZ",
+            "title": "ZZZ (Segment)",
+            "differential": {"element": (<Element>{"path": "ZZZ.name", "min": 1},)},
+        };
+        hash<auto> versioned = r + {"version": "2.9"};
+        foreach auto resource in (versioned, new hash<VersionedResource>(versioned)) {
+            Hl7v2Schema schema = generator.generateSchema((resource,));
+            assertEq("2.9", schema.version);
+            assertEq(("ZZZ",), schema.getSegmentTags());
+            hash<Hl7v2FieldDef> field = schema.getSegmentDef("ZZZ").fields[0];
+            assertEq(("ZZZ.name", 1, "R"), (field.name, field.min, field.usage));
+        }
+        # options
+        hash<Resource> typed(r);
+        Hl7v2Schema schema = generator.generateSchema((typed,), <VersionOption>{"version": "2.8"});
+        assertEq(("2.8", ("ZZZ",)), (schema.version, schema.getSegmentTags()));
+        assertNothing(schema.meta.source);
+        schema = generator.generateSchema((typed, new hash<VersionedResource>(versioned)),
+            <LicenseOption>{"license": "MIT"});
+        assertEq(("2.9", "MIT"), (schema.version, schema.meta.license));
+        # no resource
+        assertEq((), generator.generateSchema((), <VersionOption>{"version": "2.8"}).getSegmentTags());
+        # no version
+        assertThrows("HL7V2-SCHEMA-ERROR", "could not infer", \generator.generateSchema(), ((typed,),));
+        assertThrows("HL7V2-SCHEMA-ERROR", "could not infer", \generator.generateSchema(),
+            ((typed,), <LicenseOption>{"license": "MIT"}));
+    }
+
+    xmlTest() {
+%ifdef NoXml
+        testSkip("no XML module present");
+%else
+        Hl7v2XmlSchemaPackageGenerator generator();
+        hash<string, string> files = {"a.xsd": Xsd};
+        Hl7v2Schema schema = generator.generateSchemaFromFiles(files, <VersionOption>{"version": "2.8"});
+        assertEq(("2.8", ("ZZZ",)), (schema.version, schema.getSegmentTags()));
+        assertNothing(schema.meta.source);
+        assertRegex("local user-supplied", schema.meta.note);
+        # the version from the source
+        schema = generator.generateSchemaFromFiles(files, <SourceOption>{"source": "hl7-2.7"});
+        assertEq(("2.7", "hl7-2.7"), (schema.version, schema.meta.source));
+        assertThrows("HL7V2-SCHEMA-GEN-ERROR", "version must be supplied", \generator.generateSchemaFromFiles(),
+            (files, <LicenseOption>{"license": "MIT"}));
+        assertThrows("HL7V2-SCHEMA-GEN-ERROR", "version must be supplied", \generator.generateSchemaFromFiles(),
+            (files,));
+
+        # the source from the directory, also with options that do not declare it
+        TmpDir tmp();
+        string dir = tmp.path + DirSep + "v2.6";
+        mkdir(dir);
+        File f();
+        f.open2(dir + DirSep + "a.xsd", O_CREAT | O_WRONLY);
+        f.write(Xsd);
+        f.close();
+        hash<LicenseOption> license = <LicenseOption>{"license": "MIT"};
+        schema = generator.generateSchemaFromDirectory(dir, license);
+        assertEq((normalize_dir(dir), "MIT"), (schema.meta.source, schema.meta.license));
+        assertRegex("^2\\.[0-9.]+$", schema.version);
+        assertEq({"license": "MIT"}, {} + license);
+        # options with values of the same type, and options with a source
+        schema = generator.generateSchemaFromDirectory(dir, {"version": "2.8"});
+        assertEq(("2.8", normalize_dir(dir)), (schema.version, schema.meta.source));
+        schema = generator.generateSchemaFromDirectory(dir, <SourceOption>{"source": "hl7-2.7"});
+        assertEq(("2.7", "hl7-2.7"), (schema.version, schema.meta.source));
+        # no options
+        assertEq(normalize_dir(dir), generator.generateSchemaFromDirectory(dir).meta.source);
+%endif
+    }
+}

@@ -151,7 +151,22 @@ applied again (`QoreSandboxProvenanceHelper::apply()`). The walk of the provenan
 the object that is checked calls the capability or loads a module, and the walk must not go on below it (qore#10196).
 Tests: examples/test/qore/security/sandbox-trusted-build-boundary.qtest and
 examples/test/qore/classes/Datasource/mutation-declaration-build.qtest. The time and stack budgets of the caller's call (frames of the
-thread, not found by the walk) still count the build; the caller's interrupt requests do not reach it.
+thread, not found by the walk) still count the build; the interrupt requests of the caller (those made on its sandbox
+manager) do not reach it.
+
+A context recorded in a trusted build holds only the Programs of the build (`QoreSandboxContext::program_ids`), and one
+recorded in a module's initialization only those of the initialization: every collection of Program IDs uses one walk
+(`walk_thread_provenance_frames()`), which ends at the barrier, and leaves out the thread's own contexts that the
+barrier hides (`visible_thread_context()`). These are the constructor of `QoreSandboxContext` and the context of the
+caller of an object's method (`qore_receiver_caller_context()`). A capture that native code applies under the barrier
+(`QoreSandboxCaptureHelper`) counts, also if the hidden code runs in the same one or has another: the barrier records
+how many captures were applied when it was set (`ModuleInitBarrier::capture_depth`). The Program that a manager is
+reported for (`find_thread_sandbox_manager_ref_intern()`) and `visit_thread_provenance()` use the walk as well. In a
+build inside a build the inner barrier decides; a policy barrier does not hide Programs; under a lifted barrier nothing
+is hidden. Unlike an interrupt request, a cancellation request (`cancel_thread()`) of the caller applies to the build
+itself, as to any call that its code makes: `cancel_scope_applies()` looks at the whole stack of the thread. Tests:
+examples/test/qore/security/sandbox-trusted-build-context.qtest and
+examples/test/module-cpp-api/sandbox-capture/capture-in-trusted-build.qtest.
 
 `createTrustedBuildCall(call, True)` keeps the caller's filesystem and network policy (and nothing else of the caller):
 `QoreBuildPolicyHelper` resolves the manager of the policy that applies to the caller before the barrier is set, as a
@@ -537,7 +552,8 @@ lent, so a grant does not outlive itself. Calls within a Program never read the 
 pointer (which the JIT/AOT direct-call guards test) is unchanged, so calls of lent and other objects cost what they did,
 except the calls of lent objects that push a frame, which take the generic path; `restoreContext()`, which runs only
 for a switched context, pops the frame. No frame is pushed when the innermost provenance frame (apart from the object's own)
-is a call reference that restricted code created (`QoreSandboxContext::reference`), so such a reference cannot launder
+is a call reference that restricted code created (`QoreSandboxContext::reference`; the frames that a barrier hides are
+looked at, too, which can only withhold a capability, never give one), so such a reference cannot launder
 its restrictions through a lent object; `std::bad_alloc` leaves the frame out (fail closed). No frame is pushed for a
 call made while the object's destructor runs (the object's status is no longer `OS_OK` once its deletion or the release
 of its last reference started): the code that deletes the object or releases its last reference does not call it as a
@@ -629,10 +645,12 @@ the host's subclass that restricted code calls keeps its access. A non-library m
 Program-added module directory) that restricted code loads first takes that code's restrictions as its own options
 (`get_inherited_module_parse_options()` / `QoreModuleDependencyRestrictionHelper`), so its classes are restricted code
 too for `lentStateDenied()`, while library modules found on the process-wide module path keep their own options
-(`qore_module_load_has_own_options()`, qore#6874); in either case, `lent_state` propagation follows active lent-state
-receiver derivation (`qore_in_lent_state_method()`), not the module Program's inherited parse options, so host-lent
-objects of a restricted-first-loaded module still protect their derived objects and a restricted borrower's own objects
-of that module still do not get `lent_state`. So the member reads, writes, lvalue operations, slices, whole-object reads and non-public method
+(`qore_module_load_has_own_options()`, qore#6874), also when trusted code added that directory to the Program's module
+path in another spelling, such as one with `..` or through a link (qore#10198); in either case, `lent_state`
+propagation follows active lent-state receiver derivation (`qore_in_lent_state_method()`), not the module Program's
+inherited parse options, so host-lent objects of a restricted-first-loaded module still protect their derived objects
+and a restricted borrower's own objects of that module still do not get `lent_state`. So the member reads, writes,
+lvalue operations, slices, whole-object reads and non-public method
 calls of every execution mode refuse it, through the paths that already check sandboxed classes;
 `QoreSerializationCaller::restricts()` does not exempt such a class's private access for an object with lent state
 either, so formatting in its method withholds the state. The gate of these hooks, `qore_sandboxed_code_active()`, reads
@@ -966,9 +984,8 @@ the state of the new object. Each scoped definition has a decision about this in
 - `shared-held`: the new object holds the object whose state it shares in a member, so a registration that reaches the
   new object reads the other one with it, judges its provenance and values, and registers both or neither; a later
   change through either is the change of a registered object, with the gaps that the rule of the poll operations has
-  (qore#9968, and qore#9742 for the queues and streams of the socket's QUIC sessions; see
-  design/module-sandboxing-audit-guide.md). These are the poll operations of `Socket`, whose member `"sock"` is the
-  socket (qore#9732), except for the two that are refused, and the new object is the calling code's.
+  (qore#9968; see design/module-sandboxing-audit-guide.md). These are the poll operations of `Socket`, whose member
+  `"sock"` is the socket (qore#9732), except for the two that are refused, and the new object is the calling code's.
 - `shared-refused`: no registration accepts the object, as its class declares no value rule (statements, channel
   iterators, file operations, `ProgramControl` and `Breakpoint`), or as the rule refuses the C++ operation that it holds
   (the poll operations of `HTTPClient`, and those of `Socket::startPollHttp2ClientMultiplex()` and

@@ -124,6 +124,7 @@ class DbRecordMutationTest inherits QUnit::Test {
         addTestCase("SQLite string expression semantics", \testSqliteStringExpressionSemantics());
         addTestCase("field rename preserves data", \testFieldRenamePreservesData());
         addTestCase("field paths in conditions", \testFieldPathConditions());
+        addTestCase("items of a list with the name of a column", \testItemsNamedAsColumn());
         addTestCase("a field alone in a split condition", \testFieldAloneInSplitCondition());
 
         set_return_value(main());
@@ -609,6 +610,29 @@ class DbRecordMutationTest inherits QUnit::Test {
         assertEq(1, path_provider.deleteRecords(DataProvider::parseDpqlExpression('@amount == 10')));
         ds.commit();
         assertEq((2, 3), getIteratorIds(path_provider.searchRecords(NOTHING, {"orderby": "id"})));
+    }
+
+    #! A number that is compared with an item of a list is not a number for the column with the name of the item
+    private testItemsNamedAsColumn() {
+        requireSqlite();
+        ds.execRaw("create table item_column_test (id integer primary key, value integer, tags text)");
+        on_exit {
+            ds.execRaw("drop table item_column_test");
+            ds.commit();
+        }
+        ds.execRaw("insert into item_column_test values (1, 1, 'a,1e400'), (2, 2, 'b,c'), (3, 3, '1e400')");
+        ds.commit();
+        DbTableDataProvider item_provider(new Sqlite3Table(ds, "item_column_test"));
+        hash<auto> opts = {"orderby": "id", "allow_client_side_filter": True};
+        assertEq((1, 3), getIteratorIds(item_provider.searchRecords(
+            '@id > 0 && (any @value == "1e400", split(@tags, ","))', opts)));
+        assertEq((3,), getIteratorIds(item_provider.searchRecords(
+            '@value > 1 && (any @value == "1e400", split(@tags, ","))', opts)));
+        # the column itself is checked, also beside the items
+        foreach string text in ('@value == "1e400"', '@value == "1e400" && (any @value == "a", split(@tags, ","))') {
+            assertThrows("FIELD-VALUE-ERROR", \item_provider.searchRecords(), (text, opts), text);
+        }
+        ds.rollback();
     }
 
     #! A field reference that is a condition alone stays a condition when the rest of the condition is read

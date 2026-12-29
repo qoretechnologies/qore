@@ -1,0 +1,189 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires RestClientIo
+%requires ../RestHandler/ExampleProcess.qm
+%try-module json
+%define NoJson
+%endtry
+
+%exec-class GraphQLExamplesTest
+
+#! Runs the example programs graphqlserver.qr, graphqldataprovider.qr and graphqlsubscriptions.qr
+class GraphQLExamplesTest inherits QUnit::Test {
+    private {
+        string examples = get_script_dir() + "/../../../../examples/";
+        string url;
+    }
+
+    constructor() : QUnit::Test("GraphQLExamplesTest", "1.0", \ARGV) {
+        addTestCase("graphqlserver.qr", \testServer());
+        addTestCase("graphqldataprovider.qr", \testDataProvider());
+        addTestCase("changes at the same time", \testConcurrentChanges());
+        addTestCase("graphqlsubscriptions.qr", \testSubscriptions());
+        addTestCase("a subscription that fails", \testSubscriptionFailure());
+        set_return_value(main());
+    }
+
+    #! Skips the test case if the example cannot run
+    private check(string name) {
+%ifdef NoJson
+        testSkip("the json module is not available");
+%endif
+        if (!is_file(examples + name)) {
+            testSkip("the example program is not available");
+        }
+    }
+
+    #! Starts a server program on a free port
+    private ExampleProcess start(string name, string dir) {
+        ExampleProcess program(get_script_path(), examples + name, "0", dir);
+        on_error program.end();
+        *string line = program.waitFor("on http://127\\.0\\.0\\.1:[1-9]");
+        if (!line) {
+            fail(program.output);
+        }
+        url = (line =~ x/(http:\/\/127\.0\.0\.1:[0-9]+)/)[0];
+        return program;
+    }
+
+    #! Makes a request with a connection of its own
+    private hash<auto> query(string text) {
+        RestClientIo client({"url": url, "data": "json", "timeout": 20s});
+        return client.restDoRequest("POST", "/graphql", {"query": text}).body;
+    }
+
+    testServer() {
+        check("graphqlserver.qr");
+        TmpDir dir();
+        ExampleProcess program = start("graphqlserver.qr", dir.path);
+        on_exit program.end();
+
+        assertEq({"data": {"hero": {"name": "R2-D2", "primaryFunction": "Astromech"}}},
+            query("{ hero { name ... on Droid { primaryFunction } } }"));
+        # nobody is a friend of themselves
+        assertEq({"data": {"human": {"name": "Luke Skywalker",
+            "friends": ({"name": "Darth Vader"}, {"name": "R2-D2"})}}},
+            query("{ human(id: \"1000\") { name friends { name } } }"));
+        assertEq({"data": {"human": {"friends": ({"name": "Luke Skywalker"}, {"name": "R2-D2"})}}},
+            query("{ human(id: \"1001\") { friends { name } } }"));
+        assertEq({"data": {"human": NOTHING}}, query("{ human(id: \"7\") { name } }"));
+        hash<auto> h = query("{ hero { age } }");
+        assertRegex("age", h.errors[0].message);
+        assertFalse(exists h.data);
+    }
+
+    testDataProvider() {
+        check("graphqldataprovider.qr");
+        TmpDir dir();
+        ExampleProcess program = start("graphqldataprovider.qr", dir.path);
+        on_exit program.end();
+
+        list<hash<auto>> tasks = (
+            {"id": 1, "title": "write report", "done": False},
+            {"id": 2, "title": "review PR", "done": True},
+        );
+        assertEq({"data": {"search": tasks}}, query("{ search { id title done } }"));
+        assertEq({"data": {"create": {"id": 3}}},
+            query("mutation { create(id: 3, title: \"new\", done: false) { id } }"));
+        assertEq(1, query("mutation { update(filter: {id: {eq: 3}}, set: {done: true}) }").data.update);
+        assertEq({"data": {"search": ({"id": 2}, {"id": 3})}}, query("{ search(filter: {done: {eq: true}}) { id } }"));
+        assertEq(1, query("mutation { delete(filter: {id: {eq: 3}}) }").data."delete");
+        assertEq({"data": {"search": tasks}}, query("{ search { id title done } }"));
+    }
+
+    #! No task is lost when clients create and delete tasks at the same time
+    testConcurrentChanges() {
+        check("graphqldataprovider.qr");
+        TmpDir dir();
+        ExampleProcess program = start("graphqldataprovider.qr", dir.path);
+        on_exit program.end();
+
+        const int Threads = 4;
+        const int Changes = 25;
+        Counter done(Threads);
+        Queue errors();
+        code<nothing(int)> change = sub (int t) {
+            on_exit done.dec();
+            try {
+                RestClientIo client({"url": url, "data": "json", "timeout": 20s});
+                for (int i = 1; i <= Changes; ++i) {
+                    int id = t * 1000 + i;
+                    client.restDoRequest("POST", "/graphql", {"query":
+                        sprintf("mutation { create(id: %d, title: \"t\", done: false) { id } }", id)});
+                    # every second task is deleted again
+                    if (!(i % 2)) {
+                        client.restDoRequest("POST", "/graphql",
+                            {"query": sprintf("mutation { delete(filter: {id: {eq: %d}}) }", id)});
+                    }
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                errors.push(sprintf("%s: %s", ex.err, ex.desc));
+            }
+        };
+        for (int t = 1; t <= Threads; ++t) {
+            background change(t);
+        }
+        assertEq(0, done.waitForZero(60s));
+        assertEq(0, errors.size(), errors.empty() ? "" : errors.get().toString());
+        list<int> expected = (1, 2);
+        for (int t = 1; t <= Threads; ++t) {
+            for (int i = 1; i <= Changes; i += 2) {
+                expected += t * 1000 + i;
+            }
+        }
+        assertEq(expected, sort((map $1.id, query("{ search { id } }").data.search)));
+    }
+
+    #! Runs graphqlsubscriptions.qr with a changed text; returns the exit code and the output
+    private list<auto> runSubscriptions(*string old, *string new_text) {
+        string text = File::readTextFile(examples + "graphqlsubscriptions.qr");
+        if (old) {
+            string changed = replace(text, old, new_text);
+            assertNeq(text, changed);
+            text = changed;
+        }
+        TmpDir dir();
+        string file = dir.path + "/graphqlsubscriptions.qr";
+        {
+            File f();
+            f.open2(file, O_CREAT | O_WRONLY | O_TRUNC);
+            f.write(text);
+        }
+        ExampleProcess program(get_script_path(), file, "", dir.path);
+        on_exit program.end();
+        *int rc = program.wait();
+        return (rc, program.output);
+    }
+
+    testSubscriptions() {
+        check("graphqlsubscriptions.qr");
+        list<auto> l = runSubscriptions();
+        assertEq(0, l[0], l[1]);
+        assertEq(("server replied: connection_ack", "tick: 1", "tick: 2", "tick: 3", "tick: 4", "tick: 5",
+            "subscription complete"), l[1].split("\n")[1..7], l[1]);
+    }
+
+    testSubscriptionFailure() {
+        check("graphqlsubscriptions.qr");
+        # a producer that fails: the stream ends all the same
+        list<auto> l = runSubscriptions("events.post(i);",
+            "if (i == 3) { throw \"PRODUCER-ERROR\"; } events.post(i);");
+        assertRegex("(?s)tick: 2\n.*subscription complete", l[1]);
+        assertFalse(l[1] =~ /tick: 3/, l[1]);
+
+        # an event that is too large for the type is an error, not a 0
+        l = runSubscriptions("events.post(i);", "events.post(i == 3 ? 5000000000 : i);");
+        assertEq(0, l[0], l[1]);
+        assertRegex("(?s)tick: 2\n(?!tick).*error: .*32-bit.*tick: 4\n", l[1]);
+
+        # a connection that ends: the client does not wait for more
+        l = runSubscriptions("# subscribe; read", "server.stop();\n# subscribe; read");
+        assertTrue(l[0] > 0, l[1]);
+        assertFalse(l[1] =~ /tick/, l[1]);
+    }
+}

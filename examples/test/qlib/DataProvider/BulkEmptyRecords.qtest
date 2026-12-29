@@ -619,25 +619,26 @@ class BulkEmptyRecordsTest inherits QUnit::Test {
                 {"line_no": 3, "amount": NOTHING}), prov.created);
             assertEq({"line_no": (1, 2, 3), "amount": (765.0, 35.0, NOTHING), "seq": (1, 2, 3)}, rv);
         }
-        # a provider with bulk create gets an aligned block
+        # a provider with bulk create gets an aligned block; bulk upsert groups neighbouring records by field set
+        # so omitted fields are never padded with NOTHING / NULL (qore#10403)
         {
             RecordingProvider prov(True);
             prov.createRecordsBulk(MissingLast);
             assertEq(({"line_no": (1, 2, 3), "amount": (765.0, 35.0, NOTHING)},), prov.bulk_created);
             prov.upsertRecordsBulk(MissingLast);
-            assertEq(({"line_no": (1, 2, 3), "amount": (765.0, 35.0, NOTHING)},), prov.bulk_upserted);
-            # the shaped overloads align as well
+            assertEq(({"line_no": (1, 2), "amount": (765.0, 35.0)}, {"line_no": (3,)}), prov.bulk_upserted);
+            # the shaped overloads match
             prov.createRecordsShape(MissingLast, DataProviderShape::RowRecords);
             assertEq({"line_no": (1, 2, 3), "amount": (765.0, 35.0, NOTHING)}, prov.bulk_created[1]);
             prov.upsertRecordsShape(MissingLast, DataProviderShape::RowRecords);
-            assertEq({"line_no": (1, 2, 3), "amount": (765.0, 35.0, NOTHING)}, prov.bulk_upserted[1]);
+            assertEq(({"line_no": (1, 2), "amount": (765.0, 35.0)}, {"line_no": (3,)}),
+                prov.bulk_upserted[2..3]);
         }
-        # the field missing first, and a list value is one value
+        # the field missing first, and a list value is one value (omitted fields are not added on upsert)
         {
             RecordingProvider prov(False);
             assertEq(3, prov.upsertRecordsBulk(({"id": 1}, {"id": 2, "tags": ("a", "b")}, {"tags": ()})).size());
-            assertEq(({"id": 1, "tags": NOTHING}, {"id": 2, "tags": ("a", "b")}, {"id": NOTHING, "tags": ()}),
-                prov.upserted);
+            assertEq(({"id": 1}, {"id": 2, "tags": ("a", "b")}, {"tags": ()}), prov.upserted);
         }
         # values that are not hashes are still refused, before any record is written
         {

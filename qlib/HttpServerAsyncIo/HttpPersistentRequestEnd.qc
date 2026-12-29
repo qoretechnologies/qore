@@ -58,23 +58,26 @@ public class HttpPersistentRequestEnd {
     #! Reports that the connection or stream of the request has ended
     /** Can be called on any thread, also before the request has returned; only the first call has an effect.  The
         notification runs on a thread of the handler pool (see @ref HttpAsyncTarget::onPersistentRequestEnd()), so
-        a caller can hold locks of its own.  It never raises an exception.
+        a caller can hold locks of its own.  It never raises an exception, also in a thread that is canceled: the
+        cancellation is deferred until it returns.
     */
     setEnded() {
         # pinned for the method: see @ref httpasyncio_lock_pin
         Mutex m_pin = m;
-        {
-            AutoLock m_al(m);
-            if (ended) {
-                return;
+        defer_thread_cancel(sub () {
+            {
+                AutoLock m_al(m_pin);
+                if (ended) {
+                    return;
+                }
+                ended = True;
+                if (!runner) {
+                    # the request has not returned: requestReturned() notifies
+                    return;
+                }
             }
-            ended = True;
-            if (!runner) {
-                # the request has not returned: requestReturned() notifies
-                return;
-            }
-        }
-        notify();
+            notify();
+        });
     }
 
     #! Reports that the request's @ref HttpAsyncTarget::onHttpRequest() "onHttpRequest()" has returned

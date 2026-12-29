@@ -187,7 +187,7 @@ public class FirecrawlParseDataProvider inherits FirecrawlDataProviderBase {
         is built)
 
         @return the lower-case text after the last \c "." of the last component of the filename (after the last
-        \c "/" or \c "\\"), or @ref NOTHING if the component has no \c "." or ends with one; no character is
+        \c "/" or <tt>\\</tt>), or @ref NOTHING if the component has no \c "." or ends with one; no character is
         trimmed or removed, so that the extension checked is the one of the filename sent
     */
     static *string getExtension(string filename) {

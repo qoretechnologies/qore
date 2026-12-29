@@ -675,6 +675,14 @@ scalars needs nothing):
 - the lazily evaluated `foreach` over `map`, `select` and the other functional operators
   (`lowerForeachLazyPipelineFused()`) does the same for the source and its iterator.
 
+The variables of a loop's head are also released when none can hold an object, if a handler of the function encloses
+the loop, as the function can then run the statement again: on an exception, and on a `return`, which an exception
+raised by an `on_exit` handler or a destructor can end. `QoreIRLowering::LoopHeadLocals` does it for every `for`,
+`while`, `do` and reference `foreach` statement, and a value `foreach` when a closure binds its variable
+(`qore_ir_has_closure_bound_local()`), whose container would otherwise be found on the stack by the next run. The body
+of a handler that is a function of its own does it for a `return` in every loop, as the `return` ends only the
+handler.
+
 The list of a `foreach` statement that is `keys`, a slice (`seq[a..b]`) or a list of indices without a range
 (`seq[i, j]`) is iterated by the AST interpreter with the iterator of the operator, which keeps the hash, or a list
 sequence, until the loop ends, while the other temporaries of the list expression are released before the body runs

@@ -35,13 +35,13 @@
 class QoreDivideEqualsOperatorNode : public QoreMultiplyEqualsOperatorNode {
 OP_COMMON
 protected:
-    DLLLOCAL virtual int parseInitImpl(QoreValue& val, QoreParseContext& parse_context);
+    DLLLOCAL virtual int parseInitImpl(QoreValue& val, QoreParseContext& parse_context) override;
 
-    DLLLOCAL virtual QoreValue evalImpl(bool& needs_deref, ExceptionSink* xsink) const;
+    DLLLOCAL virtual QoreValue evalImpl(bool& needs_deref, ExceptionSink* xsink) const override;
 
 public:
     //! copies the operator for a background expression as this operator, not as the one it derives from (issue #5723)
-    DLLLOCAL virtual QoreOperatorNode* copyBackground(ExceptionSink* xsink) const {
+    DLLLOCAL virtual QoreOperatorNode* copyBackground(ExceptionSink* xsink) const override {
         return copyBackgroundExplicit<QoreDivideEqualsOperatorNode>(xsink);
     }
 

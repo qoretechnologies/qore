@@ -1941,7 +1941,7 @@ file(WRITE \"${CMAKE_BINARY_DIR}/cycle-vars.txt\"
                 ("member": "pairtwo", "jobs": 1))) {
             string member = snippets_dir + "/" + attempt.member + ".qc";
             write(member, read(member)
-                + sprintf("# %s edit at -j%d\n", attempt.member, attempt.jobs));
+                + sprintf("/* %s edit at -j%d */\n", attempt.member, attempt.jobs));
             string edited = runBuild(tmp.path, sprintf("cmake --build %s -- -j%d", build_dir,
                 attempt.jobs));
             assertEq(1, occurrences(edited, "one shared parse"),
@@ -1962,7 +1962,7 @@ file(WRITE \"${CMAKE_BINARY_DIR}/cycle-vars.txt\"
 
         # A ring larger than the old retry limit is still one build unit.
         string ring_member = snippets_dir + "/ring07.qc";
-        write(ring_member, read(ring_member) + "# ring edit\n");
+        write(ring_member, read(ring_member) + "/* ring edit */\n");
         string ring_edit = runBuild(tmp.path, buildCommand(build_dir));
         assertEq(1, occurrences(ring_edit, "one shared parse"),
             sprintf("editing a %d-member ring performs exactly one component "
@@ -1982,7 +1982,7 @@ file(WRITE \"${CMAKE_BINARY_DIR}/cycle-vars.txt\"
             }
         }
         write(snippets_dir + "/ring03.qc",
-            read(snippets_dir + "/ring03.qc") + "# concurrent ring edit\n");
+            read(snippets_dir + "/ring03.qc") + "/* concurrent ring edit */\n");
         string concurrent = runBuild(tmp.path, buildCommand(build_dir));
         assertEq(1, occurrences(concurrent, "one shared parse"),
             "concurrent requests for different members publish exactly one "

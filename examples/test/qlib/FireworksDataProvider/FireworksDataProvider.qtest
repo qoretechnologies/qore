@@ -115,6 +115,7 @@ public class FireworksDataProviderTest inherits QUnit::Test {
         addTestCase("schema drift and action contracts", \contractTest());
         addTestCase("cascading resource dropdowns", \referenceDataTest());
         addTestCase("negative inputs fail before sending", \negativeTest());
+        addTestCase("options that the vendor removed are refused before a request", \removedOptionsTest());
         addTestCase("reranking and embedding options", \inferenceOptionsTest());
         addTestCase("lost inference responses are not retried", \lostResponseTest());
         addTestCase("all locales render complete action forms", \translationTest());
@@ -328,6 +329,23 @@ public class FireworksDataProviderTest inherits QUnit::Test {
             .getOperationEx("create-deployment").getRequestType().getFields();
         assertFalse(exists deployment_fields.state, "response-owned state is not an editable input");
         assertFalse(exists deployment_fields.region, "placement is configurable; the resolved region is output-only");
+        foreach string name in ("hideAcceleratorCount", "hideReplicaCount") {
+            assertFalse(exists deployment_fields{name}, name + ": only the vendor can set it");
+        }
+        # regions that the vendor's document does not have any more, but its documentation does, and a new one
+        hash<string, AbstractDataField> placement_fields = deployment_fields.placement.getType().getFields();
+        list<auto> regions = map $1.value, placement_fields.region.getAllowedValues();
+        foreach string region in ("EU_ICELAND_1", "US_GEORGIA_3", "US_OHIO_1", "AP_INDIA_1") {
+            assertTrue(inlist(region, regions), region);
+        }
+        hash<string, AbstractDataField> cost_fields = FireworksSchema::getActionSet("query-usage-costs")
+            .getOperationEx("query-usage-costs").getRequestType().getFields();
+        foreach string name in ("startTime", "endTime", "scope", "groupBy") {
+            assertTrue(cost_fields{name}.isMandatory(), name);
+        }
+        assertTrue(inlist("TRAINING_SESSION", map $1.value, cost_fields.groupBy.getElementAllowedValues()));
+        assertFalse(exists FireworksSchema::getActionSet("create-dataset").getOperationEx("create-dataset")
+            .getRequestType().getFields().filter);
         list<hash<AllowedValueInfo>> accelerator_values = deployment_fields.acceleratorType.getAllowedValues();
         assertTrue(accelerator_values.size() > 1, "accelerator choices are a finite set");
         foreach hash<AllowedValueInfo> value in (accelerator_values) {
@@ -364,6 +382,32 @@ public class FireworksDataProviderTest inherits QUnit::Test {
         assertNothing(root.getChildProvider("get-dataset").getReferenceData("datasets", {"account_id": "acme"}));
     }
 
+    private removedOptionsTest() {
+        FakeFireworksRestClientIo fake();
+        FireworksDataProvider::FireworksDataProvider root(fake);
+        hash<auto> dataset = {"sourceDatasetId": "s"};
+        # action, error, the option that it names, request
+        foreach list<auto> test in ((
+            ("create-dataset", "TYPE-VALUE-ERROR", "filter",
+                {"dataset": {"displayName": "d", "transformed": dataset + {"filter": "x"}}, "datasetId": "i"}),
+            ("create-dataset", "REST-SCHEMA-ACTION-ERROR", "filter",
+                {"dataset": {"displayName": "d"}, "datasetId": "i", "filter": "x"}),
+            ("update-dataset", "TYPE-VALUE-ERROR", "filter",
+                {"dataset_id": "i", "transformed": dataset + {"filter": "x"}}),
+            ("create-deployment", "REST-SCHEMA-ACTION-ERROR", "expireTime",
+                {"baseModel": "m", "expireTime": 2026-12-31Z}),
+            ("create-supervised-fine-tuning-job", "REST-SCHEMA-ACTION-ERROR", "nodes", {"dataset": "d", "nodes": 1}),
+        )) {
+            assertThrows(test[1], test[2], sub () {
+                root.getChildProviderEx(test[0]).doRequest({"account_id": "a"} + test[3]);
+            });
+            assertEq(0, fake.requests, test[0] + " " + test[2]);
+        }
+        root.getChildProviderEx("update-dataset").doRequest({"account_id": "a", "dataset_id": "i",
+            "transformed": dataset});
+        assertEq(dataset, fake.last_request.transformed);
+        assertEq(1, fake.requests);
+    }
     private negativeTest() {
         assertThrows("CONSTRUCTOR-ERROR", sub() { new FireworksDataProvider::FireworksDataProvider({}); });
         FakeFireworksRestClientIo fake();

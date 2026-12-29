@@ -28,9 +28,9 @@
 
 %requires Logger >= 1.12
 %requires DataProvider >= 3.14
-%requires(reexport) RestClient >= 2.39
+%requires(reexport) RestClient >= 2.50
 %requires HttpServerUtil >= 1.6
-%requires(reexport) HttpClientIo >= 1.28
+%requires(reexport) HttpClientIo >= 1.42
 %requires(reexport) HttpClientStreamingIo >= 1.3
 %requires(reexport) RestSchemaValidator >= 2.16
 %requires Swagger >= 2.19
@@ -48,7 +48,7 @@
 %requires json
 
 module RestClientIo {
-    version = "1.27";
+    version = "1.33";
     desc = "REST client over HTTP/1.1, HTTP/2, and HTTP/3 connections";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -186,6 +186,7 @@ hash<RestResponseInfo> resp2 = f2.get(30s);
     @code{.py}
 %requires RestClientIo
 
+# The constructor acquires the token; with the option "skip_login": True, the first request does
 RestClientIo rest({
     "url": "https://api.example.com",
     "data": "json",
@@ -194,7 +195,6 @@ RestClientIo rest({
     "oauth2_client_secret": "my-client-secret",
     "oauth2_token_url": "https://auth.example.com/oauth/token",
 });
-# Token is acquired automatically on first request
 hash<RestResponseInfo> resp = rest.restGet("/v1/data");
     @endcode
 
@@ -250,6 +250,51 @@ resp = rc.restGet("/api/data");
     @endcode
 
     @section restclientio_relnotes Release Notes
+
+    @subsection restclientio_v1_33 Version 1.33
+    - @ref RestClientIo::RestClientIo::restDoRequestWithResponseLimit()
+      "RestClientIo::restDoRequestWithResponseLimit()" makes the request with
+      @ref RestClientIo::RestClientIo::restDoRequest() "RestClientIo::restDoRequest()", also where a subclass overrides
+      it: a request of an AWS client with a response size limit was sent without a signature
+      (<a href="https://github.com/qoretechnologies/qore/issues/10003">issue 10003</a>)
+    - a request with options of its own that a method of a subclass makes while it prepares another request with
+      options has its options; previously they were ignored
+      (<a href="https://github.com/qoretechnologies/qore/issues/10003">issue 10003</a>)
+
+    @subsection restclientio_v1_32 Version 1.32
+    - an asynchronous request that fails with an exception whose error code or description is not a string raises it
+      with the same values (<a href="https://github.com/qoretechnologies/qore/issues/9945">issue 9945</a>)
+
+    @subsection restclientio_v1_31 Version 1.31
+    - an asynchronous request, the request of an event stream or a ping whose connection ends right after it was
+      submitted is sent again only if its method is idempotent
+      (<a href="https://github.com/qoretechnologies/qore/issues/10254">issue 10254</a>)
+    - a ping whose connection ends before the response is sent again only if its method is idempotent, and as often as
+      \c max_request_retries allows; the token request of a ping is no longer sent again after its own operation failed
+      (<a href="https://github.com/qoretechnologies/qore/issues/10254">issue 10254</a>)
+    - @ref RestClientIo::RestClientIo::buildConnectionManager() "RestClientIo::buildConnectionManager()" takes the proof
+      of the manager's creator, which binds restricted code that uses the manager (see @ref sandbox_lent_connections;
+      <a href="https://github.com/qoretechnologies/qore/issues/10332">issue 10332</a>)
+
+    @subsection restclientio_v1_30 Version 1.30
+    - fixed the renewal of a token with the \c custom_token_* options, which was never requested after a 401 response
+      if the \c oauth2_grant_type option was not set
+      (<a href="https://github.com/qoretechnologies/qore/issues/10151">issue 10151</a>)
+
+    @subsection restclientio_v1_29 Version 1.29
+    - a request that was answered with a redirect with status 303, or with status 301 or 302 for \c POST, is not sent
+      again when the target of the redirect refuses the authentication (see @ref restclient_refused_redirects;
+      <a href="https://github.com/qoretechnologies/qore/issues/10006">issue 10006</a>)
+    - a signed request that is sent again has only its new signature
+      (<a href="https://github.com/qoretechnologies/qore/issues/10006">issue 10006</a>)
+    - the error of a refused sign-in or credential request does not include the body of that request
+    - added @ref RestClientIo::RestClientIo::isTokenErrorResponse() "RestClientIo::isTokenErrorResponse()", with which
+      a subclass tells which responses report a rejected token
+      (<a href="https://github.com/qoretechnologies/qore/issues/9997">issue 9997</a>)
+
+    @subsection restclientio_v1_28 Version 1.28
+    - a request header replaces all spellings of a default header, including in event streams
+      (<a href="https://github.com/qoretechnologies/qore/issues/10217">issue 10217</a>)
 
     @subsection restclientio_v1_27 Version 1.27
     - OAuth2 token responses and error bodies are read with at most 224 nesting levels, as
@@ -1360,10 +1405,10 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
             transient Mutex call_options_lock();
 
             #! Per-thread stack of active per-call options (keyed by thread ID string)
-            transient hash<string, list<*hash<auto>>> active_call_options;
-
-            #! Per-thread count of active requests using the top entry of @ref active_call_options
-            transient hash<string, int> options_in_use;
+            /** \c opts, the options, if any; \c in_use, @ref True while the request that they are for is made; and
+                \c nested, @ref True for the entry of a request without options that is made within another one
+            */
+            transient hash<string, list<hash<auto>>> active_call_options;
         }
 
         private {
@@ -4229,11 +4274,12 @@ rest.restSseStream("GET", "/events", sub (hash<SseMessageInfo> evt) {
         #! Pushes per-call options (or NOTHING to suppress them) for the current thread on this instance
         private:internal pushActiveCallOptions(*hash<auto> call_opts) {
             string tid = gettid().toString();
+            hash<auto> entry = {"opts": call_opts, "in_use": False};
             AutoLock al(call_options_lock);
             if (!active_call_options{tid}) {
-                active_call_options{tid} = (call_opts,);
+                active_call_options{tid} = (entry,);
             } else {
-                push active_call_options{tid}, call_opts;
+                push active_call_options{tid}, entry;
             }
         }
 
@@ -4249,7 +4295,7 @@ rest.restSseStream("GET", "/events", sub (hash<SseMessageInfo> evt) {
         private:internal popActiveCallOptionsIntern() {
             string tid = gettid().toString();
             AutoLock al(call_options_lock);
-            if (*list<*hash<auto>> stack = active_call_options{tid}) {
+            if (*list<hash<auto>> stack = active_call_options{tid}) {
                 if (stack.size() <= 1) {
                     remove active_call_options{tid};
                 } else {
@@ -4260,16 +4306,19 @@ rest.restSseStream("GET", "/events", sub (hash<SseMessageInfo> evt) {
         }
 
         #! Gives the active call options to the first request; any nested request made within it gets none
+        /** A nested request that is made with options of its own has these */
         private bool enterRequestOptions() {
             string tid = gettid().toString();
             AutoLock al(call_options_lock);
             if (!active_call_options{tid}) {
                 return False;
             }
-            if (options_in_use{tid}) {
-                push active_call_options{tid}, NOTHING;
+            int top = active_call_options{tid}.size() - 1;
+            if (active_call_options{tid}[top].in_use) {
+                push active_call_options{tid}, {"opts": NOTHING, "in_use": True, "nested": True};
+            } else {
+                active_call_options{tid}[top].in_use = True;
             }
-            options_in_use{tid} = (options_in_use{tid} ?? 0) + 1;
             return True;
         }
 
@@ -4286,8 +4335,13 @@ rest.restSseStream("GET", "/events", sub (hash<SseMessageInfo> evt) {
             string tid = gettid().toString();
             {
                 AutoLock al(call_options_lock);
-                if (--options_in_use{tid} == 0) {
-                    remove options_in_use{tid};
+                int top = (active_call_options{tid} ?? ()).size() - 1;
+                if (top < 0) {
+                    return;
+                }
+                if (!active_call_options{tid}[top].nested) {
+                    # the options are those of all requests that the call makes one after the other
+                    active_call_options{tid}[top].in_use = False;
                     return;
                 }
             }
@@ -4301,8 +4355,25 @@ rest.restSseStream("GET", "/events", sub (hash<SseMessageInfo> evt) {
             }
             string tid = gettid().toString();
             AutoLock al(call_options_lock);
-            *list<*hash<auto>> stack = active_call_options{tid};
-            return stack ? stack[stack.size() - 1] : NOTHING;
+            *list<hash<auto>> stack = active_call_options{tid};
+            return stack ? stack[stack.size() - 1].opts : NOTHING;
+        }
+
+        #! Returns the options of the call that the current thread makes, if its request has not begun
+        /** A request that is made for another one, as by a method that prepares it, does not have the options of the
+            other one
+
+            @since RestClientIo 1.33
+        */
+        final private *hash<auto> getPendingCallOptions() {
+            string tid = gettid().toString();
+            AutoLock al(call_options_lock);
+            *list<hash<auto>> stack = active_call_options{tid};
+            if (!stack) {
+                return NOTHING;
+            }
+            hash<auto> top = stack[stack.size() - 1];
+            return top.in_use ? NOTHING : top.opts;
         }
 
         #! Sends a request with an explicit target; see RestClient::AbstractRestClient::restDoRequestTarget()
@@ -4591,6 +4662,10 @@ hash<RestResponseInfo> response = future.get();
             received and after its content encoding is decoded, instead of the \c max_response_body_size option of
             the client; the request fails as soon as the limit is exceeded
 
+            The request is made with @ref restDoRequest(), also where a subclass overrides it, so it is prepared and
+            signed as there.  The \c max_response_body_size option in
+            @ref RestClient::RestRequestContext::call_options "RestRequestContext.call_options" has the limit.
+
             @param method HTTP method
             @param path request path
             @param body request body
@@ -4610,6 +4685,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             @endcode
 
             @since RestClientIo 1.0
+            @since RestClientIo 1.33 the request is made with @ref restDoRequest(), also where a subclass overrides it
         */
         hash<RestClient::RestResponseInfo> restDoRequestWithResponseLimit(string method, string path, auto body,
                 int max_response_bytes, *hash<auto> hdr) {
@@ -4617,7 +4693,13 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 throw "RESTCLIENTIO-OPTION-ERROR", sprintf("max_response_bytes must be greater than zero; got %d",
                     max_response_bytes);
             }
-            return restDoRequestIntern(method, path, body, hdr, False, NOTHING, max_response_bytes);
+            # a subclass's own restDoRequest() is called too, as with restDoRequestWithOptions()
+            # (qoretechnologies/qore#10003)
+            hash<auto!> call_opts = {} + getPendingCallOptions();
+            call_opts.max_response_body_size = max_response_bytes;
+            pushActiveCallOptions(call_opts);
+            on_exit popActiveCallOptions();
+            return restDoRequest(method, path, body, hdr);
         }
 
         #! Sends a REST request with a pre-serialized body; skips validator \c processRequest
@@ -4656,10 +4738,27 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
 
             @return the response
 
+            @note an error of the request does not include its body
+
             @since RestClientIo 1.0
         */
         private hash<RestClient::RestResponseInfo> restDoCredentialRequest(string method, string path, auto body,
                 *hash<auto> hdr) {
+            # the argument of an error response has the body of the request
+            on_error {
+                *hash<auto> safe = MaskingLoggerWrapper::maskHandledException($1, auto sub (hash<ExceptionInfo> ex) {
+                    if (ex.arg.typeCode() != NT_HASH || !exists ex.arg.request_body) {
+                        return NOTHING;
+                    }
+                    auto arg = ex.arg;
+                    remove arg.request_body;
+                    return ex + {"arg": arg};
+                });
+                if (exists safe) {
+                    set_masked_chain(safe.next);
+                    rethrow safe.err, safe.desc, safe.arg;
+                }
+            }
             # Internal credential fetches must never inherit outer per-call options
             pushActiveCallOptions(NOTHING);
             on_exit popActiveCallOptions();
@@ -4671,6 +4770,10 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 auto body, *hash<auto> hdr, bool raw,
                 *timeout request_timeout_ms, *int max_response_bytes,
                 *hash<RestClient::RestRequestContext> request_context, *int max_redirects) {
+            # the redirect that already answered the request, if the target of the redirect refused the authentication
+            *hash<RestClient::RefusedRedirectInfo> refused;
+            # if the errors of the request say that it was already answered
+            bool add_note = False;
             bool entered = enterRequestOptions();
             on_exit leaveRequestOptions(entered);
             *hash<auto> call_opts = getActiveCallOptions(request_context);
@@ -4696,7 +4799,11 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 if (exists mex) {
                     # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
                     set_masked_chain(mex.next);
-                    rethrow mex.err, mex.desc, mex.arg;
+                    rethrow mex.err, add_note ? RestClient::RedirectedRequest::addNote(mex.desc, refused) : mex.desc,
+                        mex.arg;
+                }
+                if (add_note) {
+                    rethrow $1.err, RestClient::RedirectedRequest::addNote($1.desc, refused), $1.arg;
                 }
             }
             ensureToken();
@@ -4707,7 +4814,6 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 : prepareRequest(method, \path, body, \hdr, request_context);
             request_context = prepared.request_context;
             *auto negotiate_context = prepared.negotiate_context;
-            bool negotiate_retry = True;
 
             log(LoggerLevel::DEBUG, "%s() %s %s%s", raw ? "restDoRawRequest" : "restDoRequest",
                 method, maskDiagnosticUrl(url), maskDiagnosticPath(path));
@@ -4742,48 +4848,46 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             hash<auto> raw_resp = mgr.request(url, method, path, hdr,
                 prepared.serialized_body, req_to, False, req_opts);
 
+            refused = RestClient::RedirectedRequest::getRefused(method, raw_resp.redirects);
+            add_note = refused && isRefusedResponse(raw_resp);
+
             # 3. If 401 and Negotiate is configured, run one SPNEGO challenge retry
-            if (raw_resp.status_code == 401 && negotiate_retry
+            if (raw_resp.status_code == 401 && (!refused || refused.repeat)
                     && tryNegotiateAuthRetry(raw_resp.headers, \hdr, \negotiate_context)) {
-                negotiate_retry = False;
-                prepared = raw
-                    ? prepareRawRequest(method, \path, body, \hdr, request_context)
-                    : prepareRequest(method, \path, body, \hdr, request_context);
-                raw_resp = mgr.request(url, method, path, hdr,
-                    prepared.serialized_body, req_to, False, req_opts);
+                raw_resp = retryRequest(method, \path, body, \hdr, raw, \prepared, \refused, raw_resp, req_to,
+                    False, req_opts);
             }
 
             # 3b. If 401 and the client has a user name and password, answer a Basic or Digest challenge once
-            if (raw_resp.status_code == 401 && tryHttpAuthRetry(raw_resp.headers, \hdr)) {
-                prepared = raw
-                    ? prepareRawRequest(method, \path, body, \hdr, request_context)
-                    : prepareRequest(method, \path, body, \hdr, request_context);
-                raw_resp = mgr.request(url, method, path, hdr,
-                    prepared.serialized_body, req_to, False, req_opts);
+            if (raw_resp.status_code == 401 && (!refused || refused.repeat)
+                    && tryHttpAuthRetry(raw_resp.headers, \hdr)) {
+                raw_resp = retryRequest(method, \path, body, \hdr, raw, \prepared, \refused, raw_resp, req_to,
+                    False, req_opts);
             }
 
-            # 4. If 401 and OAuth2 configured, try to refresh token and retry once
-            if (raw_resp.status_code == 401 && canRetryAuth()) {
+            # 4. If the token was rejected and OAuth2 is configured, try to refresh token and retry once
+            if ((!refused || refused.same_origin) && canRenewToken(raw_resp, hdr)) {
                 try {
                     refreshTokenForRequest(hdr);
                 } catch () {
+                    if (raisesRenewalError()) {
+                        add_note = exists refused;
+                        rethrow;
+                    }
                     # If refresh fails, return the original 401 response
                     return buildResponse(raw_resp, prepared.error_passthru,
                         prepared.allow_any_response, method, path, hdr,
                         prepared.serialized_body, prepared.request_context);
                 }
-                # Strip stale auth header from hdr — prepareRequest() merges as
-                # hdr = {} + headers + hdr, so the old value would override the
-                # freshly-refreshed token in headers
-                hdr -= getAuthHeaderName();
-                # Re-snapshot headers with new token
-                prepared = raw
-                    ? prepareRawRequest(method, \path, body, \hdr, request_context)
-                    : prepareRequest(method, \path, body, \hdr, request_context);
-                raw_resp = mgr.request(url, method, path, hdr,
-                    prepared.serialized_body, req_to, False, req_opts);
+                if (!refused || refused.repeat) {
+                    # Remove the stale request header so it cannot override the refreshed default.
+                    hdr -= getAuthHeaderName();
+                    raw_resp = retryRequest(method, \path, body, \hdr, raw, \prepared, \refused, raw_resp, req_to,
+                        False, req_opts);
+                }
             }
 
+            add_note = refused && (add_note || isRefusedResponse(raw_resp));
             processFinalNegotiateResponse(raw_resp.headers, negotiate_context);
 
             # 5. Deserialize
@@ -4793,24 +4897,107 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
 
             # 6. Body-level auth error check on 200 OK: some servers return success with an error
             # payload when the token has expired; refresh and retry once
-            if (isBodyAuthError(resp) && canRetryAuth()) {
-                try {
-                    refreshTokenForRequest(hdr);
-                } catch () {
-                    return resp;
+            if (isBodyAuthError(resp)) {
+                bool repeat = !refused || refused.repeat;
+                if ((!refused || refused.same_origin) && canRetryAuth()) {
+                    try {
+                        refreshTokenForRequest(hdr);
+                    } catch () {
+                        if (raisesRenewalError()) {
+                            add_note = exists refused;
+                            rethrow;
+                        }
+                        repeat = False;
+                        if (!refused) {
+                            return resp;
+                        }
+                    }
+                    if (repeat) {
+                        hdr -= getAuthHeaderName();
+                        add_note = exists refused;
+                        raw_resp = retryRequest(method, \path, body, \hdr, raw, \prepared, \refused, raw_resp, req_to,
+                            False, req_opts);
+                        return buildResponse(raw_resp, prepared.error_passthru,
+                            prepared.allow_any_response, method, path, hdr,
+                            prepared.serialized_body, prepared.request_context);
+                    }
                 }
-                hdr -= getAuthHeaderName();
-                prepared = raw
-                    ? prepareRawRequest(method, \path, body, \hdr, request_context)
-                    : prepareRequest(method, \path, body, \hdr, request_context);
-                raw_resp = mgr.request(url, method, path, hdr,
-                    prepared.serialized_body, req_to, False, req_opts);
-                resp = buildResponse(raw_resp, prepared.error_passthru,
-                    prepared.allow_any_response, method, path, hdr,
-                    prepared.serialized_body, prepared.request_context);
+                if (refused && !refused.repeat && !prepared.error_passthru) {
+                    add_note = True;
+                    throw "REST-RESPONSE-ERROR", "authorization error in the response", resp;
+                }
             }
 
             return resp;
+        }
+
+        #! Sends a request again after its authentication was renewed
+        /** The original request is prepared and sent again, unless a redirect already answered it: then only the target
+            of the redirect is requested again with \c GET (see @ref restclient_refused_redirects).
+
+            @param method the method of the original request
+            @param path the path of the original request
+            @param body the body of the original request
+            @param hdr the request headers; set to those of the request that is sent
+            @param raw if the body is sent as it is
+            @param prepared the prepared request; replaced if the original request is prepared again
+            @param refused the redirect that already answered the original request, if any; set if the repeated request
+            is answered with such a redirect
+            @param response the refused response
+            @param timeout_ms the request timeout, if any
+            @param decode_text if the connection manager decodes a text body, as with the original request
+            @param req_opts the options of the request
+            @param shdr the header for the signature of a signed request
+            @param signer the callback that signs a signed request
+
+            @return the response; its redirects include those followed before if \a refused was set
+
+            @since RestClientIo 1.29
+        */
+        private hash<auto> retryRequest(string method, reference<string> path, auto body, reference<*hash<auto>> hdr,
+                bool raw, reference<hash<auto>> prepared, reference<*hash<RestClient::RefusedRedirectInfo>> refused,
+                hash<auto> response, *timeout timeout_ms, bool decode_text,
+                *hash<HttpClientIo::HttpClientRequestOptions> req_opts, *string shdr, *code signer) {
+            hash<RestClient::RestRequestContext> request_context = prepared.request_context;
+            string send_method = method;
+            string send_path;
+            *data send_body;
+            if (refused) {
+                send_method = "GET";
+                send_path = refused.path;
+                # the target of the redirect is not an operation of the schema of the original request
+                request_context.path = send_path;
+                request_context.path_is_encoded = True;
+                request_context.validator = new RestSchemaValidator::NullRestSchemaValidator();
+                remove request_context.validator_base_path;
+                hdr = RestClient::RedirectedRequest::removeBodyHeaders(hdr);
+                if (raw) {
+                    prepareRawRequest(send_method, \send_path, NOTHING, \hdr, request_context);
+                } else {
+                    prepareRequest(send_method, \send_path, NOTHING, \hdr, request_context);
+                }
+                # the default headers of the client can describe a body too
+                hdr = RestClient::RedirectedRequest::removeBodyHeaders(hdr);
+            } else {
+                prepared = raw
+                    ? prepareRawRequest(method, \path, body, \hdr, request_context)
+                    : prepareRequest(method, \path, body, \hdr, request_context);
+                send_path = path;
+                send_body = prepared.serialized_body;
+            }
+            if (signer) {
+                # the prepared headers have the signature of the refused request
+                hdr -= (select keys hdr, $1.lwr() == shdr.lwr());
+                hdr{shdr} = signer({"path": send_path, "body": send_body, "hdr": hdr});
+            }
+            hash<auto> rv = mgr.request(url, send_method, send_path, hdr, send_body, timeout_ms, decode_text,
+                req_opts);
+            if (refused) {
+                rv.redirects = response.redirects + (rv.redirects ?? ());
+            } else {
+                refused = RestClient::RedirectedRequest::getRefused(method, rv.redirects);
+            }
+            return rv;
         }
 
         #! Returns the header name used to carry authentication tokens (lowercased)
@@ -5141,6 +5328,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             }
             # the body is received as octets for response_body_raw; buildResponse() decodes text
             stream.setDecodeText(False);
+            RestClientIoSubmitScope::setStream(stream);
             hash<auto> result = stream.submitAsyncWithNotifier(method, path, mgr.addDefaultHeaders(request_hdr),
                 prepared.serialized_body, notifier);
             return result + {
@@ -5220,6 +5408,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 request_hdr = addClientCookiesIntern(origin, path, hdr);
             }
             stream.setDecodeText(False);
+            RestClientIoSubmitScope::setStream(stream);
             return stream.submitAsyncWithNotifier(method, path, mgr.addDefaultHeaders(request_hdr), body, notifier) + {
                 "stream": stream,
             };
@@ -5495,6 +5684,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             log(LoggerLevel::DEBUG, "startPollRequest() %s %s%s", method,
                 maskDiagnosticUrl(url), maskDiagnosticPath(path));
 
+            *hash<auto> call_opts = getPendingCallOptions();
             bool entered = enterRequestOptions();
             on_exit leaveRequestOptions(entered);
 
@@ -5502,10 +5692,12 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 ensureRequestToken();
             }
 
-            if (!request_context && getActiveCallOptions()) {
+            if (!request_context && call_opts) {
                 # the request is prepared when the operation is polled, which can be in another thread: the options of
                 # this thread go with the request
-                request_context = resolveRequestTarget(<RestClient::RestRequestTarget>{"path": path}, method);
+                AutoReadLock al(config_lock);
+                request_context = resolveRequestTargetIntern(<RestClient::RestRequestTarget>{"path": path}, method,
+                    call_opts);
             }
 
             Promise p();
@@ -5604,6 +5796,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 method, maskDiagnosticUrl(url), maskDiagnosticPath(path));
 
             HttpClientIo::HttpClientStreamHandle stream = mgr.acquireStream(url);
+            RestClientIoSubmitScope::setStream(stream);
             return stream.submitAsyncWithNotifier(method, path, request_headers,
                 prepared.serialized_body, notifier) + {
                 "stream": stream,
@@ -6175,6 +6368,10 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
         */
         hash<RestClient::RestResponseInfo> doSignedRequest(string shdr, code signer,
                 string method, string path, auto body, *hash<auto> hdr) {
+            # the redirect that already answered the request, if the target of the redirect refused the authentication
+            *hash<RestClient::RefusedRedirectInfo> refused;
+            # if the errors of the request say that it was already answered
+            bool add_note = False;
             # secret URL path segments are masked in every exception that leaves the request (setUrlPathMask())
             on_error {
                 *hash<auto> mex = MaskingLoggerWrapper::maskHandledException($1, auto sub (hash<ExceptionInfo> ex) {
@@ -6183,7 +6380,11 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 if (exists mex) {
                     # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
                     set_masked_chain(mex.next);
-                    rethrow mex.err, mex.desc, mex.arg;
+                    rethrow mex.err, add_note ? RestClient::RedirectedRequest::addNote(mex.desc, refused) : mex.desc,
+                        mex.arg;
+                }
+                if (add_note) {
+                    rethrow $1.err, RestClient::RedirectedRequest::addNote($1.desc, refused), $1.arg;
                 }
             }
             # redact echoed credentials and the signature header even if an 8-parameter subclass buildResponse()
@@ -6204,10 +6405,10 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
 
             # 1. Snapshot config state and serialize body
             hash<auto> prepared = prepareRequest(method, \path, body, \hdr, request_context);
+            # the name of the signed header stays in the context of the prepared request for each attempt
+            prepared.request_context.signer_header = shdr;
             request_context = prepared.request_context;
-            request_context.signer_header = shdr;
             *auto negotiate_context = prepared.negotiate_context;
-            bool negotiate_retry = True;
 
             # 2. Call signer with request context
             auto sig = signer({"path": path, "body": prepared.serialized_body,
@@ -6221,40 +6422,40 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             hash<auto> raw = mgr.request(url, method, path, hdr, prepared.serialized_body, NOTHING, False,
                     getCookieRequestOptions(shdr));
 
+            refused = RestClient::RedirectedRequest::getRefused(method, raw.redirects);
+            add_note = refused && isRefusedResponse(raw);
+
             # 4. If 401 and Negotiate is configured, run one SPNEGO challenge retry
-            if (raw.status_code == 401 && negotiate_retry
+            if (raw.status_code == 401 && (!refused || refused.repeat)
                     && tryNegotiateAuthRetry(raw.headers, \hdr, \negotiate_context)) {
-                negotiate_retry = False;
-                prepared = prepareRequest(method, \path, body, \hdr, request_context);
-                sig = signer({"path": path, "body": prepared.serialized_body,
-                    "hdr": hdr - shdr});
-                hdr{shdr} = sig;
-                raw = mgr.request(url, method, path, hdr, prepared.serialized_body, NOTHING, False,
-                    getCookieRequestOptions(shdr));
+                raw = retryRequest(method, \path, body, \hdr, False, \prepared, \refused, raw, NOTHING, False,
+                    getCookieRequestOptions(shdr), shdr, signer);
+                request_context = prepared.request_context;
             }
 
-            # 5. If 401 and OAuth2 configured, try to refresh token and retry once
-            if (raw.status_code == 401 && canRetryAuth()) {
+            # 5. If the token was rejected and OAuth2 is configured, try to refresh token and retry once
+            if ((!refused || refused.same_origin) && canRenewToken(raw, hdr)) {
                 try {
                     refreshTokenForRequest(hdr);
                 } catch () {
+                    if (raisesRenewalError()) {
+                        add_note = exists refused;
+                        rethrow;
+                    }
                     return buildResponse(raw, prepared.error_passthru,
                         prepared.allow_any_response, method, path, hdr,
                         prepared.serialized_body, request_context);
                 }
-                # Strip stale auth header from hdr (see restDoRequest comment)
-                hdr -= getAuthHeaderName();
-                # Re-snapshot headers with new token
-                prepared = prepareRequest(method, \path, body, \hdr, request_context);
-                request_context = prepared.request_context;
-                request_context.signer_header = shdr;
-                sig = signer({"path": path, "body": prepared.serialized_body,
-                    "hdr": hdr - shdr});
-                hdr{shdr} = sig;
-                raw = mgr.request(url, method, path, hdr, prepared.serialized_body, NOTHING, False,
-                    getCookieRequestOptions(shdr));
+                if (!refused || refused.repeat) {
+                    # Strip stale auth header from hdr (see restDoRequest comment)
+                    hdr -= getAuthHeaderName();
+                    raw = retryRequest(method, \path, body, \hdr, False, \prepared, \refused, raw, NOTHING, False,
+                        getCookieRequestOptions(shdr), shdr, signer);
+                    request_context = prepared.request_context;
+                }
             }
 
+            add_note = refused && (add_note || isRefusedResponse(raw));
             processFinalNegotiateResponse(raw.headers, negotiate_context);
 
             # 6. Deserialize
@@ -6263,24 +6464,36 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 prepared.serialized_body, request_context);
 
             # 7. Body-level auth error retry (see restDoRequest)
-            if (isBodyAuthError(resp) && canRetryAuth()) {
-                try {
-                    refreshTokenForRequest(hdr);
-                } catch () {
-                    return resp;
+            if (isBodyAuthError(resp)) {
+                bool repeat = !refused || refused.repeat;
+                if ((!refused || refused.same_origin) && canRetryAuth()) {
+                    try {
+                        refreshTokenForRequest(hdr);
+                    } catch () {
+                        if (raisesRenewalError()) {
+                            add_note = exists refused;
+                            rethrow;
+                        }
+                        repeat = False;
+                        if (!refused) {
+                            return resp;
+                        }
+                    }
+                    if (repeat) {
+                        hdr -= getAuthHeaderName();
+                        add_note = exists refused;
+                        raw = retryRequest(method, \path, body, \hdr, False, \prepared, \refused, raw, NOTHING, False,
+                            getCookieRequestOptions(shdr), shdr, signer);
+                        request_context = prepared.request_context;
+                        return buildResponse(raw, prepared.error_passthru,
+                            prepared.allow_any_response, method, path, hdr,
+                            prepared.serialized_body, request_context);
+                    }
                 }
-                hdr -= getAuthHeaderName();
-                prepared = prepareRequest(method, \path, body, \hdr, request_context);
-                request_context = prepared.request_context;
-                request_context.signer_header = shdr;
-                sig = signer({"path": path, "body": prepared.serialized_body,
-                    "hdr": hdr - shdr});
-                hdr{shdr} = sig;
-                raw = mgr.request(url, method, path, hdr, prepared.serialized_body, NOTHING, False,
-                    getCookieRequestOptions(shdr));
-                resp = buildResponse(raw, prepared.error_passthru,
-                    prepared.allow_any_response, method, path, hdr,
-                    prepared.serialized_body, request_context);
+                if (refused && !refused.repeat && !prepared.error_passthru) {
+                    add_note = True;
+                    throw "REST-RESPONSE-ERROR", "authorization error in the response", resp;
+                }
             }
 
             return resp;
@@ -6405,13 +6618,12 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 }
             }
             AutoReadLock al(config_lock);
-            return resolveRequestTargetIntern(target, method);
+            return resolveRequestTargetIntern(target, method, getPendingCallOptions());
         }
 
         #! Caller holds config_lock; resolving never mutates client configuration
         private hash<RestClient::RestRequestContext> resolveRequestTargetIntern(
-                hash<RestClient::RestRequestTarget> target, string method) {
-            *hash<auto> call_opts = getActiveCallOptions();
+                hash<RestClient::RestRequestTarget> target, string method, *hash<auto> call_opts) {
             bool req_pre_encoded = exists call_opts.pre_encoded_urls
                 ? call_opts.pre_encoded_urls
                 : pre_encoded_urls;
@@ -6478,7 +6690,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             {
                 AutoReadLock al(config_lock);
                 client_headers = headers;
-                hdr = {} + headers + hdr;
+                hdr = AbstractRestClient::mergeRequestHeaders(client_headers, hdr);
                 req_body_encoding = body_encoding;
                 req_basic_auth = basic_auth;
                 req_sct = sct;
@@ -6487,7 +6699,8 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 req_error_passthru = error_passthru;
                 req_allow_any_response = allow_any_response;
                 if (!request_context) {
-                    request_context = resolveRequestTargetIntern(<RestClient::RestRequestTarget>{"path": path}, method);
+                    request_context = resolveRequestTargetIntern(<RestClient::RestRequestTarget>{"path": path}, method,
+                        getActiveCallOptions());
                 }
                 # the request keeps its validator and the base path given with it, also if the client gets another
                 # validator meanwhile
@@ -6527,13 +6740,14 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                     }
                 }
                 if (exists call_opts.content_encoding) {
+                    bool set_accept_encoding = !(select keys request_headers, $1.lwr() == "accept-encoding");
                     string ce = call_opts.content_encoding;
                     if (ce == "auto") {
                         ce = "gzip";
                     }
                     if (ce == "identity") {
                         req_seh = NOTHING;
-                        if (!request_headers.hasKey("Accept-Encoding") && !request_headers.hasKey("accept-encoding")) {
+                        if (set_accept_encoding) {
                             hdr."Accept-Encoding" = "identity";
                         }
                     } else {
@@ -6543,7 +6757,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                                 ce, keys RestClient::RestClient::EncodingSupport + ("identity", "auto"));
                         }
                         req_seh = es;
-                        if (!request_headers.hasKey("Accept-Encoding") && !request_headers.hasKey("accept-encoding")) {
+                        if (set_accept_encoding) {
                             hdr."Accept-Encoding" = ce;
                         }
                     }
@@ -8235,6 +8449,42 @@ rest.addSensitiveHeaders("Qorus-Token");
             getNewTokenIntern();
         }
 
+        #! Returns @ref True if a response rejects the token of the request
+        /** The default is an answer with HTTP status code 401; subclasses for servers that report an expired token
+            in another way can override this method.
+
+            @param resp the raw response, with \c status_code, \c headers and \c body
+
+            @return @ref True if a new token should be acquired
+
+            @since RestClientIo 1.29
+        */
+        bool isTokenErrorResponse(hash<auto> resp) {
+            return resp.status_code == 401;
+        }
+
+        #! Returns True if a rejected request can be sent again with another token
+        /** @param resp the raw response
+            @param hdr the prepared headers of the rejected request, with lowercase names
+
+            @since RestClientIo 1.29
+        */
+        private bool canRenewToken(hash<auto> resp, *hash<auto> hdr) {
+            return isTokenErrorResponse(resp) && canRetryAuth();
+        }
+
+        #! Returns True if a request ends with the error of a renewal that failed, not with the refused response
+        /** @since RestClientIo 1.29
+        */
+        private bool raisesRenewalError() {
+            return False;
+        }
+
+        #! Returns True if a response refuses the authentication of the request
+        private bool isRefusedResponse(hash<auto> resp) {
+            return resp.status_code == 401 || isTokenErrorResponse(resp);
+        }
+
         #! Returns True if a 401 retry is possible
         private bool canRetryAuth() {
             AutoReadLock al(config_lock);
@@ -8619,7 +8869,7 @@ rest.addSensitiveHeaders("Qorus-Token");
         */
         private hash<auto> getNewTokenIntern() {
             bool has_refresh;
-            string grant_type;
+            *string grant_type;
             bool has_custom_token;
             {
                 AutoReadLock al(config_lock);
@@ -8633,6 +8883,9 @@ rest.addSensitiveHeaders("Qorus-Token");
             }
             if (has_custom_token) {
                 return customGetTokenIntern();
+            }
+            if (!grant_type.val() || grant_type == "none") {
+                throw "OAUTH2-ERROR", "OAuth2 is not configured; cannot acquire a new token";
             }
             if (grant_type == "authorization_code" || grant_type == "implicit") {
                 throw "OAUTH2-ERROR", sprintf("The current token is invalid; no refresh token is in "
@@ -8921,14 +9174,61 @@ rest.addSensitiveHeaders("Qorus-Token");
 
         #! Builds a HttpClientConnectionManager from RestClientIo client options
         /** Extracts connection-manager-relevant options from the client options hash
-            and creates a new manager.  Used internally by @ref RestClientIoPool to
-            create a shared manager automatically.
+            and creates a new manager, which several clients can share.
+
+            Without a proof, the manager is not bound to a target.  With the proof of its creator, code that is bound
+            reaches only the origin (or UNIX domain socket) of the proof, through the proxy of the proof and with its
+            CA certificate locations, as with the manager that a client creates for itself (see
+            @ref sandbox_lent_connections).  The proof binds:
+            - code restricted from the \c NETWORK functional domain
+            - code that a sandbox restricts (see
+              @ref Qore::SandboxManager::isRestricted() "SandboxManager::isRestricted()"), also if the sandbox allows it
+              to use the network, unless it is code of the Program that took the proof
+            - a request that code that a sandbox restricts made for other code to start or continue (see
+              @ref HttpClientIo::HttpClientOwnerIdentity::callLimited() "HttpClientOwnerIdentity::callLimited()")
+
+            Other code is not bound, also if parse options restrict it from other functional domains only, such as
+            \c FILESYSTEM.  A manager that code creates with a proof because it could not create one itself is bound for
+            every caller.
+
+            The manager belongs to the Program that took the proof, not to the one that calls this method or that makes
+            a request.  If a sandbox restricts the Program that took the proof, an I/O thread does not act for it: a
+            request to another origin that an I/O thread continues, such as one of
+            @ref HttpClientIo::HttpClientConnectionManager::requestAsync() "requestAsync()" or one that follows a
+            redirect, can be refused, also after it was sent.
+
+            @par Example
+            A manager for clients that are lent to restricted code:
+            @code{.py}
+hash<auto> opts = {"url": "https://api.example.com", "proxy": "http://proxy.example.com:3128"};
+HttpClientIo::HttpClientCreatorProof proof = HttpClientIo::HttpClientCreatorProof::get(opts.url, opts);
+HttpClientIo::HttpClientConnectionManager mgr = RestClientIo::buildConnectionManager(opts, proof);
+RestClientIo client(opts, mgr);
+            @endcode
 
             @param opts the same options hash accepted by the constructor
+            @param proof the proof of the code that creates the manager, taken with
+            @ref HttpClientIo::HttpClientCreatorProof::get() "HttpClientCreatorProof::get()" for the URL and the options
+            of the manager's clients; the manager does not take them from \a opts.  The proof and \a opts must name the
+            same proxy and the same CA certificate locations: the origin is checked for every request, but the proxy and
+            the CA certificate locations only when a connection is created, so bound code can use a connection that
+            other code opened with the manager before.  A proof must not be given to code that is not trusted: the
+            managers of the same owner accept it as the owner's (see
+            @ref HttpClientIo::HttpClientCreatorProof::get() "HttpClientCreatorProof::get()")
+
             @return a new HttpClientConnectionManager configured from the options
+
+            @throw PERMISSION-DENIED the calling code is restricted from the \c NETWORK functional domain and gives no
+            proof, or it cannot create a manager with the CA certificate locations in \a opts and the proof does not
+            allow them
+            @throw HTTPCLIENT-OPTION-ERROR an option of the manager is not valid, such as an unknown \c protocol or a
+            \c proxy that is not a string, cannot be parsed, has no host or has another scheme than \c http or \c https
+
+            @since %RestClientIo 1.31 the \a proof argument
         */
-        static HttpClientIo::HttpClientConnectionManager buildConnectionManager(hash<auto> opts) {
-            return buildManager(opts, NOTHING);
+        static HttpClientIo::HttpClientConnectionManager buildConnectionManager(hash<auto> opts,
+                *HttpClientIo::HttpClientCreatorProof proof) {
+            return buildManager(opts, NOTHING, proof);
         }
 
         private:internal static HttpClientIo::HttpClientConnectionManager buildManager(hash<auto> opts,
@@ -9887,6 +10187,9 @@ class RestClientIoSseStreamReader inherits HttpClientStreamingIo::SseStreamReade
 #! The code that started the request that the current thread submits; see RestClientIoStarterScope (qore#9992)
 thread_local *HttpClientIo::HttpClientOwnerIdentity rest_client_io_starter;
 
+#! Where the stream of the request that the current thread submits is recorded; see RestClientIoSubmitScope (qore#10254)
+thread_local *RestClientIo::RestClientIoSubmitRecord rest_client_io_submit_record;
+
 #! The innermost entry for an event stream that the current thread starts, also if its start has ended (qore#9992)
 thread_local *RestClientIo::RestClientIoStreamMaker rest_client_io_stream_maker;
 
@@ -9966,6 +10269,52 @@ class RestClientIoStarterScope {
 
     copy() {
         throw "COPY-ERROR", "RestClientIoStarterScope objects cannot be copied";
+    }
+}
+
+#! The stream on which a request was submitted; see RestClientIoSubmitScope
+class RestClientIoSubmitRecord {
+    public {
+        *HttpClientIo::HttpClientStreamHandle stream;
+    }
+}
+
+#! Gives an operation the stream on which a submit method of the client submitted its request, also if that then failed
+/** The submit methods can be overridden and return the stream only when they succeed.  An operation whose submission
+    failed must know if its request was sent before that, as such a request can have reached the server (see
+    @ref HttpClientIo::HttpClientStreamHandle::isSubmitted(); qore#10254)
+*/
+class RestClientIoSubmitScope {
+    private:internal {
+        RestClientIoSubmitRecord record();
+        #! that of the submission during which another one is made
+        *RestClientIoSubmitRecord previous;
+    }
+
+    constructor() {
+        previous = rest_client_io_submit_record;
+        rest_client_io_submit_record = record;
+    }
+
+    destructor() {
+        rest_client_io_submit_record = previous;
+    }
+
+    #! Records the stream on which the current thread submits a request; does nothing if no operation waits for it
+    static setStream(HttpClientIo::HttpClientStreamHandle stream) {
+        if (rest_client_io_submit_record) {
+            rest_client_io_submit_record.stream = stream;
+        }
+    }
+
+    #! Returns the stream if a request was submitted on it, otherwise @ref nothing
+    *HttpClientIo::HttpClientStreamHandle getSubmittedStream() {
+        *HttpClientIo::HttpClientStreamHandle stream = record.stream;
+        return stream && stream.isSubmitted() ? stream : NOTHING;
+    }
+
+    copy() {
+        throw "COPY-ERROR", "RestClientIoSubmitScope objects cannot be copied";
     }
 }
 
@@ -10563,6 +10912,16 @@ public class RestClientIoAsyncRequestOperation inherits Qore::AbstractPollOperat
         # a request cancelled while its connection was acquired, or after an earlier attempt, is not sent
         checkSettled();
         state = SPS_IO_WAITING;
+        # that of an earlier attempt can be signaled, or be signaled later: with it, the wait for the response would
+        # return at once again and again (qore#10254)
+        io_notifier = new EventNotifier();
+        RestClientIoSubmitScope submission();
+        # a request that was sent before its submission failed is a submitted one: resendAfter() decides if it is sent
+        # again, and the end of its connection is not a failed connection attempt (qore#10254)
+        on_error if (*HttpClientIo::HttpClientStreamHandle stream = submission.getSubmittedStream()) {
+            connector.submitted();
+            defer_thread_cancel(\recordFailedStream(), stream);
+        }
         if (isRedirected()) {
             # the request was prepared for the original request; it is sent as changed by the redirects
             # the server of a target of another origin is verified whatever the opt-out of the client (qore#9124);
@@ -10626,7 +10985,12 @@ public class RestClientIoAsyncRequestOperation inherits Qore::AbstractPollOperat
             return;
         }
         promise_done = True;
-        promise.set(resp);
+        try {
+            promise.set(resp);
+        } catch (hash<ExceptionInfo> ex) {
+            # a response that cannot be stored is replaced by the reason, as the Future is settled in any case
+            promise.setError(ex.err, ex.desc);
+        }
         if (completion_notifier) {
             completion_notifier.notify();
         }
@@ -10656,7 +11020,12 @@ public class RestClientIoAsyncRequestOperation inherits Qore::AbstractPollOperat
             return;
         }
         promise_done = True;
-        promise.setError(ex.err, ex.desc, ex.arg);
+        try {
+            promise.setError(ex.err, ex.desc, ex.arg);
+        } catch (hash<ExceptionInfo> ex2) {
+            # an error that cannot be stored is replaced by the reason, as the operation ends with an error in any case
+            promise.setError(ex2.err, ex2.desc);
+        }
         if (completion_notifier) {
             completion_notifier.notify();
         }
@@ -10680,6 +11049,12 @@ public class RestClientIoAsyncRequestOperation inherits Qore::AbstractPollOperat
         if (promise_done) {
             throw "HTTPCLIENT-CANCELLED", "async request was canceled";
         }
+    }
+
+    #! Records the stream of a request that was sent before its submission failed, under the lock of @ref cancel()
+    private:internal recordFailedStream(HttpClientIo::HttpClientStreamHandle stream) {
+        AutoLock al(m);
+        pending_stream = stream;
     }
 
     #! Records the response Future and the stream of a submitted request attempt
@@ -11041,15 +11416,50 @@ public class RestClientIoSseObservableStartOperation inherits Qore::AbstractPoll
             if (ex.err == "HTTPCLIENT-NOT-READY") {
                 # a connection that ended refused the request: the attempts are bounded (qore#9143)
                 connector.refused(ex, \resend);
-                connection_ready_notifier = new EventNotifier();
-                connection_ready_notifier.notify();
-                self_signaled_notifier = True;
-                state = SPS_CONNECTING;
-                waiting_for_connection = False;
+                acquireAgain();
+                return;
+            }
+            if (resendSubmitted(ex)) {
                 return;
             }
             rethrow;
         }
+    }
+
+    #! Prepares a request to be sent again if its submission failed after it was sent
+    /** The connection manager decides, as for its own requests: the request can have reached the server, so only an
+        idempotent one is sent again (qore#10254)
+
+        @param ex the error of the submission
+
+        @return @ref True if the request is sent again, on a connection acquired anew
+    */
+    private bool resendSubmitted(hash<ExceptionInfo> ex) {
+        if (!pending_stream || !pending_stream.isSubmitted()) {
+            return False;
+        }
+        # the connection had connected: its end is not a failed connection attempt
+        connector.submitted();
+        HttpClientIo::HttpClientConnectionManager mgr = rcio.getConnectionManager();
+        {
+            HttpClientIo::HttpClientRequestScope scope(mgr, starter);
+            if (!mgr.resendRequest(isRedirected() ? rf.getOrigin() : rcio.getUrl(),
+                    isRedirected() ? rf.getMethod() : method, pending_stream, ex, \resend)) {
+                return False;
+            }
+        }
+        clearPendingStream();
+        acquireAgain();
+        return True;
+    }
+
+    #! Lets the next step acquire a connection for the request again
+    private acquireAgain() {
+        connection_ready_notifier = new EventNotifier();
+        connection_ready_notifier.notify();
+        self_signaled_notifier = True;
+        state = SPS_CONNECTING;
+        waiting_for_connection = False;
     }
 
     private doSubmitStreaming() {
@@ -11491,9 +11901,6 @@ public class RestClientIoPingPollOperation inherits Qore::AbstractPollOperation<
         #! Failed main endpoint connection attempts in this ping operation
         int connection_attempts = 0;
 
-        #! Refusals of the ping by pooled connections that the server ended, which were not counted (qore#9143)
-        int recycled_refusals = 0;
-
         #! Failed OAuth2 endpoint connection attempts in this ping operation
         int oauth2_connection_attempts = 0;
 
@@ -11503,11 +11910,9 @@ public class RestClientIoPingPollOperation inherits Qore::AbstractPollOperation<
         #! Last OAuth2 endpoint connection error seen while connecting
         *hash<ExceptionInfo> oauth2_connection_error;
 
-        #! Whether we have already retried after the in-flight ping request lost its socket
-        bool request_retried = False;
-
-        #! Whether we have already retried after the OAuth2 refresh request lost its socket
-        bool oauth2_request_retried = False;
+        #! How often the ping was sent again, for the limits of the connection manager, with its refusals by pooled
+        #! connections that the server ended, which are not counted as failed connection attempts (qore#9143)
+        hash<HttpClientIo::HttpClientResendInfo> resend_state();
 
         #! GSS context for the current Negotiate ping exchange
         *auto negotiate_context;
@@ -11765,17 +12170,8 @@ public class RestClientIoPingPollOperation inherits Qore::AbstractPollOperation<
                 }
                 # Notifier fired — acknowledge and retrieve the OAuth2 response
                 oauth2_notifier.acknowledge();
-                try {
-                    processOAuth2RefreshResult();
-                } catch (hash<ExceptionInfo> ex) {
-                    if (!oauth2_request_retried
-                            && (ex.err == "SOCKET-CLOSED" || ex.err == "SOCKET-ERROR")) {
-                        oauth2_request_retried = True;
-                        doStartOAuth2Refresh();
-                        continue;
-                    }
-                    rethrow;
-                }
+                # the operation of the request has sent it again if that was allowed (qore#10254)
+                processOAuth2RefreshResult();
                 # Start connecting (or submit ping immediately if already connected)
                 doStartConnecting();
                 # Fall through to SPS_CONNECTING or SPS_IO_WAITING handling below
@@ -11854,10 +12250,10 @@ public class RestClientIoPingPollOperation inherits Qore::AbstractPollOperation<
                 try {
                     resp = pending_future.get();
                 } catch (hash<ExceptionInfo> ex) {
+                    bool again = resendSubmitted(ex, pending_stream);
                     delete pending_future;
                     delete pending_stream;
-                    if (!request_retried && (ex.err == "SOCKET-CLOSED" || ex.err == "SOCKET-ERROR")) {
-                        request_retried = True;
+                    if (again) {
                         on_error conn.authFailure();
                         doStartConnecting();
                         continue;
@@ -11921,12 +12317,12 @@ public class RestClientIoPingPollOperation inherits Qore::AbstractPollOperation<
                     continue;
                 }
 
-                # 401: attempt OAuth2 token refresh + retry once, but only when the
+                # the token was rejected: attempt OAuth2 token refresh + retry once, but only when the
                 # connection actually has a usable OAuth2 refresh configuration.
                 # canPingOAuth2Refresh() prevents a non-OAuth (e.g. API-key) connection
                 # from entering the OAuth2 refresh path merely because oauth2_auto_refresh
                 # defaults to True — the 401 is surfaced as a normal ping error instead.
-                if (status_code == 401 && !auth_retried
+                if (!auth_retried && rcio.isTokenErrorResponse(resp)
                         && (ping_opts.oauth2_auto_refresh ?? True)
                         && rcio.canPingOAuth2Refresh()) {
                     auth_retried = True;
@@ -12089,16 +12485,18 @@ public class RestClientIoPingPollOperation inherits Qore::AbstractPollOperation<
             # HttpClientRequestPollOperation (qore#8955).  If the endpoint is actually down,
             # the replacement connection created on the next acquisition step will fail and be
             # counted by recordTrackedConnectionFailure().
+            RestClientIoSubmitScope submission();
             try {
                 doSubmitPing();
             } catch (hash<ExceptionInfo> ex) {
                 if (ex.err == "HTTPCLIENT-NOT-READY") {
                     # a connection that ended refused the ping: the attempts are bounded (qore#9143)
                     countRefusal(ex);
-                    connection_ready_notifier = new EventNotifier();
-                    connection_ready_notifier.notify();
-                    state = SPS_CONNECTING;
-                    waiting_for_connection = False;
+                    acquireAgain();
+                    return;
+                }
+                if (resendSubmitted(ex, submission.getSubmittedStream())) {
+                    acquireAgain();
                     return;
                 }
                 rethrow;
@@ -12221,6 +12619,31 @@ public class RestClientIoPingPollOperation inherits Qore::AbstractPollOperation<
         return True;
     }
 
+    #! Returns @ref True if a ping that failed after it was sent is sent again
+    /** Only if the connection manager would send a request of its own again, and as often: the ping can have reached
+        the server, so only one with an idempotent method is (qore#10254)
+
+        @param ex the error of the submission or of the response
+        @param stream the stream of the ping if it was sent
+    */
+    private bool resendSubmitted(hash<ExceptionInfo> ex, *HttpClientIo::HttpClientStreamHandle stream) {
+        if (!stream || !rcio.getConnectionManager().resendRequest(rcio.getUrl(), ping_method, stream, ex,
+            \resend_state)) {
+            return False;
+        }
+        # the connection had connected: its end is not counted as a failed connection attempt
+        connection_ready_conn = NOTHING;
+        return True;
+    }
+
+    #! Lets the next step acquire a connection for the ping again
+    private acquireAgain() {
+        connection_ready_notifier = new EventNotifier();
+        connection_ready_notifier.notify();
+        state = SPS_CONNECTING;
+        waiting_for_connection = False;
+    }
+
     #! Counts a refusal of the ping by a connection that ended after the acquisition found it ready (qore#9143)
     /** A pooled connection that the server ended (it is draining after a GOAWAY, or closed) is acquired again without
         counting, up to @ref HttpClientIo::MaxRecycledResends times, as for the requests (see
@@ -12235,8 +12658,8 @@ public class RestClientIoPingPollOperation inherits Qore::AbstractPollOperation<
             return;
         }
         if (ex.arg.connection_served && rcio.getConnectionManager().getMaxRequestRetries() > 0
-                && recycled_refusals < HttpClientIo::MaxRecycledResends) {
-            ++recycled_refusals;
+                && resend_state.recycled < HttpClientIo::MaxRecycledResends) {
+            ++resend_state.recycled;
             return;
         }
         connection_error = <ExceptionInfo>{
@@ -12280,6 +12703,9 @@ public class RestClientIoPingPollOperation inherits Qore::AbstractPollOperation<
     */
     private doSubmitPing() {
         state = SPS_IO_WAITING;
+        # that of an earlier attempt can be signaled, or be signaled later: with it, the wait for the response would
+        # return at once again and again (qore#10254)
+        notifier = new EventNotifier();
         hash<auto> result = rcio.submitPingRequestWithNotifier(
             ping_method, \ping_path, ping_body, \ping_headers, notifier,
             \negotiate_context, ping_context);
@@ -12598,7 +13024,7 @@ public class RestClientSyncSseStream {
             rest.inheritUrlPathMaskFrom(sync_rest);
         }
         string resolved_path = sync_rest.getLegacyRequestPath(path);
-        hash<auto> headers = sync_rest.getDefaultHeaders() + (hdr ?? {});
+        hash<auto> headers = AbstractRestClient::mergeRequestHeaders(sync_rest.getDefaultHeaders(), hdr);
         # only an event stream is accepted
         headers -= (select keys headers, $1.lwr() == "accept");
         headers.Accept = SseMimeType;

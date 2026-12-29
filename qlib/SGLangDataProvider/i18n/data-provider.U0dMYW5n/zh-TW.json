@@ -912,8 +912,8 @@
           "message": "清除 SGLang 伺服器的 KV 快取"
         },
         "app.U0dMYW5n.action.Zmx1c2gtY2FjaGU.desc": {
-          "source": "Instructs the SGLang server to flush its KV cache.  Useful after switching workloads or for freeing memory.  Safe to call at any time; does not interrupt in-flight requests.",
-          "message": "指示 SGLang 伺服器清除其 KV 快取。在切換工作負載後或釋放記憶體時非常有用。可隨時安全呼叫；不會中斷處理中的請求。"
+          "source": "Instructs the SGLang server to flush its KV cache.  Useful after switching workloads or for freeing memory.  SGLang refuses it with an error while requests are running or waiting, and does not interrupt them.",
+          "message": "指示 SGLang 伺服器清除其 KV 快取。在切換工作負載後或釋放記憶體時非常有用。當有請求正在執行或等待時，SGLang 會以錯誤拒絕此呼叫，且不會中斷這些請求。"
         }
       }
     }

@@ -702,7 +702,7 @@ hashdecl UrlParseWarningInfo {
     //! the description: the message of the strict reading: a fixed text of %Qore, which gives no text of the URL
     string desc;
 
-    //! the scheme, the host and the port of the URL as the compatibility reading reads it, without user information, path, query or fragment; \c "<masked>" stands for a part that can hold user information, such as a host with an \c "\@", or with a \c ":" outside an IPv6 address (ex: \c "user:password" from \c "http://user:password:3128"); the host is given up to a \c "\#" or a \c "?" that the compatibility reading takes into it (a fragment or a query, which can hold a token), with no port then; in the whole origin each control character and line separator is given as \c \\xNN or \c \\uNNNN, each \c "\\" is doubled, and it is cut after at most 256 bytes, followed by \c "..."
+    //! the scheme, the host and the port of the URL as the compatibility reading reads it, without user information, path, query or fragment; \c "<masked>" stands for a part that can hold user information, such as a host with an \c "@", or with a \c ":" outside an IPv6 address (ex: \c "user:password" from \c "http://user:password:3128"); the host is given up to a \c "#" or a \c "?" that the compatibility reading takes into it (a fragment or a query, which can hold a token), with no port then; in the whole origin each control character and line separator is given as \c \\xNN or \c \\uNNNN, each <tt>\\</tt> is doubled, and it is cut after at most 256 bytes, followed by \c "..."
     string origin;
 }
 
@@ -1109,9 +1109,10 @@ set_async_io_logger(logger);
     it to that %Program), whoever sets it, as its code would run with that sandbox or those restrictions for every
     caller (see @ref sandbox_published_objects); the logger was not set.  A logger that was set before is not checked
     again when it is set again
-    @throw SANDBOX-REGISTRATION-BUSY the logger could not be frozen, as a lock of an object that it reaches is held by
-    another thread (the publication waits for no lock); the logger was not set: set a logger before other code uses
-    it (a logger written in %Qore that holds its own lock while it logs makes the setter fail so while it logs)
+    @throw SANDBOX-REGISTRATION-BUSY the logger could not be frozen, as another thread uses the internal data of an
+    object that it reaches, such as a queue; the logger was not set, and the call can be made again.  The locks of
+    objects and variables are waited for, so that the logger can be in use by other threads; a call by code that a
+    sandbox governs does not wait and raises this exception for them too
 
     @note the logger's own configuration is frozen when it is first set (see @ref sandbox_published_objects): the
     logger and the appenders, layouts and filters of the logger module that it reaches then.  Code that is restricted
@@ -5633,6 +5634,10 @@ hash<auto> h = get_local_vars(0);
     @throw DEBUGGING the frame is in, or past the frames of, a Program that does not allow debugging (see
     @ref Qore::PO_NO_DEBUGGING "PO_NO_DEBUGGING")
 
+    @note In \c ir, \c jit and \c tiered modes without @ref Qore::PO_ALLOW_DEBUGGER "PO_ALLOW_DEBUGGER",
+    local variables and entire call frames can be absent.  Counting calls can then select a different frame
+    (see @ref exec_mode_locals).
+
     @note A function, method or closure compiled with @ref qcc_tool "qcc" (AOT) keeps local variables in native
     code: a call that AOT-compiled code makes directly to it has no frame of its own, for which this function raises
     \c AOT-FRAME-ERROR instead of returning the variables of another frame, and in the frame of a call made otherwise,
@@ -5667,7 +5672,12 @@ set_local_var_value(0, "var", 1);
     @throw AOT-FRAME-ERROR the frame, or a frame before it, is a call that @ref exec_mode_aot "AOT-compiled" code made
     directly to an AOT-compiled function, which has no frame of its own, or the AOT-compiled code of the frame keeps
     the variable in native code, which would not see the value (see @ref aot_local_variables) (since %Qore 3.0)
-    @throw UNKNOWN-VARIABLE the given local variable is not present in the current stack frame, or the variable name contains a NUL character (since %Qore 3.0)
+    @throw UNKNOWN-VARIABLE the given name is absent from the frame searched, or the name contains a NUL
+    character (since %Qore 3.0)
+
+    @warning In \c ir, \c jit and \c tiered modes without @ref Qore::PO_ALLOW_DEBUGGER "PO_ALLOW_DEBUGGER",
+    a call can have no frame of its own.  If you choose a frame number by counting calls, this function can
+    then change a variable of the same name in a different call (see @ref exec_mode_locals).
 
     @note
     - other exceptions could be raised when making the assignment such as incompatible type exceptions

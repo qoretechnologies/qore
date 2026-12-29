@@ -1,0 +1,54 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# OneRecordClientReplies.qtest Copyright 2026 Qore Technologies, s.r.o. — MIT License
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires json
+%requires QUnit
+%requires HttpClientIo
+%requires OneRecordClient
+
+%exec-class OneRecordClientRepliesTest
+
+#! answers each request with the given JSON text
+class ReplyManager inherits HttpClientConnectionManager {
+    public {
+        string reply = "";
+    }
+
+    hash<auto> request(string url, string method, string path, *hash<auto> headers, *data body,
+            *timeout timeout_ms, bool decode_text = True, *hash<HttpClientRequestOptions> options) {
+        return {"status_code": 200, "headers": {"content-type": "application/ld+json"}, "body": reply};
+    }
+}
+
+class ReplyClient inherits OneRecordClient {
+    constructor(HttpClientConnectionManager m) : OneRecordClient("https://127.0.0.1:1") {
+        mgr = m;
+    }
+}
+
+#! The body of a reply can be any JSON value beside the hash of the headers (qore#10172)
+class OneRecordClientRepliesTest inherits QUnit::Test {
+    constructor() : Test("OneRecordClientReplies", "1.0") {
+        addTestCase("bodies of each JSON type", \bodyTest());
+        set_return_value(main());
+    }
+
+    bodyTest() {
+        ReplyManager m();
+        ReplyClient c(m);
+        # the JSON texts are written out, so that each value has the type that the parser gives
+        foreach string text in ('{"@id":"https://127.0.0.1:1/events/1"}', '[{"@id":"e1"},{"@id":"e2"}]', '["e1","e2"]',
+                '"text"', '5', 'true') {
+            m.reply = text;
+            hash<auto> reply = c.getLogisticsObject("1");
+            assertEq(parse_json(text), reply.body, text);
+            assertEq(200, reply.headers.status_code);
+        }
+        m.reply = "";
+        assertFalse(c.getLogisticsObject("1").hasKey("body"), "no body");
+    }
+}

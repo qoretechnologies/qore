@@ -159,6 +159,9 @@ QoreHashNode* HttpWebSocketPollOperationPriv::continuePoll(ExceptionSink* xsink)
     printd(5, "HttpWebSocketPollOp::continuePoll() state: %s send_op=%p recv_op=%p\n",
         getWsState(), send_op, recv_op);
     frames_pushed_in_cycle = 0;
+#ifdef DEBUG
+    dbg_steps.fetch_add(1);
+#endif
     if (goalReached()) {
         return nullptr;
     }
@@ -258,10 +261,12 @@ QoreHashNode* HttpWebSocketPollOperationPriv::continuePoll(ExceptionSink* xsink)
                 return nullptr;
             }
 
-            // Check for EOF — the peer closed the connection.
-            // If frames were pushed in this cycle, defer the close to keep
-            // the op alive for the worker to send responses (echo).
-            if (!sock->isOpen() && !frames_pushed_in_cycle) {
+            // Check for EOF: the peer closed the connection, and the read closed the socket, also when it received
+            // data with the end.  Nothing can be sent on it any more, so the connection ends now, as at the start of
+            // a step; the frames pushed in this cycle stay in the queue, and the controller tells the operation about
+            // them also when it ends (a receive started on the closed socket would fail with SOCKET-NOT-OPEN).  In
+            // the CLOSING state, the close is completed below (checkClosing()).
+            if (!sock->isOpen() && (ws_state != WsState::CLOSING || waitsForPeerClose())) {
                 setConnectionLost();
                 return nullptr;
             }
@@ -277,11 +282,18 @@ QoreHashNode* HttpWebSocketPollOperationPriv::continuePoll(ExceptionSink* xsink)
     // The header reader consumed only the headers; the frame data stays in
     // the socket's internal buffer.  Drain it into the decoder before
     // starting a new recv op.
-    if (!recv_op && !goalReached()) {
-        SimpleRefHolder<BinaryNode> pending(sock->drainPendingBuffer());
-        if (pending && pending->size() > 0) {
-            feedDecoder(reinterpret_cast<const char*>(pending->getPtr()),
-                pending->size());
+    // An operation that stopped receiving has frames left in the decoder: they are decoded first when it goes on.
+    if (!goalReached()) {
+        bool decode = recv_stopped.load();
+        if (!recv_op) {
+            SimpleRefHolder<BinaryNode> pending(sock->drainPendingBuffer());
+            if (pending && pending->size() > 0) {
+                feedDecoder(reinterpret_cast<const char*>(pending->getPtr()),
+                    pending->size());
+                decode = true;
+            }
+        }
+        if (decode) {
             processDecodedFrames(xsink);
             if (*xsink) {
                 setError(xsink);
@@ -310,7 +322,16 @@ QoreHashNode* HttpWebSocketPollOperationPriv::continuePoll(ExceptionSink* xsink)
     // socket). No isDataAvailable() — the controller's hasPendingData()
     // check in Phase 1 detects SSL-buffered data that epoll can't see.
     // A close the server started reads on until the client's close frame arrives.
-    if (!recv_op && !goalReached() && (ws_state != WsState::CLOSING || waitsForPeerClose())) {
+    // While enough data waits to be processed, nothing is read, with two exceptions, each for one receive:
+    // - data that the socket or its TLS connection holds already: the controller runs the operation again at once as
+    //   long as hasPendingData() is true, so the operation waits only once this data is in the decoder
+    // - a TLS write that waits for a read.  A receive that ended leaves no TLS read to be retried: one that has a
+    //   partly received record stays active until the record is complete (see SocketRecvPacketPollState)
+    // With nothing to send, the operation then waits for no event at all, as a registered descriptor reports a reset
+    // connection again and again, which would run the operation in a loop.  So a connection that the client resets or
+    // ends meanwhile is noticed later: when a write (such as the PING of the heartbeat) fails, or on going on.
+    if (!recv_op && !goalReached() && (ws_state != WsState::CLOSING || waitsForPeerClose())
+            && (!recv_stopped.load() || send_wait == SOCK_POLLIN || sock->hasPendingData())) {
         if (startRecvOp(xsink)) {
             return nullptr;
         }
@@ -326,7 +347,9 @@ QoreHashNode* HttpWebSocketPollOperationPriv::continuePoll(ExceptionSink* xsink)
 
     // --- Idle timeout: close the connection if no recv activity for idle_timeout_ms ---
     // reclaims connection slots/resources held by idle clients (e.g. a client that connects and never sends)
+    // (not while the operation does not read: the client may well have sent data)
     if (idle_timeout_ms > 0 && !goalReached() && ws_state == WsState::CONNECTED && last_recv_activity_ms > 0
+            && !recv_stopped.load()
             && (monotonicMs() - last_recv_activity_ms) >= idle_timeout_ms) {
         queueSendClose(WSCC_GoingAway, "idle timeout", xsink);
         return nullptr;
@@ -397,6 +420,12 @@ QoreHashNode* HttpWebSocketPollOperationPriv::continuePoll(ExceptionSink* xsink)
         return nullptr;
     }
 
+    // The answers that kept the operation from receiving can have been taken for a write above: the next step goes on
+    // receiving. It is requested here, as no other event may come; it runs once, as it clears the stop.
+    if (recv_stopped.load() && getWaitingBytes() < ReceiveResumeBytes) {
+        poll_events |= SOCK_POLLOUT;
+    }
+
     // An active receive reported its own TLS readiness above. A new receive subscribed
     // to input when it started. Adding POLLIN here would wake a read that needs POLLOUT.
     ReferenceHolder<QoreHashNode> result(getSocketPollInfoHash(xsink, poll_events), xsink);
@@ -430,7 +459,8 @@ QoreHashNode* HttpWebSocketPollOperationPriv::continuePoll(ExceptionSink* xsink)
             }
         }
         // schedule a poll for the idle-timeout deadline so the idle check fires even when heartbeat is disabled
-        if (idle_timeout_ms > 0 && ws_state == WsState::CONNECTED && last_recv_activity_ms > 0) {
+        if (idle_timeout_ms > 0 && ws_state == WsState::CONNECTED && last_recv_activity_ms > 0
+                && !recv_stopped.load()) {
             int64 idle_remaining = idle_timeout_ms - (monotonicMs() - last_recv_activity_ms);
             if (idle_remaining <= 0) {
                 idle_remaining = 1;
@@ -501,6 +531,8 @@ void HttpWebSocketPollOperationPriv::abort(ExceptionSink* xsink) {
     // QoreReferenceCounter::ROdereference()).
     AutoLocker al(m);
     setWsStateValue(WsState::CLOSED);
+    // no step follows that could go on receiving: a thread that takes the frames left has nothing to wake
+    recv_stopped.store(false);
     releaseSendOp(xsink);
     releaseRecvOp(xsink);
 }
@@ -536,6 +568,9 @@ const char* HttpWebSocketPollOperationPriv::getStateImpl() const {
 }
 
 void HttpWebSocketPollOperationPriv::feedDecoder(const void* data, size_t len) {
+    // a part of a message is activity, too: a peer that sends a long message slowly, or whose message has only been read
+    // in part as this thread is late, is not idle (qore#10351)
+    last_recv_activity_ms = monotonicMs();
     const char* p = static_cast<const char*>(data);
     // the payload of a frame rejected on its header is discarded as it arrives (issue #5878)
     if (skip_bytes) {
@@ -566,9 +601,119 @@ void HttpWebSocketPollOperationPriv::failConnection(uint16_t code, const char* r
     h->setKeyValue("type", new QoreStringNode("error"), xsink);
     h->setKeyValue("code", static_cast<int64>(code), xsink);
     h->setKeyValue("reason", new QoreStringNode(desc, QCS_UTF8), xsink);
-    recv_queue->push(xsink, h.release());
+    pushReceived(h.release(), xsink);
+}
+
+int64 HttpWebSocketPollOperationPriv::receivedFrameBytes(const QoreHashNode& frame) {
+    int64 rv = ReceiveFrameBytes;
+    const QoreValue data = frame.getKeyValue("data");
+    if (data.getType() == NT_BINARY) {
+        rv += static_cast<int64>(data.get<const BinaryNode>()->size());
+    } else if (data.getType() == NT_STRING) {
+        QoreStringValueHelper str(data);
+        rv += static_cast<int64>(str->size());
+    }
+    return rv;
+}
+
+void HttpWebSocketPollOperationPriv::pushReceived(QoreHashNode* frame, ExceptionSink* xsink) {
+    // the size is added first, so that no thread takes a frame whose size is not included yet
+    int64 size = receivedFrameBytes(*frame);
+    int64 total = recv_queue_bytes.fetch_add(size) + size;
+#ifdef DEBUG
+    if (total > dbg_recv_queue_max.load()) {
+        dbg_recv_queue_max.store(total);
+    }
+#else
+    (void)total;
+#endif
+    recv_queue->push(xsink, frame);
+    if (*xsink) {
+        recv_queue_bytes.fetch_sub(size);
+        return;
+    }
     ++frames_pushed_in_cycle;
 }
+
+bool HttpWebSocketPollOperationPriv::checkReceiveStop() {
+    // data received after a close frame, sent or received, is discarded, and waits for nothing; when the connection
+    // has ended, the rest of what was received is delivered whatever waits: it is no more than one receive
+    if (close_sent || close_received || recv_ended || !sock->isOpen()) {
+        recv_stopped.store(false);
+        return false;
+    }
+    if (!recv_stopped.load()) {
+        if (getWaitingBytes() < ReceiveStopBytes) {
+            return false;
+        }
+#ifdef DEBUG
+        // a test takes frames here, between the decision to stop and the flag that asks for a wake
+        qore_dbg_http_hold(QoreDbgHttpHoldPoint::WsReceiveStopping, *self);
+#endif
+        // the flag is set before the size is read again: see recv_stopped
+        recv_stopped.store(true);
+        if (getWaitingBytes() >= ReceiveResumeBytes) {
+#ifdef DEBUG
+            dbg_recv_stops.fetch_add(1);
+            qore_dbg_http_hold(QoreDbgHttpHoldPoint::WsReceiveStopped, *self);
+#endif
+            return true;
+        }
+        recv_stopped.store(false);
+        return false;
+    }
+    if (getWaitingBytes() >= ReceiveResumeBytes) {
+        return true;
+    }
+    recv_stopped.store(false);
+#ifdef DEBUG
+    dbg_recv_resumes.fetch_add(1);
+#endif
+    // the time in which the operation did not read is not time in which the client sent nothing
+    if (last_recv_activity_ms > 0) {
+        last_recv_activity_ms = monotonicMs();
+    }
+    return false;
+}
+
+void HttpWebSocketPollOperationPriv::decodeRest() {
+    if (!recv_stopped.load()) {
+        return;
+    }
+    recv_ended = true;
+    // the operation ends for another reason, so that an error in this data is not reported
+    ExceptionSink xsink;
+    processDecodedFrames(&xsink);
+    xsink.clear();
+    recv_stopped.store(false);
+}
+
+void HttpWebSocketPollOperationPriv::setConnectionLost() {
+    decodeRest();
+    if (protocol_failed) {
+        setClosed(WSCC_ProtocolError, protocol_reason.c_str());
+    } else if (close_received) {
+        // the client's close frame was in the data decoded above
+        setClosed(close_code, nullptr);
+    } else {
+        setClosed(1006, "Connection lost");
+    }
+}
+
+#ifdef DEBUG
+QoreHashNode* HttpWebSocketPollOperationPriv::dbgGetReceiveState(ExceptionSink* xsink) const {
+    // no lock: a test reads the state also while a hold point holds the thread that drives the operation
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
+    h->setKeyValue("bytes", recv_queue_bytes.load(), xsink);
+    h->setKeyValue("bytes_max", dbg_recv_queue_max.load(), xsink);
+    h->setKeyValue("answers_max", dbg_answers_max.load(), xsink);
+    h->setKeyValue("stopped", recv_stopped.load(), xsink);
+    h->setKeyValue("stops", dbg_recv_stops.load(), xsink);
+    h->setKeyValue("resumes", dbg_recv_resumes.load(), xsink);
+    h->setKeyValue("steps", dbg_steps.load(), xsink);
+    return h.release();
+}
+#endif
 
 bool HttpWebSocketPollOperationPriv::rejectOversizedFrame(ExceptionSink* xsink) {
     WsFrameHeader h;
@@ -608,6 +753,10 @@ bool HttpWebSocketPollOperationPriv::rejectOversizedFrame(ExceptionSink* xsink) 
 
 void HttpWebSocketPollOperationPriv::processDecodedFrames(ExceptionSink* xsink) {
     while (true) {
+        // enough received data waits to be processed: the rest stays in the decoder
+        if (checkReceiveStop()) {
+            break;
+        }
         // a frame whose declared length is over the limit is rejected on its header (issue #5878)
         if (rejectOversizedFrame(xsink)) {
             if (*xsink) {
@@ -663,18 +812,12 @@ void HttpWebSocketPollOperationPriv::handleFrame(const WsFrame& frame, Exception
     if (frame.opcode >= WSOP_CLOSE) {
         switch (frame.opcode) {
             case WSOP_PING: {
-                // Auto-pong: encode a PONG with the same payload and queue it
-                SimpleRefHolder<BinaryNode> pong(
-                    WebSocketFrameEncoder::encodePong(
-                        frame.payload ? frame.payload->getPtr() : nullptr,
-                        frame.payload ? frame.payload->size() : 0,
-                        false  // server->client: no masking
-                    )
-                );
-                pushSendFrame(pong.release(), xsink);
-                if (*xsink) {
-                    return;
-                }
+                // Auto-pong: encode a PONG with the same payload
+                answerPing(WebSocketFrameEncoder::encodePong(
+                    frame.payload ? frame.payload->getPtr() : nullptr,
+                    frame.payload ? frame.payload->size() : 0,
+                    false  // server->client: no masking
+                ));
                 // Also push to recv_queue so the Qore handler sees the ping
                 pushRecvFrame("ping", frame.payload ? frame.payload->refSelf() : nullptr, frame.rsv, xsink);
                 break;
@@ -686,10 +829,12 @@ void HttpWebSocketPollOperationPriv::handleFrame(const WsFrame& frame, Exception
             }
 
             case WSOP_CLOSE: {
-                // a second close frame is ignored
-                if (close_received) {
-                    break;
-                }
+                // data that follows a close frame is ignored (RFC 6455 section 5.5.1), as is a message in progress:
+                // what was received is discarded here, and what arrives later in feedDecoder()
+                decoder.clear();
+                skip_bytes = UINT64_MAX;
+                reassembler.clear(xsink);
+                fragment_bytes = 0;
                 // the close code and reason, checked (qore#6755, qore#6604)
                 uint16_t code;
                 std::string reason;
@@ -815,6 +960,11 @@ void HttpWebSocketPollOperationPriv::handleFrame(const WsFrame& frame, Exception
                 } else {
                     pending_send = response;
                 }
+#ifdef DEBUG
+                if (send_op && static_cast<int64>(pending_send->size()) > dbg_answers_max.load()) {
+                    dbg_answers_max.store(static_cast<int64>(pending_send->size()));
+                }
+#endif
             } else if (response) {
                 response->deref(xsink);
             }
@@ -841,6 +991,21 @@ void HttpWebSocketPollOperationPriv::handleFrame(const WsFrame& frame, Exception
     // If not complete, more fragments expected — nothing to push yet
 }
 
+void HttpWebSocketPollOperationPriv::answerPing(BinaryNode* pong) {
+    if (send_op) {
+        // the answer waits for the write; one that waits for an earlier PING is replaced (RFC 6455 section 5.5.3)
+        pending_pong = pong;
+        return;
+    }
+    // sent in this step
+    if (*pending_send) {
+        pending_send->append(pong);
+        pong->deref();
+    } else {
+        pending_send = pong;
+    }
+}
+
 void HttpWebSocketPollOperationPriv::pushRecvFrame(const char* type, AbstractQoreNode* data,
         uint8_t rsv, ExceptionSink* xsink) {
     ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
@@ -851,8 +1016,7 @@ void HttpWebSocketPollOperationPriv::pushRecvFrame(const char* type, AbstractQor
     h->setKeyValue("rsv1", (rsv & 4) != 0, xsink);
     h->setKeyValue("rsv2", (rsv & 2) != 0, xsink);
     h->setKeyValue("rsv3", (rsv & 1) != 0, xsink);
-    recv_queue->push(xsink, h.release());
-    ++frames_pushed_in_cycle;
+    pushReceived(h.release(), xsink);
     last_recv_activity_ms = monotonicMs();
 }
 
@@ -863,8 +1027,7 @@ void HttpWebSocketPollOperationPriv::pushRecvCloseFrame(uint16_t code, const cha
     h->setKeyValue("code", static_cast<int64>(code), xsink);
     // the reason of a close frame is UTF-8 (RFC 6455 section 5.5.1)
     h->setKeyValue("reason", new QoreStringNode(reason ? reason : "", QCS_UTF8), xsink);
-    recv_queue->push(xsink, h.release());
-    ++frames_pushed_in_cycle;
+    pushReceived(h.release(), xsink);
     last_recv_activity_ms = monotonicMs();
 }
 
@@ -951,6 +1114,15 @@ QoreValue HttpWebSocketPollOperationPriv::getReceivedFrame(ExceptionSink* xsink)
         }
         return QoreValue();
     }
+    if (val.getType() == NT_HASH) {
+        int64 size = receivedFrameBytes(*val.get<const QoreHashNode>());
+        int64 left = recv_queue_bytes.fetch_sub(size) - size;
+        assert(left >= 0);
+        // the flag is read after the size was subtracted: see recv_stopped
+        if (left < ReceiveResumeBytes && recv_stopped.load()) {
+            wakeIoThread(xsink);
+        }
+    }
     return val;
 }
 
@@ -988,6 +1160,15 @@ void HttpWebSocketPollOperationPriv::dispatchFrameCallback(ExceptionSink* xsink)
 }
 
 void HttpWebSocketPollOperationPriv::drainSendQueue(ExceptionSink* xsink) {
+    // the answer to a PING is sent before the queued messages
+    if (*pending_pong) {
+        if (!pending_send) {
+            pending_send = pending_pong.release();
+        } else {
+            pending_send->append(*pending_pong);
+            pending_pong = nullptr;
+        }
+    }
     // Drain all available frames from the send queue into pending_send
     // Note: Queue::shift(xsink, 0) waits forever; use negative timeout for non-blocking
     while (!send_queue->empty()) {
@@ -1033,7 +1214,7 @@ int HttpWebSocketPollOperationPriv::checkDataSend(ExceptionSink* xsink) const {
 }
 
 int HttpWebSocketPollOperationPriv::checkClosing(ExceptionSink* xsink) {
-    if (ws_state != WsState::CLOSING || send_op || !send_queue->empty()) {
+    if (ws_state != WsState::CLOSING || send_op || !send_queue->empty() || *pending_pong) {
         return 0;
     }
     // after a protocol error of the client, the connection ends once the close frame is written: the client's close
@@ -1142,6 +1323,8 @@ void HttpWebSocketPollOperationPriv::releaseRecvOp(ExceptionSink* xsink) {
 }
 
 void HttpWebSocketPollOperationPriv::setError(ExceptionSink* xsink) {
+    // what was received before the error is delivered first
+    decodeRest();
     // the state is set after the error (below), so that a thread that sees the error state also sees the error
     if (!hasError()) {
         ExceptionSink save_xsink;
@@ -1729,7 +1912,8 @@ int HttpWebSocketPollOperationBase::getSendTimeout() [flags=RET_VALUE_ONLY] {
 }
 
 //! Returns the number of pre-encoded frames currently queued for sending
-/** @return the number of queued outbound frames; used to enforce a per-connection outbound queue limit
+/** @return the number of queued outbound frames; used to enforce a per-connection outbound queue limit; the automatic
+    answers to PINGs and, in echo mode, to messages are not included
 */
 int HttpWebSocketPollOperationBase::getSendQueueSize() [flags=RET_VALUE_ONLY] {
     return priv->getSendQueueSize();
@@ -1737,7 +1921,8 @@ int HttpWebSocketPollOperationBase::getSendQueueSize() [flags=RET_VALUE_ONLY] {
 
 //! Returns the size in bytes of the pre-encoded frames currently queued for sending
 /** @return the size of the queued outbound frames, control frames included; the data that was taken from the queue for
-    the current write is not included; used to enforce a limit on the memory that a slow client can use
+    the current write is not included, and neither are the automatic answers to PINGs and, in echo mode, to messages;
+    used to enforce a limit on the memory that a slow client can use
 
     @see getSendQueueSize()
 
@@ -1804,6 +1989,9 @@ nothing HttpWebSocketPollOperationBase::setHeartbeat(int heartbeat_interval_ms) 
     handled automatically.
 
     This is the fastest possible echo implementation.
+
+    While 256 KiB of answers waits for the client to read, no more messages are received until less than half of it
+    waits.
 
     @param enabled True to enable echo mode, False to disable (back to
     normal recv_queue + worker dispatch path)

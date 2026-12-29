@@ -48,8 +48,8 @@
           "message": "Odoslať správu agentovi"
         },
         "app.QTJB.action.c2VuZC1tZXNzYWdl.desc": {
-          "source": "Send a message to the A2A agent and get back a task",
-          "message": "Odoslať správu A2A agentovi a získať späť úlohu"
+          "source": "Send a message to the A2A agent and get back its answer: a task, or a message from an agent that answers without a task",
+          "message": "Odoslať správu A2A agentovi a získať späť jeho odpoveď: úlohu alebo správu od agenta, ktorý odpovedá bez úlohy"
         },
         "app.QTJB.action.c2VuZC1tZXNzYWdl.option.cm9sZQ.display_name": {
           "source": "Role",
@@ -96,8 +96,8 @@
           "message": "Časti správy"
         },
         "app.QTJB.action.c2VuZC1tZXNzYWdl.option.cGFydHM.desc": {
-          "source": "List of message parts (text, file, or data).\n\nEach part is a hash with a `type` key:\n- `text`: `{\"type\": \"text\", \"text\": \"Hello\"}`\n- `file`: `{\"type\": \"file\", \"file\": {\"name\": \"doc.pdf\", \"uri\": \"...\"}}`\n- `data`: `{\"type\": \"data\", \"data\": {\"key\": \"value\"}}`",
-          "message": "Zoznam častí správy (text, súbor alebo dáta).\n\nKaždá časť je hash s kľúčom `type`:\n- `text`: `{\"type\": \"text\", \"text\": \"Hello\"}`\n- `file`: `{\"type\": \"file\", \"file\": {\"name\": \"doc.pdf\", \"uri\": \"...\"}}`\n- `data`: `{\"type\": \"data\", \"data\": {\"key\": \"value\"}}`"
+          "source": "List of message parts (text, file, or data).\n\nEach part is a hash with a `kind` key:\n- `text`: `{\"kind\": \"text\", \"text\": \"Hello\"}`\n- `file`: `{\"kind\": \"file\", \"file\": {\"name\": \"doc.pdf\", \"uri\": \"...\"}}`\n- `data`: `{\"kind\": \"data\", \"data\": {\"key\": \"value\"}}`",
+          "message": "Zoznam častí správy (text, súbor alebo dáta).\n\nKaždá časť je hash s kľúčom `kind`:\n- `text`: `{\"kind\": \"text\", \"text\": \"Hello\"}`\n- `file`: `{\"kind\": \"file\", \"file\": {\"name\": \"doc.pdf\", \"uri\": \"...\"}}`\n- `data`: `{\"kind\": \"data\", \"data\": {\"key\": \"value\"}}`"
         },
         "app.QTJB.action.c2VuZC1tZXNzYWdl.option.bWVzc2FnZUlk.display_name": {
           "source": "Message ID",

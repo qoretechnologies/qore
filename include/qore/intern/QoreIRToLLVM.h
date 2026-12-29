@@ -1102,7 +1102,9 @@ private:
     // True when the current function contains deferred on_block_exit handlers.
     bool has_on_block_exit_handlers = false;
 
-    //! True if the function has a find expression or a context statement, whose expressions are evaluated as AST
+    //! True if the function has an instruction that runs code of the AST interpreter that can assign a local
+    //! (qore_llvm_inst_runs_local_writing_ast(): find, context, the argument of a sized buffer, the reference
+    //! expression of a foreach loop), whose expressions are evaluated as AST
     /** Such an expression can change any local variable on the runtime stack.  Not reliable if the function has
         on_block_exit handlers, as the scan ends at the first of them
     */
@@ -2117,16 +2119,19 @@ private:
     // cached value when the local holds no reference, so a call that takes the value as an argument releases the slot
     // only if it holds the value (qore_rt_release_reference_read())
     std::unordered_map<uint32_t, llvm::AllocaInst*> reference_read_slots;
-    // the values read through a reference that an uncached top-level local holds -> the slot that holds the value for
-    // the statement (see emitTopLevelReferenceReadHold()): an addition to the local drops it, as it drops the slots of
-    // reference_read_slots, so that the referenced lvalue changes a list or a hash that it holds alone in place
-    std::unordered_map<uint32_t, llvm::AllocaInst*> top_level_reference_holds;
+    // the loads from the runtime stack of an untyped local that are paired with a += -> the i1 that is true if the
+    // local held a reference at the load, which then read nothing (see emitRuntimeLocalRead()); the operation and its
+    // paired store use the same answer (autoAddHoldsReference())
+    std::unordered_map<uint32_t, llvm::Value*> paired_load_reference_flags;
     // the slot of each read site of emitReferenceLocalRead() -> the slot of the value read before it at the site
     std::unordered_map<llvm::AllocaInst*, llvm::AllocaInst*> reference_read_previous_slots;
-    // the result of each generic += of an "auto" local paired with its store whose local can hold a reference -> the
+    // the result of each generic += of an untyped local paired with its store whose local can hold a reference -> the
     // i1 that is true if the local held one when the operation was made: the operation is made through it, and the
     // paired store stores nothing then (autoAddHoldsReference(), QoreIRInstruction::paired_auto_add_store, qore#7421)
     std::unordered_map<uint32_t, llvm::Value*> auto_add_reference_flags;
+    // the result of each generic += of an untyped local paired with its store -> the value that its load gave: the
+    // store stores nothing if the operation gives the same value, as after a change in place (qore#9670)
+    std::unordered_map<uint32_t, llvm::Value*> auto_add_loaded_values;
     // the arrays of given argument slots that are null when no read through a reference holds its value (see
     // buildArgCleanupArray())
     std::unordered_set<llvm::Value*> nullable_arg_cleanups;
@@ -2382,6 +2387,19 @@ private:
     */
     llvm::Value* emitReferenceLocalRead(const void* key, llvm::Value* cached, llvm::Module& module,
             llvm::Function* llvm_func, const QoreIRInstruction* inst = nullptr);
+
+    //! Returns the i1 that is true if \a local holds a reference on the runtime stack
+    DLLLOCAL llvm::Value* emitLocalHoldsReference(const LocalVar* local, llvm::Module& module);
+
+    //! Emits the read \a read of an untyped local from the runtime stack for the load \a inst; returns the value read
+    /** The += paired with a load (QoreIRInstruction::auto_local_string_append), its only consumer, takes the reference
+        that the local holds itself (prepareAutoLocalStringAppend()) and reads the referenced lvalue with the locks that
+        its change takes: a read here, without them, can meet a change that another thread makes through a weak
+        reference.  Such a load therefore reads nothing if the local holds a reference, and gives no value
+        (qore#9670).  A top-level local can be given a reference by any function, so it is always checked
+    */
+    DLLLOCAL llvm::Value* emitRuntimeLocalRead(const QoreIRLocalInstruction* inst, llvm::Module& module,
+            llvm::Function* llvm_func, const std::function<llvm::Value*()>& read);
 
     //! Keeps the value that the read of an uncached top-level local (readsTopLevelFromRuntime()) gave through a
     //! reference that the local holds as a temporary of the statement (qore#9644)
@@ -3427,6 +3445,21 @@ private:
     */
     void emitAddAssignOperandRelease(const QoreIRInstruction* inst, llvm::Value* rhs, llvm::Value* result,
         llvm::Function* llvm_func, llvm::Module& module);
+    //! Returns the value that an untyped local holds after the store of \a result, the result of a generic += of it
+    /** For a += with the mark QoreIRAddAssignValue (qore#9670), called after emitAddAssignOperandRelease(); only
+        a result with a node is given to qore_rt_add_assign_stored_value(), so a number costs a test of its tag.  The
+        result of a += made through the reference that the local holds is the value of the referenced lvalue.
+
+        @param inst the operation
+        @param lhs the boxed value that the local held
+        @param result the boxed result of the operation, owned
+        @param llvm_func the function
+        @param module the module
+
+        @return the value, owned as \a result is; the exception of a conversion is raised in the function
+    */
+    llvm::Value* emitAddAssignStoredValue(const QoreIRInstruction* inst, llvm::Value* lhs, llvm::Value* result,
+        llvm::Function* llvm_func, llvm::Module& module);
     //! Returns the type path argument of the return type of a method that AOT-compiled code reads a member for
     //! directly (a getter, an assignment or a compound assignment that returns the member), or a null pointer
     //! when the method has no return type
@@ -4113,6 +4146,11 @@ private:
     // when the id already maps to a real alloca.
     llvm::AllocaInst* promoteSsaEntryToAlloca(uint32_t result_id,
             llvm::Module& module, llvm::Function* llvm_func);
+
+    //! emits the call that makes the weak or opaque form of \a value for a store in the given mode; \a operand is the
+    //! operand of the assignment, from which a weak form takes over the record of its maker (qore#9599)
+    llvm::Value* emitAssignmentModeValue(AssignmentMode mode, llvm::Value* value, llvm::Value* operand,
+        llvm::Module& module);
 
     // Track a runtime helper result for cleanup at function exit.
     // Creates an alloca initialized to NOTHING in the entry block, stores the result,
@@ -4865,13 +4903,17 @@ private:
         llvm::Function* llvm_func);
     //! returns the i1 that is true if the local of the generic += \a inst paired with its store holds a reference,
     //! read from its reference flag once, or nullptr if the local cannot hold one (auto_add_reference_flags, qore#7421)
-    llvm::Value* autoAddHoldsReference(const QoreIRInstruction& inst, llvm::Module& module, llvm::Function* llvm_func);
-    //! emits the paired store \a inst of a generic += of an "auto" local: it stores nothing if the operation was made
+    llvm::Value* autoAddHoldsReference(const QoreIRInstruction& inst, llvm::Function* llvm_func);
+    //! emits the paired store \a inst of a generic += of an untyped local: it stores nothing if the operation was made
     //! through a reference that the local holds (QoreIRInstruction::paired_auto_add_store, qore#7421)
     bool lowerPairedAutoAddStore(const QoreIRInstruction* inst, llvm::Value* holds_ref, llvm::Function* llvm_func,
         llvm::Module& module, std::string& error, const QoreIRInstruction* next);
     // true while lowerPairedAutoAddStore() emits the store itself
     bool lowering_paired_auto_add_store = false;
+    //! the instruction (not an Invoke) being lowered if it runs code of the AST interpreter that can assign a local
+    //! (qore_llvm_inst_runs_local_writing_ast()): its exception checks reload the cached locals first, so that the
+    //! exception path, whose handlers can read the locals, sees the values that the code stored
+    const QoreIRInstruction* local_writing_ast_inst = nullptr;
 
     //! Emits the copy-on-write string append of \a inst (string.append.cow, or the invoke made for it in a try block)
     /** A paired local append (QoreIRInstruction::string_append_local_cow) of a local that only native code holds

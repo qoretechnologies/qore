@@ -41,7 +41,7 @@ class HashKeyReadTest inherits QUnit::Test {
             "weak-class-live-member": "7",
             "weak-class-deleted-argument": "OBJECT-ALREADY-DELETED",
             "common-type-read": "\"list<list>\"",
-            "common-type-hash": "hash<string, list<list<auto>>>",
+            "common-type-hash": "hash<string, list<list>>",
             "int-read": "2",
             "softint-read": "\"integer 2\"",
             "optional-read": "\"0 x\"",

@@ -44,6 +44,7 @@ public class FixedLengthAbstractIterator inherits FixedLengthBase, Qore::Abstrac
         @param opts Global options; see @ref fixedlengthglobals for more information
 
         @throw FIXED-LENGTH-UTIL-INVALID-SPEC invalid record specification; invalid type or missing field length
+        @throw TZINFO-ERROR the \c "timezone" option is an integer UTC offset of a day or more in either direction
     */
     constructor(AbstractLineIterator li, hash<auto> spec, *hash<auto> opts)
         : FixedLengthBase(spec, FixedLengthAbstractIterator::checkOptions(opts)) {
@@ -163,6 +164,8 @@ hash<auto> h = i.getValue();
         type in its number format (ex: \c "12abc", or a value with decimals in an \c "int" field), or a \c "string"
         value is too long for its field without the \c "truncate" option
         @throw FIELD-TYPE-ERROR the field type is not supported
+        @throw TZINFO-ERROR the \c "timezone" key of a \c "date" field is an integer UTC offset of a day or more in
+        either direction
     */
     auto transform(auto value, hash<auto> type) {
         switch (type.type) {

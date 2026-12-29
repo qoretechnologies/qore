@@ -3472,8 +3472,8 @@
           "message": "Szyfruje dane"
         },
         "app.UW9yZQ.expression.ZW5jcnlwdA.desc": {
-          "source": "Returns encrypted data as a hex string",
-          "message": "Zwraca zaszyfrowane dane jako ciąg szesnastkowy"
+          "source": "Returns encrypted data as a hex string; with an authenticated algorithm such as aes256 (recommended), a tag is added at the end and, if no initialization vector is given, a random nonce at the start",
+          "message": "Zwraca zaszyfrowane dane jako ciąg szesnastkowy; w przypadku algorytmu uwierzytelnionego, takiego jak aes256 (zalecane), na końcu dodawany jest znacznik, a na początku losowa wartość nonce, jeśli nie podano wektora inicjalizacji"
         },
         "app.UW9yZQ.expression.ZW5jcnlwdA.arg.0.display_name": {
           "source": "Value",
@@ -3532,8 +3532,8 @@
           "message": "Odszyfrowuje dane"
         },
         "app.UW9yZQ.expression.ZGVjcnlwdA.desc": {
-          "source": "Returns decrypted binary data",
-          "message": "Zwraca odszyfrowane dane binarne"
+          "source": "Returns decrypted binary data; with an authenticated algorithm such as aes256, the value must hold the tag and, if no initialization vector is given, the nonce that the encryption added",
+          "message": "Zwraca odszyfrowane dane binarne; w przypadku algorytmu uwierzytelnionego, takiego jak aes256, wartość musi zawierać znacznik oraz, jeśli nie podano wektora inicjalizacji, wartość nonce, które dodało szyfrowanie"
         },
         "app.UW9yZQ.expression.ZGVjcnlwdA.arg.0.display_name": {
           "source": "Value",

@@ -59,11 +59,23 @@ public:
         return type;
     }
 
+    //! Returns true if registering the block checks the stack left for it (see qore_exit_block_check_stack())
+    DLLLOCAL bool checksStack() const {
+        return checks_stack;
+    }
+
+    //! Set when the enclosing block is initialized (StatementBlock::chooseExitBlockStackChecks())
+    DLLLOCAL void setChecksStack(bool check) {
+        checks_stack = check;
+    }
+
     DLLLOCAL virtual void parseCommit(QoreProgram* pgm);
 
 private:
     class StatementBlock* code;
     enum obe_type_e type;
+    //! false if another exit block of the enclosing block checks the stack for this one, too
+    bool checks_stack = true;
 
     DLLLOCAL virtual int execImpl(QoreValue& return_value, ExceptionSink* xsink);
     DLLLOCAL virtual int execImpl(RuntimeConfig& rc, QoreValue& return_value, ExceptionSink* xsink);

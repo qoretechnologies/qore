@@ -59,6 +59,18 @@
           "source": "Sets the data serialization option",
           "message": "Nastaví možnost serializace dat"
         },
+        "connection.V2ViU29ja2V0Q2xpZW50.scheme.V2ViU29ja2V0Q29ubmVjdGlvbk9iamVjdA.option.bWF4X21lc3NhZ2Vfc2l6ZQ.desc": {
+          "source": "Maximum incoming WebSocket message size in bytes on HTTP/1.1, HTTP/2, and HTTP/3, also applied to the decompressed payload with `permessage-deflate`; `0` (default) uses the built-in 16 MiB frame limit and the extension's decompression limit",
+          "message": "Maximální velikost příchozí zprávy WebSocket v bajtech přes HTTP/1.1, HTTP/2 a HTTP/3, s `permessage-deflate` platí také pro dekomprimovaná data; `0` (výchozí) používá vestavěný limit rámce 16 MiB a limit dekomprese rozšíření"
+        },
+        "connection.V2ViU29ja2V0Q2xpZW50.scheme.V2ViU29ja2V0Q29ubmVjdGlvbk9iamVjdA.option.bWF4X21lc3NhZ2Vfc2l6ZQ.display_name": {
+          "source": "Maximum message size",
+          "message": "Maximální velikost zprávy"
+        },
+        "connection.V2ViU29ja2V0Q2xpZW50.scheme.V2ViU29ja2V0Q29ubmVjdGlvbk9iamVjdA.option.bWF4X21lc3NhZ2Vfc2l6ZQ.short_desc": {
+          "source": "Maximum incoming WebSocket message size in bytes",
+          "message": "Maximální velikost příchozí zprávy WebSocket v bajtech"
+        },
         "connection.V2ViU29ja2V0Q2xpZW50.scheme.V2ViU29ja2V0Q29ubmVjdGlvbk9iamVjdA.option.cmFpc2VfcGluZ19ldmVudHM.desc": {
           "source": "Raise events for WebSocket pings?",
           "message": "Vyvolávat události pro pingy WebSocket?"

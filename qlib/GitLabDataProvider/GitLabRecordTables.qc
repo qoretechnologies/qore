@@ -35,9 +35,11 @@ public namespace GitLabDataProvider {
     sends what a search asks for: an issue or merge request by state, labels, author, assignee, milestone or
     internal ID, a project or group by visibility, a merge request by source and target branch.
 
-    The date bounds are exact.  GitLab documents \c created_after as "created on or after the given time" and
-    \c created_before as "on or before", so the two carry \c >= and \c <= with their boundaries included, and
-    the predicate is answered by GitLab rather than re-checked here.
+    The creation date bounds are exact.  GitLab documents \c created_after as "created on or after the given time"
+    and \c created_before as "on or before", so the two carry \c >= and \c <= with their boundaries included, and
+    the predicate is answered by GitLab rather than re-checked here.  GitLab does not say if \c last_activity_after
+    and \c last_activity_before include the given time, so \c >= and \c <= on the \c last_activity_at of a project are
+    sent one second wider, and the records are compared again here.
 
     \c search and \c query are GitLab's own loose matches over a title or a name.  They are not predicates,
     so they stay ordinary search options rather than being wired to an operator; a caller who means
@@ -52,13 +54,10 @@ public namespace GitLabDataProvider {
     A CI variable is addressed by its \c key, a branch by its name, a wiki page by its \c slug and a member by
     its \c id, because that is what each of those paths takes.
 
-    @section gitlabrecord_type GitLab Declares a Collection as One Entity
+    @section gitlabrecord_type Record Types of Collections
 
-    GitLab's published description declares the 200 response of every listing it exports as a <b>single</b>
-    entity - \c APIEntitiesIssue rather than an array of it - though the body it returns is an array.  That
-    is an upstream defect, and it is why these tables derive their record type from the response's own fields
-    rather than from an element type there is none of.  Nothing else depends on it: the body really is an
-    array at run time, and that is what the tables read.
+    A listing returns a JSON array. The record type of each table comes from the fields of the array
+    element that GitLab declares for the listing.
 
     @section gitlabrecord_wikis Wiki Pages Are Not Paged
 
@@ -122,6 +121,7 @@ public class GitLabRecordTables {
             "filters": DateFilters + (
                 <RestSchemaRecordFilterInfo>{
                     "field": "state", "operator": DP_SEARCH_OP_EQ, "option": "state", "exact": True,
+                    "special_values": {"all": True},
                 },
                 <RestSchemaRecordFilterInfo>{
                     "field": "iid", "operator": DP_SEARCH_OP_IN, "option": "iids", "multi": True,
@@ -132,6 +132,8 @@ public class GitLabRecordTables {
                 },
                 <RestSchemaRecordFilterInfo>{
                     "field": "milestone", "operator": DP_SEARCH_OP_EQ, "option": "milestone", "exact": True,
+                    # the option takes the title, and the record has an object
+                    "record_field": "milestone.title", "special_values": {"None": False, "Any": False},
                 },
                 <RestSchemaRecordFilterInfo>{
                     "field": "issue_type", "operator": DP_SEARCH_OP_EQ, "option": "issue_type",
@@ -160,9 +162,11 @@ public class GitLabRecordTables {
             "scope_options": ("id",),
             "paging": Paging,
             "search_options": ("state", "search", "scope", "view", "order_by", "sort", "wip"),
+            "neutral_search_options": "view",
             "filters": DateFilters + (
                 <RestSchemaRecordFilterInfo>{
                     "field": "state", "operator": DP_SEARCH_OP_EQ, "option": "state", "exact": True,
+                    "special_values": {"all": True},
                 },
                 <RestSchemaRecordFilterInfo>{
                     "field": "source_branch", "operator": DP_SEARCH_OP_EQ, "option": "source_branch",
@@ -177,6 +181,8 @@ public class GitLabRecordTables {
                 },
                 <RestSchemaRecordFilterInfo>{
                     "field": "milestone", "operator": DP_SEARCH_OP_EQ, "option": "milestone", "exact": True,
+                    # the option takes the title, and the record has an object
+                    "record_field": "milestone.title", "special_values": {"None": False, "Any": False},
                 },
                 <RestSchemaRecordFilterInfo>{
                     "field": "draft", "operator": DP_SEARCH_OP_EQ, "option": "draft", "exact": True,
@@ -209,11 +215,11 @@ public class GitLabRecordTables {
                 },
                 <RestSchemaRecordFilterInfo>{
                     "field": "last_activity_at", "operator": DP_SEARCH_OP_GE,
-                    "option": "last_activity_after", "exact": True,
+                    "option": "last_activity_after", "to_wire": \GitLabRecordTables::oneSecondEarlier(),
                 },
                 <RestSchemaRecordFilterInfo>{
                     "field": "last_activity_at", "operator": DP_SEARCH_OP_LE,
-                    "option": "last_activity_before", "exact": True,
+                    "option": "last_activity_before", "to_wire": \GitLabRecordTables::oneSecondLater(),
                 },
             ),
         };
@@ -403,6 +409,41 @@ public class GitLabRecordTables {
             conventional IDs.
         */
         const RecordActionIds = <RestSchemaRecordActionIds>{};
+    }
+
+    #! Returns the time one second before a point in time
+    private:internal static *date oneSecondEarlier(auto value) {
+        *date d = GitLabRecordTables::getPointInTime(value);
+        return d ? d - 1s : NOTHING;
+    }
+
+    #! Returns the time one second after a point in time
+    private:internal static *date oneSecondLater(auto value) {
+        *date d = GitLabRecordTables::getPointInTime(value);
+        return d ? d + 1s : NOTHING;
+    }
+
+    #! Returns a value as a point in time
+    /** Any value that is not a date or ISO 8601 text with a time zone gives @ref nothing, also text that has this form
+        but is not a date, such as \c "2026-02-30T12:00:00Z": GitLab gets no bound then, and the condition is only
+        evaluated here.
+    */
+    private:internal static *date getPointInTime(auto value) {
+        switch (value.typeCode()) {
+            case NT_DATE:
+                return value.absolute() ? value : NOTHING;
+            case NT_STRING:
+                if (!value.isEncodingValid()
+                    || value !~ /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{1,6})?(Z|[+-]\d\d:\d\d)\z/) {
+                    return;
+                }
+                try {
+                    return date(value);
+                } catch (hash<ExceptionInfo> ex) {
+                    # the text has the form of a date but is not one
+                    return;
+                }
+        }
     }
 }
 }

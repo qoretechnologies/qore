@@ -267,8 +267,8 @@ class RecordingSseHandler inherits ServerSentEventHandler::ServerSentEventHandle
         #! Guards @ref setup_gate so releaseSetupGate() is idempotent
         Mutex gate_lock();
 
-        #! When set, the next HTTP/2 connection releases its stream as the server does when the handler is done
-        bool release_h2_stream = False;
+        #! When set, the next multiplexed connection releases its stream as the server does when the handler is done
+        bool release_stream = False;
 
         #! When set, the next connection is stopped by the handler while it is being registered
         bool stop_on_register = False;
@@ -278,8 +278,8 @@ class RecordingSseHandler inherits ServerSentEventHandler::ServerSentEventHandle
     }
 
     public {
-        #! Set once the stream of the connection has been released (see releaseHttp2StreamOnRegister())
-        bool h2_stream_released = False;
+        #! Set once the stream of the connection has been released (see releaseStreamOnRegister())
+        bool stream_released = False;
 
         #! When set, the next HTTP/3 connection binds this Queue to its QUIC session: it gets a \c {"type":"close"}
         #! entry once the server has processed the close of the session
@@ -311,10 +311,10 @@ class RecordingSseHandler inherits ServerSentEventHandler::ServerSentEventHandle
         {
             AutoLock al(gate_lock);
             setup_gate = NOTHING;
-            release_h2_stream = False;
+            release_stream = False;
             stop_on_register = False;
             setup_done = NOTHING;
-            h2_stream_released = False;
+            stream_released = False;
             session_close_queue = NOTHING;
         }
         if (stale) {
@@ -327,9 +327,9 @@ class RecordingSseHandler inherits ServerSentEventHandler::ServerSentEventHandle
         connection is done, while the SSE response stream stays open; releasing it before the connection is
         registered puts a peer stream reset deterministically after the release.
     */
-    releaseHttp2StreamOnRegister() {
+    releaseStreamOnRegister() {
         AutoLock al(gate_lock);
-        release_h2_stream = True;
+        release_stream = True;
     }
 
     #! Gives the next HTTP/2 or HTTP/3 connection a stream that signals the end of the server's setup of the stream
@@ -388,12 +388,12 @@ class RecordingSseHandler inherits ServerSentEventHandler::ServerSentEventHandle
         bool release;
         {
             AutoLock al(gate_lock);
-            release = release_h2_stream;
-            release_h2_stream = False;
+            release = release_stream;
+            release_stream = False;
         }
         if (release) {
             sock.cleanupHttp2Stream(stream_id);
-            h2_stream_released = True;
+            stream_released = True;
         }
         *Counter done = takeSetupDone();
         if (done) {
@@ -409,9 +409,16 @@ class RecordingSseHandler inherits ServerSentEventHandler::ServerSentEventHandle
     HttpServerAsyncIo::Http3SseStream setupAsyncSseConnectionHttp3(Socket sock, hash<auto> cx, hash<auto> hdr,
             string cid, int session_id, int stream_id, *code<nothing()> wake_callback) {
         *Queue q;
+        bool release;
         {
             AutoLock al(gate_lock);
             q = remove session_close_queue;
+            release = release_stream;
+            release_stream = False;
+        }
+        if (release) {
+            sock.cleanupQuicStream(session_id, stream_id);
+            stream_released = True;
         }
         if (q) {
             # bound before the connection is registered (and the setup gate parks), so before the close notifier
@@ -975,6 +982,10 @@ l50Xb2GWQesIt9k5jF5IOw==
             \testHttp2SseDeregisterOnStreamResetBeforeListener());
         addTestCase("H2 SSE connection is deregistered when the stream is reset after the handler is done",
             \testHttp2SseDeregisterOnStreamResetAfterHandler());
+        addTestCase("H2 SSE stream reset after its release and before the close notifier registers is not lost",
+            \testHttp2SseDeregisterOnReleasedStreamReset());
+        addTestCase("H3 SSE stream reset after its release and before the close notifier registers is not lost",
+            \testHttp3SseDeregisterOnReleasedStreamReset());
         addTestCase("H3 SSE stream reset before the close notifier registers is not lost",
             \testHttp3SseDeregisterOnStreamResetBeforeListener());
         addTestCase("H3 SSE connection is deregistered when its QUIC session closes before the close notifier is "
@@ -1794,10 +1805,19 @@ l50Xb2GWQesIt9k5jF5IOw==
 
         @note This does not replace @ref runSseDeregisterOnStreamResetFlow(): that covers the
         common ordering where the notifier is registered first.
+
+        @param label the label of the assertions
+        @param proto the protocol: \c "h2" or \c "h3"
+        @param url the URL of the server's listener for the protocol
+        @param release the handler releases the stream before the connection is registered, so that the server has no
+        record of the reset when the notifier is registered: the stream is only closed
     */
     private runSseDeregisterOnStreamResetBeforeListenerFlow(string label, string proto,
-            string url) {
+            string url, bool release = False) {
         handler.reset();
+        if (release) {
+            handler.releaseStreamOnRegister();
+        }
         handler.armSetupGate();
         # never leave the parked setup thread stranded, even if an assertion throws
         on_exit handler.releaseSetupGate();
@@ -1810,6 +1830,8 @@ l50Xb2GWQesIt9k5jF5IOw==
 
         assertEq(0, handler.registered.waitForZero(SseTestTimeout),
             label + ": connection should register on server");
+
+        assertEq(release, handler.stream_released, label + ": the handler has released the stream");
 
         # the setup thread is parked, so no close notifier is registered for this stream yet
         stream.cancel();
@@ -1835,7 +1857,7 @@ l50Xb2GWQesIt9k5jF5IOw==
     */
     private runSseDeregisterOnStreamResetAfterHandlerFlow(string label, string url) {
         handler.reset();
-        handler.releaseHttp2StreamOnRegister();
+        handler.releaseStreamOnRegister();
 
         HttpClientIo::HttpClientConnectionManager mgr = makeManager("h2");
         on_exit delete mgr;
@@ -1845,7 +1867,7 @@ l50Xb2GWQesIt9k5jF5IOw==
 
         assertEq(0, handler.registered.waitForZero(SseTestTimeout),
             label + ": connection should register on server");
-        assertTrue(handler.h2_stream_released, label + ": the stream was released before the connection registered");
+        assertTrue(handler.stream_released, label + ": the stream was released before the connection registered");
 
         stream.cancel();
 
@@ -2144,5 +2166,17 @@ l50Xb2GWQesIt9k5jF5IOw==
         runSseDeregisterOnStreamResetBeforeListenerFlow(
             "H3 SSE stream-reset-before-listener deregister", "h3",
             sprintf("https://127.0.0.1:%d", h3_port));
+    }
+
+    testHttp2SseDeregisterOnReleasedStreamReset() {
+        runSseDeregisterOnStreamResetBeforeListenerFlow(
+            "H2 SSE stream-reset-before-listener deregister", "h2",
+            sprintf("https://127.0.0.1:%d", h2_port), True);
+    }
+
+    testHttp3SseDeregisterOnReleasedStreamReset() {
+        runSseDeregisterOnStreamResetBeforeListenerFlow(
+            "H3 SSE stream-reset-before-listener deregister", "h3",
+            sprintf("https://127.0.0.1:%d", h3_port), True);
     }
 }

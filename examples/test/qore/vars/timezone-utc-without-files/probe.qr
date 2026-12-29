@@ -1,0 +1,159 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# Child of timezone-utc-without-files.qtest: probe.qr <action> <directory> [<argument>...]
+#
+# The zoneinfo directory is set to <directory> ("system" leaves the system's) before any region is used; a region that
+# was loaded once is cached, so that every directory needs a process of its own.  Each result is printed on a line
+# "<region>|<name>|<value>".
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+
+#! a region that needs a zoneinfo file, to tell if there are any
+const FilesRegion = "Europe/Prague";
+
+#! code that uses time zones in a Program of its own
+const ZoneCode = "
+string sub zone() {
+    TimeZone t = TimeZone::get();
+    # a date literal and a date made at run time
+    return sprintf(\"%s %d %s, %s\", t.region(), t.UTCOffset(), 2026-07-01T12:00:00.format(\"HH:mm:SS Z z\"),
+        date(\"2026-07-01T12:00:00\").format(\"HH:mm:SS Z z\"));
+}
+sub set_region(string r) { TimeZone::setRegion(r); }
+string sub region(string r) { return (new TimeZone(r)).region(); }
+string sub restore(binary b) {
+    auto v = Serializable::deserialize(b);
+    return (v.typeCode() == NT_DATE ? v.info().zone : v).region();
+}
+";
+
+sub out(string region, string name, auto value) {
+    printf("%s|%s|%s\n", region, name, value.typeCode() == NT_STRING ? value : sprintf("%y", value));
+}
+
+#! returns the result of the code or its error
+string sub attempt(code c) {
+    try {
+        auto v = c();
+        return v.typeCode() == NT_STRING ? v : sprintf("%y", v);
+    } catch (hash<ExceptionInfo> ex) {
+        return sprintf("%s: %s", ex.err, ex.desc);
+    }
+}
+
+Program sub get_program(int po = 0, string directive = "") {
+    Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS | po);
+    p.parse(directive + ZoneCode, "zone code");
+    return p;
+}
+
+#! everything that a zone shows
+sub facts(string region) {
+    TimeZone t(region);
+    out(region, "region", t.region());
+    out(region, "offset", t.UTCOffset());
+    out(region, "dst", t.hasDST());
+
+    # abbreviations and offsets in the past, summer and winter, and the far future
+    foreach string text in ("1800-01-01", "1970-01-01", "2026-01-01", "2026-07-01", "3000-07-01") {
+        date d = t.date(text + "T12:00:00.123456");
+        out(region, "abbreviation " + text, d.currentZoneName());
+        out(region, "format " + text, d.format("YYYY-MM-DD HH:mm:SS.us Z z"));
+        out(region, "epoch " + text, get_epoch_microseconds(d));
+    }
+    date d = t.date("2026-07-01T12:00:00.123456");
+    out(region, "info", d.info() - "zone");
+
+    # equality: with a zone of the same region, the zones of the other regions and the offset zone
+    out(region, "same object", t == t);
+    out(region, "zone of the same region", t == new TimeZone(region));
+    foreach string other in ("UTC", "Etc/UTC", "GMT") {
+        date d1 = (new TimeZone(other)).date("2026-07-01T12:00:00.123456");
+        out(region, "date equals date in " + other, d == d1);
+        out(region, "date identical to date in " + other, d === d1);
+        out(region, "difference to date in " + other, get_duration_microseconds(d - d1));
+    }
+    date d0 = (new TimeZone(0)).date("2026-07-01T12:00:00.123456");
+    out(region, "date equals date in offset zone", d == d0);
+
+    # serialization
+    binary data = t.serialize();
+    out(region, "serialized zone", data.toHex());
+    auto restored = Serializable::deserialize(data);
+    out(region, "restored zone", (restored.region(), restored.UTCOffset(), restored.hasDST()));
+    data = Serializable::serialize(d);
+    out(region, "serialized date", data.toHex());
+    date rd = Serializable::deserialize(data);
+    out(region, "restored date", (rd === d, rd.info().zone.region(), rd.currentZoneName()));
+
+    # every other way to the region
+    Program p = get_program();
+    p.callFunction("set_region", region);
+    out(region, "TimeZone::setRegion()", p.callFunction("zone"));
+    p = get_program();
+    p.setTimeZoneRegion(region);
+    out(region, "Program::setTimeZoneRegion()", p.callFunction("zone"));
+    p = get_program(0, "%set-time-zone " + region + "\n");
+    out(region, "%set-time-zone", p.callFunction("zone"));
+}
+
+string action = shift ARGV;
+string dir = shift ARGV;
+if (dir != "system") {
+    # a debug-build hook
+    call_function("dbg_tz_set_zoneinfo_root", dir);
+}
+
+switch (action) {
+    case "facts":
+        map facts($1), ARGV;
+        # last, as nothing may be loaded before
+        out("-", "files", attempt(sub () { new TimeZone(FilesRegion); }) !~ /TZINFO-ERROR/);
+        break;
+
+    # regions, also through data and in restricted code, or their errors
+    case "regions": {
+        foreach string region in (ARGV) {
+            out(region, "TimeZone", attempt(auto sub () {
+                TimeZone t(region);
+                date d = t.date("2026-07-01T12:00:00");
+                return t.region() + " " + d.format("Z z");
+            }));
+            out(region, "TimeZone::setRegion()", attempt(auto sub () {
+                Program p = get_program();
+                p.callFunction("set_region", region);
+                return p.callFunction("zone");
+            }));
+            out(region, "Program::setTimeZoneRegion()", attempt(auto sub () {
+                Program p = get_program();
+                p.setTimeZoneRegion(region);
+                return p.callFunction("zone");
+            }));
+        }
+        break;
+    }
+
+    # restricted code, with nothing loaded by other code before; the data is that of the parent
+    case "restricted": {
+        Program p = get_program(PO_NO_FILESYSTEM);
+        string region = shift ARGV;
+        out(region, "TimeZone", attempt(auto sub () { return p.callFunction("region", region); }));
+        out(region, "restored", attempt(auto sub () {
+            return map p.callFunction("restore", parse_hex_string($1)), ARGV;
+        }));
+        break;
+    }
+
+    # modules with a time zone in a constant
+    case "modules": {
+        foreach string mod in (ARGV) {
+            out(mod, "loaded", attempt(auto sub () {
+                load_module(mod);
+                return exists get_module_hash(){mod};
+            }));
+        }
+        break;
+    }
+}

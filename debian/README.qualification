@@ -153,7 +153,7 @@ The same optional signed APT settings above supply dependency backports. The
 helper checks the distribution/version, installs real older artifacts before
 upgrading, runs the installed runtime tests after upgrade, and validates a
 minimal installation without Recommends before installing test dependencies.
-It runs all four autopkgtests, then uses dpkg to coinstall the exact supplied
+It runs all five autopkgtests, then uses dpkg to coinstall the exact supplied
 artifacts with dependencies checked and version downgrades refused. This also
 handles rebuilt artifacts whose version already exists in the testing archive.
 Debug packages (.ddeb and -dbgsym.deb) are included in coinstallation, file

@@ -25,17 +25,17 @@
 %requires qore >= 2.0
 %modern
 
-%requires(reexport) DataProvider >= 3.31
+%requires(reexport) DataProvider >= 3.68
 %requires(reexport) LlamaParseRestClient
 %requires(reexport) RestSchemaActions
-%requires OpenApi3
+%requires OpenApi3 >= 1.17
 %requires RestClientIo
 %requires Mime
 
 module LlamaParseDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.2";
+    version = "1.4";
     desc = "user module providing a data provider API for LlamaParse extraction";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -234,9 +234,8 @@ string markdown = (map $1.markdown, result.markdown.pages).join("\n\n");
     exported and why, and @ref LlamaParseDataProvider::LlamaParseSchema "LlamaParseSchema" for the
     pinned document's provenance.
 
-    Two actions are hand-written, because neither can be generated: \c upload-file sends a
-    \c multipart/form-data body, which the schema-driven layer does not support, and
-    \c parse-document waits for its result.
+    The hand-written \c upload-file action accepts a local file path or in-memory data.  The
+    \c parse-document action waits for the parse result.
 
     @section llamaparsedataproviderregions Regions
 
@@ -250,6 +249,16 @@ string markdown = (map $1.markdown, result.markdown.pages).join("\n\n");
     (lazy-loaded via the @c "llama-parse" chunker strategy).
 
     @section LlamaParseDataProviderRelnotes Release Notes
+
+    @subsection LlamaParseDataProviderv1_4 LlamaParseDataProvider v1.4
+    - calling \c setLogger() on a data provider now also forwards the logger to the underlying REST client(s)
+      (<a href="https://github.com/qoretechnologies/qore/issues/10282">issue 10282</a>)
+    - credentials in the fields of action options are declared as sensitive (see @ref dataprovider_sensitive_entries)
+
+    @subsection LlamaParseDataProviderv1_3_1 LlamaParseDataProvider v1.3.1
+    - fixed the paths of the requests of the \c parse-document and \c upload-file actions of a data provider that is
+      created with the default \c url option: it ended in \c /api/parsing, to which the paths of the API were added; that
+      ending is also removed from another \c url
 
     @subsection LlamaParseDataProviderv1_2 LlamaParseDataProvider v1.2
     - the actions of the module are registered in one list with

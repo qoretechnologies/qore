@@ -59,6 +59,10 @@ extern QoreClass* QC_EVENTNOTIFIER;
 // Http2PollOperationPriv implementation
 // ============================================================
 
+void Http2PollOperationPriv::refuseStream(int32_t stream_id, ExceptionSink* xsink) {
+    qore_socket_object_private(sock).resetHttp2StreamAsync(stream_id, NGHTTP2_REFUSED_STREAM, xsink);
+}
+
 Http2PollOperationPriv::Http2PollOperationPriv(QoreObject* self, QoreSocketObject* sock,
         SocketPollOperationBase* initial_op, QoreObject* initial_op_obj, bool headers_only)
     : SocketPollOperationBase(self),
@@ -105,6 +109,9 @@ QoreHashNode* Http2PollOperationPriv::continuePoll(ExceptionSink* xsink) {
     // the references of the registrations that end in this step, released after op_lock; an exception of a destructor
     // that this runs is reported as unhandled, as it is no error of the connection
     ReleasedRegistrations released;
+    // the streams of the bodies that end in this step are released after op_lock too (qore#9742); an exception of a
+    // destructor that this runs is discarded, as with HTTP/3
+    QuicReleaseScope release_scope;
     AutoLocker al(op_lock);
     // take the results of watched responses written in this cycle on every exit, while op_lock is held; responses
     // are also written by the socket's enqueue operations, whose results are taken in the next cycle, which the
@@ -192,6 +199,9 @@ void Http2PollOperationPriv::abort(ExceptionSink* xsink) {
     // the operation is closed, which is final, no step of the operation continues the inner operation, and no
     // method of the operation uses it.  The I/O thread can therefore complete the closed operation, and deliver its
     // result, before the inner operation is aborted (before it releases the socket and resets its stream).
+    // The streams of the bodies that the session still sends are released once other threads that abort the operation
+    // do not wait for this one any more (qore#9742)
+    QuicReleaseScope release_scope;
     ReferenceHolder<SocketPollOperationBase> inner(xsink);
     // the persistent-session close-delivery binding, captured and cleared under op_lock and released after it
     // (op_lock is non-recursive — mirrors deregisterPersistentSessionQueue())
@@ -571,6 +581,7 @@ QoreHashNode* Http2PollOperationPriv::continueReadPoll(ReleasedRegistrations& re
             poll_info = nullptr;
             return nullptr;
         }
+        qore_socket_object_private(sock).finishIdleReadPass(*poll_info);
         // Inner op needs more polling
         return poll_info.release();
     }
@@ -625,7 +636,9 @@ QoreHashNode* Http2PollOperationPriv::continueReadPoll(ReleasedRegistrations& re
 
         // Return POLLIN on the socket to wait for new data, and preserve any
         // readiness needed by the pending outbound flush.
-        return getSocketPollInfoHash(xsink, SOCK_POLLIN | flush_events);
+        poll_info = getSocketPollInfoHash(xsink, SOCK_POLLIN | flush_events);
+        qore_socket_object_private(sock).finishIdleReadPass(*poll_info);
+        return poll_info.release();
     }
 
     // not reached: a read that ended without its goal has closed the connection above
@@ -750,6 +763,7 @@ void Http2PollOperationPriv::endStream(int32_t stream_id, StreamQueueInfo& info,
     pushStreamEnd(stream_id, info, complete, reason, &end_xsink);
     end_xsink.clear();
     if (info.frame_state) {
+        info.frame_state->noteEndPushed();
         // a send that waits for the client ends, also if the client ended the stream without a close frame
         info.frame_state->notifyPeerEnd();
     }
@@ -763,7 +777,8 @@ void Http2PollOperationPriv::setClosed(ReleasedRegistrations& released, const ch
 }
 
 void Http2PollOperationPriv::registerStreamQueue(int32_t stream_id, Queue* queue,
-        QoreObject* queue_obj, QoreEventNotifier* notifier, QoreObject* notifier_obj, bool request_body) {
+        QoreObject* queue_obj, QoreEventNotifier* notifier, QoreObject* notifier_obj, bool request_body,
+        ReleasedRegistrations& released) {
     // owns the references until the registration is queued
     NewRegistration reg{{queue, queue_obj, notifier, notifier_obj, {}, request_body}};
 
@@ -832,8 +847,7 @@ void Http2PollOperationPriv::registerStreamQueue(int32_t stream_id, Queue* queue
         }
     }
     if (closed) {
-        // the references are released without the lock when this returns, as the release of a Queue or a notifier can
-        // run any code (qore#9678)
+        // the references are released after the lock and after QoreRegisteredStore unpins self (qore#9678, qore#9767)
         endStream(stream_id, reg.info, "the connection was closed");
         if (notifier) {
             notifier->notify();
@@ -841,6 +855,8 @@ void Http2PollOperationPriv::registerStreamQueue(int32_t stream_id, Queue* queue
         if (request_body && session) {
             session->releaseStreamBodyConsumer(stream_id);
         }
+        released.add() = std::move(reg.info);
+        reg.queued = true;
         return;
     }
 
@@ -855,7 +871,7 @@ void Http2PollOperationPriv::registerStreamQueue(int32_t stream_id, Queue* queue
 }
 
 void Http2PollOperationPriv::registerStreamFrameState(int32_t stream_id, Queue* queue,
-        QoreObject* queue_obj) {
+        QoreObject* queue_obj, ReleasedRegistrations& released) {
     // owns the references until the registration is queued
     NewRegistration reg{{queue, queue_obj}};
 
@@ -911,7 +927,31 @@ void Http2PollOperationPriv::registerStreamFrameState(int32_t stream_id, Queue* 
     // Feed the data that the session has already before the registration can be seen: from then on the frame state is
     // used under op_lock only, and nothing follows the end of the stream.  Data that comes later is still in the
     // session when the I/O thread applies the registration.
+    //
+    // The transport takes the stream's data only as fast as the handler takes its messages: from here on, the stream
+    // credit of the data is granted by the frame state's hook as the messages are taken (and in advance for a message
+    // in progress, within the connection's budget).  The data buffered before was credited when it arrived, so it is
+    // fed before the hook is installed.
     ExceptionSink xsink;
+    if (session) {
+        size_t credited = session->setStreamCreditByHook(stream_id);
+        while (credited) {
+            SimpleRefHolder<BinaryNode> data(session->takeStreamData(stream_id, credited, &xsink, false));
+            xsink.clear();
+            if (!data || data->empty()) {
+                break;
+            }
+            credited -= std::min(credited, data->size());
+            frame_state->feedData(data->getPtr(), data->size());
+        }
+        frame_state->setConsumeHook(std::make_shared<HttpStreamConsumeHook<Http2Session, int32_t>>(
+            session->weak_from_this(), stream_id, sock->getIoIdentityHash(), session->getWebSocketAdvanceBudget()));
+        // the messages that wait for the handler are bounded too: their number, by the stream's window; the drain
+        // resumes the frame state when the handler has taken a message, which wakes the I/O thread
+        frame_state->setMessageBound(session->getSettings().initial_window_size
+            / WebSocketStreamFrameState::WaitingMessageCost,
+            std::make_shared<HttpStreamQueueRoomListener>(sock->getIoIdentityHash()));
+    }
     while (session) {
         bool credit_due;
         SimpleRefHolder<BinaryNode> data(session->takeStreamData(stream_id, 0, &xsink, true, &credit_due));
@@ -939,7 +979,7 @@ void Http2PollOperationPriv::registerStreamFrameState(int32_t stream_id, Queue* 
         }
     }
     if (closed) {
-        // without the lock, and the references are released when this returns, as in registerStreamQueue()
+        // released after the lock and after QoreRegisteredStore unpins self, as in registerStreamQueue()
         // the data that came since then.  After the operation's end, the answers to control frames in it are not sent
         if (session) {
             SimpleRefHolder<BinaryNode> rest(session->takeStreamData(stream_id, 0, &xsink, false));
@@ -949,6 +989,8 @@ void Http2PollOperationPriv::registerStreamFrameState(int32_t stream_id, Queue* 
             xsink.clear();
         }
         frame_state->pushCloseSentinel();
+        released.add() = std::move(reg.info);
+        reg.queued = true;
     }
 
     // Wake the I/O thread so it applies the pending registration and sends the answers; without a registration there
@@ -962,6 +1004,11 @@ void Http2PollOperationPriv::registerStreamFrameState(int32_t stream_id, Queue* 
 void Http2PollOperationPriv::setStreamWebSocketMessageLimit(int32_t stream_id, size_t size) {
     // Registrations move from the pending queue to the active map in continuePoll(), under these locks in order.
     AutoLocker op(op_lock);
+    // the connection's budget is twice the largest message limit of its streams (op_lock, then the session's lock,
+    // then the budget's, as in drainStreamQueues())
+    if (session) {
+        session->getWebSocketAdvanceBudget()->noteLimit(size ? size : WS_DEFAULT_MAX_FRAME_SIZE);
+    }
     AutoLocker pending(sq_lock);
     for (auto it = pending_stream_registrations.rbegin(); it != pending_stream_registrations.rend(); ++it) {
         if (it->first == stream_id && it->second.frame_state) {
@@ -1028,8 +1075,13 @@ void Http2PollOperationPriv::deliverPersistentSessionClose(ReleasedRegistrations
     // stream ID in data_ready_streams makes the controller dispatch
     // onStreamData() for it on a worker, where the Qore-side listener consults
     // isStreamPeerClosed() and tears the stream down.  Without this the reset
-    // would be dropped whenever no persistent-session Queue is bound.
+    // would be dropped whenever no persistent-session Queue is bound.  Only a watched stream has an owner to wake; one
+    // that starts to watch later learns of the reset from the session, which keeps its record until the request's
+    // dispatch has ended (watchStream()).
     for (int32_t stream_id : resets) {
+        if (!watched_streams.count(stream_id)) {
+            continue;
+        }
         peer_closed_streams.insert(stream_id);
         if (std::find(data_ready_streams.begin(), data_ready_streams.end(), stream_id)
                 == data_ready_streams.end()) {
@@ -1197,6 +1249,10 @@ void Http2PollOperationPriv::drainStreamQueues(ReleasedRegistrations& released, 
                 ++drain_count;
             }
         }
+        // a frame state whose decoding waited for the handler to take a message goes on if the queue has room
+        if (info.frame_state && info.frame_state->isPaused()) {
+            drain_count += info.frame_state->resume();
+        }
         const size_t max_value = !info.frame_state && info.queue->getMax() > 0 ? H2_QUEUE_VALUE_SIZE : 0;
         while (!full) {
             BinaryNode* data = qore_socket_object_private(sock).readHttp2StreamDataForAsyncPoll(stream_id, max_value,
@@ -1307,6 +1363,15 @@ void Http2PollOperationPriv::drainStreamQueues(ReleasedRegistrations& released, 
             // connection) ends with an error, so its consumer cannot take the part it received for the complete
             // one.  The operation's session tells which it is, also when another thread has closed the
             // socket since the data was taken
+            // A WebSocket stream that the client ended while decoding waits for its handler to take a message keeps
+            // its registration: the frames that wait are decoded as the handler takes messages (above), with the
+            // bound on their number, and the end follows the last of them.  Those of a stream that was reset, or
+            // whose connection ended, are dropped with the registration (endStream())
+            if (info.frame_state && info.frame_state->isPaused() && sock->isOpen()
+                    && !qore_socket_object_private(sock).isHttp2StreamResetForAsyncPoll(stream_id)) {
+                info.frame_state->noteEndWhileWaiting();
+                continue;
+            }
             endStream(stream_id, info, sock->isOpen() ? "the stream was closed" : "the connection was closed");
             // Also mark as data-ready so the handler wakes up for the sentinel
             if (std::find(data_ready_streams.begin(), data_ready_streams.end(),
@@ -1598,14 +1663,69 @@ bool Http2PollOperationBase::isClosed() [flags=RET_VALUE_ONLY] {
     stream is gone.  They are notified through \c onStreamData() instead and use
     this predicate to distinguish a transport teardown from a data wakeup.
 
+    The connection keeps the record of a reset until the request on the stream has been handled; a caller that needs it
+    longer watches the stream (@ref watchStream()).
+
     @param stream_id the HTTP/2 stream ID
 
-    @return True if the stream was reset by the peer or the connection is closed
+    @return True if the stream was reset by the peer, if it is watched and was closed already when that began, or if the
+    connection is closed
 
     @since %Qore 3.0
 */
 bool Http2PollOperationBase::isStreamPeerClosed(int stream_id) [flags=RET_VALUE_ONLY] {
     return priv->isStreamPeerClosed((int32_t)stream_id);
+}
+
+//! Starts to watch a stream for a reset by the peer
+/** When the peer resets a watched stream, the stream is reported with the streams that have data (\c onStreamData()),
+    and @ref isStreamPeerClosed() returns @ref True for it until @ref unwatchStream() is called, also after the request
+    on the stream has been handled.  A reset that came before is recorded as well, and so is a stream that is closed
+    already.
+
+    Every watched stream must be released with @ref unwatchStream().
+
+    @param stream_id the HTTP/2 stream ID
+
+    @since %Qore 3.0
+*/
+nothing Http2PollOperationBase::watchStream(int stream_id) {
+    priv->watchStream((int32_t)stream_id);
+}
+
+//! Ends @ref watchStream() and removes the record of a reset of the stream
+/** Does nothing if the stream is not watched.
+
+    @param stream_id the HTTP/2 stream ID
+
+    @since %Qore 3.0
+*/
+nothing Http2PollOperationBase::unwatchStream(int stream_id) {
+    priv->unwatchStream((int32_t)stream_id);
+}
+
+//! Returns the number of the watched streams whose end has been recorded (for diagnostics)
+/** @return the number of the records that @ref unwatchStream() has not removed yet
+
+    @since %Qore 3.0
+*/
+int Http2PollOperationBase::getPeerClosedStreamCount() [flags=RET_VALUE_ONLY] {
+    return (int64)priv->getPeerClosedStreamCount();
+}
+
+//! Ends the stream of a request that the server has not processed
+/** Sends \c RST_STREAM with \c REFUSED_STREAM, which tells the client that it can send the request again (RFC 9113
+    section 8.7), and releases the stream as @ref Socket::resetHttp2Stream().  Does nothing if the stream or the
+    connection is gone.
+
+    @param stream_id the HTTP/2 stream ID
+
+    @throw HTTP2-ERROR the frame cannot be submitted
+
+    @since %Qore 3.0
+*/
+nothing Http2PollOperationBase::refuseStream(int stream_id) {
+    priv->refuseStream((int32_t)stream_id, xsink);
 }
 
 //! Returns True if no more data of the given stream can arrive
@@ -1897,6 +2017,13 @@ nothing Http2PollOperationBase::continueReading() {
 nothing Http2PollOperationBase::registerStreamQueue(int stream_id,
         Queue[Queue] queue, *EventNotifier[QoreEventNotifier] notifier,
         bool request_body = False) [flags=NAMED_ARGS] {
+    // if the operation is already closed, the references are released after the pin of a registered operation
+    Http2PollOperationPriv::ReleasedRegistrations released(xsink);
+    // a store in an object that a process-wide registration accepted is checked and marked (qore#6948, qore#9767)
+    QoreRegisteredStore rs(self);
+    if (rs.check(args, "register a stream queue with", xsink)) {
+        return QoreValue();
+    }
     // a bounded Queue is supported: the I/O thread never waits for room in it, and the stream's data stays in the
     // stream, without stream credit, until the Queue has room (issue #5859)
     // Transfer the Queue ref from the ReferenceHolder to the C++ priv
@@ -1914,7 +2041,7 @@ nothing Http2PollOperationBase::registerStreamQueue(int stream_id,
     }
 
     priv->registerStreamQueue(static_cast<int32_t>(stream_id), queue_ptr,
-        const_cast<QoreObject*>(obj_queue), notifier_ptr, notifier_obj_ptr, request_body);
+        const_cast<QoreObject*>(obj_queue), notifier_ptr, notifier_obj_ptr, request_body, released);
 }
 
 //! Binds a Queue to receive the persistent-session close signal for this connection
@@ -1983,6 +2110,13 @@ nothing Http2PollOperationBase::deregisterPersistentSessionQueue() {
 */
 nothing Http2PollOperationBase::registerStreamFrameState(int stream_id,
         Queue[Queue] queue) [flags=NAMED_ARGS] {
+    // if the operation is already closed, the references are released after the pin of a registered operation
+    Http2PollOperationPriv::ReleasedRegistrations released(xsink);
+    // a store in an object that a process-wide registration accepted is checked and marked (qore#6948, qore#9767)
+    QoreRegisteredStore rs(self);
+    if (rs.check(args, "register a stream frame state with", xsink)) {
+        return QoreValue();
+    }
     // Transfer the Queue ref from the ReferenceHolder to the C++ priv.
     // The WebSocketStreamFrameState destructor derefs the Queue when the
     // stream is torn down; no separate deref in StreamQueueInfo cleanup.
@@ -1991,7 +2125,7 @@ nothing Http2PollOperationBase::registerStreamFrameState(int stream_id,
     const_cast<QoreObject*>(obj_queue)->ref();
 
     priv->registerStreamFrameState(static_cast<int32_t>(stream_id), queue_ptr,
-        const_cast<QoreObject*>(obj_queue));
+        const_cast<QoreObject*>(obj_queue), released);
 }
 
 //! Sets the incoming WebSocket message size limit for one registered CONNECT stream before accepting it

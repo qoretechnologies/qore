@@ -39,9 +39,9 @@ OP_COMMON
 protected:
     const QoreTypeInfo* ti = nullptr;
 
-    DLLLOCAL virtual int parseInitImpl(QoreValue& val, QoreParseContext& parse_context);
+    DLLLOCAL virtual int parseInitImpl(QoreValue& val, QoreParseContext& parse_context) override;
 
-    DLLLOCAL virtual QoreValue evalImpl(bool& needs_deref, ExceptionSink* xsink) const;
+    DLLLOCAL virtual QoreValue evalImpl(bool& needs_deref, ExceptionSink* xsink) const override;
 
     DLLLOCAL int parseInitIntern(const char* name, QoreParseContext& parse_context) {
         // turn off "reference ok" and "return value ignored" flags
@@ -83,7 +83,7 @@ protected:
         return err;
     }
 
-    DLLLOCAL virtual const QoreTypeInfo* getTypeInfo() const {
+    DLLLOCAL virtual const QoreTypeInfo* getTypeInfo() const override {
         return ti;
     }
 
@@ -92,17 +92,17 @@ public:
             : QoreSingleExpressionOperatorNode<LValueOperatorNode>(loc, exp), ti(0) {
     }
 
-    DLLLOCAL virtual bool hasEffect() const {
+    DLLLOCAL virtual bool hasEffect() const override {
         return true;
     }
 
-    DLLLOCAL virtual QoreOperatorNode* copyBackground(ExceptionSink* xsink) const {
+    DLLLOCAL virtual QoreOperatorNode* copyBackground(ExceptionSink* xsink) const override {
         return copyBackgroundExplicit<QorePostIncrementOperatorNode>(xsink);
     }
 
 public:
     //! takes a value out of the lvalue or counts: see LValueOperatorNode::storesValue()
-    DLLLOCAL virtual bool storesValue() const {
+    DLLLOCAL virtual bool storesValue() const override {
         return false;
     }
 };

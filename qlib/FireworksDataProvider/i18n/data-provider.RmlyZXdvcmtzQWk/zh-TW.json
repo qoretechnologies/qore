@@ -612,8 +612,8 @@
           "message": "濾鏡"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1hdWRpdC1sb2dz.option.ZmlsdGVy.short_desc": {
-          "source": "Optional",
-          "message": "選填"
+          "source": "Unused but required to use existing ListRequest functionality",
+          "message": "未使用，但為使用現有 ListRequest 功能所必需"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1hdWRpdC1sb2dz.option.ZmlsdGVy.desc": {
           "source": "Filter the results using the [Fireworks filter syntax](https://docs.fireworks.ai/api-reference/list-models).",
@@ -624,8 +624,8 @@
           "message": "排序依據"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1hdWRpdC1sb2dz.option.b3JkZXJCeQ.short_desc": {
-          "source": "Unused",
-          "message": "未使用"
+          "source": "Unused but required to use existing ListRequest functionality",
+          "message": "未使用，但為使用現有 ListRequest 功能所必需"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1hdWRpdC1sb2dz.option.b3JkZXJCeQ.desc": {
           "source": "Order results by supported resource fields, for example `name`.",
@@ -642,6 +642,30 @@
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1hdWRpdC1sb2dz.option.cmVhZE1hc2s.desc": {
           "source": "The fields to be returned in the response. If empty or \"*\", all fields will be returned.",
           "message": "回應中要返回的欄位。若為空或 \"*\"，將返回所有欄位。"
+        },
+        "app.RmlyZXdvcmtzQWk.action.bGlzdC1hdWRpdC1sb2dz.option.dmVyc2lvbg.display_name": {
+          "source": "Version",
+          "message": "版本"
+        },
+        "app.RmlyZXdvcmtzQWk.action.bGlzdC1hdWRpdC1sb2dz.option.dmVyc2lvbg.short_desc": {
+          "source": "The audit log version to read",
+          "message": "要讀取的稽核日誌版本"
+        },
+        "app.RmlyZXdvcmtzQWk.action.bGlzdC1hdWRpdC1sb2dz.option.dmVyc2lvbg.desc": {
+          "source": "The audit log version to read. Defaults to VERSION_UNSPECIFIED. Any other\nvalue is rejected with INVALID_ARGUMENT. A page_token can only be used\nwith the version that issued it, except that VERSION_UNSPECIFIED\ncontinues a V2 read; a mismatch is rejected with INVALID_ARGUMENT.\n\n - VERSION_UNSPECIFIED: The account's default version.\n - V1: The original audit log format, with RPC method names such as\n`CreateDeployment`. Requires audit logs to be enabled for the account;\notherwise PERMISSION_DENIED.\n - V2: Canonical audit events, with `event_type` names such as\n`deployment.created` and the `api_key_id` and `target_api_key_id`\nfields, which can also be filtered on. Returns UNIMPLEMENTED when\nversion 2 is not yet available.",
+          "message": "要讀取的稽核日誌版本。預設為 VERSION_UNSPECIFIED。任何其他\n值都會以 INVALID_ARGUMENT 拒絕。page_token 只能與\n發出它的版本搭配使用，但 VERSION_UNSPECIFIED 可\n接續 V2 的讀取；不相符時會以 INVALID_ARGUMENT 拒絕。\n\n - VERSION_UNSPECIFIED：帳戶的預設版本。\n - V1：原始的稽核日誌格式，使用 RPC 方法名稱，例如\n`CreateDeployment`。帳戶必須啟用稽核日誌；\n否則傳回 PERMISSION_DENIED。\n - V2：標準稽核事件，使用 `event_type` 名稱，例如\n`deployment.created`，並包含 `api_key_id` 和 `target_api_key_id`\n欄位，也可依這些欄位篩選。當版本 2 尚不可用時，\n傳回 UNIMPLEMENTED。"
+        },
+        "app.RmlyZXdvcmtzQWk.action.bGlzdC1hdWRpdC1sb2dz.option.dmVyc2lvbg.allowed-value.c3RyaW5nOlZFUlNJT05fVU5TUEVDSUZJRUQ.display_name": {
+          "source": "VERSION_UNSPECIFIED",
+          "message": "VERSION_UNSPECIFIED"
+        },
+        "app.RmlyZXdvcmtzQWk.action.bGlzdC1hdWRpdC1sb2dz.option.dmVyc2lvbg.allowed-value.c3RyaW5nOlYx.display_name": {
+          "source": "V1",
+          "message": "V1"
+        },
+        "app.RmlyZXdvcmtzQWk.action.bGlzdC1hdWRpdC1sb2dz.option.dmVyc2lvbg.allowed-value.c3RyaW5nOlYy.display_name": {
+          "source": "V2",
+          "message": "V2"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1iYXRjaC1pbmZlcmVuY2Utam9icw.display_name": {
           "source": "List batch inference jobs",
@@ -879,6 +903,30 @@
           "source": "Top-p sampling parameter, typically between 0 and 1.",
           "message": "Top-p 採樣參數，通常介於 0 和 1 之間。"
         },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWJhdGNoLWluZmVyZW5jZS1qb2I.option.aW5mZXJlbmNlRW5kcG9pbnQ.display_name": {
+          "source": "Inference endpoint",
+          "message": "推論端點"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWJhdGNoLWluZmVyZW5jZS1qb2I.option.aW5mZXJlbmNlRW5kcG9pbnQ.short_desc": {
+          "source": "The inference API endpoint used for every row in this job",
+          "message": "此作業中每一列所使用的推論 API 端點"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWJhdGNoLWluZmVyZW5jZS1qb2I.option.aW5mZXJlbmNlRW5kcG9pbnQ.desc": {
+          "source": "The inference API endpoint used for every row in this job. The control\nplane constructs the gateway URL from this value; dataset row URLs are\nvalidated but never used as transport destinations.\n\nUnspecified defaults to CHAT_COMPLETIONS for backwards compatibility.",
+          "message": "此作業中每一列所使用的推論 API 端點。控制\n平面會根據此值建構閘道 URL；資料集列的 URL 會經過\n驗證，但絕不會用作傳輸目的地。\n\n未指定時預設為 CHAT_COMPLETIONS，以維持回溯相容性。"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWJhdGNoLWluZmVyZW5jZS1qb2I.option.aW5mZXJlbmNlRW5kcG9pbnQ.allowed-value.c3RyaW5nOklORkVSRU5DRV9FTkRQT0lOVF9VTlNQRUNJRklFRA.display_name": {
+          "source": "Unspecified",
+          "message": "未指定"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWJhdGNoLWluZmVyZW5jZS1qb2I.option.aW5mZXJlbmNlRW5kcG9pbnQ.allowed-value.c3RyaW5nOkNIQVRfQ09NUExFVElPTlM.display_name": {
+          "source": "Chat completions",
+          "message": "聊天完成"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWJhdGNoLWluZmVyZW5jZS1qb2I.option.aW5mZXJlbmNlRW5kcG9pbnQ.allowed-value.c3RyaW5nOkVNQkVERElOR1M.display_name": {
+          "source": "Embeddings",
+          "message": "嵌入"
+        },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWJhdGNoLWluZmVyZW5jZS1qb2I.option.cHJlY2lzaW9u.display_name": {
           "source": "Precision",
           "message": "精度"
@@ -971,6 +1019,14 @@
           "source": "Multi region",
           "message": "多區域"
         },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWJhdGNoLWluZmVyZW5jZS1qb2I.option.cGxhY2VtZW50.field.bXVsdGlSZWdpb24.short_desc": {
+          "source": "- NOT_US: All regions outside the US multi-region",
+          "message": "- NOT_US：美國多區域以外的所有區域"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWJhdGNoLWluZmVyZW5jZS1qb2I.option.cGxhY2VtZW50.field.bXVsdGlSZWdpb24.desc": {
+          "source": "- NOT_US: All regions outside the US multi-region.\n - NA: The US and CANADA multi-regions combined, for North America locality.",
+          "message": "- NOT_US：美國多區域以外的所有區域。\n - NA：美國和加拿大多區域的組合，適用於北美洲的資料所在地。"
+        },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWJhdGNoLWluZmVyZW5jZS1qb2I.option.cGxhY2VtZW50.field.bXVsdGlSZWdpb24.allowed-value.c3RyaW5nOk1VTFRJX1JFR0lPTl9VTlNQRUNJRklFRA.display_name": {
           "source": "Unspecified",
           "message": "未指定"
@@ -990,6 +1046,18 @@
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWJhdGNoLWluZmVyZW5jZS1qb2I.option.cGxhY2VtZW50.field.bXVsdGlSZWdpb24.allowed-value.c3RyaW5nOkFQQUM.display_name": {
           "source": "Apac",
           "message": "亞太地區"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWJhdGNoLWluZmVyZW5jZS1qb2I.option.cGxhY2VtZW50.field.bXVsdGlSZWdpb24.allowed-value.c3RyaW5nOkNBTkFEQQ.display_name": {
+          "source": "Canada",
+          "message": "加拿大"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWJhdGNoLWluZmVyZW5jZS1qb2I.option.cGxhY2VtZW50.field.bXVsdGlSZWdpb24.allowed-value.c3RyaW5nOk5PVF9VUw.display_name": {
+          "source": "Outside the US",
+          "message": "美國以外"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWJhdGNoLWluZmVyZW5jZS1qb2I.option.cGxhY2VtZW50.field.bXVsdGlSZWdpb24.allowed-value.c3RyaW5nOk5B.display_name": {
+          "source": "North America",
+          "message": "北美洲"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWJhdGNoLWluZmVyZW5jZS1qb2I.option.cGxhY2VtZW50.field.cmVnaW9u.display_name": {
           "source": "Region",
@@ -1146,6 +1214,18 @@
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWJhdGNoLWluZmVyZW5jZS1qb2I.option.cGxhY2VtZW50.field.cmVnaW9u.allowed-value.c3RyaW5nOkFQX1RBSVdBTl8x.display_name": {
           "source": "Asia Pacific: Taiwan 1",
           "message": "亞太地區：台灣 1"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWJhdGNoLWluZmVyZW5jZS1qb2I.option.cGxhY2VtZW50.field.cmVnaW9u.allowed-value.c3RyaW5nOkFQX0lORElBXzE.display_name": {
+          "source": "Asia Pacific: India 1",
+          "message": "亞太地區：印度 1"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWJhdGNoLWluZmVyZW5jZS1qb2I.option.cGxhY2VtZW50.field.cmVnaW9u.allowed-value.c3RyaW5nOkFQX01BTEFZU0lBXzM.display_name": {
+          "source": "Asia Pacific: Malaysia 3",
+          "message": "亞太地區：馬來西亞 3"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWJhdGNoLWluZmVyZW5jZS1qb2I.option.cGxhY2VtZW50.field.cmVnaW9u.allowed-value.c3RyaW5nOkFQX0lORElBXzM.display_name": {
+          "source": "Asia Pacific: India 3",
+          "message": "亞太地區：印度 3"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWJhdGNoLWluZmVyZW5jZS1qb2I.option.cGxhY2VtZW50.field.cmVnaW9ucw.display_name": {
           "source": "Regions",
@@ -1400,8 +1480,52 @@
           "message": "分組維度"
         },
         "app.RmlyZXdvcmtzQWk.action.cXVlcnktdXNhZ2UtY29zdHM.option.Z3JvdXBCeQ.desc": {
-          "source": "Dimensions to group by. At most two dimensions may be combined. HOUR and\nDAY are mutually exclusive. SESSION is intentionally filter-only to\nprevent high-cardinality enumeration.",
-          "message": "分組維度。最多可合併兩個維度。HOUR 與 DAY 互斥。SESSION 為僅過濾用途，以防止高基數列舉。"
+          "source": "Dimensions to group by. At most three dimensions may be combined, of which\nat most two may be non-time. A three-dimension breakdown is served only for\nan unfiltered ACCOUNT query over at most 32 days. HOUR and DAY are mutually\nexclusive. SESSION is intentionally filter-only to prevent high-cardinality\nenumeration.\n\nSERVERLESS_INFERENCE queries group by HOUR, DAY, MODEL, MODEL_TIER, USER,\nAPI_KEY and SERVICE_TIER. TRAINING queries group by DAY, JOB_ID, JOB_TYPE, OFFERING and\nTRAINING_SESSION, at most two of them besides OFFERING, over up to 100 days.\nTRAINING results are not paginated and hold at most 10,100 rows.",
+          "message": "分組維度。最多可合併三個維度，其中\n最多兩個可為非時間維度。三個維度的細分僅適用於\n未篩選且最多涵蓋 32 天的 ACCOUNT 查詢。HOUR 與 DAY\n互斥。SESSION 刻意僅供篩選，以防止高基數\n列舉。\n\nSERVERLESS_INFERENCE 查詢可依 HOUR、DAY、MODEL、MODEL_TIER、USER、\nAPI_KEY 和 SERVICE_TIER 分組。TRAINING 查詢可依 DAY、JOB_ID、JOB_TYPE、OFFERING 和\nTRAINING_SESSION 分組，除 OFFERING 外最多使用其中兩個，最長涵蓋 100 天。\nTRAINING 結果不分頁，最多包含 10,100 列。"
+        },
+        "app.RmlyZXdvcmtzQWk.action.cXVlcnktdXNhZ2UtY29zdHM.option.Z3JvdXBCeQ.allowed-value.c3RyaW5nOkhPVVI.display_name": {
+          "source": "Hour",
+          "message": "小時"
+        },
+        "app.RmlyZXdvcmtzQWk.action.cXVlcnktdXNhZ2UtY29zdHM.option.Z3JvdXBCeQ.allowed-value.c3RyaW5nOkRBWQ.display_name": {
+          "source": "Day",
+          "message": "天"
+        },
+        "app.RmlyZXdvcmtzQWk.action.cXVlcnktdXNhZ2UtY29zdHM.option.Z3JvdXBCeQ.allowed-value.c3RyaW5nOk1PREVM.display_name": {
+          "source": "Model",
+          "message": "模型"
+        },
+        "app.RmlyZXdvcmtzQWk.action.cXVlcnktdXNhZ2UtY29zdHM.option.Z3JvdXBCeQ.allowed-value.c3RyaW5nOk1PREVMX1RJRVI.display_name": {
+          "source": "Model tier",
+          "message": "模型層級"
+        },
+        "app.RmlyZXdvcmtzQWk.action.cXVlcnktdXNhZ2UtY29zdHM.option.Z3JvdXBCeQ.allowed-value.c3RyaW5nOlVTRVI.display_name": {
+          "source": "User",
+          "message": "使用者"
+        },
+        "app.RmlyZXdvcmtzQWk.action.cXVlcnktdXNhZ2UtY29zdHM.option.Z3JvdXBCeQ.allowed-value.c3RyaW5nOkFQSV9LRVk.display_name": {
+          "source": "API key",
+          "message": "API 金鑰"
+        },
+        "app.RmlyZXdvcmtzQWk.action.cXVlcnktdXNhZ2UtY29zdHM.option.Z3JvdXBCeQ.allowed-value.c3RyaW5nOlNFUlZJQ0VfVElFUg.display_name": {
+          "source": "Service tier",
+          "message": "服務層級"
+        },
+        "app.RmlyZXdvcmtzQWk.action.cXVlcnktdXNhZ2UtY29zdHM.option.Z3JvdXBCeQ.allowed-value.c3RyaW5nOkpPQl9JRA.display_name": {
+          "source": "Job ID",
+          "message": "作業 ID"
+        },
+        "app.RmlyZXdvcmtzQWk.action.cXVlcnktdXNhZ2UtY29zdHM.option.Z3JvdXBCeQ.allowed-value.c3RyaW5nOkpPQl9UWVBF.display_name": {
+          "source": "Job type",
+          "message": "作業類型"
+        },
+        "app.RmlyZXdvcmtzQWk.action.cXVlcnktdXNhZ2UtY29zdHM.option.Z3JvdXBCeQ.allowed-value.c3RyaW5nOk9GRkVSSU5H.display_name": {
+          "source": "Offering",
+          "message": "產品方案"
+        },
+        "app.RmlyZXdvcmtzQWk.action.cXVlcnktdXNhZ2UtY29zdHM.option.Z3JvdXBCeQ.allowed-value.c3RyaW5nOlRSQUlOSU5HX1NFU1NJT04.display_name": {
+          "source": "Training session",
+          "message": "訓練階段"
         },
         "app.RmlyZXdvcmtzQWk.action.cXVlcnktdXNhZ2UtY29zdHM.option.ZmlsdGVy.display_name": {
           "source": "Filter",
@@ -1427,9 +1551,73 @@
           "source": "Stable API key ID. This is never plaintext key material.",
           "message": "穩定的 API 金鑰 ID。此處從不顯示明文金鑰資料。"
         },
+        "app.RmlyZXdvcmtzQWk.action.cXVlcnktdXNhZ2UtY29zdHM.option.ZmlsdGVy.field.am9iSWQ.display_name": {
+          "source": "Job ID",
+          "message": "作業 ID"
+        },
+        "app.RmlyZXdvcmtzQWk.action.cXVlcnktdXNhZ2UtY29zdHM.option.ZmlsdGVy.field.am9iSWQ.short_desc": {
+          "source": "Training job ID, as returned by JOB_ID grouping",
+          "message": "訓練作業 ID，由 JOB_ID 分組傳回"
+        },
+        "app.RmlyZXdvcmtzQWk.action.cXVlcnktdXNhZ2UtY29zdHM.option.ZmlsdGVy.field.am9iSWQ.desc": {
+          "source": "Training job ID, as returned by JOB_ID grouping. Valid only for TRAINING\nqueries.",
+          "message": "訓練作業 ID，由 JOB_ID 分組傳回。僅對 TRAINING\n查詢有效。"
+        },
         "app.RmlyZXdvcmtzQWk.action.cXVlcnktdXNhZ2UtY29zdHM.option.ZmlsdGVy.field.bW9kZWw.display_name": {
           "source": "Model",
           "message": "模型"
+        },
+        "app.RmlyZXdvcmtzQWk.action.cXVlcnktdXNhZ2UtY29zdHM.option.ZmlsdGVy.field.bW9kZWxUaWVy.display_name": {
+          "source": "Model tier",
+          "message": "模型層級"
+        },
+        "app.RmlyZXdvcmtzQWk.action.cXVlcnktdXNhZ2UtY29zdHM.option.ZmlsdGVy.field.bW9kZWxUaWVy.short_desc": {
+          "source": "Exact model tier returned by MODEL_TIER grouping",
+          "message": "由 MODEL_TIER 分組傳回的確切模型層級"
+        },
+        "app.RmlyZXdvcmtzQWk.action.cXVlcnktdXNhZ2UtY29zdHM.option.ZmlsdGVy.field.bW9kZWxUaWVy.desc": {
+          "source": "Exact model tier returned by MODEL_TIER grouping.",
+          "message": "由 MODEL_TIER 分組傳回的確切模型層級。"
+        },
+        "app.RmlyZXdvcmtzQWk.action.cXVlcnktdXNhZ2UtY29zdHM.option.ZmlsdGVy.field.b2ZmZXJpbmc.display_name": {
+          "source": "Offering",
+          "message": "產品方案"
+        },
+        "app.RmlyZXdvcmtzQWk.action.cXVlcnktdXNhZ2UtY29zdHM.option.ZmlsdGVy.field.b2ZmZXJpbmc.short_desc": {
+          "source": "Training product offering",
+          "message": "訓練產品方案"
+        },
+        "app.RmlyZXdvcmtzQWk.action.cXVlcnktdXNhZ2UtY29zdHM.option.ZmlsdGVy.field.b2ZmZXJpbmc.desc": {
+          "source": "Training product offering. A training price belongs to exactly one offering,\nderived from its billable metric.\n\n - DEDICATED_TRAINING: GPU-hour billed training: Training API trainers and GPU-billed\nreinforcement fine-tuning.\n - SERVERLESS_TRAINING: Token-billed serverless training sessions.\n - MANAGED_TRAINING: Token-billed managed jobs: supervised fine-tuning, DPO, ORPO, and\ntoken-billed reinforcement fine-tuning.",
+          "message": "訓練產品方案。一個訓練價格只屬於一個方案，\n由其計費指標推導而來。\n\n - DEDICATED_TRAINING：以 GPU 小時計費的訓練：Training API 訓練器和以 GPU 計費的\n強化微調。\n - SERVERLESS_TRAINING：以 token 計費的無伺服器訓練階段。\n - MANAGED_TRAINING：以 token 計費的受管理作業：監督式微調、DPO、ORPO，以及\n以 token 計費的強化微調。"
+        },
+        "app.RmlyZXdvcmtzQWk.action.cXVlcnktdXNhZ2UtY29zdHM.option.ZmlsdGVy.field.b2ZmZXJpbmc.allowed-value.c3RyaW5nOlRSQUlOSU5HX09GRkVSSU5HX1VOU1BFQ0lGSUVE.display_name": {
+          "source": "TRAINING_OFFERING_UNSPECIFIED",
+          "message": "TRAINING_OFFERING_UNSPECIFIED"
+        },
+        "app.RmlyZXdvcmtzQWk.action.cXVlcnktdXNhZ2UtY29zdHM.option.ZmlsdGVy.field.b2ZmZXJpbmc.allowed-value.c3RyaW5nOkRFRElDQVRFRF9UUkFJTklORw.display_name": {
+          "source": "DEDICATED_TRAINING",
+          "message": "DEDICATED_TRAINING"
+        },
+        "app.RmlyZXdvcmtzQWk.action.cXVlcnktdXNhZ2UtY29zdHM.option.ZmlsdGVy.field.b2ZmZXJpbmc.allowed-value.c3RyaW5nOlNFUlZFUkxFU1NfVFJBSU5JTkc.display_name": {
+          "source": "SERVERLESS_TRAINING",
+          "message": "SERVERLESS_TRAINING"
+        },
+        "app.RmlyZXdvcmtzQWk.action.cXVlcnktdXNhZ2UtY29zdHM.option.ZmlsdGVy.field.b2ZmZXJpbmc.allowed-value.c3RyaW5nOk1BTkFHRURfVFJBSU5JTkc.display_name": {
+          "source": "MANAGED_TRAINING",
+          "message": "MANAGED_TRAINING"
+        },
+        "app.RmlyZXdvcmtzQWk.action.cXVlcnktdXNhZ2UtY29zdHM.option.ZmlsdGVy.field.c2VydmljZVRpZXI.display_name": {
+          "source": "Service tier",
+          "message": "服務層級"
+        },
+        "app.RmlyZXdvcmtzQWk.action.cXVlcnktdXNhZ2UtY29zdHM.option.ZmlsdGVy.field.c2VydmljZVRpZXI.short_desc": {
+          "source": "Exact, case-sensitive SERVICE_TIER value",
+          "message": "確切且區分大小寫的 SERVICE_TIER 值"
+        },
+        "app.RmlyZXdvcmtzQWk.action.cXVlcnktdXNhZ2UtY29zdHM.option.ZmlsdGVy.field.c2VydmljZVRpZXI.desc": {
+          "source": "Exact, case-sensitive SERVICE_TIER value. Use up to 64 ASCII letters,\ndigits, underscores, periods, or hyphens. Cannot select unattributed usage.",
+          "message": "確切且區分大小寫的 SERVICE_TIER 值。最多使用 64 個 ASCII 字母、\n數字、底線、句點或連字號。無法選擇未歸屬的用量。"
         },
         "app.RmlyZXdvcmtzQWk.action.cXVlcnktdXNhZ2UtY29zdHM.option.ZmlsdGVy.field.c2Vzc2lvbklk.display_name": {
           "source": "Session ID",
@@ -1442,6 +1630,18 @@
         "app.RmlyZXdvcmtzQWk.action.cXVlcnktdXNhZ2UtY29zdHM.option.ZmlsdGVy.field.c2Vzc2lvbklk.desc": {
           "source": "Exact client session ID. Valid only for self-scoped queries. This value is\nused only as a filter and is never returned in the response.",
           "message": "精確的客戶會話 ID。僅適用於自我範圍查詢。此值僅用作過濾器，且永遠不會出現在回應中。"
+        },
+        "app.RmlyZXdvcmtzQWk.action.cXVlcnktdXNhZ2UtY29zdHM.option.ZmlsdGVy.field.dHJhaW5pbmdTZXNzaW9uSWQ.display_name": {
+          "source": "Training session ID",
+          "message": "訓練階段 ID"
+        },
+        "app.RmlyZXdvcmtzQWk.action.cXVlcnktdXNhZ2UtY29zdHM.option.ZmlsdGVy.field.dHJhaW5pbmdTZXNzaW9uSWQ.short_desc": {
+          "source": "Serverless training session ID, as returned by TRAINING_SESSION grouping",
+          "message": "無伺服器訓練階段 ID，由 TRAINING_SESSION 分組傳回"
+        },
+        "app.RmlyZXdvcmtzQWk.action.cXVlcnktdXNhZ2UtY29zdHM.option.ZmlsdGVy.field.dHJhaW5pbmdTZXNzaW9uSWQ.desc": {
+          "source": "Serverless training session ID, as returned by TRAINING_SESSION grouping.\nValid only for TRAINING queries. This is unrelated to session_id, which is\na client session for serverless inference.",
+          "message": "無伺服器訓練階段 ID，由 TRAINING_SESSION 分組傳回。\n僅對 TRAINING 查詢有效。這與 session_id 無關，後者是\n無伺服器推論的用戶端工作階段。"
         },
         "app.RmlyZXdvcmtzQWk.action.cXVlcnktdXNhZ2UtY29zdHM.option.ZmlsdGVy.field.dXNlcg.display_name": {
           "source": "User",
@@ -1470,6 +1670,30 @@
         "app.RmlyZXdvcmtzQWk.action.cXVlcnktdXNhZ2UtY29zdHM.option.cGFnZVRva2Vu.desc": {
           "source": "Opaque token from a previous response. Set this to retrieve the next page\nwhile keeping all other request fields unchanged.",
           "message": "先前回應的不透明 token。設定此項以在保持其他請求欄位不變的情況下取得下一頁"
+        },
+        "app.RmlyZXdvcmtzQWk.action.cXVlcnktdXNhZ2UtY29zdHM.option.cHJvZHVjdA.display_name": {
+          "source": "Product",
+          "message": "產品"
+        },
+        "app.RmlyZXdvcmtzQWk.action.cXVlcnktdXNhZ2UtY29zdHM.option.cHJvZHVjdA.short_desc": {
+          "source": "- PRODUCT_UNSPECIFIED: Same as SERVERLESS_INFERENCE",
+          "message": "- PRODUCT_UNSPECIFIED：與 SERVERLESS_INFERENCE 相同"
+        },
+        "app.RmlyZXdvcmtzQWk.action.cXVlcnktdXNhZ2UtY29zdHM.option.cHJvZHVjdA.desc": {
+          "source": "The product to query the usage of: serverless inference (the default), or training, with managed jobs, dedicated training and serverless training sessions.",
+          "message": "要查詢其用量的產品：無伺服器推論（預設），或訓練，包括受管理作業、專用訓練和無伺服器訓練階段。"
+        },
+        "app.RmlyZXdvcmtzQWk.action.cXVlcnktdXNhZ2UtY29zdHM.option.cHJvZHVjdA.allowed-value.c3RyaW5nOlBST0RVQ1RfVU5TUEVDSUZJRUQ.display_name": {
+          "source": "Unspecified",
+          "message": "未指定"
+        },
+        "app.RmlyZXdvcmtzQWk.action.cXVlcnktdXNhZ2UtY29zdHM.option.cHJvZHVjdA.allowed-value.c3RyaW5nOlNFUlZFUkxFU1NfSU5GRVJFTkNF.display_name": {
+          "source": "Serverless inference",
+          "message": "無伺服器推論"
+        },
+        "app.RmlyZXdvcmtzQWk.action.cXVlcnktdXNhZ2UtY29zdHM.option.cHJvZHVjdA.allowed-value.c3RyaW5nOlRSQUlOSU5H.display_name": {
+          "source": "Training",
+          "message": "訓練"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWJpbGxpbmctc2V0dGluZ3M.display_name": {
           "source": "Get billing settings",
@@ -1799,31 +2023,27 @@
           "source": "Transformed",
           "message": "已轉換"
         },
-        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdSaGRHRnpaWFE6KmdhdGV3YXlUcmFuc2Zvcm1lZCNlZmQxMWU3OWNlZGJmMjcxYTc3YWQ3ZWRhMjU3MTc3MDA2ZmJiNzUwZDRmMzAyNDE5MTUzMTk2NmVhNjMyYzk1.field.ZmlsdGVy.display_name": {
-          "source": "Filter",
-          "message": "過濾"
-        },
-        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdSaGRHRnpaWFE6KmdhdGV3YXlUcmFuc2Zvcm1lZCNlZmQxMWU3OWNlZGJmMjcxYTc3YWQ3ZWRhMjU3MTc3MDA2ZmJiNzUwZDRmMzAyNDE5MTUzMTk2NmVhNjMyYzk1.field.b3JpZ2luYWxGb3JtYXQ.display_name": {
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdSaGRHRnpaWFE6KmdhdGV3YXlUcmFuc2Zvcm1lZCM2OTA1OGVjNDVmNTk5MTA0N2E3YjhkNGY5OThmMDhkM2I3OGJhMmMxY2Y0ZWY5YTY3YjY3YWI4Y2NmZDM1OWIz.field.b3JpZ2luYWxGb3JtYXQ.display_name": {
           "source": "Original format",
           "message": "原始格式"
         },
-        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdSaGRHRnpaWFE6KmdhdGV3YXlUcmFuc2Zvcm1lZCNlZmQxMWU3OWNlZGJmMjcxYTc3YWQ3ZWRhMjU3MTc3MDA2ZmJiNzUwZDRmMzAyNDE5MTUzMTk2NmVhNjMyYzk1.field.b3JpZ2luYWxGb3JtYXQ.allowed-value.c3RyaW5nOkZPUk1BVF9VTlNQRUNJRklFRA.display_name": {
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdSaGRHRnpaWFE6KmdhdGV3YXlUcmFuc2Zvcm1lZCM2OTA1OGVjNDVmNTk5MTA0N2E3YjhkNGY5OThmMDhkM2I3OGJhMmMxY2Y0ZWY5YTY3YjY3YWI4Y2NmZDM1OWIz.field.b3JpZ2luYWxGb3JtYXQ.allowed-value.c3RyaW5nOkZPUk1BVF9VTlNQRUNJRklFRA.display_name": {
           "source": "Unspecified",
           "message": "未指定"
         },
-        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdSaGRHRnpaWFE6KmdhdGV3YXlUcmFuc2Zvcm1lZCNlZmQxMWU3OWNlZGJmMjcxYTc3YWQ3ZWRhMjU3MTc3MDA2ZmJiNzUwZDRmMzAyNDE5MTUzMTk2NmVhNjMyYzk1.field.b3JpZ2luYWxGb3JtYXQ.allowed-value.c3RyaW5nOkNIQVQ.display_name": {
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdSaGRHRnpaWFE6KmdhdGV3YXlUcmFuc2Zvcm1lZCM2OTA1OGVjNDVmNTk5MTA0N2E3YjhkNGY5OThmMDhkM2I3OGJhMmMxY2Y0ZWY5YTY3YjY3YWI4Y2NmZDM1OWIz.field.b3JpZ2luYWxGb3JtYXQ.allowed-value.c3RyaW5nOkNIQVQ.display_name": {
           "source": "Chat",
           "message": "聊天"
         },
-        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdSaGRHRnpaWFE6KmdhdGV3YXlUcmFuc2Zvcm1lZCNlZmQxMWU3OWNlZGJmMjcxYTc3YWQ3ZWRhMjU3MTc3MDA2ZmJiNzUwZDRmMzAyNDE5MTUzMTk2NmVhNjMyYzk1.field.b3JpZ2luYWxGb3JtYXQ.allowed-value.c3RyaW5nOkNPTVBMRVRJT04.display_name": {
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdSaGRHRnpaWFE6KmdhdGV3YXlUcmFuc2Zvcm1lZCM2OTA1OGVjNDVmNTk5MTA0N2E3YjhkNGY5OThmMDhkM2I3OGJhMmMxY2Y0ZWY5YTY3YjY3YWI4Y2NmZDM1OWIz.field.b3JpZ2luYWxGb3JtYXQ.allowed-value.c3RyaW5nOkNPTVBMRVRJT04.display_name": {
           "source": "Completion",
           "message": "完成"
         },
-        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdSaGRHRnpaWFE6KmdhdGV3YXlUcmFuc2Zvcm1lZCNlZmQxMWU3OWNlZGJmMjcxYTc3YWQ3ZWRhMjU3MTc3MDA2ZmJiNzUwZDRmMzAyNDE5MTUzMTk2NmVhNjMyYzk1.field.b3JpZ2luYWxGb3JtYXQ.allowed-value.c3RyaW5nOlJM.display_name": {
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdSaGRHRnpaWFE6KmdhdGV3YXlUcmFuc2Zvcm1lZCM2OTA1OGVjNDVmNTk5MTA0N2E3YjhkNGY5OThmMDhkM2I3OGJhMmMxY2Y0ZWY5YTY3YjY3YWI4Y2NmZDM1OWIz.field.b3JpZ2luYWxGb3JtYXQ.allowed-value.c3RyaW5nOlJM.display_name": {
           "source": "Reinforcement learning",
           "message": "強化學習"
         },
-        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdSaGRHRnpaWFE6KmdhdGV3YXlUcmFuc2Zvcm1lZCNlZmQxMWU3OWNlZGJmMjcxYTc3YWQ3ZWRhMjU3MTc3MDA2ZmJiNzUwZDRmMzAyNDE5MTUzMTk2NmVhNjMyYzk1.field.c291cmNlRGF0YXNldElk.display_name": {
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdSaGRHRnpaWFE6KmdhdGV3YXlUcmFuc2Zvcm1lZCM2OTA1OGVjNDVmNTk5MTA0N2E3YjhkNGY5OThmMDhkM2I3OGJhMmMxY2Y0ZWY5YTY3YjY3YWI4Y2NmZDM1OWIz.field.c291cmNlRGF0YXNldElk.display_name": {
           "source": "Source dataset ID",
           "message": "來源資料集 ID"
         },
@@ -1839,9 +2059,13 @@
           "source": "Source dataset ID",
           "message": "來源資料集 ID"
         },
-        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRhdGFzZXQ.option.ZmlsdGVy.display_name": {
-          "source": "Filter",
-          "message": "濾鏡"
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRhdGFzZXQ.option.c291cmNlRGF0YXNldElk.short_desc": {
+          "source": "If set, indicates we are creating a new dataset by transforming this existing…",
+          "message": "若設定，表示我們正在透過轉換此現有…來建立新資料集"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRhdGFzZXQ.option.c291cmNlRGF0YXNldElk.desc": {
+          "source": "If set, indicates we are creating a new dataset by transforming this existing dataset ID.",
+          "message": "若設定，表示我們正在透過轉換此現有資料集 ID 來建立新資料集。"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRhdGFzZXQ.display_name": {
           "source": "Get dataset",
@@ -1950,10 +2174,6 @@
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRhdGFzZXQ.option.dHJhbnNmb3JtZWQ.display_name": {
           "source": "Transformed",
           "message": "已轉換"
-        },
-        "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRhdGFzZXQ.option.dHJhbnNmb3JtZWQ.field.ZmlsdGVy.display_name": {
-          "source": "Filter",
-          "message": "過濾"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRhdGFzZXQ.option.dHJhbnNmb3JtZWQ.field.b3JpZ2luYWxGb3JtYXQ.display_name": {
           "source": "Original format",
@@ -3087,18 +3307,6 @@
           "source": "Description of the deployment.",
           "message": "部署說明。"
         },
-        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.ZXhwaXJlVGltZQ.display_name": {
-          "source": "Expire time",
-          "message": "到期時間"
-        },
-        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.ZXhwaXJlVGltZQ.short_desc": {
-          "source": "Deprecated: This field is deprecated and no longer causes auto-deletion",
-          "message": "已棄用：此欄位已棄用且不再觸發自動刪除"
-        },
-        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.ZXhwaXJlVGltZQ.desc": {
-          "source": "Deprecated: This field is deprecated and no longer causes auto-deletion.\nThe time at which this deployment will automatically be deleted.\n\nThis value is sent as an ISO-8601 timestamp in UTC.",
-          "message": "已棄用：此欄位已棄用且不再觸發自動刪除。\n部署將自動刪除的時間。\n\n此值以 UTC 的 ISO-8601 時間戳傳送。"
-        },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.YW5ub3RhdGlvbnM.display_name": {
           "source": "Annotations",
           "message": "註釋"
@@ -3108,8 +3316,8 @@
           "message": "用於標識部署屬性的註釋"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.YW5ub3RhdGlvbnM.desc": {
-          "source": "Annotations to identify deployment properties.\nKey/value pairs may be used by external tools or other services.\nThe \"image-tag-reason\" key is redacted from API responses for non-superuser principals.",
-          "message": "用於標識部署屬性的註釋。\n鍵/值對可供外部工具或其他服務使用。\n\"image-tag-reason\" 鍵會對非超級使用者的 API 回應進行遮蔽。"
+          "source": "Annotations to identify deployment properties.\nKey/value pairs may be used by external tools or other services.\nResponses to regular account users include only customer-owned tags with keys under the \"custom/\" prefix.",
+          "message": "用於標識部署屬性的註釋。\n鍵/值對可供外部工具或其他服務使用。\n對一般帳戶使用者的回應僅包含鍵位於 \"custom/\" 前綴之下、由客戶擁有的標籤。"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.bWluUmVwbGljYUNvdW50.display_name": {
           "source": "Min replica count",
@@ -3140,12 +3348,12 @@
           "message": "最大可撤銷副本數"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.bWF4V2l0aFJldm9jYWJsZVJlcGxpY2FDb3VudA.short_desc": {
-          "source": "max_with_revocable_replica_count is max replica count including revocable…",
-          "message": "max_with_revocable_replica_count 為包含可撤銷…"
+          "source": "Deprecated: revocable deployment capacity is no longer supported",
+          "message": "已棄用：不再支援可撤銷的部署容量"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.bWF4V2l0aFJldm9jYWJsZVJlcGxpY2FDb3VudA.desc": {
-          "source": "max_with_revocable_replica_count is max replica count including revocable capacity.\nThe max revocable capacity will be max_with_revocable_replica_count - max_replica_count.",
-          "message": "max_with_revocable_replica_count 為包含可撤銷容量的最大副本數。\n最大可撤銷容量等於 max_with_revocable_replica_count 減去 max_replica_count。"
+          "source": "Deprecated: revocable deployment capacity is no longer supported.\nExisting deployments may clear this field by setting it to 0.",
+          "message": "已棄用：不再支援可撤銷的部署容量。\n現有部署可將此欄位設為 0 以清除它。"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.YXV0b3NjYWxpbmdQb2xpY3k.display_name": {
           "source": "Autoscaling policy",
@@ -3279,6 +3487,18 @@
           "source": "NVIDIA GB300",
           "message": "NVIDIA GB300"
         },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.YWNjZWxlcmF0b3JUeXBl.allowed-value.c3RyaW5nOk5WSURJQV9WUjIwMA.display_name": {
+          "source": "NVIDIA VR200",
+          "message": "NVIDIA VR200"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.YWNjZWxlcmF0b3JUeXBl.allowed-value.c3RyaW5nOkFNRF9NSTM1NVg.display_name": {
+          "source": "AMD MI355X",
+          "message": "AMD MI355X"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.YWNjZWxlcmF0b3JUeXBl.allowed-value.c3RyaW5nOkFNRF9NSTQ1NVg.display_name": {
+          "source": "AMD MI455X",
+          "message": "AMD MI455X"
+        },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.cHJlY2lzaW9u.display_name": {
           "source": "Precision",
           "message": "精度"
@@ -3352,8 +3572,8 @@
           "message": "單一副本可同時處理的最大請求數（在執行中）"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.bWF4Q29uY3VycmVuY3lQZXJSZXBsaWNh.desc": {
-          "source": "The maximum number of concurrent (in-flight) requests a single replica\nwill accept before shedding load. Requests that arrive while a replica is\nalready at this limit are rejected early with HTTP 429 instead of\nqueueing — a per-replica admission gate for controlling tail latency.\nWhen unset (0), the platform default is used.",
-          "message": "單一副本可同時處理的最大請求數（在執行中）\n在超過此上限前會接受請求，超過上限時會以 HTTP 429 直接拒絕，而非排隊——這是一種每副本的入場門檻，用於控制尾部延遲。\n未設定時（0），使用平台預設值。"
+          "source": "The maximum number of concurrent (in-flight) requests a single replica\nwill accept before shedding load. Requests that arrive while a replica is\nalready at this limit are rejected early with HTTP 429 instead of\nqueueing — a per-replica admission gate for controlling tail latency.\nAvailability depends on the deployment configuration. Use\nvalidateOnly=true to validate support without creating a deployment.\nUnsupported configurations reject non-zero values.\nWhen unset (0), the platform default is used.",
+          "message": "單一複本在卸除負載之前可接受的最大併發（進行中）\n請求數。複本已達此上限時\n到達的請求會以 HTTP 429 提前拒絕，而不會\n排隊——這是一種每複本的准入門檻，用於控制尾部延遲。\n是否可用取決於部署設定。使用\nvalidateOnly=true 可在不建立部署的情況下驗證是否支援。\n不支援的設定會拒絕非零值。\n未設定時（0），使用平台預設值。"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.ZW5hYmxlQWRkb25z.display_name": {
           "source": "Enable addons",
@@ -3376,8 +3596,8 @@
           "message": "投機式解碼每步產生的候選 token 數量"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.ZHJhZnRUb2tlbkNvdW50.desc": {
-          "source": "The number of candidate tokens to generate per step for speculative\ndecoding.\nDefault is the base model's draft_token_count. Set\nCreateDeploymentRequest.disable_speculative_decoding to false to disable\nthis behavior.",
-          "message": "投機式解碼每步產生的候選 token 數量。\n預設為基礎模型的 draft_token_count。將 CreateDeploymentRequest.disable_speculative_decoding 設為 false 可停用此行為。"
+          "source": "The number of candidate tokens to generate per step for speculative\ndecoding.\nDefaults from the base model or its compatible in-checkpoint drafter. Set\nCreateDeploymentRequest.disable_speculative_decoding to true to disable\nthis defaulting behavior.",
+          "message": "推測解碼每步產生的候選 token\n數量。\n預設值來自基礎模型或其相容的檢查點內草稿器。將\nCreateDeploymentRequest.disable_speculative_decoding 設為 true 可停用\n此預設行為。"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.ZHJhZnRNb2RlbA.display_name": {
           "source": "Draft model",
@@ -3388,8 +3608,8 @@
           "message": "投機解碼的草稿模型名稱"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.ZHJhZnRNb2RlbA.desc": {
-          "source": "The draft model name for speculative decoding. e.g. accounts/fireworks/models/my-draft-model\nIf empty, speculative decoding using a draft model is disabled.\nDefault is the base model's default_draft_model. Set\nCreateDeploymentRequest.disable_speculative_decoding to false to disable\nthis behavior.",
-          "message": "投機解碼的草稿模型名稱。例如 accounts/fireworks/models/my-draft-model\n若為空，則停用使用草稿模型的投機解碼。\n預設為基礎模型的 default_draft_model。將 CreateDeploymentRequest.disable_speculative_decoding 設為 false 可停用此行為。"
+          "source": "The draft model name for speculative decoding. e.g.\naccounts/fireworks/models/my-draft-model, or the in-checkpoint literals\n\"mtp\" or \"dspark\".\nIf empty, defaults from the base model or auto-selects a compatible\nin-checkpoint drafter. Set\nCreateDeploymentRequest.disable_speculative_decoding to true to disable\nthis defaulting behavior.",
+          "message": "推測解碼的草稿模型名稱。例如\naccounts/fireworks/models/my-draft-model，或檢查點內的常值\n\"mtp\" 或 \"dspark\"。\n若為空，則使用基礎模型的預設值，或自動選擇相容的\n檢查點內草稿器。將\nCreateDeploymentRequest.disable_speculative_decoding 設為 true 可停用\n此預設行為。"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.bmdyYW1TcGVjdWxhdGlvbkxlbmd0aA.display_name": {
           "source": "Ngram speculation length",
@@ -3495,6 +3715,14 @@
           "source": "Multi region",
           "message": "多區域"
         },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.cGxhY2VtZW50.field.bXVsdGlSZWdpb24.short_desc": {
+          "source": "- NOT_US: All regions outside the US multi-region",
+          "message": "- NOT_US：美國多區域以外的所有區域"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.cGxhY2VtZW50.field.bXVsdGlSZWdpb24.desc": {
+          "source": "- NOT_US: All regions outside the US multi-region.\n - NA: The US and CANADA multi-regions combined, for North America locality.",
+          "message": "- NOT_US：美國多區域以外的所有區域。\n - NA：美國和加拿大多區域的組合，適用於北美洲的資料所在地。"
+        },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.cGxhY2VtZW50.field.bXVsdGlSZWdpb24.allowed-value.c3RyaW5nOk1VTFRJX1JFR0lPTl9VTlNQRUNJRklFRA.display_name": {
           "source": "Unspecified",
           "message": "未指定"
@@ -3514,6 +3742,18 @@
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.cGxhY2VtZW50.field.bXVsdGlSZWdpb24.allowed-value.c3RyaW5nOkFQQUM.display_name": {
           "source": "Apac",
           "message": "亞太地區"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.cGxhY2VtZW50.field.bXVsdGlSZWdpb24.allowed-value.c3RyaW5nOkNBTkFEQQ.display_name": {
+          "source": "Canada",
+          "message": "加拿大"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.cGxhY2VtZW50.field.bXVsdGlSZWdpb24.allowed-value.c3RyaW5nOk5PVF9VUw.display_name": {
+          "source": "Outside the US",
+          "message": "美國以外"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.cGxhY2VtZW50.field.bXVsdGlSZWdpb24.allowed-value.c3RyaW5nOk5B.display_name": {
+          "source": "North America",
+          "message": "北美洲"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.cGxhY2VtZW50.field.cmVnaW9u.display_name": {
           "source": "Region",
@@ -3671,6 +3911,18 @@
           "source": "Asia Pacific: Taiwan 1",
           "message": "亞太地區：台灣 1"
         },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.cGxhY2VtZW50.field.cmVnaW9u.allowed-value.c3RyaW5nOkFQX0lORElBXzE.display_name": {
+          "source": "Asia Pacific: India 1",
+          "message": "亞太地區：印度 1"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.cGxhY2VtZW50.field.cmVnaW9u.allowed-value.c3RyaW5nOkFQX01BTEFZU0lBXzM.display_name": {
+          "source": "Asia Pacific: Malaysia 3",
+          "message": "亞太地區：馬來西亞 3"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.cGxhY2VtZW50.field.cmVnaW9u.allowed-value.c3RyaW5nOkFQX0lORElBXzM.display_name": {
+          "source": "Asia Pacific: India 3",
+          "message": "亞太地區：印度 3"
+        },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.cGxhY2VtZW50.field.cmVnaW9ucw.display_name": {
           "source": "Regions",
           "message": "區域"
@@ -3756,32 +4008,32 @@
           "message": "此部署使用的部署形狀名稱"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.ZGVwbG95bWVudFNoYXBl.desc": {
-          "source": "The name of the deployment shape that this deployment is using.\nOn the server side, this will be replaced with the deployment shape version name.",
-          "message": "此部署使用的部署形狀名稱。\n在伺服器端，將會被替換為部署形狀版本名稱。"
+          "source": "The name of the deployment shape that this deployment is using.\nOn the server side, this will be replaced with the deployment shape version name.\n\nOn create, may also be \"default\": the server picks a default validated\nshape version for the base model.\n\nPrefer this over manual accelerator_type/accelerator_count sizing; use\nMatchDeploymentShapeVersions to find a compatible shape for a model.",
+          "message": "此部署使用的部署形狀名稱。\n在伺服器端，將會被替換為部署形狀版本名稱。\n\n建立時也可以是 \"default\"：伺服器會為基礎模型\n選擇預設的已驗證形狀版本。\n\n建議優先使用此設定，而非手動以 accelerator_type/accelerator_count 決定大小；使用\nMatchDeploymentShapeVersions 可為模型尋找相容的形狀。"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.YWN0aXZlTW9kZWxWZXJzaW9u.display_name": {
           "source": "Active model version",
           "message": "活躍模型版本"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.YWN0aXZlTW9kZWxWZXJzaW9u.short_desc": {
-          "source": "The model version that is currently active and applied to running replicas of…",
-          "message": "目前活躍且已套用於部署執行中副本的模型版本…"
+          "source": "Deprecated: the model-version rollout path has no production usage",
+          "message": "已棄用：模型版本推出路徑沒有正式環境使用"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.YWN0aXZlTW9kZWxWZXJzaW9u.desc": {
-          "source": "The model version that is currently active and applied to running replicas of a deployment.",
-          "message": "目前活躍且已套用於部署執行中副本的模型版本。"
+          "source": "Deprecated: the model-version rollout path has no production usage.\nThe model version that is currently active and applied to running replicas of a deployment.",
+          "message": "已棄用：模型版本推出路徑沒有正式環境使用。\n目前活躍且已套用於部署執行中複本的模型版本。"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.dGFyZ2V0TW9kZWxWZXJzaW9u.display_name": {
           "source": "Target model version",
           "message": "目標模型版本"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.dGFyZ2V0TW9kZWxWZXJzaW9u.short_desc": {
-          "source": "The target model version that is being rolled out to the deployment",
-          "message": "正在部署的目標模型版本"
+          "source": "Deprecated: the model-version rollout path has no production usage",
+          "message": "已棄用：模型版本推出路徑沒有正式環境使用"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.dGFyZ2V0TW9kZWxWZXJzaW9u.desc": {
-          "source": "The target model version that is being rolled out to the deployment.\nIn a ready steady state, the target model version is the same as the active model version.",
-          "message": "正在部署的目標模型版本。\n在穩定就緒狀態下，目標模型版本與活躍模型版本相同。"
+          "source": "Deprecated: the model-version rollout path has no production usage.\nThe target model version that is being rolled out to the deployment.\nIn a ready steady state, the target model version is the same as the active model version.",
+          "message": "已棄用：模型版本推出路徑沒有正式環境使用。\n正在推出至部署的目標模型版本。\n在穩定就緒狀態下，目標模型版本與活躍模型版本相同。"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.aG90TG9hZEJ1Y2tldFVybA.display_name": {
           "source": "Hot load bucket URL",
@@ -3831,6 +4083,42 @@
           "source": "When true, this deployment runs as preemptible.",
           "message": "當為 true 時，此部署以可搶占模式執行。"
         },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.cmVzZXJ2YXRpb25UYXJnZXQ.display_name": {
+          "source": "Reservation target",
+          "message": "保留目標"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.cmVzZXJ2YXRpb25UYXJnZXQ.short_desc": {
+          "source": "If specified, this deployment will consume from the specified reservation",
+          "message": "若指定，此部署將使用指定的保留"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.cmVzZXJ2YXRpb25UYXJnZXQ.desc": {
+          "source": "If specified, this deployment will consume from the specified reservation.\nIf not specified, the deployment consume non-targeted reservations or use the on-demand pool.",
+          "message": "若指定，此部署將使用指定的保留。\n若未指定，部署會使用非指定目標的保留，或使用隨需集區。"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.dGVuYW50SWQ.display_name": {
+          "source": "Tenant ID",
+          "message": "租戶 ID"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.dGVuYW50SWQ.short_desc": {
+          "source": "Opaque Microsoft Foundry tenant ID associated with this single-tenant PTU",
+          "message": "與此單一租用戶 PTU 相關聯的不透明 Microsoft Foundry 租用戶 ID"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.dGVuYW50SWQ.desc": {
+          "source": "Opaque Microsoft Foundry tenant ID associated with this single-tenant PTU\ndeployment. May be set only for deployments in accounts/msft-foundry-prod\nand is immutable after creation. When omitted for that account, it defaults\nto `msft-foundry-prod`. Customer-specific values must start with the\n`msft-foundry-prod-` prefix.",
+          "message": "與此單一租用戶 PTU 部署相關聯的不透明 Microsoft Foundry 租用戶\nID。僅可為 accounts/msft-foundry-prod 中的部署設定，\n且建立後不可變更。該帳戶省略此值時，預設\n為 `msft-foundry-prod`。客戶專屬的值必須以\n`msft-foundry-prod-` 前綴開頭。"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.cmF0ZUxpbWl0TG9hZFRhcmdldHM.display_name": {
+          "source": "Rate limit load targets",
+          "message": "速率限制負載目標"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.cmF0ZUxpbWl0TG9hZFRhcmdldHM.short_desc": {
+          "source": "Map of load metric names to the thresholds used for dedicated-deployment",
+          "message": "負載指標名稱與專用部署所用門檻值的對應"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.cmF0ZUxpbWl0TG9hZFRhcmdldHM.desc": {
+          "source": "Map of load metric names to the thresholds used for dedicated-deployment\nrate limiting. Keys and values use the same units as\nautoscaling_policy.load_targets so the two thresholds can be compared.\nAn empty map disables dedicated-deployment rate limiting.",
+          "message": "負載指標名稱與專用部署速率限制所用\n門檻值的對應。鍵和值使用與\nautoscaling_policy.load_targets 相同的單位，以便比較兩者的門檻值。\n空的對應會停用專用部署速率限制。"
+        },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.ZGlzYWJsZUF1dG9EZXBsb3k.display_name": {
           "source": "Disable auto deploy",
           "message": "停用自動部署"
@@ -3848,12 +4136,12 @@
           "message": "停用推測解碼"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.ZGlzYWJsZVNwZWN1bGF0aXZlRGVjb2Rpbmc.short_desc": {
-          "source": "By default, a deployment will use the speculative decoding settings from",
-          "message": "預設情況下，部署會使用來自基礎模型的推測解碼設定"
+          "source": "Omission inherits the deployment shape's speculation default, then model…",
+          "message": "省略時會繼承部署形狀的推測預設值，然後是模型…"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.ZGlzYWJsZVNwZWN1bGF0aXZlRGVjb2Rpbmc.desc": {
-          "source": "By default, a deployment will use the speculative decoding settings from\nthe base model. If true, this will disable speculative decoding.",
-          "message": "預設情況下，部署會使用來自基礎模型的推測解碼設定。若為 true，則停用推測解碼。"
+          "source": "Omission inherits the deployment shape's speculation default, then model defaults.\nTrue disables drafting. False allows shape/model defaults to apply.",
+          "message": "省略時會繼承部署形狀的推測預設值，然後是模型預設值。\nTrue 會停用草稿產生。False 允許套用形狀/模型預設值。"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.ZGVwbG95bWVudElk.display_name": {
           "source": "Deployment ID",
@@ -3902,6 +4190,18 @@
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.c2tpcEltYWdlVGFnVmFsaWRhdGlvbg.desc": {
           "source": "If true, skip the image tag policy validation that blocks certain image tags.\nThis allows creating deployments with image tags that would otherwise be blocked.",
           "message": "若為 true，跳過阻止特定映像標籤的映像標籤政策驗證。\n這允許建立原本會被阻止的映像標籤的部署。"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.YWNjZXB0U2hhcGVsZXNzUmlzaw.display_name": {
+          "source": "Accept shapeless risk",
+          "message": "接受無形狀風險"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.YWNjZXB0U2hhcGVsZXNzUmlzaw.short_desc": {
+          "source": "Explicit opt-out of deployment shapes, allowing a custom config directly",
+          "message": "明確選擇不使用部署形狀，允許直接使用自訂設定"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.YWNjZXB0U2hhcGVsZXNzUmlzaw.desc": {
+          "source": "Explicit opt-out of deployment shapes, allowing a custom config directly.\nMutually exclusive with setting deployment.deployment_shape. Warning:\nshapeless deployments skip pre-validated configurations and are much more\nlikely to fail at creation. Currently accepted but not enforced.",
+          "message": "明確選擇不使用部署形狀，允許直接使用自訂設定。\n與設定 deployment.deployment_shape 互斥。警告：\n無形狀的部署會略過預先驗證的設定，在建立時\n失敗的可能性高出許多。目前接受此值，但不強制執行。"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRlcGxveW1lbnQ.display_name": {
           "source": "Get deployment",
@@ -4011,18 +4311,6 @@
           "source": "Description of the deployment.",
           "message": "部署說明。"
         },
-        "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.ZXhwaXJlVGltZQ.display_name": {
-          "source": "Expire time",
-          "message": "到期時間"
-        },
-        "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.ZXhwaXJlVGltZQ.short_desc": {
-          "source": "Deprecated: This field is deprecated and no longer causes auto-deletion",
-          "message": "已棄用：此欄位已棄用且不再觸發自動刪除"
-        },
-        "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.ZXhwaXJlVGltZQ.desc": {
-          "source": "Deprecated: This field is deprecated and no longer causes auto-deletion.\nThe time at which this deployment will automatically be deleted.\n\nThis value is sent as an ISO-8601 timestamp in UTC.",
-          "message": "已棄用：此欄位已棄用且不再觸發自動刪除。\n部署將自動刪除的時間。\n\n此值以 UTC 的 ISO-8601 時間戳傳送。"
-        },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.YW5ub3RhdGlvbnM.display_name": {
           "source": "Annotations",
           "message": "註釋"
@@ -4032,8 +4320,8 @@
           "message": "用於標識部署屬性的註釋"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.YW5ub3RhdGlvbnM.desc": {
-          "source": "Annotations to identify deployment properties.\nKey/value pairs may be used by external tools or other services.\nThe \"image-tag-reason\" key is redacted from API responses for non-superuser principals.",
-          "message": "用於標識部署屬性的註釋。\n鍵/值對可供外部工具或其他服務使用。\n\"image-tag-reason\" 鍵會對非超級使用者的 API 回應進行遮蔽。"
+          "source": "Annotations to identify deployment properties.\nKey/value pairs may be used by external tools or other services.\nResponses to regular account users include only customer-owned tags with keys under the \"custom/\" prefix.",
+          "message": "用於標識部署屬性的註釋。\n鍵/值對可供外部工具或其他服務使用。\n對一般帳戶使用者的回應僅包含鍵位於 \"custom/\" 前綴之下、由客戶擁有的標籤。"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.bWluUmVwbGljYUNvdW50.display_name": {
           "source": "Min replica count",
@@ -4064,12 +4352,12 @@
           "message": "最大可撤銷副本數"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.bWF4V2l0aFJldm9jYWJsZVJlcGxpY2FDb3VudA.short_desc": {
-          "source": "max_with_revocable_replica_count is max replica count including revocable…",
-          "message": "max_with_revocable_replica_count 為包含可撤銷…"
+          "source": "Deprecated: revocable deployment capacity is no longer supported",
+          "message": "已棄用：不再支援可撤銷的部署容量"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.bWF4V2l0aFJldm9jYWJsZVJlcGxpY2FDb3VudA.desc": {
-          "source": "max_with_revocable_replica_count is max replica count including revocable capacity.\nThe max revocable capacity will be max_with_revocable_replica_count - max_replica_count.",
-          "message": "max_with_revocable_replica_count 為包含可撤銷容量的最大副本數。\n最大可撤銷容量等於 max_with_revocable_replica_count 減去 max_replica_count。"
+          "source": "Deprecated: revocable deployment capacity is no longer supported.\nExisting deployments may clear this field by setting it to 0.",
+          "message": "已棄用：不再支援可撤銷的部署容量。\n現有部署可將此欄位設為 0 以清除它。"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.YXV0b3NjYWxpbmdQb2xpY3k.display_name": {
           "source": "Autoscaling policy",
@@ -4203,6 +4491,18 @@
           "source": "NVIDIA GB300",
           "message": "NVIDIA GB300"
         },
+        "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.YWNjZWxlcmF0b3JUeXBl.allowed-value.c3RyaW5nOk5WSURJQV9WUjIwMA.display_name": {
+          "source": "NVIDIA VR200",
+          "message": "NVIDIA VR200"
+        },
+        "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.YWNjZWxlcmF0b3JUeXBl.allowed-value.c3RyaW5nOkFNRF9NSTM1NVg.display_name": {
+          "source": "AMD MI355X",
+          "message": "AMD MI355X"
+        },
+        "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.YWNjZWxlcmF0b3JUeXBl.allowed-value.c3RyaW5nOkFNRF9NSTQ1NVg.display_name": {
+          "source": "AMD MI455X",
+          "message": "AMD MI455X"
+        },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.cHJlY2lzaW9u.display_name": {
           "source": "Precision",
           "message": "精度"
@@ -4276,8 +4576,8 @@
           "message": "單一副本可同時處理的最大請求數（在執行中）"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.bWF4Q29uY3VycmVuY3lQZXJSZXBsaWNh.desc": {
-          "source": "The maximum number of concurrent (in-flight) requests a single replica\nwill accept before shedding load. Requests that arrive while a replica is\nalready at this limit are rejected early with HTTP 429 instead of\nqueueing — a per-replica admission gate for controlling tail latency.\nWhen unset (0), the platform default is used.",
-          "message": "單一副本可同時處理的最大請求數（在執行中）\n在超過此上限前會接受請求，超過上限時會以 HTTP 429 直接拒絕，而非排隊——這是一種每副本的入場門檻，用於控制尾部延遲。\n未設定時（0），使用平台預設值。"
+          "source": "The maximum number of concurrent (in-flight) requests a single replica\nwill accept before shedding load. Requests that arrive while a replica is\nalready at this limit are rejected early with HTTP 429 instead of\nqueueing — a per-replica admission gate for controlling tail latency.\nAvailability depends on the deployment configuration. Use\nvalidateOnly=true to validate support without creating a deployment.\nUnsupported configurations reject non-zero values.\nWhen unset (0), the platform default is used.",
+          "message": "單一複本在卸除負載之前可接受的最大併發（進行中）\n請求數。複本已達此上限時\n到達的請求會以 HTTP 429 提前拒絕，而不會\n排隊——這是一種每複本的准入門檻，用於控制尾部延遲。\n是否可用取決於部署設定。使用\nvalidateOnly=true 可在不建立部署的情況下驗證是否支援。\n不支援的設定會拒絕非零值。\n未設定時（0），使用平台預設值。"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.ZW5hYmxlQWRkb25z.display_name": {
           "source": "Enable addons",
@@ -4300,8 +4600,8 @@
           "message": "投機式解碼每步產生的候選 token 數量"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.ZHJhZnRUb2tlbkNvdW50.desc": {
-          "source": "The number of candidate tokens to generate per step for speculative\ndecoding.\nDefault is the base model's draft_token_count. Set\nCreateDeploymentRequest.disable_speculative_decoding to false to disable\nthis behavior.",
-          "message": "投機式解碼每步產生的候選 token 數量。\n預設為基礎模型的 draft_token_count。將 CreateDeploymentRequest.disable_speculative_decoding 設為 false 可停用此行為。"
+          "source": "The number of candidate tokens to generate per step for speculative\ndecoding.\nDefaults from the base model or its compatible in-checkpoint drafter. Set\nCreateDeploymentRequest.disable_speculative_decoding to true to disable\nthis defaulting behavior.",
+          "message": "推測解碼每步產生的候選 token\n數量。\n預設值來自基礎模型或其相容的檢查點內草稿器。將\nCreateDeploymentRequest.disable_speculative_decoding 設為 true 可停用\n此預設行為。"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.ZHJhZnRNb2RlbA.display_name": {
           "source": "Draft model",
@@ -4312,8 +4612,8 @@
           "message": "投機解碼的草稿模型名稱"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.ZHJhZnRNb2RlbA.desc": {
-          "source": "The draft model name for speculative decoding. e.g. accounts/fireworks/models/my-draft-model\nIf empty, speculative decoding using a draft model is disabled.\nDefault is the base model's default_draft_model. Set\nCreateDeploymentRequest.disable_speculative_decoding to false to disable\nthis behavior.",
-          "message": "投機解碼的草稿模型名稱。例如 accounts/fireworks/models/my-draft-model\n若為空，則停用使用草稿模型的投機解碼。\n預設為基礎模型的 default_draft_model。將 CreateDeploymentRequest.disable_speculative_decoding 設為 false 可停用此行為。"
+          "source": "The draft model name for speculative decoding. e.g.\naccounts/fireworks/models/my-draft-model, or the in-checkpoint literals\n\"mtp\" or \"dspark\".\nIf empty, defaults from the base model or auto-selects a compatible\nin-checkpoint drafter. Set\nCreateDeploymentRequest.disable_speculative_decoding to true to disable\nthis defaulting behavior.",
+          "message": "推測解碼的草稿模型名稱。例如\naccounts/fireworks/models/my-draft-model，或檢查點內的常值\n\"mtp\" 或 \"dspark\"。\n若為空，則使用基礎模型的預設值，或自動選擇相容的\n檢查點內草稿器。將\nCreateDeploymentRequest.disable_speculative_decoding 設為 true 可停用\n此預設行為。"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.bmdyYW1TcGVjdWxhdGlvbkxlbmd0aA.display_name": {
           "source": "Ngram speculation length",
@@ -4419,6 +4719,14 @@
           "source": "Multi region",
           "message": "多區域"
         },
+        "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.cGxhY2VtZW50.field.bXVsdGlSZWdpb24.short_desc": {
+          "source": "- NOT_US: All regions outside the US multi-region",
+          "message": "- NOT_US：美國多區域以外的所有區域"
+        },
+        "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.cGxhY2VtZW50.field.bXVsdGlSZWdpb24.desc": {
+          "source": "- NOT_US: All regions outside the US multi-region.\n - NA: The US and CANADA multi-regions combined, for North America locality.",
+          "message": "- NOT_US：美國多區域以外的所有區域。\n - NA：美國和加拿大多區域的組合，適用於北美洲的資料所在地。"
+        },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.cGxhY2VtZW50.field.bXVsdGlSZWdpb24.allowed-value.c3RyaW5nOk1VTFRJX1JFR0lPTl9VTlNQRUNJRklFRA.display_name": {
           "source": "Unspecified",
           "message": "未指定"
@@ -4438,6 +4746,18 @@
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.cGxhY2VtZW50.field.bXVsdGlSZWdpb24.allowed-value.c3RyaW5nOkFQQUM.display_name": {
           "source": "Apac",
           "message": "亞太地區"
+        },
+        "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.cGxhY2VtZW50.field.bXVsdGlSZWdpb24.allowed-value.c3RyaW5nOkNBTkFEQQ.display_name": {
+          "source": "Canada",
+          "message": "加拿大"
+        },
+        "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.cGxhY2VtZW50.field.bXVsdGlSZWdpb24.allowed-value.c3RyaW5nOk5PVF9VUw.display_name": {
+          "source": "Outside the US",
+          "message": "美國以外"
+        },
+        "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.cGxhY2VtZW50.field.bXVsdGlSZWdpb24.allowed-value.c3RyaW5nOk5B.display_name": {
+          "source": "North America",
+          "message": "北美洲"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.cGxhY2VtZW50.field.cmVnaW9u.display_name": {
           "source": "Region",
@@ -4595,6 +4915,18 @@
           "source": "Asia Pacific: Taiwan 1",
           "message": "亞太地區：台灣 1"
         },
+        "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.cGxhY2VtZW50.field.cmVnaW9u.allowed-value.c3RyaW5nOkFQX0lORElBXzE.display_name": {
+          "source": "Asia Pacific: India 1",
+          "message": "亞太地區：印度 1"
+        },
+        "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.cGxhY2VtZW50.field.cmVnaW9u.allowed-value.c3RyaW5nOkFQX01BTEFZU0lBXzM.display_name": {
+          "source": "Asia Pacific: Malaysia 3",
+          "message": "亞太地區：馬來西亞 3"
+        },
+        "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.cGxhY2VtZW50.field.cmVnaW9u.allowed-value.c3RyaW5nOkFQX0lORElBXzM.display_name": {
+          "source": "Asia Pacific: India 3",
+          "message": "亞太地區：印度 3"
+        },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.cGxhY2VtZW50.field.cmVnaW9ucw.display_name": {
           "source": "Regions",
           "message": "區域"
@@ -4680,32 +5012,32 @@
           "message": "此部署使用的部署形狀名稱"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.ZGVwbG95bWVudFNoYXBl.desc": {
-          "source": "The name of the deployment shape that this deployment is using.\nOn the server side, this will be replaced with the deployment shape version name.",
-          "message": "此部署使用的部署形狀名稱。\n在伺服器端，將會被替換為部署形狀版本名稱。"
+          "source": "The name of the deployment shape that this deployment is using.\nOn the server side, this will be replaced with the deployment shape version name.\n\nOn create, may also be \"default\": the server picks a default validated\nshape version for the base model.\n\nPrefer this over manual accelerator_type/accelerator_count sizing; use\nMatchDeploymentShapeVersions to find a compatible shape for a model.",
+          "message": "此部署使用的部署形狀名稱。\n在伺服器端，將會被替換為部署形狀版本名稱。\n\n建立時也可以是 \"default\"：伺服器會為基礎模型\n選擇預設的已驗證形狀版本。\n\n建議優先使用此設定，而非手動以 accelerator_type/accelerator_count 決定大小；使用\nMatchDeploymentShapeVersions 可為模型尋找相容的形狀。"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.YWN0aXZlTW9kZWxWZXJzaW9u.display_name": {
           "source": "Active model version",
           "message": "活躍模型版本"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.YWN0aXZlTW9kZWxWZXJzaW9u.short_desc": {
-          "source": "The model version that is currently active and applied to running replicas of…",
-          "message": "目前活躍且已套用於部署執行中副本的模型版本…"
+          "source": "Deprecated: the model-version rollout path has no production usage",
+          "message": "已棄用：模型版本推出路徑沒有正式環境使用"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.YWN0aXZlTW9kZWxWZXJzaW9u.desc": {
-          "source": "The model version that is currently active and applied to running replicas of a deployment.",
-          "message": "目前活躍且已套用於部署執行中副本的模型版本。"
+          "source": "Deprecated: the model-version rollout path has no production usage.\nThe model version that is currently active and applied to running replicas of a deployment.",
+          "message": "已棄用：模型版本推出路徑沒有正式環境使用。\n目前活躍且已套用於部署執行中複本的模型版本。"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.dGFyZ2V0TW9kZWxWZXJzaW9u.display_name": {
           "source": "Target model version",
           "message": "目標模型版本"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.dGFyZ2V0TW9kZWxWZXJzaW9u.short_desc": {
-          "source": "The target model version that is being rolled out to the deployment",
-          "message": "正在部署的目標模型版本"
+          "source": "Deprecated: the model-version rollout path has no production usage",
+          "message": "已棄用：模型版本推出路徑沒有正式環境使用"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.dGFyZ2V0TW9kZWxWZXJzaW9u.desc": {
-          "source": "The target model version that is being rolled out to the deployment.\nIn a ready steady state, the target model version is the same as the active model version.",
-          "message": "正在部署的目標模型版本。\n在穩定就緒狀態下，目標模型版本與活躍模型版本相同。"
+          "source": "Deprecated: the model-version rollout path has no production usage.\nThe target model version that is being rolled out to the deployment.\nIn a ready steady state, the target model version is the same as the active model version.",
+          "message": "已棄用：模型版本推出路徑沒有正式環境使用。\n正在推出至部署的目標模型版本。\n在穩定就緒狀態下，目標模型版本與活躍模型版本相同。"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.aG90TG9hZEJ1Y2tldFVybA.display_name": {
           "source": "Hot load bucket URL",
@@ -4754,6 +5086,42 @@
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.cHJlZW1wdGlibGU.desc": {
           "source": "When true, this deployment runs as preemptible.",
           "message": "當為 true 時，此部署以可搶占模式執行。"
+        },
+        "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.cmVzZXJ2YXRpb25UYXJnZXQ.display_name": {
+          "source": "Reservation target",
+          "message": "保留目標"
+        },
+        "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.cmVzZXJ2YXRpb25UYXJnZXQ.short_desc": {
+          "source": "If specified, this deployment will consume from the specified reservation",
+          "message": "若指定，此部署將使用指定的保留"
+        },
+        "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.cmVzZXJ2YXRpb25UYXJnZXQ.desc": {
+          "source": "If specified, this deployment will consume from the specified reservation.\nIf not specified, the deployment consume non-targeted reservations or use the on-demand pool.",
+          "message": "若指定，此部署將使用指定的保留。\n若未指定，部署會使用非指定目標的保留，或使用隨需集區。"
+        },
+        "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.dGVuYW50SWQ.display_name": {
+          "source": "Tenant ID",
+          "message": "租戶 ID"
+        },
+        "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.dGVuYW50SWQ.short_desc": {
+          "source": "Opaque Microsoft Foundry tenant ID associated with this single-tenant PTU",
+          "message": "與此單一租用戶 PTU 相關聯的不透明 Microsoft Foundry 租用戶 ID"
+        },
+        "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.dGVuYW50SWQ.desc": {
+          "source": "Opaque Microsoft Foundry tenant ID associated with this single-tenant PTU\ndeployment. May be set only for deployments in accounts/msft-foundry-prod\nand is immutable after creation. When omitted for that account, it defaults\nto `msft-foundry-prod`. Customer-specific values must start with the\n`msft-foundry-prod-` prefix.",
+          "message": "與此單一租用戶 PTU 部署相關聯的不透明 Microsoft Foundry 租用戶\nID。僅可為 accounts/msft-foundry-prod 中的部署設定，\n且建立後不可變更。該帳戶省略此值時，預設\n為 `msft-foundry-prod`。客戶專屬的值必須以\n`msft-foundry-prod-` 前綴開頭。"
+        },
+        "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.cmF0ZUxpbWl0TG9hZFRhcmdldHM.display_name": {
+          "source": "Rate limit load targets",
+          "message": "速率限制負載目標"
+        },
+        "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.cmF0ZUxpbWl0TG9hZFRhcmdldHM.short_desc": {
+          "source": "Map of load metric names to the thresholds used for dedicated-deployment",
+          "message": "負載指標名稱與專用部署所用門檻值的對應"
+        },
+        "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.cmF0ZUxpbWl0TG9hZFRhcmdldHM.desc": {
+          "source": "Map of load metric names to the thresholds used for dedicated-deployment\nrate limiting. Keys and values use the same units as\nautoscaling_policy.load_targets so the two thresholds can be compared.\nAn empty map disables dedicated-deployment rate limiting.",
+          "message": "負載指標名稱與專用部署速率限制所用\n門檻值的對應。鍵和值使用與\nautoscaling_policy.load_targets 相同的單位，以便比較兩者的門檻值。\n空的對應會停用專用部署速率限制。"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.c2tpcFNoYXBlVmFsaWRhdGlvbg.display_name": {
           "source": "Skip shape validation",
@@ -5332,24 +5700,24 @@
           "message": "批次大小"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRwby1qb2I.option.dHJhaW5pbmdDb25maWc.field.YmF0Y2hTaXpl.short_desc": {
-          "source": "Deprecated: legacy V1 token budget",
-          "message": "已棄用：舊版 V1 令牌配額"
+          "source": "Legacy V1 token-packing budget",
+          "message": "舊版 V1 的 token 封裝預算"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRwby1qb2I.option.dHJhaW5pbmdDb25maWc.field.YmF0Y2hTaXpl.desc": {
-          "source": "Deprecated: legacy V1 token budget. Training V2 batches by samples via\nbatch_size_samples.",
-          "message": "已棄用：舊版 V1 令牌配額。訓練 V2 以 batch_size_samples 依樣本批次。"
+          "source": "Legacy V1 token-packing budget. V1 SFT, DPO, RFT, and RLOR training paths\nuse this together with the optional batch_size_samples control. Training V2\nSFT and DPO reject nonzero values and batch by samples via\nbatch_size_samples.",
+          "message": "舊版 V1 的 token 封裝預算。V1 SFT、DPO、RFT 和 RLOR 訓練路徑\n會將此值與選用的 batch_size_samples 控制項搭配使用。訓練 V2 的\nSFT 和 DPO 會拒絕非零值，並透過\nbatch_size_samples 依樣本批次。"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRwby1qb2I.option.dHJhaW5pbmdDb25maWc.field.YmF0Y2hTaXplU2FtcGxlcw.display_name": {
           "source": "Batch size samples",
           "message": "批次大小樣本數"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRwby1qb2I.option.dHJhaW5pbmdDb25maWc.field.YmF0Y2hTaXplU2FtcGxlcw.short_desc": {
-          "source": "The number of samples per gradient batch",
-          "message": "每個梯度批次的樣本數量"
+          "source": "Sample-count batching control",
+          "message": "依樣本數的批次控制"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRwby1qb2I.option.dHJhaW5pbmdDb25maWc.field.YmF0Y2hTaXplU2FtcGxlcw.desc": {
-          "source": "The number of samples per gradient batch.",
-          "message": "每個梯度批次的樣本數量。"
+          "source": "Sample-count batching control. On V1 training paths this works alongside\nbatch_size: batch_size limits packed tokens per microbatch while this field\nlimits samples per gradient batch. On Training V2 SFT and DPO, this maps to\nexamples or preference pairs per optimizer step.",
+          "message": "依樣本數的批次控制。在 V1 訓練路徑上，此欄位與\nbatch_size 搭配運作：batch_size 限制每個微批次封裝的 token 數，而此欄位\n限制每個梯度批次的樣本數。在訓練 V2 的 SFT 和 DPO 上，此值對應於\n每個最佳化器步驟的範例數或偏好配對數。"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRwby1qb2I.option.dHJhaW5pbmdDb25maWc.field.ZXBvY2hz.display_name": {
           "source": "Epochs",
@@ -5559,6 +5927,18 @@
           "source": "The maximum context length to use with the model.",
           "message": "使用模型時的最大上下文長度。"
         },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRwby1qb2I.option.dHJhaW5pbmdDb25maWc.field.b3B0aW1pemVy.display_name": {
+          "source": "Optimizer",
+          "message": "最佳化器"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRwby1qb2I.option.dHJhaW5pbmdDb25maWc.field.b3B0aW1pemVy.short_desc": {
+          "source": "Optimizer family for a trainable service-mode trainer: \"adamw\" or \"dimuon\"",
+          "message": "可訓練的服務模式訓練器的最佳化器系列：\"adamw\" 或 \"dimuon\""
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRwby1qb2I.option.dHJhaW5pbmdDb25maWc.field.b3B0aW1pemVy.desc": {
+          "source": "Optimizer family for a trainable service-mode trainer: \"adamw\" or \"dimuon\".\nSupported only for dedicated trainers; managed jobs reject an explicit value.\nFixed at trainer creation, independently of the training shape. When\nomitted, uses AdamW. DiMuon requires LoRA and no projection head.\nModel creation and optimizer steps must use the same family.",
+          "message": "可訓練的服務模式訓練器的最佳化器系列：\"adamw\" 或 \"dimuon\"。\n僅支援專用訓練器；受管理作業會拒絕明確指定的值。\n在建立訓練器時即固定，與訓練形狀無關。\n省略時使用 AdamW。DiMuon 需要 LoRA，且不得有投影頭。\n模型建立和最佳化器步驟必須使用相同的系列。"
+        },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRwby1qb2I.option.dHJhaW5pbmdDb25maWc.field.b3B0aW1pemVyV2VpZ2h0RGVjYXk.display_name": {
           "source": "Optimizer weight decay",
           "message": "優化器權重衰減"
@@ -5582,6 +5962,30 @@
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRwby1qb2I.option.dHJhaW5pbmdDb25maWc.field.b3V0cHV0TW9kZWw.desc": {
           "source": "The model ID to be assigned to the resulting fine-tuned model. If not specified, the job ID will be used.",
           "message": "要指派給產生的微調模型的模型 ID。如果未指定，將使用作業 ID。"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRwby1qb2I.option.dHJhaW5pbmdDb25maWc.field.cHJvamVjdGlvbkhlYWREaW0.display_name": {
+          "source": "Projection head dim",
+          "message": "投影頭維度"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRwby1qb2I.option.dHJhaW5pbmdDb25maWc.field.cHJvamVjdGlvbkhlYWREaW0.short_desc": {
+          "source": "Adds a trainable linear projection over each token's final hidden state,",
+          "message": "在每個 token 的最終隱藏狀態上新增可訓練的線性投影，"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRwby1qb2I.option.dHJhaW5pbmdDb25maWc.field.cHJvamVjdGlvbkhlYWREaW0.desc": {
+          "source": "Adds a trainable linear projection over each token's final hidden state,\nseparate from the language-model logits. The value specifies the number of\noutputs per token: use 1 for scalar value prediction, such as a critic, or\na larger value for vector or categorical predictions. Projection outputs\nhave shape [tokens, projection_head_dim] and are available through the\nprojection forward and custom-loss training APIs.\n\nSupported only for service-mode trainers. The dimension is fixed for the\ntrainer's lifetime and must match when restoring its checkpoints. Any\ncompatible validated training shape may be used. Set a positive value to\nenable the head. When unset or 0, this field does not request a head and\ndoes not remove one supplied through legacy trainer arguments.",
+          "message": "在每個 token 的最終隱藏狀態上新增可訓練的線性投影，\n與語言模型的 logits 分開。此值指定每個 token 的\n輸出數量：純量值預測（例如評論器）請使用 1，\n向量或類別預測則使用較大的值。投影輸出的\n形狀為 [tokens, projection_head_dim]，可透過\n投影前向和自訂損失訓練 API 取得。\n\n僅支援服務模式訓練器。維度在\n訓練器的生命週期內固定，且在還原其檢查點時必須相符。可使用任何\n相容且已驗證的訓練形狀。設定正值可\n啟用投影頭。未設定或為 0 時，此欄位不會要求投影頭，也\n不會移除透過舊版訓練器引數提供的投影頭。"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRwby1qb2I.option.dHJhaW5pbmdDb25maWc.field.c2FtcGxlckNoZWNrcG9pbnRTYXZlSW50ZXJ2YWxTdGVwcw.display_name": {
+          "source": "Sampler checkpoint save interval steps",
+          "message": "取樣器檢查點儲存間隔步數"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRwby1qb2I.option.dHJhaW5pbmdDb25maWc.field.c2FtcGxlckNoZWNrcG9pbnRTYXZlSW50ZXJ2YWxTdGVwcw.short_desc": {
+          "source": "Step interval for promotable sampler checkpoints in managed SFT/DPO/ORPO",
+          "message": "受管理 SFT/DPO/ORPO 中可升級的取樣器檢查點的步數間隔"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRwby1qb2I.option.dHJhaW5pbmdDb25maWc.field.c2FtcGxlckNoZWNrcG9pbnRTYXZlSW50ZXJ2YWxTdGVwcw.desc": {
+          "source": "Step interval for promotable sampler checkpoints in managed SFT/DPO/ORPO\njobs. A positive value enables periodic sampler checkpoints at this\ncadence. When unset or set to 0, no intermediate sampler checkpoints are\nsaved. Resumable DCP checkpoints use a separate server-managed cadence.",
+          "message": "受管理 SFT/DPO/ORPO 作業中可升級的取樣器檢查點的\n步數間隔。正值會以此頻率啟用定期的取樣器\n檢查點。未設定或設為 0 時，不會儲存中間的取樣器\n檢查點。可繼續的 DCP 檢查點使用另外由伺服器管理的頻率。"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRwby1qb2I.option.dHJhaW5pbmdDb25maWc.field.dHJhaW5lclNoYXJkaW5nU2NoZW1l.display_name": {
           "source": "Trainer sharding scheme",
@@ -5948,12 +6352,84 @@
           "message": "使用預留資源"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRwby1qb2I.option.dXNlUmVzZXJ2YXRpb24.short_desc": {
-          "source": "Whether to try the account's reservation capacity before falling back to…",
-          "message": "是否先嘗試使用帳號的保留容量，若不足再回退至…"
+          "source": "Whether to require the account's reservation capacity",
+          "message": "是否必須使用帳戶的保留容量"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRwby1qb2I.option.dXNlUmVzZXJ2YXRpb24.desc": {
-          "source": "Whether to try the account's reservation capacity before falling back to shared trainer capacity.",
-          "message": "是否先嘗試使用帳號的保留容量，若不足再回退至共享訓練器容量。"
+          "source": "Whether to require the account's reservation capacity. Shared trainer capacity is not used.",
+          "message": "是否必須使用帳戶的保留容量。不會使用共享訓練器容量。"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRwby1qb2I.option.cmVzZXJ2YXRpb25UYXJnZXQ.display_name": {
+          "source": "Reservation target",
+          "message": "保留目標"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRwby1qb2I.option.cmVzZXJ2YXRpb25UYXJnZXQ.short_desc": {
+          "source": "If specified, this job will consume from the specified reservation",
+          "message": "若指定，此作業將使用指定的保留"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRwby1qb2I.option.cmVzZXJ2YXRpb25UYXJnZXQ.desc": {
+          "source": "If specified, this job will consume from the specified reservation.\nIf not specified, the job consumes non-targeted reservations or uses the on-demand pool.",
+          "message": "若指定，此作業將使用指定的保留。\n若未指定，作業會使用非指定目標的保留，或使用隨需集區。"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRwby1qb2I.option.dGhpbmtpbmdUcmFjZUhpc3RvcnlNb2Rl.display_name": {
+          "source": "Thinking trace history mode",
+          "message": "思考軌跡歷史模式"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRwby1qb2I.option.dGhpbmtpbmdUcmFjZUhpc3RvcnlNb2Rl.short_desc": {
+          "source": "Controls whether assistant thinking traces from earlier user turns remain in",
+          "message": "控制先前使用者輪次的助理思考軌跡是否保留在"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRwby1qb2I.option.dGhpbmtpbmdUcmFjZUhpc3RvcnlNb2Rl.desc": {
+          "source": "Controls whether assistant thinking traces from earlier user turns remain in\nlater training contexts. This is independent from whether the model emits\nthinking traces.\n\n - THINKING_TRACE_HISTORY_MODE_UNSPECIFIED: Use the registered model's default renderer. For models without a\nregistered capability, retain the existing renderer fallback behavior.\n - THINKING_TRACE_HISTORY_MODE_INTERLEAVED: Remove thinking across user-turn boundaries while retaining an interleaved\nassistant-tool-assistant trajectory within the current user turn.\n - THINKING_TRACE_HISTORY_MODE_PRESERVED: Preserve thinking traces from every user turn.",
+          "message": "控制先前使用者輪次的助理思考軌跡是否保留在\n後續的訓練脈絡中。這與模型是否輸出\n思考軌跡無關。\n\n - THINKING_TRACE_HISTORY_MODE_UNSPECIFIED：使用已註冊模型的預設轉譯器。對於沒有\n已註冊功能的模型，保留現有的轉譯器後備行為。\n - THINKING_TRACE_HISTORY_MODE_INTERLEAVED：移除跨使用者輪次邊界的思考內容，同時在目前的使用者輪次中保留交錯的\n助理-工具-助理軌跡。\n - THINKING_TRACE_HISTORY_MODE_PRESERVED：保留每個使用者輪次的思考軌跡。"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRwby1qb2I.option.dGhpbmtpbmdUcmFjZUhpc3RvcnlNb2Rl.allowed-value.c3RyaW5nOlRISU5LSU5HX1RSQUNFX0hJU1RPUllfTU9ERV9VTlNQRUNJRklFRA.display_name": {
+          "source": "Unspecified",
+          "message": "未指定"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRwby1qb2I.option.dGhpbmtpbmdUcmFjZUhpc3RvcnlNb2Rl.allowed-value.c3RyaW5nOlRISU5LSU5HX1RSQUNFX0hJU1RPUllfTU9ERV9JTlRFUkxFQVZFRA.display_name": {
+          "source": "Current turn only",
+          "message": "僅目前輪次"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRwby1qb2I.option.dGhpbmtpbmdUcmFjZUhpc3RvcnlNb2Rl.allowed-value.c3RyaW5nOlRISU5LSU5HX1RSQUNFX0hJU1RPUllfTU9ERV9QUkVTRVJWRUQ.display_name": {
+          "source": "All turns",
+          "message": "所有輪次"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRwby1qb2I.option.cmVuZGVyZXJIdWdnaW5nRmFjZVJlcG9JZA.display_name": {
+          "source": "Renderer hugging face repo ID",
+          "message": "轉譯器 Hugging Face 儲存庫 ID"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRwby1qb2I.option.cmVuZGVyZXJIdWdnaW5nRmFjZVJlcG9JZA.short_desc": {
+          "source": "Curated renderer Hugging Face repo ID used by Training V2 to select the",
+          "message": "精選的轉譯器 Hugging Face 儲存庫 ID，訓練 V2 用它來選擇"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRwby1qb2I.option.cmVuZGVyZXJIdWdnaW5nRmFjZVJlcG9JZA.desc": {
+          "source": "Curated renderer Hugging Face repo ID used by Training V2 to select the\nconcrete chat renderer for this job. This is selected from Fireworks'\nsupported renderer list, for example \"meta-llama/Llama-3.1-8B-Instruct\".\nIt is only used for renderer selection; tokenizer loading still uses the\nmanaged model artifacts.",
+          "message": "精選的轉譯器 Hugging Face 儲存庫 ID，訓練 V2 用它來選擇\n此作業的具體聊天轉譯器。此值從 Fireworks\n支援的轉譯器清單中選擇，例如 \"meta-llama/Llama-3.1-8B-Instruct\"。\n僅用於選擇轉譯器；載入詞元分析器時仍會使用\n受管理的模型成品。"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRwby1qb2I.option.ZXZhbHVhdGlvbkRhdGFzZXQ.display_name": {
+          "source": "Evaluation dataset",
+          "message": "評估資料集"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRwby1qb2I.option.ZXZhbHVhdGlvbkRhdGFzZXQ.short_desc": {
+          "source": "The name of a separate preference dataset to use for held-out evaluation",
+          "message": "用於保留評估的獨立偏好資料集名稱"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRwby1qb2I.option.ZXZhbHVhdGlvbkRhdGFzZXQ.desc": {
+          "source": "The name of a separate preference dataset to use for held-out evaluation.\nSupported for DPO only, not ORPO.",
+          "message": "用於保留評估的獨立偏好資料集名稱。\n僅支援 DPO，不支援 ORPO。"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRwby1qb2I.option.ZXZhbEF1dG9DYXJ2ZW91dA.display_name": {
+          "source": "Eval auto carveout",
+          "message": "評估自動保留額度"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRwby1qb2I.option.ZXZhbEF1dG9DYXJ2ZW91dA.short_desc": {
+          "source": "Whether to auto-carve the dataset for eval",
+          "message": "是否自動切割資料集以供評估"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRwby1qb2I.option.ZXZhbEF1dG9DYXJ2ZW91dA.desc": {
+          "source": "Whether to auto-carve the dataset for eval. Supported for DPO only, not ORPO.",
+          "message": "是否自動切割資料集以供評估。僅支援 DPO，不支援 ORPO。"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRwby1qb2I.option.ZHBvSm9iSWQ.display_name": {
           "source": "DPO job ID",
@@ -7823,35 +8299,35 @@
           "source": "Source",
           "message": "來源"
         },
-        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmNISmxkbWxsZHkxbGRtRnNkV0YwYjNJOipFdmFsdWF0b3JTb3VyY2UjMzM5ZjYzYWYzNTc0MGRjYjc5YTFkNTliY2NiOGQ0NDAxNjBlNWMyOGYyNDU5MTE5YjNhN2E4NDg1NThiNjAzYg.field.Z2l0aHViUmVwb3NpdG9yeU5hbWU.display_name": {
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmNISmxkbWxsZHkxbGRtRnNkV0YwYjNJOipnYXRld2F5RXZhbHVhdG9yU291cmNlIzhhNGJkNmZlZTdiNDYzMTdmODJkNDRjNDAyODgwY2MxNzU2YmJhMTFiMjg2YjgzNzgzNTUyMWE4ZWU3YzI4NDA.field.Z2l0aHViUmVwb3NpdG9yeU5hbWU.display_name": {
           "source": "GitHub repository name",
           "message": "GitHub 倉庫名稱"
         },
-        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmNISmxkbWxsZHkxbGRtRnNkV0YwYjNJOipFdmFsdWF0b3JTb3VyY2UjMzM5ZjYzYWYzNTc0MGRjYjc5YTFkNTliY2NiOGQ0NDAxNjBlNWMyOGYyNDU5MTE5YjNhN2E4NDg1NThiNjAzYg.field.Z2l0aHViUmVwb3NpdG9yeU5hbWU.short_desc": {
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmNISmxkbWxsZHkxbGRtRnNkV0YwYjNJOipnYXRld2F5RXZhbHVhdG9yU291cmNlIzhhNGJkNmZlZTdiNDYzMTdmODJkNDRjNDAyODgwY2MxNzU2YmJhMTFiMjg2YjgzNzgzNTUyMWE4ZWU3YzI4NDA.field.Z2l0aHViUmVwb3NpdG9yeU5hbWU.short_desc": {
           "source": "Normalized GitHub repository name (e.g. owner/repository) when the source is…",
           "message": "當來源為…時，規範化的 GitHub 倉庫名稱（例如：擁有者/倉庫）"
         },
-        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmNISmxkbWxsZHkxbGRtRnNkV0YwYjNJOipFdmFsdWF0b3JTb3VyY2UjMzM5ZjYzYWYzNTc0MGRjYjc5YTFkNTliY2NiOGQ0NDAxNjBlNWMyOGYyNDU5MTE5YjNhN2E4NDg1NThiNjAzYg.field.Z2l0aHViUmVwb3NpdG9yeU5hbWU.desc": {
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmNISmxkbWxsZHkxbGRtRnNkV0YwYjNJOipnYXRld2F5RXZhbHVhdG9yU291cmNlIzhhNGJkNmZlZTdiNDYzMTdmODJkNDRjNDAyODgwY2MxNzU2YmJhMTFiMjg2YjgzNzgzNTUyMWE4ZWU3YzI4NDA.field.Z2l0aHViUmVwb3NpdG9yeU5hbWU.desc": {
           "source": "Normalized GitHub repository name (e.g. owner/repository) when the source is GitHub.",
           "message": "當來源為 GitHub 時，規範化的 GitHub 倉庫名稱（例如：擁有者/倉庫）"
         },
-        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmNISmxkbWxsZHkxbGRtRnNkV0YwYjNJOipFdmFsdWF0b3JTb3VyY2UjMzM5ZjYzYWYzNTc0MGRjYjc5YTFkNTliY2NiOGQ0NDAxNjBlNWMyOGYyNDU5MTE5YjNhN2E4NDg1NThiNjAzYg.field.dHlwZQ.display_name": {
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmNISmxkbWxsZHkxbGRtRnNkV0YwYjNJOipnYXRld2F5RXZhbHVhdG9yU291cmNlIzhhNGJkNmZlZTdiNDYzMTdmODJkNDRjNDAyODgwY2MxNzU2YmJhMTFiMjg2YjgzNzgzNTUyMWE4ZWU3YzI4NDA.field.dHlwZQ.display_name": {
           "source": "Type",
           "message": "類型"
         },
-        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmNISmxkbWxsZHkxbGRtRnNkV0YwYjNJOipFdmFsdWF0b3JTb3VyY2UjMzM5ZjYzYWYzNTc0MGRjYjc5YTFkNTliY2NiOGQ0NDAxNjBlNWMyOGYyNDU5MTE5YjNhN2E4NDg1NThiNjAzYg.field.dHlwZQ.allowed-value.c3RyaW5nOlRZUEVfVU5TUEVDSUZJRUQ.display_name": {
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmNISmxkbWxsZHkxbGRtRnNkV0YwYjNJOipnYXRld2F5RXZhbHVhdG9yU291cmNlIzhhNGJkNmZlZTdiNDYzMTdmODJkNDRjNDAyODgwY2MxNzU2YmJhMTFiMjg2YjgzNzgzNTUyMWE4ZWU3YzI4NDA.field.dHlwZQ.allowed-value.c3RyaW5nOlRZUEVfVU5TUEVDSUZJRUQ.display_name": {
           "source": "Unspecified",
           "message": "未指定"
         },
-        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmNISmxkbWxsZHkxbGRtRnNkV0YwYjNJOipFdmFsdWF0b3JTb3VyY2UjMzM5ZjYzYWYzNTc0MGRjYjc5YTFkNTliY2NiOGQ0NDAxNjBlNWMyOGYyNDU5MTE5YjNhN2E4NDg1NThiNjAzYg.field.dHlwZQ.allowed-value.c3RyaW5nOlRZUEVfVVBMT0FE.display_name": {
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmNISmxkbWxsZHkxbGRtRnNkV0YwYjNJOipnYXRld2F5RXZhbHVhdG9yU291cmNlIzhhNGJkNmZlZTdiNDYzMTdmODJkNDRjNDAyODgwY2MxNzU2YmJhMTFiMjg2YjgzNzgzNTUyMWE4ZWU3YzI4NDA.field.dHlwZQ.allowed-value.c3RyaW5nOlRZUEVfVVBMT0FE.display_name": {
           "source": "Type upload",
           "message": "類型 上傳"
         },
-        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmNISmxkbWxsZHkxbGRtRnNkV0YwYjNJOipFdmFsdWF0b3JTb3VyY2UjMzM5ZjYzYWYzNTc0MGRjYjc5YTFkNTliY2NiOGQ0NDAxNjBlNWMyOGYyNDU5MTE5YjNhN2E4NDg1NThiNjAzYg.field.dHlwZQ.allowed-value.c3RyaW5nOlRZUEVfR0lUSFVC.display_name": {
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmNISmxkbWxsZHkxbGRtRnNkV0YwYjNJOipnYXRld2F5RXZhbHVhdG9yU291cmNlIzhhNGJkNmZlZTdiNDYzMTdmODJkNDRjNDAyODgwY2MxNzU2YmJhMTFiMjg2YjgzNzgzNTUyMWE4ZWU3YzI4NDA.field.dHlwZQ.allowed-value.c3RyaW5nOlRZUEVfR0lUSFVC.display_name": {
           "source": "Type GitHub",
           "message": "類型 Github"
         },
-        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmNISmxkbWxsZHkxbGRtRnNkV0YwYjNJOipFdmFsdWF0b3JTb3VyY2UjMzM5ZjYzYWYzNTc0MGRjYjc5YTFkNTliY2NiOGQ0NDAxNjBlNWMyOGYyNDU5MTE5YjNhN2E4NDg1NThiNjAzYg.field.dHlwZQ.allowed-value.c3RyaW5nOlRZUEVfVEVNUE9SQVJZ.display_name": {
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmNISmxkbWxsZHkxbGRtRnNkV0YwYjNJOipnYXRld2F5RXZhbHVhdG9yU291cmNlIzhhNGJkNmZlZTdiNDYzMTdmODJkNDRjNDAyODgwY2MxNzU2YmJhMTFiMjg2YjgzNzgzNTUyMWE4ZWU3YzI4NDA.field.dHlwZQ.allowed-value.c3RyaW5nOlRZUEVfVEVNUE9SQVJZ.display_name": {
           "source": "Type temporary",
           "message": "類型 臨時"
         },
@@ -7963,35 +8439,35 @@
           "source": "Source",
           "message": "來源"
         },
-        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdWMllXeDFZWFJ2Y2c6KkV2YWx1YXRvclNvdXJjZSMzMzlmNjNhZjM1NzQwZGNiNzlhMWQ1OWJjY2I4ZDQ0MDE2MGU1YzI4ZjI0NTkxMTliM2E3YTg0ODU1OGI2MDNi.field.Z2l0aHViUmVwb3NpdG9yeU5hbWU.display_name": {
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdWMllXeDFZWFJ2Y2c6KmdhdGV3YXlFdmFsdWF0b3JTb3VyY2UjOGE0YmQ2ZmVlN2I0NjMxN2Y4MmQ0NGM0MDI4ODBjYzE3NTZiYmExMWIyODZiODM3ODM1NTIxYThlZTdjMjg0MA.field.Z2l0aHViUmVwb3NpdG9yeU5hbWU.display_name": {
           "source": "GitHub repository name",
           "message": "GitHub 倉庫名稱"
         },
-        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdWMllXeDFZWFJ2Y2c6KkV2YWx1YXRvclNvdXJjZSMzMzlmNjNhZjM1NzQwZGNiNzlhMWQ1OWJjY2I4ZDQ0MDE2MGU1YzI4ZjI0NTkxMTliM2E3YTg0ODU1OGI2MDNi.field.Z2l0aHViUmVwb3NpdG9yeU5hbWU.short_desc": {
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdWMllXeDFZWFJ2Y2c6KmdhdGV3YXlFdmFsdWF0b3JTb3VyY2UjOGE0YmQ2ZmVlN2I0NjMxN2Y4MmQ0NGM0MDI4ODBjYzE3NTZiYmExMWIyODZiODM3ODM1NTIxYThlZTdjMjg0MA.field.Z2l0aHViUmVwb3NpdG9yeU5hbWU.short_desc": {
           "source": "Normalized GitHub repository name (e.g. owner/repository) when the source is…",
           "message": "當來源為…時，規範化的 GitHub 倉庫名稱（例如：擁有者/倉庫）"
         },
-        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdWMllXeDFZWFJ2Y2c6KkV2YWx1YXRvclNvdXJjZSMzMzlmNjNhZjM1NzQwZGNiNzlhMWQ1OWJjY2I4ZDQ0MDE2MGU1YzI4ZjI0NTkxMTliM2E3YTg0ODU1OGI2MDNi.field.Z2l0aHViUmVwb3NpdG9yeU5hbWU.desc": {
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdWMllXeDFZWFJ2Y2c6KmdhdGV3YXlFdmFsdWF0b3JTb3VyY2UjOGE0YmQ2ZmVlN2I0NjMxN2Y4MmQ0NGM0MDI4ODBjYzE3NTZiYmExMWIyODZiODM3ODM1NTIxYThlZTdjMjg0MA.field.Z2l0aHViUmVwb3NpdG9yeU5hbWU.desc": {
           "source": "Normalized GitHub repository name (e.g. owner/repository) when the source is GitHub.",
           "message": "當來源為 GitHub 時，規範化的 GitHub 倉庫名稱（例如：擁有者/倉庫）"
         },
-        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdWMllXeDFZWFJ2Y2c6KkV2YWx1YXRvclNvdXJjZSMzMzlmNjNhZjM1NzQwZGNiNzlhMWQ1OWJjY2I4ZDQ0MDE2MGU1YzI4ZjI0NTkxMTliM2E3YTg0ODU1OGI2MDNi.field.dHlwZQ.display_name": {
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdWMllXeDFZWFJ2Y2c6KmdhdGV3YXlFdmFsdWF0b3JTb3VyY2UjOGE0YmQ2ZmVlN2I0NjMxN2Y4MmQ0NGM0MDI4ODBjYzE3NTZiYmExMWIyODZiODM3ODM1NTIxYThlZTdjMjg0MA.field.dHlwZQ.display_name": {
           "source": "Type",
           "message": "類型"
         },
-        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdWMllXeDFZWFJ2Y2c6KkV2YWx1YXRvclNvdXJjZSMzMzlmNjNhZjM1NzQwZGNiNzlhMWQ1OWJjY2I4ZDQ0MDE2MGU1YzI4ZjI0NTkxMTliM2E3YTg0ODU1OGI2MDNi.field.dHlwZQ.allowed-value.c3RyaW5nOlRZUEVfVU5TUEVDSUZJRUQ.display_name": {
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdWMllXeDFZWFJ2Y2c6KmdhdGV3YXlFdmFsdWF0b3JTb3VyY2UjOGE0YmQ2ZmVlN2I0NjMxN2Y4MmQ0NGM0MDI4ODBjYzE3NTZiYmExMWIyODZiODM3ODM1NTIxYThlZTdjMjg0MA.field.dHlwZQ.allowed-value.c3RyaW5nOlRZUEVfVU5TUEVDSUZJRUQ.display_name": {
           "source": "Unspecified",
           "message": "未指定"
         },
-        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdWMllXeDFZWFJ2Y2c6KkV2YWx1YXRvclNvdXJjZSMzMzlmNjNhZjM1NzQwZGNiNzlhMWQ1OWJjY2I4ZDQ0MDE2MGU1YzI4ZjI0NTkxMTliM2E3YTg0ODU1OGI2MDNi.field.dHlwZQ.allowed-value.c3RyaW5nOlRZUEVfVVBMT0FE.display_name": {
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdWMllXeDFZWFJ2Y2c6KmdhdGV3YXlFdmFsdWF0b3JTb3VyY2UjOGE0YmQ2ZmVlN2I0NjMxN2Y4MmQ0NGM0MDI4ODBjYzE3NTZiYmExMWIyODZiODM3ODM1NTIxYThlZTdjMjg0MA.field.dHlwZQ.allowed-value.c3RyaW5nOlRZUEVfVVBMT0FE.display_name": {
           "source": "Type upload",
           "message": "類型 上傳"
         },
-        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdWMllXeDFZWFJ2Y2c6KkV2YWx1YXRvclNvdXJjZSMzMzlmNjNhZjM1NzQwZGNiNzlhMWQ1OWJjY2I4ZDQ0MDE2MGU1YzI4ZjI0NTkxMTliM2E3YTg0ODU1OGI2MDNi.field.dHlwZQ.allowed-value.c3RyaW5nOlRZUEVfR0lUSFVC.display_name": {
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdWMllXeDFZWFJ2Y2c6KmdhdGV3YXlFdmFsdWF0b3JTb3VyY2UjOGE0YmQ2ZmVlN2I0NjMxN2Y4MmQ0NGM0MDI4ODBjYzE3NTZiYmExMWIyODZiODM3ODM1NTIxYThlZTdjMjg0MA.field.dHlwZQ.allowed-value.c3RyaW5nOlRZUEVfR0lUSFVC.display_name": {
           "source": "Type GitHub",
           "message": "類型 Github"
         },
-        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdWMllXeDFZWFJ2Y2c6KkV2YWx1YXRvclNvdXJjZSMzMzlmNjNhZjM1NzQwZGNiNzlhMWQ1OWJjY2I4ZDQ0MDE2MGU1YzI4ZjI0NTkxMTliM2E3YTg0ODU1OGI2MDNi.field.dHlwZQ.allowed-value.c3RyaW5nOlRZUEVfVEVNUE9SQVJZ.display_name": {
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdWMllXeDFZWFJ2Y2c6KmdhdGV3YXlFdmFsdWF0b3JTb3VyY2UjOGE0YmQ2ZmVlN2I0NjMxN2Y4MmQ0NGM0MDI4ODBjYzE3NTZiYmExMWIyODZiODM3ODM1NTIxYThlZTdjMjg0MA.field.dHlwZQ.allowed-value.c3RyaW5nOlRZUEVfVEVNUE9SQVJZ.display_name": {
           "source": "Type temporary",
           "message": "類型 臨時"
         },
@@ -8292,8 +8768,8 @@
           "message": "建立部署時使用的預設草稿模型"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLW1vZGVs.option.bW9kZWw.field.ZGVmYXVsdERyYWZ0TW9kZWw.desc": {
-          "source": "The default draft model to use when creating a deployment. If empty,\nspeculative decoding is disabled by default.",
-          "message": "建立部署時使用的預設草稿模型。若為空，則預設停用投機解碼。"
+          "source": "The default draft model to use when creating a deployment. May be a model\nresource name or the in-checkpoint literals \"mtp\" or \"dspark\". A deployment\nmay still auto-select a compatible in-checkpoint drafter when this is empty.",
+          "message": "建立部署時使用的預設草稿模型。可以是模型\n資源名稱，或檢查點內的常值 \"mtp\" 或 \"dspark\"。當此值為空時，\n部署仍可能自動選擇相容的檢查點內草稿器。"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLW1vZGVs.option.bW9kZWw.field.ZGVmYXVsdERyYWZ0VG9rZW5Db3VudA.display_name": {
           "source": "Default draft token count",
@@ -8499,6 +8975,18 @@
           "source": "If true, the model will be publicly readable.",
           "message": "若為 true，模型將可公開讀取。"
         },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLW1vZGVs.option.bW9kZWw.field.cmV3YXJkTW9kZWxEZXRhaWxz.display_name": {
+          "source": "Reward model details",
+          "message": "獎勵模型詳細資訊"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLW1vZGVs.option.bW9kZWw.field.cmV3YXJkTW9kZWxEZXRhaWxz.short_desc": {
+          "source": "Frozen targets for a trained Model",
+          "message": "已訓練模型的凍結目標"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLW1vZGVs.option.bW9kZWw.field.cmV3YXJkTW9kZWxEZXRhaWxz.desc": {
+          "source": "Frozen targets for a trained Model.\nEach training run publishes a new Model. Its producing job and base model use\nthe existing Model.fine_tuning_job and Model.peft_details fields.",
+          "message": "已訓練模型的凍結目標。\n每次訓練執行都會發布一個新的 Model。其產生作業和基礎模型使用\n現有的 Model.fine_tuning_job 和 Model.peft_details 欄位。"
+        },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLW1vZGVs.option.bW9kZWw.field.c25hcHNob3RUeXBl.display_name": {
           "source": "Snapshot type",
           "message": "快照類型"
@@ -8562,6 +9050,10 @@
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLW1vZGVs.option.bW9kZWw.field.dHJhaW5pbmdDb250ZXh0TGVuZ3Ro.desc": {
           "source": "The maximum context length supported by the model.",
           "message": "模型支援的最大上下文長度。"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLW1vZGVs.option.bW9kZWw.field.dXBsb2FkVmFsaWRhdGlvbg.display_name": {
+          "source": "Upload validation",
+          "message": "上傳驗證"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLW1vZGVs.option.bW9kZWw.field.dXNlSGZBcHBseUNoYXRUZW1wbGF0ZQ.display_name": {
           "source": "Use hf apply chat template",
@@ -9048,8 +9540,8 @@
           "message": "建立部署時使用的預設草稿模型"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLW1vZGVs.option.ZGVmYXVsdERyYWZ0TW9kZWw.desc": {
-          "source": "The default draft model to use when creating a deployment. If empty,\nspeculative decoding is disabled by default.",
-          "message": "建立部署時使用的預設草稿模型。若為空，則預設停用投機解碼。"
+          "source": "The default draft model to use when creating a deployment. May be a model\nresource name or the in-checkpoint literals \"mtp\" or \"dspark\". A deployment\nmay still auto-select a compatible in-checkpoint drafter when this is empty.",
+          "message": "建立部署時使用的預設草稿模型。可以是模型\n資源名稱，或檢查點內的常值 \"mtp\" 或 \"dspark\"。當此值為空時，\n部署仍可能自動選擇相容的檢查點內草稿器。"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLW1vZGVs.option.ZGVmYXVsdERyYWZ0VG9rZW5Db3VudA.display_name": {
           "source": "Default draft token count",
@@ -9479,6 +9971,18 @@
           "source": "The fields to be returned in the response. If empty or \"*\", all fields will be returned.",
           "message": "回應中要返回的欄位。若為空或 \"*\"，將返回所有欄位。"
         },
+        "app.RmlyZXdvcmtzQWk.action.Z2V0LW1vZGVsLXVwbG9hZC1lbmRwb2ludA.option.YWNjZXB0U2VydmVyU2lkZUVuY3J5cHRpb24.display_name": {
+          "source": "Accept server side encryption",
+          "message": "接受伺服器端加密"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Z2V0LW1vZGVsLXVwbG9hZC1lbmRwb2ludA.option.YWNjZXB0U2VydmVyU2lkZUVuY3J5cHRpb24.short_desc": {
+          "source": "Required for FIREWORKS_MANAGED models",
+          "message": "FIREWORKS_MANAGED 模型的必填項目"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Z2V0LW1vZGVsLXVwbG9hZC1lbmRwb2ludA.option.YWNjZXB0U2VydmVyU2lkZUVuY3J5cHRpb24.desc": {
+          "source": "Required for FIREWORKS_MANAGED models. The caller sends plaintext bytes\nto the storage proxy, which encrypts before writing the object. Older\nclients that encrypt locally must fail closed rather than double-encrypt.",
+          "message": "FIREWORKS_MANAGED 模型的必填項目。呼叫者將明文位元組\n傳送至儲存代理伺服器，由其在寫入物件之前加密。在本機加密的\n舊版用戶端必須以安全方式失敗，而不是重複加密。"
+        },
         "app.RmlyZXdvcmtzQWk.action.aW1wb3J0LW1vZGVs.display_name": {
           "source": "Import model",
           "message": "匯入模型"
@@ -9530,6 +10034,18 @@
         "app.RmlyZXdvcmtzQWk.action.aW1wb3J0LW1vZGVs.option.YXdzUzNTb3VyY2U.field.cm9sZUFybg.display_name": {
           "source": "Role arn",
           "message": "角色 ARN"
+        },
+        "app.RmlyZXdvcmtzQWk.action.aW1wb3J0LW1vZGVs.option.YXdzUzNTb3VyY2U.field.cm9sZUFyblNlY3JldA.display_name": {
+          "source": "Role arn secret",
+          "message": "角色 ARN 秘密"
+        },
+        "app.RmlyZXdvcmtzQWk.action.aW1wb3J0LW1vZGVs.option.YXdzUzNTb3VyY2U.field.cm9sZUFyblNlY3JldA.short_desc": {
+          "source": "Account-owned Fireworks secret whose value is the AWS role ARN used by",
+          "message": "帳戶擁有的 Fireworks 秘密，其值為 AWS 角色 ARN，用於"
+        },
+        "app.RmlyZXdvcmtzQWk.action.aW1wb3J0LW1vZGVs.option.YXdzUzNTb3VyY2U.field.cm9sZUFyblNlY3JldA.desc": {
+          "source": "Account-owned Fireworks secret whose value is the AWS role ARN used by\nencrypted imports. The role trust policy must restrict the workload token\naudience to this Fireworks account. No AWS access key is stored in the\nimport operation. Format: accounts/{account}/secrets/{secret_id}.",
+          "message": "帳戶擁有的 Fireworks 秘密，其值為加密匯入所用的 AWS 角色\nARN。角色信任政策必須將工作負載權杖的\n對象限制為此 Fireworks 帳戶。匯入操作中不會儲存\nAWS 存取金鑰。格式：accounts/{account}/secrets/{secret_id}。"
         },
         "app.RmlyZXdvcmtzQWk.action.aW1wb3J0LW1vZGVs.option.YXdzUzNTb3VyY2U.field.czNCdWNrZXQ.display_name": {
           "source": "S3Bucket",
@@ -9600,12 +10116,12 @@
           "message": "Sas Token 密鑰"
         },
         "app.RmlyZXdvcmtzQWk.action.aW1wb3J0LW1vZGVs.option.YXp1cmVCbG9iU291cmNl.field.c2FzVG9rZW5TZWNyZXQ.short_desc": {
-          "source": "Reference to a Fireworks secret containing the Azure SAS token",
-          "message": "指向包含 Azure SAS 金鑰的 Fireworks 秘密"
+          "source": "Reference to a Fireworks secret containing the full HTTPS container SAS URL",
+          "message": "指向包含完整 HTTPS 容器 SAS URL 的 Fireworks 秘密的參考"
         },
         "app.RmlyZXdvcmtzQWk.action.aW1wb3J0LW1vZGVs.option.YXp1cmVCbG9iU291cmNl.field.c2FzVG9rZW5TZWNyZXQ.desc": {
-          "source": "Reference to a Fireworks secret containing the Azure SAS token.\nFormat: accounts/{account}/secrets/{secret_id}\nThe secret's value should contain the SAS token.\nCreate a secret first using the Secrets API, then reference it here.",
-          "message": "指向包含 Azure SAS 金鑰的 Fireworks 秘密。\n格式：accounts/{account}/secrets/{secret_id}\n秘密的值應包含 SAS 金鑰。\n請先使用 Secrets API 建立秘密，再於此處引用。"
+          "source": "Reference to a Fireworks secret containing the full HTTPS container SAS URL.\nFormat: accounts/{account}/secrets/{secret_id}\nThe URL storage account and container must match this request.\nCreate a secret first using the Secrets API, then reference it here.",
+          "message": "指向包含完整 HTTPS 容器 SAS URL 的 Fireworks 秘密的參考。\n格式：accounts/{account}/secrets/{secret_id}\nURL 的儲存帳戶和容器必須與此請求相符。\n請先使用 Secrets API 建立秘密，再於此處引用。"
         },
         "app.RmlyZXdvcmtzQWk.action.aW1wb3J0LW1vZGVs.option.YXp1cmVCbG9iU291cmNl.field.c3RvcmFnZUFjY291bnQ.display_name": {
           "source": "Storage account",
@@ -9812,12 +10328,12 @@
           "message": "信任遠端程式碼"
         },
         "app.RmlyZXdvcmtzQWk.action.dmFsaWRhdGUtbW9kZWwtdXBsb2Fk.option.dHJ1c3RSZW1vdGVDb2Rl.short_desc": {
-          "source": "If true, trusts remote code when validating the Hugging Face config",
-          "message": "若為 true，驗證 Hugging Face 設定時信任遠端程式碼"
+          "source": "Deprecated and ignored",
+          "message": "已棄用並忽略"
         },
         "app.RmlyZXdvcmtzQWk.action.dmFsaWRhdGUtbW9kZWwtdXBsb2Fk.option.dHJ1c3RSZW1vdGVDb2Rl.desc": {
-          "source": "If true, trusts remote code when validating the Hugging Face config.",
-          "message": "若為 true，驗證 Hugging Face 設定時信任遠端程式碼。"
+          "source": "Deprecated and ignored. Config validation never executes remote model code.",
+          "message": "已棄用並忽略。設定驗證絕不會執行遠端模型程式碼。"
         },
         "app.RmlyZXdvcmtzQWk.action.dmFsaWRhdGUtbW9kZWwtdXBsb2Fk.option.Y29uZmlnT25seQ.display_name": {
           "source": "Config only",
@@ -10264,24 +10780,24 @@
           "message": "批次大小"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.dHJhaW5pbmdDb25maWc.field.YmF0Y2hTaXpl.short_desc": {
-          "source": "Deprecated: legacy V1 token budget",
-          "message": "已棄用：舊版 V1 令牌配額"
+          "source": "Legacy V1 token-packing budget",
+          "message": "舊版 V1 的 token 封裝預算"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.dHJhaW5pbmdDb25maWc.field.YmF0Y2hTaXpl.desc": {
-          "source": "Deprecated: legacy V1 token budget. Training V2 batches by samples via\nbatch_size_samples.",
-          "message": "已棄用：舊版 V1 令牌配額。訓練 V2 以 batch_size_samples 依樣本批次。"
+          "source": "Legacy V1 token-packing budget. V1 SFT, DPO, RFT, and RLOR training paths\nuse this together with the optional batch_size_samples control. Training V2\nSFT and DPO reject nonzero values and batch by samples via\nbatch_size_samples.",
+          "message": "舊版 V1 的 token 封裝預算。V1 SFT、DPO、RFT 和 RLOR 訓練路徑\n會將此值與選用的 batch_size_samples 控制項搭配使用。訓練 V2 的\nSFT 和 DPO 會拒絕非零值，並透過\nbatch_size_samples 依樣本批次。"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.dHJhaW5pbmdDb25maWc.field.YmF0Y2hTaXplU2FtcGxlcw.display_name": {
           "source": "Batch size samples",
           "message": "批次大小樣本數"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.dHJhaW5pbmdDb25maWc.field.YmF0Y2hTaXplU2FtcGxlcw.short_desc": {
-          "source": "The number of samples per gradient batch",
-          "message": "每個梯度批次的樣本數量"
+          "source": "Sample-count batching control",
+          "message": "依樣本數的批次控制"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.dHJhaW5pbmdDb25maWc.field.YmF0Y2hTaXplU2FtcGxlcw.desc": {
-          "source": "The number of samples per gradient batch.",
-          "message": "每個梯度批次的樣本數量。"
+          "source": "Sample-count batching control. On V1 training paths this works alongside\nbatch_size: batch_size limits packed tokens per microbatch while this field\nlimits samples per gradient batch. On Training V2 SFT and DPO, this maps to\nexamples or preference pairs per optimizer step.",
+          "message": "依樣本數的批次控制。在 V1 訓練路徑上，此欄位與\nbatch_size 搭配運作：batch_size 限制每個微批次封裝的 token 數，而此欄位\n限制每個梯度批次的樣本數。在訓練 V2 的 SFT 和 DPO 上，此值對應於\n每個最佳化器步驟的範例數或偏好配對數。"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.dHJhaW5pbmdDb25maWc.field.ZXBvY2hz.display_name": {
           "source": "Epochs",
@@ -10491,6 +11007,18 @@
           "source": "The maximum context length to use with the model.",
           "message": "使用模型時的最大上下文長度。"
         },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.dHJhaW5pbmdDb25maWc.field.b3B0aW1pemVy.display_name": {
+          "source": "Optimizer",
+          "message": "最佳化器"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.dHJhaW5pbmdDb25maWc.field.b3B0aW1pemVy.short_desc": {
+          "source": "Optimizer family for a trainable service-mode trainer: \"adamw\" or \"dimuon\"",
+          "message": "可訓練的服務模式訓練器的最佳化器系列：\"adamw\" 或 \"dimuon\""
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.dHJhaW5pbmdDb25maWc.field.b3B0aW1pemVy.desc": {
+          "source": "Optimizer family for a trainable service-mode trainer: \"adamw\" or \"dimuon\".\nSupported only for dedicated trainers; managed jobs reject an explicit value.\nFixed at trainer creation, independently of the training shape. When\nomitted, uses AdamW. DiMuon requires LoRA and no projection head.\nModel creation and optimizer steps must use the same family.",
+          "message": "可訓練的服務模式訓練器的最佳化器系列：\"adamw\" 或 \"dimuon\"。\n僅支援專用訓練器；受管理作業會拒絕明確指定的值。\n在建立訓練器時即固定，與訓練形狀無關。\n省略時使用 AdamW。DiMuon 需要 LoRA，且不得有投影頭。\n模型建立和最佳化器步驟必須使用相同的系列。"
+        },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.dHJhaW5pbmdDb25maWc.field.b3B0aW1pemVyV2VpZ2h0RGVjYXk.display_name": {
           "source": "Optimizer weight decay",
           "message": "優化器權重衰減"
@@ -10514,6 +11042,30 @@
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.dHJhaW5pbmdDb25maWc.field.b3V0cHV0TW9kZWw.desc": {
           "source": "The model ID to be assigned to the resulting fine-tuned model. If not specified, the job ID will be used.",
           "message": "要指派給產生的微調模型的模型 ID。如果未指定，將使用作業 ID。"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.dHJhaW5pbmdDb25maWc.field.cHJvamVjdGlvbkhlYWREaW0.display_name": {
+          "source": "Projection head dim",
+          "message": "投影頭維度"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.dHJhaW5pbmdDb25maWc.field.cHJvamVjdGlvbkhlYWREaW0.short_desc": {
+          "source": "Adds a trainable linear projection over each token's final hidden state,",
+          "message": "在每個 token 的最終隱藏狀態上新增可訓練的線性投影，"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.dHJhaW5pbmdDb25maWc.field.cHJvamVjdGlvbkhlYWREaW0.desc": {
+          "source": "Adds a trainable linear projection over each token's final hidden state,\nseparate from the language-model logits. The value specifies the number of\noutputs per token: use 1 for scalar value prediction, such as a critic, or\na larger value for vector or categorical predictions. Projection outputs\nhave shape [tokens, projection_head_dim] and are available through the\nprojection forward and custom-loss training APIs.\n\nSupported only for service-mode trainers. The dimension is fixed for the\ntrainer's lifetime and must match when restoring its checkpoints. Any\ncompatible validated training shape may be used. Set a positive value to\nenable the head. When unset or 0, this field does not request a head and\ndoes not remove one supplied through legacy trainer arguments.",
+          "message": "在每個 token 的最終隱藏狀態上新增可訓練的線性投影，\n與語言模型的 logits 分開。此值指定每個 token 的\n輸出數量：純量值預測（例如評論器）請使用 1，\n向量或類別預測則使用較大的值。投影輸出的\n形狀為 [tokens, projection_head_dim]，可透過\n投影前向和自訂損失訓練 API 取得。\n\n僅支援服務模式訓練器。維度在\n訓練器的生命週期內固定，且在還原其檢查點時必須相符。可使用任何\n相容且已驗證的訓練形狀。設定正值可\n啟用投影頭。未設定或為 0 時，此欄位不會要求投影頭，也\n不會移除透過舊版訓練器引數提供的投影頭。"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.dHJhaW5pbmdDb25maWc.field.c2FtcGxlckNoZWNrcG9pbnRTYXZlSW50ZXJ2YWxTdGVwcw.display_name": {
+          "source": "Sampler checkpoint save interval steps",
+          "message": "取樣器檢查點儲存間隔步數"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.dHJhaW5pbmdDb25maWc.field.c2FtcGxlckNoZWNrcG9pbnRTYXZlSW50ZXJ2YWxTdGVwcw.short_desc": {
+          "source": "Step interval for promotable sampler checkpoints in managed SFT/DPO/ORPO",
+          "message": "受管理 SFT/DPO/ORPO 中可升級的取樣器檢查點的步數間隔"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.dHJhaW5pbmdDb25maWc.field.c2FtcGxlckNoZWNrcG9pbnRTYXZlSW50ZXJ2YWxTdGVwcw.desc": {
+          "source": "Step interval for promotable sampler checkpoints in managed SFT/DPO/ORPO\njobs. A positive value enables periodic sampler checkpoints at this\ncadence. When unset or set to 0, no intermediate sampler checkpoints are\nsaved. Resumable DCP checkpoints use a separate server-managed cadence.",
+          "message": "受管理 SFT/DPO/ORPO 作業中可升級的取樣器檢查點的\n步數間隔。正值會以此頻率啟用定期的取樣器\n檢查點。未設定或設為 0 時，不會儲存中間的取樣器\n檢查點。可繼續的 DCP 檢查點使用另外由伺服器管理的頻率。"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.dHJhaW5pbmdDb25maWc.field.dHJhaW5lclNoYXJkaW5nU2NoZW1l.display_name": {
           "source": "Trainer sharding scheme",
@@ -11012,12 +11564,24 @@
           "message": "使用預留資源"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.dXNlUmVzZXJ2YXRpb24.short_desc": {
-          "source": "Whether to try the account's reservation capacity before falling back to…",
-          "message": "是否先嘗試使用帳號的保留容量，若不足再回退至…"
+          "source": "Whether to require the account's reservation capacity",
+          "message": "是否必須使用帳戶的保留容量"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.dXNlUmVzZXJ2YXRpb24.desc": {
-          "source": "Whether to try the account's reservation capacity before falling back to shared trainer capacity.",
-          "message": "是否先嘗試使用帳號的保留容量，若不足再回退至共享訓練器容量。"
+          "source": "Whether to require the account's reservation capacity. Shared trainer capacity is not used.",
+          "message": "是否必須使用帳戶的保留容量。不會使用共享訓練器容量。"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.cmVzZXJ2YXRpb25UYXJnZXQ.display_name": {
+          "source": "Reservation target",
+          "message": "保留目標"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.cmVzZXJ2YXRpb25UYXJnZXQ.short_desc": {
+          "source": "If specified, this job will consume from the specified reservation",
+          "message": "若指定，此作業將使用指定的保留"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.cmVzZXJ2YXRpb25UYXJnZXQ.desc": {
+          "source": "If specified, this job will consume from the specified reservation.\nIf not specified, the job consumes non-targeted reservations or uses the on-demand pool.",
+          "message": "若指定，此作業將使用指定的保留。\n若未指定，作業會使用非指定目標的保留，或使用隨需集區。"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.cmVpbmZvcmNlbWVudEZpbmVUdW5pbmdKb2JJZA.display_name": {
           "source": "Reinforcement fine tuning job ID",
@@ -11176,24 +11740,24 @@
           "message": "批次大小"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.dHJhaW5pbmdDb25maWc.field.YmF0Y2hTaXpl.short_desc": {
-          "source": "Deprecated: legacy V1 token budget",
-          "message": "已棄用：舊版 V1 令牌配額"
+          "source": "Legacy V1 token-packing budget",
+          "message": "舊版 V1 的 token 封裝預算"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.dHJhaW5pbmdDb25maWc.field.YmF0Y2hTaXpl.desc": {
-          "source": "Deprecated: legacy V1 token budget. Training V2 batches by samples via\nbatch_size_samples.",
-          "message": "已棄用：舊版 V1 令牌配額。訓練 V2 以 batch_size_samples 依樣本批次。"
+          "source": "Legacy V1 token-packing budget. V1 SFT, DPO, RFT, and RLOR training paths\nuse this together with the optional batch_size_samples control. Training V2\nSFT and DPO reject nonzero values and batch by samples via\nbatch_size_samples.",
+          "message": "舊版 V1 的 token 封裝預算。V1 SFT、DPO、RFT 和 RLOR 訓練路徑\n會將此值與選用的 batch_size_samples 控制項搭配使用。訓練 V2 的\nSFT 和 DPO 會拒絕非零值，並透過\nbatch_size_samples 依樣本批次。"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.dHJhaW5pbmdDb25maWc.field.YmF0Y2hTaXplU2FtcGxlcw.display_name": {
           "source": "Batch size samples",
           "message": "批次大小樣本數"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.dHJhaW5pbmdDb25maWc.field.YmF0Y2hTaXplU2FtcGxlcw.short_desc": {
-          "source": "The number of samples per gradient batch",
-          "message": "每個梯度批次的樣本數量"
+          "source": "Sample-count batching control",
+          "message": "依樣本數的批次控制"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.dHJhaW5pbmdDb25maWc.field.YmF0Y2hTaXplU2FtcGxlcw.desc": {
-          "source": "The number of samples per gradient batch.",
-          "message": "每個梯度批次的樣本數量。"
+          "source": "Sample-count batching control. On V1 training paths this works alongside\nbatch_size: batch_size limits packed tokens per microbatch while this field\nlimits samples per gradient batch. On Training V2 SFT and DPO, this maps to\nexamples or preference pairs per optimizer step.",
+          "message": "依樣本數的批次控制。在 V1 訓練路徑上，此欄位與\nbatch_size 搭配運作：batch_size 限制每個微批次封裝的 token 數，而此欄位\n限制每個梯度批次的樣本數。在訓練 V2 的 SFT 和 DPO 上，此值對應於\n每個最佳化器步驟的範例數或偏好配對數。"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.dHJhaW5pbmdDb25maWc.field.ZXBvY2hz.display_name": {
           "source": "Epochs",
@@ -11403,6 +11967,18 @@
           "source": "The maximum context length to use with the model.",
           "message": "使用模型時的最大上下文長度。"
         },
+        "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.dHJhaW5pbmdDb25maWc.field.b3B0aW1pemVy.display_name": {
+          "source": "Optimizer",
+          "message": "最佳化器"
+        },
+        "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.dHJhaW5pbmdDb25maWc.field.b3B0aW1pemVy.short_desc": {
+          "source": "Optimizer family for a trainable service-mode trainer: \"adamw\" or \"dimuon\"",
+          "message": "可訓練的服務模式訓練器的最佳化器系列：\"adamw\" 或 \"dimuon\""
+        },
+        "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.dHJhaW5pbmdDb25maWc.field.b3B0aW1pemVy.desc": {
+          "source": "Optimizer family for a trainable service-mode trainer: \"adamw\" or \"dimuon\".\nSupported only for dedicated trainers; managed jobs reject an explicit value.\nFixed at trainer creation, independently of the training shape. When\nomitted, uses AdamW. DiMuon requires LoRA and no projection head.\nModel creation and optimizer steps must use the same family.",
+          "message": "可訓練的服務模式訓練器的最佳化器系列：\"adamw\" 或 \"dimuon\"。\n僅支援專用訓練器；受管理作業會拒絕明確指定的值。\n在建立訓練器時即固定，與訓練形狀無關。\n省略時使用 AdamW。DiMuon 需要 LoRA，且不得有投影頭。\n模型建立和最佳化器步驟必須使用相同的系列。"
+        },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.dHJhaW5pbmdDb25maWc.field.b3B0aW1pemVyV2VpZ2h0RGVjYXk.display_name": {
           "source": "Optimizer weight decay",
           "message": "優化器權重衰減"
@@ -11426,6 +12002,30 @@
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.dHJhaW5pbmdDb25maWc.field.b3V0cHV0TW9kZWw.desc": {
           "source": "The model ID to be assigned to the resulting fine-tuned model. If not specified, the job ID will be used.",
           "message": "要指派給產生的微調模型的模型 ID。如果未指定，將使用作業 ID。"
+        },
+        "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.dHJhaW5pbmdDb25maWc.field.cHJvamVjdGlvbkhlYWREaW0.display_name": {
+          "source": "Projection head dim",
+          "message": "投影頭維度"
+        },
+        "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.dHJhaW5pbmdDb25maWc.field.cHJvamVjdGlvbkhlYWREaW0.short_desc": {
+          "source": "Adds a trainable linear projection over each token's final hidden state,",
+          "message": "在每個 token 的最終隱藏狀態上新增可訓練的線性投影，"
+        },
+        "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.dHJhaW5pbmdDb25maWc.field.cHJvamVjdGlvbkhlYWREaW0.desc": {
+          "source": "Adds a trainable linear projection over each token's final hidden state,\nseparate from the language-model logits. The value specifies the number of\noutputs per token: use 1 for scalar value prediction, such as a critic, or\na larger value for vector or categorical predictions. Projection outputs\nhave shape [tokens, projection_head_dim] and are available through the\nprojection forward and custom-loss training APIs.\n\nSupported only for service-mode trainers. The dimension is fixed for the\ntrainer's lifetime and must match when restoring its checkpoints. Any\ncompatible validated training shape may be used. Set a positive value to\nenable the head. When unset or 0, this field does not request a head and\ndoes not remove one supplied through legacy trainer arguments.",
+          "message": "在每個 token 的最終隱藏狀態上新增可訓練的線性投影，\n與語言模型的 logits 分開。此值指定每個 token 的\n輸出數量：純量值預測（例如評論器）請使用 1，\n向量或類別預測則使用較大的值。投影輸出的\n形狀為 [tokens, projection_head_dim]，可透過\n投影前向和自訂損失訓練 API 取得。\n\n僅支援服務模式訓練器。維度在\n訓練器的生命週期內固定，且在還原其檢查點時必須相符。可使用任何\n相容且已驗證的訓練形狀。設定正值可\n啟用投影頭。未設定或為 0 時，此欄位不會要求投影頭，也\n不會移除透過舊版訓練器引數提供的投影頭。"
+        },
+        "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.dHJhaW5pbmdDb25maWc.field.c2FtcGxlckNoZWNrcG9pbnRTYXZlSW50ZXJ2YWxTdGVwcw.display_name": {
+          "source": "Sampler checkpoint save interval steps",
+          "message": "取樣器檢查點儲存間隔步數"
+        },
+        "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.dHJhaW5pbmdDb25maWc.field.c2FtcGxlckNoZWNrcG9pbnRTYXZlSW50ZXJ2YWxTdGVwcw.short_desc": {
+          "source": "Step interval for promotable sampler checkpoints in managed SFT/DPO/ORPO",
+          "message": "受管理 SFT/DPO/ORPO 中可升級的取樣器檢查點的步數間隔"
+        },
+        "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.dHJhaW5pbmdDb25maWc.field.c2FtcGxlckNoZWNrcG9pbnRTYXZlSW50ZXJ2YWxTdGVwcw.desc": {
+          "source": "Step interval for promotable sampler checkpoints in managed SFT/DPO/ORPO\njobs. A positive value enables periodic sampler checkpoints at this\ncadence. When unset or set to 0, no intermediate sampler checkpoints are\nsaved. Resumable DCP checkpoints use a separate server-managed cadence.",
+          "message": "受管理 SFT/DPO/ORPO 作業中可升級的取樣器檢查點的\n步數間隔。正值會以此頻率啟用定期的取樣器\n檢查點。未設定或設為 0 時，不會儲存中間的取樣器\n檢查點。可繼續的 DCP 檢查點使用另外由伺服器管理的頻率。"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.dHJhaW5pbmdDb25maWc.field.dHJhaW5lclNoYXJkaW5nU2NoZW1l.display_name": {
           "source": "Trainer sharding scheme",
@@ -11918,6 +12518,30 @@
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.cHVycG9zZQ.allowed-value.c3RyaW5nOlBVUlBPU0VfUElMT1Q.display_name": {
           "source": "Pilot",
           "message": "試點"
+        },
+        "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.dXNlUmVzZXJ2YXRpb24.display_name": {
+          "source": "Use reservation",
+          "message": "使用預留資源"
+        },
+        "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.dXNlUmVzZXJ2YXRpb24.short_desc": {
+          "source": "Whether to require the account's reservation capacity",
+          "message": "是否必須使用帳戶的保留容量"
+        },
+        "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.dXNlUmVzZXJ2YXRpb24.desc": {
+          "source": "Whether to require the account's reservation capacity. Shared trainer capacity is not used.",
+          "message": "是否必須使用帳戶的保留容量。不會使用共享訓練器容量。"
+        },
+        "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.cmVzZXJ2YXRpb25UYXJnZXQ.display_name": {
+          "source": "Reservation target",
+          "message": "保留目標"
+        },
+        "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.cmVzZXJ2YXRpb25UYXJnZXQ.short_desc": {
+          "source": "If specified, this job will consume from the specified reservation",
+          "message": "若指定，此作業將使用指定的保留"
+        },
+        "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.cmVzZXJ2YXRpb25UYXJnZXQ.desc": {
+          "source": "If specified, this job will consume from the specified reservation.\nIf not specified, the job consumes non-targeted reservations or uses the on-demand pool.",
+          "message": "若指定，此作業將使用指定的保留。\n若未指定，作業會使用非指定目標的保留，或使用隨需集區。"
         },
         "app.RmlyZXdvcmtzQWk.action.ZGVsZXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.display_name": {
           "source": "Delete reinforcement fine tuning job",
@@ -12955,6 +13579,30 @@
           "source": "The rank of the LoRA layers.",
           "message": "LoRA 層的秩 (rank)。"
         },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.dHVuZVZpc2lvbkVuY29kZXI.display_name": {
+          "source": "Tune vision encoder",
+          "message": "調整視覺編碼器"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.dHVuZVZpc2lvbkVuY29kZXI.short_desc": {
+          "source": "Whether to add vision-encoder LoRA adapters to the default text targets",
+          "message": "是否將視覺編碼器 LoRA 介面卡新增至預設的文字目標"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.dHVuZVZpc2lvbkVuY29kZXI.desc": {
+          "source": "Whether to add vision-encoder LoRA adapters to the default text targets.\nDefaults to false. Requires LoRA training and an approved, validated\ntraining shape. Unsupported shapes are rejected.",
+          "message": "是否將視覺編碼器 LoRA 介面卡新增至預設的文字目標。\n預設為 false。需要 LoRA 訓練，以及經核准且已驗證的\n訓練形狀。不支援的形狀會被拒絕。"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.bG9yYUFscGhh.display_name": {
+          "source": "Lora alpha",
+          "message": "LoRA Alpha"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.bG9yYUFscGhh.short_desc": {
+          "source": "LoRA alpha scaling factor",
+          "message": "LoRA alpha 標度係數"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.bG9yYUFscGhh.desc": {
+          "source": "LoRA alpha scaling factor.\nIf not specified (or 0), defaults to 32.",
+          "message": "LoRA alpha 標度係數。\n若未指定（或為 0），則預設為 32。"
+        },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.d2FuZGJDb25maWc.display_name": {
           "source": "Wandb config",
           "message": "Wandb 設定"
@@ -13063,17 +13711,17 @@
           "source": "Whether to auto-carve the dataset for eval.",
           "message": "是否自動切割資料集以供評估。"
         },
-        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.bm9kZXM.display_name": {
-          "source": "Nodes",
-          "message": "節點"
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.Z2VuZXJhdGlvbkV2YWw.display_name": {
+          "source": "Generation eval",
+          "message": "產生評估"
         },
-        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.bm9kZXM.short_desc": {
-          "source": "Deprecated: multi-node scheduling is now handled by the cookbook",
-          "message": "已棄用：多節點排程現由 cookbook 處理"
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.Z2VuZXJhdGlvbkV2YWw.short_desc": {
+          "source": "Save paired base-model and trained-model answers on held-out data, without",
+          "message": "儲存基礎模型與已訓練模型對保留資料的成對回答，不進行"
         },
-        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.bm9kZXM.desc": {
-          "source": "Deprecated: multi-node scheduling is now handled by the cookbook\norchestrator in V2 workflows. This field is ignored for V2 jobs and\nwill be removed in a future release.",
-          "message": "已棄用：多節點排程現由 cookbook orchestrator 在 V2 工作流程中處理。此欄位在 V2 工作中會被忽略，未來版本將移除。"
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.Z2VuZXJhdGlvbkV2YWw.desc": {
+          "source": "Save paired base-model and trained-model answers on held-out data, without\nautomatic scoring. Requires serverless SFT and text-only prompts.",
+          "message": "儲存基礎模型與已訓練模型對保留資料的成對回答，不進行\n自動評分。需要無伺服器 SFT 和純文字提示詞。"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.YmF0Y2hTaXpl.display_name": {
           "source": "Batch size",
@@ -13282,6 +13930,78 @@
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.cHVycG9zZQ.allowed-value.c3RyaW5nOlBVUlBPU0VfUElMT1Q.display_name": {
           "source": "Pilot",
           "message": "試點"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.dXNlUmVzZXJ2YXRpb24.display_name": {
+          "source": "Use reservation",
+          "message": "使用預留資源"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.dXNlUmVzZXJ2YXRpb24.short_desc": {
+          "source": "Whether to require the account's reservation capacity",
+          "message": "是否必須使用帳戶的保留容量"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.dXNlUmVzZXJ2YXRpb24.desc": {
+          "source": "Whether to require the account's reservation capacity. Shared trainer capacity is not used.",
+          "message": "是否必須使用帳戶的保留容量。不會使用共享訓練器容量。"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.cmVzZXJ2YXRpb25UYXJnZXQ.display_name": {
+          "source": "Reservation target",
+          "message": "保留目標"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.cmVzZXJ2YXRpb25UYXJnZXQ.short_desc": {
+          "source": "If specified, this job will consume from the specified reservation",
+          "message": "若指定，此作業將使用指定的保留"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.cmVzZXJ2YXRpb25UYXJnZXQ.desc": {
+          "source": "If specified, this job will consume from the specified reservation.\nIf not specified, the job consumes non-targeted reservations or uses the on-demand pool.",
+          "message": "若指定，此作業將使用指定的保留。\n若未指定，作業會使用非指定目標的保留，或使用隨需集區。"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.dGhpbmtpbmdUcmFjZUhpc3RvcnlNb2Rl.display_name": {
+          "source": "Thinking trace history mode",
+          "message": "思考軌跡歷史模式"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.dGhpbmtpbmdUcmFjZUhpc3RvcnlNb2Rl.short_desc": {
+          "source": "Controls whether assistant thinking traces from earlier user turns remain in",
+          "message": "控制先前使用者輪次的助理思考軌跡是否保留在"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.dGhpbmtpbmdUcmFjZUhpc3RvcnlNb2Rl.desc": {
+          "source": "Controls whether assistant thinking traces from earlier user turns remain in\nlater training contexts. This is independent from whether the model emits\nthinking traces.\n\n - THINKING_TRACE_HISTORY_MODE_UNSPECIFIED: Use the registered model's default renderer. For models without a\nregistered capability, retain the existing renderer fallback behavior.\n - THINKING_TRACE_HISTORY_MODE_INTERLEAVED: Remove thinking across user-turn boundaries while retaining an interleaved\nassistant-tool-assistant trajectory within the current user turn.\n - THINKING_TRACE_HISTORY_MODE_PRESERVED: Preserve thinking traces from every user turn.",
+          "message": "控制先前使用者輪次的助理思考軌跡是否保留在\n後續的訓練脈絡中。這與模型是否輸出\n思考軌跡無關。\n\n - THINKING_TRACE_HISTORY_MODE_UNSPECIFIED：使用已註冊模型的預設轉譯器。對於沒有\n已註冊功能的模型，保留現有的轉譯器後備行為。\n - THINKING_TRACE_HISTORY_MODE_INTERLEAVED：移除跨使用者輪次邊界的思考內容，同時在目前的使用者輪次中保留交錯的\n助理-工具-助理軌跡。\n - THINKING_TRACE_HISTORY_MODE_PRESERVED：保留每個使用者輪次的思考軌跡。"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.dGhpbmtpbmdUcmFjZUhpc3RvcnlNb2Rl.allowed-value.c3RyaW5nOlRISU5LSU5HX1RSQUNFX0hJU1RPUllfTU9ERV9VTlNQRUNJRklFRA.display_name": {
+          "source": "Unspecified",
+          "message": "未指定"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.dGhpbmtpbmdUcmFjZUhpc3RvcnlNb2Rl.allowed-value.c3RyaW5nOlRISU5LSU5HX1RSQUNFX0hJU1RPUllfTU9ERV9JTlRFUkxFQVZFRA.display_name": {
+          "source": "Current turn only",
+          "message": "僅目前輪次"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.dGhpbmtpbmdUcmFjZUhpc3RvcnlNb2Rl.allowed-value.c3RyaW5nOlRISU5LSU5HX1RSQUNFX0hJU1RPUllfTU9ERV9QUkVTRVJWRUQ.display_name": {
+          "source": "All turns",
+          "message": "所有輪次"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.cmVuZGVyZXJIdWdnaW5nRmFjZVJlcG9JZA.display_name": {
+          "source": "Renderer hugging face repo ID",
+          "message": "轉譯器 Hugging Face 儲存庫 ID"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.cmVuZGVyZXJIdWdnaW5nRmFjZVJlcG9JZA.short_desc": {
+          "source": "Curated renderer Hugging Face repo ID used by Training V2 to select the",
+          "message": "精選的轉譯器 Hugging Face 儲存庫 ID，訓練 V2 用它來選擇"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.cmVuZGVyZXJIdWdnaW5nRmFjZVJlcG9JZA.desc": {
+          "source": "Curated renderer Hugging Face repo ID used by Training V2 to select the\nconcrete chat renderer for this job. This is selected from Fireworks'\nsupported renderer list, for example \"meta-llama/Llama-3.1-8B-Instruct\".\nIt is only used for renderer selection; tokenizer loading still uses the\nmanaged model artifacts.",
+          "message": "精選的轉譯器 Hugging Face 儲存庫 ID，訓練 V2 用它來選擇\n此作業的具體聊天轉譯器。此值從 Fireworks\n支援的轉譯器清單中選擇，例如 \"meta-llama/Llama-3.1-8B-Instruct\"。\n僅用於選擇轉譯器；載入詞元分析器時仍會使用\n受管理的模型成品。"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.c2FtcGxlckNoZWNrcG9pbnRTYXZlSW50ZXJ2YWxTdGVwcw.display_name": {
+          "source": "Sampler checkpoint save interval steps",
+          "message": "取樣器檢查點儲存間隔步數"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.c2FtcGxlckNoZWNrcG9pbnRTYXZlSW50ZXJ2YWxTdGVwcw.short_desc": {
+          "source": "Step interval for promotable sampler checkpoints",
+          "message": "可升級的取樣器檢查點的步數間隔"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.c2FtcGxlckNoZWNrcG9pbnRTYXZlSW50ZXJ2YWxTdGVwcw.desc": {
+          "source": "Step interval for promotable sampler checkpoints. A positive value enables\nperiodic sampler checkpoints at this cadence. When unset or set to 0, no\nintermediate sampler checkpoints are saved. Resumable DCP checkpoints use\na separate server-managed cadence.",
+          "message": "可升級的取樣器檢查點的步數間隔。正值會以此頻率啟用\n定期的取樣器檢查點。未設定或設為 0 時，不會\n儲存中間的取樣器檢查點。可繼續的 DCP 檢查點使用\n另外由伺服器管理的頻率。"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.c3VwZXJ2aXNlZEZpbmVUdW5pbmdKb2JJZA.display_name": {
           "source": "Supervised fine tuning job ID",
@@ -13659,6 +14379,30 @@
           "source": "The rank of the LoRA layers.",
           "message": "LoRA 層的秩 (rank)。"
         },
+        "app.RmlyZXdvcmtzQWk.action.ZXN0aW1hdGUtc3VwZXJ2aXNlZC1maW5lLXR1bmluZy1qb2ItY29zdA.option.dHVuZVZpc2lvbkVuY29kZXI.display_name": {
+          "source": "Tune vision encoder",
+          "message": "調整視覺編碼器"
+        },
+        "app.RmlyZXdvcmtzQWk.action.ZXN0aW1hdGUtc3VwZXJ2aXNlZC1maW5lLXR1bmluZy1qb2ItY29zdA.option.dHVuZVZpc2lvbkVuY29kZXI.short_desc": {
+          "source": "Whether to add vision-encoder LoRA adapters to the default text targets",
+          "message": "是否將視覺編碼器 LoRA 介面卡新增至預設的文字目標"
+        },
+        "app.RmlyZXdvcmtzQWk.action.ZXN0aW1hdGUtc3VwZXJ2aXNlZC1maW5lLXR1bmluZy1qb2ItY29zdA.option.dHVuZVZpc2lvbkVuY29kZXI.desc": {
+          "source": "Whether to add vision-encoder LoRA adapters to the default text targets.\nDefaults to false. Requires LoRA training and an approved, validated\ntraining shape. Unsupported shapes are rejected.",
+          "message": "是否將視覺編碼器 LoRA 介面卡新增至預設的文字目標。\n預設為 false。需要 LoRA 訓練，以及經核准且已驗證的\n訓練形狀。不支援的形狀會被拒絕。"
+        },
+        "app.RmlyZXdvcmtzQWk.action.ZXN0aW1hdGUtc3VwZXJ2aXNlZC1maW5lLXR1bmluZy1qb2ItY29zdA.option.bG9yYUFscGhh.display_name": {
+          "source": "Lora alpha",
+          "message": "LoRA Alpha"
+        },
+        "app.RmlyZXdvcmtzQWk.action.ZXN0aW1hdGUtc3VwZXJ2aXNlZC1maW5lLXR1bmluZy1qb2ItY29zdA.option.bG9yYUFscGhh.short_desc": {
+          "source": "LoRA alpha scaling factor",
+          "message": "LoRA alpha 標度係數"
+        },
+        "app.RmlyZXdvcmtzQWk.action.ZXN0aW1hdGUtc3VwZXJ2aXNlZC1maW5lLXR1bmluZy1qb2ItY29zdA.option.bG9yYUFscGhh.desc": {
+          "source": "LoRA alpha scaling factor.\nIf not specified (or 0), defaults to 32.",
+          "message": "LoRA alpha 標度係數。\n若未指定（或為 0），則預設為 32。"
+        },
         "app.RmlyZXdvcmtzQWk.action.ZXN0aW1hdGUtc3VwZXJ2aXNlZC1maW5lLXR1bmluZy1qb2ItY29zdA.option.d2FuZGJDb25maWc.display_name": {
           "source": "Wandb config",
           "message": "Wandb 設定"
@@ -13767,17 +14511,17 @@
           "source": "Whether to auto-carve the dataset for eval.",
           "message": "是否自動切割資料集以供評估。"
         },
-        "app.RmlyZXdvcmtzQWk.action.ZXN0aW1hdGUtc3VwZXJ2aXNlZC1maW5lLXR1bmluZy1qb2ItY29zdA.option.bm9kZXM.display_name": {
-          "source": "Nodes",
-          "message": "節點"
+        "app.RmlyZXdvcmtzQWk.action.ZXN0aW1hdGUtc3VwZXJ2aXNlZC1maW5lLXR1bmluZy1qb2ItY29zdA.option.Z2VuZXJhdGlvbkV2YWw.display_name": {
+          "source": "Generation eval",
+          "message": "產生評估"
         },
-        "app.RmlyZXdvcmtzQWk.action.ZXN0aW1hdGUtc3VwZXJ2aXNlZC1maW5lLXR1bmluZy1qb2ItY29zdA.option.bm9kZXM.short_desc": {
-          "source": "Deprecated: multi-node scheduling is now handled by the cookbook",
-          "message": "已棄用：多節點排程現由 cookbook 處理"
+        "app.RmlyZXdvcmtzQWk.action.ZXN0aW1hdGUtc3VwZXJ2aXNlZC1maW5lLXR1bmluZy1qb2ItY29zdA.option.Z2VuZXJhdGlvbkV2YWw.short_desc": {
+          "source": "Save paired base-model and trained-model answers on held-out data, without",
+          "message": "儲存基礎模型與已訓練模型對保留資料的成對回答，不進行"
         },
-        "app.RmlyZXdvcmtzQWk.action.ZXN0aW1hdGUtc3VwZXJ2aXNlZC1maW5lLXR1bmluZy1qb2ItY29zdA.option.bm9kZXM.desc": {
-          "source": "Deprecated: multi-node scheduling is now handled by the cookbook\norchestrator in V2 workflows. This field is ignored for V2 jobs and\nwill be removed in a future release.",
-          "message": "已棄用：多節點排程現由 cookbook orchestrator 在 V2 工作流程中處理。此欄位在 V2 工作中會被忽略，未來版本將移除。"
+        "app.RmlyZXdvcmtzQWk.action.ZXN0aW1hdGUtc3VwZXJ2aXNlZC1maW5lLXR1bmluZy1qb2ItY29zdA.option.Z2VuZXJhdGlvbkV2YWw.desc": {
+          "source": "Save paired base-model and trained-model answers on held-out data, without\nautomatic scoring. Requires serverless SFT and text-only prompts.",
+          "message": "儲存基礎模型與已訓練模型對保留資料的成對回答，不進行\n自動評分。需要無伺服器 SFT 和純文字提示詞。"
         },
         "app.RmlyZXdvcmtzQWk.action.ZXN0aW1hdGUtc3VwZXJ2aXNlZC1maW5lLXR1bmluZy1qb2ItY29zdA.option.YmF0Y2hTaXpl.display_name": {
           "source": "Batch size",
@@ -13986,6 +14730,78 @@
         "app.RmlyZXdvcmtzQWk.action.ZXN0aW1hdGUtc3VwZXJ2aXNlZC1maW5lLXR1bmluZy1qb2ItY29zdA.option.cHVycG9zZQ.allowed-value.c3RyaW5nOlBVUlBPU0VfUElMT1Q.display_name": {
           "source": "Pilot",
           "message": "試點"
+        },
+        "app.RmlyZXdvcmtzQWk.action.ZXN0aW1hdGUtc3VwZXJ2aXNlZC1maW5lLXR1bmluZy1qb2ItY29zdA.option.dXNlUmVzZXJ2YXRpb24.display_name": {
+          "source": "Use reservation",
+          "message": "使用預留資源"
+        },
+        "app.RmlyZXdvcmtzQWk.action.ZXN0aW1hdGUtc3VwZXJ2aXNlZC1maW5lLXR1bmluZy1qb2ItY29zdA.option.dXNlUmVzZXJ2YXRpb24.short_desc": {
+          "source": "Whether to require the account's reservation capacity",
+          "message": "是否必須使用帳戶的保留容量"
+        },
+        "app.RmlyZXdvcmtzQWk.action.ZXN0aW1hdGUtc3VwZXJ2aXNlZC1maW5lLXR1bmluZy1qb2ItY29zdA.option.dXNlUmVzZXJ2YXRpb24.desc": {
+          "source": "Whether to require the account's reservation capacity. Shared trainer capacity is not used.",
+          "message": "是否必須使用帳戶的保留容量。不會使用共享訓練器容量。"
+        },
+        "app.RmlyZXdvcmtzQWk.action.ZXN0aW1hdGUtc3VwZXJ2aXNlZC1maW5lLXR1bmluZy1qb2ItY29zdA.option.cmVzZXJ2YXRpb25UYXJnZXQ.display_name": {
+          "source": "Reservation target",
+          "message": "保留目標"
+        },
+        "app.RmlyZXdvcmtzQWk.action.ZXN0aW1hdGUtc3VwZXJ2aXNlZC1maW5lLXR1bmluZy1qb2ItY29zdA.option.cmVzZXJ2YXRpb25UYXJnZXQ.short_desc": {
+          "source": "If specified, this job will consume from the specified reservation",
+          "message": "若指定，此作業將使用指定的保留"
+        },
+        "app.RmlyZXdvcmtzQWk.action.ZXN0aW1hdGUtc3VwZXJ2aXNlZC1maW5lLXR1bmluZy1qb2ItY29zdA.option.cmVzZXJ2YXRpb25UYXJnZXQ.desc": {
+          "source": "If specified, this job will consume from the specified reservation.\nIf not specified, the job consumes non-targeted reservations or uses the on-demand pool.",
+          "message": "若指定，此作業將使用指定的保留。\n若未指定，作業會使用非指定目標的保留，或使用隨需集區。"
+        },
+        "app.RmlyZXdvcmtzQWk.action.ZXN0aW1hdGUtc3VwZXJ2aXNlZC1maW5lLXR1bmluZy1qb2ItY29zdA.option.dGhpbmtpbmdUcmFjZUhpc3RvcnlNb2Rl.display_name": {
+          "source": "Thinking trace history mode",
+          "message": "思考軌跡歷史模式"
+        },
+        "app.RmlyZXdvcmtzQWk.action.ZXN0aW1hdGUtc3VwZXJ2aXNlZC1maW5lLXR1bmluZy1qb2ItY29zdA.option.dGhpbmtpbmdUcmFjZUhpc3RvcnlNb2Rl.short_desc": {
+          "source": "Controls whether assistant thinking traces from earlier user turns remain in",
+          "message": "控制先前使用者輪次的助理思考軌跡是否保留在"
+        },
+        "app.RmlyZXdvcmtzQWk.action.ZXN0aW1hdGUtc3VwZXJ2aXNlZC1maW5lLXR1bmluZy1qb2ItY29zdA.option.dGhpbmtpbmdUcmFjZUhpc3RvcnlNb2Rl.desc": {
+          "source": "Controls whether assistant thinking traces from earlier user turns remain in\nlater training contexts. This is independent from whether the model emits\nthinking traces.\n\n - THINKING_TRACE_HISTORY_MODE_UNSPECIFIED: Use the registered model's default renderer. For models without a\nregistered capability, retain the existing renderer fallback behavior.\n - THINKING_TRACE_HISTORY_MODE_INTERLEAVED: Remove thinking across user-turn boundaries while retaining an interleaved\nassistant-tool-assistant trajectory within the current user turn.\n - THINKING_TRACE_HISTORY_MODE_PRESERVED: Preserve thinking traces from every user turn.",
+          "message": "控制先前使用者輪次的助理思考軌跡是否保留在\n後續的訓練脈絡中。這與模型是否輸出\n思考軌跡無關。\n\n - THINKING_TRACE_HISTORY_MODE_UNSPECIFIED：使用已註冊模型的預設轉譯器。對於沒有\n已註冊功能的模型，保留現有的轉譯器後備行為。\n - THINKING_TRACE_HISTORY_MODE_INTERLEAVED：移除跨使用者輪次邊界的思考內容，同時在目前的使用者輪次中保留交錯的\n助理-工具-助理軌跡。\n - THINKING_TRACE_HISTORY_MODE_PRESERVED：保留每個使用者輪次的思考軌跡。"
+        },
+        "app.RmlyZXdvcmtzQWk.action.ZXN0aW1hdGUtc3VwZXJ2aXNlZC1maW5lLXR1bmluZy1qb2ItY29zdA.option.dGhpbmtpbmdUcmFjZUhpc3RvcnlNb2Rl.allowed-value.c3RyaW5nOlRISU5LSU5HX1RSQUNFX0hJU1RPUllfTU9ERV9VTlNQRUNJRklFRA.display_name": {
+          "source": "Unspecified",
+          "message": "未指定"
+        },
+        "app.RmlyZXdvcmtzQWk.action.ZXN0aW1hdGUtc3VwZXJ2aXNlZC1maW5lLXR1bmluZy1qb2ItY29zdA.option.dGhpbmtpbmdUcmFjZUhpc3RvcnlNb2Rl.allowed-value.c3RyaW5nOlRISU5LSU5HX1RSQUNFX0hJU1RPUllfTU9ERV9JTlRFUkxFQVZFRA.display_name": {
+          "source": "Current turn only",
+          "message": "僅目前輪次"
+        },
+        "app.RmlyZXdvcmtzQWk.action.ZXN0aW1hdGUtc3VwZXJ2aXNlZC1maW5lLXR1bmluZy1qb2ItY29zdA.option.dGhpbmtpbmdUcmFjZUhpc3RvcnlNb2Rl.allowed-value.c3RyaW5nOlRISU5LSU5HX1RSQUNFX0hJU1RPUllfTU9ERV9QUkVTRVJWRUQ.display_name": {
+          "source": "All turns",
+          "message": "所有輪次"
+        },
+        "app.RmlyZXdvcmtzQWk.action.ZXN0aW1hdGUtc3VwZXJ2aXNlZC1maW5lLXR1bmluZy1qb2ItY29zdA.option.cmVuZGVyZXJIdWdnaW5nRmFjZVJlcG9JZA.display_name": {
+          "source": "Renderer hugging face repo ID",
+          "message": "轉譯器 Hugging Face 儲存庫 ID"
+        },
+        "app.RmlyZXdvcmtzQWk.action.ZXN0aW1hdGUtc3VwZXJ2aXNlZC1maW5lLXR1bmluZy1qb2ItY29zdA.option.cmVuZGVyZXJIdWdnaW5nRmFjZVJlcG9JZA.short_desc": {
+          "source": "Curated renderer Hugging Face repo ID used by Training V2 to select the",
+          "message": "精選的轉譯器 Hugging Face 儲存庫 ID，訓練 V2 用它來選擇"
+        },
+        "app.RmlyZXdvcmtzQWk.action.ZXN0aW1hdGUtc3VwZXJ2aXNlZC1maW5lLXR1bmluZy1qb2ItY29zdA.option.cmVuZGVyZXJIdWdnaW5nRmFjZVJlcG9JZA.desc": {
+          "source": "Curated renderer Hugging Face repo ID used by Training V2 to select the\nconcrete chat renderer for this job. This is selected from Fireworks'\nsupported renderer list, for example \"meta-llama/Llama-3.1-8B-Instruct\".\nIt is only used for renderer selection; tokenizer loading still uses the\nmanaged model artifacts.",
+          "message": "精選的轉譯器 Hugging Face 儲存庫 ID，訓練 V2 用它來選擇\n此作業的具體聊天轉譯器。此值從 Fireworks\n支援的轉譯器清單中選擇，例如 \"meta-llama/Llama-3.1-8B-Instruct\"。\n僅用於選擇轉譯器；載入詞元分析器時仍會使用\n受管理的模型成品。"
+        },
+        "app.RmlyZXdvcmtzQWk.action.ZXN0aW1hdGUtc3VwZXJ2aXNlZC1maW5lLXR1bmluZy1qb2ItY29zdA.option.c2FtcGxlckNoZWNrcG9pbnRTYXZlSW50ZXJ2YWxTdGVwcw.display_name": {
+          "source": "Sampler checkpoint save interval steps",
+          "message": "取樣器檢查點儲存間隔步數"
+        },
+        "app.RmlyZXdvcmtzQWk.action.ZXN0aW1hdGUtc3VwZXJ2aXNlZC1maW5lLXR1bmluZy1qb2ItY29zdA.option.c2FtcGxlckNoZWNrcG9pbnRTYXZlSW50ZXJ2YWxTdGVwcw.short_desc": {
+          "source": "Step interval for promotable sampler checkpoints",
+          "message": "可升級的取樣器檢查點的步數間隔"
+        },
+        "app.RmlyZXdvcmtzQWk.action.ZXN0aW1hdGUtc3VwZXJ2aXNlZC1maW5lLXR1bmluZy1qb2ItY29zdA.option.c2FtcGxlckNoZWNrcG9pbnRTYXZlSW50ZXJ2YWxTdGVwcw.desc": {
+          "source": "Step interval for promotable sampler checkpoints. A positive value enables\nperiodic sampler checkpoints at this cadence. When unset or set to 0, no\nintermediate sampler checkpoints are saved. Resumable DCP checkpoints use\na separate server-managed cadence.",
+          "message": "可升級的取樣器檢查點的步數間隔。正值會以此頻率啟用\n定期的取樣器檢查點。未設定或設為 0 時，不會\n儲存中間的取樣器檢查點。可繼續的 DCP 檢查點使用\n另外由伺服器管理的頻率。"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC10cmFpbmluZy1zaGFwZXM.display_name": {
           "source": "List training shapes",
@@ -14712,8 +15528,8 @@
           "message": "請求使用的服務等級"
         },
         "app.RmlyZXdvcmtzQWk.action.dGV4dC1jb21wbGV0aW9u.option.c2VydmljZV90aWVy.desc": {
-          "source": "The service tier to use for the request. Specifies the processing type used for serving the request. Only \"priority\" is supported, while all other values will be treated as \"default\" tier.",
-          "message": "請求使用的服務等級。指定用於服務請求的處理類型。僅支援 \"priority\"，其他所有值皆視為 \"default\" 等級。"
+          "source": "The service tier to use for the request. Set \"priority\" for Priority tier or \"spot\" for Spot.",
+          "message": "請求使用的服務層級。設為 \"priority\" 可使用 Priority 層級，設為 \"spot\" 可使用 Spot。"
         },
         "app.RmlyZXdvcmtzQWk.action.dGV4dC1jb21wbGV0aW9u.option.c2VydmljZV90aWVy.allowed-value.c3RyaW5nOmF1dG8.display_name": {
           "source": "Automatic",
@@ -14726,6 +15542,10 @@
         "app.RmlyZXdvcmtzQWk.action.dGV4dC1jb21wbGV0aW9u.option.c2VydmljZV90aWVy.allowed-value.c3RyaW5nOmZsZXg.display_name": {
           "source": "Flex",
           "message": "Flex"
+        },
+        "app.RmlyZXdvcmtzQWk.action.dGV4dC1jb21wbGV0aW9u.option.c2VydmljZV90aWVy.allowed-value.c3RyaW5nOnNwb3Q.display_name": {
+          "source": "Spot",
+          "message": "Spot"
         },
         "app.RmlyZXdvcmtzQWk.action.dGV4dC1jb21wbGV0aW9u.option.c2VydmljZV90aWVy.allowed-value.c3RyaW5nOnByaW9yaXR5.display_name": {
           "source": "Priority",
@@ -15232,12 +16052,12 @@
           "message": "推理工作量"
         },
         "app.RmlyZXdvcmtzQWk.action.dGV4dC1jb21wbGV0aW9u.option.cmVhc29uaW5nX2VmZm9ydA.short_desc": {
-          "source": "Controls reasoning behavior for supported models",
-          "message": "控制支援模型的推理行為"
+          "source": "Controls reasoning generation for raw completions",
+          "message": "控制原始完成的推理產生"
         },
         "app.RmlyZXdvcmtzQWk.action.dGV4dC1jb21wbGV0aW9u.option.cmVhc29uaW5nX2VmZm9ydA.desc": {
-          "source": "Controls reasoning behavior for supported models. When enabled, the model's reasoning appears in the `reasoning_content` field of the response, separate from the final answer in `content`.\n\n**Accepted values:**\n\n- **String** (OpenAI-compatible): `'low'`, `'medium'`, `'high'`, or `'max'` to enable reasoning with varying effort levels; `'none'` to disable reasoning.\n- **Boolean** (Fireworks extension): `true` to enable reasoning, `false` to disable it.\n- **Integer** (Fireworks extension): A positive integer to set a hard token limit on reasoning output. Integer values enable the model's normal medium-style thinking behavior and force the model to end its thinking phase after at most that many generated thinking tokens.\n\n**Important:** Boolean values are normalized internally: `true` becomes `'medium'`, and `false` becomes `'none'`. This normalization happens before model-specific validation, so if a model doesn't support `'none'`, passing `false` will produce an error referencing `'none'`.\n\n**Model-specific behavior:**\n\n- **Qwen3**: Grammar-based reasoning on the reasoning-enabled `qwen3`/`qwen3p5` conversation styles. Older chat-mode Qwen3 deployments may opt into `qwen3-no-thinking`, which disables reasoning support. For reasoning-enabled styles, use `'none'` or `false` to disable. Supports integer token limits to cap reasoning output. `'low'`, `'medium'`, and `'high'` keep their model-specific behavior and are not hard budgets.\n- **MiniMax M2**: Reasoning is required (always on). Defaults to `'medium'` when omitted. Accepts only string `reasoning_effort`: `'low'`, `'medium'`, or `'high'`. `'none'` and boolean values are rejected.\n- **DeepSeek V3.1**: Binary on/off reasoning. Default reasoning off (matches chat template). Use `true`, `'low'`, `'medium'`, or `'high'` to enable; `'none'` or `false` to disable.\n- **DeepSeek V3.2**: Binary on/off reasoning. Default reasoning on. Use `'none'` or `false` to disable; effort levels and integers have no additional effect.\n- **DeepSeek V4**: Accepts `'none'`, `'low'`, `'medium'`, `'high'`, `'xhigh'`, and `'max'`. Default reasoning on (`'high'`). `'xhigh'` is silently promoted to `'max'`. `'max'` prepends a thorough-reasoning preamble; `'high'` enables thinking. `'low'` and `'medium'` are silently promoted to `'high'`. `'none'` or `false` disables thinking.\n- **GLM 4.5, GLM 4.5 Air, GLM 4.6, GLM 4.7, GLM 5.1**: Binary on/off reasoning. Default reasoning on. Use `'none'` or `false` to disable; effort levels and integers have no additional effect.\n- **GLM 5.2**: Two thinking tiers, `High` and `Max` (rendered as a `Reasoning Effort:` system line). `'high'` selects High; `'low'` and `'medium'` are collapsed to `'high'`; `'max'` and `'xhigh'` select Max; when omitted, the model default (`Max`) applies. `'none'` or `false` disables thinking.\n- **Harmony (OpenAI GPT-OSS 120B, GPT-OSS 20B)**: Accepts only `'low'`, `'medium'`, or `'high'`. Does not support `'none'`, `false`, or integer values — using these will return an error (e.g., \"Invalid reasoning effort: none\"). When omitted, defaults to `'medium'`. Lower effort produces faster responses with shorter reasoning.",
-          "message": "控制支援模型的推理行為。啟用後，模型的推理會出現在回應的 `reasoning_content` 欄位，與最終答案的 `content` 分開。\n\n**接受的值：**\n\n- **字串**（OpenAI 兼容）：`'low'`, `'medium'`, `'high'`, 或 `'max'` 以不同努力等級啟用推理；`'none'` 以停用推理。\n- **布林**（Fireworks 擴充）：`true` 以啟用推理，`false` 以停用。\n- **整數**（Fireworks 擴充）：正整數以設定推理輸出的硬性 token 上限。整數值會啟用模型的普通中等風格思考，並在產生至多該數量的思考 token 後結束思考階段。\n\n**重要：** 布林值會在內部正規化：`true` 會變為 `'medium'`，`false` 會變為 `'none'`。此正規化在模型特定驗證之前完成，因此若模型不支援 `'none'`，傳入 `false` 會產生引用 `'none'` 的錯誤。\n\n**模型特定行為：**\n\n- **Qwen3**：在啟用推理的 `qwen3`/`qwen3p5` 對話風格下使用基於文法的推理。較舊的 Qwen3 部署可能會選擇 `qwen3-no-thinking`，此時會停用推理支援。對於啟用推理的風格，使用 `'none'` 或 `false` 以停用。支援整數 token 限制以上限推理輸出。`'low'`, `'medium'`, `'high'` 保持其模型特定行為，並非硬性預算。\n- **MiniMax M2**：推理為必須（始終開啟）。未提供時預設為 `'medium'`。僅接受字串 `reasoning_effort`: `'low'`, `'medium'`, 或 `'high'`。`'none'` 與布林值會被拒絕。\n- **DeepSeek V3.1**：二元開/關推理。預設關閉（符合聊天模板）。使用 `true`, `'low'`, `'medium'`, 或 `'high'` 以啟用；使用 `'none'` 或 `false` 以停用。\n- **DeepSeek V3.2**：二元開/關推理。預設開啟。使用 `'none'` 或 `false` 以停用；努力等級與整數無額外影響。\n- **DeepSeek V4**：接受 `'none'`, `'low'`, `'medium'`, `'high'`, `'xhigh'`, 與 `'max'`。預設開啟推理（`'high'`）。`'xhigh'` 會被靜默提升為 `'max'`。`'max'` 會在前置徹底推理前言；`'high'` 以啟用思考。`'low'` 與 `'medium'` 會被靜默提升為 `'high'`。`'none'` 或 `false` 以停用思考。\n- **GLM 4.5、GLM 4.5 Air、GLM 4.6、GLM 4.7、GLM 5.1**：二元開/關推理。預設開啟。使用 `'none'` 或 `false` 以停用；努力等級與整數無額外影響。\n- **GLM 5.2**：兩個思考層級，`High` 與 `Max`（顯示為 `Reasoning Effort:` 系統行）。`'high'` 選擇高階；`'low'` 與 `'medium'` 合併為 `'high'`；`'max'` 與 `'xhigh'` 選擇最大；未提供時使用模型預設（`Max`）。`'none'` 或 `false` 以停用思考。\n- **Harmony（OpenAI GPT-OSS 120B、GPT-OSS 20B）**：僅接受 `'low'`, `'medium'`, 或 `'high'`。不支援 `'none'`, `false`, 或整數值——使用這些會返回錯誤（例如「Invalid reasoning effort: none」）。未提供時預設為 `'medium'`。較低的努力等級會產生更快回應且推理較短。"
+          "source": "Controls reasoning generation for raw completions. A positive integer sets a hard thinking-token cap and forces the model''s end-thinking delimiter. On DeepSeek V4.1, integers below 1024 are not a token cap (1-100 is the prompt scale and 101-1023 maps to `''low''`); 1024 or more is sent as `''high''` and remains the hard cap. Raw completions do not apply a conversation template, so the prompt must already establish the intended reasoning state.",
+          "message": "控制原始完成的推理產生。正整數會設定思考 token 的硬性上限，並強制輸出模型的思考結束分隔符號。在 DeepSeek V4.1 上，低於 1024 的整數不是 token 上限（1-100 為提示詞刻度，101-1023 對應到 `''low''`）；1024 或以上會以 `''high''` 傳送，並仍為硬性上限。原始完成不會套用對話範本，因此提示詞必須已建立預期的推理狀態。"
         },
         "app.RmlyZXdvcmtzQWk.action.dGV4dC1jb21wbGV0aW9u.option.cmVhc29uaW5nX2hpc3Rvcnk.display_name": {
           "source": "Reasoning history",
@@ -15251,17 +16071,29 @@
           "source": "Controls how historical assistant reasoning content is included in the prompt for multi-turn conversations.\n\n**Accepted values:**\n\n- `null`: Use model/template default behavior (for **GLM-4.7**, the model/template default is `'interleaved'`, i.e. historical reasoning is cleared by default)\n- `'disabled'`: Strip `reasoning_content` from all messages before prompt construction\n- `'interleaved'`: Strip `reasoning_content` from messages up to (and including) the last user message\n- `'preserved'`: Preserve historical `reasoning_content` across the conversation\n\n**Model support:**\n\n| Model | Default | Supported values |\n| --- | --- | --- |\n| Kimi K2.7 | `'preserved'` | `'disabled'`, `'interleaved'`, `'preserved'` |\n| Kimi K2.6 | `'interleaved'` | `'disabled'`, `'interleaved'`, `'preserved'` |\n| Kimi K2 Instruct | `'preserved'` | `'disabled'`, `'interleaved'`, `'preserved'` |\n| MiniMax M2 | `'interleaved'` | `'disabled'`, `'interleaved'` |\n| GLM-5.2 | `'interleaved'` | `'disabled'`, `'interleaved'`, `'preserved'` |\n| GLM-4.7 | `'interleaved'` | `'disabled'`, `'interleaved'`, `'preserved'` |\n| GLM-4.6 | `'interleaved'` | `'disabled'`, `'interleaved'` |\n| Qwen 3.6 | `'preserved'` | `'disabled'`, `'preserved'` |\n| DeepSeek V4 | `'interleaved'` | `'interleaved'` |\n\nFor other models, refer to the model provider's documentation.\n\n**Note:** This parameter controls prompt formatting only. To disable reasoning computation entirely, use `reasoning_effort='none'`.",
           "message": "控制在多輪對話中，歷史助理推理內容如何被納入提示。\n\n**接受的值：**\n\n- `null`: 使用模型/模板的預設行為（對於 **GLM-4.7**，預設為 `'interleaved'`，即預設會清除歷史推理）\n- `'disabled'`: 在構建提示前，從所有訊息中剔除 `reasoning_content`\n- `'interleaved'`: 從訊息中剔除至（含）最後一條使用者訊息的 `reasoning_content`\n- `'preserved'`: 在整個對話中保留歷史 `reasoning_content`\n\n**模型支援情況：**\n\n| 模型 | 預設 | 支援的值 |\n| --- | --- | --- |\n| Kimi K2.7 | `'preserved'` | `'disabled'`, `'interleaved'`, `'preserved'` |\n| Kimi K2.6 | `'interleaved'` | `'disabled'`, `'interleaved'`, `'preserved'` |\n| Kimi K2 Instruct | `'preserved'` | `'disabled'`, `'interleaved'`, `'preserved'` |\n| MiniMax M2 | `'interleaved'` | `'disabled'`, `'interleaved'` |\n| GLM-5.2 | `'interleaved'` | `'disabled'`, `'interleaved'`, `'preserved'` |\n| GLM-4.7 | `'interleaved'` | `'disabled'`, `'interleaved'`, `'preserved'` |\n| GLM-4.6 | `'interleaved'` | `'disabled'`, `'interleaved'` |\n| Qwen 3.6 | `'preserved'` | `'disabled'`, `'preserved'` |\n| DeepSeek V4 | `'interleaved'` | `'interleaved'` |\n\n其他模型請參考模型提供者的文件。\n\n**注意：** 此參數僅控制提示格式。若要完全停用推理計算，請使用 `reasoning_effort='none'`。"
         },
+        "app.RmlyZXdvcmtzQWk.action.dGV4dC1jb21wbGV0aW9u.option.cmVhc29uaW5nX2hpc3Rvcnk.allowed-value.c3RyaW5nOmRpc2FibGVk.display_name": {
+          "source": "disabled",
+          "message": "已停用"
+        },
+        "app.RmlyZXdvcmtzQWk.action.dGV4dC1jb21wbGV0aW9u.option.cmVhc29uaW5nX2hpc3Rvcnk.allowed-value.c3RyaW5nOmludGVybGVhdmVk.display_name": {
+          "source": "interleaved",
+          "message": "交錯"
+        },
+        "app.RmlyZXdvcmtzQWk.action.dGV4dC1jb21wbGV0aW9u.option.cmVhc29uaW5nX2hpc3Rvcnk.allowed-value.c3RyaW5nOnByZXNlcnZlZA.display_name": {
+          "source": "preserved",
+          "message": "保留"
+        },
         "app.RmlyZXdvcmtzQWk.action.dGV4dC1jb21wbGV0aW9u.option.dGhpbmtpbmc.display_name": {
           "source": "Thinking",
           "message": "思考"
         },
         "app.RmlyZXdvcmtzQWk.action.dGV4dC1jb21wbGV0aW9u.option.dGhpbmtpbmc.short_desc": {
-          "source": "Configuration for enabling extended thinking (Anthropic-compatible format)",
-          "message": "啟用延伸思考的設定（兼容 Anthropic 格式）"
+          "source": "Alternative reasoning configuration for raw completions",
+          "message": "原始完成的替代推理設定"
         },
         "app.RmlyZXdvcmtzQWk.action.dGV4dC1jb21wbGV0aW9u.option.dGhpbmtpbmc.desc": {
-          "source": "Configuration for enabling extended thinking (Anthropic-compatible format). This is an alternative to `reasoning_effort` for controlling reasoning behavior.\n\n**Format:**\n\n- `{\"type\": \"enabled\"}` - Enable thinking (equivalent to `reasoning_effort: true`)\n- `{\"type\": \"enabled\", \"budget_tokens\": <int>}` - Enable thinking with a token budget (equivalent to `reasoning_effort: <int>`). Must be >= 1024.\n- `{\"type\": \"enabled\", \"keep\": \"all\"}` - Enable thinking and preserve all historical reasoning content in the prompt (equivalent to `reasoning_history: \"preserved\"`).\n- `{\"type\": \"disabled\"}` - Disable thinking (equivalent to `reasoning_effort: \"none\"`)\n\n**Precedence with `reasoning_effort`:** `thinking.effort` (when set) overrides `reasoning_effort`; otherwise, for `type=enabled`, `reasoning_effort` is used as the effort level. `type=disabled` always disables thinking.",
-          "message": "啟用延伸思考的設定（兼容 Anthropic 格式）。這是控制推理行為的 `reasoning_effort` 替代方案。\n\n**格式：**\n\n- `{\"type\": \"enabled\"}` - 啟用思考（等同於 `reasoning_effort: true`）\n- `{\"type\": \"enabled\", \"budget_tokens\": <int>}` - 在有 token 預算的情況下啟用思考（等同於 `reasoning_effort: <int>`）。必須 ≥ 1024。\n- `{\"type\": \"enabled\", \"keep\": \"all\"}` - 啟用思考並保留提示中所有歷史推理內容（等同於 `reasoning_history: \"preserved\"`）。\n- `{\"type\": \"disabled\"}` - 停用思考（等同於 `reasoning_effort: \"none\"`）\n\n**與 `reasoning_effort` 的優先順序：** 設定了 `thinking.effort` 時會覆蓋 `reasoning_effort`；否則，對於 `type=enabled`，使用 `reasoning_effort` 作為努力等級。`type=disabled` 總是停用思考。"
+          "source": "Alternative reasoning configuration for raw completions. `budget_tokens` sets a hard thinking-token cap. Raw completions do not apply a conversation template, so the prompt must establish the intended reasoning state.",
+          "message": "原始完成的替代推理設定。`budget_tokens` 會設定思考 token 的硬性上限。原始完成不會套用對話範本，因此提示詞必須建立預期的推理狀態。"
         },
         "app.RmlyZXdvcmtzQWk.action.dGV4dC1jb21wbGV0aW9u.option.dGhpbmtpbmc.union.KlRoaW5raW5nQ29uZmlnRW5hYmxlZCNkMzM0OWEzOTVhYmQyZDUzMzg4YTYxNmFiOWZiYjBjOWY5NjdiYTg0MjhjMGU0YTVkZjdmNjdlMjRjNWMyYmQ2.field.YnVkZ2V0X2VuZF9zdHI.display_name": {
           "source": "Budget end str",
@@ -15688,8 +16520,8 @@
           "message": "要呼叫的函數名稱"
         },
         "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1OipDaGF0Q29tcGxldGlvbkZ1bmN0aW9uIzhkNGY4Y2U3MTc1MzUwOTc0OWRhY2E4NDQzMmEwYzc2ZDNmMjEwYmVjZGJhYTVjMDU0ODI2YWUxNjllZjdmZGI.field.bmFtZQ.desc": {
-          "source": "The name of the function to be called. Must be a-z, A-Z, 0-9, or contain underscores and dashes, with a maximum length of 64.",
-          "message": "要呼叫的函數名稱。必須為 a-z、A-Z、0-9，或包含底線與連字符，最大長度為 64。"
+          "source": "The name of the function to be called. Must be a-z, A-Z, 0-9, or contain underscores and dashes, with a maximum length of 128.",
+          "message": "要呼叫的函式名稱。必須為 a-z、A-Z、0-9，或包含底線與連字號，最大長度為 128。"
         },
         "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1OipDaGF0Q29tcGxldGlvbkZ1bmN0aW9uIzhkNGY4Y2U3MTc1MzUwOTc0OWRhY2E4NDQzMmEwYzc2ZDNmMjEwYmVjZGJhYTVjMDU0ODI2YWUxNjllZjdmZGI.field.cGFyYW1ldGVycw.display_name": {
           "source": "Parameters",
@@ -15952,8 +16784,8 @@
           "message": "請求使用的服務等級"
         },
         "app.RmlyZXdvcmtzQWk.action.Y2hhdC1jb21wbGV0aW9u.option.c2VydmljZV90aWVy.desc": {
-          "source": "The service tier to use for the request. Specifies the processing type used for serving the request. Only \"priority\" is supported, while all other values will be treated as \"default\" tier.",
-          "message": "請求使用的服務等級。指定用於服務請求的處理類型。僅支援 \"priority\"，其他所有值皆視為 \"default\" 等級。"
+          "source": "The service tier to use for the request. Set \"priority\" for Priority tier or \"spot\" for Spot.",
+          "message": "請求使用的服務層級。設為 \"priority\" 可使用 Priority 層級，設為 \"spot\" 可使用 Spot。"
         },
         "app.RmlyZXdvcmtzQWk.action.Y2hhdC1jb21wbGV0aW9u.option.c2VydmljZV90aWVy.allowed-value.c3RyaW5nOmF1dG8.display_name": {
           "source": "Automatic",
@@ -15966,6 +16798,10 @@
         "app.RmlyZXdvcmtzQWk.action.Y2hhdC1jb21wbGV0aW9u.option.c2VydmljZV90aWVy.allowed-value.c3RyaW5nOmZsZXg.display_name": {
           "source": "Flex",
           "message": "Flex"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y2hhdC1jb21wbGV0aW9u.option.c2VydmljZV90aWVy.allowed-value.c3RyaW5nOnNwb3Q.display_name": {
+          "source": "Spot",
+          "message": "Spot"
         },
         "app.RmlyZXdvcmtzQWk.action.Y2hhdC1jb21wbGV0aW9u.option.c2VydmljZV90aWVy.allowed-value.c3RyaW5nOnByaW9yaXR5.display_name": {
           "source": "Priority",
@@ -16288,8 +17124,8 @@
           "message": "控制支援模型的推理行為"
         },
         "app.RmlyZXdvcmtzQWk.action.Y2hhdC1jb21wbGV0aW9u.option.cmVhc29uaW5nX2VmZm9ydA.desc": {
-          "source": "Controls reasoning behavior for supported models. When enabled, the model's reasoning appears in the `reasoning_content` field of the response, separate from the final answer in `content`.\n\n**Accepted values:**\n\n- **String** (OpenAI-compatible): `'low'`, `'medium'`, `'high'`, or `'max'` to enable reasoning with varying effort levels; `'none'` to disable reasoning.\n- **Boolean** (Fireworks extension): `true` to enable reasoning, `false` to disable it.\n- **Integer** (Fireworks extension): A positive integer to set a hard token limit on reasoning output. Integer values enable the model's normal medium-style thinking behavior and force the model to end its thinking phase after at most that many generated thinking tokens.\n\n**Important:** Boolean values are normalized internally: `true` becomes `'medium'`, and `false` becomes `'none'`. This normalization happens before model-specific validation, so if a model doesn't support `'none'`, passing `false` will produce an error referencing `'none'`.\n\n**Model-specific behavior:**\n\n- **Qwen3**: Grammar-based reasoning on the reasoning-enabled `qwen3`/`qwen3p5` conversation styles. Older chat-mode Qwen3 deployments may opt into `qwen3-no-thinking`, which disables reasoning support. For reasoning-enabled styles, use `'none'` or `false` to disable. Supports integer token limits to cap reasoning output. `'low'`, `'medium'`, and `'high'` keep their model-specific behavior and are not hard budgets.\n- **MiniMax M2**: Reasoning is required (always on). Defaults to `'medium'` when omitted. Accepts only string `reasoning_effort`: `'low'`, `'medium'`, or `'high'`. `'none'` and boolean values are rejected.\n- **DeepSeek V3.1**: Binary on/off reasoning. Default reasoning off (matches chat template). Use `true`, `'low'`, `'medium'`, or `'high'` to enable; `'none'` or `false` to disable.\n- **DeepSeek V3.2**: Binary on/off reasoning. Default reasoning on. Use `'none'` or `false` to disable; effort levels and integers have no additional effect.\n- **DeepSeek V4**: Accepts `'none'`, `'low'`, `'medium'`, `'high'`, `'xhigh'`, and `'max'`. Default reasoning on (`'high'`). `'xhigh'` is silently promoted to `'max'`. `'max'` prepends a thorough-reasoning preamble; `'high'` enables thinking. `'low'` and `'medium'` are silently promoted to `'high'`. `'none'` or `false` disables thinking.\n- **GLM 4.5, GLM 4.5 Air, GLM 4.6, GLM 4.7, GLM 5.1**: Binary on/off reasoning. Default reasoning on. Use `'none'` or `false` to disable; effort levels and integers have no additional effect.\n- **GLM 5.2**: Two thinking tiers, `High` and `Max` (rendered as a `Reasoning Effort:` system line). `'high'` selects High; `'low'` and `'medium'` are collapsed to `'high'`; `'max'` and `'xhigh'` select Max; when omitted, the model default (`Max`) applies. `'none'` or `false` disables thinking.\n- **Harmony (OpenAI GPT-OSS 120B, GPT-OSS 20B)**: Accepts only `'low'`, `'medium'`, or `'high'`. Does not support `'none'`, `false`, or integer values — using these will return an error (e.g., \"Invalid reasoning effort: none\"). When omitted, defaults to `'medium'`. Lower effort produces faster responses with shorter reasoning.",
-          "message": "控制支援模型的推理行為。啟用後，模型的推理會出現在回應的 `reasoning_content` 欄位，與最終答案的 `content` 分開。\n\n**接受的值：**\n\n- **字串**（OpenAI 兼容）：`'low'`, `'medium'`, `'high'`, 或 `'max'` 以不同努力等級啟用推理；`'none'` 以停用推理。\n- **布林**（Fireworks 擴充）：`true` 以啟用推理，`false` 以停用。\n- **整數**（Fireworks 擴充）：正整數以設定推理輸出的硬性 token 上限。整數值會啟用模型的普通中等風格思考，並在產生至多該數量的思考 token 後結束思考階段。\n\n**重要：** 布林值會在內部正規化：`true` 會變為 `'medium'`，`false` 會變為 `'none'`。此正規化在模型特定驗證之前完成，因此若模型不支援 `'none'`，傳入 `false` 會產生引用 `'none'` 的錯誤。\n\n**模型特定行為：**\n\n- **Qwen3**：在啟用推理的 `qwen3`/`qwen3p5` 對話風格下使用基於文法的推理。較舊的 Qwen3 部署可能會選擇 `qwen3-no-thinking`，此時會停用推理支援。對於啟用推理的風格，使用 `'none'` 或 `false` 以停用。支援整數 token 限制以上限推理輸出。`'low'`, `'medium'`, `'high'` 保持其模型特定行為，並非硬性預算。\n- **MiniMax M2**：推理為必須（始終開啟）。未提供時預設為 `'medium'`。僅接受字串 `reasoning_effort`: `'low'`, `'medium'`, 或 `'high'`。`'none'` 與布林值會被拒絕。\n- **DeepSeek V3.1**：二元開/關推理。預設關閉（符合聊天模板）。使用 `true`, `'low'`, `'medium'`, 或 `'high'` 以啟用；使用 `'none'` 或 `false` 以停用。\n- **DeepSeek V3.2**：二元開/關推理。預設開啟。使用 `'none'` 或 `false` 以停用；努力等級與整數無額外影響。\n- **DeepSeek V4**：接受 `'none'`, `'low'`, `'medium'`, `'high'`, `'xhigh'`, 與 `'max'`。預設開啟推理（`'high'`）。`'xhigh'` 會被靜默提升為 `'max'`。`'max'` 會在前置徹底推理前言；`'high'` 以啟用思考。`'low'` 與 `'medium'` 會被靜默提升為 `'high'`。`'none'` 或 `false` 以停用思考。\n- **GLM 4.5、GLM 4.5 Air、GLM 4.6、GLM 4.7、GLM 5.1**：二元開/關推理。預設開啟。使用 `'none'` 或 `false` 以停用；努力等級與整數無額外影響。\n- **GLM 5.2**：兩個思考層級，`High` 與 `Max`（顯示為 `Reasoning Effort:` 系統行）。`'high'` 選擇高階；`'low'` 與 `'medium'` 合併為 `'high'`；`'max'` 與 `'xhigh'` 選擇最大；未提供時使用模型預設（`Max`）。`'none'` 或 `false` 以停用思考。\n- **Harmony（OpenAI GPT-OSS 120B、GPT-OSS 20B）**：僅接受 `'low'`, `'medium'`, 或 `'high'`。不支援 `'none'`, `false`, 或整數值——使用這些會返回錯誤（例如「Invalid reasoning effort: none」）。未提供時預設為 `'medium'`。較低的努力等級會產生更快回應且推理較短。"
+          "source": "Controls reasoning behavior for supported models. When enabled, the model's reasoning appears in the `reasoning_content` field of the response, separate from the final answer in `content`.\n\n**Accepted values:**\n\n- **String** (OpenAI-compatible): `'low'`, `'medium'`, `'high'`, `'xhigh'`, or `'max'` to enable reasoning with varying effort levels; `'none'` to disable reasoning. `'adaptive'` is supported only by MiniMax M3.\n- **Boolean** (Fireworks extension): `true` to enable reasoning, `false` to disable it.\n- **Integer** (Fireworks extension): A positive integer to set a hard token limit on reasoning output. Integer values enable the model's normal medium-style thinking behavior and force the model to end its thinking phase after at most that many generated thinking tokens. DeepSeek V4.1 is the exception; see below.\n\n**Important:** Boolean values are normalized internally: `true` becomes `'medium'`, and `false` becomes `'none'`. This normalization happens before model-specific validation, so if a model doesn't support `'none'`, passing `false` will produce an error referencing `'none'`.\n\n**Model-specific behavior:**\n\n- **Qwen3.8 / Qwen3.8 Max**: Hybrid thinking for deployments using the `qwen3p8` or `qwen3p8-max` conversation styles. Use `'none'` or `false` to disable thinking. Omitted or boolean-true effort uses the model-default `'xhigh'` prompt with a 131072-token budget. Named levels condition the prompt and map to hard budgets: `'low'` to 4096, `'medium'` to 16384, and `'high'`/`'xhigh'`/`'max'` to 262144. A positive integer remains an explicit hard budget and selects the corresponding low/medium/xhigh prompt tier.\n- **Other Qwen3 models**: Grammar-based reasoning on the reasoning-enabled `qwen3`/`qwen3p5` conversation styles. Older chat-mode deployments may opt into `qwen3-no-thinking`, which disables reasoning support. For reasoning-enabled styles, use `'none'` or `false` to disable. Supports integer token limits to cap reasoning output. `'low'`, `'medium'`, and `'high'` keep their model-specific behavior and are not hard budgets.\n- **MiniMax M2**: Reasoning is required (always on). Defaults to `'medium'` when omitted. Accepts only string `reasoning_effort`: `'low'`, `'medium'`, or `'high'`. `'none'` and boolean values are rejected.\n- **DeepSeek V3.1**: Binary on/off reasoning. Default reasoning off (matches chat template). Use `true`, `'low'`, `'medium'`, or `'high'` to enable; `'none'` or `false` to disable.\n- **DeepSeek V3.2**: Binary on/off reasoning. Default reasoning on. Use `'none'` or `false` to disable; effort levels and integers have no additional effect.\n- **DeepSeek V4**: Three thinking tiers: `Low`, `High`, and `Max`. Default reasoning on at the vendor default tier (`'low'`). `'low'` selects Low (no reasoning-effort preamble); `'medium'` is silently promoted to `'high'`; `'high'` selects High; `'xhigh'` is silently promoted to `'max'`; `'max'` selects Max (the most thorough preamble). Boolean `true` defers to the vendor default tier. `'none'` or `false` disables thinking.\n- **DeepSeek V4.1**: Follows the official thinking-mode map. `'low'` stays `'low'`; `'medium'`, `'high'`, and `'xhigh'` select `'high'` (default); `'max'` stays `'max'`. Omitted or boolean `true` also select `'high'`. `'none'` or `false` disables thinking. The staged encoder (`encoding/encoding.py`) turns those names into the vendor 1-100 prompt scale (official Flash map: `'low'`=50, `'high'`=75, `'max'`=100). An integer from 1 to 100 is sent as that number and does not set a thinking-token cap. Integers from 101 to 1023 are sent as `'low'` and do not set a cap. An integer >= 1024 is sent as `'high'` and is also a hard thinking-token budget. `minimal` and `ultra` are outside the shared effort enum and are rejected before this map. DeepSeek V4 (not V4.1) does not use this numeric scale.\n- **GLM 4.5, GLM 4.5 Air, GLM 4.6, GLM 4.7, GLM 5.1**: Binary on/off reasoning. Default reasoning on. Use `'none'` or `false` to disable; effort levels and integers have no additional effect.\n- **GLM 5.2**: Two thinking tiers, `High` and `Max` (rendered as a `Reasoning Effort:` system line). `'high'` selects High; `'low'` and `'medium'` are collapsed to `'high'`; `'max'` and `'xhigh'` select Max; when omitted, the model default (`Max`) applies. `'none'` or `false` disables thinking.\n- **Kimi K3**: Three thinking tiers: `Low`, `High`, and `Max`. Default reasoning on when omitted (vendor default effort `Max`). Boolean `true` defers to that vendor default (K3 clears it before the global `true` → `'medium'` normalization). `'none'` or `false` disables thinking. `'low'` selects Low; `'medium'` is silently promoted to `'high'`; `'high'` selects High; `'xhigh'` is silently promoted to `'max'`; `'max'` selects Max.\n- **Harmony (OpenAI GPT-OSS 120B, GPT-OSS 20B)**: Accepts only `'low'`, `'medium'`, or `'high'`. Does not support `'none'`, `false`, or integer values — using these will return an error (e.g., \"Invalid reasoning effort: none\"). When omitted, defaults to `'medium'`. Lower effort produces faster responses with shorter reasoning.",
+          "message": "控制支援模型的推理行為。啟用後，模型的推理會出現在回應的 `reasoning_content` 欄位，與 `content` 中的最終答案分開。\n\n**接受的值：**\n\n- **字串**（OpenAI 相容）：`'low'`、`'medium'`、`'high'`、`'xhigh'` 或 `'max'` 以不同努力等級啟用推理；`'none'` 以停用推理。`'adaptive'` 僅受 MiniMax M3 支援。\n- **布林值**（Fireworks 擴充）：`true` 以啟用推理，`false` 以停用。\n- **整數**（Fireworks 擴充）：正整數以設定推理輸出的硬性 token 上限。整數值會啟用模型一般的中等風格思考行為，並強制模型在產生至多該數量的思考 token 後結束思考階段。DeepSeek V4.1 是例外；請參閱下文。\n\n**重要：** 布林值會在內部正規化：`true` 會變為 `'medium'`，`false` 會變為 `'none'`。此正規化在模型特定驗證之前進行，因此若模型不支援 `'none'`，傳入 `false` 會產生引用 `'none'` 的錯誤。\n\n**模型特定行為：**\n\n- **Qwen3.8 / Qwen3.8 Max**：適用於使用 `qwen3p8` 或 `qwen3p8-max` 對話風格之部署的混合思考。使用 `'none'` 或 `false` 以停用思考。省略努力等級或設為布林值 true 時，使用模型預設的 `'xhigh'` 提示詞，並具有 131072 個 token 的預算。具名等級會調整提示詞並對應到硬性預算：`'low'` 對應 4096，`'medium'` 對應 16384，`'high'`/`'xhigh'`/`'max'` 對應 262144。正整數仍為明確的硬性預算，並選擇相應的 low/medium/xhigh 提示詞層級。\n- **其他 Qwen3 模型**：在啟用推理的 `qwen3`/`qwen3p5` 對話風格下使用基於文法的推理。較舊的聊天模式部署可選擇使用 `qwen3-no-thinking`，此時會停用推理支援。對於啟用推理的風格，使用 `'none'` 或 `false` 以停用。支援以整數 token 限制作為推理輸出的上限。`'low'`、`'medium'` 和 `'high'` 保持其模型特定行為，並非硬性預算。\n- **MiniMax M2**：推理為必須（始終開啟）。省略時預設為 `'medium'`。僅接受字串 `reasoning_effort`：`'low'`、`'medium'` 或 `'high'`。`'none'` 與布林值會被拒絕。\n- **DeepSeek V3.1**：二元開/關推理。預設關閉推理（符合聊天範本）。使用 `true`、`'low'`、`'medium'` 或 `'high'` 以啟用；使用 `'none'` 或 `false` 以停用。\n- **DeepSeek V3.2**：二元開/關推理。預設開啟推理。使用 `'none'` 或 `false` 以停用；努力等級與整數無額外影響。\n- **DeepSeek V4**：三個思考層級：`Low`、`High` 和 `Max`。預設以廠商預設層級（`'low'`）開啟推理。`'low'` 選擇 Low（無推理努力前言）；`'medium'` 會被靜默提升為 `'high'`；`'high'` 選擇 High；`'xhigh'` 會被靜默提升為 `'max'`；`'max'` 選擇 Max（最徹底的前言）。布林值 `true` 採用廠商預設層級。`'none'` 或 `false` 以停用思考。\n- **DeepSeek V4.1**：遵循官方的思考模式對應。`'low'` 保持為 `'low'`；`'medium'`、`'high'` 和 `'xhigh'` 選擇 `'high'`（預設）；`'max'` 保持為 `'max'`。省略或布林值 `true` 也會選擇 `'high'`。`'none'` 或 `false` 以停用思考。暫存的編碼器（`encoding/encoding.py`）會將這些名稱轉換為廠商的 1-100 提示詞刻度（官方 Flash 對應：`'low'`=50、`'high'`=75、`'max'`=100）。1 到 100 的整數會以該數字傳送，且不會設定思考 token 上限。101 到 1023 的整數會以 `'low'` 傳送，且不會設定上限。>= 1024 的整數會以 `'high'` 傳送，同時也是思考 token 的硬性預算。`minimal` 和 `ultra` 不在共用的努力列舉中，會在此對應之前被拒絕。DeepSeek V4（非 V4.1）不使用此數值刻度。\n- **GLM 4.5、GLM 4.5 Air、GLM 4.6、GLM 4.7、GLM 5.1**：二元開/關推理。預設開啟推理。使用 `'none'` 或 `false` 以停用；努力等級與整數無額外影響。\n- **GLM 5.2**：兩個思考層級，`High` 與 `Max`（呈現為 `Reasoning Effort:` 系統行）。`'high'` 選擇 High；`'low'` 與 `'medium'` 合併為 `'high'`；`'max'` 與 `'xhigh'` 選擇 Max；省略時套用模型預設值（`Max`）。`'none'` 或 `false` 以停用思考。\n- **Kimi K3**：三個思考層級：`Low`、`High` 和 `Max`。省略時預設開啟推理（廠商預設努力等級 `Max`）。布林值 `true` 採用該廠商預設值（K3 會在全域的 `true` → `'medium'` 正規化之前將其清除）。`'none'` 或 `false` 以停用思考。`'low'` 選擇 Low；`'medium'` 會被靜默提升為 `'high'`；`'high'` 選擇 High；`'xhigh'` 會被靜默提升為 `'max'`；`'max'` 選擇 Max。\n- **Harmony（OpenAI GPT-OSS 120B、GPT-OSS 20B）**：僅接受 `'low'`、`'medium'` 或 `'high'`。不支援 `'none'`、`false` 或整數值——使用這些會傳回錯誤（例如 \"Invalid reasoning effort: none\"）。省略時預設為 `'medium'`。較低的努力等級會產生更快的回應，且推理較短。"
         },
         "app.RmlyZXdvcmtzQWk.action.Y2hhdC1jb21wbGV0aW9u.option.cmVhc29uaW5nX2hpc3Rvcnk.display_name": {
           "source": "Reasoning history",
@@ -16303,6 +17139,18 @@
           "source": "Controls how historical assistant reasoning content is included in the prompt for multi-turn conversations.\n\n**Accepted values:**\n\n- `null`: Use model/template default behavior (for **GLM-4.7**, the model/template default is `'interleaved'`, i.e. historical reasoning is cleared by default)\n- `'disabled'`: Strip `reasoning_content` from all messages before prompt construction\n- `'interleaved'`: Strip `reasoning_content` from messages up to (and including) the last user message\n- `'preserved'`: Preserve historical `reasoning_content` across the conversation\n\n**Model support:**\n\n| Model | Default | Supported values |\n| --- | --- | --- |\n| Kimi K2.7 | `'preserved'` | `'disabled'`, `'interleaved'`, `'preserved'` |\n| Kimi K2.6 | `'interleaved'` | `'disabled'`, `'interleaved'`, `'preserved'` |\n| Kimi K2 Instruct | `'preserved'` | `'disabled'`, `'interleaved'`, `'preserved'` |\n| MiniMax M2 | `'interleaved'` | `'disabled'`, `'interleaved'` |\n| GLM-5.2 | `'interleaved'` | `'disabled'`, `'interleaved'`, `'preserved'` |\n| GLM-4.7 | `'interleaved'` | `'disabled'`, `'interleaved'`, `'preserved'` |\n| GLM-4.6 | `'interleaved'` | `'disabled'`, `'interleaved'` |\n| Qwen 3.6 | `'preserved'` | `'disabled'`, `'preserved'` |\n| DeepSeek V4 | `'interleaved'` | `'interleaved'` |\n\nFor other models, refer to the model provider's documentation.\n\n**Note:** This parameter controls prompt formatting only. To disable reasoning computation entirely, use `reasoning_effort='none'`.",
           "message": "控制在多輪對話中，歷史助理推理內容如何被納入提示。\n\n**接受的值：**\n\n- `null`: 使用模型/模板的預設行為（對於 **GLM-4.7**，預設為 `'interleaved'`，即預設會清除歷史推理）\n- `'disabled'`: 在構建提示前，從所有訊息中剔除 `reasoning_content`\n- `'interleaved'`: 從訊息中剔除至（含）最後一條使用者訊息的 `reasoning_content`\n- `'preserved'`: 在整個對話中保留歷史 `reasoning_content`\n\n**模型支援情況：**\n\n| 模型 | 預設 | 支援的值 |\n| --- | --- | --- |\n| Kimi K2.7 | `'preserved'` | `'disabled'`, `'interleaved'`, `'preserved'` |\n| Kimi K2.6 | `'interleaved'` | `'disabled'`, `'interleaved'`, `'preserved'` |\n| Kimi K2 Instruct | `'preserved'` | `'disabled'`, `'interleaved'`, `'preserved'` |\n| MiniMax M2 | `'interleaved'` | `'disabled'`, `'interleaved'` |\n| GLM-5.2 | `'interleaved'` | `'disabled'`, `'interleaved'`, `'preserved'` |\n| GLM-4.7 | `'interleaved'` | `'disabled'`, `'interleaved'`, `'preserved'` |\n| GLM-4.6 | `'interleaved'` | `'disabled'`, `'interleaved'` |\n| Qwen 3.6 | `'preserved'` | `'disabled'`, `'preserved'` |\n| DeepSeek V4 | `'interleaved'` | `'interleaved'` |\n\n其他模型請參考模型提供者的文件。\n\n**注意：** 此參數僅控制提示格式。若要完全停用推理計算，請使用 `reasoning_effort='none'`。"
         },
+        "app.RmlyZXdvcmtzQWk.action.Y2hhdC1jb21wbGV0aW9u.option.cmVhc29uaW5nX2hpc3Rvcnk.allowed-value.c3RyaW5nOmRpc2FibGVk.display_name": {
+          "source": "disabled",
+          "message": "已停用"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y2hhdC1jb21wbGV0aW9u.option.cmVhc29uaW5nX2hpc3Rvcnk.allowed-value.c3RyaW5nOmludGVybGVhdmVk.display_name": {
+          "source": "interleaved",
+          "message": "交錯"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y2hhdC1jb21wbGV0aW9u.option.cmVhc29uaW5nX2hpc3Rvcnk.allowed-value.c3RyaW5nOnByZXNlcnZlZA.display_name": {
+          "source": "preserved",
+          "message": "保留"
+        },
         "app.RmlyZXdvcmtzQWk.action.Y2hhdC1jb21wbGV0aW9u.option.dGhpbmtpbmc.display_name": {
           "source": "Thinking",
           "message": "思考"
@@ -16312,8 +17160,8 @@
           "message": "啟用延伸思考的設定（兼容 Anthropic 格式）"
         },
         "app.RmlyZXdvcmtzQWk.action.Y2hhdC1jb21wbGV0aW9u.option.dGhpbmtpbmc.desc": {
-          "source": "Configuration for enabling extended thinking (Anthropic-compatible format). This is an alternative to `reasoning_effort` for controlling reasoning behavior.\n\n**Format:**\n\n- `{\"type\": \"enabled\"}` - Enable thinking (equivalent to `reasoning_effort: true`)\n- `{\"type\": \"enabled\", \"budget_tokens\": <int>}` - Enable thinking with a token budget (equivalent to `reasoning_effort: <int>`). Must be >= 1024.\n- `{\"type\": \"enabled\", \"keep\": \"all\"}` - Enable thinking and preserve all historical reasoning content in the prompt (equivalent to `reasoning_history: \"preserved\"`).\n- `{\"type\": \"disabled\"}` - Disable thinking (equivalent to `reasoning_effort: \"none\"`)\n\n**Precedence with `reasoning_effort`:** `thinking.effort` (when set) overrides `reasoning_effort`; otherwise, for `type=enabled`, `reasoning_effort` is used as the effort level. `type=disabled` always disables thinking.",
-          "message": "啟用延伸思考的設定（兼容 Anthropic 格式）。這是控制推理行為的 `reasoning_effort` 替代方案。\n\n**格式：**\n\n- `{\"type\": \"enabled\"}` - 啟用思考（等同於 `reasoning_effort: true`）\n- `{\"type\": \"enabled\", \"budget_tokens\": <int>}` - 在有 token 預算的情況下啟用思考（等同於 `reasoning_effort: <int>`）。必須 ≥ 1024。\n- `{\"type\": \"enabled\", \"keep\": \"all\"}` - 啟用思考並保留提示中所有歷史推理內容（等同於 `reasoning_history: \"preserved\"`）。\n- `{\"type\": \"disabled\"}` - 停用思考（等同於 `reasoning_effort: \"none\"`）\n\n**與 `reasoning_effort` 的優先順序：** 設定了 `thinking.effort` 時會覆蓋 `reasoning_effort`；否則，對於 `type=enabled`，使用 `reasoning_effort` 作為努力等級。`type=disabled` 總是停用思考。"
+          "source": "Configuration for enabling extended thinking (Anthropic-compatible format). This is an alternative to `reasoning_effort` for controlling reasoning behavior.\n\n**Format:**\n\n- `{\"type\": \"enabled\"}` - Enable thinking (equivalent to `reasoning_effort: true`)\n- `{\"type\": \"enabled\", \"budget_tokens\": <int>}` - Enable thinking with a token budget (equivalent to `reasoning_effort: <int>`). Must be >= 1024.\n- `{\"type\": \"enabled\", \"keep\": \"all\"}` - Enable thinking and preserve all historical reasoning content in the prompt (equivalent to `reasoning_history: \"preserved\"`).\n- `{\"type\": \"disabled\"}` - Disable thinking (equivalent to `reasoning_effort: \"none\"`). Thinking-only models reject this value.\n\n**Precedence with `reasoning_effort`:** `thinking.effort` (when set) overrides `reasoning_effort`; otherwise, for `type=enabled`, `reasoning_effort` is used as the effort level. When both `thinking.effort` and `thinking.budget_tokens` are set, the effort selects the model prompt tier and the budget remains a hard token cap. `type=disabled` disables thinking when the selected model supports it.",
+          "message": "啟用延伸思考的設定（Anthropic 相容格式）。這是控制推理行為的 `reasoning_effort` 替代方案。\n\n**格式：**\n\n- `{\"type\": \"enabled\"}` - 啟用思考（等同於 `reasoning_effort: true`）\n- `{\"type\": \"enabled\", \"budget_tokens\": <int>}` - 在有 token 預算的情況下啟用思考（等同於 `reasoning_effort: <int>`）。必須 >= 1024。\n- `{\"type\": \"enabled\", \"keep\": \"all\"}` - 啟用思考並保留提示詞中所有歷史推理內容（等同於 `reasoning_history: \"preserved\"`）。\n- `{\"type\": \"disabled\"}` - 停用思考（等同於 `reasoning_effort: \"none\"`）。僅限思考的模型會拒絕此值。\n\n**與 `reasoning_effort` 的優先順序：** 設定了 `thinking.effort` 時會覆蓋 `reasoning_effort`；否則，對於 `type=enabled`，使用 `reasoning_effort` 作為努力等級。同時設定 `thinking.effort` 和 `thinking.budget_tokens` 時，努力等級會選擇模型的提示詞層級，而預算仍為硬性 token 上限。當所選模型支援時，`type=disabled` 會停用思考。"
         },
         "app.RmlyZXdvcmtzQWk.action.Y2hhdC1jb21wbGV0aW9u.option.dGhpbmtpbmc.union.KlRoaW5raW5nQ29uZmlnRW5hYmxlZCNkMzM0OWEzOTVhYmQyZDUzMzg4YTYxNmFiOWZiYjBjOWY5NjdiYTg0MjhjMGU0YTVkZjdmNjdlMjRjNWMyYmQ2.field.YnVkZ2V0X2VuZF9zdHI.display_name": {
           "source": "Budget end str",
@@ -16448,8 +17296,8 @@
           "message": "要呼叫的函數名稱"
         },
         "app.RmlyZXdvcmtzQWk.action.Y2hhdC1jb21wbGV0aW9u.option.ZnVuY3Rpb25z.field.bmFtZQ.desc": {
-          "source": "The name of the function to be called. Must be a-z, A-Z, 0-9, or contain underscores and dashes, with a maximum length of 64.",
-          "message": "要呼叫的函數名稱。必須為 a-z、A-Z、0-9，或包含底線與連字符，最大長度為 64。"
+          "source": "The name of the function to be called. Must be a-z, A-Z, 0-9, or contain underscores and dashes, with a maximum length of 128.",
+          "message": "要呼叫的函式名稱。必須為 a-z、A-Z、0-9，或包含底線與連字號，最大長度為 128。"
         },
         "app.RmlyZXdvcmtzQWk.action.Y2hhdC1jb21wbGV0aW9u.option.ZnVuY3Rpb25z.field.cGFyYW1ldGVycw.display_name": {
           "source": "Parameters",
@@ -16648,8 +17496,8 @@
           "message": "是否儲存回應"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXJlc3BvbnNl.option.c3RvcmU.desc": {
-          "source": "Whether to store the response. When set to false, the response will not be stored and will not be retrievable via the API. This is useful for ephemeral or sensitive data. See an example in our [Controlling Response Storage cookbook](https://github.com/fw-ai/cookbook/blob/main/archived/learn/response-api/mcp_server_with_store_false_argument.ipynb). Default is True.",
-          "message": "是否儲存回應。設定為 false 時，回應不會被儲存，且無法透過 API 取得。此設定適用於暫時性或敏感資料。請參考我們的 [Controlling Response Storage cookbook](https://github.com/fw-ai/cookbook/blob/main/archived/learn/response-api/mcp_server_with_store_false_argument.ipynb) 範例。預設為 True。"
+          "source": "Whether to store the response. When set to false, the response will not be stored and will not be retrievable via the API. This is useful for ephemeral or sensitive data. Default is True.",
+          "message": "是否儲存回應。設定為 false 時，回應不會被儲存，且無法透過 API 取得。此設定適用於暫時性或敏感資料。預設為 True。"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXJlc3BvbnNl.option.dGVtcGVyYXR1cmU.display_name": {
           "source": "Temperature",
@@ -16696,8 +17544,8 @@
           "message": "模型可能呼叫的 MCP 工具清單"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.desc": {
-          "source": "A list of MCP tools the model may call. See our cookbooks for examples on [basic MCP usage](https://github.com/fw-ai/cookbook/blob/main/archived/learn/response-api/fireworks_mcp_examples.ipynb) and [streaming with MCP](https://github.com/fw-ai/cookbook/blob/main/archived/learn/response-api/fireworks_mcp_with_streaming.ipynb).",
-          "message": "模型可能呼叫的 MCP 工具清單。請參考我們的食譜，了解 [basic MCP usage](https://github.com/fw-ai/cookbook/blob/main/archived/learn/response-api/fireworks_mcp_examples.ipynb) 與 [streaming with MCP](https://github.com/fw-ai/cookbook/blob/main/archived/learn/response-api/fireworks_mcp_with_streaming.ipynb) 的範例。"
+          "source": "A list of MCP tools the model may call.",
+          "message": "模型可能呼叫的 MCP 工具清單。"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9wX3A.display_name": {
           "source": "Top p",
@@ -17415,6 +18263,34 @@
           "source": "Custom text sequences that will cause the model to stop generating.\n\nModels will normally stop when they have naturally completed their turn, which will result in a response `stop_reason` of `\"end_turn\"`.\n\nIf you want the model to stop generating when it encounters custom strings of text, you can use the `stop_sequences` parameter. If the model encounters one of the custom sequences, the response `stop_reason` value will be `\"stop_sequence\"` and the response `stop_sequence` value will contain the matched stop sequence.",
           "message": "自訂文字序列，會使模型停止產生。\n\n模型通常會在自然完成回合時停止，這會導致回應 `stop_reason` 為 `\"end_turn\"`。\n\n若希望模型在遇到自訂文字序列時停止產生，可使用 `stop_sequences` 參數。若模型遇到其中一個自訂序列，回應 `stop_reason` 的值將為 `\"stop_sequence\"`，且回應 `stop_sequence` 的值將包含匹配的停止序列。"
         },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLW1lc3NhZ2U.option.c2VydmljZV90aWVy.display_name": {
+          "source": "Service tier",
+          "message": "服務層級"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLW1lc3NhZ2U.option.c2VydmljZV90aWVy.short_desc": {
+          "source": "The service tier to use for the request",
+          "message": "請求使用的服務等級"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLW1lc3NhZ2U.option.c2VydmljZV90aWVy.desc": {
+          "source": "The service tier to use for the request. Set \"priority\" for Priority tier or \"spot\" for Spot.",
+          "message": "請求使用的服務層級。設為 \"priority\" 可使用 Priority 層級，設為 \"spot\" 可使用 Spot。"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLW1lc3NhZ2U.option.c2VydmljZV90aWVy.allowed-value.c3RyaW5nOmF1dG8.display_name": {
+          "source": "Automatic",
+          "message": "自動"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLW1lc3NhZ2U.option.c2VydmljZV90aWVy.allowed-value.c3RyaW5nOnN0YW5kYXJkX29ubHk.display_name": {
+          "source": "Standard only",
+          "message": "僅標準"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLW1lc3NhZ2U.option.c2VydmljZV90aWVy.allowed-value.c3RyaW5nOnByaW9yaXR5.display_name": {
+          "source": "Priority",
+          "message": "優先級"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLW1lc3NhZ2U.option.c2VydmljZV90aWVy.allowed-value.c3RyaW5nOnNwb3Q.display_name": {
+          "source": "Spot",
+          "message": "Spot"
+        },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLW1lc3NhZ2U.option.c3lzdGVt.display_name": {
           "source": "System",
           "message": "系統"
@@ -17906,30 +18782,6 @@
         "app.RmlyZXdvcmtzQWk.action.cmVyYW5r.option.dGFzaw.desc": {
           "source": "Optional instruction describing the relevance task.",
           "message": "描述相關性任務的可選指示。"
-        },
-        "app.RmlyZXdvcmtzQWk.action.dGV4dC1jb21wbGV0aW9u.option.cmVhc29uaW5nX2hpc3Rvcnk.allowed-value.c3RyaW5nOmRpc2FibGVk.display_name": {
-          "source": "disabled",
-          "message": "已停用"
-        },
-        "app.RmlyZXdvcmtzQWk.action.dGV4dC1jb21wbGV0aW9u.option.cmVhc29uaW5nX2hpc3Rvcnk.allowed-value.c3RyaW5nOmludGVybGVhdmVk.display_name": {
-          "source": "interleaved",
-          "message": "交錯"
-        },
-        "app.RmlyZXdvcmtzQWk.action.dGV4dC1jb21wbGV0aW9u.option.cmVhc29uaW5nX2hpc3Rvcnk.allowed-value.c3RyaW5nOnByZXNlcnZlZA.display_name": {
-          "source": "preserved",
-          "message": "保留"
-        },
-        "app.RmlyZXdvcmtzQWk.action.Y2hhdC1jb21wbGV0aW9u.option.cmVhc29uaW5nX2hpc3Rvcnk.allowed-value.c3RyaW5nOmRpc2FibGVk.display_name": {
-          "source": "disabled",
-          "message": "已停用"
-        },
-        "app.RmlyZXdvcmtzQWk.action.Y2hhdC1jb21wbGV0aW9u.option.cmVhc29uaW5nX2hpc3Rvcnk.allowed-value.c3RyaW5nOmludGVybGVhdmVk.display_name": {
-          "source": "interleaved",
-          "message": "交錯"
-        },
-        "app.RmlyZXdvcmtzQWk.action.Y2hhdC1jb21wbGV0aW9u.option.cmVhc29uaW5nX2hpc3Rvcnk.allowed-value.c3RyaW5nOnByZXNlcnZlZA.display_name": {
-          "source": "preserved",
-          "message": "保留"
         }
       }
     }

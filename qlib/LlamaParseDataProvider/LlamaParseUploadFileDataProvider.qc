@@ -152,9 +152,7 @@ public class LlamaParseUploadFileResponseDataType inherits HashDataType {
 }
 
 #! Uploads a document so that it can be parsed, extracted from, classified or split
-/** Hand-written because the operation takes a \c multipart/form-data body, which
-    @ref restschemaactionsintro "RestSchemaActions" does not generate: a generated action would send
-    JSON where the server expects a multipart body.
+/** This action accepts local file paths as well as in-memory data and checks the caller's file access.
 
     Uploading is worth doing on its own rather than passing a URL to every job: the document is stored
     once and then referred to by ID, so parsing, extracting and classifying the same document costs one
@@ -290,6 +288,19 @@ public class LlamaParseUploadFileDataProvider inherits DataProvider::AbstractDat
         # the body is already serialized as a multipart message; restPost() would hand it to the
         # client's data serializer and send a JSON string holding the base64 of it
         return rest.restDoRawRequest("POST", path, mi.body, mi.hdr).body;
+    }
+
+    #! Sets the logger of the data provider and of its REST client
+    /** The REST client gets the logger only if the calling code may give it to it (see
+        @ref Logger::LoggerWrapper::mayGiveLoggerTo() "LoggerWrapper::mayGiveLoggerTo()"), and keeps its logger
+        otherwise
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code tried to change the logger
+        of a data provider that its sandbox did not create (see
+        @ref Logger::LoggerWrapper::setLogger() "LoggerWrapper::setLogger()")
+    */
+    setLogger(*LoggerInterface logger) {
+        Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (rest,));
     }
 }
 }

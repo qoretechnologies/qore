@@ -41,6 +41,7 @@ public class Cin7CoreDataProviderBase inherits DataProvider::AbstractDataProvide
                 "short_desc": "Options for creating a Cin7CoreRestClientIo",
                 "type": AbstractDataProviderType::get(AutoHashType),
                 "desc": "Options for creating a `Cin7CoreRestClientIo` object if one is not provided directly",
+                "sensitive_entries": SensitiveOptionEntries::ClientOptionEntries,
             },
             "account_id": <DataProviderOptionInfo>{
                 "display_name": "Account ID",

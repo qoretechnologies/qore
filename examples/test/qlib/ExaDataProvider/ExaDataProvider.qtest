@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - schema action requests over loopback HTTP
 
 %modern
 %allow-injection
@@ -15,6 +16,7 @@
 %requires ExaDataProvider
 %requires RestSchemaActions
 
+%requires ../../RestActionWire.qm
 %exec-class ExaDataProviderTest
 
 public class ExaDataProviderTest inherits QUnit::Test {
@@ -33,6 +35,7 @@ public class ExaDataProviderTest inherits QUnit::Test {
     constructor() : Test("ExaDataProvider Test", "1.0", \ARGV, MyOpts) {
         conn_name = LiveProvider::get("exa", "EXA_CONNECTION", m_options.conn);
 
+        addTestCase("updated action fields over HTTP", \vendorWireTest());
         addTestCase("factory + app + actions registered", \registrationTest());
         addTestCase("read-only operations declare that they change nothing", \readOnlyActionsTest());
         addTestCase("the manifest agrees with the pinned schema", \schemaTest());
@@ -131,7 +134,7 @@ public class ExaDataProviderTest inherits QUnit::Test {
         # Exa writes its nullable enums as "anyOf: [enum, null]", which loses the values in generation;
         # a search whose depth and category could only be typed by hand would be unusable
         hash<auto> type = by_id.search.options.type;
-        assertEq(("instant", "fast", "auto", "deep-lite", "deep", "deep-reasoning"),
+        assertEq(("lite", "instant", "fast", "auto", "deep-lite", "deep", "deep-reasoning"),
             (map $1.value, type.allowed_values));
         assertEq(("company", "publication", "news", "personal site", "financial report", "people"),
             (map $1.value, by_id.search.options.category.allowed_values));
@@ -243,5 +246,58 @@ public class ExaDataProviderTest inherits QUnit::Test {
         # the run listing cannot be made at all until a monitor is chosen; nothing is the honest answer,
         # because listing every run would offer values that do not belong to the chosen monitor
         assertNothing(gmr.getReferenceData(ExaManifest::RefMonitorRun));
+    }
+
+    private vendorWireTest() {
+        RestSchemaActionSet actions = ExaSchema::getActionSet();
+        hash<auto> req = RestActionWire::record(actions, "search", {
+            "query": "rain", "objective": "weather", "userIdentifier": "reader", "includeText": ("cloud",),
+        }, {"results": ()});
+        assertEq("weather", req.body.objective);
+        assertEq("reader", req.body.userIdentifier);
+        assertEq(("cloud",), req.body.includeText);
+        req = RestActionWire::record(actions, "create-agent-run", {"query": "rain", "effort": "ultra"},
+            {"id": "run"});
+        assertEq("ultra", req.body.effort);
+        assertEq("run", req.answer.id);
+        req = RestActionWire::record(actions, "search", {
+            "query": "rain", "type": "lite", "userLocation": {"country": "US"},
+        }, {"results": ()});
+        assertEq("lite", req.body.type);
+        assertEq("US", req.body.userLocation.country);
+        req = RestActionWire::record(actions, "answer", {
+            "query": "rain", "userIdentifier": "reader", "userLocation": "US",
+        }, {"answer": "yes"});
+        assertEq("reader", req.body.userIdentifier);
+        req = RestActionWire::record(actions, "contents", {
+            "urls": ("https://page.invalid/",), "userIdentifier": "reader",
+        }, {"results": ()});
+        assertEq("reader", req.body.userIdentifier);
+        req = RestActionWire::record(actions, "find-similar", {
+            "url": "https://page.invalid/", "excludeText": ("cloud",),
+        }, {"results": ()});
+        assertEq(("cloud",), req.body.excludeText);
+        req = RestActionWire::record(actions, "stop-agent-run", {"id": "sample"}, {"id": "sample"});
+        assertRegex("/agent/runs/sample/stop", req.path);
+        hash<auto> monitor = {"id": "sample", "type": "url", "url": "https://page.invalid/"};
+        req = RestActionWire::record(actions, "create-monitor", {
+            "type": "url", "url": monitor.url, "webhook": {"url": "https://receiver.invalid/"},
+        }, monitor);
+        assertEq(monitor.url, req.body.url);
+        assertEq("url", req.answer.type);
+        req = RestActionWire::record(actions, "list-monitors", {"type": "url"}, {"data": (monitor,)});
+        assertRegex("type=url", req.path);
+        req = RestActionWire::record(actions, "update-monitor", {
+            "id": "sample", "name": "Check the title",
+        }, monitor);
+        assertEq("Check the title", req.body.name);
+        foreach string name in (("get-monitor", "delete-monitor")) {
+            req = RestActionWire::record(actions, name, {"id": "sample"}, monitor);
+            assertEq(monitor.url, req.answer.url);
+        }
+        req = RestActionWire::record(actions, "get-monitor-run", {
+            "id": "sample", "runId": "run", "limit": 4,
+        }, {"id": "run"});
+        assertRegex("limit=4", req.path);
     }
 }

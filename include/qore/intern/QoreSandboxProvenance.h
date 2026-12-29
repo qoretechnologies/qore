@@ -137,17 +137,19 @@ public:
         @param canon the canonical path, absolute and without a link
         @param path the path as the caller gave it, for errors
         @param mode the QSEC_* access
+        @param procfs whether the object is on procfs, as q_procfs_at(), q_procfs_fd() or q_procfs_path() returned it:
+        the object pinned or opened answers where there is one, as the file system at a path can change
         @param xsink for the exception of a denial
 
         @return true if the access is allowed
     */
     DLLLOCAL static bool checkCanonicalFilesystemAccess(QoreSandboxManager& sm, const char* canon, const char* path,
-            int mode, ExceptionSink* xsink);
+            int mode, int procfs, ExceptionSink* xsink);
 
 private:
     //! Checks the access of a file system policy to a canonical path (see checkCanonicalFilesystemAccess())
     DLLLOCAL static bool checkCanonicalAccess(QoreFilesystemSecurityManager& fs, const char* canon, const char* path,
-            int mode, ExceptionSink* xsink);
+            int mode, int procfs, ExceptionSink* xsink);
 };
 
 //! Captures provenance, returning nullptr when no sandbox governs execution and no origin is recorded.
@@ -298,6 +300,14 @@ DLLLOCAL bool qore_sandbox_value_is_detached(const QoreValue v, std::string& des
     bool* provenance_failure = nullptr, bool governed = false, bool* bound_callback = nullptr,
     bool* sandboxed_capability = nullptr, bool* stopped = nullptr);
 
+//! Returns how many walks of values the state of the calling thread's code has stopped in the thread (qore#7002)
+/** Such a walk (of the check of a registration, a publication or the value of a lazy build, or of the marking of
+    registered objects) ends at a checkpoint for a cancellation or an interrupt of the thread, or a limit of the sandbox
+    of its code.  The error that it causes can have the code of a refusal of the value; a caller that keeps an error for
+    others compares the counts before and after the call.
+*/
+DLLLOCAL unsigned qore_value_check_stops();
+
 //! The publication of qore_freeze_published_objects() with the IDs of the classes selected (qore#6945)
 /** @param trusted_build true for the process-shared commit of a lazy value (LazySharedValue::setPublicationClasses()),
     whose build is trusted: the calling code's admission does not apply (the get() of any caller commits it), and the
@@ -313,10 +323,14 @@ DLLLOCAL bool qore_sandbox_value_is_detached(const QoreValue v, std::string& des
     does not freeze (of an unselected class, or, governed, of a selected class that the publisher did not create
     detached) must be frozen (marked as shared) or a constant of the process, else the publication is refused before
     any shared mark
+    @param wait_locks true: a publication of code that no sandbox governs waits for the locks of the objects and of the
+    captured variables that the value reaches, as a registration does (for a value in use by other threads, such as a
+    logger); the calling thread must hold none of them.  No lock of private data is waited for, and a publication of
+    code that a sandbox governs waits for none (qore#9880)
 */
 DLLLOCAL int qore_freeze_published_objects_intern(const QoreValue value, const qore_classid_t* cids, size_t count,
         bool trusted_build, bool governed_creator, const QoreSandboxContext* creator, bool strict,
-        ExceptionSink* xsink, const char* what = "publish a value");
+        ExceptionSink* xsink, const char* what = "publish a value", bool wait_locks = false);
 
 //! The check of a published value (SandboxManager::checkPublishedObjects(); qore#8992)
 /** Walks \a value as a publication of the calling code walks it before its first mark, with the same refusals, and

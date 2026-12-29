@@ -199,12 +199,22 @@ public class QoreUnionDataType inherits AbstractDataProviderType {
         @since DataProvider 3.5.1
     */
     hash<DataTypeInfo> getInfo(*bool simple) {
+        # one count for the description, as the parts below are made after the base method has ended
+        bool first_part = Priv::open_type_parts(self);
+        on_exit if (first_part) {
+            remove Priv::iroot;
+        }
         hash<DataTypeInfo> rv = AbstractDataProviderType::getInfo(simple);
         # a reference in a type graph description describes nothing else
         if (rv.type_ref) {
             return rv;
         }
-        rv.union_types = map $1.getInfo(simple), types;
+        list<hash<DataTypeInfo>> union_types = ();
+        # a loop statement, so that a description in progress can be cancelled at each alternative
+        foreach AbstractDataProviderType type in (types) {
+            push union_types, type.getInfo(simple);
+        }
+        rv.union_types = union_types;
         return rv;
     }
 
@@ -271,7 +281,7 @@ public class QoreUnionDataType inherits AbstractDataProviderType {
     int getBaseTypeCode() {
         *int rv;
         foreach AbstractDataProviderType type in (types) {
-            foreach hash<auto> i in (type.getDirectTypeHash().pairIterator()) {
+            foreach hash<auto> i in (type.getValueTypeCodes().pairIterator()) {
                 int code = i.key.toInt();
                 if (code == NT_NOTHING || code == NT_NULL) {
                     continue;
@@ -294,6 +304,17 @@ public class QoreUnionDataType inherits AbstractDataProviderType {
         hash<string, bool> rv;
         foreach AbstractDataProviderType type in (types) {
             rv += type.getDirectTypeHash();
+        }
+        return rv;
+    }
+
+    #! Returns the codes of the types of the values that the alternatives have; keys are type codes
+    /** @since DataProvider 3.66
+    */
+    *hash<string, bool> getValueTypeCodes() {
+        hash<string, bool> rv;
+        foreach AbstractDataProviderType type in (types) {
+            rv += type.getValueTypeCodes();
         }
         return rv;
     }
@@ -375,6 +396,9 @@ public class QoreUnionDataType inherits AbstractDataProviderType {
     bool isAssignableFrom(AbstractDataProviderType t) {
         bool outer = Priv::open_type_comparison();
         on_exit if (outer) {
+            if (Priv::type_comparison.own_identities) {
+                remove Priv::type_identities;
+            }
             remove Priv::type_comparison;
         }
         string pair = Priv::get_type_pair(self, t);
@@ -430,6 +454,9 @@ public class QoreUnionDataType inherits AbstractDataProviderType {
     bool isAssignableFrom(Type t) {
         bool outer = Priv::open_type_comparison();
         on_exit if (outer) {
+            if (Priv::type_comparison.own_identities) {
+                remove Priv::type_identities;
+            }
             remove Priv::type_comparison;
         }
         string pair = Priv::get_type_pair(self, t);
@@ -694,12 +721,12 @@ public class QoreUnionDataType inherits AbstractDataProviderType {
         integer is also a number
     */
     private static bool acceptsKind(AbstractDataProviderType type, auto value) {
-        *hash<string, bool> direct = type.getDirectTypeHash();
-        if (!direct || direct{NT_ALL}) {
+        *hash<string, bool> codes = type.getValueTypeCodes();
+        if (!codes || codes{NT_ALL}) {
             return True;
         }
         int tc = value.typeCode();
-        return direct{tc} || (tc == NT_INT && (direct{NT_FLOAT} || direct{NT_NUMBER}));
+        return codes{tc} || (tc == NT_INT && (codes{NT_FLOAT} || codes{NT_NUMBER}));
     }
 
     #! Returns a "soft" type equivalent to the current type

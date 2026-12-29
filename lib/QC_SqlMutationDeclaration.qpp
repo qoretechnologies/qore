@@ -32,6 +32,7 @@
 
 #include "qore/intern/QC_SqlMutationDeclaration.h"
 #include "qore/intern/SqlMutationContext.h"
+#include "qore/intern/qore_thread_intern.h"
 
 DLLLOCAL extern QoreClass* QC_ABSTRACTDATASOURCE;
 
@@ -41,15 +42,28 @@ void QoreSqlMutationDeclaration::doDestructor(ExceptionSink* xsink) {
     }
     QoreObject* o = ds;
     ds = nullptr;
-    if (id) {
-        SqlMutationDeclarationTicket ticket(o);
-        ticket.id = id;
-        ticket.tid = tid;
-        ticket.push = false;
-        SqlMutationDeclarationTicketHelper th(&ticket);
-        o->evalMethod("popMutationDeclaration", nullptr, xsink).discard(xsink);
-    } else {
-        o->evalMethod("popMutationDeclaration", nullptr, xsink).discard(xsink);
+    // at the hard cap of a runaway exception release a script popMutationDeclaration() is not run (it could raise and
+    // extend the release without end); a builtin one (Datasource/DatasourcePool) runs no Qore code, leaves the
+    // declaration stack empty, and is still run.
+    // This guard is not reached by a test: driving the chain here needs a live datasource, so with no database
+    // driver in the build no test exercises this place.  The guard is defense in depth for a Qorus/driver caller
+    // that could reach it
+    bool call = true;
+    if (qore_exception_release_at_hard_cap()) {
+        const QoreMethod* m = o->getClass()->findMethod("popMutationDeclaration");
+        call = m && m->isBuiltin();
+    }
+    if (call) {
+        if (id) {
+            SqlMutationDeclarationTicket ticket(o);
+            ticket.id = id;
+            ticket.tid = tid;
+            ticket.push = false;
+            SqlMutationDeclarationTicketHelper th(&ticket);
+            o->evalMethod("popMutationDeclaration", nullptr, xsink).discard(xsink);
+        } else {
+            o->evalMethod("popMutationDeclaration", nullptr, xsink).discard(xsink);
+        }
     }
     o->deref(xsink);
 }

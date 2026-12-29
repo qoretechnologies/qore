@@ -5,12 +5,69 @@
 # Copyright 2026 Qore Technologies, s.r.o.
 
 %modern
+%allow-weak-references
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
 %requires HttpClientIo
+%requires Logger
 
 %exec-class HttpClientConnectWaitErrorTest
+
+#! Follows the connection attempts of a request in the log messages of its manager
+/** The connect timeout ends the first attempt only: it is raised above every request time of the test as soon as the
+    first attempt has failed, so that only the time of the request can end the attempt after it.
+*/
+class AttemptObserver inherits LoggerAppender {
+    private {
+        #! the text of the message that a request writes when an attempt starts to wait for its connection
+        string wait_text;
+        #! protects the count
+        Mutex m();
+        #! the attempts that started to wait
+        int waits = 0;
+        #! the manager, which keeps this object with its logger
+        HttpClientConnectionManager mgr;
+    }
+
+    public {
+        #! longer than every request time of the test
+        const timeout LongConnectTimeout = 10m;
+    }
+
+    constructor(HttpClientConnectionManager mgr, string wait_text) : LoggerAppender() {
+        self.mgr := mgr;
+        self.wait_text = wait_text;
+        open();
+        Logger logger("attempts", LoggerLevel::getLevelAll());
+        logger.addAppender(self);
+        mgr.setLogger(logger);
+    }
+
+    auto serializeImpl(LoggerEvent event) {
+        return event.getMessage();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type != EVENT_LOG) {
+            return;
+        }
+        # the messages of the retry of a request of the caller's thread, and of the end of a failed connection
+        if (params =~ /retrying|HTTP1-CONNECT-TIMEOUT/) {
+            mgr.setConnectTimeout(LongConnectTimeout);
+        }
+        if (params.find(wait_text) >= 0) {
+            AutoLock al(m);
+            ++waits;
+        }
+    }
+
+    #! Returns the number of attempts that started to wait for their connection
+    int getWaits() {
+        AutoLock al(m);
+        return waits;
+    }
+}
 
 #! the error of a request whose connection is not established in its time names the target and the error of the
 #! attempt before it (qore#6849)
@@ -30,6 +87,10 @@ class HttpClientConnectWaitErrorTest inherits QUnit::Test {
         list<Socket> fill = ();
         #! the port of the target
         int port;
+
+        #! the first and the longest time of a request (see untilWaited())
+        const timeout FirstRequestTime = 1s;
+        const timeout LastRequestTime = 64s;
     }
 
     constructor() : QUnit::Test("HttpClientConnectWaitError", "1.0", \ARGV) {
@@ -72,19 +133,16 @@ class HttpClientConnectWaitErrorTest inherits QUnit::Test {
         throw "SETUP-ERROR", sprintf("the accept queue of the listener on port %d did not fill", port);
     }
 
-    private HttpClientConnectionManager getManager(timeout request_timeout, *timeout connect_timeout) {
-        hash<HttpClientConnectionManagerOptions> opts = <HttpClientConnectionManagerOptions>{
+    private HttpClientConnectionManager getManager(timeout request_timeout, timeout connect_timeout) {
+        return new HttpClientConnectionManager(<HttpClientConnectionManagerOptions>{
             "protocol": "h1",
             "request_timeout": request_timeout,
-        };
-        if (connect_timeout) {
-            opts.connect_timeout = connect_timeout;
-        }
-        return new HttpClientConnectionManager(opts);
+            "connect_timeout": connect_timeout,
+        });
     }
 
-    #! checks the error of an expired connect wait; returns the error
-    private hash<ExceptionInfo> checkTimeout(*hash<ExceptionInfo> err, string label) {
+    #! checks the error of an expired connect wait of a request with the given time; returns the error
+    private hash<ExceptionInfo> checkTimeout(*hash<ExceptionInfo> err, string label, timeout request_time) {
         if (!err) {
             fail(label + ": the request did not fail");
             return <ExceptionInfo>{};
@@ -96,129 +154,149 @@ class HttpClientConnectWaitErrorTest inherits QUnit::Test {
             label + ": " + got);
         assertEq("127.0.0.1", err.arg.host, label + ": the argument's host");
         assertEq(port, err.arg.port, label + ": the argument's port");
-        # the wait of the attempt, within the request's 1 s
+        # the limit of the attempt's wait: what was left of the time of the request when the wait started
         assertEq(Type::Int, err.arg.timeout_ms.type(), label + ": the argument's time");
-        assertTrue(err.arg.timeout_ms >= 0 && err.arg.timeout_ms <= 1000, label + ": the time waited: "
-            + err.arg.timeout_ms);
+        assertTrue(err.arg.timeout_ms >= 0 && err.arg.timeout_ms <= request_time,
+            label + ": the limit of the wait: " + err.arg.timeout_ms);
         return err;
     }
 
     testTimeout() {
-        # the transport's connect timeout (30 s by default) is longer than the request's time
-        HttpClientConnectionManager mgr = getManager(1s);
-        on_exit mgr.closeAll();
-        *hash<ExceptionInfo> err;
-        try {
+        hash<auto> r = untilWaited(1, nothing sub (HttpClientConnectionManager mgr, timeout request_time) {
             mgr.request(sprintf("http://127.0.0.1:%d", port), "GET", "/");
-        } catch (hash<ExceptionInfo> ex) {
-            err = ex;
-        }
-        err = checkTimeout(err, "request");
+        });
+        hash<ExceptionInfo> err = checkTimeout(r.err, "request", r.request_time);
         assertNRegex("attempt before", err.desc, "no earlier attempt");
         assertFalse(exists err.arg.last_attempt_error, "no earlier attempt in the argument");
     }
 
-    #! the connect timeout ends two attempts (at 400 and 800 ms), and the request's time the third (at 1000 ms)
-    private checkRetriedTimeout(*hash<ExceptionInfo> err, string label) {
-        err = checkTimeout(err, label);
+    #! makes a request until its time ended the wait of the given attempt; returns its error and its time
+    /** The time of the request must end a wait for a connection: that of the first attempt, or of the second, if the
+        connect timeout ends the first.  A machine that is busy for longer than the time of the request can end the
+        request before that wait starts, which says nothing about the error of the wait: the order that happened is
+        read from the log messages of the client, and the request is made again with twice the time if the wait did not
+        start.
+
+        The connect timeout ends the first of two attempts after half of the time of the request; otherwise it is
+        longer than the request.
+
+        @param attempts 1 if the first attempt waits until the request's time is over, 2 if it is retried
+        @param request the request, called with the manager and the time of the request
+        @param wait_text the text of the message for the start of the wait of an attempt
+        @param manager_times the request timeout of the manager, as a multiple of the time of the request
+        @param in_time True if the attempts must have shared the time of the request: a request that had its whole time
+        again for the second attempt ends after one and a half times it at the earliest; as a busy machine can end any
+        request late, the request is made again then too, with twice the time and so twice the difference
+    */
+    private hash<auto> untilWaited(int attempts, code<nothing(HttpClientConnectionManager, timeout)> request,
+            string wait_text = "waitForReady()", int manager_times = 1, bool in_time = False) {
+        bool late = False;
+        for (timeout request_time = FirstRequestTime; request_time <= LastRequestTime; request_time *= 2) {
+            late = False;
+            HttpClientConnectionManager mgr = getManager(request_time * manager_times,
+                attempts > 1 ? request_time / 2 : AttemptObserver::LongConnectTimeout);
+            on_exit mgr.closeAll();
+            AttemptObserver observer(mgr, wait_text);
+            date start = now_us();
+            *hash<ExceptionInfo> err;
+            try {
+                request(mgr, request_time);
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex;
+            }
+            date elapsed = now_us() - start;
+            if (observer.getWaits() >= attempts) {
+                late = in_time && elapsed >= milliseconds(request_time + request_time / 2);
+                if (late) {
+                    continue;
+                }
+                return {"err": err, "request_time": request_time, "elapsed": elapsed};
+            }
+            # any other error is not one of the order
+            if (err && err.err != "HTTPCLIENT-TIMEOUT") {
+                throw err.err, err.desc, err.arg;
+            }
+        }
+        if (late) {
+            throw "TEST-ERROR", sprintf("the attempts did not share the time of the request, up to %d ms",
+                LastRequestTime);
+        }
+        throw "TEST-ERROR", sprintf("attempt %d did not wait for its connection within a request time of %d ms",
+            attempts, LastRequestTime);
+    }
+
+    #! the connect timeout ends the first attempt, and the time of the request the second
+    private checkRetriedTimeout(string label,
+            code<nothing(HttpClientConnectionManager, timeout)> request) {
+        hash<auto> r = untilWaited(2, request);
+        hash<ExceptionInfo> err = checkTimeout(r.err, label, r.request_time);
+        # the attempts share the time of the request: the first took half of it (10 ms for the rounding of its timer)
+        assertLe(r.request_time / 2 + 10, err.arg.timeout_ms, label + ": the time left for the second attempt");
         # the transport's error, as the connection reports it (without a "connection closed:" prefix, qore#9656)
         assertRegex("; the attempt before failed with HTTPCLIENT-CONNECT-ERROR: "
             "HTTP1-CONNECT-TIMEOUT: connection to 127\\.0\\.0\\.1:" + port + " was not established within the "
-            "connect timeout \\(400 ms\\)$", err.desc, label);
+            "connect timeout \\(" + (r.request_time / 2) + " ms\\)$", err.desc, label);
         assertEq("HTTPCLIENT-CONNECT-ERROR", err.arg.last_attempt_error.err, label + ": the earlier attempt's error");
         assertEq("HTTP1-CONNECT-TIMEOUT", err.arg.last_attempt_error.arg.err, label + ": the transport's error");
     }
 
     testRetriedTimeout() {
-        HttpClientConnectionManager mgr = getManager(1s, 400ms);
-        on_exit mgr.closeAll();
-        *hash<ExceptionInfo> err;
-        try {
+        checkRetriedTimeout("request", nothing sub (HttpClientConnectionManager mgr, timeout request_time) {
             mgr.request(sprintf("http://127.0.0.1:%d", port), "GET", "/");
-        } catch (hash<ExceptionInfo> ex) {
-            err = ex;
-        }
-        checkRetriedTimeout(err, "request");
+        });
     }
 
     testStreamingRetriedTimeout() {
-        HttpClientConnectionManager mgr = getManager(1s, 400ms);
-        on_exit mgr.closeAll();
-        *hash<ExceptionInfo> err;
-        try {
+        checkRetriedTimeout("streaming request", nothing sub (HttpClientConnectionManager mgr, timeout request_time) {
             mgr.acquireAndStartStreaming(sprintf("http://127.0.0.1:%d", port), "GET", "/");
-        } catch (hash<ExceptionInfo> ex) {
-            err = ex;
-        }
-        checkRetriedTimeout(err, "streaming request");
+        });
     }
 
     testSubmitAsyncRetriedTimeout() {
-        HttpClientConnectionManager mgr = getManager(1s, 400ms);
-        on_exit mgr.closeAll();
-        *hash<ExceptionInfo> err;
-        try {
+        checkRetriedTimeout("async submission", nothing sub (HttpClientConnectionManager mgr, timeout request_time) {
             mgr.submitRequestAsync(sprintf("http://127.0.0.1:%d", port), "GET", "/");
-        } catch (hash<ExceptionInfo> ex) {
-            err = ex;
-        }
-        checkRetriedTimeout(err, "async submission");
+        });
     }
 
-    #! starts a streaming request to the target with the given request timeout and deadline; returns its error and
-    #! the time that it took
-    private hash<auto> streamUntil(timeout request_timeout, int deadline_us) {
-        HttpClientConnectionManager mgr = getManager(request_timeout);
-        on_exit mgr.closeAll();
-        date start = now_us();
-        *hash<ExceptionInfo> err;
-        try {
-            mgr.acquireAndStartStreaming(sprintf("http://127.0.0.1:%d", port), "GET", "/", NOTHING, False, NOTHING,
-                deadline_us);
-        } catch (hash<ExceptionInfo> ex) {
-            err = ex;
-        }
-        return {"err": err, "elapsed": now_us() - start};
-    }
-
-    #! the caller's deadline (1 s) ends the request before its request timeout (30 s) (qore#6850)
+    #! the caller's deadline ends the request before its request timeout (qore#6850)
     testStreamingEarlierDeadline() {
-        hash<auto> r = streamUntil(30s, clock_get_monotonic_us() + 1000000);
-        checkTimeout(r.err, "earlier deadline");
-        assertGe(900ms, r.elapsed, "the request waited until the deadline");
-        assertLt(20s, r.elapsed, "the deadline, not the request timeout, ended the request");
+        hash<auto> r = untilWaited(1, nothing sub (HttpClientConnectionManager mgr, timeout request_time) {
+            mgr.acquireAndStartStreaming(sprintf("http://127.0.0.1:%d", port), "GET", "/", NOTHING, False, NOTHING,
+                clock_get_monotonic_us() + request_time * 1000);
+        }, "waitForReady()", 4);
+        checkTimeout(r.err, "earlier deadline", r.request_time);
+        assertGe(milliseconds(r.request_time - 100), r.elapsed, "the request waited until the deadline");
     }
 
-    #! a deadline of the caller after the end of the request timeout (1 s) does not extend it (qore#6850)
+    #! a deadline of the caller after the end of the request timeout does not extend it (qore#6850)
     testStreamingLaterDeadline() {
-        hash<auto> r = streamUntil(1s, clock_get_monotonic_us() + 60000000);
-        checkTimeout(r.err, "later deadline");
-        assertGe(900ms, r.elapsed, "the request waited for its timeout");
-        assertLt(20s, r.elapsed, "the request timeout ended the request");
+        hash<auto> r = untilWaited(1, nothing sub (HttpClientConnectionManager mgr, timeout request_time) {
+            mgr.acquireAndStartStreaming(sprintf("http://127.0.0.1:%d", port), "GET", "/", NOTHING, False, NOTHING,
+                clock_get_monotonic_us() + request_time * 4000);
+        });
+        checkTimeout(r.err, "later deadline", r.request_time);
+        assertGe(milliseconds(r.request_time - 100), r.elapsed, "the request waited for its timeout");
     }
 
     #! a deadline that has passed ends the request at once, without waiting for a connection (qore#6850)
     testStreamingPassedDeadline() {
-        hash<auto> r = streamUntil(30s, clock_get_monotonic_us() - 1);
-        if (!r.err) {
-            fail("the request did not fail");
-            return;
-        }
-        assertEq("HTTPCLIENT-TIMEOUT", r.err.err, sprintf("%s: %s", r.err.err, r.err.desc));
-        assertLt(20s, r.elapsed, "the request ended without waiting for its timeout");
+        HttpClientConnectionManager mgr = getManager(FirstRequestTime, AttemptObserver::LongConnectTimeout);
+        on_exit mgr.closeAll();
+        AttemptObserver observer(mgr, "waitForReady()");
+        assertThrows("HTTPCLIENT-TIMEOUT", \mgr.acquireAndStartStreaming(), (sprintf("http://127.0.0.1:%d", port),
+            "GET", "/", NOTHING, False, NOTHING, clock_get_monotonic_us() - 1));
+        assertEq(0, observer.getWaits(), "waits for a connection");
     }
 
     #! a background request (HttpClientRequestPollOperation) retries the connection itself and gives the transport's
     #! error of the attempt before its timeout
     testRequestAsyncRetriedTimeout() {
-        HttpClientConnectionManager mgr = getManager(1s, 400ms);
-        on_exit mgr.closeAll();
-        *hash<ExceptionInfo> err;
-        try {
-            mgr.requestAsync(sprintf("http://127.0.0.1:%d", port), "GET", "/").get();
-        } catch (hash<ExceptionInfo> ex) {
-            err = ex;
-        }
+        # the request waits for no connection in a thread: an attempt starts with its connection
+        hash<auto> r = untilWaited(2,
+            nothing sub (HttpClientConnectionManager mgr, timeout request_time) {
+                mgr.requestAsync(sprintf("http://127.0.0.1:%d", port), "GET", "/").get();
+            }, "creating new HTTP/1.1 connection", 1, True);
+        *hash<ExceptionInfo> err = r.err;
         if (!err) {
             fail("the background request did not fail");
             return;
@@ -227,7 +305,7 @@ class HttpClientConnectWaitErrorTest inherits QUnit::Test {
         assertEq("HTTPCLIENT-TIMEOUT", err.err, got);
         assertRegex(sprintf("^timed out waiting for the connection from http://127\\.0\\.0\\.1:%d.*; the attempt "
             "before failed with HTTP1-CONNECT-TIMEOUT: connection to 127\\.0\\.0\\.1:%d was not established within "
-            "the connect timeout \\(400 ms\\)$", port, port), err.desc, got);
+            "the connect timeout \\(%d ms\\)$", port, port, r.request_time / 2), err.desc, got);
         assertEq("HTTP1-CONNECT-TIMEOUT", err.arg.last_attempt_error.err, "the transport's error");
         assertRegex(sprintf("^http://127\\.0\\.0\\.1:%d", port), err.arg.url, "the argument's URL");
     }

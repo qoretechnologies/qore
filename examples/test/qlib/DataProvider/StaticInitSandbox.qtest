@@ -11,6 +11,7 @@
 %requires QUnit
 %requires DataProvider
 %requires FsUtil
+%requires ../../TestSocketRecv.qm
 
 %exec-class StaticInitSandboxTest
 
@@ -117,6 +118,9 @@ public class StaticInitSandboxTest inherits QUnit::Test {
             \workerReadTest());
         addTestCase("catalog worker clears static_init mark after a failing job",
             \workerCleanupTest());
+        addTestCase("a registration on a host thread of a worker that a static initializer waits for",
+            \hostThreadReadTest());
+        addTestCase("the child of a fork() in a registration that a static initializer waits for", \forkTest());
         set_return_value(main());
     }
 
@@ -444,6 +448,112 @@ public class StaticInitSandboxTest inherits QUnit::Test {
         assertEq(("after",), after_actions, "subsequent worker job registered action");
         assertEq(1, after_seen, "subsequent worker job ran pending static initializers");
         assertEq(1, deferred_runs, "deferred initializer ran once");
+    }
+
+    #! The mark reaches a registration on a host thread through the worker, and is gone for the worker's next job
+    hostThreadReadTest() {
+        Init::reset();
+        int deferred_runs = 0;
+        hash<string, auto> seen = readNested("StaticInitHostThread", sub () {
+            DataProvider::registerStaticInitializer(sub () {
+                ++deferred_runs;
+            });
+        }, auto sub () {
+            DataProvider::checkStaticInit();
+            return {"tid": gettid(), "runs": deferred_runs};
+        });
+        assertEq(0, seen.outer.runs, "not run by the worker");
+        assertEq(0, seen.inner.runs, "not run by the host thread of the worker");
+        assertNeq(seen.outer.tid, seen.inner.tid, "the inner registration had a thread of its own");
+
+        # the next job of a worker runs the initializer
+        assertEq("ok", getTenant(False).callFunction("check"));
+        assertEq(1, deferred_runs, "run by the next check");
+    }
+
+    #! The thread that holds the lock of the initializers does not exist in the child of a fork() in the job that it
+    #! waits for: the child must not wait for the lock
+    forkTest() {
+        if (!Option::HAVE_FORK) {
+            testSkip("fork() is not available");
+        }
+        Init::reset();
+        int parent = getpid();
+        Socket listener();
+        listener.bind("127.0.0.1:0");
+        listener.listen();
+        int port = listener.getSocketInfo().port;
+        int deferred_runs = 0;
+        hash<string, auto> seen = readNested("StaticInitFork", sub () {
+            DataProvider::registerStaticInitializer(sub () {
+                ++deferred_runs;
+            });
+        }, auto sub () {
+            int pid = fork();
+            if (!pid) {
+                string result;
+                try {
+                    DataProvider::checkStaticInit();
+                    result = sprintf("returned, runs: %d", deferred_runs);
+                } catch (hash<ExceptionInfo> ex) {
+                    result = ex.err + ": " + ex.desc;
+                }
+                Socket s();
+                s.connect("127.0.0.1:" + port);
+                s.send(result);
+                s.close();
+                exit(0);
+            }
+            *Socket child = listener.accept(10s);
+            if (!child) {
+                kill(pid, SIGKILL);
+                return "the child did not return";
+            }
+            return TestSocketRecv::recv_until_close(child, 10s);
+        }, 40s);
+        assertEq(parent, getpid());
+        assertEq({"outer": "returned, runs: 0", "inner": "returned, runs: 0"}, seen);
+        DataProvider::checkStaticInit();
+        assertEq(1, deferred_runs, "the parent runs the initializer in its next check");
+    }
+
+    #! Has a static initializer that the host runs read an app through sandboxed code, whose registration, on a worker,
+    #! reads another one through sandboxed code, whose registration runs on a host thread
+    /** @param prefix the prefix of the names of the apps
+        @param init called by the initializer first
+        @param c called by each of the registrations
+        @param limit the time limit of the check
+
+        @return the results of the registrations of the \c outer and the \c inner app
+    */
+    private hash<string, auto> readNested(string prefix, code init, code c, timeout limit = 15s) {
+        Program tenant = getTenant(False);
+        string outer = registerTestApp(prefix + "Outer");
+        string inner = registerTestApp(prefix + "Inner");
+        on_exit {
+            DataProviderActionCatalog::deregisterDynamicApp(outer);
+            DataProviderActionCatalog::deregisterDynamicApp(inner);
+        }
+        hash<auto> seen = {};
+        hash<auto> actions = {};
+        DataProviderActionCatalog::registerLazyAppActions(inner, sub () {
+            seen.inner = c();
+            StaticInitSandboxTest::registerTestAction(inner, "inner");
+        });
+        DataProviderActionCatalog::registerLazyAppActions(outer, sub () {
+            seen.outer = c();
+            actions.inner = tenant.callFunction("readApp", inner);
+            StaticInitSandboxTest::registerTestAction(outer, "outer");
+        });
+        DataProvider::registerStaticInitializer(sub () {
+            init();
+            actions.outer = tenant.callFunction("readApp", outer);
+        });
+        runWithTimeout(prefix, sub () {
+            DataProvider::checkStaticInit();
+        }, limit);
+        assertEq({"inner": ("inner",), "outer": ("outer",)}, actions);
+        return seen;
     }
 
     #! Checks that the initializer runs on the catalog worker for the first caller that a sandbox governs

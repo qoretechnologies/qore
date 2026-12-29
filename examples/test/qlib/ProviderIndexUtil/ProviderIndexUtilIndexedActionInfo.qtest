@@ -36,6 +36,7 @@ public class ProviderIndexUtilIndexedActionInfoTest inherits QUnit::Test {
         addTestCase("the order of the actions is kept", \orderTest());
         addTestCase("code restricted from loading modules or from reflection", \restrictedTest());
         addTestCase("dynamic callbacks are not run", \staticMetadataTest());
+        addTestCase("the types with type tables", \tablesTest());
         set_return_value(main());
     }
 
@@ -148,5 +149,63 @@ public class ProviderIndexUtilIndexedActionInfoTest inherits QUnit::Test {
         assertTrue(GuardType::static_reads.size() > 0, "the option's type was read");
         assertEq((), (select GuardType::static_reads, !$1), "every read was static metadata");
         assertFalse(DataProviderStaticMetadataHelper::get(), "the thread is not marked afterwards");
+    }
+
+    #! Returns the value as JSON without the unique keys, as some generic types are created for each description
+    private static string jsonWithoutKeys(auto v) {
+        string rv = make_json(v);
+        rv =~ s/"unique_key":"[0-9a-f]+"/"unique_key":""/g;
+        return rv;
+    }
+
+    #! with type tables, the types of the options and of the data provider info are described once and can be restored
+    tablesTest() {
+        HashDataType node("IndexedActionInfoNode");
+        node.addField(new QoreDataField("name", "the name", StringType));
+        node.addField(new QoreDataField("children", "the children",
+            new ListDataType("list<IndexedActionInfoNode>", node, True)));
+        HashDataType leaf("IndexedActionInfoLeaf");
+        leaf.addField(new QoreDataField("size", "the size", IntType));
+        list<hash<DataProviderActionInfo>> actions = (<DataProviderActionInfo>{
+            "app": "IndexedActionInfoTables", "action": "tables", "path": "/tables", "display_name": "Tables",
+            "short_desc": "Tables", "desc": "Tables", "action_code": DPAT_API,
+            "options": DataProviderActionCatalog::getActionOptionFromFields({
+                "node": new QoreDataField({"name": "node", "type": node}),
+                "leaf": new QoreDataField({"name": "leaf", "type": leaf}),
+                "text": new QoreDataField({"name": "text", "type": StringType}),
+            }),
+            "data_provider_info": <DataProviderInfo>{
+                "name": "test", "display_name": "Test", "type": "IndexedActionInfoTables",
+                "messages": {"send": <DataProviderMessageInfo>{"desc": "sends a node", "type": node}},
+            },
+        },);
+        # without the argument, each type is described in full
+        string plain = jsonWithoutKeys(ProviderIndexUtil::getIndexedActionInfo(actions));
+        assertEq(plain, jsonWithoutKeys(ProviderIndexUtil::getIndexedActionInfo(actions, False)));
+        assertEq(-1, plain.find("type_ref"));
+        assertEq(-1, plain.find("type_graph"));
+        hash<auto> full = ProviderIndexUtil::getIndexedActionInfo(actions)[0];
+        assertEq(jsonWithoutKeys(actions[0].options.node.type.getInfo()),
+            jsonWithoutKeys(full.options.node.type_info));
+
+        hash<auto> action = ProviderIndexUtil::getIndexedActionInfo(actions, True)[0];
+        assertEq(NT_HASH, parse_json(make_json(action)).typeCode());
+        foreach string name in (("node", "leaf")) {
+            hash<DataTypeInfo> info = cast<hash<DataTypeInfo>>(action.options{name}.type_info);
+            assertTrue(info.type_ref.val(), name);
+            assertEq((info.type_ref,), keys info.type_graph, name);
+            assertEq(actions[0].options{name}.type.getInfoGraph(),
+                AbstractDataProviderType::get(info).getInfoGraph(), name);
+        }
+        assertEq(NOTHING, action.options.text.type_info.type_graph);
+        assertEq("string", action.options.text.type_info.base_type);
+        hash<auto> send = action.data_provider_info.messages.send.type_info;
+        assertTrue(send.type_ref.val());
+        assertEq((send.type_ref,), keys send.type_graph);
+        hash<DataProviderInfo> restored = DataProvider::restoreIndexedInfo(action.data_provider_info);
+        assertEq(node.getInfoGraph(), restored.messages.send.type.getInfoGraph());
+        # everything else is the same in both forms
+        assertEq(keys full, keys action);
+        assertEq((map $1 - "type_info", full.options.iterator()), (map $1 - "type_info", action.options.iterator()));
     }
 }

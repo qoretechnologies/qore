@@ -250,11 +250,13 @@ class ReplEventDispatcher {
 
     #! delivers an event of the session itself (\c "eval-started", \c "eval-finished") while events are delivered
     pushSessionEvent(string event, string input) {
-        m.lock();
-        on_exit m.unlock();
-        if (delivery) {
-            delivery.pushSessionEvent(event, input);
-        }
+        defer_thread_cancel(sub () {
+            m.lock();
+            on_exit m.unlock();
+            if (delivery) {
+                delivery.pushSessionEvent(event, input);
+            }
+        });
     }
 
     #! stops the delivery and removes the listeners; waits for the delivering thread to end unless called by it
@@ -339,9 +341,11 @@ class ReplDeliveryRegistry {
 
     #! deregisters a delivery that has stopped
     static deregister(int id) {
-        m.lock();
-        on_exit m.unlock();
-        remove deliveries{id};
+        defer_thread_cancel(sub () {
+            m.lock();
+            on_exit m.unlock();
+            remove deliveries{id};
+        });
     }
 
     #! the exit hook: tells every delivery to stop, without waiting for it

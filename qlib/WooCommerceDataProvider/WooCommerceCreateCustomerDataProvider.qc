@@ -58,6 +58,7 @@ public class WooCommerceCreateCustomerRequestDataType inherits HashDataType {
                 "display_name": "Password",
                 "type": StringOrNothingType,
                 "desc": "The customer's password",
+                "sensitive": True,
             },
             "billing": {
                 "display_name": "Billing",

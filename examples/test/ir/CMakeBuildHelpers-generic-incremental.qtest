@@ -78,7 +78,7 @@ class CMakeGenericIncrementalTest inherits CMakeBuildHelpersTestBase::GenericQcc
         string batch_provider_aggregate_contract = read(
             provider_object + ".aggregate-contract.stamp");
         date script_aggregate_mtime = mtime(build_dir + "/script-aggregate.qo");
-        write(provider, read(provider) + "# compile-contract no-op\n");
+        write(provider, read(provider) + "/* compile-contract no-op */\n");
         string batch_to_single = runBuild(project.root, buildCommand(build_dir));
         assertEq(batch_provider_contract,
             read(provider_object + ".compile-contract.stamp"),
@@ -99,7 +99,7 @@ class CMakeGenericIncrementalTest inherits CMakeBuildHelpersTestBase::GenericQcc
         string batch_child_aggregate_contract = read(
             child_object + ".aggregate-contract.stamp");
         date child_script_aggregate_mtime = mtime(build_dir + "/script-aggregate.qo");
-        write(child, read(child) + "# inherited-class aggregate no-op\n");
+        write(child, read(child) + "/* inherited-class aggregate no-op */\n");
         string child_batch_to_single = runBuild(project.root, buildCommand(build_dir));
         assertEq(batch_child_aggregate_contract,
             read(child_object + ".aggregate-contract.stamp"),
@@ -111,7 +111,7 @@ class CMakeGenericIncrementalTest inherits CMakeBuildHelpersTestBase::GenericQcc
                 + child_batch_to_single);
 
         date consumer_mtime = mtime(consumer_object);
-        write(provider, read(provider) + "# second compile-contract no-op\n");
+        write(provider, read(provider) + "/* second compile-contract no-op */\n");
         # The build unit is the provider's strongly connected component, so the
         # lock that serializes its publication is the component generation lock.
         string provider_lock = componentLock(build_dir, provider_object);

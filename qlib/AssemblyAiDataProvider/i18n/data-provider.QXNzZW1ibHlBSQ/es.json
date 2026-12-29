@@ -504,8 +504,8 @@
           "message": "Transcribir…"
         },
         "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXRyYW5zY3JpcHQ.option.ZGlzZmx1ZW5jaWVz.desc": {
-          "source": "Transcribe [Filler Words](https://www.assemblyai.com/docs/pre-recorded-audio/include-filler-words), like \"umm\", in your media file; can be true or false. Supported on Universal-3.5 Pro and Universal-2.",
-          "message": "Transcribe [Palabras de relleno](https://www.assemblyai.com/docs/pre-recorded-audio/include-filler-words), como \"umm\", en tu archivo multimedia; puede ser verdadero o falso. Compatible con Universal-3.5 Pro y Universal-2."
+          "source": "Transcribe [Filler Words](https://www.assemblyai.com/docs/pre-recorded-audio/include-filler-words), like \"umm\", in your media file; can be true or false. Supported on AssemblyAI-STT-3.7 and Universal-2. Defaults to true when `speech_models` includes `assemblyai-stt-3-7` in any position, or is omitted and the request uses `assemblyai-stt-3-7` by default, and to false otherwise.",
+          "message": "Transcribe las [palabras de relleno](https://www.assemblyai.com/docs/pre-recorded-audio/include-filler-words), como \"umm\", en su archivo multimedia; puede ser true o false. Compatible con AssemblyAI-STT-3.7 y Universal-2. El valor predeterminado es true cuando `speech_models` incluye `assemblyai-stt-3-7` en cualquier posición, o cuando se omite y la solicitud usa `assemblyai-stt-3-7` de forma predeterminada; en los demás casos es false."
         },
         "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXRyYW5zY3JpcHQ.option.ZG9tYWlu.display_name": {
           "source": "Domain",
@@ -516,12 +516,16 @@
           "message": "Habilite modelos de transcripción de dominios específicos para mejorar la precisión de..."
         },
         "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXRyYW5zY3JpcHQ.option.ZG9tYWlu.desc": {
-          "source": "Enable domain-specific transcription models to improve accuracy for specialized terminology. Set to `\"medical-v1\"` to enable [Medical Mode](https://www.assemblyai.com/docs/pre-recorded-audio/medical-mode) for improved accuracy of medical terms such as medications, procedures, conditions, and dosages.\n\nSupported languages: English (`en`), Spanish (`es`), German (`de`), French (`fr`). If `medical-v1` is used with an unsupported language, the parameter is ignored and a warning is returned.\n",
-          "message": "Habilite modelos de transcripción de dominios específicos para mejorar la precisión de la terminología especializada. Establezca en `\"medical-v1\"` para habilitar el [Modo médico](https://www.assemblyai.com/docs/pre-recorded-audio/medical-mode) para mejorar la precisión de términos médicos como medicamentos, procedimientos, condiciones y dosis.\n\nIdiomas admitidos: inglés (`en`), español (`es`), alemán (`de`), francés (`fr`). Si se utiliza `medical-v1` con un idioma no compatible, el parámetro se ignora y se devuelve una advertencia."
+          "source": "Enable domain-specific transcription models to improve accuracy for specialized terminology. Set to `\"medical-v1\"` to enable [Medical Mode](https://www.assemblyai.com/docs/pre-recorded-audio/medical-mode) for improved accuracy of medication names, both generic and brand-name. Set to `\"veterinary-v1\"` to enable [Veterinary Mode](https://www.assemblyai.com/docs/pre-recorded-audio/veterinary-mode) (beta) for improved accuracy of veterinary terminology.\n\nMedical Mode supported languages: English (`en`), Spanish (`es`), German (`de`), French (`fr`). If `medical-v1` is used with an unsupported language, the parameter is ignored and a warning is returned.\n",
+          "message": "Habilite modelos de transcripción de dominios específicos para mejorar la precisión de la terminología especializada. Establezca en `\"medical-v1\"` para habilitar el [Modo médico](https://www.assemblyai.com/docs/pre-recorded-audio/medical-mode), que mejora la precisión de los nombres de medicamentos, tanto genéricos como comerciales. Establezca en `\"veterinary-v1\"` para habilitar el [Modo veterinario](https://www.assemblyai.com/docs/pre-recorded-audio/veterinary-mode) (beta), que mejora la precisión de la terminología veterinaria.\n\nIdiomas admitidos por el Modo médico: inglés (`en`), español (`es`), alemán (`de`), francés (`fr`). Si se utiliza `medical-v1` con un idioma no compatible, el parámetro se ignora y se devuelve una advertencia.\n"
         },
         "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXRyYW5zY3JpcHQ.option.ZG9tYWlu.allowed-value.c3RyaW5nOm1lZGljYWwtdjE.display_name": {
           "source": "medical-v1",
           "message": "medical-v1"
+        },
+        "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXRyYW5zY3JpcHQ.option.ZG9tYWlu.allowed-value.c3RyaW5nOnZldGVyaW5hcnktdjE.display_name": {
+          "source": "veterinary-v1",
+          "message": "veterinary-v1"
         },
         "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXRyYW5zY3JpcHQ.option.ZW50aXR5X2RldGVjdGlvbg.display_name": {
           "source": "Entity detection",
@@ -552,12 +556,12 @@
           "message": "Dar formato al texto"
         },
         "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXRyYW5zY3JpcHQ.option.Zm9ybWF0X3RleHQ.short_desc": {
-          "source": "Enable [Text Formatting](https://www.assemblyai.com/docs/pre-recorded-audio),…",
-          "message": "Habilitar [Formato de texto](https://www.assemblyai.com/docs/pre-recorded-audio),…"
+          "source": "Enable…",
+          "message": "Habilitar…"
         },
         "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXRyYW5zY3JpcHQ.option.Zm9ybWF0X3RleHQ.desc": {
-          "source": "Enable [Text Formatting](https://www.assemblyai.com/docs/pre-recorded-audio), can be true or false",
-          "message": "Habilitar [Formato de texto](https://www.assemblyai.com/docs/pre-recorded-audio), puede ser verdadero o falso"
+          "source": "Enable [Text Formatting](https://www.assemblyai.com/docs/pre-recorded-audio/formatting), can be true or false",
+          "message": "Habilitar [Formato de texto](https://www.assemblyai.com/docs/pre-recorded-audio/formatting), puede ser true o false"
         },
         "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXRyYW5zY3JpcHQ.option.aWFiX2NhdGVnb3JpZXM.display_name": {
           "source": "Iab categories",
@@ -580,8 +584,8 @@
           "message": "Mejore la precisión con hasta 200 (para Universal-2) o 1000..."
         },
         "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXRyYW5zY3JpcHQ.option.a2V5dGVybXNfcHJvbXB0.desc": {
-          "source": "Improve accuracy with up to 200 (for Universal-2) or 1000 (for Universal-3.5 Pro) domain-specific words or phrases (maximum 6 words per phrase). See [Keyterms Prompting](https://www.assemblyai.com/docs/pre-recorded-audio/universal-3-5-pro/prompting#keyterms-prompting) for more details.\n",
-          "message": "Mejore la precisión con hasta 200 (para Universal-2) o 1000 (para Universal-3.5 Pro) palabras o frases de dominio específico (máximo 6 palabras por frase). Consulte [Solicitud de términos clave](https://www.assemblyai.com/docs/pre-recorded-audio/universal-3-5-pro/prompting#keyterms-prompting) para obtener más detalles."
+          "source": "Improve accuracy with up to 200 (for Universal-2) or 1000 (for AssemblyAI-STT-3.7) domain-specific words or phrases (maximum 6 words per phrase). See [Keyterms Prompting](https://www.assemblyai.com/docs/pre-recorded-audio/prompting#keyterms-prompting) for more details.\n",
+          "message": "Mejore la precisión con hasta 200 (para Universal-2) o 1000 (para AssemblyAI-STT-3.7) palabras o frases de dominio específico (máximo 6 palabras por frase). Consulte [Indicación de términos clave](https://www.assemblyai.com/docs/pre-recorded-audio/prompting#keyterms-prompting) para obtener más detalles.\n"
         },
         "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXRyYW5zY3JpcHQ.option.bGFuZ3VhZ2VfY29kZQ.display_name": {
           "source": "Language code",
@@ -592,8 +596,8 @@
           "message": "El idioma de su archivo de audio."
         },
         "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXRyYW5zY3JpcHQ.option.bGFuZ3VhZ2VfY29kZQ.desc": {
-          "source": "The language of your audio file. Possible values are found in [Supported Languages](https://www.assemblyai.com/docs/pre-recorded-audio/supported-languages).\nIf you don't specify a language, it's detected automatically. Cannot be used together with `language_detection`.\n",
-          "message": "El idioma de su archivo de audio. Los valores posibles se encuentran en [Idiomas admitidos](https://www.assemblyai.com/docs/pre-recorded-audio/supported-languages).\nSi no especifica un idioma, se detecta automáticamente. No se puede utilizar junto con `language_detection`."
+          "source": "The language of your audio file. Possible values are found in [Supported Languages](https://www.assemblyai.com/docs/pre-recorded-audio/supported-languages).\nIf you don't specify a language, it's detected automatically. Can be used with `language_detection` set to `false`, but not with `language_detection` set to `true`.\n",
+          "message": "El idioma de su archivo de audio. Los valores posibles se encuentran en [Idiomas admitidos](https://www.assemblyai.com/docs/pre-recorded-audio/supported-languages).\nSi no especifica un idioma, se detecta automáticamente. Se puede utilizar con `language_detection` establecido en `false`, pero no con `language_detection` establecido en `true`.\n"
         },
         "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXRyYW5zY3JpcHQ.option.bGFuZ3VhZ2VfY29kZQ.allowed-value.c3RyaW5nOmVu.display_name": {
           "source": "English (global)",
@@ -1012,8 +1016,8 @@
           "message": "Los códigos de idioma de su archivo de audio."
         },
         "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXRyYW5zY3JpcHQ.option.bGFuZ3VhZ2VfY29kZXM.desc": {
-          "source": "The language codes of your audio file. Used for [Code switching](/speech-to-text/pre-recorded-audio/code-switching)\nOne of the values specified must be `en`.\n",
-          "message": "Los códigos de idioma de su archivo de audio. Se utiliza para [Cambio de código](/voz a texto/audio pregrabado/cambio de código)\nUno de los valores especificados debe ser `en`."
+          "source": "The language codes of your audio file. Used for [Code switching](https://www.assemblyai.com/docs/pre-recorded-audio/code-switching). On AssemblyAI-STT-3.7, accepts any number of supported languages, and English isn't required. On Universal-2, accepts at most two languages, and one of them must be `en`. Can't be used together with `language_code` or `language_detection`.\n",
+          "message": "Los códigos de idioma de su archivo de audio. Se usan para el [cambio de código](https://www.assemblyai.com/docs/pre-recorded-audio/code-switching). En AssemblyAI-STT-3.7, se acepta cualquier número de idiomas admitidos y el inglés no es obligatorio. En Universal-2, se aceptan como máximo dos idiomas y uno de ellos debe ser `en`. No se puede utilizar junto con `language_code` ni `language_detection`.\n"
         },
         "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXRyYW5zY3JpcHQ.option.bGFuZ3VhZ2VfY29kZXM.allowed-value.c3RyaW5nOmVu.display_name": {
           "source": "English (global)",
@@ -1444,8 +1448,8 @@
           "message": "[Detección automática de idioma]…"
         },
         "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXRyYW5zY3JpcHQ.option.bGFuZ3VhZ2VfZGV0ZWN0aW9u.desc": {
-          "source": "[Automatic language detection](https://www.assemblyai.com/docs/pre-recorded-audio/language-detection) identifies the spoken language and routes the request to the best model. It's applied automatically when you don't specify a `language_code`. Set to `false` only together with a `language_code`; disabling it without specifying a language returns an error.",
-          "message": "[Detección automática de idioma](https://www.assemblyai.com/docs/pre-recorded-audio/language-detection) identifica el idioma hablado y dirige la solicitud al mejor modelo. Se aplica automáticamente cuando no especifica un `language_code`. Establecido en `false` solo junto con `language_code`; deshabilitarlo sin especificar un idioma devuelve un error."
+          "source": "[Automatic language detection](https://www.assemblyai.com/docs/pre-recorded-audio/language-detection) identifies the spoken language. See [Model selection](https://www.assemblyai.com/docs/pre-recorded-audio/select-the-speech-model#transcribe-all-99-languages-by-combining-speech-models) for how requests are routed to a speech model. It's applied automatically when you don't specify a `language_code`. Set to `false` only together with a `language_code`; disabling it without specifying a language returns an error.",
+          "message": "La [detección automática de idioma](https://www.assemblyai.com/docs/pre-recorded-audio/language-detection) identifica el idioma hablado. Consulte [Selección de modelo](https://www.assemblyai.com/docs/pre-recorded-audio/select-the-speech-model#transcribe-all-99-languages-by-combining-speech-models) para saber cómo se enrutan las solicitudes a un modelo de voz. Se aplica automáticamente cuando no especifica un `language_code`. Establézcala en `false` solo junto con un `language_code`; deshabilitarla sin especificar un idioma devuelve un error."
         },
         "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXRyYW5zY3JpcHQ.option.bGFuZ3VhZ2VfZGV0ZWN0aW9uX29wdGlvbnM.display_name": {
           "source": "Language detection options",
@@ -1464,12 +1468,12 @@
           "message": "Cambio de código"
         },
         "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXRyYW5zY3JpcHQ.option.bGFuZ3VhZ2VfZGV0ZWN0aW9uX29wdGlvbnM.field.Y29kZV9zd2l0Y2hpbmc.short_desc": {
-          "source": "Whether [code switching](/speech-to-text/pre-recorded-audio/code-switching)…",
-          "message": "Ya sea [cambio de código](/voz a texto/audio pregrabado/cambio de código)…"
+          "source": "Detect changes between languages",
+          "message": "Detectar cambios entre idiomas"
         },
         "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXRyYW5zY3JpcHQ.option.bGFuZ3VhZ2VfZGV0ZWN0aW9uX29wdGlvbnM.field.Y29kZV9zd2l0Y2hpbmc.desc": {
-          "source": "Whether [code switching](/speech-to-text/pre-recorded-audio/code-switching) should be detected.\n",
-          "message": "Si se debe detectar [cambio de código](/voz a texto/audio pregrabado/cambio de código)."
+          "source": "Whether [code switching](https://www.assemblyai.com/docs/pre-recorded-audio/code-switching) should be detected. Only supported on Universal-2. AssemblyAI-STT-3.7 code-switches natively, so this option doesn't apply to it.\n",
+          "message": "Si se debe detectar el [cambio de código](https://www.assemblyai.com/docs/pre-recorded-audio/code-switching). Solo compatible con Universal-2. AssemblyAI-STT-3.7 gestiona el cambio de código de forma nativa, por lo que esta opción no se le aplica.\n"
         },
         "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXRyYW5zY3JpcHQ.option.bGFuZ3VhZ2VfZGV0ZWN0aW9uX29wdGlvbnM.field.Y29kZV9zd2l0Y2hpbmdfY29uZmlkZW5jZV90aHJlc2hvbGQ.display_name": {
           "source": "Code switching confidence threshold",
@@ -1480,8 +1484,8 @@
           "message": "El umbral de confianza para..."
         },
         "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXRyYW5zY3JpcHQ.option.bGFuZ3VhZ2VfZGV0ZWN0aW9uX29wdGlvbnM.field.Y29kZV9zd2l0Y2hpbmdfY29uZmlkZW5jZV90aHJlc2hvbGQ.desc": {
-          "source": "The confidence threshold for [code switching](/speech-to-text/pre-recorded-audio/code-switching) detection. If the code switching confidence is below this threshold, the transcript will be processed in the language with the highest `language_detection_confidence` score.\n",
-          "message": "El umbral de confianza para la detección de [cambio de código](/voz a texto/audio pregrabado/cambio de código). Si la confianza del cambio de código está por debajo de este umbral, la transcripción se procesará en el idioma con la puntuación `language_detection_confidence` más alta."
+          "source": "The confidence threshold for [code switching](https://www.assemblyai.com/docs/pre-recorded-audio/code-switching) detection. If the code switching confidence is below this threshold, the transcript will be processed in the language with the highest `language_detection_confidence` score.\n",
+          "message": "El umbral de confianza para la detección del [cambio de código](https://www.assemblyai.com/docs/pre-recorded-audio/code-switching). Si la confianza del cambio de código está por debajo de este umbral, la transcripción se procesará en el idioma con la puntuación `language_detection_confidence` más alta.\n"
         },
         "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXRyYW5zY3JpcHQ.option.bGFuZ3VhZ2VfZGV0ZWN0aW9uX29wdGlvbnM.field.ZXhwZWN0ZWRfbGFuZ3VhZ2Vz.display_name": {
           "source": "Expected languages",
@@ -1492,8 +1496,8 @@
           "message": "Lista de idiomas esperados en el archivo de audio"
         },
         "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXRyYW5zY3JpcHQ.option.bGFuZ3VhZ2VfZGV0ZWN0aW9uX29wdGlvbnM.field.ZXhwZWN0ZWRfbGFuZ3VhZ2Vz.desc": {
-          "source": "List of languages expected in the audio file. Defaults to `[\"all\"]` when unspecified. See [Automatic Language Detection](https://www.assemblyai.com/docs/pre-recorded-audio/language-detection) for more details.",
-          "message": "Lista de idiomas esperados en el archivo de audio. El valor predeterminado es `[\"all\"]` cuando no se especifica. Consulte [Detección automática de idioma](https://www.assemblyai.com/docs/pre-recorded-audio/language-detection) para obtener más detalles."
+          "source": "List of languages expected in the audio file. Defaults to all supported languages except `cy`, `mi`, `tl`, `ms`, `nn`, `si`, `jw`, `yo`, and `sr`. Set to `[\"all\"]` to include them. See [Automatic Language Detection](https://www.assemblyai.com/docs/pre-recorded-audio/language-detection) for more details.",
+          "message": "Lista de idiomas esperados en el archivo de audio. El valor predeterminado son todos los idiomas admitidos excepto `cy`, `mi`, `tl`, `ms`, `nn`, `si`, `jw`, `yo` y `sr`. Establezca en `[\"all\"]` para incluirlos. Consulte [Detección automática de idioma](https://www.assemblyai.com/docs/pre-recorded-audio/language-detection) para obtener más detalles."
         },
         "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXRyYW5zY3JpcHQ.option.bGFuZ3VhZ2VfZGV0ZWN0aW9uX29wdGlvbnM.field.ZmFsbGJhY2tfbGFuZ3VhZ2U.display_name": {
           "source": "Fallback language",
@@ -1504,8 +1508,8 @@
           "message": "Si el idioma detectado del archivo de audio no está en la lista de esperados…"
         },
         "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXRyYW5zY3JpcHQ.option.bGFuZ3VhZ2VfZGV0ZWN0aW9uX29wdGlvbnM.field.ZmFsbGJhY2tfbGFuZ3VhZ2U.desc": {
-          "source": "If the detected language of the audio file is not in the list of expected languages, the `fallback_language` is used. Specify `[\"auto\"]` to let our model choose the fallback language from `expected_languages` with the highest confidence score. See [Automatic Language Detection](https://www.assemblyai.com/docs/pre-recorded-audio/language-detection) for more details.\n",
-          "message": "Si el idioma detectado del archivo de audio no está en la lista de idiomas esperados, se utiliza `fallback_language`. Especifique `[\"auto\"]` para permitir que nuestro modelo elija el idioma alternativo de `expected_languages` con el puntaje de confianza más alto. Consulte [Detección automática de idioma](https://www.assemblyai.com/docs/pre-recorded-audio/language-detection) para obtener más detalles."
+          "source": "If the detected language of the audio file is not in the list of expected languages, the `fallback_language` is used. Specify `\"auto\"` to let our model choose the fallback language from `expected_languages` with the highest confidence score. See [Automatic Language Detection](https://www.assemblyai.com/docs/pre-recorded-audio/language-detection) for more details.\n",
+          "message": "Si el idioma detectado del archivo de audio no está en la lista de idiomas esperados, se utiliza `fallback_language`. Especifique `\"auto\"` para permitir que nuestro modelo elija como idioma alternativo el de `expected_languages` con la puntuación de confianza más alta. Consulte [Detección automática de idioma](https://www.assemblyai.com/docs/pre-recorded-audio/language-detection) para obtener más detalles.\n"
         },
         "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXRyYW5zY3JpcHQ.option.bGFuZ3VhZ2VfZGV0ZWN0aW9uX29wdGlvbnM.field.bG9jYWxpemF0aW9u.display_name": {
           "source": "Localization",
@@ -1560,8 +1564,8 @@
           "message": "Proporciona indicaciones en lenguaje natural de hasta 1500 palabras de contexto..."
         },
         "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXRyYW5zY3JpcHQ.option.cHJvbXB0.desc": {
-          "source": "Provide natural language prompting of up to 1,500 words of contextual information to the model. See the [Prompting Guide](https://www.assemblyai.com/docs/pre-recorded-audio/prompting) for best practices.\n\nNote: This parameter is only supported for the Universal-3.5 Pro model.\n",
-          "message": "Proporcione indicaciones en lenguaje natural de hasta 1500 palabras de información contextual al modelo. Consulte la [Guía de indicaciones](https://www.assemblyai.com/docs/pre-recorded-audio/prompting) para conocer las mejores prácticas.\n\nNota: Este parámetro solo es compatible con el modelo Universal-3.5 Pro."
+          "source": "Provide natural language prompting of up to 1,500 words of contextual information to the model. See the [Prompting Guide](https://www.assemblyai.com/docs/pre-recorded-audio/prompting) for best practices.\n\nNote: This parameter is only supported for the AssemblyAI-STT-3.7 model.\n",
+          "message": "Proporcione al modelo indicaciones en lenguaje natural de hasta 1500 palabras de información contextual. Consulte la [Guía de indicaciones](https://www.assemblyai.com/docs/pre-recorded-audio/prompting) para conocer las mejores prácticas.\n\nNota: Este parámetro solo es compatible con el modelo AssemblyAI-STT-3.7.\n"
         },
         "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXRyYW5zY3JpcHQ.option.cHVuY3R1YXRl.display_name": {
           "source": "Punctuate",
@@ -1572,8 +1576,8 @@
           "message": "Habilitar…"
         },
         "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXRyYW5zY3JpcHQ.option.cHVuY3R1YXRl.desc": {
-          "source": "Enable [Automatic Punctuation](https://www.assemblyai.com/docs/pre-recorded-audio), can be true or false",
-          "message": "Habilitar [Puntuación automática](https://www.assemblyai.com/docs/pre-recorded-audio), puede ser verdadero o falso"
+          "source": "Enable [Automatic Punctuation](https://www.assemblyai.com/docs/pre-recorded-audio/formatting), can be true or false",
+          "message": "Habilitar [Puntuación automática](https://www.assemblyai.com/docs/pre-recorded-audio/formatting), puede ser true o false"
         },
         "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXRyYW5zY3JpcHQ.option.cmVkYWN0X3BpaQ.display_name": {
           "source": "Redact PII",
@@ -1808,12 +1812,16 @@
           "message": "Opcional"
         },
         "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXRyYW5zY3JpcHQ.option.c3BlZWNoX21vZGVscw.desc": {
-          "source": "Optional. List one or more speech models in priority order. Supported values: `universal-3-5-pro`, `universal-2`. If omitted, defaults to `[\"universal-3-5-pro\", \"universal-2\"]`. See [Model Selection](https://www.assemblyai.com/docs/pre-recorded-audio/select-the-speech-model) for available models and routing behavior.\n",
-          "message": "Opcional. Enumere uno o más modelos de voz en orden de prioridad. Valores admitidos: `universal-3-5-pro`, `universal-2`. Si se omite, el valor predeterminado es `[\"universal-3-5-pro\", \"universal-2\"]`. Consulte [Selección de modelo](https://www.assemblyai.com/docs/pre-recorded-audio/select-the-speech-model) para conocer los modelos disponibles y el comportamiento de enrutamiento."
+          "source": "Optional. List one or more speech models. For new accounts created on or after November 17, 2026, if omitted, defaults to `[\"assemblyai-stt-3-7\"]`. See [Model Selection](https://www.assemblyai.com/docs/pre-recorded-audio/select-the-speech-model) for available models and routing behavior.\n",
+          "message": "Opcional. Enumere uno o más modelos de voz. Para las cuentas nuevas creadas a partir del 17 de noviembre de 2026, si se omite, el valor predeterminado es `[\"assemblyai-stt-3-7\"]`. Consulte [Selección de modelo](https://www.assemblyai.com/docs/pre-recorded-audio/select-the-speech-model) para conocer los modelos disponibles y el comportamiento de enrutamiento.\n"
+        },
+        "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXRyYW5zY3JpcHQ.option.c3BlZWNoX21vZGVscw.allowed-value.c3RyaW5nOmFzc2VtYmx5YWktc3R0LTMtNw.display_name": {
+          "source": "AssemblyAI-STT-3.7",
+          "message": "AssemblyAI-STT-3.7"
         },
         "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXRyYW5zY3JpcHQ.option.c3BlZWNoX21vZGVscw.allowed-value.c3RyaW5nOnVuaXZlcnNhbC0zLTUtcHJv.display_name": {
-          "source": "Universal-3.5 Pro",
-          "message": "Universal-3.5 Pro"
+          "source": "Universal-3.5 Pro (deprecated)",
+          "message": "Universal-3.5 Pro (obsoleto)"
         },
         "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXRyYW5zY3JpcHQ.option.c3BlZWNoX21vZGVscw.allowed-value.c3RyaW5nOnVuaXZlcnNhbC0y.display_name": {
           "source": "Universal-2",
@@ -2148,12 +2156,12 @@
           "message": "Eliminar etiquetas de audio"
         },
         "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXRyYW5zY3JpcHQ.option.cmVtb3ZlX2F1ZGlvX3RhZ3M.short_desc": {
-          "source": "Universal-3.5 Pro generates rich transcripts that can include inline…",
-          "message": "Universal-3.5 Pro genera transcripciones enriquecidas que pueden incluir en línea..."
+          "source": "AssemblyAI-STT-3.7 generates rich transcripts that can include inline…",
+          "message": "AssemblyAI-STT-3.7 genera transcripciones enriquecidas que pueden incluir en línea…"
         },
         "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXRyYW5zY3JpcHQ.option.cmVtb3ZlX2F1ZGlvX3RhZ3M.desc": {
-          "source": "Universal-3.5 Pro generates rich transcripts that can include inline annotations such as audio event markers and speaker cues. Set to `\"all\"` to remove all inline annotations, or `\"speaker\"` to remove only speaker cues while keeping other annotations. By default, all inline annotations are removed.\n\nNote: This parameter is only supported for the Universal-3.5 Pro model.\n",
-          "message": "Universal-3.5 Pro genera transcripciones enriquecidas que pueden incluir anotaciones en línea, como marcadores de eventos de audio y señales de orador. Configúrelo en `\"all\"` para eliminar todas las anotaciones en línea, o `\"speaker\"` para eliminar solo las señales del hablante y mantener otras anotaciones. De forma predeterminada, se eliminan todas las anotaciones en línea.\n\nNota: Este parámetro solo es compatible con el modelo Universal-3.5 Pro."
+          "source": "AssemblyAI-STT-3.7 generates rich transcripts that can include inline annotations such as audio event markers and speaker cues. Set to `\"all\"` to remove all inline annotations, or `\"speaker\"` to remove only speaker cues while keeping other annotations. By default, all inline annotations are removed.\n\nNote: This parameter is only supported for the AssemblyAI-STT-3.7 model.\n",
+          "message": "AssemblyAI-STT-3.7 genera transcripciones enriquecidas que pueden incluir anotaciones en línea, como marcadores de eventos de audio y señales de hablante. Establezca en `\"all\"` para eliminar todas las anotaciones en línea, o en `\"speaker\"` para eliminar solo las señales de hablante y mantener las demás anotaciones. De forma predeterminada, se eliminan todas las anotaciones en línea.\n\nNota: Este parámetro solo es compatible con el modelo AssemblyAI-STT-3.7.\n"
         },
         "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXRyYW5zY3JpcHQ.option.cmVtb3ZlX2F1ZGlvX3RhZ3M.allowed-value.c3RyaW5nOmFsbA.display_name": {
           "source": "all",
@@ -2172,8 +2180,8 @@
           "message": "Controlar la cantidad de aleatoriedad inyectada en la respuesta del modelo."
         },
         "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXRyYW5zY3JpcHQ.option.dGVtcGVyYXR1cmU.desc": {
-          "source": "Control the amount of randomness injected into the model's response. See the [Prompting Guide](https://www.assemblyai.com/docs/pre-recorded-audio/prompting) for more details.\n\nNote: This parameter only takes effect on the Universal-3.5 Pro model.\n",
-          "message": "Controle la cantidad de aleatoriedad inyectada en la respuesta del modelo. Consulte la [Guía de indicaciones](https://www.assemblyai.com/docs/pre-recorded-audio/prompting) para obtener más detalles.\n\nNota: Este parámetro solo tiene efecto en el modelo Universal-3.5 Pro."
+          "source": "Control the amount of randomness injected into the model's response. See the [Prompting Guide](https://www.assemblyai.com/docs/pre-recorded-audio/prompting) for more details.\n\nNote: This parameter only takes effect on the AssemblyAI-STT-3.7 model.\n",
+          "message": "Controle la cantidad de aleatoriedad inyectada en la respuesta del modelo. Consulte la [Guía de indicaciones](https://www.assemblyai.com/docs/pre-recorded-audio/prompting) para obtener más detalles.\n\nNota: Este parámetro solo tiene efecto en el modelo AssemblyAI-STT-3.7.\n"
         },
         "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXRyYW5zY3JpcHQ.option.d2ViaG9va19hdXRoX2hlYWRlcl9uYW1l.display_name": {
           "source": "Webhook auth header name",
@@ -2952,8 +2960,8 @@
           "message": "Las búsquedas HTTPS que la plataforma ejecuta, en orden, antes de responder a una llamada entrante"
         },
         "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLWFnZW50.option.cHJlX2Nvbm5lY3RfcmVxdWVzdHM.desc": {
-          "source": "HTTPS lookups the platform runs, in order, before answering an inbound\nphone call. Each can send the call's facts (such as the caller's\nnumber) and values an earlier entry captured, and captures values from\nits JSON response for the greeting and the conversation. Telephony\nonly; ignored on WebSocket sessions. See\n[Pre-connect requests](/voice-agents/voice-agent-api/pre-connect-requests).\n",
-          "message": "Las búsquedas HTTPS que la plataforma ejecuta, en orden, antes de responder a una llamada entrante\nllamada telefónica. Cada uno puede enviar los datos de la llamada (como la información de la persona que llama).\nnúmero) y valora una entrada anterior capturada, y captura valores de\nsu respuesta JSON para el saludo y la conversación. Telefonía\nsolamente; ignorado en las sesiones de WebSocket. Ver\n[Solicitudes de preconexión](/voice-agents/voice-agent-api/pre-connect-requests)."
+          "source": "HTTPS lookups the platform runs, in order, before answering an inbound\nphone call. Each can send the call's facts (such as the caller's\nnumber) and values an earlier entry captured, and captures values from\nits JSON response for the greeting and the conversation. Telephony\nonly; ignored on WebSocket sessions. See\n[Pre-connect requests](https://www.assemblyai.com/docs/voice-agents/voice-agent-api/pre-connect-requests).\n",
+          "message": "Consultas HTTPS que la plataforma ejecuta, en orden, antes de responder a una llamada\ntelefónica entrante. Cada una puede enviar los datos de la llamada (como el número de quien\nllama) y los valores capturados por una entrada anterior, y captura valores de\nsu respuesta JSON para el saludo y la conversación. Solo\ntelefonía; se ignora en las sesiones de WebSocket. Consulte\n[Solicitudes de preconexión](https://www.assemblyai.com/docs/voice-agents/voice-agent-api/pre-connect-requests).\n"
         },
         "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLWFnZW50.option.cHJlX2Nvbm5lY3RfcmVxdWVzdHM.field.YWxsb3dfb3ZlcnJpZGVz.display_name": {
           "source": "Allow overrides",
@@ -3819,17 +3827,17 @@
           "source": "A list of messages comprising the conversation so far.",
           "message": "Una lista de mensajes que incluye la conversación hasta ahora."
         },
-        "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLWNoYXQtY29tcGxldGlvbg.option.bWVzc2FnZXM.union.VXNlckFzc2lzdGFudFN5c3RlbU1lc3NhZ2UjYWVlNTAzODU1NGNkMjRmMzc1YWExNjc3MDAwODViYTk2NzhlMWEwNTBiYTRmMmVkNzQ4N2FjMjQ2NjNhNGJiNg.field.Y29udGVudA.display_name": {
+        "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLWNoYXQtY29tcGxldGlvbg.option.bWVzc2FnZXM.union.VXNlckFzc2lzdGFudFN5c3RlbU1lc3NhZ2UjYjc3YWQ0ZDA1MDk2MzNiZGYwOGM5ZmQzYmM0NzJmNzgzZTY0Y2Q3ZDVkODQxYWZjODE0NzM2ZmRmOTA4MWEwZA.field.Y29udGVudA.display_name": {
           "source": "Content",
           "message": "Contenido"
         },
-        "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLWNoYXQtY29tcGxldGlvbg.option.bWVzc2FnZXM.union.VXNlckFzc2lzdGFudFN5c3RlbU1lc3NhZ2UjYWVlNTAzODU1NGNkMjRmMzc1YWExNjc3MDAwODViYTk2NzhlMWEwNTBiYTRmMmVkNzQ4N2FjMjQ2NjNhNGJiNg.field.Y29udGVudA.short_desc": {
+        "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLWNoYXQtY29tcGxldGlvbg.option.bWVzc2FnZXM.union.VXNlckFzc2lzdGFudFN5c3RlbU1lc3NhZ2UjYjc3YWQ0ZDA1MDk2MzNiZGYwOGM5ZmQzYmM0NzJmNzgzZTY0Y2Q3ZDVkODQxYWZjODE0NzM2ZmRmOTA4MWEwZA.field.Y29udGVudA.short_desc": {
           "source": "The content of the message",
           "message": "El contenido del mensaje"
         },
-        "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLWNoYXQtY29tcGxldGlvbg.option.bWVzc2FnZXM.union.VXNlckFzc2lzdGFudFN5c3RlbU1lc3NhZ2UjYWVlNTAzODU1NGNkMjRmMzc1YWExNjc3MDAwODViYTk2NzhlMWEwNTBiYTRmMmVkNzQ4N2FjMjQ2NjNhNGJiNg.field.Y29udGVudA.desc": {
-          "source": "The content of the message. Can be a string or an array of content parts (for user messages).",
-          "message": "El contenido del mensaje. Puede ser una cadena o una matriz de partes de contenido (para mensajes de usuario)."
+        "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLWNoYXQtY29tcGxldGlvbg.option.bWVzc2FnZXM.union.VXNlckFzc2lzdGFudFN5c3RlbU1lc3NhZ2UjYjc3YWQ0ZDA1MDk2MzNiZGYwOGM5ZmQzYmM0NzJmNzgzZTY0Y2Q3ZDVkODQxYWZjODE0NzM2ZmRmOTA4MWEwZA.field.Y29udGVudA.desc": {
+          "source": "The content of the message. Can be a string or an array of content parts (for user messages). Only user messages can include `image_url` parts.",
+          "message": "El contenido del mensaje. Puede ser una cadena o una matriz de partes de contenido (para mensajes de usuario). Solo los mensajes de usuario pueden incluir partes `image_url`."
         },
         "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOlkzSmxZWFJsTFdOb1lYUXRZMjl0Y0d4bGRHbHZiZzpUZXh0Q29udGVudCM1NTcxMTgwY2Q2MTNjMTBhZDZmNjk4ZGM3NDY4M2IzMTJhM2VmODBmYTU5ODQ0ZmVlOGJiYTUwMWEyZTc0MTg4.field.dGV4dA.display_name": {
           "source": "Text",
@@ -3843,31 +3851,79 @@
           "source": "text",
           "message": "texto"
         },
-        "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLWNoYXQtY29tcGxldGlvbg.option.bWVzc2FnZXM.union.VXNlckFzc2lzdGFudFN5c3RlbU1lc3NhZ2UjYWVlNTAzODU1NGNkMjRmMzc1YWExNjc3MDAwODViYTk2NzhlMWEwNTBiYTRmMmVkNzQ4N2FjMjQ2NjNhNGJiNg.field.bmFtZQ.display_name": {
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOlkzSmxZWFJsTFdOb1lYUXRZMjl0Y0d4bGRHbHZiZzpJbWFnZVVSTENvbnRlbnQjNzE4ZWRiNTQwMDkzYmIwZTM3MDY5OGNkZTJiYzAzNzVjOTc2MjQ5ZjQ2OWJiYzI5Mjc1YTFlYTNhNzc2MDE5NQ.field.aW1hZ2VfdXJs.display_name": {
+          "source": "Image URL",
+          "message": "URL de la imagen"
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOlkzSmxZWFJsTFdOb1lYUXRZMjl0Y0d4bGRHbHZiZzppbWFnZV91cmwjY2IxNzBkMWJkZDIwMWE5MTE0MDRkMzVmM2EwNGM1MDUzMDI0OTEyNzVmM2E1ODU4OTk2ZTQxMTQxNmEzZjY0Yg.field.ZGV0YWls.display_name": {
+          "source": "Detail",
+          "message": "Detalle"
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOlkzSmxZWFJsTFdOb1lYUXRZMjl0Y0d4bGRHbHZiZzppbWFnZV91cmwjY2IxNzBkMWJkZDIwMWE5MTE0MDRkMzVmM2EwNGM1MDUzMDI0OTEyNzVmM2E1ODU4OTk2ZTQxMTQxNmEzZjY0Yg.field.ZGV0YWls.short_desc": {
+          "source": "Passed to OpenAI-compatible providers",
+          "message": "Se transmite a los proveedores compatibles con OpenAI"
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOlkzSmxZWFJsTFdOb1lYUXRZMjl0Y0d4bGRHbHZiZzppbWFnZV91cmwjY2IxNzBkMWJkZDIwMWE5MTE0MDRkMzVmM2EwNGM1MDUzMDI0OTEyNzVmM2E1ODU4OTk2ZTQxMTQxNmEzZjY0Yg.field.ZGV0YWls.desc": {
+          "source": "Passed to OpenAI-compatible providers. Claude and Gemini models ignore it.",
+          "message": "Se transmite a los proveedores compatibles con OpenAI. Los modelos Claude y Gemini lo ignoran."
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOlkzSmxZWFJsTFdOb1lYUXRZMjl0Y0d4bGRHbHZiZzppbWFnZV91cmwjY2IxNzBkMWJkZDIwMWE5MTE0MDRkMzVmM2EwNGM1MDUzMDI0OTEyNzVmM2E1ODU4OTk2ZTQxMTQxNmEzZjY0Yg.field.ZGV0YWls.allowed-value.c3RyaW5nOmxvdw.display_name": {
+          "source": "low",
+          "message": "baja"
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOlkzSmxZWFJsTFdOb1lYUXRZMjl0Y0d4bGRHbHZiZzppbWFnZV91cmwjY2IxNzBkMWJkZDIwMWE5MTE0MDRkMzVmM2EwNGM1MDUzMDI0OTEyNzVmM2E1ODU4OTk2ZTQxMTQxNmEzZjY0Yg.field.ZGV0YWls.allowed-value.c3RyaW5nOmhpZ2g.display_name": {
+          "source": "high",
+          "message": "alto"
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOlkzSmxZWFJsTFdOb1lYUXRZMjl0Y0d4bGRHbHZiZzppbWFnZV91cmwjY2IxNzBkMWJkZDIwMWE5MTE0MDRkMzVmM2EwNGM1MDUzMDI0OTEyNzVmM2E1ODU4OTk2ZTQxMTQxNmEzZjY0Yg.field.ZGV0YWls.allowed-value.c3RyaW5nOmF1dG8.display_name": {
+          "source": "auto",
+          "message": "automático"
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOlkzSmxZWFJsTFdOb1lYUXRZMjl0Y0d4bGRHbHZiZzppbWFnZV91cmwjY2IxNzBkMWJkZDIwMWE5MTE0MDRkMzVmM2EwNGM1MDUzMDI0OTEyNzVmM2E1ODU4OTk2ZTQxMTQxNmEzZjY0Yg.field.dXJs.display_name": {
+          "source": "URL",
+          "message": "URL"
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOlkzSmxZWFJsTFdOb1lYUXRZMjl0Y0d4bGRHbHZiZzppbWFnZV91cmwjY2IxNzBkMWJkZDIwMWE5MTE0MDRkMzVmM2EwNGM1MDUzMDI0OTEyNzVmM2E1ODU4OTk2ZTQxMTQxNmEzZjY0Yg.field.dXJs.short_desc": {
+          "source": "A base64 data URL ('data:image/<type>;base64,<data>') or an 'https' URL",
+          "message": "Una URL de datos base64 ('data:image/<type>;base64,<data>') o una URL 'https'"
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOlkzSmxZWFJsTFdOb1lYUXRZMjl0Y0d4bGRHbHZiZzppbWFnZV91cmwjY2IxNzBkMWJkZDIwMWE5MTE0MDRkMzVmM2EwNGM1MDUzMDI0OTEyNzVmM2E1ODU4OTk2ZTQxMTQxNmEzZjY0Yg.field.dXJs.desc": {
+          "source": "A base64 data URL (`data:image/<type>;base64,<data>`) or an `https` URL.",
+          "message": "Una URL de datos base64 (`data:image/<type>;base64,<data>`) o una URL `https`."
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOlkzSmxZWFJsTFdOb1lYUXRZMjl0Y0d4bGRHbHZiZzpJbWFnZVVSTENvbnRlbnQjNzE4ZWRiNTQwMDkzYmIwZTM3MDY5OGNkZTJiYzAzNzVjOTc2MjQ5ZjQ2OWJiYzI5Mjc1YTFlYTNhNzc2MDE5NQ.field.dHlwZQ.display_name": {
+          "source": "Type",
+          "message": "Tipo"
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOlkzSmxZWFJsTFdOb1lYUXRZMjl0Y0d4bGRHbHZiZzpJbWFnZVVSTENvbnRlbnQjNzE4ZWRiNTQwMDkzYmIwZTM3MDY5OGNkZTJiYzAzNzVjOTc2MjQ5ZjQ2OWJiYzI5Mjc1YTFlYTNhNzc2MDE5NQ.field.dHlwZQ.allowed-value.c3RyaW5nOmltYWdlX3VybA.display_name": {
+          "source": "image_url",
+          "message": "image_url"
+        },
+        "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLWNoYXQtY29tcGxldGlvbg.option.bWVzc2FnZXM.union.VXNlckFzc2lzdGFudFN5c3RlbU1lc3NhZ2UjYjc3YWQ0ZDA1MDk2MzNiZGYwOGM5ZmQzYmM0NzJmNzgzZTY0Y2Q3ZDVkODQxYWZjODE0NzM2ZmRmOTA4MWEwZA.field.bmFtZQ.display_name": {
           "source": "Name",
           "message": "Nombre"
         },
-        "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLWNoYXQtY29tcGxldGlvbg.option.bWVzc2FnZXM.union.VXNlckFzc2lzdGFudFN5c3RlbU1lc3NhZ2UjYWVlNTAzODU1NGNkMjRmMzc1YWExNjc3MDAwODViYTk2NzhlMWEwNTBiYTRmMmVkNzQ4N2FjMjQ2NjNhNGJiNg.field.bmFtZQ.short_desc": {
+        "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLWNoYXQtY29tcGxldGlvbg.option.bWVzc2FnZXM.union.VXNlckFzc2lzdGFudFN5c3RlbU1lc3NhZ2UjYjc3YWQ0ZDA1MDk2MzNiZGYwOGM5ZmQzYmM0NzJmNzgzZTY0Y2Q3ZDVkODQxYWZjODE0NzM2ZmRmOTA4MWEwZA.field.bmFtZQ.short_desc": {
           "source": "An optional name for the participant",
           "message": "Un nombre opcional para el participante"
         },
-        "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLWNoYXQtY29tcGxldGlvbg.option.bWVzc2FnZXM.union.VXNlckFzc2lzdGFudFN5c3RlbU1lc3NhZ2UjYWVlNTAzODU1NGNkMjRmMzc1YWExNjc3MDAwODViYTk2NzhlMWEwNTBiYTRmMmVkNzQ4N2FjMjQ2NjNhNGJiNg.field.bmFtZQ.desc": {
+        "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLWNoYXQtY29tcGxldGlvbg.option.bWVzc2FnZXM.union.VXNlckFzc2lzdGFudFN5c3RlbU1lc3NhZ2UjYjc3YWQ0ZDA1MDk2MzNiZGYwOGM5ZmQzYmM0NzJmNzgzZTY0Y2Q3ZDVkODQxYWZjODE0NzM2ZmRmOTA4MWEwZA.field.bmFtZQ.desc": {
           "source": "An optional name for the participant.",
           "message": "Un nombre opcional para el participante."
         },
-        "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLWNoYXQtY29tcGxldGlvbg.option.bWVzc2FnZXM.union.VXNlckFzc2lzdGFudFN5c3RlbU1lc3NhZ2UjYWVlNTAzODU1NGNkMjRmMzc1YWExNjc3MDAwODViYTk2NzhlMWEwNTBiYTRmMmVkNzQ4N2FjMjQ2NjNhNGJiNg.field.cm9sZQ.display_name": {
+        "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLWNoYXQtY29tcGxldGlvbg.option.bWVzc2FnZXM.union.VXNlckFzc2lzdGFudFN5c3RlbU1lc3NhZ2UjYjc3YWQ0ZDA1MDk2MzNiZGYwOGM5ZmQzYmM0NzJmNzgzZTY0Y2Q3ZDVkODQxYWZjODE0NzM2ZmRmOTA4MWEwZA.field.cm9sZQ.display_name": {
           "source": "Role",
           "message": "Rol"
         },
-        "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLWNoYXQtY29tcGxldGlvbg.option.bWVzc2FnZXM.union.VXNlckFzc2lzdGFudFN5c3RlbU1lc3NhZ2UjYWVlNTAzODU1NGNkMjRmMzc1YWExNjc3MDAwODViYTk2NzhlMWEwNTBiYTRmMmVkNzQ4N2FjMjQ2NjNhNGJiNg.field.cm9sZQ.allowed-value.c3RyaW5nOnVzZXI.display_name": {
+        "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLWNoYXQtY29tcGxldGlvbg.option.bWVzc2FnZXM.union.VXNlckFzc2lzdGFudFN5c3RlbU1lc3NhZ2UjYjc3YWQ0ZDA1MDk2MzNiZGYwOGM5ZmQzYmM0NzJmNzgzZTY0Y2Q3ZDVkODQxYWZjODE0NzM2ZmRmOTA4MWEwZA.field.cm9sZQ.allowed-value.c3RyaW5nOnVzZXI.display_name": {
           "source": "user",
           "message": "usuario"
         },
-        "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLWNoYXQtY29tcGxldGlvbg.option.bWVzc2FnZXM.union.VXNlckFzc2lzdGFudFN5c3RlbU1lc3NhZ2UjYWVlNTAzODU1NGNkMjRmMzc1YWExNjc3MDAwODViYTk2NzhlMWEwNTBiYTRmMmVkNzQ4N2FjMjQ2NjNhNGJiNg.field.cm9sZQ.allowed-value.c3RyaW5nOmFzc2lzdGFudA.display_name": {
+        "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLWNoYXQtY29tcGxldGlvbg.option.bWVzc2FnZXM.union.VXNlckFzc2lzdGFudFN5c3RlbU1lc3NhZ2UjYjc3YWQ0ZDA1MDk2MzNiZGYwOGM5ZmQzYmM0NzJmNzgzZTY0Y2Q3ZDVkODQxYWZjODE0NzM2ZmRmOTA4MWEwZA.field.cm9sZQ.allowed-value.c3RyaW5nOmFzc2lzdGFudA.display_name": {
           "source": "assistant",
           "message": "asistente"
         },
-        "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLWNoYXQtY29tcGxldGlvbg.option.bWVzc2FnZXM.union.VXNlckFzc2lzdGFudFN5c3RlbU1lc3NhZ2UjYWVlNTAzODU1NGNkMjRmMzc1YWExNjc3MDAwODViYTk2NzhlMWEwNTBiYTRmMmVkNzQ4N2FjMjQ2NjNhNGJiNg.field.cm9sZQ.allowed-value.c3RyaW5nOnN5c3RlbQ.display_name": {
+        "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLWNoYXQtY29tcGxldGlvbg.option.bWVzc2FnZXM.union.VXNlckFzc2lzdGFudFN5c3RlbU1lc3NhZ2UjYjc3YWQ0ZDA1MDk2MzNiZGYwOGM5ZmQzYmM0NzJmNzgzZTY0Y2Q3ZDVkODQxYWZjODE0NzM2ZmRmOTA4MWEwZA.field.cm9sZQ.allowed-value.c3RyaW5nOnN5c3RlbQ.display_name": {
           "source": "system",
           "message": "sistema"
         },
@@ -3927,6 +3983,30 @@
           "source": "Optional. The ID of an AssemblyAI transcript whose text replaces the first `{{ transcript }}` tag in the prompt. See [Inject a transcript by ID](https://www.assemblyai.com/docs/llm-gateway/chat-completions#inject-a-transcript-by-id) for substitution rules and edge cases.\n",
           "message": "Opcional. El ID de una transcripción de AssemblyAI cuyo texto reemplaza la primera etiqueta `{{ transcript }}` en el mensaje. Consulte [Inyectar una transcripción por ID](https://www.assemblyai.com/docs/llm-gateway/chat-completions#inject-a-transcript-by-id) para conocer las reglas de sustitución y los casos extremos."
         },
+        "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLWNoYXQtY29tcGxldGlvbg.option.YWFpX3Byb21wdA.display_name": {
+          "source": "Saved prompt",
+          "message": "Prompt guardado"
+        },
+        "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLWNoYXQtY29tcGxldGlvbg.option.YWFpX3Byb21wdA.short_desc": {
+          "source": "The name of a prompt that is saved in your account",
+          "message": "El nombre de un prompt guardado en su cuenta"
+        },
+        "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLWNoYXQtY29tcGxldGlvbg.option.YWFpX3Byb21wdA.desc": {
+          "source": "Optional. The name of one of your account's saved prompts. The stored prompt replaces this request, so the other request fields are ignored, except `transcript_id` and `prompt_replacements`. Returns `404` if your account has no prompt with this name. See [Saved prompts](https://www.assemblyai.com/docs/llm-gateway/saved-prompts).\n",
+          "message": "Opcional. El nombre de uno de los prompts guardados de su cuenta. El prompt almacenado reemplaza esta solicitud, por lo que se ignoran los demás campos de la solicitud, excepto `transcript_id` y `prompt_replacements`. Devuelve `404` si su cuenta no tiene ningún prompt con este nombre. Consulte [Prompts guardados](https://www.assemblyai.com/docs/llm-gateway/saved-prompts).\n"
+        },
+        "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLWNoYXQtY29tcGxldGlvbg.option.cHJvbXB0X3JlcGxhY2VtZW50cw.display_name": {
+          "source": "Prompt replacements",
+          "message": "Reemplazos del prompt"
+        },
+        "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLWNoYXQtY29tcGxldGlvbg.option.cHJvbXB0X3JlcGxhY2VtZW50cw.short_desc": {
+          "source": "Optional",
+          "message": "Opcional"
+        },
+        "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLWNoYXQtY29tcGxldGlvbg.option.cHJvbXB0X3JlcGxhY2VtZW50cw.desc": {
+          "source": "Optional. Requires `aai_prompt`. Replaces each `{{ key }}` tag in the stored prompt with its value. The key `transcript` is reserved: it's filled from `transcript_id`, and sending it returns `400`. See [Saved prompts](https://www.assemblyai.com/docs/llm-gateway/saved-prompts#fill-in-tags).\n",
+          "message": "Opcional. Requiere `aai_prompt`. Reemplaza cada etiqueta `{{ key }}` del prompt almacenado por su valor. La clave `transcript` está reservada: se rellena a partir de `transcript_id`, y enviarla devuelve `400`. Consulte [Prompts guardados](https://www.assemblyai.com/docs/llm-gateway/saved-prompts#fill-in-tags).\n"
+        },
         "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLWNoYXQtY29tcGxldGlvbg.option.bW9kZWw.display_name": {
           "source": "Model",
           "message": "Modelo"
@@ -3936,8 +4016,8 @@
           "message": "El ID del modelo para usar en esta solicitud."
         },
         "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLWNoYXQtY29tcGxldGlvbg.option.bW9kZWw.desc": {
-          "source": "The ID of the model to use for this request. See [LLM Gateway Overview](https://www.assemblyai.com/docs/llm-gateway/quickstart#available-models) for available models.",
-          "message": "El ID del modelo que se utilizará para esta solicitud. Consulte [Descripción general de la puerta de enlace LLM](https://www.assemblyai.com/docs/llm-gateway/quickstart#available-models) para conocer los modelos disponibles."
+          "source": "The ID of the model to use for this request. Required unless `aai_prompt` is set, in which case the model comes from the saved prompt. See [LLM Gateway Overview](https://www.assemblyai.com/docs/llm-gateway/quickstart#available-models) for available models.",
+          "message": "El ID del modelo que se utilizará para esta solicitud. Obligatorio a menos que se establezca `aai_prompt`, en cuyo caso el modelo procede del prompt guardado. Consulte [Descripción general de LLM Gateway](https://www.assemblyai.com/docs/llm-gateway/quickstart#available-models) para conocer los modelos disponibles."
         },
         "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLWNoYXQtY29tcGxldGlvbg.option.bW9kZWxfcmVnaW9u.display_name": {
           "source": "Model region",
@@ -3978,6 +4058,18 @@
         "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLWNoYXQtY29tcGxldGlvbg.option.dGVtcGVyYXR1cmU.desc": {
           "source": "Controls randomness. Lower values produce more deterministic results.",
           "message": "Controla la aleatoriedad. Los valores más bajos producen resultados más deterministas."
+        },
+        "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLWNoYXQtY29tcGxldGlvbg.option.cmVhc29uaW5nX2VmZm9ydA.display_name": {
+          "source": "Reasoning effort",
+          "message": "Esfuerzo de razonamiento"
+        },
+        "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLWNoYXQtY29tcGxldGlvbg.option.cmVhc29uaW5nX2VmZm9ydA.short_desc": {
+          "source": "Optional",
+          "message": "Opcional"
+        },
+        "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLWNoYXQtY29tcGxldGlvbg.option.cmVhc29uaW5nX2VmZm9ydA.desc": {
+          "source": "Optional. How much the model reasons before it answers, for models that support it, for example `none`, `low` or `high`. A lower setting is usually faster and cheaper. See [Choose a model](https://www.assemblyai.com/docs/llm-gateway/choose-a-model#reasoning-effort) for the settings each model was benchmarked with.\n",
+          "message": "Opcional. Cuánto razona el modelo antes de responder, para los modelos que lo admiten, por ejemplo `none`, `low` o `high`. Un valor más bajo suele ser más rápido y económico. Consulte [Elegir un modelo](https://www.assemblyai.com/docs/llm-gateway/choose-a-model#reasoning-effort) para conocer los ajustes con los que se evaluó cada modelo.\n"
         },
         "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLWNoYXQtY29tcGxldGlvbg.option.c3RyZWFt.display_name": {
           "source": "Stream",
@@ -4195,43 +4287,43 @@
           "source": "Override the messages for the fallback request.",
           "message": "Anule los mensajes para la solicitud de reserva."
         },
-        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOlkzSmxZWFJsTFdOb1lYUXRZMjl0Y0d4bGRHbHZiZzpVc2VyQXNzaXN0YW50U3lzdGVtTWVzc2FnZSNhZWU1MDM4NTU0Y2QyNGYzNzVhYTE2NzcwMDA4NWJhOTY3OGUxYTA1MGJhNGYyZWQ3NDg3YWMyNDY2M2E0YmI2.field.Y29udGVudA.display_name": {
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOlkzSmxZWFJsTFdOb1lYUXRZMjl0Y0d4bGRHbHZiZzpVc2VyQXNzaXN0YW50U3lzdGVtTWVzc2FnZSNiNzdhZDRkMDUwOTYzM2JkZjA4YzlmZDNiYzQ3MmY3ODNlNjRjZDdkNWQ4NDFhZmM4MTQ3MzZmZGY5MDgxYTBk.field.Y29udGVudA.display_name": {
           "source": "Content",
           "message": "Contenido"
         },
-        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOlkzSmxZWFJsTFdOb1lYUXRZMjl0Y0d4bGRHbHZiZzpVc2VyQXNzaXN0YW50U3lzdGVtTWVzc2FnZSNhZWU1MDM4NTU0Y2QyNGYzNzVhYTE2NzcwMDA4NWJhOTY3OGUxYTA1MGJhNGYyZWQ3NDg3YWMyNDY2M2E0YmI2.field.Y29udGVudA.short_desc": {
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOlkzSmxZWFJsTFdOb1lYUXRZMjl0Y0d4bGRHbHZiZzpVc2VyQXNzaXN0YW50U3lzdGVtTWVzc2FnZSNiNzdhZDRkMDUwOTYzM2JkZjA4YzlmZDNiYzQ3MmY3ODNlNjRjZDdkNWQ4NDFhZmM4MTQ3MzZmZGY5MDgxYTBk.field.Y29udGVudA.short_desc": {
           "source": "The content of the message",
           "message": "El contenido del mensaje"
         },
-        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOlkzSmxZWFJsTFdOb1lYUXRZMjl0Y0d4bGRHbHZiZzpVc2VyQXNzaXN0YW50U3lzdGVtTWVzc2FnZSNhZWU1MDM4NTU0Y2QyNGYzNzVhYTE2NzcwMDA4NWJhOTY3OGUxYTA1MGJhNGYyZWQ3NDg3YWMyNDY2M2E0YmI2.field.Y29udGVudA.desc": {
-          "source": "The content of the message. Can be a string or an array of content parts (for user messages).",
-          "message": "El contenido del mensaje. Puede ser una cadena o una matriz de partes de contenido (para mensajes de usuario)."
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOlkzSmxZWFJsTFdOb1lYUXRZMjl0Y0d4bGRHbHZiZzpVc2VyQXNzaXN0YW50U3lzdGVtTWVzc2FnZSNiNzdhZDRkMDUwOTYzM2JkZjA4YzlmZDNiYzQ3MmY3ODNlNjRjZDdkNWQ4NDFhZmM4MTQ3MzZmZGY5MDgxYTBk.field.Y29udGVudA.desc": {
+          "source": "The content of the message. Can be a string or an array of content parts (for user messages). Only user messages can include `image_url` parts.",
+          "message": "El contenido del mensaje. Puede ser una cadena o una matriz de partes de contenido (para mensajes de usuario). Solo los mensajes de usuario pueden incluir partes `image_url`."
         },
-        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOlkzSmxZWFJsTFdOb1lYUXRZMjl0Y0d4bGRHbHZiZzpVc2VyQXNzaXN0YW50U3lzdGVtTWVzc2FnZSNhZWU1MDM4NTU0Y2QyNGYzNzVhYTE2NzcwMDA4NWJhOTY3OGUxYTA1MGJhNGYyZWQ3NDg3YWMyNDY2M2E0YmI2.field.bmFtZQ.display_name": {
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOlkzSmxZWFJsTFdOb1lYUXRZMjl0Y0d4bGRHbHZiZzpVc2VyQXNzaXN0YW50U3lzdGVtTWVzc2FnZSNiNzdhZDRkMDUwOTYzM2JkZjA4YzlmZDNiYzQ3MmY3ODNlNjRjZDdkNWQ4NDFhZmM4MTQ3MzZmZGY5MDgxYTBk.field.bmFtZQ.display_name": {
           "source": "Name",
           "message": "Nombre"
         },
-        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOlkzSmxZWFJsTFdOb1lYUXRZMjl0Y0d4bGRHbHZiZzpVc2VyQXNzaXN0YW50U3lzdGVtTWVzc2FnZSNhZWU1MDM4NTU0Y2QyNGYzNzVhYTE2NzcwMDA4NWJhOTY3OGUxYTA1MGJhNGYyZWQ3NDg3YWMyNDY2M2E0YmI2.field.bmFtZQ.short_desc": {
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOlkzSmxZWFJsTFdOb1lYUXRZMjl0Y0d4bGRHbHZiZzpVc2VyQXNzaXN0YW50U3lzdGVtTWVzc2FnZSNiNzdhZDRkMDUwOTYzM2JkZjA4YzlmZDNiYzQ3MmY3ODNlNjRjZDdkNWQ4NDFhZmM4MTQ3MzZmZGY5MDgxYTBk.field.bmFtZQ.short_desc": {
           "source": "An optional name for the participant",
           "message": "Un nombre opcional para el participante"
         },
-        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOlkzSmxZWFJsTFdOb1lYUXRZMjl0Y0d4bGRHbHZiZzpVc2VyQXNzaXN0YW50U3lzdGVtTWVzc2FnZSNhZWU1MDM4NTU0Y2QyNGYzNzVhYTE2NzcwMDA4NWJhOTY3OGUxYTA1MGJhNGYyZWQ3NDg3YWMyNDY2M2E0YmI2.field.bmFtZQ.desc": {
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOlkzSmxZWFJsTFdOb1lYUXRZMjl0Y0d4bGRHbHZiZzpVc2VyQXNzaXN0YW50U3lzdGVtTWVzc2FnZSNiNzdhZDRkMDUwOTYzM2JkZjA4YzlmZDNiYzQ3MmY3ODNlNjRjZDdkNWQ4NDFhZmM4MTQ3MzZmZGY5MDgxYTBk.field.bmFtZQ.desc": {
           "source": "An optional name for the participant.",
           "message": "Un nombre opcional para el participante."
         },
-        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOlkzSmxZWFJsTFdOb1lYUXRZMjl0Y0d4bGRHbHZiZzpVc2VyQXNzaXN0YW50U3lzdGVtTWVzc2FnZSNhZWU1MDM4NTU0Y2QyNGYzNzVhYTE2NzcwMDA4NWJhOTY3OGUxYTA1MGJhNGYyZWQ3NDg3YWMyNDY2M2E0YmI2.field.cm9sZQ.display_name": {
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOlkzSmxZWFJsTFdOb1lYUXRZMjl0Y0d4bGRHbHZiZzpVc2VyQXNzaXN0YW50U3lzdGVtTWVzc2FnZSNiNzdhZDRkMDUwOTYzM2JkZjA4YzlmZDNiYzQ3MmY3ODNlNjRjZDdkNWQ4NDFhZmM4MTQ3MzZmZGY5MDgxYTBk.field.cm9sZQ.display_name": {
           "source": "Role",
           "message": "Rol"
         },
-        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOlkzSmxZWFJsTFdOb1lYUXRZMjl0Y0d4bGRHbHZiZzpVc2VyQXNzaXN0YW50U3lzdGVtTWVzc2FnZSNhZWU1MDM4NTU0Y2QyNGYzNzVhYTE2NzcwMDA4NWJhOTY3OGUxYTA1MGJhNGYyZWQ3NDg3YWMyNDY2M2E0YmI2.field.cm9sZQ.allowed-value.c3RyaW5nOnVzZXI.display_name": {
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOlkzSmxZWFJsTFdOb1lYUXRZMjl0Y0d4bGRHbHZiZzpVc2VyQXNzaXN0YW50U3lzdGVtTWVzc2FnZSNiNzdhZDRkMDUwOTYzM2JkZjA4YzlmZDNiYzQ3MmY3ODNlNjRjZDdkNWQ4NDFhZmM4MTQ3MzZmZGY5MDgxYTBk.field.cm9sZQ.allowed-value.c3RyaW5nOnVzZXI.display_name": {
           "source": "user",
           "message": "usuario"
         },
-        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOlkzSmxZWFJsTFdOb1lYUXRZMjl0Y0d4bGRHbHZiZzpVc2VyQXNzaXN0YW50U3lzdGVtTWVzc2FnZSNhZWU1MDM4NTU0Y2QyNGYzNzVhYTE2NzcwMDA4NWJhOTY3OGUxYTA1MGJhNGYyZWQ3NDg3YWMyNDY2M2E0YmI2.field.cm9sZQ.allowed-value.c3RyaW5nOmFzc2lzdGFudA.display_name": {
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOlkzSmxZWFJsTFdOb1lYUXRZMjl0Y0d4bGRHbHZiZzpVc2VyQXNzaXN0YW50U3lzdGVtTWVzc2FnZSNiNzdhZDRkMDUwOTYzM2JkZjA4YzlmZDNiYzQ3MmY3ODNlNjRjZDdkNWQ4NDFhZmM4MTQ3MzZmZGY5MDgxYTBk.field.cm9sZQ.allowed-value.c3RyaW5nOmFzc2lzdGFudA.display_name": {
           "source": "assistant",
           "message": "asistente"
         },
-        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOlkzSmxZWFJsTFdOb1lYUXRZMjl0Y0d4bGRHbHZiZzpVc2VyQXNzaXN0YW50U3lzdGVtTWVzc2FnZSNhZWU1MDM4NTU0Y2QyNGYzNzVhYTE2NzcwMDA4NWJhOTY3OGUxYTA1MGJhNGYyZWQ3NDg3YWMyNDY2M2E0YmI2.field.cm9sZQ.allowed-value.c3RyaW5nOnN5c3RlbQ.display_name": {
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOlkzSmxZWFJsTFdOb1lYUXRZMjl0Y0d4bGRHbHZiZzpVc2VyQXNzaXN0YW50U3lzdGVtTWVzc2FnZSNiNzdhZDRkMDUwOTYzM2JkZjA4YzlmZDNiYzQ3MmY3ODNlNjRjZDdkNWQ4NDFhZmM4MTQ3MzZmZGY5MDgxYTBk.field.cm9sZQ.allowed-value.c3RyaW5nOnN5c3RlbQ.display_name": {
           "source": "system",
           "message": "sistema"
         },
@@ -4326,6 +4418,38 @@
         "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLWNoYXQtY29tcGxldGlvbg.option.ZmFsbGJhY2tfY29uZmln.field.cmV0cnk.desc": {
           "source": "Whether to automatically retry the request once after 500ms on failure. Defaults to `true`.",
           "message": "Si se debe reintentar automáticamente la solicitud una vez después de 500 ms en caso de falla. El valor predeterminado es `true`."
+        },
+        "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLWNoYXQtY29tcGxldGlvbg.option.c2VydmljZV90aWVy.display_name": {
+          "source": "Service tier",
+          "message": "Nivel de servicio"
+        },
+        "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLWNoYXQtY29tcGxldGlvbg.option.c2VydmljZV90aWVy.short_desc": {
+          "source": "The processing tier to request",
+          "message": "El nivel de procesamiento que se solicitará"
+        },
+        "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLWNoYXQtY29tcGxldGlvbg.option.c2VydmljZV90aWVy.desc": {
+          "source": "The processing tier to request. `auto` is the same as `default`, and `priority` the same as `fast`. If the model doesn't offer the tier, the request steps down to the fastest tier it does offer. Fallbacks use this value and can't set their own. See [Service tiers](https://www.assemblyai.com/docs/llm-gateway/service-tiers).",
+          "message": "El nivel de procesamiento que se solicitará. `auto` es lo mismo que `default`, y `priority` lo mismo que `fast`. Si el modelo no ofrece el nivel, la solicitud baja al nivel más rápido que sí ofrece. Los modelos alternativos usan este valor y no pueden establecer el suyo propio. Consulte [Niveles de servicio](https://www.assemblyai.com/docs/llm-gateway/service-tiers)."
+        },
+        "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLWNoYXQtY29tcGxldGlvbg.option.c2VydmljZV90aWVy.allowed-value.c3RyaW5nOmF1dG8.display_name": {
+          "source": "auto",
+          "message": "automático"
+        },
+        "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLWNoYXQtY29tcGxldGlvbg.option.c2VydmljZV90aWVy.allowed-value.c3RyaW5nOmRlZmF1bHQ.display_name": {
+          "source": "default",
+          "message": "predeterminado"
+        },
+        "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLWNoYXQtY29tcGxldGlvbg.option.c2VydmljZV90aWVy.allowed-value.c3RyaW5nOnByaW9yaXR5.display_name": {
+          "source": "priority",
+          "message": "prioridad"
+        },
+        "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLWNoYXQtY29tcGxldGlvbg.option.c2VydmljZV90aWVy.allowed-value.c3RyaW5nOmZhc3Q.display_name": {
+          "source": "fast",
+          "message": "rápido"
+        },
+        "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLWNoYXQtY29tcGxldGlvbg.option.c2VydmljZV90aWVy.allowed-value.c3RyaW5nOnVsdHJhZmFzdA.display_name": {
+          "source": "ultrafast",
+          "message": "ultrarrápido"
         },
         "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLWNoYXQtY29tcGxldGlvbg.option.cG9zdF9wcm9jZXNzaW5nX3N0ZXBz.display_name": {
           "source": "Post processing steps",
@@ -4647,6 +4771,22 @@
           "source": "Create a temporary token for a real-time transcription WebSocket session. Limit token validity and session duration before sharing the token with a client application.",
           "message": "Cree un token temporal para una sesión de WebSocket de transcripción en tiempo real. Limite la validez del token y la duración de la sesión antes de compartir el token con una aplicación cliente."
         },
+        "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXN0cmVhbWluZy10b2tlbg.option.cHJvZHVjdA.display_name": {
+          "source": "Product",
+          "message": "Producto"
+        },
+        "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXN0cmVhbWluZy10b2tlbg.option.cHJvZHVjdA.short_desc": {
+          "source": "The product that the token is for",
+          "message": "El producto para el que es el token"
+        },
+        "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXN0cmVhbWluZy10b2tlbg.option.cHJvZHVjdA.desc": {
+          "source": "The product that the token is for; this action creates tokens for real-time speech only.",
+          "message": "El producto para el que es el token; esta acción solo crea tokens para voz en tiempo real."
+        },
+        "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXN0cmVhbWluZy10b2tlbg.option.cHJvZHVjdA.allowed-value.c3RyaW5nOnN0cmVhbWluZw.display_name": {
+          "source": "Real-time speech",
+          "message": "Voz en tiempo real"
+        },
         "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXN0cmVhbWluZy10b2tlbg.option.ZXhwaXJlc19pbl9zZWNvbmRz.display_name": {
           "source": "Expires in seconds",
           "message": "Caduca en segundos"
@@ -4656,8 +4796,8 @@
           "message": "Ventana de canje de tokens, en segundos"
         },
         "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXN0cmVhbWluZy10b2tlbg.option.ZXhwaXJlc19pbl9zZWNvbmRz.desc": {
-          "source": "Token redemption window, in seconds. The token must be used to open a WebSocket connection within this window. If the window has elapsed when the WebSocket is opened, the server rejects the session on the first frame. This does NOT cap the duration of the resulting streaming session — once the WebSocket is open the session runs for up to `max_session_duration_seconds`.\n",
-          "message": "Ventana de canje de tokens, en segundos. El token debe usarse para abrir una conexión WebSocket dentro de esta ventana. Si la ventana ha transcurrido cuando se abre el WebSocket, el servidor rechaza la sesión en el primer fotograma. Esto NO limita la duración de la sesión de transmisión resultante: una vez que WebSocket está abierto, la sesión se ejecuta por hasta `max_session_duration_seconds`."
+          "source": "Token redemption window, in seconds. The token must be used to open a WebSocket connection within this window. If the window has elapsed when the WebSocket is opened, the server rejects the session on the first frame. This does NOT cap the duration of the resulting streaming session — once the WebSocket is open the session runs for up to `max_session_duration_seconds`. The token is not single-use: until this window elapses, the same token can open multiple sessions, including concurrent sessions.\n",
+          "message": "Ventana de canje del token, en segundos. El token debe usarse para abrir una conexión WebSocket dentro de esta ventana. Si la ventana ha transcurrido cuando se abre el WebSocket, el servidor rechaza la sesión en la primera trama. Esto NO limita la duración de la sesión de streaming resultante: una vez que el WebSocket está abierto, la sesión se ejecuta durante un máximo de `max_session_duration_seconds`. El token no es de un solo uso: hasta que transcurra esta ventana, el mismo token puede abrir varias sesiones, incluso simultáneas.\n"
         },
         "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXN0cmVhbWluZy10b2tlbg.option.bWF4X3Nlc3Npb25fZHVyYXRpb25fc2Vjb25kcw.display_name": {
           "source": "Max session duration seconds",
@@ -4668,8 +4808,20 @@
           "message": "Duración máxima de la sesión de streaming iniciada con este token, en segundos"
         },
         "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXN0cmVhbWluZy10b2tlbg.option.bWF4X3Nlc3Npb25fZHVyYXRpb25fc2Vjb25kcw.desc": {
-          "source": "Maximum duration of the streaming session started with this token, in seconds. If you need to finalize work before the session ends, run a client-side timer using the value you passed here.\n",
-          "message": "Duración máxima de la sesión de streaming iniciada con este token, en segundos. Si necesita finalizar el trabajo antes de que finalice la sesión, ejecute un temporizador del lado del cliente utilizando el valor que pasó aquí."
+          "source": "Maximum duration of the streaming session started with this token, in seconds. When the limit is reached, the session closes after the current turn ends, or up to 60 seconds later, and this extra time is billed. If you need to finalize work before the session ends, run a client-side timer using the value you passed here.\n",
+          "message": "Duración máxima de la sesión de streaming iniciada con este token, en segundos. Cuando se alcanza el límite, la sesión se cierra tras finalizar el turno actual, o hasta 60 segundos después, y este tiempo adicional se factura. Si necesita finalizar el trabajo antes de que termine la sesión, ejecute un temporizador del lado del cliente utilizando el valor que pasó aquí.\n"
+        },
+        "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXN0cmVhbWluZy10b2tlbg.option.YWNjZXNz.display_name": {
+          "source": "Access",
+          "message": "Acceso"
+        },
+        "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXN0cmVhbWluZy10b2tlbg.option.YWNjZXNz.short_desc": {
+          "source": "Optional per-product settings that narrow what the token can open, keyed by…",
+          "message": "Ajustes opcionales por producto que restringen lo que el token puede abrir, indexados por…"
+        },
+        "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXN0cmVhbWluZy10b2tlbg.option.YWNjZXNz.desc": {
+          "source": "Optional per-product settings that narrow what the token can open, keyed by product name. Products you leave out are not restricted. See [Temporary tokens](https://www.assemblyai.com/docs/temporary-tokens) for a tutorial.\n",
+          "message": "Ajustes opcionales por producto que restringen lo que el token puede abrir, indexados por nombre de producto. Los productos que omita no se restringen. Consulte [Tokens temporales](https://www.assemblyai.com/docs/temporary-tokens) para ver un tutorial.\n"
         },
         "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXZvaWNlLWFnZW50LXRva2Vu.display_name": {
           "source": "Create voice agent token",
@@ -4680,8 +4832,36 @@
           "message": "Emitir una credencial temporal para una sesión de agente de voz"
         },
         "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXZvaWNlLWFnZW50LXRva2Vu.desc": {
-          "source": "Create a one-use temporary token for a Voice Agent WebSocket session. Usage is attributed to the project that owns this connection.",
-          "message": "Cree un token temporal de un solo uso para una sesión de Voice Agent WebSocket. El uso se atribuye al proyecto propietario de esta conexión."
+          "source": "Create a temporary token for Voice Agent WebSocket sessions. The token can open several sessions until its redemption window ends, so keep the window short. Usage is attributed to the project that owns this connection.",
+          "message": "Cree un token temporal para sesiones de Voice Agent WebSocket. El token puede abrir varias sesiones hasta que termine su ventana de canje, así que mantenga la ventana corta. El uso se atribuye al proyecto propietario de esta conexión."
+        },
+        "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXZvaWNlLWFnZW50LXRva2Vu.option.cHJvZHVjdA.display_name": {
+          "source": "Product",
+          "message": "Producto"
+        },
+        "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXZvaWNlLWFnZW50LXRva2Vu.option.cHJvZHVjdA.short_desc": {
+          "source": "The product that the token is for",
+          "message": "El producto para el que es el token"
+        },
+        "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXZvaWNlLWFnZW50LXRva2Vu.option.cHJvZHVjdA.desc": {
+          "source": "The product that the token is for; this action creates tokens for voice agents only.",
+          "message": "El producto para el que es el token; esta acción solo crea tokens para agentes de voz."
+        },
+        "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXZvaWNlLWFnZW50LXRva2Vu.option.cHJvZHVjdA.allowed-value.c3RyaW5nOnNwZWVjaF90b19zcGVlY2g.display_name": {
+          "source": "Voice agents",
+          "message": "Agentes de voz"
+        },
+        "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXZvaWNlLWFnZW50LXRva2Vu.option.YWNjZXNz.display_name": {
+          "source": "Access",
+          "message": "Acceso"
+        },
+        "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXZvaWNlLWFnZW50LXRva2Vu.option.YWNjZXNz.short_desc": {
+          "source": "Optional per-product settings that narrow what the token can open, keyed by…",
+          "message": "Ajustes opcionales por producto que restringen lo que el token puede abrir, indexados por…"
+        },
+        "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXZvaWNlLWFnZW50LXRva2Vu.option.YWNjZXNz.desc": {
+          "source": "Optional per-product settings that narrow what the token can open, keyed by product name. Products you leave out are not restricted. See [Temporary tokens](https://www.assemblyai.com/docs/temporary-tokens) for a tutorial.\n",
+          "message": "Ajustes opcionales por producto que restringen lo que el token puede abrir, indexados por nombre de producto. Los productos que omita no se restringen. Consulte [Tokens temporales](https://www.assemblyai.com/docs/temporary-tokens) para ver un tutorial.\n"
         },
         "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXZvaWNlLWFnZW50LXRva2Vu.option.ZXhwaXJlc19pbl9zZWNvbmRz.display_name": {
           "source": "Expires in seconds",
@@ -5000,8 +5180,8 @@
           "message": "Configuración de transcripción opcional"
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZS1zaG9ydC1hdWRpbw.option.Y29uZmln.desc": {
-          "source": "Optional transcription configuration.",
-          "message": "Configuración de transcripción opcional."
+          "source": "Optional transcription configuration. Send this part before the `audio` part. Both orders work, but with `config` first, AssemblyAI-STT-3.7 can start the transcription while your file uploads. This makes long files faster. For short clips there is no noticeable difference.",
+          "message": "Configuración de transcripción opcional. Envíe esta parte antes de la parte `audio`. Ambos órdenes funcionan, pero con `config` primero, AssemblyAI-STT-3.7 puede iniciar la transcripción mientras se sube su archivo. Esto acelera el procesamiento de archivos largos. Para clips cortos no hay una diferencia apreciable."
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZS1zaG9ydC1hdWRpbw.option.Y29uZmln.field.Y2hhbm5lbHM.display_name": {
           "source": "Channels",
@@ -5047,17 +5227,17 @@
           "source": "Keyterms that bias the decoder toward specific tokens. Maximum 100 terms and 8000 characters total across all terms. Also accepted as `keyterms` or `word_boost` — provide only one of the three.",
           "message": "Términos clave que desvían el decodificador hacia tokens específicos. Máximo 100 términos y 8000 caracteres en total en todos los términos. También se acepta como `keyterms` o `word_boost`; proporcione solo uno de los tres."
         },
-        "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZS1zaG9ydC1hdWRpbw.option.Y29uZmln.field.bGFuZ3VhZ2VfY29kZQ.display_name": {
-          "source": "Language code",
-          "message": "Código de idioma"
+        "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZS1zaG9ydC1hdWRpbw.option.Y29uZmln.field.bGFuZ3VhZ2VfY29kZXM.display_name": {
+          "source": "Language codes",
+          "message": "Códigos de idioma"
         },
-        "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZS1zaG9ydC1hdWRpbw.option.Y29uZmln.field.bGFuZ3VhZ2VfY29kZQ.short_desc": {
-          "source": "Language of the audio as an ISO 639-1 code, or a list of codes for…",
-          "message": "Idioma del audio como código ISO 639-1, o una lista de códigos para..."
+        "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZS1zaG9ydC1hdWRpbw.option.Y29uZmln.field.bGFuZ3VhZ2VfY29kZXM.short_desc": {
+          "source": "Language of the audio as an ISO language code, or a list of codes for…",
+          "message": "Idioma del audio como código de idioma ISO, o una lista de códigos para…"
         },
-        "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZS1zaG9ydC1hdWRpbw.option.Y29uZmln.field.bGFuZ3VhZ2VfY29kZQ.desc": {
-          "source": "Language of the audio as an ISO 639-1 code, or a list of codes for multilingual audio. Steers the default transcription prompt toward the named language(s). Ignored when a custom `prompt` is set. Defaults to `en`.",
-          "message": "Idioma del audio como código ISO 639-1 o una lista de códigos para audio multilingüe. Dirige el mensaje de transcripción predeterminado hacia los idiomas nombrados. Se ignora cuando se establece un `prompt` personalizado. El valor predeterminado es `en`."
+        "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZS1zaG9ydC1hdWRpbw.option.Y29uZmln.field.bGFuZ3VhZ2VfY29kZXM.desc": {
+          "source": "Language of the audio as an ISO language code, or a list of codes for multilingual audio. Steers the default transcription prompt toward the named language(s). Applies alongside a custom `prompt`. When omitted, no language steering is applied. A code outside this set is rejected with a `400` that lists the full set in its `detail`.\n\n`en_au` and `en_uk` transcribe as English and return regional spelling. When the first listed code is `en_au` or `en_uk`, every word in `text` and `words` is returned with Australian / British spelling (for example, `color` → `colour`, `organize` → `organise`). Listed after another code, `en_au` / `en_uk` only steer the prompt and spelling is left unchanged. `en_au` and `en_uk` currently use the same spelling list and return the same output.",
+          "message": "Idioma del audio como código de idioma ISO, o una lista de códigos para audio multilingüe. Orienta el prompt de transcripción predeterminado hacia los idiomas indicados. Se aplica junto con un `prompt` personalizado. Cuando se omite, no se aplica ninguna orientación de idioma. Un código fuera de este conjunto se rechaza con un `400` que enumera el conjunto completo en su `detail`.\n\n`en_au` y `en_uk` se transcriben como inglés y devuelven la ortografía regional. Cuando el primer código de la lista es `en_au` o `en_uk`, cada palabra de `text` y `words` se devuelve con ortografía australiana / británica (por ejemplo, `color` → `colour`, `organize` → `organise`). Si aparecen después de otro código, `en_au` / `en_uk` solo orientan el prompt y la ortografía no cambia. `en_au` y `en_uk` usan actualmente la misma lista de ortografía y devuelven la misma salida."
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZS1zaG9ydC1hdWRpbw.option.Y29uZmln.field.cHJvbXB0.display_name": {
           "source": "Prompt",
@@ -5132,8 +5312,12 @@
           "message": "Identificador de modelo utilizado para el enrutamiento de solicitudes"
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZS1zaG9ydC1hdWRpbw.option.bW9kZWw.desc": {
-          "source": "Model identifier used for request routing. The canonical value is `universal-3-5-pro`; `u3-sync-pro` and `u3-pro` are accepted as legacy aliases.",
-          "message": "Identificador de modelo utilizado para el enrutamiento de solicitudes. El valor canónico es `universal-3-5-pro`; `u3-sync-pro` y `u3-pro` se aceptan como alias heredados."
+          "source": "Model identifier used for request routing. Use `universal-3-6-pro`. `universal-3-5-pro` is retired: requests that set it, or its legacy aliases `u3-sync-pro` and `u3-pro`, are routed to `universal-3-6-pro`. See [Speech model versions and deprecations](https://www.assemblyai.com/docs/getting-started/model-versions-and-deprecations).",
+          "message": "Identificador de modelo utilizado para el enrutamiento de solicitudes. Use `universal-3-6-pro`. `universal-3-5-pro` está retirado: las solicitudes que lo establecen, o sus alias heredados `u3-sync-pro` y `u3-pro`, se enrutan a `universal-3-6-pro`. Consulte [Versiones y retiradas de modelos de voz](https://www.assemblyai.com/docs/getting-started/model-versions-and-deprecations)."
+        },
+        "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZS1zaG9ydC1hdWRpbw.option.bW9kZWw.allowed-value.c3RyaW5nOnVuaXZlcnNhbC0zLTYtcHJv.display_name": {
+          "source": "universal-3-6-pro",
+          "message": "universal-3-6-pro"
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZS1zaG9ydC1hdWRpbw.option.bW9kZWw.allowed-value.c3RyaW5nOnVuaXZlcnNhbC0zLTUtcHJv.display_name": {
           "source": "universal-3-5-pro",
@@ -5204,20 +5388,20 @@
           "message": "Términos clave que desvían el decodificador hacia tokens específicos"
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZS1saXZlLXVwbG9hZA.option.Y29uZmln.field.a2V5dGVybXNfcHJvbXB0.desc": {
-          "source": "Keyterms that bias the decoder toward specific tokens. Maximum 2048 characters total across all terms. Also accepted as `keyterms` or `word_boost` — provide only one of the three.",
-          "message": "Términos clave que desvían el decodificador hacia tokens específicos. Máximo 2048 caracteres en total en todos los términos. También se acepta como `keyterms` o `word_boost`; proporcione solo uno de los tres."
+          "source": "Keyterms that bias the decoder toward specific tokens. Maximum 100 terms and 8000 characters total across all terms. Also accepted as `keyterms` or `word_boost` — provide only one of the three.",
+          "message": "Términos clave que desvían el decodificador hacia tokens específicos. Máximo 100 términos y 8000 caracteres en total en todos los términos. También se acepta como `keyterms` o `word_boost`; proporcione solo uno de los tres."
         },
-        "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZS1saXZlLXVwbG9hZA.option.Y29uZmln.field.bGFuZ3VhZ2VfY29kZQ.display_name": {
-          "source": "Language code",
-          "message": "Código de idioma"
+        "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZS1saXZlLXVwbG9hZA.option.Y29uZmln.field.bGFuZ3VhZ2VfY29kZXM.display_name": {
+          "source": "Language codes",
+          "message": "Códigos de idioma"
         },
-        "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZS1saXZlLXVwbG9hZA.option.Y29uZmln.field.bGFuZ3VhZ2VfY29kZQ.short_desc": {
-          "source": "Language of the audio as an ISO 639-1 code, or a list of codes for…",
-          "message": "Idioma del audio como código ISO 639-1, o una lista de códigos para..."
+        "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZS1saXZlLXVwbG9hZA.option.Y29uZmln.field.bGFuZ3VhZ2VfY29kZXM.short_desc": {
+          "source": "Language of the audio as an ISO language code, or a list of codes for…",
+          "message": "Idioma del audio como código de idioma ISO, o una lista de códigos para…"
         },
-        "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZS1saXZlLXVwbG9hZA.option.Y29uZmln.field.bGFuZ3VhZ2VfY29kZQ.desc": {
-          "source": "Language of the audio as an ISO 639-1 code, or a list of codes for multilingual audio. Ignored when a custom `prompt` is set. Defaults to `en`.",
-          "message": "Idioma del audio como código ISO 639-1 o una lista de códigos para audio multilingüe. Se ignora cuando se establece un `prompt` personalizado. El valor predeterminado es `en`."
+        "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZS1saXZlLXVwbG9hZA.option.Y29uZmln.field.bGFuZ3VhZ2VfY29kZXM.desc": {
+          "source": "Language of the audio as an ISO language code, or a list of codes for multilingual audio. Applies alongside a custom `prompt`. When omitted, no language steering is applied. A code outside this set is rejected with a `400` that lists the full set in its `detail`.\n\n`en_au` and `en_uk` transcribe as English and return regional spelling. When the first listed code is `en_au` or `en_uk`, every word in `text` and `words` is returned with Australian / British spelling (for example, `color` → `colour`, `organize` → `organise`). Listed after another code, `en_au` / `en_uk` only steer the prompt and spelling is left unchanged. `en_au` and `en_uk` currently use the same spelling list and return the same output.",
+          "message": "Idioma del audio como código de idioma ISO, o una lista de códigos para audio multilingüe. Se aplica junto con un `prompt` personalizado. Cuando se omite, no se aplica ninguna orientación de idioma. Un código fuera de este conjunto se rechaza con un `400` que enumera el conjunto completo en su `detail`.\n\n`en_au` y `en_uk` se transcriben como inglés y devuelven la ortografía regional. Cuando el primer código de la lista es `en_au` o `en_uk`, cada palabra de `text` y `words` se devuelve con ortografía australiana / británica (por ejemplo, `color` → `colour`, `organize` → `organise`). Si aparecen después de otro código, `en_au` / `en_uk` solo orientan el prompt y la ortografía no cambia. `en_au` y `en_uk` usan actualmente la misma lista de ortografía y devuelven la misma salida."
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZS1saXZlLXVwbG9hZA.option.Y29uZmln.field.cHJvbXB0.display_name": {
           "source": "Prompt",
@@ -5424,8 +5608,12 @@
           "message": "Identificador de modelo utilizado para el enrutamiento de solicitudes"
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZS1saXZlLXVwbG9hZA.option.bW9kZWw.desc": {
-          "source": "Model identifier used for request routing. The canonical value is `universal-3-5-pro`; `u3-sync-pro` and `u3-pro` are accepted as legacy aliases.",
-          "message": "Identificador de modelo utilizado para el enrutamiento de solicitudes. El valor canónico es `universal-3-5-pro`; `u3-sync-pro` y `u3-pro` se aceptan como alias heredados."
+          "source": "Model identifier used for request routing. Use `universal-3-6-pro`. `universal-3-5-pro` is retired: requests that set it, or its legacy aliases `u3-sync-pro` and `u3-pro`, are routed to `universal-3-6-pro`. See [Speech model versions and deprecations](https://www.assemblyai.com/docs/getting-started/model-versions-and-deprecations).",
+          "message": "Identificador de modelo utilizado para el enrutamiento de solicitudes. Use `universal-3-6-pro`. `universal-3-5-pro` está retirado: las solicitudes que lo establecen, o sus alias heredados `u3-sync-pro` y `u3-pro`, se enrutan a `universal-3-6-pro`. Consulte [Versiones y retiradas de modelos de voz](https://www.assemblyai.com/docs/getting-started/model-versions-and-deprecations)."
+        },
+        "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZS1saXZlLXVwbG9hZA.option.bW9kZWw.allowed-value.c3RyaW5nOnVuaXZlcnNhbC0zLTYtcHJv.display_name": {
+          "source": "universal-3-6-pro",
+          "message": "universal-3-6-pro"
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZS1saXZlLXVwbG9hZA.option.bW9kZWw.allowed-value.c3RyaW5nOnVuaXZlcnNhbC0zLTUtcHJv.display_name": {
           "source": "universal-3-5-pro",
@@ -5488,8 +5676,188 @@
           "message": "Idioma o idiomas del audio, como códigos de idioma ISO"
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZS1kaWN0YXRpb24.option.Y29uZmln.field.bGFuZ3VhZ2VfY29kZXM.desc": {
-          "source": "Language or languages of the audio, as ISO language codes. A code outside this set is rejected with a `400`. Defaults to `[\"en\"]`.",
-          "message": "Idioma o idiomas del audio, como códigos de idioma ISO. Un código fuera de este conjunto se rechaza con `400`. El valor predeterminado es `[\"en\"]`."
+          "source": "Language or languages of the audio, as ISO language codes. A code outside this set is rejected with a `400`. When omitted, no language steering is applied.",
+          "message": "Idioma o idiomas del audio, como códigos de idioma ISO. Un código fuera de este conjunto se rechaza con `400`. Cuando se omite, no se aplica ninguna orientación de idioma."
+        },
+        "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZS1kaWN0YXRpb24.option.Y29uZmln.field.bGxt.display_name": {
+          "source": "LLM",
+          "message": "LLM"
+        },
+        "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZS1kaWN0YXRpb24.option.Y29uZmln.field.bGxt.short_desc": {
+          "source": "Your own LLM Gateway request for the rewrite",
+          "message": "Su propia solicitud de LLM Gateway para la reescritura"
+        },
+        "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZS1kaWN0YXRpb24.option.Y29uZmln.field.bGxt.desc": {
+          "source": "Your own LLM Gateway [chat completions request](https://www.assemblyai.com/docs/llm-gateway/chat-completions) for the rewrite, used instead of `llm_instruction`. Send `llm` or `llm_instruction`, not both, or the request is rejected with `400`. Put the transcript in the request in one of two ways: write `prompt` or `messages` with `{{turn}}` where the transcript goes, or set `aai_prompt` to a [saved prompt](https://www.assemblyai.com/docs/llm-gateway/saved-prompts) that contains `{{ text }}`. The model gets exactly the prompt you send, without the guardrails that apply to `llm_instruction`. Only the fields below are accepted. Field names are case-sensitive, and any other field, such as `fallbacks`, `tools`, `stream` or `transcript_id`, is rejected with `400`. If LLM Gateway rejects or fails the request, the response is still `200` and `llm_error` says why. See [Sending your own LLM request](https://www.assemblyai.com/docs/dictation/transcript-rewriting#sending-your-own-llm-request).",
+          "message": "Su propia [solicitud de completado de chat](https://www.assemblyai.com/docs/llm-gateway/chat-completions) de LLM Gateway para la reescritura, usada en lugar de `llm_instruction`. Envíe `llm` o `llm_instruction`, no ambos, o la solicitud se rechaza con `400`. Incluya la transcripción en la solicitud de una de estas dos maneras: escriba `prompt` o `messages` con `{{turn}}` donde va la transcripción, o establezca `aai_prompt` en un [prompt guardado](https://www.assemblyai.com/docs/llm-gateway/saved-prompts) que contenga `{{ text }}`. El modelo recibe exactamente el prompt que envía, sin las medidas de protección que se aplican a `llm_instruction`. Solo se aceptan los campos siguientes. Los nombres de los campos distinguen mayúsculas y minúsculas, y cualquier otro campo, como `fallbacks`, `tools`, `stream` o `transcript_id`, se rechaza con `400`. Si LLM Gateway rechaza la solicitud o esta falla, la respuesta sigue siendo `200` y `llm_error` indica el motivo. Consulte [Enviar su propia solicitud LLM](https://www.assemblyai.com/docs/dictation/transcript-rewriting#sending-your-own-llm-request)."
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOmRISmhibk5qY21saVpTMWthV04wWVhScGIyNDoqRGljdGF0aW9uTGxtUmVxdWVzdCMwZDA4OTZkZjc4ZDJkN2U0NzgzMTExZjBlYjlkYmI1NTVlZDJkNWQyYTllYjY0NjRkZWNlODEwY2VjMTkyMjFh.field.YWFpX3Byb21wdA.display_name": {
+          "source": "Saved prompt",
+          "message": "Prompt guardado"
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOmRISmhibk5qY21saVpTMWthV04wWVhScGIyNDoqRGljdGF0aW9uTGxtUmVxdWVzdCMwZDA4OTZkZjc4ZDJkN2U0NzgzMTExZjBlYjlkYmI1NTVlZDJkNWQyYTllYjY0NjRkZWNlODEwY2VjMTkyMjFh.field.YWFpX3Byb21wdA.short_desc": {
+          "source": "The name of a prompt that is saved in your account",
+          "message": "El nombre de un prompt guardado en su cuenta"
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOmRISmhibk5qY21saVpTMWthV04wWVhScGIyNDoqRGljdGF0aW9uTGxtUmVxdWVzdCMwZDA4OTZkZjc4ZDJkN2U0NzgzMTExZjBlYjlkYmI1NTVlZDJkNWQyYTllYjY0NjRkZWNlODEwY2VjMTkyMjFh.field.YWFpX3Byb21wdA.desc": {
+          "source": "Name of a [saved prompt](https://www.assemblyai.com/docs/llm-gateway/saved-prompts) in your account. Dictation passes the transcript as the `text` replacement, so put `{{ text }}` in the saved prompt. The model, `max_tokens` and every other setting come from the saved prompt, and the model and output limits above don't apply. Only `prompt_replacements` may accompany `aai_prompt`. Any other `llm` field, or `rewrite_mode`, is rejected with `400`.",
+          "message": "Nombre de un [prompt guardado](https://www.assemblyai.com/docs/llm-gateway/saved-prompts) en su cuenta. Dictation pasa la transcripción como el reemplazo `text`, así que incluya `{{ text }}` en el prompt guardado. El modelo, `max_tokens` y todos los demás ajustes proceden del prompt guardado, y los límites de modelo y salida anteriores no se aplican. Solo `prompt_replacements` puede acompañar a `aai_prompt`. Cualquier otro campo de `llm`, o `rewrite_mode`, se rechaza con `400`."
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOmRISmhibk5qY21saVpTMWthV04wWVhScGIyNDoqRGljdGF0aW9uTGxtUmVxdWVzdCMwZDA4OTZkZjc4ZDJkN2U0NzgzMTExZjBlYjlkYmI1NTVlZDJkNWQyYTllYjY0NjRkZWNlODEwY2VjMTkyMjFh.field.bWF4X2NvbXBsZXRpb25fdG9rZW5z.display_name": {
+          "source": "Max completion tokens",
+          "message": "Máximo de tokens de completado"
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOmRISmhibk5qY21saVpTMWthV04wWVhScGIyNDoqRGljdGF0aW9uTGxtUmVxdWVzdCMwZDA4OTZkZjc4ZDJkN2U0NzgzMTExZjBlYjlkYmI1NTVlZDJkNWQyYTllYjY0NjRkZWNlODEwY2VjMTkyMjFh.field.bWF4X2NvbXBsZXRpb25fdG9rZW5z.short_desc": {
+          "source": "Maximum completion tokens, at most 8192",
+          "message": "Máximo de tokens de completado, 8192 como máximo"
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOmRISmhibk5qY21saVpTMWthV04wWVhScGIyNDoqRGljdGF0aW9uTGxtUmVxdWVzdCMwZDA4OTZkZjc4ZDJkN2U0NzgzMTExZjBlYjlkYmI1NTVlZDJkNWQyYTllYjY0NjRkZWNlODEwY2VjMTkyMjFh.field.bWF4X2NvbXBsZXRpb25fdG9rZW5z.desc": {
+          "source": "Maximum completion tokens, at most 8192.",
+          "message": "Máximo de tokens de completado, 8192 como máximo."
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOmRISmhibk5qY21saVpTMWthV04wWVhScGIyNDoqRGljdGF0aW9uTGxtUmVxdWVzdCMwZDA4OTZkZjc4ZDJkN2U0NzgzMTExZjBlYjlkYmI1NTVlZDJkNWQyYTllYjY0NjRkZWNlODEwY2VjMTkyMjFh.field.bWF4X3Rva2Vucw.display_name": {
+          "source": "Max tokens",
+          "message": "Máximo de tokens"
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOmRISmhibk5qY21saVpTMWthV04wWVhScGIyNDoqRGljdGF0aW9uTGxtUmVxdWVzdCMwZDA4OTZkZjc4ZDJkN2U0NzgzMTExZjBlYjlkYmI1NTVlZDJkNWQyYTllYjY0NjRkZWNlODEwY2VjMTkyMjFh.field.bWF4X3Rva2Vucw.short_desc": {
+          "source": "Maximum output tokens, at most 8192",
+          "message": "Máximo de tokens de salida, 8192 como máximo"
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOmRISmhibk5qY21saVpTMWthV04wWVhScGIyNDoqRGljdGF0aW9uTGxtUmVxdWVzdCMwZDA4OTZkZjc4ZDJkN2U0NzgzMTExZjBlYjlkYmI1NTVlZDJkNWQyYTllYjY0NjRkZWNlODEwY2VjMTkyMjFh.field.bWF4X3Rva2Vucw.desc": {
+          "source": "Maximum output tokens, at most 8192. If you leave it out, Dictation sizes it from the transcript, so a prompt that expands the text may need a larger value. A rewrite that runs out of tokens returns `llm_error: \"truncated\"`.",
+          "message": "Máximo de tokens de salida, 8192 como máximo. Si lo omite, Dictation lo dimensiona a partir de la transcripción, por lo que un prompt que amplíe el texto puede necesitar un valor mayor. Una reescritura que se queda sin tokens devuelve `llm_error: \"truncated\"`."
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOmRISmhibk5qY21saVpTMWthV04wWVhScGIyNDoqRGljdGF0aW9uTGxtUmVxdWVzdCMwZDA4OTZkZjc4ZDJkN2U0NzgzMTExZjBlYjlkYmI1NTVlZDJkNWQyYTllYjY0NjRkZWNlODEwY2VjMTkyMjFh.field.bWVzc2FnZXM.display_name": {
+          "source": "Messages",
+          "message": "Mensajes"
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOmRISmhibk5qY21saVpTMWthV04wWVhScGIyNDoqRGljdGF0aW9uTGxtUmVxdWVzdCMwZDA4OTZkZjc4ZDJkN2U0NzgzMTExZjBlYjlkYmI1NTVlZDJkNWQyYTllYjY0NjRkZWNlODEwY2VjMTkyMjFh.field.bWVzc2FnZXM.short_desc": {
+          "source": "Chat messages, as in an LLM Gateway chat completions request",
+          "message": "Mensajes de chat, como en una solicitud de completado de chat de LLM Gateway"
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOmRISmhibk5qY21saVpTMWthV04wWVhScGIyNDoqRGljdGF0aW9uTGxtUmVxdWVzdCMwZDA4OTZkZjc4ZDJkN2U0NzgzMTExZjBlYjlkYmI1NTVlZDJkNWQyYTllYjY0NjRkZWNlODEwY2VjMTkyMjFh.field.bWVzc2FnZXM.desc": {
+          "source": "Chat messages, as in an LLM Gateway chat completions request. Dictation renders each message as a Jinja2 template and fills `{{turn}}` with the transcript.",
+          "message": "Mensajes de chat, como en una solicitud de completado de chat de LLM Gateway. Dictation procesa cada mensaje como una plantilla Jinja2 y rellena `{{turn}}` con la transcripción."
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOmRISmhibk5qY21saVpTMWthV04wWVhScGIyNDoqRGljdGF0aW9uTGxtUmVxdWVzdCMwZDA4OTZkZjc4ZDJkN2U0NzgzMTExZjBlYjlkYmI1NTVlZDJkNWQyYTllYjY0NjRkZWNlODEwY2VjMTkyMjFh.field.bW9kZWw.display_name": {
+          "source": "Model",
+          "message": "Modelo"
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOmRISmhibk5qY21saVpTMWthV04wWVhScGIyNDoqRGljdGF0aW9uTGxtUmVxdWVzdCMwZDA4OTZkZjc4ZDJkN2U0NzgzMTExZjBlYjlkYmI1NTVlZDJkNWQyYTllYjY0NjRkZWNlODEwY2VjMTkyMjFh.field.bW9kZWw.short_desc": {
+          "source": "Model that runs the rewrite",
+          "message": "Modelo que ejecuta la reescritura"
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOmRISmhibk5qY21saVpTMWthV04wWVhScGIyNDoqRGljdGF0aW9uTGxtUmVxdWVzdCMwZDA4OTZkZjc4ZDJkN2U0NzgzMTExZjBlYjlkYmI1NTVlZDJkNWQyYTllYjY0NjRkZWNlODEwY2VjMTkyMjFh.field.bW9kZWw.desc": {
+          "source": "Model that runs the rewrite. In the EU region, use `qwen3.5-4b-32k-fast` or `gemini-3.5-flash-lite`. Any other model is rejected with `400`. Without `model`, `rewrite_mode` picks one.",
+          "message": "Modelo que ejecuta la reescritura. En la región de la UE, use `qwen3.5-4b-32k-fast` o `gemini-3.5-flash-lite`. Cualquier otro modelo se rechaza con `400`. Sin `model`, `rewrite_mode` elige uno."
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOmRISmhibk5qY21saVpTMWthV04wWVhScGIyNDoqRGljdGF0aW9uTGxtUmVxdWVzdCMwZDA4OTZkZjc4ZDJkN2U0NzgzMTExZjBlYjlkYmI1NTVlZDJkNWQyYTllYjY0NjRkZWNlODEwY2VjMTkyMjFh.field.bW9kZWw.allowed-value.c3RyaW5nOnF3ZW4zLjUtNGItMzJrLWZhc3Q.display_name": {
+          "source": "qwen3.5-4b-32k-fast",
+          "message": "qwen3.5-4b-32k-fast"
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOmRISmhibk5qY21saVpTMWthV04wWVhScGIyNDoqRGljdGF0aW9uTGxtUmVxdWVzdCMwZDA4OTZkZjc4ZDJkN2U0NzgzMTExZjBlYjlkYmI1NTVlZDJkNWQyYTllYjY0NjRkZWNlODEwY2VjMTkyMjFh.field.bW9kZWw.allowed-value.c3RyaW5nOmdlbW1hLTQtMzFi.display_name": {
+          "source": "gemma-4-31b",
+          "message": "gemma-4-31b"
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOmRISmhibk5qY21saVpTMWthV04wWVhScGIyNDoqRGljdGF0aW9uTGxtUmVxdWVzdCMwZDA4OTZkZjc4ZDJkN2U0NzgzMTExZjBlYjlkYmI1NTVlZDJkNWQyYTllYjY0NjRkZWNlODEwY2VjMTkyMjFh.field.bW9kZWw.allowed-value.c3RyaW5nOmdlbWluaS0zLjUtZmxhc2gtbGl0ZQ.display_name": {
+          "source": "gemini-3.5-flash-lite",
+          "message": "gemini-3.5-flash-lite"
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOmRISmhibk5qY21saVpTMWthV04wWVhScGIyNDoqRGljdGF0aW9uTGxtUmVxdWVzdCMwZDA4OTZkZjc4ZDJkN2U0NzgzMTExZjBlYjlkYmI1NTVlZDJkNWQyYTllYjY0NjRkZWNlODEwY2VjMTkyMjFh.field.cHJvbXB0.display_name": {
+          "source": "Prompt",
+          "message": "rápido"
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOmRISmhibk5qY21saVpTMWthV04wWVhScGIyNDoqRGljdGF0aW9uTGxtUmVxdWVzdCMwZDA4OTZkZjc4ZDJkN2U0NzgzMTExZjBlYjlkYmI1NTVlZDJkNWQyYTllYjY0NjRkZWNlODEwY2VjMTkyMjFh.field.cHJvbXB0.short_desc": {
+          "source": "A single prompt, as in an LLM Gateway chat completions request",
+          "message": "Un único prompt, como en una solicitud de completado de chat de LLM Gateway"
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOmRISmhibk5qY21saVpTMWthV04wWVhScGIyNDoqRGljdGF0aW9uTGxtUmVxdWVzdCMwZDA4OTZkZjc4ZDJkN2U0NzgzMTExZjBlYjlkYmI1NTVlZDJkNWQyYTllYjY0NjRkZWNlODEwY2VjMTkyMjFh.field.cHJvbXB0.desc": {
+          "source": "A single prompt, as in an LLM Gateway chat completions request. Dictation renders it as a Jinja2 template and fills `{{turn}}` with the transcript.",
+          "message": "Un único prompt, como en una solicitud de completado de chat de LLM Gateway. Dictation lo procesa como una plantilla Jinja2 y rellena `{{turn}}` con la transcripción."
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOmRISmhibk5qY21saVpTMWthV04wWVhScGIyNDoqRGljdGF0aW9uTGxtUmVxdWVzdCMwZDA4OTZkZjc4ZDJkN2U0NzgzMTExZjBlYjlkYmI1NTVlZDJkNWQyYTllYjY0NjRkZWNlODEwY2VjMTkyMjFh.field.cHJvbXB0X3JlcGxhY2VtZW50cw.display_name": {
+          "source": "Prompt replacements",
+          "message": "Reemplazos del prompt"
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOmRISmhibk5qY21saVpTMWthV04wWVhScGIyNDoqRGljdGF0aW9uTGxtUmVxdWVzdCMwZDA4OTZkZjc4ZDJkN2U0NzgzMTExZjBlYjlkYmI1NTVlZDJkNWQyYTllYjY0NjRkZWNlODEwY2VjMTkyMjFh.field.cHJvbXB0X3JlcGxhY2VtZW50cw.short_desc": {
+          "source": "Values for your own '{{ tag }}' placeholders in the saved prompt",
+          "message": "Valores para sus propios marcadores de posición '{{ tag }}' en el prompt guardado"
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOmRISmhibk5qY21saVpTMWthV04wWVhScGIyNDoqRGljdGF0aW9uTGxtUmVxdWVzdCMwZDA4OTZkZjc4ZDJkN2U0NzgzMTExZjBlYjlkYmI1NTVlZDJkNWQyYTllYjY0NjRkZWNlODEwY2VjMTkyMjFh.field.cHJvbXB0X3JlcGxhY2VtZW50cw.desc": {
+          "source": "Values for your own `{{ tag }}` placeholders in the saved prompt. Requires `aai_prompt`. Setting `text` or `transcript` is rejected with `400`: Dictation fills `text`, and LLM Gateway reserves `transcript`.",
+          "message": "Valores para sus propios marcadores de posición `{{ tag }}` en el prompt guardado. Requiere `aai_prompt`. Establecer `text` o `transcript` se rechaza con `400`: Dictation rellena `text`, y LLM Gateway reserva `transcript`."
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOmRISmhibk5qY21saVpTMWthV04wWVhScGIyNDoqRGljdGF0aW9uTGxtUmVxdWVzdCMwZDA4OTZkZjc4ZDJkN2U0NzgzMTExZjBlYjlkYmI1NTVlZDJkNWQyYTllYjY0NjRkZWNlODEwY2VjMTkyMjFh.field.cmVhc29uaW5nX2VmZm9ydA.display_name": {
+          "source": "Reasoning effort",
+          "message": "Esfuerzo de razonamiento"
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOmRISmhibk5qY21saVpTMWthV04wWVhScGIyNDoqRGljdGF0aW9uTGxtUmVxdWVzdCMwZDA4OTZkZjc4ZDJkN2U0NzgzMTExZjBlYjlkYmI1NTVlZDJkNWQyYTllYjY0NjRkZWNlODEwY2VjMTkyMjFh.field.cmVhc29uaW5nX2VmZm9ydA.short_desc": {
+          "source": "Reasoning effort, as in LLM Gateway",
+          "message": "Esfuerzo de razonamiento, como en LLM Gateway"
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOmRISmhibk5qY21saVpTMWthV04wWVhScGIyNDoqRGljdGF0aW9uTGxtUmVxdWVzdCMwZDA4OTZkZjc4ZDJkN2U0NzgzMTExZjBlYjlkYmI1NTVlZDJkNWQyYTllYjY0NjRkZWNlODEwY2VjMTkyMjFh.field.cmVhc29uaW5nX2VmZm9ydA.desc": {
+          "source": "Reasoning effort, as in LLM Gateway.",
+          "message": "Esfuerzo de razonamiento, como en LLM Gateway."
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOmRISmhibk5qY21saVpTMWthV04wWVhScGIyNDoqRGljdGF0aW9uTGxtUmVxdWVzdCMwZDA4OTZkZjc4ZDJkN2U0NzgzMTExZjBlYjlkYmI1NTVlZDJkNWQyYTllYjY0NjRkZWNlODEwY2VjMTkyMjFh.field.cmVzcG9uc2VfZm9ybWF0.display_name": {
+          "source": "Response format",
+          "message": "Formato de respuesta"
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOmRISmhibk5qY21saVpTMWthV04wWVhScGIyNDoqRGljdGF0aW9uTGxtUmVxdWVzdCMwZDA4OTZkZjc4ZDJkN2U0NzgzMTExZjBlYjlkYmI1NTVlZDJkNWQyYTllYjY0NjRkZWNlODEwY2VjMTkyMjFh.field.cmVzcG9uc2VfZm9ybWF0.short_desc": {
+          "source": "Response format, as in LLM Gateway",
+          "message": "Formato de respuesta, como en LLM Gateway"
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOmRISmhibk5qY21saVpTMWthV04wWVhScGIyNDoqRGljdGF0aW9uTGxtUmVxdWVzdCMwZDA4OTZkZjc4ZDJkN2U0NzgzMTExZjBlYjlkYmI1NTVlZDJkNWQyYTllYjY0NjRkZWNlODEwY2VjMTkyMjFh.field.cmVzcG9uc2VfZm9ybWF0.desc": {
+          "source": "Response format, as in LLM Gateway.",
+          "message": "Formato de respuesta, como en LLM Gateway."
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOmRISmhibk5qY21saVpTMWthV04wWVhScGIyNDoqRGljdGF0aW9uTGxtUmVxdWVzdCMwZDA4OTZkZjc4ZDJkN2U0NzgzMTExZjBlYjlkYmI1NTVlZDJkNWQyYTllYjY0NjRkZWNlODEwY2VjMTkyMjFh.field.dGVtcGVyYXR1cmU.display_name": {
+          "source": "Temperature",
+          "message": "Temperatura"
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOmRISmhibk5qY21saVpTMWthV04wWVhScGIyNDoqRGljdGF0aW9uTGxtUmVxdWVzdCMwZDA4OTZkZjc4ZDJkN2U0NzgzMTExZjBlYjlkYmI1NTVlZDJkNWQyYTllYjY0NjRkZWNlODEwY2VjMTkyMjFh.field.dGVtcGVyYXR1cmU.short_desc": {
+          "source": "Sampling temperature",
+          "message": "Temperatura de muestreo"
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOmRISmhibk5qY21saVpTMWthV04wWVhScGIyNDoqRGljdGF0aW9uTGxtUmVxdWVzdCMwZDA4OTZkZjc4ZDJkN2U0NzgzMTExZjBlYjlkYmI1NTVlZDJkNWQyYTllYjY0NjRkZWNlODEwY2VjMTkyMjFh.field.dGVtcGVyYXR1cmU.desc": {
+          "source": "Sampling temperature. `0` unless you set it.",
+          "message": "Temperatura de muestreo. `0` a menos que la establezca."
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOmRISmhibk5qY21saVpTMWthV04wWVhScGIyNDoqRGljdGF0aW9uTGxtUmVxdWVzdCMwZDA4OTZkZjc4ZDJkN2U0NzgzMTExZjBlYjlkYmI1NTVlZDJkNWQyYTllYjY0NjRkZWNlODEwY2VjMTkyMjFh.field.dG9wX2s.display_name": {
+          "source": "Top k",
+          "message": "Top K"
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOmRISmhibk5qY21saVpTMWthV04wWVhScGIyNDoqRGljdGF0aW9uTGxtUmVxdWVzdCMwZDA4OTZkZjc4ZDJkN2U0NzgzMTExZjBlYjlkYmI1NTVlZDJkNWQyYTllYjY0NjRkZWNlODEwY2VjMTkyMjFh.field.dG9wX2s.short_desc": {
+          "source": "Top-k sampling, as in LLM Gateway",
+          "message": "Muestreo top-k, como en LLM Gateway"
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOmRISmhibk5qY21saVpTMWthV04wWVhScGIyNDoqRGljdGF0aW9uTGxtUmVxdWVzdCMwZDA4OTZkZjc4ZDJkN2U0NzgzMTExZjBlYjlkYmI1NTVlZDJkNWQyYTllYjY0NjRkZWNlODEwY2VjMTkyMjFh.field.dG9wX2s.desc": {
+          "source": "Top-k sampling, as in LLM Gateway.",
+          "message": "Muestreo top-k, como en LLM Gateway."
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOmRISmhibk5qY21saVpTMWthV04wWVhScGIyNDoqRGljdGF0aW9uTGxtUmVxdWVzdCMwZDA4OTZkZjc4ZDJkN2U0NzgzMTExZjBlYjlkYmI1NTVlZDJkNWQyYTllYjY0NjRkZWNlODEwY2VjMTkyMjFh.field.dG9wX3A.display_name": {
+          "source": "Top p",
+          "message": "Top P"
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOmRISmhibk5qY21saVpTMWthV04wWVhScGIyNDoqRGljdGF0aW9uTGxtUmVxdWVzdCMwZDA4OTZkZjc4ZDJkN2U0NzgzMTExZjBlYjlkYmI1NTVlZDJkNWQyYTllYjY0NjRkZWNlODEwY2VjMTkyMjFh.field.dG9wX3A.short_desc": {
+          "source": "Nucleus sampling, as in LLM Gateway",
+          "message": "Muestreo de núcleo, como en LLM Gateway"
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOmRISmhibk5qY21saVpTMWthV04wWVhScGIyNDoqRGljdGF0aW9uTGxtUmVxdWVzdCMwZDA4OTZkZjc4ZDJkN2U0NzgzMTExZjBlYjlkYmI1NTVlZDJkNWQyYTllYjY0NjRkZWNlODEwY2VjMTkyMjFh.field.dG9wX3A.desc": {
+          "source": "Nucleus sampling, as in LLM Gateway.",
+          "message": "Muestreo de núcleo, como en LLM Gateway."
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOmRISmhibk5qY21saVpTMWthV04wWVhScGIyNDoqRGljdGF0aW9uTGxtUmVxdWVzdCMwZDA4OTZkZjc4ZDJkN2U0NzgzMTExZjBlYjlkYmI1NTVlZDJkNWQyYTllYjY0NjRkZWNlODEwY2VjMTkyMjFh.field.emVyb19kYXRhX3JldGVudGlvbg.display_name": {
+          "source": "Zero data retention",
+          "message": "Retención cero de datos"
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOmRISmhibk5qY21saVpTMWthV04wWVhScGIyNDoqRGljdGF0aW9uTGxtUmVxdWVzdCMwZDA4OTZkZjc4ZDJkN2U0NzgzMTExZjBlYjlkYmI1NTVlZDJkNWQyYTllYjY0NjRkZWNlODEwY2VjMTkyMjFh.field.emVyb19kYXRhX3JldGVudGlvbg.short_desc": {
+          "source": "Dictation sets this to 'true' on every LLM Gateway request, including ones…",
+          "message": "Dictation establece esto en 'true' en cada solicitud de LLM Gateway, incluidas las que…"
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOmRISmhibk5qY21saVpTMWthV04wWVhScGIyNDoqRGljdGF0aW9uTGxtUmVxdWVzdCMwZDA4OTZkZjc4ZDJkN2U0NzgzMTExZjBlYjlkYmI1NTVlZDJkNWQyYTllYjY0NjRkZWNlODEwY2VjMTkyMjFh.field.emVyb19kYXRhX3JldGVudGlvbg.desc": {
+          "source": "Dictation sets this to `true` on every LLM Gateway request, including ones that use `aai_prompt`, and you can't turn it off.",
+          "message": "Dictation establece esto en `true` en cada solicitud de LLM Gateway, incluidas las que usan `aai_prompt`, y no se puede desactivar."
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZS1kaWN0YXRpb24.option.Y29uZmln.field.bGxtX2luc3RydWN0aW9u.display_name": {
           "source": "LLM instruction",
@@ -5500,8 +5868,28 @@
           "message": "Descripción en inglés sencillo de la forma en la que desea el texto, que reemplaza..."
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZS1kaWN0YXRpb24.option.Y29uZmln.field.bGxtX2luc3RydWN0aW9u.desc": {
-          "source": "Plain-English description of the shape you want the text in, which replaces the default cleanup task. Describe only the transformation: rules about output format, refusing to answer the text, and handling clean input are enforced automatically. Omitting the field, or setting it to `null`, keeps the default cleanup task, which removes filler, resolves self-corrections, and applies punctuation and capitalization.",
-          "message": "Descripción en inglés sencillo de la forma en la que desea colocar el texto, que reemplaza la tarea de limpieza predeterminada. Describa solo la transformación: las reglas sobre el formato de salida, la negativa a responder el texto y el manejo de entradas limpias se aplican automáticamente. Omitir el campo o configurarlo en `null` mantiene la tarea de limpieza predeterminada, que elimina el relleno, resuelve las autocorrecciones y aplica puntuación y mayúsculas."
+          "source": "Plain-English description of the shape you want the text in, which replaces the default cleanup task. Describe only the transformation: rules about output format, refusing to answer the text, and handling clean input are enforced automatically. Omitting the field, or setting it to `null`, keeps the default cleanup task, which removes filler, applies punctuation and capitalization, and can resolve self-corrections.",
+          "message": "Descripción en lenguaje sencillo, en inglés, de la forma que desea dar al texto, que reemplaza la tarea de limpieza predeterminada. Describa solo la transformación: las reglas sobre el formato de salida, la negativa a responder al texto y el manejo de entradas limpias se aplican automáticamente. Omitir el campo o establecerlo en `null` mantiene la tarea de limpieza predeterminada, que elimina las muletillas, aplica puntuación y mayúsculas, y puede resolver autocorrecciones."
+        },
+        "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZS1kaWN0YXRpb24.option.Y29uZmln.field.cmV3cml0ZV9tb2Rl.display_name": {
+          "source": "Rewrite mode",
+          "message": "Modo de reescritura"
+        },
+        "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZS1kaWN0YXRpb24.option.Y29uZmln.field.cmV3cml0ZV9tb2Rl.short_desc": {
+          "source": "Model tier that runs the rewrite",
+          "message": "Nivel de modelo que ejecuta la reescritura"
+        },
+        "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZS1kaWN0YXRpb24.option.Y29uZmln.field.cmV3cml0ZV9tb2Rl.desc": {
+          "source": "Model tier that runs the rewrite. `smart`, the default, resolves self-corrections consistently and follows `llm_instruction` more reliably. `fast` gives a lighter cleanup at the lowest latency. Any other value is rejected with `400`.",
+          "message": "Nivel de modelo que ejecuta la reescritura. `smart`, el valor predeterminado, resuelve las autocorrecciones de forma coherente y sigue `llm_instruction` con mayor fiabilidad. `fast` ofrece una limpieza más ligera con la latencia más baja. Cualquier otro valor se rechaza con `400`."
+        },
+        "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZS1kaWN0YXRpb24.option.Y29uZmln.field.cmV3cml0ZV9tb2Rl.allowed-value.c3RyaW5nOmZhc3Q.display_name": {
+          "source": "fast",
+          "message": "rápido"
+        },
+        "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZS1kaWN0YXRpb24.option.Y29uZmln.field.cmV3cml0ZV9tb2Rl.allowed-value.c3RyaW5nOnNtYXJ0.display_name": {
+          "source": "smart",
+          "message": "inteligente"
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZS1kaWN0YXRpb24.option.Y29uZmln.field.c2FtcGxlX3JhdGU.display_name": {
           "source": "Sample rate",
@@ -5800,8 +6188,8 @@
           "message": "Transcribir…"
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZQ.option.ZGlzZmx1ZW5jaWVz.desc": {
-          "source": "Transcribe [Filler Words](https://www.assemblyai.com/docs/pre-recorded-audio/include-filler-words), like \"umm\", in your media file; can be true or false. Supported on Universal-3.5 Pro and Universal-2.",
-          "message": "Transcribe [Palabras de relleno](https://www.assemblyai.com/docs/pre-recorded-audio/include-filler-words), como \"umm\", en tu archivo multimedia; puede ser verdadero o falso. Compatible con Universal-3.5 Pro y Universal-2."
+          "source": "Transcribe [Filler Words](https://www.assemblyai.com/docs/pre-recorded-audio/include-filler-words), like \"umm\", in your media file; can be true or false. Supported on AssemblyAI-STT-3.7 and Universal-2. Defaults to true when `speech_models` includes `assemblyai-stt-3-7` in any position, or is omitted and the request uses `assemblyai-stt-3-7` by default, and to false otherwise.",
+          "message": "Transcribe las [palabras de relleno](https://www.assemblyai.com/docs/pre-recorded-audio/include-filler-words), como \"umm\", en su archivo multimedia; puede ser true o false. Compatible con AssemblyAI-STT-3.7 y Universal-2. El valor predeterminado es true cuando `speech_models` incluye `assemblyai-stt-3-7` en cualquier posición, o cuando se omite y la solicitud usa `assemblyai-stt-3-7` de forma predeterminada; en los demás casos es false."
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZQ.option.ZG9tYWlu.display_name": {
           "source": "Domain",
@@ -5812,12 +6200,16 @@
           "message": "Habilite modelos de transcripción de dominios específicos para mejorar la precisión de..."
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZQ.option.ZG9tYWlu.desc": {
-          "source": "Enable domain-specific transcription models to improve accuracy for specialized terminology. Set to `\"medical-v1\"` to enable [Medical Mode](https://www.assemblyai.com/docs/pre-recorded-audio/medical-mode) for improved accuracy of medical terms such as medications, procedures, conditions, and dosages.\n\nSupported languages: English (`en`), Spanish (`es`), German (`de`), French (`fr`). If `medical-v1` is used with an unsupported language, the parameter is ignored and a warning is returned.\n",
-          "message": "Habilite modelos de transcripción de dominios específicos para mejorar la precisión de la terminología especializada. Establezca en `\"medical-v1\"` para habilitar el [Modo médico](https://www.assemblyai.com/docs/pre-recorded-audio/medical-mode) para mejorar la precisión de términos médicos como medicamentos, procedimientos, condiciones y dosis.\n\nIdiomas admitidos: inglés (`en`), español (`es`), alemán (`de`), francés (`fr`). Si se utiliza `medical-v1` con un idioma no compatible, el parámetro se ignora y se devuelve una advertencia."
+          "source": "Enable domain-specific transcription models to improve accuracy for specialized terminology. Set to `\"medical-v1\"` to enable [Medical Mode](https://www.assemblyai.com/docs/pre-recorded-audio/medical-mode) for improved accuracy of medication names, both generic and brand-name. Set to `\"veterinary-v1\"` to enable [Veterinary Mode](https://www.assemblyai.com/docs/pre-recorded-audio/veterinary-mode) (beta) for improved accuracy of veterinary terminology.\n\nMedical Mode supported languages: English (`en`), Spanish (`es`), German (`de`), French (`fr`). If `medical-v1` is used with an unsupported language, the parameter is ignored and a warning is returned.\n",
+          "message": "Habilite modelos de transcripción de dominios específicos para mejorar la precisión de la terminología especializada. Establezca en `\"medical-v1\"` para habilitar el [Modo médico](https://www.assemblyai.com/docs/pre-recorded-audio/medical-mode), que mejora la precisión de los nombres de medicamentos, tanto genéricos como comerciales. Establezca en `\"veterinary-v1\"` para habilitar el [Modo veterinario](https://www.assemblyai.com/docs/pre-recorded-audio/veterinary-mode) (beta), que mejora la precisión de la terminología veterinaria.\n\nIdiomas admitidos por el Modo médico: inglés (`en`), español (`es`), alemán (`de`), francés (`fr`). Si se utiliza `medical-v1` con un idioma no compatible, el parámetro se ignora y se devuelve una advertencia.\n"
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZQ.option.ZG9tYWlu.allowed-value.c3RyaW5nOm1lZGljYWwtdjE.display_name": {
           "source": "medical-v1",
           "message": "medical-v1"
+        },
+        "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZQ.option.ZG9tYWlu.allowed-value.c3RyaW5nOnZldGVyaW5hcnktdjE.display_name": {
+          "source": "veterinary-v1",
+          "message": "veterinary-v1"
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZQ.option.ZW50aXR5X2RldGVjdGlvbg.display_name": {
           "source": "Entity detection",
@@ -5848,12 +6240,12 @@
           "message": "Dar formato al texto"
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZQ.option.Zm9ybWF0X3RleHQ.short_desc": {
-          "source": "Enable [Text Formatting](https://www.assemblyai.com/docs/pre-recorded-audio),…",
-          "message": "Habilitar [Formato de texto](https://www.assemblyai.com/docs/pre-recorded-audio),…"
+          "source": "Enable…",
+          "message": "Habilitar…"
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZQ.option.Zm9ybWF0X3RleHQ.desc": {
-          "source": "Enable [Text Formatting](https://www.assemblyai.com/docs/pre-recorded-audio), can be true or false",
-          "message": "Habilitar [Formato de texto](https://www.assemblyai.com/docs/pre-recorded-audio), puede ser verdadero o falso"
+          "source": "Enable [Text Formatting](https://www.assemblyai.com/docs/pre-recorded-audio/formatting), can be true or false",
+          "message": "Habilitar [Formato de texto](https://www.assemblyai.com/docs/pre-recorded-audio/formatting), puede ser true o false"
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZQ.option.aWFiX2NhdGVnb3JpZXM.display_name": {
           "source": "Iab categories",
@@ -5876,8 +6268,8 @@
           "message": "Mejore la precisión con hasta 200 (para Universal-2) o 1000..."
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZQ.option.a2V5dGVybXNfcHJvbXB0.desc": {
-          "source": "Improve accuracy with up to 200 (for Universal-2) or 1000 (for Universal-3.5 Pro) domain-specific words or phrases (maximum 6 words per phrase). See [Keyterms Prompting](https://www.assemblyai.com/docs/pre-recorded-audio/universal-3-5-pro/prompting#keyterms-prompting) for more details.\n",
-          "message": "Mejore la precisión con hasta 200 (para Universal-2) o 1000 (para Universal-3.5 Pro) palabras o frases de dominio específico (máximo 6 palabras por frase). Consulte [Solicitud de términos clave](https://www.assemblyai.com/docs/pre-recorded-audio/universal-3-5-pro/prompting#keyterms-prompting) para obtener más detalles."
+          "source": "Improve accuracy with up to 200 (for Universal-2) or 1000 (for AssemblyAI-STT-3.7) domain-specific words or phrases (maximum 6 words per phrase). See [Keyterms Prompting](https://www.assemblyai.com/docs/pre-recorded-audio/prompting#keyterms-prompting) for more details.\n",
+          "message": "Mejore la precisión con hasta 200 (para Universal-2) o 1000 (para AssemblyAI-STT-3.7) palabras o frases de dominio específico (máximo 6 palabras por frase). Consulte [Indicación de términos clave](https://www.assemblyai.com/docs/pre-recorded-audio/prompting#keyterms-prompting) para obtener más detalles.\n"
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZQ.option.bGFuZ3VhZ2VfY29kZQ.display_name": {
           "source": "Language code",
@@ -5888,8 +6280,8 @@
           "message": "El idioma de su archivo de audio."
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZQ.option.bGFuZ3VhZ2VfY29kZQ.desc": {
-          "source": "The language of your audio file. Possible values are found in [Supported Languages](https://www.assemblyai.com/docs/pre-recorded-audio/supported-languages).\nIf you don't specify a language, it's detected automatically. Cannot be used together with `language_detection`.\n",
-          "message": "El idioma de su archivo de audio. Los valores posibles se encuentran en [Idiomas admitidos](https://www.assemblyai.com/docs/pre-recorded-audio/supported-languages).\nSi no especifica un idioma, se detecta automáticamente. No se puede utilizar junto con `language_detection`."
+          "source": "The language of your audio file. Possible values are found in [Supported Languages](https://www.assemblyai.com/docs/pre-recorded-audio/supported-languages).\nIf you don't specify a language, it's detected automatically. Can be used with `language_detection` set to `false`, but not with `language_detection` set to `true`.\n",
+          "message": "El idioma de su archivo de audio. Los valores posibles se encuentran en [Idiomas admitidos](https://www.assemblyai.com/docs/pre-recorded-audio/supported-languages).\nSi no especifica un idioma, se detecta automáticamente. Se puede utilizar con `language_detection` establecido en `false`, pero no con `language_detection` establecido en `true`.\n"
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZQ.option.bGFuZ3VhZ2VfY29kZQ.allowed-value.c3RyaW5nOmVu.display_name": {
           "source": "English (global)",
@@ -6308,8 +6700,8 @@
           "message": "Los códigos de idioma de su archivo de audio."
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZQ.option.bGFuZ3VhZ2VfY29kZXM.desc": {
-          "source": "The language codes of your audio file. Used for [Code switching](/speech-to-text/pre-recorded-audio/code-switching)\nOne of the values specified must be `en`.\n",
-          "message": "Los códigos de idioma de su archivo de audio. Se utiliza para [Cambio de código](/voz a texto/audio pregrabado/cambio de código)\nUno de los valores especificados debe ser `en`."
+          "source": "The language codes of your audio file. Used for [Code switching](https://www.assemblyai.com/docs/pre-recorded-audio/code-switching). On AssemblyAI-STT-3.7, accepts any number of supported languages, and English isn't required. On Universal-2, accepts at most two languages, and one of them must be `en`. Can't be used together with `language_code` or `language_detection`.\n",
+          "message": "Los códigos de idioma de su archivo de audio. Se usan para el [cambio de código](https://www.assemblyai.com/docs/pre-recorded-audio/code-switching). En AssemblyAI-STT-3.7, se acepta cualquier número de idiomas admitidos y el inglés no es obligatorio. En Universal-2, se aceptan como máximo dos idiomas y uno de ellos debe ser `en`. No se puede utilizar junto con `language_code` ni `language_detection`.\n"
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZQ.option.bGFuZ3VhZ2VfY29kZXM.allowed-value.c3RyaW5nOmVu.display_name": {
           "source": "English (global)",
@@ -6740,8 +7132,8 @@
           "message": "[Detección automática de idioma]…"
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZQ.option.bGFuZ3VhZ2VfZGV0ZWN0aW9u.desc": {
-          "source": "[Automatic language detection](https://www.assemblyai.com/docs/pre-recorded-audio/language-detection) identifies the spoken language and routes the request to the best model. It's applied automatically when you don't specify a `language_code`. Set to `false` only together with a `language_code`; disabling it without specifying a language returns an error.",
-          "message": "[Detección automática de idioma](https://www.assemblyai.com/docs/pre-recorded-audio/language-detection) identifica el idioma hablado y dirige la solicitud al mejor modelo. Se aplica automáticamente cuando no especifica un `language_code`. Establecido en `false` solo junto con `language_code`; deshabilitarlo sin especificar un idioma devuelve un error."
+          "source": "[Automatic language detection](https://www.assemblyai.com/docs/pre-recorded-audio/language-detection) identifies the spoken language. See [Model selection](https://www.assemblyai.com/docs/pre-recorded-audio/select-the-speech-model#transcribe-all-99-languages-by-combining-speech-models) for how requests are routed to a speech model. It's applied automatically when you don't specify a `language_code`. Set to `false` only together with a `language_code`; disabling it without specifying a language returns an error.",
+          "message": "La [detección automática de idioma](https://www.assemblyai.com/docs/pre-recorded-audio/language-detection) identifica el idioma hablado. Consulte [Selección de modelo](https://www.assemblyai.com/docs/pre-recorded-audio/select-the-speech-model#transcribe-all-99-languages-by-combining-speech-models) para saber cómo se enrutan las solicitudes a un modelo de voz. Se aplica automáticamente cuando no especifica un `language_code`. Establézcala en `false` solo junto con un `language_code`; deshabilitarla sin especificar un idioma devuelve un error."
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZQ.option.bGFuZ3VhZ2VfZGV0ZWN0aW9uX29wdGlvbnM.display_name": {
           "source": "Language detection options",
@@ -6760,12 +7152,12 @@
           "message": "Cambio de código"
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZQ.option.bGFuZ3VhZ2VfZGV0ZWN0aW9uX29wdGlvbnM.field.Y29kZV9zd2l0Y2hpbmc.short_desc": {
-          "source": "Whether [code switching](/speech-to-text/pre-recorded-audio/code-switching)…",
-          "message": "Ya sea [cambio de código](/voz a texto/audio pregrabado/cambio de código)…"
+          "source": "Detect changes between languages",
+          "message": "Detectar cambios entre idiomas"
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZQ.option.bGFuZ3VhZ2VfZGV0ZWN0aW9uX29wdGlvbnM.field.Y29kZV9zd2l0Y2hpbmc.desc": {
-          "source": "Whether [code switching](/speech-to-text/pre-recorded-audio/code-switching) should be detected.\n",
-          "message": "Si se debe detectar [cambio de código](/voz a texto/audio pregrabado/cambio de código)."
+          "source": "Whether [code switching](https://www.assemblyai.com/docs/pre-recorded-audio/code-switching) should be detected. Only supported on Universal-2. AssemblyAI-STT-3.7 code-switches natively, so this option doesn't apply to it.\n",
+          "message": "Si se debe detectar el [cambio de código](https://www.assemblyai.com/docs/pre-recorded-audio/code-switching). Solo compatible con Universal-2. AssemblyAI-STT-3.7 gestiona el cambio de código de forma nativa, por lo que esta opción no se le aplica.\n"
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZQ.option.bGFuZ3VhZ2VfZGV0ZWN0aW9uX29wdGlvbnM.field.Y29kZV9zd2l0Y2hpbmdfY29uZmlkZW5jZV90aHJlc2hvbGQ.display_name": {
           "source": "Code switching confidence threshold",
@@ -6776,8 +7168,8 @@
           "message": "El umbral de confianza para..."
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZQ.option.bGFuZ3VhZ2VfZGV0ZWN0aW9uX29wdGlvbnM.field.Y29kZV9zd2l0Y2hpbmdfY29uZmlkZW5jZV90aHJlc2hvbGQ.desc": {
-          "source": "The confidence threshold for [code switching](/speech-to-text/pre-recorded-audio/code-switching) detection. If the code switching confidence is below this threshold, the transcript will be processed in the language with the highest `language_detection_confidence` score.\n",
-          "message": "El umbral de confianza para la detección de [cambio de código](/voz a texto/audio pregrabado/cambio de código). Si la confianza del cambio de código está por debajo de este umbral, la transcripción se procesará en el idioma con la puntuación `language_detection_confidence` más alta."
+          "source": "The confidence threshold for [code switching](https://www.assemblyai.com/docs/pre-recorded-audio/code-switching) detection. If the code switching confidence is below this threshold, the transcript will be processed in the language with the highest `language_detection_confidence` score.\n",
+          "message": "El umbral de confianza para la detección del [cambio de código](https://www.assemblyai.com/docs/pre-recorded-audio/code-switching). Si la confianza del cambio de código está por debajo de este umbral, la transcripción se procesará en el idioma con la puntuación `language_detection_confidence` más alta.\n"
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZQ.option.bGFuZ3VhZ2VfZGV0ZWN0aW9uX29wdGlvbnM.field.ZXhwZWN0ZWRfbGFuZ3VhZ2Vz.display_name": {
           "source": "Expected languages",
@@ -6788,8 +7180,8 @@
           "message": "Lista de idiomas esperados en el archivo de audio"
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZQ.option.bGFuZ3VhZ2VfZGV0ZWN0aW9uX29wdGlvbnM.field.ZXhwZWN0ZWRfbGFuZ3VhZ2Vz.desc": {
-          "source": "List of languages expected in the audio file. Defaults to `[\"all\"]` when unspecified. See [Automatic Language Detection](https://www.assemblyai.com/docs/pre-recorded-audio/language-detection) for more details.",
-          "message": "Lista de idiomas esperados en el archivo de audio. El valor predeterminado es `[\"all\"]` cuando no se especifica. Consulte [Detección automática de idioma](https://www.assemblyai.com/docs/pre-recorded-audio/language-detection) para obtener más detalles."
+          "source": "List of languages expected in the audio file. Defaults to all supported languages except `cy`, `mi`, `tl`, `ms`, `nn`, `si`, `jw`, `yo`, and `sr`. Set to `[\"all\"]` to include them. See [Automatic Language Detection](https://www.assemblyai.com/docs/pre-recorded-audio/language-detection) for more details.",
+          "message": "Lista de idiomas esperados en el archivo de audio. El valor predeterminado son todos los idiomas admitidos excepto `cy`, `mi`, `tl`, `ms`, `nn`, `si`, `jw`, `yo` y `sr`. Establezca en `[\"all\"]` para incluirlos. Consulte [Detección automática de idioma](https://www.assemblyai.com/docs/pre-recorded-audio/language-detection) para obtener más detalles."
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZQ.option.bGFuZ3VhZ2VfZGV0ZWN0aW9uX29wdGlvbnM.field.ZmFsbGJhY2tfbGFuZ3VhZ2U.display_name": {
           "source": "Fallback language",
@@ -6800,8 +7192,8 @@
           "message": "Si el idioma detectado del archivo de audio no está en la lista de esperados…"
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZQ.option.bGFuZ3VhZ2VfZGV0ZWN0aW9uX29wdGlvbnM.field.ZmFsbGJhY2tfbGFuZ3VhZ2U.desc": {
-          "source": "If the detected language of the audio file is not in the list of expected languages, the `fallback_language` is used. Specify `[\"auto\"]` to let our model choose the fallback language from `expected_languages` with the highest confidence score. See [Automatic Language Detection](https://www.assemblyai.com/docs/pre-recorded-audio/language-detection) for more details.\n",
-          "message": "Si el idioma detectado del archivo de audio no está en la lista de idiomas esperados, se utiliza `fallback_language`. Especifique `[\"auto\"]` para permitir que nuestro modelo elija el idioma alternativo de `expected_languages` con el puntaje de confianza más alto. Consulte [Detección automática de idioma](https://www.assemblyai.com/docs/pre-recorded-audio/language-detection) para obtener más detalles."
+          "source": "If the detected language of the audio file is not in the list of expected languages, the `fallback_language` is used. Specify `\"auto\"` to let our model choose the fallback language from `expected_languages` with the highest confidence score. See [Automatic Language Detection](https://www.assemblyai.com/docs/pre-recorded-audio/language-detection) for more details.\n",
+          "message": "Si el idioma detectado del archivo de audio no está en la lista de idiomas esperados, se utiliza `fallback_language`. Especifique `\"auto\"` para permitir que nuestro modelo elija como idioma alternativo el de `expected_languages` con la puntuación de confianza más alta. Consulte [Detección automática de idioma](https://www.assemblyai.com/docs/pre-recorded-audio/language-detection) para obtener más detalles.\n"
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZQ.option.bGFuZ3VhZ2VfZGV0ZWN0aW9uX29wdGlvbnM.field.bG9jYWxpemF0aW9u.display_name": {
           "source": "Localization",
@@ -6856,8 +7248,8 @@
           "message": "Proporciona indicaciones en lenguaje natural de hasta 1500 palabras de contexto..."
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZQ.option.cHJvbXB0.desc": {
-          "source": "Provide natural language prompting of up to 1,500 words of contextual information to the model. See the [Prompting Guide](https://www.assemblyai.com/docs/pre-recorded-audio/prompting) for best practices.\n\nNote: This parameter is only supported for the Universal-3.5 Pro model.\n",
-          "message": "Proporcione indicaciones en lenguaje natural de hasta 1500 palabras de información contextual al modelo. Consulte la [Guía de indicaciones](https://www.assemblyai.com/docs/pre-recorded-audio/prompting) para conocer las mejores prácticas.\n\nNota: Este parámetro solo es compatible con el modelo Universal-3.5 Pro."
+          "source": "Provide natural language prompting of up to 1,500 words of contextual information to the model. See the [Prompting Guide](https://www.assemblyai.com/docs/pre-recorded-audio/prompting) for best practices.\n\nNote: This parameter is only supported for the AssemblyAI-STT-3.7 model.\n",
+          "message": "Proporcione al modelo indicaciones en lenguaje natural de hasta 1500 palabras de información contextual. Consulte la [Guía de indicaciones](https://www.assemblyai.com/docs/pre-recorded-audio/prompting) para conocer las mejores prácticas.\n\nNota: Este parámetro solo es compatible con el modelo AssemblyAI-STT-3.7.\n"
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZQ.option.cHVuY3R1YXRl.display_name": {
           "source": "Punctuate",
@@ -6868,8 +7260,8 @@
           "message": "Habilitar…"
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZQ.option.cHVuY3R1YXRl.desc": {
-          "source": "Enable [Automatic Punctuation](https://www.assemblyai.com/docs/pre-recorded-audio), can be true or false",
-          "message": "Habilitar [Puntuación automática](https://www.assemblyai.com/docs/pre-recorded-audio), puede ser verdadero o falso"
+          "source": "Enable [Automatic Punctuation](https://www.assemblyai.com/docs/pre-recorded-audio/formatting), can be true or false",
+          "message": "Habilitar [Puntuación automática](https://www.assemblyai.com/docs/pre-recorded-audio/formatting), puede ser true o false"
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZQ.option.cmVkYWN0X3BpaQ.display_name": {
           "source": "Redact PII",
@@ -7104,12 +7496,16 @@
           "message": "Opcional"
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZQ.option.c3BlZWNoX21vZGVscw.desc": {
-          "source": "Optional. List one or more speech models in priority order. Supported values: `universal-3-5-pro`, `universal-2`. If omitted, defaults to `[\"universal-3-5-pro\", \"universal-2\"]`. See [Model Selection](https://www.assemblyai.com/docs/pre-recorded-audio/select-the-speech-model) for available models and routing behavior.\n",
-          "message": "Opcional. Enumere uno o más modelos de voz en orden de prioridad. Valores admitidos: `universal-3-5-pro`, `universal-2`. Si se omite, el valor predeterminado es `[\"universal-3-5-pro\", \"universal-2\"]`. Consulte [Selección de modelo](https://www.assemblyai.com/docs/pre-recorded-audio/select-the-speech-model) para conocer los modelos disponibles y el comportamiento de enrutamiento."
+          "source": "Optional. List one or more speech models. For new accounts created on or after November 17, 2026, if omitted, defaults to `[\"assemblyai-stt-3-7\"]`. See [Model Selection](https://www.assemblyai.com/docs/pre-recorded-audio/select-the-speech-model) for available models and routing behavior.\n",
+          "message": "Opcional. Enumere uno o más modelos de voz. Para las cuentas nuevas creadas a partir del 17 de noviembre de 2026, si se omite, el valor predeterminado es `[\"assemblyai-stt-3-7\"]`. Consulte [Selección de modelo](https://www.assemblyai.com/docs/pre-recorded-audio/select-the-speech-model) para conocer los modelos disponibles y el comportamiento de enrutamiento.\n"
+        },
+        "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZQ.option.c3BlZWNoX21vZGVscw.allowed-value.c3RyaW5nOmFzc2VtYmx5YWktc3R0LTMtNw.display_name": {
+          "source": "AssemblyAI-STT-3.7",
+          "message": "AssemblyAI-STT-3.7"
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZQ.option.c3BlZWNoX21vZGVscw.allowed-value.c3RyaW5nOnVuaXZlcnNhbC0zLTUtcHJv.display_name": {
-          "source": "Universal-3.5 Pro",
-          "message": "Universal-3.5 Pro"
+          "source": "Universal-3.5 Pro (deprecated)",
+          "message": "Universal-3.5 Pro (obsoleto)"
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZQ.option.c3BlZWNoX21vZGVscw.allowed-value.c3RyaW5nOnVuaXZlcnNhbC0y.display_name": {
           "source": "Universal-2",
@@ -7444,12 +7840,12 @@
           "message": "Eliminar etiquetas de audio"
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZQ.option.cmVtb3ZlX2F1ZGlvX3RhZ3M.short_desc": {
-          "source": "Universal-3.5 Pro generates rich transcripts that can include inline…",
-          "message": "Universal-3.5 Pro genera transcripciones enriquecidas que pueden incluir en línea..."
+          "source": "AssemblyAI-STT-3.7 generates rich transcripts that can include inline…",
+          "message": "AssemblyAI-STT-3.7 genera transcripciones enriquecidas que pueden incluir en línea…"
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZQ.option.cmVtb3ZlX2F1ZGlvX3RhZ3M.desc": {
-          "source": "Universal-3.5 Pro generates rich transcripts that can include inline annotations such as audio event markers and speaker cues. Set to `\"all\"` to remove all inline annotations, or `\"speaker\"` to remove only speaker cues while keeping other annotations. By default, all inline annotations are removed.\n\nNote: This parameter is only supported for the Universal-3.5 Pro model.\n",
-          "message": "Universal-3.5 Pro genera transcripciones enriquecidas que pueden incluir anotaciones en línea, como marcadores de eventos de audio y señales de orador. Configúrelo en `\"all\"` para eliminar todas las anotaciones en línea, o `\"speaker\"` para eliminar solo las señales del hablante y mantener otras anotaciones. De forma predeterminada, se eliminan todas las anotaciones en línea.\n\nNota: Este parámetro solo es compatible con el modelo Universal-3.5 Pro."
+          "source": "AssemblyAI-STT-3.7 generates rich transcripts that can include inline annotations such as audio event markers and speaker cues. Set to `\"all\"` to remove all inline annotations, or `\"speaker\"` to remove only speaker cues while keeping other annotations. By default, all inline annotations are removed.\n\nNote: This parameter is only supported for the AssemblyAI-STT-3.7 model.\n",
+          "message": "AssemblyAI-STT-3.7 genera transcripciones enriquecidas que pueden incluir anotaciones en línea, como marcadores de eventos de audio y señales de hablante. Establezca en `\"all\"` para eliminar todas las anotaciones en línea, o en `\"speaker\"` para eliminar solo las señales de hablante y mantener las demás anotaciones. De forma predeterminada, se eliminan todas las anotaciones en línea.\n\nNota: Este parámetro solo es compatible con el modelo AssemblyAI-STT-3.7.\n"
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZQ.option.cmVtb3ZlX2F1ZGlvX3RhZ3M.allowed-value.c3RyaW5nOmFsbA.display_name": {
           "source": "all",
@@ -7468,8 +7864,8 @@
           "message": "Controlar la cantidad de aleatoriedad inyectada en la respuesta del modelo."
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZQ.option.dGVtcGVyYXR1cmU.desc": {
-          "source": "Control the amount of randomness injected into the model's response. See the [Prompting Guide](https://www.assemblyai.com/docs/pre-recorded-audio/prompting) for more details.\n\nNote: This parameter only takes effect on the Universal-3.5 Pro model.\n",
-          "message": "Controle la cantidad de aleatoriedad inyectada en la respuesta del modelo. Consulte la [Guía de indicaciones](https://www.assemblyai.com/docs/pre-recorded-audio/prompting) para obtener más detalles.\n\nNota: Este parámetro solo tiene efecto en el modelo Universal-3.5 Pro."
+          "source": "Control the amount of randomness injected into the model's response. See the [Prompting Guide](https://www.assemblyai.com/docs/pre-recorded-audio/prompting) for more details.\n\nNote: This parameter only takes effect on the AssemblyAI-STT-3.7 model.\n",
+          "message": "Controle la cantidad de aleatoriedad inyectada en la respuesta del modelo. Consulte la [Guía de indicaciones](https://www.assemblyai.com/docs/pre-recorded-audio/prompting) para obtener más detalles.\n\nNota: Este parámetro solo tiene efecto en el modelo AssemblyAI-STT-3.7.\n"
         },
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZQ.option.d2ViaG9va19hdXRoX2hlYWRlcl9uYW1l.display_name": {
           "source": "Webhook auth header name",
@@ -7566,22 +7962,6 @@
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZQ.option.dHJhbnNjcmlwdGlvbl90aW1lb3V0.desc": {
           "source": "Positive polling time budget. Defaults to 30 minutes. A timeout leaves the server job running; use its ID to retrieve or delete it.",
           "message": "Presupuesto positivo del tiempo de votación. El valor predeterminado es 30 minutos. Un tiempo de espera deja el trabajo del servidor en ejecución; utilice su ID para recuperarlo o eliminarlo."
-        },
-        "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXRyYW5zY3JpcHQ.option.c3BlZWNoX21vZGVs.allowed-value.c3RyaW5nOnVuaXZlcnNhbC0zLTUtcHJv.display_name": {
-          "source": "universal-3-5-pro",
-          "message": "universal-3-5-pro"
-        },
-        "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXRyYW5zY3JpcHQ.option.c3BlZWNoX21vZGVs.allowed-value.c3RyaW5nOnVuaXZlcnNhbC0y.display_name": {
-          "source": "universal-2",
-          "message": "universal-2"
-        },
-        "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZQ.option.c3BlZWNoX21vZGVs.allowed-value.c3RyaW5nOnVuaXZlcnNhbC0zLTUtcHJv.display_name": {
-          "source": "universal-3-5-pro",
-          "message": "universal-3-5-pro"
-        },
-        "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZQ.option.c3BlZWNoX21vZGVs.allowed-value.c3RyaW5nOnVuaXZlcnNhbC0y.display_name": {
-          "source": "universal-2",
-          "message": "universal-2"
         }
       }
     }

@@ -202,6 +202,7 @@ public class OpenAiDataProviderTest inherits QUnit::Test {
         addTestCase("response conversation context save", \responseConversationContextSaveTest());
         addTestCase("response conversation callback store", \responseConversationCallbackStoreTest());
         addTestCase("response stream events", \responseStreamEventsTest());
+        addTestCase("response stream context save with metadata", \responseStreamContextMetadataTest());
         addTestCase("response stream error", \responseStreamErrorTest());
         addTestCase("response stream timeouts", \responseStreamTimeoutTest());
         addTestCase("response action create", \responseActionCreateTest());
@@ -864,6 +865,54 @@ public class OpenAiDataProviderTest inherits QUnit::Test {
         assertEq("done", observer.events[2].type);
         assertEq(True, rest.last_stream_request.stream);
         assertEq("resp_stream", store.last_saved.previous_response_id);
+    }
+
+    #! The context saved from a stream has the IDs, strings, and the metadata, a hash (qore#10172)
+    responseStreamContextMetadataTest() {
+        checkModule();
+        FakeOpenAiRestClient rest();
+        OpenAiResponseStreamDataProvider prov(rest);
+        TestConversationStore store();
+        prov.setConversationContextStore(store);
+        rest.stream_events = (
+            <SseMessageInfo>{
+                "data": make_json({"type": "response.completed",
+                    "response": {"id": "resp_stream", "conversation": {"id": "conv_1"}}}),
+            },
+            <SseMessageInfo>{
+                "data": "[DONE]",
+            },
+        );
+
+        StreamObserver observer();
+        prov.registerObserver(observer);
+        prov.observersReady();
+        prov.doRequest({
+            "model": "gpt-4.1-mini",
+            "input": (
+                {
+                    "input_item": {
+                        "role": "user",
+                        "content": ({"type": "input_text", "text": "hello"},),
+                    },
+                },
+            ),
+            "conversation_key": "conv_meta",
+            "metadata": {"tenant": "t1"},
+        });
+        # the completed response, then the end of the stream or an error
+        observer.wait(2);
+        prov.stopEvents();
+
+        assertEq((), (map $1.error.err + ": " + $1.error.desc, observer.events, $1.type == "error"),
+            "no error event");
+        assertEq(("response.completed", "done"), (map $1.type, observer.events));
+        assertEq("conv_meta", store.last_save_key);
+        assertEq({
+            "previous_response_id": "resp_stream",
+            "conversation_id": "conv_1",
+            "metadata": {"tenant": "t1"},
+        }, store.last_saved);
     }
 
     responseStreamTimeoutTest() {

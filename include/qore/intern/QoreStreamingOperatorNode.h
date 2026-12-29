@@ -80,14 +80,14 @@ public:
             iterator_func(dynamic_cast<FunctionalOperator*>(source.getInternalNode())) {
     }
 
-    DLLLOCAL virtual QoreString* getAsString(bool& del, int foff, ExceptionSink* xsink) const;
-    DLLLOCAL virtual int getAsString(QoreString& str, int foff, ExceptionSink* xsink) const;
+    DLLLOCAL virtual QoreString* getAsString(bool& del, int foff, ExceptionSink* xsink) const override;
+    DLLLOCAL virtual int getAsString(QoreString& str, int foff, ExceptionSink* xsink) const override;
 
-    DLLLOCAL virtual const char* getTypeName() const {
+    DLLLOCAL virtual const char* getTypeName() const override {
         return getOperatorName();
     }
 
-    DLLLOCAL virtual QoreOperatorNode* copyBackground(ExceptionSink* xsink) const {
+    DLLLOCAL virtual QoreOperatorNode* copyBackground(ExceptionSink* xsink) const override {
         // the predicate is evaluated for each element with the operator's implicit arguments
         ValueHolder n_left(copy_value_and_resolve_lvar_refs_bound_implicit(left, xsink), xsink);
         if (*xsink) {
@@ -118,11 +118,16 @@ public:
         return static_cast<bool>(left);
     }
 
+    //! A lazy operator counts; the elements of the result of a terminal one are counted by the operator that takes them
+    DLLLOCAL virtual bool countsElements() const override {
+        return !isTerminal();
+    }
+
     DLLLOCAL virtual FunctionalOperatorInterface* getFunctionalIteratorImpl(FunctionalValueType& value_type,
-            ExceptionSink* xsink) const;
+            ExceptionSink* xsink) const override;
 
     //! The value of first, any, all or count is the result of the operator; see FunctionalOperator::singleIsResult()
-    DLLLOCAL virtual bool singleIsResult() const {
+    DLLLOCAL virtual bool singleIsResult() const override {
         return isTerminal();
     }
 
@@ -138,10 +143,10 @@ protected:
     const QoreTypeInfo* returnTypeInfo = nullptr;
     FunctionalOperator* iterator_func = nullptr;
 
-    DLLLOCAL virtual QoreValue evalImpl(bool& needs_deref, ExceptionSink* xsink) const;
-    DLLLOCAL virtual int parseInitImpl(QoreValue& val, QoreParseContext& parse_context);
+    DLLLOCAL virtual QoreValue evalImpl(bool& needs_deref, ExceptionSink* xsink) const override;
+    DLLLOCAL virtual int parseInitImpl(QoreValue& val, QoreParseContext& parse_context) override;
 
-    DLLLOCAL virtual const QoreTypeInfo* getTypeInfo() const {
+    DLLLOCAL virtual const QoreTypeInfo* getTypeInfo() const override {
         return returnTypeInfo;
     }
 
@@ -174,7 +179,8 @@ template <bool StrictBoolean>
 class QoreFunctionalStreamingOperator : public FunctionalOperatorInterface {
 public:
     DLLLOCAL QoreFunctionalStreamingOperator(const QoreStreamingOperatorNode* n_op, FunctionalOperatorInterface* n_f,
-            int64 n_limit = 0) : op(n_op), f(n_f), limit(n_limit) {
+            int64 n_limit = 0) : op(n_op), f(n_f), limit(n_limit),
+            counts(FunctionalOperator::mustCount(n_op->iterator_func)) {
     }
 
     DLLLOCAL ~QoreFunctionalStreamingOperator() {
@@ -196,8 +202,9 @@ private:
     size_t index = 0;
     bool initialized = false;
     bool done = false;
-    //! counts the elements taken from a source that is no operator, after the prefix that a drop operator skips
+    //! counts the elements if the source does not, after the prefix that a drop operator skips
     QoreElementCancelCheck cancel;
+    const bool counts;
 
     DLLLOCAL bool skipDropPrefix(ExceptionSink* xsink);
     DLLLOCAL bool predicateMatches(ValueOptionalRefHolder& iv, ExceptionSink* xsink);

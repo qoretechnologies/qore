@@ -148,6 +148,47 @@ to their public `HTTPCLIENT-TIMEOUT` error. Explicit Future cancellation still p
   - Callback dispatcher workers execute Qore callbacks; Queue waiters receive results through the result Queue.
   - `submit()` increments `submit_seq` under the lock before waking the I/O thread.
 
+- **Delivery threads of an application** (`AsyncSocketIo::ApplicationDelivery`,
+  `qlib/AsyncSocketIo/ApplicationDelivery.qc`)
+  - Code of an application that is called for an event (a message callback or observer of a `WebSocketClient`, an
+    observer of an `SseObservable`) can take any time, so it does not run on the callback workers: they serve every
+    client and server of the process.
+  - One `ThreadPool` for each application: the isolation domain of the sandbox, one for all sandboxes without a domain,
+    one for each Program of other code.  The two limits are constants of the class; there is no limit for all
+    applications together.
+  - The registry keeps the pool as long as the application has an object of the class or a delivery that has not ended.
+    A pool released with the last object would let an application that makes new clients while its callbacks run exceed
+    its limit.
+  - The threads of a pool that is not used any more are ended by a thread of the module (`endThreads()`): the thread
+    data of a delivery is released after the delivery has ended, and the code that deletes the last object (a callback
+    worker, or a thread that holds a lock) must not wait for a destructor of the application.  There is one such thread
+    for an application: a second pool made meanwhile is ended after the first, so an application that holds its old
+    threads has those of two pools at most.  At the end of the process, `stop()` waits for these threads, and pools
+    released later are ended by the releasing thread, as the static data of the module is destroyed then.
+  - The registry changes a pool through a capability of the module (`SandboxManager::createTrustedBuildCall()`): the
+    threads do not count against the thread limit of the sandbox whose client happens to be first.  Each change runs
+    in `defer_thread_cancel()`, as the capability does not lift the caller's limits: its time limit and interruption
+    cannot end a change halfway.  The delivery itself runs with the call context of the code that submitted it.
+  - A delivery that waits can be taken back.  The destructor of the client does so: with all threads of the application
+    in use, a destructor on another thread would otherwise wait until one of their callbacks returns.
+  - The destructor of a `WebSocketClient` on a thread that runs a delivery (`onDeliveryThread()`) waits for no other
+    callback: two callbacks that delete each other's client would otherwise wait for each other.  It can return while
+    another thread is in a section of the client, so each section keeps its mutex in a local variable.
+  - `SseObservable::stopEvents()` does wait for a running observer of its stream, on every thread: two observers must
+    not stop each other's stream.
+  - A pool made before `fork()` has no threads in the child: the registry forgets it there with the deliveries of the
+    parent, and makes a new one for the first delivery.
+  - A delivery task that wants to give way to others keeps the delivery slot of its connection or stream until the next
+    task is submitted, and goes on itself if the submission fails.
+  - At the end of the process, the module's `del` code ends the threads, also those of deliveries that follow each
+    other, until `MaxStopTime` has passed; it waits for a delivery that has begun without a limit.  The data of the
+    modules is destroyed after it, and a destructor can still connect a client: its deliveries get new threads.
+  - The callback of a raw frame stays on the callback workers: it decides on the frame for the operation.
+  - `SseObservable` has one delivery task at a time (`delivery_active`).  Its poll operation only asks for one
+    (`scheduleDrain()`), and never calls an observer; the task reads the queue of the stream (`drainEvents()`) and ends
+    the stream (`finishNotifier()`), also if the poll operation ended first (`pollEnded()`).  `stopEvents()` takes a
+    task back that has not begun and does its work, so that it needs no thread of the application.
+
 ### Logging is the one Qore call made on the I/O thread
 
 `AsyncIoControllerPriv::log()` runs on the I/O thread, and the logger it calls is a Qore object
@@ -1424,7 +1465,10 @@ HEADERS or DATA) and `QuicStreamInfo::fin_received` (set in `h3EndHeadersCallbac
   without `FIN` (`QuicSession::getStreamBodyIncompleteReason()`): the peer reset it, it was closed, or
   `shutdownStreamReads()` aborted the reads of all streams (`stream_data_aborted`). The close of the connection by the
   peer, by an error or by the idle timeout closes no stream: the read then ends the same way after the buffered data
-  (`QuicSession::isClosed()`), and the thread that sees the close wakes the readers (`notifyStreamData()`). A read
+  (`QuicSession::isClosed()`), and the thread that sees the close wakes the readers (`endReads()`). A close by the
+  server itself, by the operation of a listener that ends or after an error of one connection, ends the read on the
+  server in the same way (`{"ended_by": "server"}` and `{"ended_by": "connection"}` in the argument), whether the read
+  runs before or after the session is marked closed; a client's read raises `QUIC-ERROR` then. A read
   canceled for one stream with `cancelQuicStreamRead()` still returns a clean EOF, as documented: its caller knows it
   canceled the read and tells the cancel from the end of the body by its own state (`AbstractStreamRequest`'s
   `h3_body_aborted`). A dispatched stream stays in the session until its handler cleans it up, so a stream that is gone

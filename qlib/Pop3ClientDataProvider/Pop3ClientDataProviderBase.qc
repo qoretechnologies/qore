@@ -55,7 +55,6 @@ public class Pop3ClientDataProviderBase inherits AbstractDataProvider {
                 "short_desc": "Use the STLS command after connecting with insecure connections",
                 "type": AbstractDataProviderTypeMap."bool",
                 "desc": "Use the `STLS` command after connecting with insecure connections",
-                "sensitive": True,
             },
             "token": <DataProviderOptionInfo>{
                 "display_name": "Authorization token",
@@ -91,6 +90,8 @@ public class Pop3ClientDataProviderBase inherits AbstractDataProvider {
 
     #! Creates the object from constructor options
     constructor(*hash<auto> options, hash<string, hash<DataProviderOptionInfo>> con_opts = ConstructorOptions) {
+        # a borrower of the provider changes its public members only with data: the client is used for all users
+        SandboxManager::restrictBorrowedMemberChanges(self);
         checkOptions("CONSTRUCTOR-ERROR", con_opts, options);
         constructing = True;
         on_exit constructing = False;
@@ -99,6 +100,8 @@ public class Pop3ClientDataProviderBase inherits AbstractDataProvider {
 
     #! Creates the object from an POP3 connection
     constructor(Pop3Client pop3) {
+        # a borrower of the provider changes its public members only with data: the client is used for all users
+        SandboxManager::restrictBorrowedMemberChanges(self);
         self.pop3 = pop3;
     }
 

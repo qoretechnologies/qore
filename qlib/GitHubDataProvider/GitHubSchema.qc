@@ -68,9 +68,9 @@ public hashdecl GitHubSchemaProvenanceInfo {
 /** The schema is pruned to the exported operations and the transitive closure of everything they
     reference.
 
-    @section githubschema_size The Document Is 12.9 MB
+    @section githubschema_size The Document Is 14.7 MB
 
-    GitHub publishes one description covering its entire REST API - 808 paths - so parsing it on every
+    GitHub publishes one description covering its entire REST API - 858 paths - so parsing it on every
     data provider construction would be untenable.  That is what makes pruning load-bearing here rather
     than merely tidy: the committed artifact is a fraction of a percent of the document it came from.
 
@@ -90,13 +90,13 @@ public class GitHubSchema {
         #! Where the vendored schema came from
         const Provenance = <GitHubSchemaProvenanceInfo>{
             "source_url": "https://raw.githubusercontent.com/github/rest-api-description/main/descriptions/api.github.com/api.github.com.json",
-            "source_sha256": "80850db290cde4eb487e0efb587cf27f305e77b6bef96933ed8a09b5169d5b1d",
-            "source_size": 12920264,
-            "imported": 2026-08-10,
-            "source_paths": 808,
-            "source_operations": 1220,
-            "source_schemas": 969,
-            "source_webhooks": 270,
+            "source_sha256": "4dce9e1717057156657c7206ad42bff60f6ca1e6982a4525d75ad5fcc2f1ceb3",
+            "source_size": 14695085,
+            "imported": 2026-12-27,
+            "source_paths": 858,
+            "source_operations": 1307,
+            "source_schemas": 1027,
+            "source_webhooks": 278,
             "api_version": GitHubRestClient::GitHubRestClientBase::ApiVersion,
         };
 

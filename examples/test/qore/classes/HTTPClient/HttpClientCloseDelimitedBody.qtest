@@ -445,9 +445,10 @@ class HttpClientCloseDelimitedBodyTest inherits QUnit::Test {
             srv.stop();
         }
 
+        # the time also covers the connection, which can take longer than a second with TLS on a busy computer
         # 1. HTTPClient timeout message names the arrived response header and missing body length
         {
-            HTTPClient hc = makeClient(srv.getUrl(), tls, {"timeout": 400ms});
+            HTTPClient hc = makeClient(srv.getUrl(), tls, {"timeout": 3s});
             on_exit hc.disconnect();
 
             *hash<ExceptionInfo> ex;
@@ -469,7 +470,7 @@ class HttpClientCloseDelimitedBodyTest inherits QUnit::Test {
             hash<HttpClientIo::HttpClientConnectionManagerOptions> mopts = <HttpClientIo::HttpClientConnectionManagerOptions>{
                 "protocol": "h1",
                 "connect_timeout": 10s,
-                "request_timeout": 400ms,
+                "request_timeout": 3s,
                 "max_request_retries": 0,
             };
             if (tls) {

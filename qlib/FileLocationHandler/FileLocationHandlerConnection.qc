@@ -83,6 +83,7 @@ class FileLocationHandlerConnection inherits AbstractFileLocationHandler {
             "conn_rtopts": <FileHandlerOptionInfo>{
                 "type": "hash",
                 "desc": "runtime options passed to the connection when acquiring it",
+                "sensitive_entries_rule": "client-options",
             },
             "encoding": <FileHandlerOptionInfo>{
                 "type": "string",

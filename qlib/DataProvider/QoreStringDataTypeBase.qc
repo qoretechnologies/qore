@@ -72,11 +72,6 @@ public class QoreStringDataTypeBase inherits QoreDataType {
                 type.getName());
         }
 
-        # translations are done on string types if there are options that require string processing
-        if (options."string.encoding" || options."string.empty_to_nothing") {
-            remove base_type_hash{NT_STRING};
-        }
-
         custom_type_conversion = QoreStringDataTypeBase::hasCustomConversion(type);
     }
 
@@ -112,28 +107,67 @@ public class QoreStringDataTypeBase inherits QoreDataType {
         if (custom_type_conversion) {
             return QoreDataType::acceptsValue(value);
         }
-        if (exists value && value.typeCode() != NT_STRING && Priv::getFlexibleTypeHandling()) {
-            value = SuperSoftStringDataType::getStringValue(value);
-            checkConstraints(value);
-            return value;
-        }
-        if (exists value && value !== NULL) {
-            if (value.typeCode() != NT_STRING) {
-                if (!accept_type_hash_simple{value.type()}) {
-                    throw "TYPE-VALUE-ERROR", sprintf("value of type %y cannot be converted to type %y (val: %y)",
-                        value.type(), getName(), value);
+        if (exists value) {
+            # a string is the usual case, so it is tested first
+            if (value.typeCode() == NT_STRING) {
+                if (!options) {
+                    checkConstraints(value);
+                    return value;
                 }
-                # the string conversion of a float has nine significant digits, and that of a number can drop digits
+                if (options."string.encoding" && (value.encoding() != options."string.encoding")) {
+                    value = string(value, options."string.encoding");
+                }
+            } else {
+                if (exists Priv::FlexibleTypeSlot && SandboxManager::getScopedThreadValue(Priv::FlexibleTypeSlot)) {
+                    value = SuperSoftStringDataType::getStringValue(value);
+                    checkConstraints(value);
+                    return value;
+                }
+                # An accepted integer always produces nonempty text. Check the original type before
+                # converting so the normal encoding and constraints still apply.
+                if (value instanceof int && accept_type_hash_simple."int") {
+                    value = string(value, options."string.encoding");
+                    checkConstraints(value);
+                    return value;
+                }
+                if (value === NULL) {
+                    return QoreDataType::acceptsValue(value);
+                }
+                # Use the known acceptance key for each scalar. Float and number need a lossless
+                # representation before applying the output encoding.
                 switch (value.typeCode()) {
+                    case NT_BOOLEAN:
+                        if (!accept_type_hash_simple."bool") {
+                            rejectConversion(value);
+                        }
+                        break;
                     case NT_FLOAT:
+                        if (!accept_type_hash_simple."float") {
+                            rejectConversion(value);
+                        }
                         value = DataProvider::getFloatText(value);
                         break;
                     case NT_NUMBER:
+                        if (!accept_type_hash_simple."number") {
+                            rejectConversion(value);
+                        }
                         value = DataProvider::getExactNumberText(value);
                         break;
+                    case NT_DATE:
+                        if (!accept_type_hash_simple."date") {
+                            rejectConversion(value);
+                        }
+                        break;
+                    case NT_CHAR:
+                        if (!accept_type_hash_simple."char") {
+                            rejectConversion(value);
+                        }
+                        break;
+                    default:
+                        if (!accept_type_hash_simple{value.type()}) {
+                            rejectConversion(value);
+                        }
                 }
-                value = string(value, options."string.encoding");
-            } else if (options."string.encoding" && (value.encoding() != options."string.encoding")) {
                 value = string(value, options."string.encoding");
             }
             if (options."string.empty_to_nothing" && !value.val() && return_type_hash."nothing") {
@@ -143,6 +177,11 @@ public class QoreStringDataTypeBase inherits QoreDataType {
             return value;
         }
         return QoreDataType::acceptsValue(value);
+    }
+
+    private:internal rejectConversion(auto value) {
+        throw "TYPE-VALUE-ERROR", sprintf("value of type %y cannot be converted to type %y (val: %y)",
+            value.type(), getName(), value);
     }
 
     #! returns supported options
@@ -158,17 +197,38 @@ public class QoreStringDataTypeBase inherits QoreDataType {
         if (soft_type) {
             return self;
         }
-        return new QoreStringDataTypeBase(base_type_hash{NT_NOTHING} ? SoftStringOrNothingType : SoftStringType,
-            getOptions()).copyWithConstraints(constraints);
+        return keepNullOption(new QoreStringDataTypeBase(or_nothing_type ? SoftStringOrNothingType : SoftStringType,
+            getOptions())).copyWithConstraints(constraints);
     }
 
     #! sets the given option without any validation of the option
-    private setOptionInternal(string opt, auto value) {
-        if (opt == "string.encoding") {
-            # make sure the encoding is recognized and is the internal target encoding
-            options."string.encoding" = string("", options."string.encoding").encoding();
-        } else {
-            options{opt} = value;
+    private setOptionIntern(string opt, auto value) {
+        QoreDataType::setOptionIntern(opt, value);
+        switch (opt) {
+            # translations are done on string types if there are options that require string processing
+            case "string.encoding":
+            case "string.empty_to_nothing":
+                setBaseTypeDirect(!options."string.encoding".val() && !options."string.empty_to_nothing");
+                break;
+
+            # only string types support this option also if they are optional
+            case "qore.no_null":
+                if (or_nothing_type) {
+                    if (value) {
+                        refuseNull();
+                    } else {
+                        acceptNull();
+                    }
+                }
+                break;
+        }
+    }
+
+    #! Makes the type accept @ref null again, if its Qore type accepts it
+    private acceptNull() {
+        if (type.getAcceptTypeHash()."null") {
+            accept_type_hash."null" = accept_type_hash_simple."null" = True;
+            remove blacklist_type_hash{NT_NULL};
         }
     }
 }

@@ -944,7 +944,7 @@
           "message": "設為 'true' 允許 squash 合併提交使用拉取請求標題，或…"
         },
         "app.R2l0aHVi.action.cmVwb3MtdXBkYXRl.option.dXNlX3NxdWFzaF9wcl90aXRsZV9hc19kZWZhdWx0.desc": {
-          "source": "Either `true` to allow squash-merge commits to use pull request title, or `false` to use commit message. **This property is closing down. Please use `squash_merge_commit_title` instead.",
+          "source": "Either `true` to allow squash-merge commits to use pull request title, or `false` to use commit message. **This property is closing down. Please use `squash_merge_commit_title` instead.**",
           "message": "`true` 表示允許壓扁合併提交使用 Pull Request 標題，`false` 則表示使用提交訊息。**此屬性即將淘汰。請改用 `squash_merge_commit_title`。**"
         },
         "app.R2l0aHVi.action.cmVwb3MtdXBkYXRl.option.c3F1YXNoX21lcmdlX2NvbW1pdF90aXRsZQ.display_name": {
@@ -1988,7 +1988,7 @@
           "message": "設為 'true' 允許 squash 合併提交使用拉取請求標題，或…"
         },
         "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWluLW9yZw.option.dXNlX3NxdWFzaF9wcl90aXRsZV9hc19kZWZhdWx0.desc": {
-          "source": "Either `true` to allow squash-merge commits to use pull request title, or `false` to use commit message. **This property is closing down. Please use `squash_merge_commit_title` instead.",
+          "source": "Either `true` to allow squash-merge commits to use pull request title, or `false` to use commit message. **This property is closing down. Please use `squash_merge_commit_title` instead.**",
           "message": "`true` 表示允許壓扁合併提交使用 Pull Request 標題，`false` 則表示使用提交訊息。**此屬性即將淘汰。請改用 `squash_merge_commit_title`。**"
         },
         "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWluLW9yZw.option.c3F1YXNoX21lcmdlX2NvbW1pdF90aXRsZQ.display_name": {
@@ -2124,8 +2124,8 @@
           "message": "指定要傳回的存放庫類型"
         },
         "app.R2l0aHVi.action.cmVwb3MtbGlzdC1mb3Itb3Jn.option.dHlwZQ.desc": {
-          "source": "Specifies the types of repositories you want returned.",
-          "message": "指定要傳回的存放庫類型。"
+          "source": "Specifies the types of repositories you want returned.\n\n- `all`: All repositories the caller can access in the organization.\n- `public`: Public repositories.\n- `private`: Private repositories.\n- `forks`: Repositories that are forks of another repository.\n- `sources`: Repositories that are not forks.\n- `member`: Repositories that the authenticated user has access to through direct collaboration or organization permissions, such as team membership or organization ownership.\n\nThese filters can overlap. For example, a fork can be public or private, and either a fork or a source repository can be returned by `member`. Only one `type` value can be specified per request. All results are subject to the caller's access permissions.\n\nFor more information, see \"[Repository terminology](https://docs.github.com/repositories/creating-and-managing-repositories/about-repositories#repository-terminology).\"",
+          "message": "指定要傳回的儲存庫類型。\n\n- `all`：呼叫者在組織內可存取的所有儲存庫。\n- `public`：公開儲存庫。\n- `private`：私人儲存庫。\n- `forks`：從其他儲存庫分支而來的儲存庫。\n- `sources`：非分支的原始儲存庫。\n- `member`：已驗證的使用者透過直接協作或組織權限（如團隊成員或組織擁有者身分）可存取的儲存庫。\n\n這些篩選條件可能重疊。例如分支儲存庫可以是公開或私人儲存庫，`member` 也可能傳回分支或原始儲存庫。每個要求只能指定一個 `type` 值。所有結果都受呼叫者的存取權限限制。\n\n詳見[儲存庫術語](https://docs.github.com/repositories/creating-and-managing-repositories/about-repositories#repository-terminology)。"
         },
         "app.R2l0aHVi.action.cmVwb3MtbGlzdC1mb3Itb3Jn.option.dHlwZQ.allowed-value.c3RyaW5nOmFsbA.display_name": {
           "source": "all",
@@ -3024,8 +3024,8 @@
           "message": "以逗號分隔的 issue 欄位篩選條件清單，格式為 'field_slug:value'"
         },
         "app.R2l0aHVi.action.aXNzdWVzLWxpc3QtZm9yLXJlcG8.option.aXNzdWVfZmllbGRfdmFsdWVz.desc": {
-          "source": "A comma-separated list of issue field filters in `field_slug:value` format.\nOnly issues matching all specified field values are returned.\nRequires issue fields to be enabled for the repository. Issue fields are\nnot available for user-owned repositories, and field availability for\norganization-owned public repositories depends on the organization's\nvisibility settings. For example, `priority:Urgent,severity:High` filters\nissues where the `priority` field is `Urgent` AND the `severity` field is\n`High`.",
-          "message": "以逗號分隔的 issue 欄位篩選條件清單，格式為 `field_slug:value`。\n僅傳回符合所有指定欄位值的 issue。\n需要為儲存庫啟用 issue 欄位。Issue 欄位不適用於使用者擁有的儲存庫，而組織擁有的公開儲存庫的欄位可用性取決於組織的瀏覽權限設定。例如，`priority:Urgent,severity:High` 會篩選 `priority` 欄位為 `Urgent` 且 `severity` 欄位為 `High` 的 issue。"
+          "source": "A comma-separated list of issue field filters in `field_slug:value` format.\nOnly issues matching all specified field values are returned.\nRequires issue fields to be enabled for the repository. Supports both\nuser-owned and organization-owned repositories. Field availability depends\non the owner's issue field visibility settings and the caller's access.\nFor example, `priority:Urgent,severity:High` filters\nissues where the `priority` field is `Urgent` AND the `severity` field is\n`High`.",
+          "message": "以逗號分隔的議題欄位篩選條件，格式為 `field_slug:value`。只傳回符合所有指定欄位值的議題。儲存庫必須啟用議題欄位，支援使用者與組織擁有的儲存庫。可用欄位取決於擁有者的欄位可見度設定和呼叫者的權限。例如 `priority:Urgent,severity:High` 要求 `priority` 為 `Urgent`，且 `severity` 為 `High`。"
         },
         "app.R2l0aHVi.action.aXNzdWVzLWxpc3Q.display_name": {
           "source": "List my issues",
@@ -3380,8 +3380,8 @@
           "message": "要在此議題上設定的議題欄位值陣列"
         },
         "app.R2l0aHVi.action.aXNzdWVzLWNyZWF0ZQ.option.aXNzdWVfZmllbGRfdmFsdWVz.desc": {
-          "source": "An array of issue field values to set on this issue. Each field value must include the field ID and the value to set. Issue fields are only available for organization-owned repositories with the feature enabled. Field values are silently dropped otherwise.",
-          "message": "要在此議題上設定的議題欄位值陣列。每個欄位值必須包含欄位識別碼與要設定的值。議題欄位僅適用於已啟用該功能且由組織所擁有的存放庫。否則欄位值會被自動捨棄。"
+          "source": "An array of issue field values to set on this issue. Each field value must include the field ID and the value to set. Issue fields must be enabled for the repository owner. Field values are silently dropped otherwise.",
+          "message": "要為此議題設定的欄位值陣列。每項必須包含欄位 ID 和要設定的值。若儲存庫擁有者未啟用議題欄位，系統會直接捨棄這些值而不另行通知。"
         },
         "app.R2l0aHVi.action.aXNzdWVzLWNyZWF0ZQ.option.aXNzdWVfZmllbGRfdmFsdWVz.field.ZmllbGRfaWQ.display_name": {
           "source": "Field ID",
@@ -3700,12 +3700,12 @@
           "message": "重複 Issue ID"
         },
         "app.R2l0aHVi.action.aXNzdWVzLXVwZGF0ZQ.option.ZHVwbGljYXRlX2lzc3VlX2lk.short_desc": {
-          "source": "The ID of the issue to mark as the canonical duplicate when 'state_reason' is…",
-          "message": "當 'state_reason' 為… 時，標記為標準重複項目的議題 ID"
+          "source": "The ID of the issue that this issue duplicates, used when marking this issue…",
+          "message": "將此議題標記為重複時所對應的原始議題 ID…"
         },
         "app.R2l0aHVi.action.aXNzdWVzLXVwZGF0ZQ.option.ZHVwbGljYXRlX2lzc3VlX2lk.desc": {
-          "source": "The ID of the issue to mark as the canonical duplicate when `state_reason` is `duplicate`. The issue must exist and be accessible to the authenticated user. Ignored when `state_reason` is not `duplicate`.",
-          "message": "當 `state_reason` 為 `duplicate` 時，標記為規範重複項的 issue ID。該 issue 必須存在且已驗證使用者可存取。當 `state_reason` 不是 `duplicate` 時將忽略。"
+          "source": "The ID of the issue that this issue duplicates, used when marking this issue as a duplicate with `status: Duplicate` or `state_reason: duplicate`. The issue must exist and be accessible to the authenticated user.",
+          "message": "將此議題標記為重複時所對應的原始議題 ID，使用 `status: Duplicate` 或 `state_reason: duplicate` 標記。該議題必須存在且已驗證的使用者必須能存取。"
         },
         "app.R2l0aHVi.action.aXNzdWVzLXVwZGF0ZQ.option.aXNzdWVfZmllbGRfdmFsdWVz.display_name": {
           "source": "Issue field values",
@@ -6126,6 +6126,86 @@
         "app.R2l0aHVi.action.bmV3X2NvbW1pdF9jb21tZW50.desc": {
           "source": "Fires when a comment is made directly on a commit.\n\nThis is a comment on a **commit**, not on an issue or in a pull request review - those are separate GitHub events this application does not subscribe to. The delivery carries the `comment`, with the `commit_id` it is attached to and, for a comment on a diff line, the `path` and `position`.",
           "message": "當直接在 commit 上發表評論時觸發。\n\n這是在 **commit** 上的評論，而不是在 issue 或 pull request 審查中的評論 - 那些是此應用程式未訂閱的單獨 GitHub 事件。傳送內容帶有 `comment`，以及它所附加的 `commit_id`；對於 diff 行上的評論，還包含 `path` 和 `position`。"
+        },
+        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWZvci1hdXRoZW50aWNhdGVkLXVzZXI.option.aGFzaF9hbGdvcml0aG0.display_name": {
+          "source": "Hash algorithm",
+          "message": "雜湊演算法"
+        },
+        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWZvci1hdXRoZW50aWNhdGVkLXVzZXI.option.aGFzaF9hbGdvcml0aG0.short_desc": {
+          "source": "The hash algorithm to be used for this repository",
+          "message": "此儲存庫使用的雜湊演算法"
+        },
+        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWZvci1hdXRoZW50aWNhdGVkLXVzZXI.option.aGFzaF9hbGdvcml0aG0.desc": {
+          "source": "The hash algorithm to be used for this repository.  This value cannot be changed after repository creation.\n\n- `sha1` - Use the SHA-1 hash algorithm.\n- `sha256` - Use the SHA-256 hash algorithm, which requires Git 2.30 or newer.\n\n> [!NOTE]\n> Repositories with the SHA-256 hash algorithm are in preview and subject to change.",
+          "message": "此儲存庫使用的雜湊演算法。建立儲存庫後無法變更。\n\n- `sha1`：使用 SHA-1。\n- `sha256`：使用 SHA-256，需要 Git 2.30 或更新版本。\n\n> [!NOTE]\n> 使用 SHA-256 的儲存庫仍在預覽階段，日後可能變更。"
+        },
+        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWZvci1hdXRoZW50aWNhdGVkLXVzZXI.option.aGFzaF9hbGdvcml0aG0.allowed-value.c3RyaW5nOnNoYTE.display_name": {
+          "source": "sha1",
+          "message": "sha1"
+        },
+        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWZvci1hdXRoZW50aWNhdGVkLXVzZXI.option.aGFzaF9hbGdvcml0aG0.allowed-value.c3RyaW5nOnNoYTI1Ng.display_name": {
+          "source": "sha256",
+          "message": "sha256"
+        },
+        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWluLW9yZw.option.aGFzaF9hbGdvcml0aG0.display_name": {
+          "source": "Hash algorithm",
+          "message": "雜湊演算法"
+        },
+        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWluLW9yZw.option.aGFzaF9hbGdvcml0aG0.short_desc": {
+          "source": "The hash algorithm to be used for this repository",
+          "message": "此儲存庫使用的雜湊演算法"
+        },
+        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWluLW9yZw.option.aGFzaF9hbGdvcml0aG0.desc": {
+          "source": "The hash algorithm to be used for this repository.  This value cannot be changed after repository creation.\n\n- `sha1` - Use the SHA-1 hash algorithm.\n- `sha256` - Use the SHA-256 hash algorithm, which requires Git 2.30 or newer.\n\n> [!NOTE]\n> Repositories with the SHA-256 hash algorithm are in preview and subject to change.",
+          "message": "此儲存庫使用的雜湊演算法。建立儲存庫後無法變更。\n\n- `sha1`：使用 SHA-1。\n- `sha256`：使用 SHA-256，需要 Git 2.30 或更新版本。\n\n> [!NOTE]\n> 使用 SHA-256 的儲存庫仍在預覽階段，日後可能變更。"
+        },
+        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWluLW9yZw.option.aGFzaF9hbGdvcml0aG0.allowed-value.c3RyaW5nOnNoYTE.display_name": {
+          "source": "sha1",
+          "message": "sha1"
+        },
+        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWluLW9yZw.option.aGFzaF9hbGdvcml0aG0.allowed-value.c3RyaW5nOnNoYTI1Ng.display_name": {
+          "source": "sha256",
+          "message": "sha256"
+        },
+        "app.R2l0aHVi.action.cmVwb3MtbGlzdC1jb2xsYWJvcmF0b3Jz.option.cGVybWlzc2lvbg.allowed-value.c3RyaW5nOm1vZGVyYXRl.display_name": {
+          "source": "moderate",
+          "message": "moderate"
+        },
+        "app.R2l0aHVi.action.aXNzdWVzLWNyZWF0ZQ.option.c3RhdHVz.display_name": {
+          "source": "Status",
+          "message": "狀態"
+        },
+        "app.R2l0aHVi.action.aXNzdWVzLWNyZWF0ZQ.option.c3RhdHVz.short_desc": {
+          "source": "The initial status of the issue",
+          "message": "議題的初始狀態"
+        },
+        "app.R2l0aHVi.action.aXNzdWVzLWNyZWF0ZQ.option.c3RhdHVz.desc": {
+          "source": "The initial status of the issue. Can be `Draft`, `Backlog`, `Todo`, `In progress`, or `In review`. If omitted, the issue starts in `Backlog`. If you do not have permission to set the status, the supplied value is ignored and the issue starts in `Backlog`. Cannot be `null` or an empty string. Ignored when issue statuses aren't available in the repository. Issue statuses are in public preview and subject to change.",
+          "message": "議題的初始狀態。可選 `Draft`、`Backlog`、`Todo`、`In progress` 或 `In review`。省略時使用 `Backlog`。無權設定時會忽略指定值並採用 `Backlog`。不可為 `null` 或空字串。儲存庫不支援議題狀態時會忽略此值。此功能仍在公開預覽階段，日後可能變更。"
+        },
+        "app.R2l0aHVi.action.aXNzdWVzLWNyZWF0ZQ.option.cGFyZW50X2lzc3VlX2lk.display_name": {
+          "source": "Parent issue ID",
+          "message": "父議題 ID"
+        },
+        "app.R2l0aHVi.action.aXNzdWVzLWNyZWF0ZQ.option.cGFyZW50X2lzc3VlX2lk.short_desc": {
+          "source": "The id of the parent issue to add this issue to as a sub-issue",
+          "message": "要將此議題新增為子議題的父議題 ID"
+        },
+        "app.R2l0aHVi.action.aXNzdWVzLWNyZWF0ZQ.option.cGFyZW50X2lzc3VlX2lk.desc": {
+          "source": "The id of the parent issue to add this issue to as a sub-issue. _NOTE: Only users with triage access to both the parent issue's repository and this repository can set the parent issue._",
+          "message": "要將此議題新增為子議題的父議題 ID。_注意：只有對兩個儲存庫都有分類權限的使用者才能設定父議題。_"
+        },
+        "app.R2l0aHVi.action.aXNzdWVzLXVwZGF0ZQ.option.c3RhdHVz.display_name": {
+          "source": "Status",
+          "message": "狀態"
+        },
+        "app.R2l0aHVi.action.aXNzdWVzLXVwZGF0ZQ.option.c3RhdHVz.short_desc": {
+          "source": "The status to give the issue",
+          "message": "要指定給議題的狀態"
+        },
+        "app.R2l0aHVi.action.aXNzdWVzLXVwZGF0ZQ.option.c3RhdHVz.desc": {
+          "source": "The status to give the issue. Can be `Draft`, `Backlog`, `Todo`, `In progress`, `In review`, `Done`, `Not planned`, or `Duplicate`. If omitted, the current status is preserved unless `state` or `state_reason` changes. Setting a status also updates `state` and `state_reason` as needed. If provided, `state` and `state_reason` must be consistent with the requested status. Changing the status to `Duplicate` requires `duplicate_issue_id`. Cannot be `null` or an empty string. The status and other applied field changes are saved together. If the status cannot be saved, those field changes are rolled back. Ignored when issue statuses aren't available in the repository. Issue statuses are in public preview and subject to change.",
+          "message": "要指定給議題的狀態。可選 `Draft`、`Backlog`、`Todo`、`In progress`、`In review`、`Done`、`Not planned` 或 `Duplicate`。省略時保留目前狀態，除非 `state` 或 `state_reason` 改變。設定狀態也會視需要更新 `state` 和 `state_reason`。若有提供 `state` 和 `state_reason`，必須與要求的狀態一致。`Duplicate` 需要 `duplicate_issue_id`。不可為 `null` 或空字串。狀態與其他欄位變更會一併儲存。若狀態儲存失敗，其他變更也會復原。儲存庫不支援議題狀態時會忽略此值。此功能仍在公開預覽階段，日後可能變更。"
         }
       }
     }

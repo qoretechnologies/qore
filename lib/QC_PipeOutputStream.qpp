@@ -76,7 +76,7 @@ nothing PipeOutputStream::write(binary data) [flags=NAMED_ARGS] {
 
 //! Causes all operations on both pipe streams to wake up and throw an exception.
 /** Normally used from the background thread to report an error to the main thread.
-    @param exception_info the exception, must contain strings 'err' and 'desc'
+    @param exception_info the exception, must contain strings 'err' and 'desc'; its other values are not kept
  */
 nothing PipeOutputStream::reportError(hash exception_info) [flags=NAMED_ARGS] {
    os->reportError(exception_info);

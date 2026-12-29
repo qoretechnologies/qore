@@ -1,0 +1,72 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../TestInterpreter.qm
+
+%exec-class EdifactSchemaLoadExampleTest
+
+#! Runs the example program examples/edifact-schema-load.qr
+class EdifactSchemaLoadExampleTest inherits QUnit::Test {
+    constructor() : QUnit::Test("EdifactSchemaLoadExampleTest", "1.0", \ARGV) {
+        addTestCase("a release from its directory and from the cache", \testLoad());
+        addTestCase("missing options", \testMissingOptions());
+        set_return_value(main());
+    }
+
+    private static string quote(string s) {
+        return "'" + replace(s, "'", "'\\''") + "'";
+    }
+
+    #! Runs the example; returns \c rc: the exit code, and the text of \c out and \c err
+    private hash<auto> run(softlist<string> args) {
+        string root = realpath(get_script_dir() + "/../../../..");
+        # the example uses the modules of this source tree, and the binary modules that the test run was given
+        string module_dir = root + "/qlib";
+        if (ENV.QORE_MODULE_DIR) {
+            module_dir += ":" + ENV.QORE_MODULE_DIR;
+        }
+        TmpDir tmp();
+        int rc = system(sprintf("QORE_MODULE_DIR=%s %s %s %s > %s 2> %s", quote(module_dir),
+            quote(realpath(TestInterpreter::qore_interpreter())),
+            TestInterpreter::quoted_child_interpreter_options(get_script_path()),
+            (map quote($1), (root + "/examples/edifact-schema-load.qr",) + args).join(" "),
+            quote(tmp.path + "/out"), quote(tmp.path + "/err")));
+        return {
+            "rc": rc,
+            "out": File::readTextFile(tmp.path + "/out"),
+            "err": File::readTextFile(tmp.path + "/err"),
+        };
+    }
+
+    testLoad() {
+        TmpDir cache();
+        list<string> args = ("--release", "D01B", "--cache-dir", cache.path);
+
+        # nothing is in the cache yet
+        hash<auto> h = run(args + "--cache-only");
+        assertNeq(0, h.rc);
+        assertRegex("EDIFACT-CACHE-MISS", h.err);
+
+        h = run(args + ("--dir", realpath(get_script_dir()) + "/fixtures/D01B"));
+        assertEq(0, h.rc, h.err);
+        string loaded = "Loaded release D01B\nElements: 4, Composites: 2, Segments: 3, Messages: 4\n";
+        assertEq(loaded, h.out);
+
+        # the cache is enough now, without the directory
+        h = run(args + "--cache-only");
+        assertEq(0, h.rc, h.err);
+        assertEq(loaded, h.out);
+    }
+
+    testMissingOptions() {
+        foreach list<string> args in ((), ("--cache-only",), ("--release", "D01B")) {
+            hash<auto> h = run(args);
+            assertEq(1, h.rc, h.err);
+            assertRegex("^usage: ", h.out);
+        }
+    }
+}

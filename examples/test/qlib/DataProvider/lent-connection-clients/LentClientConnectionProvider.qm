@@ -1,0 +1,96 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#! Connection provider of LentConnectionClients.qtest
+
+/*  LentClientConnectionProvider.qm Copyright (C) 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%requires qore >= 3.0
+%modern
+
+%requires ConnectionProvider
+%requires A2aClient
+%requires McpClient
+
+module LentClientConnectionProvider {
+    version = "1.0";
+    desc = "connections with and without a client that they keep";
+    author = "Qore Technologies, s.r.o.";
+    license = "MIT";
+}
+
+#! An A2A connection that makes one client for all of its users
+public class KeepingA2aConnection inherits A2aClient::A2aConnection {
+    private {
+        *A2aClient::A2aClient client;
+    }
+
+    constructor(string name, string url) : A2aConnection(name, "test", url, {}) {
+    }
+
+    private A2aClient::A2aClient getImpl(bool connect = True, *hash<auto> rtopts) {
+        return client ?? (client = new A2aClient::A2aClient(url));
+    }
+}
+
+#! An MCP connection that makes one client for all of its users
+public class KeepingMcpConnection inherits McpClient::McpConnection {
+    private {
+        *McpClient::McpClient client;
+    }
+
+    constructor(string name, string url) : McpConnection(name, "test", url, {}) {
+    }
+
+    private McpClient::McpClient getImpl(bool connect = True, *hash<auto> rtopts) {
+        return client ?? (client = new McpClient::McpClient(url));
+    }
+}
+
+public class TestConnections {
+    private:internal {
+        static hash<string, ConnectionProvider::AbstractConnection> kept = {};
+    }
+
+    #! The connections that keep their client are made for the first user, and kept
+    static ConnectionProvider::AbstractConnection get(string name) {
+        switch (name) {
+            case "a2a":
+                return new A2aClient::A2aConnection(name, "test", getenv("LENT_TEST_A2A_URL"), {});
+            case "a2a-keeping":
+                return kept{name} ?? (kept{name} = new KeepingA2aConnection(name, "a2a://127.0.0.1:1/a2a"));
+            case "mcp-keeping":
+                return kept{name} ?? (kept{name} = new KeepingMcpConnection(name, "mcp://127.0.0.1:1/mcp"));
+        }
+        throw "TEST-ERROR", sprintf("unknown connection %y", name);
+    }
+}
+
+public ConnectionProvider::AbstractConnection sub get_mod_connection(string name) {
+    return TestConnections::get(name);
+}
+
+public *hash<string, ConnectionProvider::AbstractConnection> sub get_mod_connections() {
+}
+
+#! Every caller may use the connections of the test
+public bool sub get_mod_caller_scoped() {
+    return True;
+}

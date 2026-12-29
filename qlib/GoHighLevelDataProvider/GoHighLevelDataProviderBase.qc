@@ -51,6 +51,7 @@ public class GoHighLevelDataProviderBase inherits DataProvider::AbstractDataProv
                 "type": AbstractDataProviderType::get(AutoHashType),
                 "desc": "Options for creating a `GoHighLevelRestClientIo` object if one is not provided "
                     "directly",
+                "sensitive_entries": SensitiveOptionEntries::ClientOptionEntries,
             },
         };
     }

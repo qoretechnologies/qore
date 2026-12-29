@@ -48,8 +48,8 @@
           "message": "傳送訊息給代理"
         },
         "app.QTJB.action.c2VuZC1tZXNzYWdl.desc": {
-          "source": "Send a message to the A2A agent and get back a task",
-          "message": "傳送訊息給 A2A 代理並取得任務"
+          "source": "Send a message to the A2A agent and get back its answer: a task, or a message from an agent that answers without a task",
+          "message": "傳送訊息給 A2A 代理並取得其回應：任務，或是由不建立任務即回應的代理所傳回的訊息"
         },
         "app.QTJB.action.c2VuZC1tZXNzYWdl.option.cm9sZQ.display_name": {
           "source": "Role",
@@ -96,8 +96,8 @@
           "message": "訊息部分"
         },
         "app.QTJB.action.c2VuZC1tZXNzYWdl.option.cGFydHM.desc": {
-          "source": "List of message parts (text, file, or data).\n\nEach part is a hash with a `type` key:\n- `text`: `{\"type\": \"text\", \"text\": \"Hello\"}`\n- `file`: `{\"type\": \"file\", \"file\": {\"name\": \"doc.pdf\", \"uri\": \"...\"}}`\n- `data`: `{\"type\": \"data\", \"data\": {\"key\": \"value\"}}`",
-          "message": "訊息部分的清單（文字、檔案或資料）。\n\n每個部分都是帶有 `type` 鍵的雜湊：\n- `text`: `{\"type\": \"text\", \"text\": \"Hello\"}`\n- `file`: `{\"type\": \"file\", \"file\": {\"name\": \"doc.pdf\", \"uri\": \"...\"}}`\n- `data`: `{\"type\": \"data\", \"data\": {\"key\": \"value\"}}`"
+          "source": "List of message parts (text, file, or data).\n\nEach part is a hash with a `kind` key:\n- `text`: `{\"kind\": \"text\", \"text\": \"Hello\"}`\n- `file`: `{\"kind\": \"file\", \"file\": {\"name\": \"doc.pdf\", \"uri\": \"...\"}}`\n- `data`: `{\"kind\": \"data\", \"data\": {\"key\": \"value\"}}`",
+          "message": "訊息部分的清單（文字、檔案或資料）。\n\n每個部分都是帶有 `kind` 鍵的雜湊：\n- `text`: `{\"kind\": \"text\", \"text\": \"Hello\"}`\n- `file`: `{\"kind\": \"file\", \"file\": {\"name\": \"doc.pdf\", \"uri\": \"...\"}}`\n- `data`: `{\"kind\": \"data\", \"data\": {\"key\": \"value\"}}`"
         },
         "app.QTJB.action.c2VuZC1tZXNzYWdl.option.bWVzc2FnZUlk.display_name": {
           "source": "Message ID",

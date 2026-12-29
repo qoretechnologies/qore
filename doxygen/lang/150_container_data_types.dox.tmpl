@@ -243,7 +243,7 @@ list<*float> boxed = scores.toList();
     Use \c buffer<T>::sized(size) to allocate a zero-filled buffer and \c buffer<T>::filled(size, value) to allocate
     a buffer initialized with a repeated value.  \c size must be a non-negative \c int, and \c value must be
     assignable to the buffer's element type; for example \c buffer<int8>::filled(10, 1000) raises a
-    \c BUFFER-RANGE-ERROR.
+    \c BUFFER-RANGE-ERROR.  A buffer whose size cannot be addressed is refused with \c BUFFER-SIZE-ERROR.
 
     @par Slicing and Conversion:
     Buffers support list-style inclusive range slicing, zero-copy views, and explicit conversion to and from lists:
@@ -705,6 +705,16 @@ hash<string, int> h(("key1": 2, "key2": 3));
     This type is supported at parse-time and at runtime; to convert such values to an untyped hash, assign it
     to a @ref hash_type "hash" lvalue, use @ref cast "cast<hash>(...)" on the value, or call the @ref Qore::hash() "hash()" function on the value.  Each of these options can be used to convert a type-safe hash to an untyped hash.
 
+    @anchor hash_complex_types_literals
+    The value type of a hash literal is the common type of its values.  As @ref foldl "foldl" and @ref foldr "foldr"
+    give no value for an empty list, a literal with such a value has an "or nothing" value type: with \c l of type
+    <tt>list&lt;int&gt;</tt>, the literal <tt>{"sum": (foldl $1 + $2, l)}</tt> has the type
+    <tt>hash&lt;string, *int&gt;</tt>, and a call with it selects a variant with a parameter of that type before one
+    with a <tt>hash&lt;string, int&gt;</tt> parameter (see @ref overloading).
+    The same applies to a value of the @ref conditional_operator "?:" operator with a fold as one of its results, and to
+    a sum, difference or product of a fold and another operand that can have no value either, such as a second fold, a
+    variable or a member of an object or a hash.
+
     @see @ref hash_complex_type
 
     @par Pseudo Class for Type Hash:
@@ -1012,11 +1022,12 @@ sub test() {
     it makes, finds the thread's stack limit reached, the limit is lowered by 32 KB, a slice of the stack reserved below
     it, until that destructor returns; the destructor, every call that it makes and the destructors of the objects that
     it releases run against the lower limit.  A destructor that recurses raises \c STACK-LIMIT-EXCEEDED at the lower
-    limit, and once the slice is used up, a destructor that cannot start raises \c STACK-LIMIT-EXCEEDED, which is
-    chained to the exception being raised.  The limit of a
-    @ref sandbox_stack_limit "sandbox stack size limit" is never lowered: in a call into a sandbox with a stack size
-    limit, a destructor that cannot start within the sandbox's limit does not run, also that of an object of trusted
-    code that the sandboxed code releases (qore#6861).
+    limit, and once the slice is used up, a destructor written in %Qore that cannot start raises
+    \c STACK-LIMIT-EXCEEDED, which is chained to the exception being raised.  In a call into a sandbox with a
+    @ref sandbox_stack_limit "stack size limit", the sandbox's limit is lowered in the same way, but never beyond that
+    of another call.  The destructor of a builtin class, such as @ref Qore::Thread::AutoLock "AutoLock", is called at
+    any limit, unless the object belongs to another %Program whose thread entry code, which must run first, cannot run
+    there (qore#6861).
 
     The following affect objects' scope:
     - external references to the object: an object's automatic scope is prolonged as long as the object has valid external references

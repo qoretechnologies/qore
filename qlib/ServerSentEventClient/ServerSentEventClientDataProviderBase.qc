@@ -77,6 +77,7 @@ public class ServerSentEventClientDataProviderBase inherits DataProvider::Abstra
                 "short_desc": "HTTP headers to send in the request",
                 "type": AbstractDataProviderTypeMap."hash",
                 "desc": "HTTP headers to add in the initial connection request",
+                "sensitive_entries": SensitiveOptionEntries::HttpHeaderEntries,
             },
             "http_version": <DataProviderOptionInfo>{
                 "display_name": "HTTP version",
@@ -141,6 +142,7 @@ public class ServerSentEventClientDataProviderBase inherits DataProvider::Abstra
                 "short_desc": "The HTTP proxy to use",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "The proxy URL to use",
+                "sensitive": True,
             },
             "reconnect": <DataProviderOptionInfo>{
                 "display_name": "Reconnect?",

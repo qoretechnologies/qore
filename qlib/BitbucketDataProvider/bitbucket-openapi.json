@@ -285,7 +285,7 @@
         "tags": [
           "Repositories"
         ],
-        "description": "Creates a new repository.\n\nNote: In order to set the project for the newly created repository,\npass in either the project key or the project UUID as part of the\nrequest body as shown in the examples below:\n\n```\n$ curl -X POST -H \"Content-Type: application/json\" -d '{\n    \"scm\": \"git\",\n    \"project\": {\n        \"key\": \"MARS\"\n    }\n}' https://api.bitbucket.org/2.0/repositories/teamsinspace/hablanding\n```\n\nor\n\n```\n$ curl -X POST -H \"Content-Type: application/json\" -d '{\n    \"scm\": \"git\",\n    \"project\": {\n        \"key\": \"{ba516952-992a-4c2d-acbd-17d502922f96}\"\n    }\n}' https://api.bitbucket.org/2.0/repositories/teamsinspace/hablanding\n```\n\nThe project must be assigned for all repositories. If the project is not provided,\nthe repository is automatically assigned to the oldest project in the workspace.\n\nNote: In the examples above, the workspace ID `teamsinspace`,\nand/or the repository name `hablanding` can be replaced by UUIDs.",
+        "description": "Creates a new repository.\n\nNote: In order to set the project for the newly created repository,\npass in either the project key or the project UUID as part of the\nrequest body as shown in the examples below:\n\n```\n$ curl -X POST -H \"Content-Type: application/json\" -d '{\n    \"scm\": \"git\",\n    \"project\": {\n        \"key\": \"MARS\"\n    }\n}' https://api.bitbucket.org/2.0/repositories/teamsinspace/hablanding\n```\n\nor\n\n```\n$ curl -X POST -H \"Content-Type: application/json\" -d '{\n    \"scm\": \"git\",\n    \"project\": {\n        \"key\": \"{ba516952-992a-4c2d-acbd-17d502922f96}\"\n    }\n}' https://api.bitbucket.org/2.0/repositories/teamsinspace/hablanding\n```\n\nThe project must be assigned for all repositories. If the project is not provided,\nthe repository is automatically assigned to the oldest project in the workspace.\n\nNote: In order to require signed commits for the newly created repository,\npass in `enforced_signed_commits` as part of the request body as shown in\nthe example below. This requires the workspace to be on a Premium plan.\nCannot be disabled while the setting is enforced at the project or\nworkspace level.\n\n```\n$ curl -X POST -H \"Content-Type: application/json\" -d '{\n    \"enforced_signed_commits\": true\n}' https://api.bitbucket.org/2.0/repositories/teamsinspace/hablanding\n```\n\nNote: In the examples above, the workspace ID `teamsinspace`,\nand/or the repository name `hablanding` can be replaced by UUIDs.",
         "summary": "Create a repository",
         "responses": {
           "200": {
@@ -299,7 +299,7 @@
             }
           },
           "400": {
-            "description": "If the input document was invalid, or if the caller lacks the privilege to create repositories under the targeted account.",
+            "description": "If the input document was invalid, if the caller lacks the privilege to create repositories under the targeted account, or if `enforced_signed_commits` cannot be changed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -360,7 +360,7 @@
         "tags": [
           "Repositories"
         ],
-        "description": "Since this endpoint can be used to both update and to create a\nrepository, the request body depends on the intent.\n\n#### Creation\n\nSee the POST documentation for the repository endpoint for an example\nof the request body.\n\n#### Update\n\nNote: Changing the `name` of the repository will cause the location to\nbe changed. This is because the URL of the repo is derived from the\nname (a process called slugification). In such a scenario, it is\npossible for the request to fail if the newly created slug conflicts\nwith an existing repository's slug. But if there is no conflict,\nthe new location will be returned in the `Location` header of the\nresponse.",
+        "description": "Since this endpoint can be used to both update and to create a\nrepository, the request body depends on the intent.\n\n#### Creation\n\nSee the POST documentation for the repository endpoint for an example\nof the request body.\n\n#### Update\n\nNote: Changing the `name` of the repository will cause the location to\nbe changed. This is because the URL of the repo is derived from the\nname (a process called slugification). In such a scenario, it is\npossible for the request to fail if the newly created slug conflicts\nwith an existing repository's slug. But if there is no conflict,\nthe new location will be returned in the `Location` header of the\nresponse.\n\nNote: Changing the `enforced_signed_commits` setting requires the workspace\nto be on a Premium plan. Cannot be disabled while the setting is enforced\nat the project or workspace level.",
         "summary": "Update a repository",
         "responses": {
           "200": {
@@ -400,7 +400,7 @@
             }
           },
           "400": {
-            "description": "If the input document was invalid, or if the caller lacks the privilege to create repositories under the targeted account.",
+            "description": "If the input document was invalid, if the caller lacks the privilege to create repositories under the targeted account, or if `enforced_signed_commits` cannot be changed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -891,7 +891,7 @@
         "tags": [
           "Commits"
         ],
-        "description": "Creates new comment on the specified commit.\n\nTo post a reply to an existing comment, include the `parent.id` field:\n\n```\n$ curl https://api.bitbucket.org/2.0/repositories/atlassian/prlinks/commit/db9ba1e031d07a02603eae0e559a7adc010257fc/comments/ \\\n  -X POST -u evzijst \\\n  -H 'Content-Type: application/json' \\\n  -d '{\"content\": {\"raw\": \"One more thing!\"},\n       \"parent\": {\"id\": 5728901}}'\n```",
+        "description": "Creates new comment on the specified commit.\n\nTo post a reply to an existing comment, include the `parent.id` field:\n\n```\n$ curl https://api.bitbucket.org/2.0/repositories/my-workspace/my-repository/commit/db9ba1e031d07a02603eae0e559a7adc010257fc/comments/ \\\n  -X POST -u jdoe \\\n  -H 'Content-Type: application/json' \\\n  -d '{\"content\": {\"raw\": \"One more thing!\"},\n       \"parent\": {\"id\": 5728901}}'\n```",
         "summary": "Create comment for a commit",
         "responses": {
           "201": {
@@ -2331,200 +2331,6 @@
         }
       ]
     },
-    "/teams/{username}/search/code": {
-      "get": {
-        "tags": [
-          "Search"
-        ],
-        "deprecated": true,
-        "summary": "Search for code in a team's repositories",
-        "description": "This API will be deprecated on November 1, 2026.\n\nSearch for code in the repositories of the specified team.\n\nNote that searches can match in the file's text (`content_matches`),\nthe path (`path_matches`), or both.\n\nYou can use the same syntax for the search query as in the UI.\nE.g. to search for \"foo\" only within the repository \"demo\",\nuse the query parameter `search_query=foo+repo:demo`.\n\nSimilar to other APIs, you can request more fields using a\n`fields` query parameter. E.g. to get some more information about\nthe repository of matched files, use the query parameter\n`search_query=foo&fields=%2Bvalues.file.commit.repository`\n(the `%2B` is a URL-encoded `+`).\n\nTry `fields=%2Bvalues.*.*.*.*` to get an idea what's possible.\n",
-        "operationId": "searchTeam",
-        "parameters": [
-          {
-            "name": "username",
-            "in": "path",
-            "description": "The account to search in; either the username or the UUID in curly braces",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "search_query",
-            "in": "query",
-            "description": "The search query",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "page",
-            "in": "query",
-            "description": "Which page of the search results to retrieve",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "format": "int32",
-              "default": 1
-            }
-          },
-          {
-            "name": "pagelen",
-            "in": "query",
-            "description": "How many search results to retrieve per page",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "format": "int32",
-              "default": 10
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful search",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/search_result_page"
-                },
-                "examples": {
-                  "response": {
-                    "value": {
-                      "size": 1,
-                      "page": 1,
-                      "pagelen": 10,
-                      "query_substituted": false,
-                      "values": [
-                        {
-                          "type": "code_search_result",
-                          "content_match_count": 2,
-                          "content_matches": [
-                            {
-                              "lines": [
-                                {
-                                  "line": 2,
-                                  "segments": []
-                                },
-                                {
-                                  "line": 3,
-                                  "segments": [
-                                    {
-                                      "text": "def "
-                                    },
-                                    {
-                                      "text": "foo",
-                                      "match": true
-                                    },
-                                    {
-                                      "text": "():"
-                                    }
-                                  ]
-                                },
-                                {
-                                  "line": 4,
-                                  "segments": [
-                                    {
-                                      "text": "    print(\"snek\")"
-                                    }
-                                  ]
-                                },
-                                {
-                                  "line": 5,
-                                  "segments": []
-                                }
-                              ]
-                            }
-                          ],
-                          "path_matches": [
-                            {
-                              "text": "src/"
-                            },
-                            {
-                              "text": "foo",
-                              "match": true
-                            },
-                            {
-                              "text": ".py"
-                            }
-                          ],
-                          "file": {
-                            "path": "src/foo.py",
-                            "type": "commit_file",
-                            "links": {
-                              "self": {
-                                "href": "https://api.bitbucket.org/2.0/repositories/my-workspace/demo/src/ad6964b5fe2880dbd9ddcad1c89000f1dbcbc24b/src/foo.py"
-                              }
-                            }
-                          }
-                        }
-                      ]
-                    }
-                  }
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "If the search request was invalid due to one of the\nfollowing reasons:\n\n* the specified type of target account doesn''t match the actual\naccount type;\n\n* malformed pagination properties;\n\n* missing or malformed search query, in the latter case an error\nkey will be returned in `error.data.key` property.\n",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/error"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Search is not enabled for the requested team, navigate to [https://bitbucket.org/search](https://bitbucket.org/search) to turn it on",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/error"
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "Too many requests, try again later",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/error"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "oauth2": [
-              "repository"
-            ]
-          },
-          {
-            "basic": []
-          },
-          {
-            "api_key": []
-          }
-        ],
-        "x-atlassian-oauth2-scopes": [
-          {
-            "state": "Current",
-            "scheme": "oauth2",
-            "scopes": [
-              "read:repository:bitbucket"
-            ]
-          }
-        ],
-        "x-atlassian-auth-types": [
-          "api-token"
-        ]
-      }
-    },
     "/user/workspaces": {
       "get": {
         "tags": [
@@ -2662,200 +2468,6 @@
       },
       "parameters": []
     },
-    "/users/{selected_user}/search/code": {
-      "get": {
-        "tags": [
-          "Search"
-        ],
-        "deprecated": true,
-        "summary": "Search for code in a user's repositories",
-        "description": "This API will be deprecated on November 1, 2026.\n\nSearch for code in the repositories of the specified user.\n\nNote that searches can match in the file's text (`content_matches`),\nthe path (`path_matches`), or both.\n\nYou can use the same syntax for the search query as in the UI.\nE.g. to search for \"foo\" only within the repository \"demo\",\nuse the query parameter `search_query=foo+repo:demo`.\n\nSimilar to other APIs, you can request more fields using a\n`fields` query parameter. E.g. to get some more information about\nthe repository of matched files, use the query parameter\n`search_query=foo&fields=%2Bvalues.file.commit.repository`\n(the `%2B` is a URL-encoded `+`).\n",
-        "operationId": "searchAccount",
-        "parameters": [
-          {
-            "name": "selected_user",
-            "in": "path",
-            "description": "Either the UUID of the account surrounded by curly-braces, for example `{account UUID}`, OR an Atlassian Account ID.",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "search_query",
-            "in": "query",
-            "description": "The search query",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "page",
-            "in": "query",
-            "description": "Which page of the search results to retrieve",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "format": "int32",
-              "default": 1
-            }
-          },
-          {
-            "name": "pagelen",
-            "in": "query",
-            "description": "How many search results to retrieve per page",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "format": "int32",
-              "default": 10
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful search",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/search_result_page"
-                },
-                "examples": {
-                  "response": {
-                    "value": {
-                      "size": 1,
-                      "page": 1,
-                      "pagelen": 10,
-                      "query_substituted": false,
-                      "values": [
-                        {
-                          "type": "code_search_result",
-                          "content_match_count": 2,
-                          "content_matches": [
-                            {
-                              "lines": [
-                                {
-                                  "line": 2,
-                                  "segments": []
-                                },
-                                {
-                                  "line": 3,
-                                  "segments": [
-                                    {
-                                      "text": "def "
-                                    },
-                                    {
-                                      "text": "foo",
-                                      "match": true
-                                    },
-                                    {
-                                      "text": "():"
-                                    }
-                                  ]
-                                },
-                                {
-                                  "line": 4,
-                                  "segments": [
-                                    {
-                                      "text": "    print(\"snek\")"
-                                    }
-                                  ]
-                                },
-                                {
-                                  "line": 5,
-                                  "segments": []
-                                }
-                              ]
-                            }
-                          ],
-                          "path_matches": [
-                            {
-                              "text": "src/"
-                            },
-                            {
-                              "text": "foo",
-                              "match": true
-                            },
-                            {
-                              "text": ".py"
-                            }
-                          ],
-                          "file": {
-                            "path": "src/foo.py",
-                            "type": "commit_file",
-                            "links": {
-                              "self": {
-                                "href": "https://api.bitbucket.org/2.0/repositories/my-workspace/demo/src/ad6964b5fe2880dbd9ddcad1c89000f1dbcbc24b/src/foo.py"
-                              }
-                            }
-                          }
-                        }
-                      ]
-                    }
-                  }
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "If the search request was invalid due to one of the\nfollowing reasons:\n\n* the specified type of target account doesn''t match the actual\naccount type;\n\n* malformed pagination properties;\n\n* missing or malformed search query, in the latter case an error\nkey will be returned in `error.data.key` property.\n",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/error"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Search is not enabled for the requested user, navigate to [https://bitbucket.org/search](https://bitbucket.org/search) to turn it on",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/error"
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "Too many requests, try again later",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/error"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "oauth2": [
-              "repository"
-            ]
-          },
-          {
-            "basic": []
-          },
-          {
-            "api_key": []
-          }
-        ],
-        "x-atlassian-oauth2-scopes": [
-          {
-            "state": "Current",
-            "scheme": "oauth2",
-            "scopes": [
-              "read:repository:bitbucket"
-            ]
-          }
-        ],
-        "x-atlassian-auth-types": [
-          "api-token"
-        ]
-      }
-    },
     "/workspaces/{workspace}": {
       "get": {
         "tags": [
@@ -2909,6 +2521,153 @@
           "forge-oauth2",
           "api-token"
         ]
+      },
+      "parameters": [
+        {
+          "name": "workspace",
+          "in": "path",
+          "description": "This can either be the workspace ID (slug) or the workspace UUID\nsurrounded by curly-braces, for example: `{workspace UUID}`.\n",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ]
+    },
+    "/workspaces/{workspace}/codesearch": {
+      "post": {
+        "tags": [
+          "Workspaces"
+        ],
+        "description": "Search code across the repositories in a workspace.\n\nResults only include repositories that you have access to.\n\n```\ncurl https://api.bitbucket.org/2.0/workspaces/my-workspace/codesearch \\\n    -u my-email:my-api-token \\\n    --request POST \\\n    --header 'Content-Type: application/json' \\\n    --data '{\n        \"query\": {\n            \"search_term\": \"logr\",\n            \"filters\": { \"attribute\": \"language\", \"eq\": \"go\" }\n        },\n        \"config\": {\n            \"max_results\": 10\n        }\n    }'\n```\n\n#### Request body\n\nSend the request body as JSON, with `Content-Type: application/json`.\n\n* `query.search_term` (required): the text to search for. It can't be\n  blank and can be up to 1024 characters.\n* `query.filters`: narrows the search. See \"Filters\".\n* `config.max_results`: the maximum number of results per page, as an\n  integer from 1 to 100. The default is 50.\n* `request_id` and `pagination.next_cursor`: get the next page of\n  results. See \"Pagination\".\n\n#### Filters\n\nUse `query.filters` to narrow a search. For example, to search for\n`logr` only in Go files whose path matches `cmd/*/main.go`:\n\n```\n{\n    \"query\": {\n        \"search_term\": \"logr\",\n        \"filters\": {\n            \"and\": [\n                { \"attribute\": \"language\", \"eq\": \"go\" },\n                { \"attribute\": \"path\", \"wildcard\": \"cmd/*/main.go\" }\n            ]\n        }\n    }\n}\n```\n\nA filter names an `attribute` and exactly one operator:\n\n* `eq` matches a value. It works with every attribute and isn't\n  case-sensitive.\n* `wildcard` matches a pattern, and works only with `path` and\n  `repository`. In a pattern, `*` matches any run of characters and\n  `?` matches one character. A pattern must match the whole value. It's\n  case-sensitive on `path`, but not on `repository`.\n\nThese attributes are supported:\n\n* `repository`: a repository slug, such as `my-repo`. Use a wildcard\n  such as `my-*` to match every slug that starts with `my-`.\n* `path`: with `eq`, a value such as `src/main` matches any path that\n  contains those folder or file names in that order, such as\n  `app/src/main/App.java`. Each name must match in full. With\n  `wildcard`, the pattern must match the whole file path, such as\n  `*/main.go`.\n* `language`: a language name, such as `go`, `python`, or\n  `javascript`. To filter by file extension, use `extension`.\n* `extension`: a file extension without the dot, such as `go` or `py`.\n* `project`: a project key or name.\n* `branches`: by default, only the default branch is searched. Set\n  `branches` to `\"true\"` to search all indexed branches. `\"true\"` is\n  the only accepted value.\n* `forks`: by default, results include forks. Set `forks` to `\"true\"`\n  to get results from forks only, or to `\"false\"` to leave forks out.\n\n`branches` and `forks` must be the only filter in `query.filters`. You\ncan't combine them with other filters.\n\nCombine filters with `and`, `or`, and `not`, nested up to 3 levels\ndeep. This filter uses all 3 levels:\n\n```\n{\n    \"and\": [\n        { \"or\": [\n            { \"not\": { \"attribute\": \"language\", \"eq\": \"python\" } }\n        ] },\n        { \"attribute\": \"extension\", \"eq\": \"go\" }\n    ]\n}\n```\n\n#### Pagination\n\nTo get the next page of results, repeat the request with the same\n`query.search_term` and `query.filters`, and add:\n\n* `request_id`: the `id` from the previous response.\n* `pagination.next_cursor`: the `pagination.next_cursor` from the\n  previous response.\n\nIf `query.search_term` or `query.filters` changes, including the order\nof items inside `and` and `or`, the request returns `400`. You can\nchange `config.max_results` between pages. Repeat until\n`pagination.has_more` is `false`.\n\n```\n{\n    \"query\": { \"search_term\": \"logr\" },\n    \"config\": { \"max_results\": 10 },\n    \"request_id\": \"550e8400-e29b-41d4-a716-446655440000\",\n    \"pagination\": { \"next_cursor\": \"eyJlbnRyaWVzIjpbeyJsZXhpY2FsS2V5Ijoi...\" }\n}\n```\n\n#### Response\n\nThe response contains these fields:\n\n* `id`, `pagination.next_cursor`, `pagination.has_more`\n* `repositories[]`: `url`, `host`, `ns`, `name`\n* `matched_files[]`: `path`, `name`, `language`, `url`, `repositoryId`,\n  `version` (the commit hash), `branch_or_tag_name`, `is_default_branch`\n* `matched_files[].matched_chunks[]`: `source_code`, `line_range`,\n  `matched_line_numbers`, `matched_ranges`\n* `metadata.total_count`: an approximate number of results. Only the\n  first page has a usable value.\n\n`branch_or_tag_name` and `is_default_branch` are left out when they\naren't known, and `language` can be `null`.\n\nLine numbers start at 1, and `line_range.end` is the last line of the\nchunk. Each `matched_ranges` entry is `[line, start_column,\nend_column]`, where `line` is the line number in the file, the columns\nstart at 0, and `end_column` is exclusive.\n\n`matched_line_numbers` and `matched_ranges` mark where a search term\nappears as a whole word in the chunk. They can be empty even when the\nchunk matched.\n\nFields not listed here can change without notice. Treat `id` and\n`pagination.next_cursor` as opaque values.",
+        "summary": "Search code in a workspace",
+        "responses": {
+          "200": {
+            "description": "The search results."
+          },
+          "400": {
+            "description": "The request body is invalid. For example, `query.search_term` is missing or blank, a filter isn't supported or is nested too deeply, or the next page was requested with a different `query.search_term` or `query.filters`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request wasn't authenticated.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "You aren't a member of the workspace, the authentication method isn't supported, or the credential is missing a required scope.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "A workspace doesn't exist at this location.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "oauth2": [
+              "repository"
+            ]
+          },
+          {
+            "basic": []
+          },
+          {
+            "api_key": []
+          }
+        ],
+        "x-atlassian-oauth2-scopes": [
+          {
+            "state": "Current",
+            "scheme": "oauth2",
+            "scopes": [
+              "read:repository:bitbucket",
+              "read:workspace:bitbucket"
+            ]
+          }
+        ],
+        "x-atlassian-auth-types": [
+          "forge-oauth2",
+          "api-token"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "query": {
+                    "type": "object",
+                    "properties": {
+                      "search_term": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 1024,
+                        "pattern": "\\S"
+                      },
+                      "filters": {
+                        "type": "object",
+                        "additionalProperties": true
+                      }
+                    },
+                    "required": [
+                      "search_term"
+                    ]
+                  },
+                  "config": {
+                    "type": "object",
+                    "properties": {
+                      "max_results": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 100,
+                        "default": 50
+                      }
+                    }
+                  },
+                  "request_id": {
+                    "type": "string"
+                  },
+                  "pagination": {
+                    "type": "object",
+                    "properties": {
+                      "next_cursor": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                },
+                "required": [
+                  "query"
+                ]
+              }
+            }
+          }
+        }
       },
       "parameters": [
         {
@@ -3113,200 +2872,6 @@
           }
         }
       ]
-    },
-    "/workspaces/{workspace}/search/code": {
-      "get": {
-        "tags": [
-          "Search"
-        ],
-        "deprecated": true,
-        "summary": "Search for code in a workspace",
-        "description": "This API will be deprecated on November 1, 2026.\n\nSearch for code in the repositories of the specified workspace.\n\nNote that searches can match in the file's text (`content_matches`),\nthe path (`path_matches`), or both.\n\nYou can use the same syntax for the search query as in the UI.\nE.g. to search for \"foo\" only within the repository \"demo\",\nuse the query parameter `search_query=foo+repo:demo`.\n\nSimilar to other APIs, you can request more fields using a\n`fields` query parameter. E.g. to get some more information about\nthe repository of matched files, use the query parameter\n`search_query=foo&fields=%2Bvalues.file.commit.repository`\n(the `%2B` is a URL-encoded `+`).\n\nTry `fields=%2Bvalues.*.*.*.*` to get an idea what's possible.\n",
-        "operationId": "searchWorkspace",
-        "parameters": [
-          {
-            "name": "workspace",
-            "in": "path",
-            "description": "The workspace to search in; either the slug or the UUID in curly braces",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "search_query",
-            "in": "query",
-            "description": "The search query",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "page",
-            "in": "query",
-            "description": "Which page of the search results to retrieve",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "format": "int32",
-              "default": 1
-            }
-          },
-          {
-            "name": "pagelen",
-            "in": "query",
-            "description": "How many search results to retrieve per page",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "format": "int32",
-              "default": 10
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful search",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/search_result_page"
-                },
-                "examples": {
-                  "response": {
-                    "value": {
-                      "size": 1,
-                      "page": 1,
-                      "pagelen": 10,
-                      "query_substituted": false,
-                      "values": [
-                        {
-                          "type": "code_search_result",
-                          "content_match_count": 2,
-                          "content_matches": [
-                            {
-                              "lines": [
-                                {
-                                  "line": 2,
-                                  "segments": []
-                                },
-                                {
-                                  "line": 3,
-                                  "segments": [
-                                    {
-                                      "text": "def "
-                                    },
-                                    {
-                                      "text": "foo",
-                                      "match": true
-                                    },
-                                    {
-                                      "text": "():"
-                                    }
-                                  ]
-                                },
-                                {
-                                  "line": 4,
-                                  "segments": [
-                                    {
-                                      "text": "    print(\"snek\")"
-                                    }
-                                  ]
-                                },
-                                {
-                                  "line": 5,
-                                  "segments": []
-                                }
-                              ]
-                            }
-                          ],
-                          "path_matches": [
-                            {
-                              "text": "src/"
-                            },
-                            {
-                              "text": "foo",
-                              "match": true
-                            },
-                            {
-                              "text": ".py"
-                            }
-                          ],
-                          "file": {
-                            "path": "src/foo.py",
-                            "type": "commit_file",
-                            "links": {
-                              "self": {
-                                "href": "https://api.bitbucket.org/2.0/repositories/my-workspace/demo/src/ad6964b5fe2880dbd9ddcad1c89000f1dbcbc24b/src/foo.py"
-                              }
-                            }
-                          }
-                        }
-                      ]
-                    }
-                  }
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "If the search request was invalid due to one of the\nfollowing reasons:\n\n* the specified type of target account doesn''t match the actual\naccount type;\n\n* malformed pagination properties;\n\n* missing or malformed search query, in the latter case an error\nkey will be returned in `error.data.key` property.\n",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/error"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Search is not enabled for the requested workspace, navigate to [https://bitbucket.org/search](https://bitbucket.org/search) to turn it on",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/error"
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "Too many requests, try again later",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/error"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "oauth2": [
-              "repository"
-            ]
-          },
-          {
-            "basic": []
-          },
-          {
-            "api_key": []
-          }
-        ],
-        "x-atlassian-oauth2-scopes": [
-          {
-            "state": "Current",
-            "scheme": "oauth2",
-            "scopes": [
-              "read:repository:bitbucket"
-            ]
-          }
-        ],
-        "x-atlassian-auth-types": [
-          "api-token"
-        ]
-      }
     }
   },
   "tags": [
@@ -3345,6 +2910,10 @@
     {
       "name": "Issue tracker",
       "description": "The issue resources provide functionality for getting information on\nissues in an issue tracker, creating new issues, updating them and deleting\nthem.\n\nYou can access public issues without authentication, but you can't gain access\nto private repositories' issues. By authenticating, you will get the ability\nto create issues, as well as access to updating data or deleting issues you\nhave access to. Issue Tracker features are not supported for repositories in workspaces administered through admin.atlassian.com.\n"
+    },
+    {
+      "name": "Merge queues",
+      "description": "Merge queues help keep a branch healthy by merging pull requests in\norder, only after each one has been validated with Bitbucket\nPipelines against the latest state of the branch. When a pull\nrequest targeting a branch with an active merge queue is merged, it\nis added to the queue instead of being merged immediately.\n\nThe merge queues resource lets you list the merge queues configured\nfor a repository, inspect the pull requests currently in a queue,\nand remove a pull request from a queue.\n"
     },
     {
       "name": "Pipelines",
@@ -3757,120 +3326,6 @@
             "type": "string",
             "format": "uri",
             "description": "Link to previous page if it exists. A collections first page does not have this value. This is an optional element that is not provided in all responses. Some result sets strictly support forward navigation and never provide previous links. Clients must anticipate that backwards navigation is not always available. Use this link to navigate the result set and refrain from constructing your own URLs."
-          }
-        }
-      },
-      "search_code_search_result": {
-        "type": "object",
-        "properties": {
-          "type": {
-            "type": "string",
-            "readOnly": true
-          },
-          "content_match_count": {
-            "type": "integer",
-            "format": "int64",
-            "readOnly": true
-          },
-          "content_matches": {
-            "type": "array",
-            "readOnly": true,
-            "items": {
-              "$ref": "#/components/schemas/search_content_match"
-            }
-          },
-          "path_matches": {
-            "type": "array",
-            "readOnly": true,
-            "items": {
-              "$ref": "#/components/schemas/search_segment"
-            }
-          },
-          "file": {
-            "$ref": "#/components/schemas/commit_file"
-          }
-        }
-      },
-      "search_content_match": {
-        "type": "object",
-        "properties": {
-          "lines": {
-            "type": "array",
-            "readOnly": true,
-            "items": {
-              "$ref": "#/components/schemas/search_line"
-            }
-          }
-        }
-      },
-      "search_line": {
-        "type": "object",
-        "properties": {
-          "line": {
-            "type": "integer",
-            "format": "int32",
-            "readOnly": true
-          },
-          "segments": {
-            "type": "array",
-            "readOnly": true,
-            "items": {
-              "$ref": "#/components/schemas/search_segment"
-            }
-          }
-        }
-      },
-      "search_result_page": {
-        "type": "object",
-        "properties": {
-          "size": {
-            "type": "integer",
-            "format": "int64",
-            "readOnly": true
-          },
-          "page": {
-            "type": "integer",
-            "format": "int32",
-            "readOnly": true
-          },
-          "pagelen": {
-            "type": "integer",
-            "format": "int32",
-            "readOnly": true
-          },
-          "query_substituted": {
-            "type": "boolean",
-            "readOnly": true
-          },
-          "next": {
-            "type": "string",
-            "format": "uri",
-            "readOnly": true
-          },
-          "previous": {
-            "type": "string",
-            "format": "uri",
-            "readOnly": true
-          },
-          "values": {
-            "type": "array",
-            "readOnly": true,
-            "items": {
-              "$ref": "#/components/schemas/search_code_search_result"
-            }
-          }
-        }
-      },
-      "search_segment": {
-        "type": "object",
-        "properties": {
-          "text": {
-            "type": "string",
-            "readOnly": true
-          },
-          "match": {
-            "type": "boolean",
-            "readOnly": true
           }
         }
       },
@@ -4290,6 +3745,10 @@
                   "no_forks"
                 ]
               },
+              "enforced_signed_commits": {
+                "type": "boolean",
+                "description": "Whether signed commits are required for this repository:\n\n- true when the workspace is on a Premium plan and enforcement is enabled at the repository, project,\n  or workspace level;\n- otherwise false."
+              },
               "project": {
                 "$ref": "#/components/schemas/project"
               },
@@ -4612,6 +4071,10 @@
               "has_publicly_visible_repos": {
                 "type": "boolean",
                 "description": "\nIndicates whether the project contains publicly visible repositories.\nNote that private projects cannot contain public repositories."
+              },
+              "enforced_signed_commits": {
+                "type": "boolean",
+                "description": "Whether signed commits are required for this project:\n\n- true when the workspace is on a Premium plan and enforcement is enabled at the project or the\n  workspace level;\n- otherwise false."
               }
             },
             "additionalProperties": true
@@ -4934,6 +4397,21 @@
                       }
                     },
                     "additionalProperties": false
+                  },
+                  "mergeability_checks": {
+                    "type": "object",
+                    "title": "Link",
+                    "description": "A link to a resource related to this object.",
+                    "properties": {
+                      "href": {
+                        "type": "string",
+                        "format": "uri"
+                      },
+                      "name": {
+                        "type": "string"
+                      }
+                    },
+                    "additionalProperties": false
                   }
                 },
                 "additionalProperties": false
@@ -5105,6 +4583,11 @@
               "updated_on": {
                 "type": "string",
                 "description": "The ISO8601 timestamp the request was last updated.",
+                "format": "date-time"
+              },
+              "closed_on": {
+                "type": "string",
+                "description": "The ISO8601 timestamp the request was merged, declined or superseded. Null while the request is open or a draft. While the request is in a merge queue, this is the time it was queued. Merge and decline responses always include it. Other responses include it only when requested with the `fields` query parameter, for example `fields=+values.closed_on` on a list of pull requests or `fields=+closed_on` on a single pull request. List endpoints can filter and sort on it, for example `q=closed_on >= 2025-01-01` and `sort=-closed_on`.",
                 "format": "date-time"
               },
               "reviewers": {
@@ -5321,41 +4804,6 @@
           }
         },
         "additionalProperties": false
-      },
-      "commit_file": {
-        "type": "object",
-        "title": "Commit File",
-        "description": "A file object, representing a file at a commit in a repository",
-        "properties": {
-          "type": {
-            "type": "string"
-          },
-          "path": {
-            "type": "string",
-            "description": "The path in the repository"
-          },
-          "commit": {
-            "$ref": "#/components/schemas/commit"
-          },
-          "attributes": {
-            "type": "string",
-            "enum": [
-              "link",
-              "executable",
-              "subrepository",
-              "binary",
-              "lfs"
-            ]
-          },
-          "escaped_path": {
-            "type": "string",
-            "description": "The escaped version of the path as it appears in a diff. If the path does not require escaping this will be the same as path."
-          }
-        },
-        "required": [
-          "type"
-        ],
-        "additionalProperties": true
       },
       "ref": {
         "type": "object",
@@ -5790,6 +5238,10 @@
                 "type": "boolean",
                 "description": "Indicates whether the workspace belongs to an individual user."
               },
+              "enforced_signed_commits": {
+                "type": "boolean",
+                "description": "Whether signed commits are required for this workspace:\n\n- true when enforcement is enabled at the workspace level, even if the workspace is no longer on a\n  Premium plan. Signed commits are only enforced on a Premium plan;\n- otherwise false."
+              },
               "is_privacy_enforced": {
                 "type": "boolean",
                 "description": "Indicates whether the workspace enforces private content, or whether it allows public content."
@@ -5961,7 +5413,7 @@
   },
   "x-qore-normalized": [
     {
-      "reason": "Bitbucket documents \"page\" and \"pagelen\" on its shared pagination page (developer.atlassian.com/cloud/bitbucket/rest/intro/#pagination) rather than per endpoint, and declares them on 3 of the 331 operations in this document — the three code-search endpoints. \"GET /user/workspaces\" is the same: it answers a \"{values, page, pagelen, size}\" envelope and declares neither argument. Every collection here accepts them. Without this repair a generated listing cannot ask for the second page of anything, and every dropdown is stuck on Bitbucket's default page of 10.",
+      "reason": "Bitbucket documents \"page\" and \"pagelen\" on its shared pagination page (developer.atlassian.com/cloud/bitbucket/rest/intro/#pagination) rather than per endpoint, and omits them from the collections below. \"GET /user/workspaces\" is the same: it answers a \"{values, page, pagelen, size}\" envelope and declares neither argument. Every collection here accepts them. Without this repair a generated listing cannot ask for the second page of anything, and every dropdown is stuck on Bitbucket's default page of 10.",
       "operations": [
         "GET /repositories/{workspace}",
         "GET /repositories/{workspace}/{repo_slug}/commits",
@@ -5979,7 +5431,237 @@
         "page",
         "pagelen"
       ],
-      "relax_oneof": []
+      "replace_parameters": [],
+      "relax_oneof": [],
+      "replace_required": [],
+      "rename_paths": {}
+    },
+    {
+      "reason": "On 2026-12-27 the workspace code search operation described the JSON body in prose but omitted requestBody. Check the entire operation so an upstream change requires review. https://developer.atlassian.com/cloud/bitbucket/rest/api-group-workspaces/#api-workspaces-workspace-codesearch-post",
+      "operations": [],
+      "add_parameters": [],
+      "replace_parameters": [],
+      "relax_oneof": [],
+      "replace_required": [],
+      "rename_paths": {},
+      "replace_values": [
+        {
+          "pointer": "#/paths/~1workspaces~1{workspace}~1codesearch/post",
+          "expected": {
+            "tags": [
+              "Workspaces"
+            ],
+            "description": "Search code across the repositories in a workspace.\n\nResults only include repositories that you have access to.\n\n```\ncurl https://api.bitbucket.org/2.0/workspaces/my-workspace/codesearch \\\n    -u my-email:my-api-token \\\n    --request POST \\\n    --header 'Content-Type: application/json' \\\n    --data '{\n        \"query\": {\n            \"search_term\": \"logr\",\n            \"filters\": { \"attribute\": \"language\", \"eq\": \"go\" }\n        },\n        \"config\": {\n            \"max_results\": 10\n        }\n    }'\n```\n\n#### Request body\n\nSend the request body as JSON, with `Content-Type: application/json`.\n\n* `query.search_term` (required): the text to search for. It can't be\n  blank and can be up to 1024 characters.\n* `query.filters`: narrows the search. See \"Filters\".\n* `config.max_results`: the maximum number of results per page, as an\n  integer from 1 to 100. The default is 50.\n* `request_id` and `pagination.next_cursor`: get the next page of\n  results. See \"Pagination\".\n\n#### Filters\n\nUse `query.filters` to narrow a search. For example, to search for\n`logr` only in Go files whose path matches `cmd/*/main.go`:\n\n```\n{\n    \"query\": {\n        \"search_term\": \"logr\",\n        \"filters\": {\n            \"and\": [\n                { \"attribute\": \"language\", \"eq\": \"go\" },\n                { \"attribute\": \"path\", \"wildcard\": \"cmd/*/main.go\" }\n            ]\n        }\n    }\n}\n```\n\nA filter names an `attribute` and exactly one operator:\n\n* `eq` matches a value. It works with every attribute and isn't\n  case-sensitive.\n* `wildcard` matches a pattern, and works only with `path` and\n  `repository`. In a pattern, `*` matches any run of characters and\n  `?` matches one character. A pattern must match the whole value. It's\n  case-sensitive on `path`, but not on `repository`.\n\nThese attributes are supported:\n\n* `repository`: a repository slug, such as `my-repo`. Use a wildcard\n  such as `my-*` to match every slug that starts with `my-`.\n* `path`: with `eq`, a value such as `src/main` matches any path that\n  contains those folder or file names in that order, such as\n  `app/src/main/App.java`. Each name must match in full. With\n  `wildcard`, the pattern must match the whole file path, such as\n  `*/main.go`.\n* `language`: a language name, such as `go`, `python`, or\n  `javascript`. To filter by file extension, use `extension`.\n* `extension`: a file extension without the dot, such as `go` or `py`.\n* `project`: a project key or name.\n* `branches`: by default, only the default branch is searched. Set\n  `branches` to `\"true\"` to search all indexed branches. `\"true\"` is\n  the only accepted value.\n* `forks`: by default, results include forks. Set `forks` to `\"true\"`\n  to get results from forks only, or to `\"false\"` to leave forks out.\n\n`branches` and `forks` must be the only filter in `query.filters`. You\ncan't combine them with other filters.\n\nCombine filters with `and`, `or`, and `not`, nested up to 3 levels\ndeep. This filter uses all 3 levels:\n\n```\n{\n    \"and\": [\n        { \"or\": [\n            { \"not\": { \"attribute\": \"language\", \"eq\": \"python\" } }\n        ] },\n        { \"attribute\": \"extension\", \"eq\": \"go\" }\n    ]\n}\n```\n\n#### Pagination\n\nTo get the next page of results, repeat the request with the same\n`query.search_term` and `query.filters`, and add:\n\n* `request_id`: the `id` from the previous response.\n* `pagination.next_cursor`: the `pagination.next_cursor` from the\n  previous response.\n\nIf `query.search_term` or `query.filters` changes, including the order\nof items inside `and` and `or`, the request returns `400`. You can\nchange `config.max_results` between pages. Repeat until\n`pagination.has_more` is `false`.\n\n```\n{\n    \"query\": { \"search_term\": \"logr\" },\n    \"config\": { \"max_results\": 10 },\n    \"request_id\": \"550e8400-e29b-41d4-a716-446655440000\",\n    \"pagination\": { \"next_cursor\": \"eyJlbnRyaWVzIjpbeyJsZXhpY2FsS2V5Ijoi...\" }\n}\n```\n\n#### Response\n\nThe response contains these fields:\n\n* `id`, `pagination.next_cursor`, `pagination.has_more`\n* `repositories[]`: `url`, `host`, `ns`, `name`\n* `matched_files[]`: `path`, `name`, `language`, `url`, `repositoryId`,\n  `version` (the commit hash), `branch_or_tag_name`, `is_default_branch`\n* `matched_files[].matched_chunks[]`: `source_code`, `line_range`,\n  `matched_line_numbers`, `matched_ranges`\n* `metadata.total_count`: an approximate number of results. Only the\n  first page has a usable value.\n\n`branch_or_tag_name` and `is_default_branch` are left out when they\naren't known, and `language` can be `null`.\n\nLine numbers start at 1, and `line_range.end` is the last line of the\nchunk. Each `matched_ranges` entry is `[line, start_column,\nend_column]`, where `line` is the line number in the file, the columns\nstart at 0, and `end_column` is exclusive.\n\n`matched_line_numbers` and `matched_ranges` mark where a search term\nappears as a whole word in the chunk. They can be empty even when the\nchunk matched.\n\nFields not listed here can change without notice. Treat `id` and\n`pagination.next_cursor` as opaque values.",
+            "summary": "Search code in a workspace",
+            "responses": {
+              "200": {
+                "description": "The search results."
+              },
+              "400": {
+                "description": "The request body is invalid. For example, `query.search_term` is missing or blank, a filter isn't supported or is nested too deeply, or the next page was requested with a different `query.search_term` or `query.filters`.",
+                "content": {
+                  "application/json": {
+                    "schema": {
+                      "$ref": "#/components/schemas/error"
+                    }
+                  }
+                }
+              },
+              "401": {
+                "description": "The request wasn't authenticated.",
+                "content": {
+                  "application/json": {
+                    "schema": {
+                      "$ref": "#/components/schemas/error"
+                    }
+                  }
+                }
+              },
+              "403": {
+                "description": "You aren't a member of the workspace, the authentication method isn't supported, or the credential is missing a required scope.",
+                "content": {
+                  "application/json": {
+                    "schema": {
+                      "$ref": "#/components/schemas/error"
+                    }
+                  }
+                }
+              },
+              "404": {
+                "description": "A workspace doesn't exist at this location.",
+                "content": {
+                  "application/json": {
+                    "schema": {
+                      "$ref": "#/components/schemas/error"
+                    }
+                  }
+                }
+              }
+            },
+            "security": [
+              {
+                "oauth2": [
+                  "repository"
+                ]
+              },
+              {
+                "basic": []
+              },
+              {
+                "api_key": []
+              }
+            ],
+            "x-atlassian-oauth2-scopes": [
+              {
+                "state": "Current",
+                "scheme": "oauth2",
+                "scopes": [
+                  "read:repository:bitbucket",
+                  "read:workspace:bitbucket"
+                ]
+              }
+            ],
+            "x-atlassian-auth-types": [
+              "forge-oauth2",
+              "api-token"
+            ]
+          },
+          "replacement": {
+            "tags": [
+              "Workspaces"
+            ],
+            "description": "Search code across the repositories in a workspace.\n\nResults only include repositories that you have access to.\n\n```\ncurl https://api.bitbucket.org/2.0/workspaces/my-workspace/codesearch \\\n    -u my-email:my-api-token \\\n    --request POST \\\n    --header 'Content-Type: application/json' \\\n    --data '{\n        \"query\": {\n            \"search_term\": \"logr\",\n            \"filters\": { \"attribute\": \"language\", \"eq\": \"go\" }\n        },\n        \"config\": {\n            \"max_results\": 10\n        }\n    }'\n```\n\n#### Request body\n\nSend the request body as JSON, with `Content-Type: application/json`.\n\n* `query.search_term` (required): the text to search for. It can't be\n  blank and can be up to 1024 characters.\n* `query.filters`: narrows the search. See \"Filters\".\n* `config.max_results`: the maximum number of results per page, as an\n  integer from 1 to 100. The default is 50.\n* `request_id` and `pagination.next_cursor`: get the next page of\n  results. See \"Pagination\".\n\n#### Filters\n\nUse `query.filters` to narrow a search. For example, to search for\n`logr` only in Go files whose path matches `cmd/*/main.go`:\n\n```\n{\n    \"query\": {\n        \"search_term\": \"logr\",\n        \"filters\": {\n            \"and\": [\n                { \"attribute\": \"language\", \"eq\": \"go\" },\n                { \"attribute\": \"path\", \"wildcard\": \"cmd/*/main.go\" }\n            ]\n        }\n    }\n}\n```\n\nA filter names an `attribute` and exactly one operator:\n\n* `eq` matches a value. It works with every attribute and isn't\n  case-sensitive.\n* `wildcard` matches a pattern, and works only with `path` and\n  `repository`. In a pattern, `*` matches any run of characters and\n  `?` matches one character. A pattern must match the whole value. It's\n  case-sensitive on `path`, but not on `repository`.\n\nThese attributes are supported:\n\n* `repository`: a repository slug, such as `my-repo`. Use a wildcard\n  such as `my-*` to match every slug that starts with `my-`.\n* `path`: with `eq`, a value such as `src/main` matches any path that\n  contains those folder or file names in that order, such as\n  `app/src/main/App.java`. Each name must match in full. With\n  `wildcard`, the pattern must match the whole file path, such as\n  `*/main.go`.\n* `language`: a language name, such as `go`, `python`, or\n  `javascript`. To filter by file extension, use `extension`.\n* `extension`: a file extension without the dot, such as `go` or `py`.\n* `project`: a project key or name.\n* `branches`: by default, only the default branch is searched. Set\n  `branches` to `\"true\"` to search all indexed branches. `\"true\"` is\n  the only accepted value.\n* `forks`: by default, results include forks. Set `forks` to `\"true\"`\n  to get results from forks only, or to `\"false\"` to leave forks out.\n\n`branches` and `forks` must be the only filter in `query.filters`. You\ncan't combine them with other filters.\n\nCombine filters with `and`, `or`, and `not`, nested up to 3 levels\ndeep. This filter uses all 3 levels:\n\n```\n{\n    \"and\": [\n        { \"or\": [\n            { \"not\": { \"attribute\": \"language\", \"eq\": \"python\" } }\n        ] },\n        { \"attribute\": \"extension\", \"eq\": \"go\" }\n    ]\n}\n```\n\n#### Pagination\n\nTo get the next page of results, repeat the request with the same\n`query.search_term` and `query.filters`, and add:\n\n* `request_id`: the `id` from the previous response.\n* `pagination.next_cursor`: the `pagination.next_cursor` from the\n  previous response.\n\nIf `query.search_term` or `query.filters` changes, including the order\nof items inside `and` and `or`, the request returns `400`. You can\nchange `config.max_results` between pages. Repeat until\n`pagination.has_more` is `false`.\n\n```\n{\n    \"query\": { \"search_term\": \"logr\" },\n    \"config\": { \"max_results\": 10 },\n    \"request_id\": \"550e8400-e29b-41d4-a716-446655440000\",\n    \"pagination\": { \"next_cursor\": \"eyJlbnRyaWVzIjpbeyJsZXhpY2FsS2V5Ijoi...\" }\n}\n```\n\n#### Response\n\nThe response contains these fields:\n\n* `id`, `pagination.next_cursor`, `pagination.has_more`\n* `repositories[]`: `url`, `host`, `ns`, `name`\n* `matched_files[]`: `path`, `name`, `language`, `url`, `repositoryId`,\n  `version` (the commit hash), `branch_or_tag_name`, `is_default_branch`\n* `matched_files[].matched_chunks[]`: `source_code`, `line_range`,\n  `matched_line_numbers`, `matched_ranges`\n* `metadata.total_count`: an approximate number of results. Only the\n  first page has a usable value.\n\n`branch_or_tag_name` and `is_default_branch` are left out when they\naren't known, and `language` can be `null`.\n\nLine numbers start at 1, and `line_range.end` is the last line of the\nchunk. Each `matched_ranges` entry is `[line, start_column,\nend_column]`, where `line` is the line number in the file, the columns\nstart at 0, and `end_column` is exclusive.\n\n`matched_line_numbers` and `matched_ranges` mark where a search term\nappears as a whole word in the chunk. They can be empty even when the\nchunk matched.\n\nFields not listed here can change without notice. Treat `id` and\n`pagination.next_cursor` as opaque values.",
+            "summary": "Search code in a workspace",
+            "responses": {
+              "200": {
+                "description": "The search results."
+              },
+              "400": {
+                "description": "The request body is invalid. For example, `query.search_term` is missing or blank, a filter isn't supported or is nested too deeply, or the next page was requested with a different `query.search_term` or `query.filters`.",
+                "content": {
+                  "application/json": {
+                    "schema": {
+                      "$ref": "#/components/schemas/error"
+                    }
+                  }
+                }
+              },
+              "401": {
+                "description": "The request wasn't authenticated.",
+                "content": {
+                  "application/json": {
+                    "schema": {
+                      "$ref": "#/components/schemas/error"
+                    }
+                  }
+                }
+              },
+              "403": {
+                "description": "You aren't a member of the workspace, the authentication method isn't supported, or the credential is missing a required scope.",
+                "content": {
+                  "application/json": {
+                    "schema": {
+                      "$ref": "#/components/schemas/error"
+                    }
+                  }
+                }
+              },
+              "404": {
+                "description": "A workspace doesn't exist at this location.",
+                "content": {
+                  "application/json": {
+                    "schema": {
+                      "$ref": "#/components/schemas/error"
+                    }
+                  }
+                }
+              }
+            },
+            "security": [
+              {
+                "oauth2": [
+                  "repository"
+                ]
+              },
+              {
+                "basic": []
+              },
+              {
+                "api_key": []
+              }
+            ],
+            "x-atlassian-oauth2-scopes": [
+              {
+                "state": "Current",
+                "scheme": "oauth2",
+                "scopes": [
+                  "read:repository:bitbucket",
+                  "read:workspace:bitbucket"
+                ]
+              }
+            ],
+            "x-atlassian-auth-types": [
+              "forge-oauth2",
+              "api-token"
+            ],
+            "requestBody": {
+              "required": true,
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "type": "object",
+                    "properties": {
+                      "query": {
+                        "type": "object",
+                        "properties": {
+                          "search_term": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 1024,
+                            "pattern": "\\S"
+                          },
+                          "filters": {
+                            "type": "object",
+                            "additionalProperties": true
+                          }
+                        },
+                        "required": [
+                          "search_term"
+                        ]
+                      },
+                      "config": {
+                        "type": "object",
+                        "properties": {
+                          "max_results": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 100,
+                            "default": 50
+                          }
+                        }
+                      },
+                      "request_id": {
+                        "type": "string"
+                      },
+                      "pagination": {
+                        "type": "object",
+                        "properties": {
+                          "next_cursor": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    },
+                    "required": [
+                      "query"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
     }
   ]
 }

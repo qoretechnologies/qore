@@ -32,11 +32,15 @@ public class MemcachedDataProviderBase inherits DataProvider::AbstractDataProvid
 
     #! Creates the object from a MemcachedClient
     constructor(MemcachedClient memcached) {
+        # a borrower of the provider changes its public members only with data: the client is used for all users
+        SandboxManager::restrictBorrowedMemberChanges(self);
         self.memcached = memcached;
     }
 
     #! Creates the object from constructor options
     constructor(*hash<auto> options) {
+        # a borrower of the provider changes its public members only with data: the client is used for all users
+        SandboxManager::restrictBorrowedMemberChanges(self);
         *MemcachedClient mc = remove options.memcached;
         if (mc) {
             memcached = mc;

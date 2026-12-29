@@ -56,6 +56,7 @@ public class UnstructuredPlatformManifest {
         const RefDestination = "unstructured-destinations";
         const RefWorkflow = "unstructured-workflows";
         const RefTemplate = "unstructured-templates";
+        const RefWorkflowChannel = "unstructured-workflow-channels";
         const RefChannel = "unstructured-channels";
         const RefJob = "unstructured-jobs";
         const RefJobOutputFile = "unstructured-job-output-files";
@@ -74,7 +75,6 @@ public class UnstructuredPlatformManifest {
         const SourceTypeValues = (
             <AllowedValueInfo>{"value": "airtable",           "display_name": "Airtable"},
             <AllowedValueInfo>{"value": "astradb",            "display_name": "DataStax Astra DB"},
-            <AllowedValueInfo>{"value": "box",                "display_name": "Box"},
             <AllowedValueInfo>{"value": "confluence",         "display_name": "Confluence"},
             <AllowedValueInfo>{"value": "couchbase",          "display_name": "Couchbase"},
             <AllowedValueInfo>{"value": "databricks_volumes", "display_name": "Databricks Volumes"},
@@ -257,12 +257,106 @@ public class UnstructuredPlatformManifest {
                 "display_field": "node_subtype",
                 "desc": "processing nodes that produced output in the selected job",
             },
+            RefWorkflowChannel: <RestSchemaReferenceDataInfo>{
+                "name": RefWorkflowChannel,
+                "action": "list-workflow-channels",
+                "options_from": {"workflow_id": "workflow_id"},
+                "option_sets": ({"channel_type": "webhook"}, {"channel_type": "email"}),
+                "records_path": "items",
+                "value_field": "id",
+                "display_field": "description",
+                "desc": "notification channels for the selected workflow",
+            },
             RefChannel: <RestSchemaReferenceDataInfo>{
                 "name": RefChannel,
                 "action": "list-notification-channels",
+                "option_sets": ({"channel_type": "webhook"}, {"channel_type": "email"}),
+                "records_path": "items",
                 "value_field": "id",
-                "display_field": "name",
+                "display_field": "description",
                 "desc": "notification channels defined in this Unstructured account",
+            },
+        };
+
+        #! Fields shared by the account and workflow channel actions
+        const CreateChannelFields = {
+            "body": <RestSchemaFieldOverlayInfo>{
+                "display_name": "Channel",
+                "short_desc": "The channel to create",
+                "desc": "The channel to create.\n\n"
+                    "For a webhook channel: `channel_type` `webhook`, a `url` to post to, "
+                    "an optional signing `secret`, and the `event_types` to subscribe to.  "
+                    "For an email channel: `channel_type` `email`, an `email_config` "
+                    "naming the recipients, and the same `event_types`.\n\n"
+                    "Supplied whole because Unstructured describes the two kinds as "
+                    "different request bodies rather than one with optional fields.",
+                "preselected": True,
+                # the secret is a credential wherever it is typed; the update action marks
+                # its own copy the same way
+                "fields": {
+                    "secret": <RestSchemaFieldOverlayInfo>{
+                        "display_name": "Signing secret",
+                        "short_desc": "The secret webhook payloads are signed with",
+                        "desc": "The secret Unstructured signs webhook payloads with, 24 to "
+                            "75 bytes.",
+                        "sensitive": True,
+                    },
+                },
+            },
+        };
+
+        #! Fields shared by the account and workflow channel actions
+        const UpdateChannelFields = {
+            "channel_type": <RestSchemaFieldOverlayInfo>{
+                "display_name": "Channel type",
+                "short_desc": "How notifications are delivered",
+                "desc": "How notifications are delivered.  A channel's type cannot be "
+                    "changed once it is created; this only names it.",
+                "allowed_values": ChannelTypeValues,
+                "allowed_values_creatable": True,
+            },
+            "event_types": <RestSchemaFieldOverlayInfo>{
+                "display_name": "Event types",
+                "short_desc": "The job events to be notified about",
+                "desc": "The job events this channel is notified about; at least one is "
+                    "required.",
+                # a list field enumerates what its ELEMENTS may be: "allowed_values" here
+                # would make each event a one-element list and a two-event subscription a
+                # list of lists
+                "element_allowed_values": NotificationEventValues,
+                "element_allowed_values_creatable": True,
+                "preselected": True,
+            },
+            "enabled": <RestSchemaFieldOverlayInfo>{
+                "display_name": "Enabled",
+                "short_desc": "Whether the channel receives notifications",
+                "desc": "Whether the channel receives notifications.  A disabled channel "
+                    "keeps its definition and its subscriptions.",
+                "preselected": True,
+            },
+            "url": <RestSchemaFieldOverlayInfo>{
+                "display_name": "Webhook URL",
+                "short_desc": "Where webhook notifications are posted",
+                "desc": "Where webhook notifications are posted.  HTTPS is required.",
+                "example_value": "https://example.com/unstructured-hook",
+            },
+            "secret": <RestSchemaFieldOverlayInfo>{
+                "display_name": "Signing secret",
+                "short_desc": "The secret webhook payloads are signed with",
+                "desc": "The secret Unstructured signs webhook payloads with, 24 to 75 "
+                    "bytes.  Send an empty string to drop a secret already set.",
+                "sensitive": True,
+            },
+            "description": <RestSchemaFieldOverlayInfo>{
+                "display_name": "Description",
+                "short_desc": "A description of the channel",
+                "desc": "A description of the channel, up to 255 characters.",
+            },
+            "email_config": <RestSchemaFieldOverlayInfo>{
+                "display_name": "Email settings",
+                "short_desc": "Recipients and reply-to for an email channel",
+                "desc": "Additional recipients and the reply-to address for an email "
+                    "channel.",
             },
         };
 
@@ -1066,31 +1160,8 @@ public class UnstructuredPlatformManifest {
                 # schema per kind, so there is no single field set to flatten it to; the body is
                 # supplied whole
                 "flatten_body": False,
-                "fields": {
+                "fields": CreateChannelFields + {
                     "unstructured-api-key": ApiKeyOverlay,
-                    "body": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Channel",
-                        "short_desc": "The channel to create",
-                        "desc": "The channel to create.\n\n"
-                            "For a webhook channel: `channel_type` `webhook`, a `url` to post to, "
-                            "an optional signing `secret`, and the `event_types` to subscribe to.  "
-                            "For an email channel: `channel_type` `email`, an `email_config` "
-                            "naming the recipients, and the same `event_types`.\n\n"
-                            "Supplied whole because Unstructured describes the two kinds as "
-                            "different request bodies rather than one with optional fields.",
-                        "preselected": True,
-                        # the secret is a credential wherever it is typed; the update action marks
-                        # its own copy the same way
-                        "fields": {
-                            "secret": <RestSchemaFieldOverlayInfo>{
-                                "display_name": "Signing secret",
-                                "short_desc": "The secret webhook payloads are signed with",
-                                "desc": "The secret Unstructured signs webhook payloads with, 24 to "
-                                    "75 bytes.",
-                                "sensitive": True,
-                            },
-                        },
-                    },
                 },
             },
             <RestSchemaActionInfo>{
@@ -1102,63 +1173,12 @@ public class UnstructuredPlatformManifest {
                 "desc": "Updates a notification channel's destination or the events it is subscribed "
                     "to.",
                 "groups": (GroupNotifications,),
-                "fields": {
+                "fields": UpdateChannelFields + {
                     "unstructured-api-key": ApiKeyOverlay,
                     "channel_id": <RestSchemaFieldOverlayInfo>{
                         "display_name": "Channel",
                         "short_desc": "The channel to update",
                         "ref_data": RefChannel,
-                    },
-                    "channel_type": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Channel type",
-                        "short_desc": "How notifications are delivered",
-                        "desc": "How notifications are delivered.  A channel's type cannot be "
-                            "changed once it is created; this only names it.",
-                        "allowed_values": ChannelTypeValues,
-                        "allowed_values_creatable": True,
-                    },
-                    "event_types": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Event types",
-                        "short_desc": "The job events to be notified about",
-                        "desc": "The job events this channel is notified about; at least one is "
-                            "required.",
-                        # a list field enumerates what its ELEMENTS may be: "allowed_values" here
-                        # would make each event a one-element list and a two-event subscription a
-                        # list of lists
-                        "element_allowed_values": NotificationEventValues,
-                        "element_allowed_values_creatable": True,
-                        "preselected": True,
-                    },
-                    "enabled": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Enabled",
-                        "short_desc": "Whether the channel receives notifications",
-                        "desc": "Whether the channel receives notifications.  A disabled channel "
-                            "keeps its definition and its subscriptions.",
-                        "preselected": True,
-                    },
-                    "url": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Webhook URL",
-                        "short_desc": "Where webhook notifications are posted",
-                        "desc": "Where webhook notifications are posted.  HTTPS is required.",
-                        "example_value": "https://example.com/unstructured-hook",
-                    },
-                    "secret": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Signing secret",
-                        "short_desc": "The secret webhook payloads are signed with",
-                        "desc": "The secret Unstructured signs webhook payloads with, 24 to 75 "
-                            "bytes.  Send an empty string to drop a secret already set.",
-                        "sensitive": True,
-                    },
-                    "description": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Description",
-                        "short_desc": "A description of the channel",
-                        "desc": "A description of the channel, up to 255 characters.",
-                    },
-                    "email_config": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Email settings",
-                        "short_desc": "Recipients and reply-to for an email channel",
-                        "desc": "Additional recipients and the reply-to address for an email "
-                            "channel.",
                     },
                 },
             },
@@ -1234,6 +1254,231 @@ public class UnstructuredPlatformManifest {
                         "short_desc": "The template to return",
                         "ref_data": RefTemplate,
                     },
+                },
+            },
+            <RestSchemaActionInfo>{
+                "action": "get-job-file-status",
+                "method": "GET",
+                "path": "/api/v1/jobs/{job_id}/file-status",
+                "display_name": "Get job file status",
+                "short_desc": "Get the processing status of each file in a job",
+                "desc": "Get the processing status of each file in a job.",
+                "groups": (GroupJobs,),
+                "fields": {
+                    "unstructured-api-key": ApiKeyOverlay,
+                    "job_id": <RestSchemaFieldOverlayInfo>{
+                        "display_name": "Job",
+                        "short_desc": "The job to use",
+                        "ref_data": RefJob,
+                    },
+                },
+            },
+            <RestSchemaActionInfo>{
+                "action": "list-notifications",
+                "method": "GET",
+                "path": "/api/v1/notifications",
+                "display_name": "List notifications",
+                "short_desc": "List notification events and their read status",
+                "desc": "List notification events and their read status.",
+                "groups": (GroupNotifications,),
+                "fields": {
+                    "workflow_id": <RestSchemaFieldOverlayInfo>{
+                        "display_name": "Workflow",
+                        "short_desc": "The workflow to use",
+                        "ref_data": RefWorkflow,
+                    },
+                    "unstructured-api-key": ApiKeyOverlay,
+                },
+            },
+            <RestSchemaActionInfo>{
+                "action": "get-unread-count",
+                "method": "GET",
+                "path": "/api/v1/notifications/unread-count",
+                "display_name": "Get unread count",
+                "short_desc": "Count unread notifications",
+                "desc": "Count unread notifications.",
+                "groups": (GroupNotifications,),
+                "fields": {
+                    "workflow_id": <RestSchemaFieldOverlayInfo>{
+                        "display_name": "Workflow",
+                        "short_desc": "The workflow to use",
+                        "ref_data": RefWorkflow,
+                    },
+                    "unstructured-api-key": ApiKeyOverlay,
+                },
+            },
+            <RestSchemaActionInfo>{
+                "action": "mark-notifications-read",
+                "method": "POST",
+                "path": "/api/v1/notifications/mark-read",
+                "display_name": "Mark notifications read",
+                "short_desc": "Mark selected notifications as read",
+                "desc": "Mark selected notifications as read.",
+                "groups": (GroupNotifications,),
+                "fields": {
+                    "workflow_id": <RestSchemaFieldOverlayInfo>{
+                        "display_name": "Workflow",
+                        "short_desc": "The workflow to use",
+                        "ref_data": RefWorkflow,
+                    },
+                    "unstructured-api-key": ApiKeyOverlay,
+                },
+            },
+            <RestSchemaActionInfo>{
+                "action": "get-notification",
+                "method": "GET",
+                "path": "/api/v1/notifications/{notification_id}",
+                "display_name": "Get notification",
+                "short_desc": "Get a notification by ID",
+                "desc": "Get a notification by ID.",
+                "groups": (GroupNotifications,),
+                "fields": {
+                    "unstructured-api-key": ApiKeyOverlay,
+                },
+            },
+            <RestSchemaActionInfo>{
+                "action": "list-workflow-channels",
+                "method": "GET",
+                "path": "/api/v1/workflows/{workflow_id}/notifications/channels",
+                "display_name": "List workflow channels",
+                "short_desc": "List notification channels for a workflow",
+                "desc": "List notification channels for a workflow.",
+                "groups": (GroupNotifications,),
+                "fields": {
+                    "unstructured-api-key": ApiKeyOverlay,
+                    "workflow_id": <RestSchemaFieldOverlayInfo>{
+                        "display_name": "Workflow",
+                        "short_desc": "The workflow to use",
+                        "ref_data": RefWorkflow,
+                    },
+                    "channel_type": <RestSchemaFieldOverlayInfo>{
+                        "display_name": "Channel type",
+                        "short_desc": "The kind of channel to list",
+                        "allowed_values": ChannelTypeValues,
+                        "allowed_values_creatable": True,
+                    },
+                },
+            },
+            <RestSchemaActionInfo>{
+                "action": "create-workflow-channel",
+                "method": "POST",
+                "path": "/api/v1/workflows/{workflow_id}/notifications/channels",
+                "display_name": "Create workflow channel",
+                "short_desc": "Create a notification channel for a workflow",
+                "desc": "Create a notification channel for a workflow.",
+                "groups": (GroupNotifications,),
+                "flatten_body": False,
+                "fields": CreateChannelFields + {
+                    "unstructured-api-key": ApiKeyOverlay,
+                    "workflow_id": <RestSchemaFieldOverlayInfo>{
+                        "display_name": "Workflow",
+                        "short_desc": "The workflow to use",
+                        "ref_data": RefWorkflow,
+                    },
+                },
+            },
+            <RestSchemaActionInfo>{
+                "action": "get-workflow-channel",
+                "method": "GET",
+                "path": "/api/v1/workflows/{workflow_id}/notifications/channels/{channel_id}",
+                "display_name": "Get workflow channel",
+                "short_desc": "Get a notification channel for a workflow",
+                "desc": "Get a notification channel for a workflow.",
+                "groups": (GroupNotifications,),
+                "fields": {
+                    "channel_id": <RestSchemaFieldOverlayInfo>{
+                        "display_name": "Channel",
+                        "short_desc": "The channel to use",
+                        "ref_data": RefWorkflowChannel,
+                        "depends_on": "workflow_id",
+                    },
+                    "unstructured-api-key": ApiKeyOverlay,
+                    "workflow_id": <RestSchemaFieldOverlayInfo>{
+                        "display_name": "Workflow",
+                        "short_desc": "The workflow to use",
+                        "ref_data": RefWorkflow,
+                    },
+                },
+            },
+            <RestSchemaActionInfo>{
+                "action": "update-workflow-channel",
+                "method": "PATCH",
+                "path": "/api/v1/workflows/{workflow_id}/notifications/channels/{channel_id}",
+                "display_name": "Update workflow channel",
+                "short_desc": "Update a notification channel for a workflow",
+                "desc": "Update a notification channel for a workflow.",
+                "groups": (GroupNotifications,),
+                "fields": UpdateChannelFields + {
+                    "channel_id": <RestSchemaFieldOverlayInfo>{
+                        "display_name": "Channel",
+                        "short_desc": "The channel to use",
+                        "ref_data": RefWorkflowChannel,
+                        "depends_on": "workflow_id",
+                    },
+                    "unstructured-api-key": ApiKeyOverlay,
+                    "workflow_id": <RestSchemaFieldOverlayInfo>{
+                        "display_name": "Workflow",
+                        "short_desc": "The workflow to use",
+                        "ref_data": RefWorkflow,
+                    },
+                },
+            },
+            <RestSchemaActionInfo>{
+                "action": "delete-workflow-channel",
+                "method": "DELETE",
+                "path": "/api/v1/workflows/{workflow_id}/notifications/channels/{channel_id}",
+                "display_name": "Delete workflow channel",
+                "short_desc": "Delete a notification channel for a workflow",
+                "desc": "Delete a notification channel for a workflow.",
+                "groups": (GroupNotifications,),
+                "fields": {
+                    "channel_id": <RestSchemaFieldOverlayInfo>{
+                        "display_name": "Channel",
+                        "short_desc": "The channel to use",
+                        "ref_data": RefWorkflowChannel,
+                        "depends_on": "workflow_id",
+                    },
+                    "unstructured-api-key": ApiKeyOverlay,
+                    "workflow_id": <RestSchemaFieldOverlayInfo>{
+                        "display_name": "Workflow",
+                        "short_desc": "The workflow to use",
+                        "ref_data": RefWorkflow,
+                    },
+                },
+            },
+            <RestSchemaActionInfo>{
+                "action": "verify-workflow-channel",
+                "method": "POST",
+                "path": "/api/v1/workflows/{workflow_id}/notifications/channels/{channel_id}/verify",
+                "display_name": "Verify workflow channel",
+                "short_desc": "Verify a notification channel for a workflow",
+                "desc": "Verify a notification channel for a workflow.",
+                "groups": (GroupNotifications,),
+                "fields": {
+                    "channel_id": <RestSchemaFieldOverlayInfo>{
+                        "display_name": "Channel",
+                        "short_desc": "The channel to use",
+                        "ref_data": RefWorkflowChannel,
+                        "depends_on": "workflow_id",
+                    },
+                    "unstructured-api-key": ApiKeyOverlay,
+                    "workflow_id": <RestSchemaFieldOverlayInfo>{
+                        "display_name": "Workflow",
+                        "short_desc": "The workflow to use",
+                        "ref_data": RefWorkflow,
+                    },
+                },
+            },
+            <RestSchemaActionInfo>{
+                "action": "create-job",
+                "method": "POST",
+                "path": "/api/v1/jobs/",
+                "display_name": "Create a job",
+                "short_desc": "Submit job settings with input files or their IDs",
+                "desc": "Submit job settings with input files or their IDs.",
+                "groups": (GroupJobs,),
+                "fields": {
+                    "unstructured-api-key": ApiKeyOverlay,
                 },
             },
         );

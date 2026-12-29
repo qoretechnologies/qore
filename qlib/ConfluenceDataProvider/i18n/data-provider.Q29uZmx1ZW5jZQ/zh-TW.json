@@ -2588,8 +2588,8 @@
           "message": "列出網站上的空間"
         },
         "app.Q29uZmx1ZW5jZQ.action.Z2V0U3BhY2Vz.desc": {
-          "source": "Lists spaces.\n\n`type` separates a personal space from a global one, and `status` selects archived spaces as well as current ones.",
-          "message": "列出空間。\n\n`type` 可區分個人空間與全域空間，而 `status` 可選取已封存空間以及目前的空間。"
+          "source": "Lists spaces.\n\n`type` separates a personal space from a global one, and `status` selects current, archived or trashed spaces.",
+          "message": "列出空間。\n\n`type` 區分個人與全域空間，`status` 選擇目前、已封存或已移至資源回收筒的空間。"
         },
         "app.Q29uZmx1ZW5jZQ.action.Z2V0U3BhY2Vz.option.a2V5cw.display_name": {
           "source": "Keys",
@@ -3730,6 +3730,10 @@
         "app.Q29uZmx1ZW5jZQ.action.bmV3X2F0dGFjaG1lbnQ.desc": {
           "source": "Fires for each new attachment.\n\nThe event carries the attachment record Confluence returns: its ID, file name, media type, size and the content it is attached to. **List Attachments** reads the same records, which the application this module replaces could not do at all.",
           "message": "針對每個新附件觸發。\n\n此事件會攜帶 Confluence 傳回的附件記錄：其 ID、檔案名稱、媒體類型、大小以及其所附加的內容。**List Attachments** 會讀取相同的記錄，而此模組所取代的應用程式完全無法執行此操作。"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.Z2V0U3BhY2Vz.option.c3RhdHVz.allowed-value.c3RyaW5nOnRyYXNoZWQ.display_name": {
+          "source": "trashed",
+          "message": "trashed"
         }
       }
     }

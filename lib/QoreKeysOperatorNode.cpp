@@ -88,7 +88,7 @@ int QoreKeysOperatorNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_
     if (!err && exp.isValue()) {
         qore_type_t t = exp.getType();
         if (t == NT_HASH || t == NT_OBJECT) {
-            ReferenceHolder<> holder(this, 0);
+            ParseNodeReplaceHolder holder(this, val);
             ValueEvalOptimizedRefHolder rv(this, 0);
             QoreValue result = rv.takeReferencedValue();
             // only use parse-time folding if we got a valid result
@@ -108,7 +108,7 @@ int QoreKeysOperatorNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_
             // constants not resolved - skip parse-time folding, let runtime handle it
             holder.release();
         } else {
-            ReferenceHolder<> holder(this, 0);
+            ParseNodeReplaceHolder holder(this, val);
             parse_context.typeInfo = nothingTypeInfo;
             val.clear();
             parse_context.analysis.clear();

@@ -1362,7 +1362,10 @@ sub foo(code c) {
     \c RUNTIME-TYPE-ERROR exception.  A call reference to a function or method with several variants is accepted if
     one of its variants is compatible.  The plain \c code type accepts every closure and call reference.  Two
     typed callable types are the same type only if their signatures are the same, so variants of a function or
-    method may differ in the signature of a typed callable parameter alone.
+    method may differ in the signature of a typed callable parameter alone.  When the @ref Qore::Program "Program"
+    that defines a function or a closure has been deleted and the signature names a class, hashdecl or enum of that
+    Program, whether a typed callable type accepts the function or closure can depend on whether its type was asked
+    for before the deletion, for example by an earlier assignment to a typed callable type.
 
     @par Examples
     @code{.py}
@@ -1474,6 +1477,12 @@ foo(\i);
 int i = 0;
 reference<int> r = \i;
     @endcode
+
+    A local variable of this type has the type of the lvalue when the code that reads it is parsed only if it is
+    bound on every path to the read; elsewhere it has the reference type itself.  The body of a \c for statement runs
+    before the iterator expression does, and a \c continue statement in the body of a \c do statement runs the
+    condition before the rest of the body, so a variable bound only there is not bound at these reads.  Bind the
+    variable where it is declared, as in the example above.
 
     <hr>
     @section int_or_nothing_type *int
@@ -2322,6 +2331,30 @@ hash<string, union<int, bool>> flags = {
     "enabled": True
 };
     @endcode
+
+    @par Creating a list or hash by assignment
+    When an indexed assignment creates a list or hash in a union variable, the first alternative that can
+    store the value unchanged takes precedence over alternatives that convert it. If all matches require
+    a conversion, the first matching alternative supplies the element type. An index that leaves a gap
+    requires an element type that accepts @c NOTHING.
+    @code{.py}
+union<list<softint>, list<string>> values;
+values[0] = "1";  # list<string>, preserving the string
+union<hash<string, int>, hash<string, string>> fields;
+fields.name = "abc";  # hash<string, string>
+    @endcode
+    An existing container keeps its type. A rejected assignment leaves the original value in place.
+    For a nested write, each outer step selects the first alternative that can hold the next container.
+    A failure farther down the path does not retry earlier choices. When several alternatives remain,
+    a compound assignment uses the value it stores to select one of them. A write cannot implicitly
+    construct a hash declared with @c hashdecl.
+    If the only hash alternative is an ordinary hash and the union has no @c hashdecl alternative,
+    a key created but left unassigned can remain in the hash with no value, just as in an ordinary
+    typed hash.
+
+    A @c push or @c unshift into a slot such as @c fields.a creates an empty list before inserting
+    the element. The first compatible list type can therefore reject an insertion that a later
+    alternative would accept.
 
     @par With typedef
     Unions work well with typedef for readable type declarations:

@@ -37,6 +37,7 @@
 #include "qore/intern/QoreSandboxLimits.h"
 #include "qore/intern/QoreSandboxProvenance.h"
 #include "qore/intern/QoreThreadList.h"
+#include "qore/intern/qore_thread_intern.h"
 #include "qore/intern/QoreCancelScope.h"
 #include "qore/intern/QoreHashKeyHelper.h"
 #include "qore/intern/QC_TimeZone.h"
@@ -2337,8 +2338,8 @@ struct ParallelExecState {
     const ResolvedCallReferenceNode* func;   // borrowed ref (not owned)
     const QoreListNode* items;               // borrowed ref
     std::vector<QoreValue> results;
-    std::atomic<int> next_index{0};
-    int total;
+    std::atomic<size_t> next_index{0};
+    size_t total;
     std::atomic<bool> has_error{false};
     QoreHashNode* error_info{nullptr};       // exception info from first failing worker
     //! true if code that is sandboxed or acts for sandboxed code raised the exception of error_info: it is re-raised
@@ -2348,21 +2349,34 @@ struct ParallelExecState {
     qore_program_id_t error_pgm_id = 0;
     //! true if trusted code raised the captured exception: it is raised again with that origin (qore#9181)
     bool error_host_origin = false;
+    //! starts at 1 (spawner guard), incremented inside q_start_thread_with_exit_counter() once a worker is ready to
+    //! start, and decremented in q_run_thread() after sandbox.reset() releases the worker's sandbox slot (qore#10392)
     QoreCounter counter;
     bool collect_results;
 
     DLLLOCAL ParallelExecState(const ResolvedCallReferenceNode* f, const QoreListNode* l,
-                                int n, int num_threads, bool collect)
+                                size_t n, bool collect)
         : func(f), items(l), total(n),
-          counter(num_threads), collect_results(collect) {
+          counter(1), collect_results(collect) {
         if (collect) {
             results.resize(n);
         }
     }
 
     DLLLOCAL ~ParallelExecState() {
+        if (!results.empty()) {
+            ExceptionSink xs;
+            discardResults(&xs);
+        }
         if (error_info) {
             error_info->deref(nullptr);
+        }
+    }
+
+    DLLLOCAL void discardResults(ExceptionSink* xsink) {
+        for (auto& v : results) {
+            v.discard(xsink);
+            v = QoreValue();
         }
     }
 };
@@ -2391,7 +2405,6 @@ static void parallel_exec_worker(ExceptionSink* xsink, void* arg) {
         xsink->raiseException("PARALLEL-ERROR",
             "cannot execute code reference without a Program context");
         parallel_capture_exception(state, xsink);
-        state->counter.dec(xsink);
         return;
     }
 
@@ -2399,22 +2412,21 @@ static void parallel_exec_worker(ExceptionSink* xsink, void* arg) {
     ProgramThreadCountContextHelper pch(xsink, pgm, true);
     if (*xsink) {
         parallel_capture_exception(state, xsink);
-        state->counter.dec(xsink);
         return;
     }
 
-    int iter = 0;
+    size_t iter = 0;
     while (true) {
         // Lock-free work distribution
         if (state->has_error.load(std::memory_order_acquire)) {
             break;
         }
-        if (iter && !(iter % 100) && qore_check_cancel(xsink, "parallel execution")) {
+        if (!(iter % 100) && qore_check_cancel(xsink, "parallel execution")) {
             parallel_capture_exception(state, xsink);
             break;
         }
         ++iter;
-        int index = state->next_index.fetch_add(1, std::memory_order_relaxed);
+        size_t index = state->next_index.fetch_add(1, std::memory_order_relaxed);
         if (index >= state->total) {
             break;
         }
@@ -2425,6 +2437,10 @@ static void parallel_exec_worker(ExceptionSink* xsink, void* arg) {
         // Create single-element arg list
         ReferenceHolder<QoreListNode> call_args(new QoreListNode(autoTypeInfo), xsink);
         call_args->push(item, xsink);
+        if (*xsink) {
+            parallel_capture_exception(state, xsink);
+            break;
+        }
 
         // Execute function
         QoreValue rv = const_cast<ResolvedCallReferenceNode*>(state->func)->invoke(*call_args, xsink);
@@ -2441,8 +2457,6 @@ static void parallel_exec_worker(ExceptionSink* xsink, void* arg) {
             rv.discard(xsink);
         }
     }
-
-    state->counter.dec(xsink);
 }
 
 // Helper: wait for all workers to complete, signal them to stop on error/cancel
@@ -2461,6 +2475,210 @@ static void parallel_wait_for_workers(ParallelExecState& state, ExceptionSink* x
     }
 }
 
+// Helper: sequential execution in the calling thread (used for 1-thread requests and when thread_count <= 0 cannot
+// start any worker because the governing sandbox's thread limit is already reached; qore#10392)
+static QoreValue parallel_exec_sequential(const ResolvedCallReferenceNode* callable, const QoreListNode* l,
+        size_t total, bool collect_results, const char* cancel_ctx, ExceptionSink* xsink) {
+    ReferenceHolder<QoreListNode> result(collect_results ? new QoreListNode(autoTypeInfo) : nullptr, xsink);
+    for (size_t i = 0; i < total; ++i) {
+        if (!(i % 100) && qore_check_cancel(xsink, cancel_ctx)) {
+            return QoreValue();
+        }
+        QoreValue item = l->getReferencedEntry(i);
+        ReferenceHolder<QoreListNode> call_args(new QoreListNode(autoTypeInfo), xsink);
+        call_args->push(item, xsink);
+        if (*xsink) {
+            return QoreValue();
+        }
+        QoreValue rv = const_cast<ResolvedCallReferenceNode*>(callable)->invoke(*call_args, xsink);
+        if (*xsink) {
+            rv.discard(xsink);
+            return QoreValue();
+        }
+        if (collect_results) {
+            result->push(rv, xsink);
+            if (*xsink) {
+                return QoreValue();
+            }
+        } else {
+            rv.discard(xsink);
+        }
+    }
+    return collect_results ? result.release() : QoreValue();
+}
+
+// Common implementation for parallel_map() and parallel_foreach() (qore#10392)
+static QoreValue parallel_exec(const ResolvedCallReferenceNode* callable, const QoreListNode* l, int64 thread_count,
+        bool collect_results, const char* func_name, const char* seq_cancel_ctx, ExceptionSink* xsink) {
+    if (qore_check_module_owned_code(callable, QDOM_THREAD_CLASS | QDOM_THREAD_CONTROL, func_name, "schedule", xsink)
+            || qore_check_thread_callable(callable, QDOM_THREAD_CLASS | QDOM_THREAD_CONTROL, func_name, xsink)) {
+        return QoreValue();
+    }
+    if (!l || l->empty()) {
+        return collect_results ? new QoreListNode(autoTypeInfo) : QoreValue();
+    }
+
+    size_t total = l->size();
+    bool auto_threads = thread_count <= 0;
+    size_t num_threads;
+    if (auto_threads) {
+        unsigned hc = std::thread::hardware_concurrency();
+        num_threads = hc > 0 ? hc : 4;
+    } else {
+        num_threads = static_cast<size_t>(thread_count);
+    }
+    if (num_threads > total) {
+        num_threads = total;
+    }
+
+    // Sequential execution for single thread
+    if (num_threads == 1) {
+        return parallel_exec_sequential(callable, l, total, collect_results, seq_cancel_ctx, xsink);
+    }
+
+    // Scoped so ParallelExecState (and its results vector) is released before falling back to sequential execution
+    // when auto_threads starts 0 workers.
+    bool fallback_sequential = false;
+    {
+        ParallelExecState state(callable, l, total, collect_results);
+
+        // Ensures already-started workers are stopped and awaited before ParallelExecState is destroyed, even if a
+        // C++ exception (e.g. std::bad_alloc) escapes the spawn loop (qore#10392).
+        struct ParallelWorkerStopGuard {
+            ParallelExecState& state;
+            bool spawner_held = true;
+            bool active = true;
+
+            explicit ParallelWorkerStopGuard(ParallelExecState& s) : state(s) {
+            }
+            void releaseSpawner() {
+                if (spawner_held) {
+                    spawner_held = false;
+                    ExceptionSink dec_xs;
+                    state.counter.dec(&dec_xs);
+                }
+            }
+            void stopAndWait() {
+                if (active) {
+                    active = false;
+                    state.has_error.store(true, std::memory_order_release);
+                    releaseSpawner();
+                    qore_counter_ops(state.counter).waitForZero();
+                }
+            }
+            void dismiss() {
+                active = false;
+            }
+            ~ParallelWorkerStopGuard() {
+                stopAndWait();
+            }
+        } worker_guard(state);
+
+        // Spawn worker threads until num_threads are started, a sandbox thread limit is hit (auto_threads only), or
+        // another start error occurs. state.counter is incremented inside q_start_thread_with_exit_counter() only
+        // after ThreadArg allocation succeeds (and rolled back if thread creation fails), and decremented in
+        // q_run_thread() after sandbox.reset() releases the worker's sandbox slot.
+        size_t spawned = 0;
+        bool start_failed = false;
+        for (size_t i = 0; i < num_threads; ++i) {
+            bool sandbox_limited = false;
+            int tid = q_start_thread_with_exit_counter(xsink, parallel_exec_worker, &state,
+                auto_threads ? &sandbox_limited : nullptr, &state.counter);
+            if (tid == -1) {
+                if (!sandbox_limited) {
+                    start_failed = true;
+                }
+                break;
+            }
+            ++spawned;
+        }
+
+        // Release the spawner guard; counter now tracks only the workers that actually started.
+        worker_guard.releaseSpawner();
+
+        if (start_failed) {
+            // Stop already-started workers and wait deterministically before discarding results and destroying state.
+            worker_guard.stopAndWait();
+            if (collect_results) {
+                state.discardResults(xsink);
+            }
+            return QoreValue();
+        }
+
+        if (spawned == 0) {
+            worker_guard.dismiss();
+            fallback_sequential = true;
+        } else {
+            // Wait for all spawned workers to complete
+            parallel_wait_for_workers(state, xsink);
+            worker_guard.dismiss();
+
+            // If waiting in the calling thread was interrupted or cancelled, keep that exception without chaining a
+            // synthetic PARALLEL-ERROR.
+            if (*xsink) {
+                if (collect_results) {
+                    state.discardResults(xsink);
+                }
+                return QoreValue();
+            }
+
+            // Check for worker errors
+            if (state.has_error) {
+                if (collect_results) {
+                    state.discardResults(xsink);
+                }
+                if (state.error_info) {
+                    QoreValue err = state.error_info->getKeyValue("err");
+                    QoreValue desc = state.error_info->getKeyValue("desc");
+                    QoreValue arg = state.error_info->getKeyValue("arg");
+                    QoreStringValueHelper err_str(err);
+                    QoreStringValueHelper desc_str(desc);
+                    xsink->raiseExceptionArg(
+                        err.getType() == NT_STRING ? err_str->c_str() : "PARALLEL-ERROR",
+                        arg.refSelf(),
+                        "%s",
+                        desc.getType() == NT_STRING ? desc_str->c_str()
+                            : "unknown error in parallel execution");
+                    // the text that sandboxed code chose is reported marked in the calling thread (qore#7139)
+                    if (state.error_sandboxed) {
+                        qore_mark_last_exception_sandboxed(*xsink, state.error_pgm_id);
+                    }
+                    // the paths of the host in the text of trusted code are scrubbed for restricted code (qore#9181)
+                    qore_set_last_exception_host_origin(*xsink, state.error_host_origin);
+                } else {
+                    xsink->raiseException("PARALLEL-ERROR", "unknown error in parallel execution");
+                }
+                return QoreValue();
+            }
+
+            if (!collect_results) {
+                return QoreValue();
+            }
+
+            // Build result list preserving order
+            ReferenceHolder<QoreListNode> result(new QoreListNode(autoTypeInfo), xsink);
+            for (size_t i = 0; i < total; ++i) {
+                if (i && !(i % 100) && qore_check_cancel(xsink, "building parallel_map results")) {
+                    state.discardResults(xsink);
+                    return QoreValue();
+                }
+                result->push(state.results[i], xsink);
+                state.results[i] = QoreValue();
+                if (*xsink) {
+                    state.discardResults(xsink);
+                    return QoreValue();
+                }
+            }
+            return result.release();
+        }
+    }
+
+    if (fallback_sequential) {
+        return parallel_exec_sequential(callable, l, total, collect_results, seq_cancel_ctx, xsink);
+    }
+    return QoreValue();
+}
+
 //! Applies a function to each element of a list in parallel, returning results in order
 /** The function is applied to each element concurrently using the specified number of threads.
     Results are returned in the same order as the input list, regardless of completion order.
@@ -2470,7 +2688,13 @@ static void parallel_wait_for_workers(ParallelExecState& state, ExceptionSink* x
 
     @param callable the function to apply to each element; takes one argument and returns a value
     @param items the list of items to process
-    @param thread_count the number of worker threads; 0 (default) = auto (hardware concurrency)
+    @param thread_count the number of worker threads; when 0 (the default) or negative, up to hardware concurrency
+    workers (capped at the number of items) are started; if the governing sandbox's thread limit
+    (@ref Qore::SandboxManager::setMaxThreads() "SandboxManager::setMaxThreads()") is reached while starting workers,
+    execution proceeds with the workers already started, or sequentially in the calling thread (under the sandbox's
+    time, memory and cancellation limits) if no worker could be started; any other thread-creation error is still
+    raised.  When positive (an explicit count), failing to start any requested worker raises
+    \c THREAD-CREATION-FAILURE
 
     @return a list of results in the same order as the input
 
@@ -2512,7 +2736,8 @@ list<auto> hashes = parallel_map(auto sub(auto pw) {
     @endcode
 
     @throw PARALLEL-ERROR error starting worker threads or executing function
-    @throw THREAD-CREATION-FAILURE unable to create worker thread
+    @throw THREAD-CREATION-FAILURE unable to create worker thread (with an explicit \a thread_count, this includes
+    reaching the sandbox thread limit)
 
     @see @ref parallel_foreach()
     @see @ref call_async()
@@ -2527,119 +2752,13 @@ list<auto> hashes = parallel_map(auto sub(auto pw) {
     caller overrides) is refused with \c INVALID-FUNCTION-ACCESS, whose description gives the reason, for example
     <em>the callback's Program does not allow thread control (PO_NO_THREAD_CONTROL)</em>; see @ref MODULE_OWNED
 
+    @note This function returns when its worker threads have ended, including the destructors of the threads' local
+    data.
+
 */
 list<auto> parallel_map(code callable, list<auto> items, int thread_count = 0) [flags=NAMED_ARGS,MODULE_OWNED;dom=THREAD_CLASS,THREAD_CONTROL] {
-    if (qore_check_module_owned_code(callable, QDOM_THREAD_CLASS | QDOM_THREAD_CONTROL, "parallel_map()",
-                "schedule", xsink)
-            || qore_check_thread_callable(callable, QDOM_THREAD_CLASS | QDOM_THREAD_CONTROL, "parallel_map()",
-                xsink)) {
-        return QoreValue();
-    }
-    const QoreListNode* l = items;
-    if (!l || l->empty()) {
-        return new QoreListNode(autoTypeInfo);
-    }
-
-    int total = (int)l->size();
-    int num_threads = thread_count > 0 ? thread_count : (int)std::thread::hardware_concurrency();
-    if (num_threads <= 0) {
-        num_threads = 4;
-    }
-    if (num_threads > total) {
-        num_threads = total;
-    }
-
-    // Sequential execution for single thread
-    if (num_threads == 1) {
-        ReferenceHolder<QoreListNode> result(new QoreListNode(autoTypeInfo), xsink);
-        for (int i = 0; i < total; ++i) {
-            if (i && !(i % 100) && qore_check_cancel(xsink, "parallel_map sequential execution")) {
-                return QoreValue();
-            }
-            QoreValue item = l->getReferencedEntry(i);
-            ReferenceHolder<QoreListNode> call_args(new QoreListNode(autoTypeInfo), xsink);
-            call_args->push(item, xsink);
-            QoreValue rv = const_cast<ResolvedCallReferenceNode*>(callable)->invoke(*call_args, xsink);
-            if (*xsink) {
-                rv.discard(xsink);
-                return QoreValue();
-            }
-            result->push(rv, xsink);
-        }
-        return result.release();
-    }
-
-    // Parallel execution
-    ParallelExecState state(callable, l, total, num_threads, true);
-
-    // Spawn worker threads
-    int spawned = 0;
-    for (int i = 0; i < num_threads; ++i) {
-        int tid = q_start_thread(xsink, parallel_exec_worker, &state);
-        if (tid == -1) {
-            break;
-        }
-        ++spawned;
-    }
-
-    if (spawned == 0) {
-        return QoreValue();
-    }
-
-    // Adjust counter if fewer threads were spawned
-    for (int i = spawned; i < num_threads; ++i) {
-        ExceptionSink xs;
-        state.counter.dec(&xs);
-    }
-
-    // Wait for all threads to complete
-    parallel_wait_for_workers(state, xsink);
-
-    // Check for errors
-    if (state.has_error) {
-        // Discard any collected results
-        for (auto& v : state.results) {
-            v.discard(xsink);
-        }
-        // Re-raise the captured exception in the calling thread
-        if (state.error_info) {
-            QoreValue err = state.error_info->getKeyValue("err");
-            QoreValue desc = state.error_info->getKeyValue("desc");
-            QoreValue arg = state.error_info->getKeyValue("arg");
-            QoreStringValueHelper err_str(err);
-            QoreStringValueHelper desc_str(desc);
-            xsink->raiseExceptionArg(
-                err.getType() == NT_STRING ? err_str->c_str() : "PARALLEL-ERROR",
-                arg.refSelf(),
-                "%s",
-                desc.getType() == NT_STRING ? desc_str->c_str()
-                    : "unknown error in parallel execution");
-            // the text that sandboxed code chose is reported marked in the calling thread (qore#7139)
-            if (state.error_sandboxed) {
-                qore_mark_last_exception_sandboxed(*xsink, state.error_pgm_id);
-            }
-            // the paths of the host in the text of trusted code are scrubbed for restricted code (qore#9181)
-            qore_set_last_exception_host_origin(*xsink, state.error_host_origin);
-        } else {
-            xsink->raiseException("PARALLEL-ERROR", "unknown error in parallel execution");
-        }
-        return QoreValue();
-    }
-
-    // Build result list preserving order
-    ReferenceHolder<QoreListNode> result(new QoreListNode(autoTypeInfo), xsink);
-    for (int i = 0; i < total; ++i) {
-        if (i && !(i % 100) && qore_check_cancel(xsink, "building parallel_map results")) {
-            for (auto& v : state.results) {
-                v.discard(xsink);
-                v = QoreValue();
-            }
-            return QoreValue();
-        }
-        result->push(state.results[i], xsink);
-        state.results[i] = QoreValue();
-    }
-    return result.release();
+    return parallel_exec(callable, items, thread_count, true, "parallel_map()",
+        "parallel_map sequential execution", xsink);
 }
 
 //! Applies a function to each element of a list in parallel with no return value
@@ -2648,7 +2767,13 @@ list<auto> parallel_map(code callable, list<auto> items, int thread_count = 0) [
 
     @param callable the function to apply to each element; takes one argument
     @param items the list of items to process
-    @param thread_count the number of worker threads; 0 (default) = auto (hardware concurrency)
+    @param thread_count the number of worker threads; when 0 (the default) or negative, up to hardware concurrency
+    workers (capped at the number of items) are started; if the governing sandbox's thread limit
+    (@ref Qore::SandboxManager::setMaxThreads() "SandboxManager::setMaxThreads()") is reached while starting workers,
+    execution proceeds with the workers already started, or sequentially in the calling thread (under the sandbox's
+    time, memory and cancellation limits) if no worker could be started; any other thread-creation error is still
+    raised.  When positive (an explicit count), failing to start any requested worker raises
+    \c THREAD-CREATION-FAILURE
 
     @par Example: Basic parallel execution
     @code{.py}
@@ -2676,7 +2801,8 @@ try {
     @endcode
 
     @throw PARALLEL-ERROR error starting worker threads or executing function
-    @throw THREAD-CREATION-FAILURE unable to create worker thread
+    @throw THREAD-CREATION-FAILURE unable to create worker thread (with an explicit \a thread_count, this includes
+    reaching the sandbox thread limit)
 
     @see @ref parallel_map()
     @see @ref call_async()
@@ -2691,96 +2817,13 @@ try {
     caller overrides) is refused with \c INVALID-FUNCTION-ACCESS, whose description gives the reason, for example
     <em>the callback's Program does not allow thread control (PO_NO_THREAD_CONTROL)</em>; see @ref MODULE_OWNED
 
+    @note This function returns when its worker threads have ended, including the destructors of the threads' local
+    data.
+
 */
 nothing parallel_foreach(code callable, list<auto> items, int thread_count = 0) [flags=NAMED_ARGS,MODULE_OWNED;dom=THREAD_CLASS,THREAD_CONTROL] {
-    if (qore_check_module_owned_code(callable, QDOM_THREAD_CLASS | QDOM_THREAD_CONTROL, "parallel_foreach()",
-                "schedule", xsink)
-            || qore_check_thread_callable(callable, QDOM_THREAD_CLASS | QDOM_THREAD_CONTROL, "parallel_foreach()",
-                xsink)) {
-        return QoreValue();
-    }
-    const QoreListNode* l = items;
-    if (!l || l->empty()) {
-        return QoreValue();
-    }
-
-    int total = (int)l->size();
-    int num_threads = thread_count > 0 ? thread_count : (int)std::thread::hardware_concurrency();
-    if (num_threads <= 0) {
-        num_threads = 4;
-    }
-    if (num_threads > total) {
-        num_threads = total;
-    }
-
-    // Sequential execution for single thread
-    if (num_threads == 1) {
-        for (int i = 0; i < total; ++i) {
-            if (i && !(i % 100) && qore_check_cancel(xsink, "parallel_foreach sequential execution")) {
-                return QoreValue();
-            }
-            QoreValue item = l->getReferencedEntry(i);
-            ReferenceHolder<QoreListNode> call_args(new QoreListNode(autoTypeInfo), xsink);
-            call_args->push(item, xsink);
-            QoreValue rv = const_cast<ResolvedCallReferenceNode*>(callable)->invoke(*call_args, xsink);
-            rv.discard(xsink);
-            if (*xsink) {
-                return QoreValue();
-            }
-        }
-        return QoreValue();
-    }
-
-    // Parallel execution
-    ParallelExecState state(callable, l, total, num_threads, false);
-
-    // Spawn worker threads
-    int spawned = 0;
-    for (int i = 0; i < num_threads; ++i) {
-        int tid = q_start_thread(xsink, parallel_exec_worker, &state);
-        if (tid == -1) {
-            break;
-        }
-        ++spawned;
-    }
-
-    if (spawned == 0) {
-        return QoreValue();
-    }
-
-    // Adjust counter if fewer threads were spawned
-    for (int i = spawned; i < num_threads; ++i) {
-        ExceptionSink xs;
-        state.counter.dec(&xs);
-    }
-
-    // Wait for all threads to complete
-    parallel_wait_for_workers(state, xsink);
-
-    // Propagate errors
-    if (state.has_error) {
-        if (state.error_info) {
-            QoreValue err = state.error_info->getKeyValue("err");
-            QoreValue desc = state.error_info->getKeyValue("desc");
-            QoreValue arg = state.error_info->getKeyValue("arg");
-            QoreStringValueHelper err_str(err);
-            QoreStringValueHelper desc_str(desc);
-            xsink->raiseExceptionArg(
-                err.getType() == NT_STRING ? err_str->c_str() : "PARALLEL-ERROR",
-                arg.refSelf(),
-                "%s",
-                desc.getType() == NT_STRING ? desc_str->c_str()
-                    : "unknown error in parallel execution");
-            // the text that sandboxed code chose is reported marked in the calling thread (qore#7139)
-            if (state.error_sandboxed) {
-                qore_mark_last_exception_sandboxed(*xsink, state.error_pgm_id);
-            }
-            // the paths of the host in the text of trusted code are scrubbed for restricted code (qore#9181)
-            qore_set_last_exception_host_origin(*xsink, state.error_host_origin);
-        } else {
-            xsink->raiseException("PARALLEL-ERROR", "unknown error in parallel execution");
-        }
-    }
+    parallel_exec(callable, items, thread_count, false, "parallel_foreach()",
+        "parallel_foreach sequential execution", xsink);
 }
 
 // ===== channel_select internal implementation =====
@@ -3442,6 +3485,11 @@ CallContext get_call_context() {
     of the context, but not its application, as for any thread that code starts.
 
     A context only adds to the restrictions of the running code, and the call fails closed:
+    - a context that carries a sandbox, restrictions (including restricted functional domains of the capturing
+      Program's own parse options), or an application cannot be applied directly while a module initialization or
+      trusted build barrier is active on the current thread (\c PERMISSION-DENIED); this holds whenever such a
+      barrier is active, including in a closure of a restricted caller invoked by a build that attempts to apply a
+      context it captured itself (hand the context to a worker thread or task started from the build instead)
     - code that has restrictions or a sandbox of its own can only run work in a context with the same sandbox and
       application and with all of its restrictions; a context of another sandbox or application, or one with fewer
       restrictions, raises \c PERMISSION-DENIED
@@ -3463,8 +3511,9 @@ with_call_context(h.ctx, h.work);
 
     @return the value that the code returns
 
-    @throw PERMISSION-DENIED the running code has restrictions or a sandbox, and the context has another sandbox or
-    application or does not have all of its restrictions
+    @throw PERMISSION-DENIED the running code has restrictions or a sandbox and the context has another sandbox or
+    application or does not have all of its restrictions; or a module initialization or trusted build barrier is
+    active on the current thread and the context has a sandbox, restrictions, or an application
     @throw CALL-CONTEXT-ERROR the context was captured in another Program, or its application no longer exists
 
     @see @ref sandbox_call_context

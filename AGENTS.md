@@ -56,11 +56,16 @@
   malformed tables fail the build (`QORE_DOX_TABLE_STRICT`, on by default in this repo).
 
 ## Release Notes
-- The language release notes are `doxygen/lang/900_release_notes.dox.tmpl`; see `design/release-notes.md`.
-- **Never add text directly after a `@section qore_X_Y_Z` line or after its `@par Release Summary`.** A new entry goes
-  into the matching subsection of the newest section: `_compatibility` or `_new_features` as a `@par Title` block
-  (`@parblock` for more than one paragraph), `_updated_modules`, `_new_builtin_modules`, `_new_user_modules` or
-  `_bug_fixes` as a bullet. The summary lists only headline-level highlights.
+- The language release notes are in `doxygen/lang/`; see `design/release-notes.md`. **A new entry goes on the detail
+  page of the release under development, in the section of its area**: `901_porting_*` (changes that can break code) or
+  `902_new_features_*` as a `@par Title` block (`@parblock` for more than one paragraph), `903_module_changes_*` or
+  `904_bug_fixes_*` as a bullet.
+- The main page `900_release_notes.dox.tmpl` has only highlights: changes that most users notice or must act on. At a
+  limit of the checker, a new highlight replaces or joins a less important one. A release without detail pages keeps
+  its entries in the subsections there; never add text directly after a `@section qore_X_Y_Z` line or its summary.
+- An `@ref` to an `@anchor`, a symbol or another manual needs a text in quotes, or the reader sees the id.
+- In a merge, `doxygen/release-notes-tool.py import HEAD MERGE_HEAD` puts the entries of the other branch on the right
+  pages.
 - Entries are one-sentence summaries (at most four lines) that link (`@ref`) to the reference documentation, which
   holds the details; put any detail there first. Describe only changes relative to the last *release*: a fix to
   functionality that no release has shipped is not an entry.
@@ -73,10 +78,16 @@
     change in the same cycle, before the merge, adds its release-note line to that same version section and does not
     bump again.
   - Bundled binary modules (`modules/*`) track Qore's top-level `VERSION` and are not bumped independently.
-  - Always add a module release-note entry; add a language `_updated_modules` entry only when released behaviour
-    changes.
+  - Always add a module release-note entry; add a language release-notes entry only when released
+    behaviour changes.
   - No automated checker enforces this rule (enforced in code review).
-- Never write a backslash before a double quote (`\\"`) in doxygen text: it breaks the markup that follows.
+- Never end a quoted string with a backslash in doxygen text (`\c "\\"`, `"C:\\"`), and never escape only one of two
+  quotes (`\"text"`): doxygen does not end a string at a quote after a backslash, also when the backslash is escaped,
+  and shows the markup after it as text or drops it (anchors, sections, tables).  Write `<tt>\\</tt>` for a backslash,
+  without quotes, and `\c "text"` for quoted text; a pair of escaped quotes (`\"text\"`, `\c "\"text\""`) is fine.
+  A quote without a partner (`5" disk`) does the same: write `&quot;`; and do not put commands or tags in quotes.
+  `doxygen/check-rendered-refs.py --sources` (in the `check-module-release-notes` CI job) reports every quoted string
+  that takes in markup; the checker of the language release notes refuses every `\\"`.
 - `python3 -I doxygen/check-release-notes.py` checks the structure (CI and the `docs-lang*` targets run it); check the
   rendered page with `cmake --build build --target docs-lang-final-fast`.
 
@@ -97,6 +108,9 @@
   also accept existing directories under the source or build root from `QORE_MODULE_DIR`. To supply your own external
   module path, set `QORE_MODULE_DIR_ONLY=1` and `QORE_MODULE_DIR`. The runner keeps only existing directories under
   those same roots from `QORE_INCLUDE_DIR` unless you set `QORE_TEST_ALLOW_EXTERNAL_INCLUDES=1`.
+- To run a test by hand with a copy of the modules (another worktree, for example), put the copy's `qlib` in
+  `QORE_MODULE_DIR` as `run_tests.sh` does: with `%prepend-module-path` alone its modules are not library code
+  (`get_module_hash().<module>.library` is `False`), and what they do for sandboxed code can be refused.
 - Use `QORE_TEST_OPTS` and database env vars (for example `QORE_DB_CONNSTR`) when tests need external services.
 - A test that uses `examples/test/ExecModeHarness.qm` declares `# test-exec-mode: children - <why>` when all its checks
   run in child processes that set their own `--exec-mode` (the CI jobs that run every test in one execution mode leave
@@ -204,6 +218,18 @@
   more than one core, so such a timeout without the option is not a Qore error until it is reproduced with it.  The fair
   scheduler hands the CPU to the ready threads in turn, but it does not cure valgrind's 20-50x slowdown: a test with a
   short wait may still lengthen or skip it under valgrind (`testSkip()`).
+- On x86_64, valgrind can report a conditional jump that depends on uninitialised values where a GCM tag is compared
+  (seen with OpenSSL 3.5.5).  That is not a Qore error, and the tag is right: OpenSSL's `gcm_ghash_avx`
+  (`crypto/modes/asm/ghash-x86_64.pl`) computes x XOR x with registers that are undefined at that point, which is
+  always 0, but valgrind takes the result for undefined.  `OPENSSL_ia32cap=~0x40000000000000` in the environment hides
+  the CPU's MOVBE bit from OpenSSL, which then uses `gcm_ghash_clmul` instead and keeps AES-NI.
+  `examples/test/run-with-gate-env.sh` sets it when its command is `valgrind`, unless it is set already; give it to
+  any other valgrind run of code that uses GCM (`run_tests.sh` does not set it, as valgrind has no option for it).  It
+  can be removed when OpenSSL changes that code.
+- On x86_64 with AES-NI, OpenSSL's AES-OCB code reads 16 bytes after its own table of offsets when data is given in
+  several calls (https://github.com/openssl/openssl/issues/34408, seen with 3.5.5).  That is a defect of OpenSSL, not of
+  the caller; `examples/test/valgrind.supp` suppresses exactly this read (give the file to a manual or gate run, see
+  above), and a read after the caller's own input is still reported.
 - Disable signal handling with `-b` (`--disable-signals`), for example
   `valgrind --fair-sched=yes qore -b --exec-mode=ir --enable-debug <test>` (PCRE2 JIT is disabled automatically under any Valgrind tool;
   set `QORE_PCRE2_NO_JIT=0` to force PCRE2 JIT on under Valgrind or `QORE_PCRE2_NO_JIT=1` to force the interpreter

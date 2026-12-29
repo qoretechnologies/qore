@@ -278,7 +278,7 @@ class BlockingLoggerAppender inherits LoggerAppenderWithLayout {
     }
 }
 
-#! Records the messages that the callback workers log, with the manager's count of in-flight calls when they are
+#! Records the messages that the callback workers log, with the count of what closeAll() waits for when they are
 #! passed on
 class InFlightRecordingAppender inherits LoggerAppenderWithLayout {
     private {
@@ -302,7 +302,7 @@ class InFlightRecordingAppender inherits LoggerAppenderWithLayout {
             return;
         }
         list<string> held = mgr.getHeldLocks();
-        int in_flight = mgr.getInFlight();
+        int in_flight = mgr.getDrainCount();
         AutoLock al(m);
         if (held) {
             push locked, sprintf("%s (%s)", params, held.join(", "));
@@ -414,6 +414,11 @@ class RaceManager inherits HttpClientConnectionManager {
         return in_flight.getCount();
     }
 
+    #! Returns the number of what closeAll() of a user's thread waits for: calls, races, and steps passing messages on
+    int getDrainCount() {
+        return in_flight.getCount() + step_messages.getCount();
+    }
+
     #! Returns the counter of the in-flight calls, so that a test can count work that holds no reference to the manager
     /** The class of the counter is private to the module; it has the inc(), dec() and getCount() methods of a Counter
     */
@@ -426,6 +431,13 @@ class RaceManager inherits HttpClientConnectionManager {
     */
     bool waitInFlightDone(timeout to) {
         return !in_flight.waitForZero(to);
+    }
+
+    #! Waits until each step of a race has passed its messages on, which it does after its work (see waitInFlightDone())
+    /** @return @ref True if no step has messages left
+    */
+    bool waitStepMessagesDone(timeout to) {
+        return !step_messages.waitForZero(to);
     }
 
     #! Returns the claim of the creation of the key, if any
@@ -546,7 +558,7 @@ class HttpClientAsyncRaceOwnerTest inherits QUnit::Test {
             \testLoggerErrorUnderLock());
         addTestCase("a cancellation of the thread in the logger for a message logged under a lock of the manager "
             "leaves no stream reserved", \testCancelInLoggerUnderLock());
-        addTestCase("the step of a race passes its messages on before it releases its count in the in-flight calls",
+        addTestCase("the step of a race passes its messages on while closeAll() waits for them",
             \testStepMessagesBeforeCountRelease());
         set_return_value(main());
     }
@@ -1222,7 +1234,12 @@ class HttpClientAsyncRaceOwnerTest inherits QUnit::Test {
         int closings = 0;
         int closed = 0;
         bool released;
+        # the hook sees every manager: a background thread of an earlier case can release that case's manager now
+        int tid = gettid();
         setStepHook(sub (string hook_key, string point) {
+            if (gettid() != tid) {
+                return;
+            }
             if (hook_key == "" && point == "closed") {
                 AutoLock al(hm);
                 ++closed;
@@ -1236,6 +1253,16 @@ class HttpClientAsyncRaceOwnerTest inherits QUnit::Test {
             }
         });
         on_exit setStepHook();
+        {
+            # that of another manager is not counted
+            *RaceManager other = newManager();
+            Counter ended(1);
+            background sub () {
+                on_exit ended.dec();
+                delete other;
+            }();
+            ended.waitForZero();
+        }
         in_flight.inc();
         on_exit {
             AutoLock al(hm);
@@ -1563,6 +1590,7 @@ class HttpClientAsyncRaceOwnerTest inherits QUnit::Test {
         assertTrue(mgr.waitInFlightDone(GuardMs), "nothing is left in flight");
         assertTrue(mgr.waitReleased(key, GuardMs), "the race's claim is released");
         assertFalse(mgr.hasAsyncRace(key), "the race has ended");
+        assertTrue(mgr.waitStepMessagesDone(GuardMs), "the steps have passed their messages on");
         assertGt(0, appender.getThrown(), "the appender raised exceptions in the steps of the race");
         # the step that starts the H2 candidate logs its submission after the start message that the appender throws on
         assertEq(1, appender.countMessagesContaining("submitting h2 connection"),
@@ -1675,13 +1703,13 @@ class HttpClientAsyncRaceOwnerTest inherits QUnit::Test {
         assertEq(1, mgr.getMade("h1").size(), "the next request is made on the same connection");
     }
 
-    #! The step of an async race passes its messages on before it releases its count in the in-flight calls
+    #! The messages of the step of an async race are passed on while a closeAll() of another thread waits for them
     /** The race ends with its HTTP/1.1 winner on a callback worker; an appender of the manager's logger records the
-        count of the manager's in-flight calls for every message of a callback worker, when it is passed on.  The step
-        that ends the race releases its count only after its messages were passed on, so that a closeAll() in another
-        thread returns only after them: every message of a step was passed on with a count.  A step that released its
-        count first, or that did not adopt it, would pass the messages of the step that ends the race on with none
-        (qore#8913)
+        count of what closeAll() waits for with every message of a callback worker, when it is passed on.  The step
+        that ends the race releases its count in the in-flight calls first, but is counted among the steps that pass
+        messages on until then, so that a closeAll() of a user's thread returns only after them: every message of a
+        step was passed on with a count (qore#8913).  A closeAll() that waits for a held logger is tested in
+        HttpClientCallbackWorkersClose.qtest
     */
     testStepMessagesBeforeCountRelease() {
         GatedHttp1Server server(GuardMs);
@@ -1706,6 +1734,8 @@ class HttpClientAsyncRaceOwnerTest inherits QUnit::Test {
         assertTrue(mgr.getController().waitForNotifier(n, GuardMs, GuardMs), "the caller is woken");
         n.acknowledge();
         assertTrue(mgr.waitInFlightDone(GuardMs), "nothing is left in flight");
+        # the step that ended the race passes its messages on after that
+        assertTrue(mgr.waitStepMessagesDone(GuardMs), "the steps have passed their messages on");
         assertFalse(mgr.hasAsyncRace(key), "the race has ended");
         list<hash<auto>> records = appender.getRecords();
         # the step that ends the race logs the winner ("h1 won") and the closing of the losing candidates
@@ -1713,7 +1743,7 @@ class HttpClientAsyncRaceOwnerTest inherits QUnit::Test {
         # every message of a step of the race, the end of the race included ("happy eyeballs: h1 won ...")
         list<hash<auto>> steps = select records, $1.message =~ /happy eyeballs|race/;
         assertGt(0, steps.size(), "the steps of the race logged messages on callback workers");
-        assertEq((), (select steps, !$1.in_flight), "every message of a step is passed on with its count");
+        assertEq((), (select steps, !$1.in_flight), "every message of a step is passed on with a count");
         assertEq((), appender.getLocked(), "the appender is never called with a lock of the manager held");
     }
 

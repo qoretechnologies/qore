@@ -375,6 +375,9 @@ bool QoreFunctionalSelectIteratorOperator<StrictBoolean>::getNextImpl(ValueOptio
 template <bool StrictBoolean>
 bool QoreFunctionalSelectOperator<StrictBoolean>::getNextImpl(ValueOptionalRefHolder& val, ExceptionSink* xsink) {
     while (true) {
+        if (counts && cancel.check(xsink, QORE_SELECT_CANCEL_OP)) {
+            return false;
+        }
         ValueOptionalRefHolder iv(xsink);
         if (f->getNext(iv, xsink))
             return true;

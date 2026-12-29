@@ -1,0 +1,101 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+# test-platform: macos - destructors called where the stack limit of a thread or a sandbox is exceeded
+
+/*  Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires ../../../TestInterpreter.qm
+%requires ../../../ExecModeHarness.qm
+
+%exec-class BuiltinDestructorLimitTest
+
+#! checks that the destructor of a builtin class runs where no stack is left within the limit
+/** An object such as an AutoLock releases its lock in its destructor: if the destructor were refused at the limit, the
+    lock would be kept after the exception.  This holds at the limit of the thread, at that of a sandbox, at that of
+    another sandbox that the call was made from, and in a destructor written in Qore.
+*/
+class BuiltinDestructorLimitTest inherits QUnit::Test {
+    private {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string script = get_script_dir() + "builtin-destructor-limit-script.q";
+        string timeout_cmd;
+
+        const Classes = ("AutoLock", "AutoReadLock", "AutoWriteLock", "AutoGate", "AutoLock of the caller");
+        const Places = ("sandbox", "destructor in a sandbox", "sandbox in another one", "thread",
+            "destructor in a thread");
+        #! the stack size limits of the sandbox: with the smaller one, functions are always interpreted
+        const Limits = (131072, 300000);
+    }
+
+    constructor() : QUnit::Test("BuiltinDestructorLimitTest", "1.0", \ARGV) {
+        timeout_cmd = trim(ENV.QORE_TIMEOUT_EXECUTABLE ?? backquote(
+            "command -v timeout 2>/dev/null || command -v gtimeout 2>/dev/null || true"));
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            foreach int limit in (Limits) {
+                addTestCase(sprintf("%s mode, limit of %d bytes", mode, limit), \limitTest(), (mode, limit));
+            }
+            # the call of a builtin destructor is set up in two ways: here by the one for all calls
+            addTestCase(sprintf("%s mode, general calls", mode), \limitTest(),
+                (mode, Limits[1], "env QORE_DISABLE_DIRECT_OBJECT_CALLS=1 "));
+        }
+        set_return_value(main());
+    }
+
+    setUp() {
+        if (!Option::HAVE_STACK_GUARD) {
+            testSkip("Qore library was not built with stack protection support");
+        }
+    }
+
+    private limitTest(string mode, int limit, string env = "") {
+        string out = ExecModeHarness::run(sprintf("%s%s%s --enable-debug --exec-mode=%s %s %d; echo EXIT=$?", env,
+            timeout_cmd ? sprintf("%s -s KILL %s ", timeout_cmd, ENV.QORE_STACK_TEST_TIMEOUT ?? "240") : "", qore_bin,
+            mode, script, limit), ExecModeHarness::NativeCheck::Jit);
+        assertRegex("\nDONE\nEXIT=0\n", out, "the script ran to its end");
+        foreach string cls in (Classes) {
+            foreach string place in (Places) {
+                string name = cls + ", " + place;
+                *list<*string> m = regex_extract(out,
+                    sprintf("(?:^|\n)%s: starts=([0-9]+) levels=([0-9]+) taken=([0-9]+) tried=([0-9]+) "
+                        "lost=([0-9]+) refused=([0-9]+)\n", name));
+                assertEq(6, m.lsize(), name + ": in the output");
+                assertEq(m[1], m[2], name + ": the object takes the lock at each level");
+                assertGt(0, m[3].toInt(), name + ": levels were reached");
+                # a call can start with a little less stack left than the one that looked for the last level
+                assertGe(m[1].toInt() - m[0].toInt() * 5, m[3].toInt(), name + ": levels at the limit");
+                assertEq("0", m[4], name + ": locks that were kept");
+                # the levels are beyond what a destructor written in Qore needs; it has a slice of the stack beyond the
+                # limit on the thread itself and in the innermost call into a sandbox, unless a destructor used it up
+                if (place =~ /^(sandbox|thread)$/) {
+                    assertEq("0", m[5], name + ": destructors written in Qore that were refused");
+                } else {
+                    assertGt(0, m[5].toInt(), name + ": a destructor written in Qore is refused at one of the levels");
+                }
+            }
+        }
+    }
+}

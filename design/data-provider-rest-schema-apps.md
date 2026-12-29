@@ -91,7 +91,7 @@ each vendor's API worked, because none of these is on the path a `%requires` tak
 | Provider factory | `qlib/DataProvider/DataProvider.qc` → `FactoryMap` | the module loads but the app never appears in the apps list |
 | Presentation catalog | `qlib/<Module>/i18n/data-provider.<base64 app name>/root.json` | `Presentation-3.qtest` fails; the app has no translatable strings |
 | Module list | `doxygen/lang/120_modules.dox.tmpl` | the module is missing from the published module index |
-| Release note | `doxygen/lang/900_release_notes.dox.tmpl` | the new module is unannounced |
+| Release note | the language release notes (`design/release-notes.md`) | the new module is unannounced |
 
 Both `doxygen/lang/` lists are maintained in **alphabetical order**; insert in place rather than
 appending. The presentation catalog is generated, never hand-written - see the checklist for the
@@ -563,6 +563,25 @@ and so does not load at all; the description says plainly that it is a boolean a
 for a preview list of items - a query parameter. The entry is a complete parameter object matched by
 `name`, and it is checked the same way `add_parameters` is: naming a parameter the operation does not
 declare fails the import, so the repair disappears the moment upstream corrects the document.
+
+`retain_operations` keeps an operation that a new document does not declare any more. A missing operation is
+not proof that the vendor switched it off, so it stays until the vendor says so. The operations come from a
+small document of their own beside the spec, made with `rest-schema-import.qr` from the pinned document
+of the last import:
+
+```yaml
+normalize:
+  - reason: No public statement says that the search is gone (checked on 2026-12-27).
+    retain_operations:
+      source: bitbucket-retained-openapi.json
+      operations: ["GET /workspaces/{workspace}/search/code"]
+```
+
+The import fails if the vendor's document declares the operation again, if the document of the retained
+operations has others than those named, or if one of them is not selected. Each report of an import names the
+retained operations, so that they are looked at again, and says so if the document has another operation with
+the same `operationId`, as the vendor has probably moved the operation then. A declaration whose name the new
+document uses for something else is added with `Retained` at the end of its name.
 
 That operation was later descoped from the Exa application for an unrelated reason - every `/v0` path in
 that document answers 404 - so no shipped import spec currently declares a `replace_parameters` repair;

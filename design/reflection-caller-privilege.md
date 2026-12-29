@@ -129,7 +129,7 @@ runtime parse options restrict a functional domain (other than the in-module dom
 carries): `QoreReflectionCaller::appliesMemberAccess()`. For such callers, `QoreReflectionCaller::checkClassElementAccess()`
 allows a `private` element from the class context of the caller when the declaring class and that context are in one
 hierarchy, either way (`qore_class_private::runtimeCheckPrivateClassAccess()`, as in the language, so a base class
-reads a member that a subclass declares `private`, as `AbstractDataProvider::getRestClientForGenericCallImpl()` does),
+reads a member that a subclass declares `private`, as `AbstractDataProvider::readGenericApiCallMember()` does),
 and a `private:internal` element only from the declaring class itself.
 
 The class context is the one of the code that called the reflection API. A builtin method runs with its own class

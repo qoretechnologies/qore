@@ -46,6 +46,24 @@ public class SFTPClient {
         return is_connected;
     }
 
+    #! Writes the file in blocks to the stream in the calling thread
+    int get(string remote_path, Qore::OutputStream output_stream) {
+        binary data = FakeSftpServer::files{dir + "/" + remote_path};
+        int size = 0;
+        try {
+            while (size < data.size()) {
+                binary block = data.substr(size, 16384);
+                output_stream.write(block);
+                size += block.size();
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            FakeSftpServer::events.push("get failed " + ex.err);
+            rethrow;
+        }
+        FakeSftpServer::events.push("sent");
+        return size;
+    }
+
     #! The file is opened, which truncates it, before the first read; the read is made in the calling thread
     int put(Qore::InputStream input_stream, string remote_path) {
         string path = dir + "/" + remote_path;

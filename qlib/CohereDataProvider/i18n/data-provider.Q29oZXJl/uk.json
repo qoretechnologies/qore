@@ -964,8 +964,8 @@
           "message": "Використовується для вибору…"
         },
         "app.Q29oZXJl.action.Y2hhdA.option.c2FmZXR5X21vZGU.desc": {
-          "source": "Used to select the [safety instruction](https://docs.cohere.com/v2/docs/safety-modes) inserted into the prompt. Defaults to `CONTEXTUAL`.\nWhen `OFF` is specified, the safety instruction will be omitted.\n\nSafety modes are not yet configurable in combination with `tools` and `documents` parameters.\n\n**Note**: This parameter is only compatible newer Cohere models, starting with [Command R 08-2024](https://docs.cohere.com/docs/command-r#august-2024-release) and [Command R+ 08-2024](https://docs.cohere.com/docs/command-r-plus#august-2024-release).\n\n**Note**: `command-r7b-12-2024` and newer models only support `\"CONTEXTUAL\"` and `\"STRICT\"` modes.\n",
-          "message": "Використовується для вибору [інструкцій з техніки безпеки](https://docs.cohere.com/v2/docs/safety-modes), вставлених у підказку. За замовчуванням `CONTEXTUAL`.\nЯкщо вказано `OFF`, інструкція з безпеки буде пропущена.\n\nБезпечні режими ще не можна налаштувати в комбінації з параметрами `tools` та `documents`.\n\n**Примітка**: цей параметр сумісний лише з новими моделями Cohere, починаючи з [Command R 08-2024] (https://docs.cohere.com/docs/command-r#august-2024-release) і [Command R+ 08-2024] (https://docs.cohere.com/docs/command-r-plus#august-2024-release).\n\n**Примітка**: `command-r7b-12-2024` та новіші моделі підтримують лише режими `\"CONTEXTUAL\"` та `\"STRICT\"`."
+          "source": "Used to select the [safety instruction](https://docs.cohere.com/v2/docs/safety-modes) inserted into the prompt. Defaults to `CONTEXTUAL`.\nWhen `OFF` is specified, the safety instruction will be omitted.\n\nSafety modes are not yet configurable in combination with `tools` and `documents` parameters.\n\n**Note**: This parameter is only compatible newer Cohere models, starting with [Command R 08-2024](https://docs.cohere.com/docs/command-r#august-2024-release) and [Command R+ 08-2024](https://docs.cohere.com/docs/command-r-plus#august-2024-release).\n\n**Note**: [`command-r7b-12-2024`](https://docs.cohere.com/v2/docs/command-r7b) and newer models only support `\"CONTEXTUAL\"` and `\"STRICT\"` modes.\n",
+          "message": "Вибирає [інструкцію з безпеки](https://docs.cohere.com/v2/docs/safety-modes), яка додається до промпту. Типове значення — `CONTEXTUAL`.\nЯкщо вказано `OFF`, інструкцію з безпеки буде пропущено.\n\nНалаштування режимів безпеки разом із параметрами `tools` і `documents` поки не підтримується.\n\n**Примітка**: цей параметр сумісний лише з новішими моделями Cohere, починаючи з [Command R 08-2024](https://docs.cohere.com/docs/command-r#august-2024-release) і [Command R+ 08-2024](https://docs.cohere.com/docs/command-r-plus#august-2024-release).\n\n**Примітка**: модель [`command-r7b-12-2024`](https://docs.cohere.com/v2/docs/command-r7b) і новіші моделі підтримують лише режими `\"CONTEXTUAL\"` та `\"STRICT\"`.\n"
         },
         "app.Q29oZXJl.action.Y2hhdA.option.c2FmZXR5X21vZGU.allowed-value.c3RyaW5nOkNPTlRFWFRVQUw.display_name": {
           "source": "Contextual",
@@ -1344,8 +1344,8 @@
           "message": "Кількість розмірів вихідного генерації ембедингів"
         },
         "app.Q29oZXJl.action.ZW1iZWQ.option.b3V0cHV0X2RpbWVuc2lvbg.desc": {
-          "source": "The number of dimensions of the output embedding. This is only available for `embed-v4` and newer models.\nPossible values are `256`, `512`, `1024`, and `1536`. The default is `1536`.",
-          "message": "Кількість розмірів вихідного генерації ембедингів. Це доступно лише для `embed-v4` і новіших моделей.\nМожливі значення: `256`, `512`, `1024` та `1536`. Типовим є `1536`."
+          "source": "The number of dimensions of the output embedding. This is only available for [`embed-v4`](https://docs.cohere.com/docs/cohere-embed) and newer models.\nFor supported dimensions, please refer to the [Embed models](https://docs.cohere.com/docs/cohere-embed) page.",
+          "message": "Кількість вимірів вихідного вектора вбудовування. Доступно лише для моделі [`embed-v4`](https://docs.cohere.com/docs/cohere-embed) і новіших моделей.\nПідтримувані значення наведено на сторінці [Моделі Embed](https://docs.cohere.com/docs/cohere-embed)."
         },
         "app.Q29oZXJl.action.ZW1iZWQ.option.ZW1iZWRkaW5nX3R5cGVz.display_name": {
           "source": "Embedding types",
@@ -1448,8 +1448,8 @@
           "message": "Модель переранжування Cohere"
         },
         "app.Q29oZXJl.action.cmVyYW5r.option.bW9kZWw.desc": {
-          "source": "The identifier of the model to use, eg `rerank-v3.5`.",
-          "message": "Ідентифікатор моделі для використання, наприклад `rerank-v3.5`."
+          "source": "The identifier of one of the available [Rerank models](https://docs.cohere.com/docs/rerank).",
+          "message": "Ідентифікатор однієї з доступних [моделей Rerank](https://docs.cohere.com/docs/rerank)."
         },
         "app.Q29oZXJl.action.cmVyYW5r.option.cXVlcnk.display_name": {
           "source": "Query",
@@ -1498,6 +1498,62 @@
         "app.Q29oZXJl.action.cmVyYW5r.option.bWF4X3Rva2Vuc19wZXJfZG9j.desc": {
           "source": "Defaults to `4096`. Long documents will be automatically truncated to the specified number of tokens.",
           "message": "За замовчуванням `4096`. Довгі документи будуть автоматично скорочені до вказаної кількості токенів."
+        },
+        "app.Q29oZXJl.action.cmVyYW5r.option.cmVsZXZhbnRfc3BhbnM.display_name": {
+          "source": "Relevant spans",
+          "message": "Релевантні фрагменти"
+        },
+        "app.Q29oZXJl.action.cmVyYW5r.option.cmVsZXZhbnRfc3BhbnM.short_desc": {
+          "source": "When enabled, the API response will include the relevant spans of each…",
+          "message": "Якщо ввімкнено, відповідь API міститиме релевантні фрагменти кожного…"
+        },
+        "app.Q29oZXJl.action.cmVyYW5r.option.cmVsZXZhbnRfc3BhbnM.desc": {
+          "source": "When enabled, the API response will include the relevant spans of each document that contributed to its rank. This feature is only supported for [Rerank v5](https://docs.cohere.com/docs/rerank) and newer models.",
+          "message": "Якщо ввімкнено, відповідь API міститиме релевантні фрагменти кожного документа, які вплинули на його позицію в рейтингу. Цю функцію підтримують лише модель [Rerank v5](https://docs.cohere.com/docs/rerank) і новіші моделі."
+        },
+        "app.Q29oZXJl.action.cmVyYW5r.option.cmVsZXZhbnRfc3BhbnM.field.bWF4X3NwYW5z.display_name": {
+          "source": "Max spans",
+          "message": "Максимальна кількість фрагментів"
+        },
+        "app.Q29oZXJl.action.cmVyYW5r.option.cmVsZXZhbnRfc3BhbnM.field.bWF4X3NwYW5z.short_desc": {
+          "source": "The maximum number of relevant spans to include per document",
+          "message": "Максимальна кількість релевантних фрагментів для кожного документа"
+        },
+        "app.Q29oZXJl.action.cmVyYW5r.option.cmVsZXZhbnRfc3BhbnM.field.bWF4X3NwYW5z.desc": {
+          "source": "The maximum number of relevant spans to include per document. If not set, all relevant spans will be returned.",
+          "message": "Максимальна кількість релевантних фрагментів для кожного документа. Якщо значення пропущено, повертаються всі релевантні фрагменти."
+        },
+        "app.Q29oZXJl.action.cmVyYW5r.option.cmVsZXZhbnRfc3BhbnM.field.bW9kZQ.display_name": {
+          "source": "Mode",
+          "message": "Режим"
+        },
+        "app.Q29oZXJl.action.cmVyYW5r.option.cmVsZXZhbnRfc3BhbnM.field.bW9kZQ.short_desc": {
+          "source": "One of '\"enabled\"' or '\"disabled\"'",
+          "message": "Одне зі значень: '\"enabled\"' або '\"disabled\"'"
+        },
+        "app.Q29oZXJl.action.cmVyYW5r.option.cmVsZXZhbnRfc3BhbnM.field.bW9kZQ.desc": {
+          "source": "One of `\"enabled\"` or `\"disabled\"`. Controls whether relevant spans will be returned in the API response.",
+          "message": "Одне зі значень: `\"enabled\"` або `\"disabled\"`. Визначає, чи повертаються релевантні фрагменти у відповіді API."
+        },
+        "app.Q29oZXJl.action.cmVyYW5r.option.cmVsZXZhbnRfc3BhbnM.field.bW9kZQ.allowed-value.c3RyaW5nOmVuYWJsZWQ.display_name": {
+          "source": "enabled",
+          "message": "увімкнено"
+        },
+        "app.Q29oZXJl.action.cmVyYW5r.option.cmVsZXZhbnRfc3BhbnM.field.bW9kZQ.allowed-value.c3RyaW5nOmRpc2FibGVk.display_name": {
+          "source": "disabled",
+          "message": "вимкнено"
+        },
+        "app.Q29oZXJl.action.cmVyYW5r.option.cmVsZXZhbnRfc3BhbnM.field.dGhyZXNob2xk.display_name": {
+          "source": "Threshold",
+          "message": "Поріг"
+        },
+        "app.Q29oZXJl.action.cmVyYW5r.option.cmVsZXZhbnRfc3BhbnM.field.dGhyZXNob2xk.short_desc": {
+          "source": "Only spans with a relevance score higher than the specified threshold value…",
+          "message": "У відповідь потраплять лише фрагменти, оцінка релевантності яких перевищує заданий поріг…"
+        },
+        "app.Q29oZXJl.action.cmVyYW5r.option.cmVsZXZhbnRfc3BhbnM.field.dGhyZXNob2xk.desc": {
+          "source": "Only spans with a relevance score higher than the specified threshold value will be included in the response. Defaults to `0.1`.",
+          "message": "У відповідь потраплять лише фрагменти, оцінка релевантності яких перевищує заданий поріг. Типове значення — `0.1`."
         },
         "app.Q29oZXJl.action.cmVyYW5r.option.cHJpb3JpdHk.display_name": {
           "source": "Priority",
@@ -1773,7 +1829,7 @@
         },
         "app.Q29oZXJl.action.dG9rZW5pemU.option.bW9kZWw.short_desc": {
           "source": "The input will be tokenized by the tokenizer that is used by this model",
-          "message": "The input will be tokenized by the tokenizer that is used by this model"
+          "message": "Вхідні дані буде розбито на токени токенізатором цієї моделі"
         },
         "app.Q29oZXJl.action.dG9rZW5pemU.option.bW9kZWw.desc": {
           "source": "The input will be tokenized by the tokenizer that is used by this model.",
@@ -1845,7 +1901,7 @@
         },
         "app.Q29oZXJl.action.cGFyc2U.short_desc": {
           "source": "Extract structured blocks or Markdown from a document image",
-          "message": "Extract structured blocks or Markdown from a document image"
+          "message": "Витягнути структуровані блоки або Markdown із зображення документа"
         },
         "app.Q29oZXJl.action.cGFyc2U.desc": {
           "source": "Extract text, tables, and image regions from a document image. Supply an image URL or data URI in `document.image_url`. Cohere currently accepts images, not PDF files. Choose `output_format` for Markdown or structured blocks.",
@@ -1856,12 +1912,12 @@
           "message": "Модель"
         },
         "app.Q29oZXJl.action.cGFyc2U.option.bW9kZWw.short_desc": {
-          "source": "The name of a compatible Cohere parse model",
-          "message": "Назва сумісної моделі аналізу Cohere"
+          "source": "The name of a compatible…",
+          "message": "Назва сумісної…"
         },
         "app.Q29oZXJl.action.cGFyc2U.option.bW9kZWw.desc": {
-          "source": "The name of a compatible Cohere parse model.",
-          "message": "Назва сумісної моделі аналізу Cohere."
+          "source": "The name of a compatible [Cohere Parse model](https://docs.cohere.com/docs/parse).",
+          "message": "Назва сумісної [моделі Cohere Parse](https://docs.cohere.com/docs/parse)."
         },
         "app.Q29oZXJl.action.cGFyc2U.option.ZG9jdW1lbnQ.display_name": {
           "source": "Document",
@@ -1952,12 +2008,12 @@
           "message": "Модель"
         },
         "app.Q29oZXJl.action.dHJhbnNjcmliZQ.option.bW9kZWw.short_desc": {
-          "source": "ID of the model to use",
-          "message": "ID моделі для використання"
+          "source": "ID of one of the available…",
+          "message": "ID однієї з доступних…"
         },
         "app.Q29oZXJl.action.dHJhbnNjcmliZQ.option.bW9kZWw.desc": {
-          "source": "ID of the model to use.",
-          "message": "ID моделі для використання."
+          "source": "ID of one of the available [Cohere Transcribe models](https://docs.cohere.com/docs/transcribe).",
+          "message": "ID однієї з доступних [моделей Cohere Transcribe](https://docs.cohere.com/docs/transcribe)."
         },
         "app.Q29oZXJl.action.dHJhbnNjcmliZQ.option.bGFuZ3VhZ2U.display_name": {
           "source": "Language",
@@ -1968,8 +2024,8 @@
           "message": "Мова вхідного аудіо, надається в..."
         },
         "app.Q29oZXJl.action.dHJhbnNjcmliZQ.option.bGFuZ3VhZ2U.desc": {
-          "source": "The language of the input audio, supplied in [ISO-639-1](https://en.wikipedia.org/wiki/List_of_ISO_639_language_codes) format.",
-          "message": "Мова вхідного аудіо, що надається у форматі [ISO-639-1](https://en.wikipedia.org/wiki/List_of_ISO_639_language_codes)."
+          "source": "The language of the input audio, supplied in [ISO-639-1](https://en.wikipedia.org/wiki/List_of_ISO_639_language_codes) format. Set to `auto` to let the model detect the language. `auto` is only supported by `cohere-transcribe-2.0`, `cohere-transcribe-2.0-nano`, and newer models.",
+          "message": "Мова вхідного аудіозапису у форматі [ISO-639-1](https://en.wikipedia.org/wiki/List_of_ISO_639_language_codes). Установіть `auto`, щоб модель визначила мову автоматично. Значення `auto` підтримують лише моделі `cohere-transcribe-2.0`, `cohere-transcribe-2.0-nano` і новіші."
         },
         "app.Q29oZXJl.action.dHJhbnNjcmliZQ.option.bGFuZ3VhZ2U.allowed-value.c3RyaW5nOmVu.display_name": {
           "source": "English",
@@ -2038,6 +2094,58 @@
         "app.Q29oZXJl.action.dHJhbnNjcmliZQ.option.dGVtcGVyYXR1cmU.desc": {
           "source": "The sampling temperature, between 0 and 1. Higher values like 0.8 make the output more random, while lower values like 0.2 make it more focused and deterministic.",
           "message": "Температура вибірки між 0 і 1. Вищі значення, як-от 0,8, роблять вихід більш випадковим, тоді як нижчі значення, як-от 0,2, роблять його більш зосередженим і детермінованим."
+        },
+        "app.Q29oZXJl.action.dHJhbnNjcmliZQ.option.cmVzcG9uc2VfZm9ybWF0.display_name": {
+          "source": "Response format",
+          "message": "Формат відповіді"
+        },
+        "app.Q29oZXJl.action.dHJhbnNjcmliZQ.option.cmVzcG9uc2VfZm9ybWF0.short_desc": {
+          "source": "The format of the response",
+          "message": "Формат відповіді"
+        },
+        "app.Q29oZXJl.action.dHJhbnNjcmliZQ.option.cmVzcG9uc2VfZm9ybWF0.desc": {
+          "source": "The format of the response. `json` returns only the transcribed text. `verbose_json` also returns the audio duration, the language, and, when requested with `timestamp_granularities`, word-level timestamps. `verbose_json` is only supported by `cohere-transcribe-2.0`, `cohere-transcribe-2.0-nano`, and newer models.",
+          "message": "Формат відповіді. Значення `json` повертає лише текст транскрипції. Значення `verbose_json` також повертає тривалість аудіо, мову й часові мітки окремих слів, якщо їх запитано через `timestamp_granularities`. Значення `verbose_json` підтримують лише моделі `cohere-transcribe-2.0`, `cohere-transcribe-2.0-nano` і новіші."
+        },
+        "app.Q29oZXJl.action.dHJhbnNjcmliZQ.option.cmVzcG9uc2VfZm9ybWF0.allowed-value.c3RyaW5nOmpzb24.display_name": {
+          "source": "json",
+          "message": "JSON"
+        },
+        "app.Q29oZXJl.action.dHJhbnNjcmliZQ.option.cmVzcG9uc2VfZm9ybWF0.allowed-value.c3RyaW5nOnZlcmJvc2VfanNvbg.display_name": {
+          "source": "verbose_json",
+          "message": "Докладний JSON"
+        },
+        "app.Q29oZXJl.action.dHJhbnNjcmliZQ.option.dGltZXN0YW1wX2dyYW51bGFyaXRpZXM.display_name": {
+          "source": "Timestamp granularities",
+          "message": "Деталізація часових міток"
+        },
+        "app.Q29oZXJl.action.dHJhbnNjcmliZQ.option.dGltZXN0YW1wX2dyYW51bGFyaXRpZXM.short_desc": {
+          "source": "The timestamp granularities to populate for this transcription",
+          "message": "Рівні деталізації часових міток для цієї транскрипції"
+        },
+        "app.Q29oZXJl.action.dHJhbnNjcmliZQ.option.dGltZXN0YW1wX2dyYW51bGFyaXRpZXM.desc": {
+          "source": "The timestamp granularities to populate for this transcription. `response_format` must be set to `verbose_json` to use timestamp granularities. Only `word` is supported. Only supported by `cohere-transcribe-2.0`, `cohere-transcribe-2.0-nano`, and newer models.",
+          "message": "Рівні деталізації часових міток для цієї транскрипції. Щоб визначити рівень деталізації, установіть `response_format` у значення `verbose_json`. Підтримується лише значення `word`. Функцію підтримують лише моделі `cohere-transcribe-2.0`, `cohere-transcribe-2.0-nano` і новіші."
+        },
+        "app.Q29oZXJl.action.dHJhbnNjcmliZQ.option.dHJhbnNjcmlwdF9tb2Rl.display_name": {
+          "source": "Transcript mode",
+          "message": "Режим транскрипції"
+        },
+        "app.Q29oZXJl.action.dHJhbnNjcmliZQ.option.dHJhbnNjcmlwdF9tb2Rl.short_desc": {
+          "source": "Controls whether disfluencies such as filler words and repetitions are kept",
+          "message": "Визначає, чи зберігаються слова-паразити, повтори та інші порушення плавності мовлення"
+        },
+        "app.Q29oZXJl.action.dHJhbnNjcmliZQ.option.dHJhbnNjcmlwdF9tb2Rl.desc": {
+          "source": "Controls whether disfluencies such as filler words and repetitions are kept. `verbatim` keeps them, `clean` removes them. Only supported by `cohere-transcribe-2.0`, `cohere-transcribe-2.0-nano`, and newer models. Earlier models such as `cohere-transcribe-03-2026` return an error when `clean` is set.",
+          "message": "Визначає, чи зберігаються слова-паразити, повтори та інші порушення плавності мовлення. Значення `verbatim` зберігає їх, а `clean` вилучає. Функцію підтримують лише моделі `cohere-transcribe-2.0`, `cohere-transcribe-2.0-nano` і новіші. Раніші моделі, як-от `cohere-transcribe-03-2026`, повертають помилку, якщо встановлено `clean`."
+        },
+        "app.Q29oZXJl.action.dHJhbnNjcmliZQ.option.dHJhbnNjcmlwdF9tb2Rl.allowed-value.c3RyaW5nOnZlcmJhdGlt.display_name": {
+          "source": "verbatim",
+          "message": "Дослівна"
+        },
+        "app.Q29oZXJl.action.dHJhbnNjcmliZQ.option.dHJhbnNjcmlwdF9tb2Rl.allowed-value.c3RyaW5nOmNsZWFu.display_name": {
+          "source": "clean",
+          "message": "Очищена"
         },
         "app.Q29oZXJl.action.dHJhbnNjcmliZQ.option.ZmlsZQ.display_name": {
           "source": "File",
@@ -2177,7 +2285,7 @@
         },
         "app.Q29oZXJl.action.Y3JlYXRlLWRhdGFzZXQ.short_desc": {
           "source": "Upload data for embedding, batch inference, or fine-tuning",
-          "message": "Upload data for embedding, batch inference, or fine-tuning"
+          "message": "Передати дані для вбудовування, пакетного інференсу або донавчання"
         },
         "app.Q29oZXJl.action.Y3JlYXRlLWRhdGFzZXQ.desc": {
           "source": "Upload a JSONL or CSV dataset for the selected task. `data` contains the file bytes; `eval_data` optionally supplies evaluation data. Check dataset validation before starting a job.",
@@ -2465,11 +2573,11 @@
         },
         "app.Q29oZXJl.action.Y3JlYXRlLWRhdGFzZXQ.option.dHlwZQ.short_desc": {
           "source": "The dataset type, which is used to validate the data",
-          "message": "The dataset type, which is used to validate the data"
+          "message": "Тип набору даних, за яким перевіряються дані"
         },
         "app.Q29oZXJl.action.Y3JlYXRlLWRhdGFzZXQ.option.dHlwZQ.desc": {
           "source": "The dataset type, which is used to validate the data. The only valid type is `embed-input` used in conjunction with the Embed Jobs API.: The type of the dataset",
-          "message": "The dataset type, which is used to validate the data. The only valid type is `embed-input` used in conjunction with the Embed Jobs API.: The type of the dataset"
+          "message": "Тип набору даних, за яким перевіряються дані. Єдиний допустимий тип — `embed-input`, який використовується разом з Embed Jobs API"
         },
         "app.Q29oZXJl.action.Y3JlYXRlLWRhdGFzZXQ.option.dHlwZQ.allowed-value.c3RyaW5nOmVtYmVkLWlucHV0.display_name": {
           "source": "Embed input",
@@ -2729,11 +2837,11 @@
         },
         "app.Q29oZXJl.action.bGlzdC1kYXRhc2V0cw.option.dmFsaWRhdGlvblN0YXR1cw.short_desc": {
           "source": "optional filter by validation status: The validation status of the dataset",
-          "message": "optional filter by validation status: The validation status of the dataset"
+          "message": "Необов’язковий фільтр за станом перевірки набору даних"
         },
         "app.Q29oZXJl.action.bGlzdC1kYXRhc2V0cw.option.dmFsaWRhdGlvblN0YXR1cw.desc": {
           "source": "optional filter by validation status: The validation status of the dataset",
-          "message": "optional filter by validation status: The validation status of the dataset"
+          "message": "Необов’язковий фільтр за станом перевірки набору даних"
         },
         "app.Q29oZXJl.action.bGlzdC1kYXRhc2V0cw.option.dmFsaWRhdGlvblN0YXR1cw.allowed-value.c3RyaW5nOnVua25vd24.display_name": {
           "source": "Unknown",
@@ -2837,7 +2945,7 @@
         },
         "app.Q29oZXJl.action.Z2V0LWRhdGFzZXQtdXNhZ2U.desc": {
           "source": "Review dataset storage usage before uploading additional data.",
-          "message": "Review dataset storage usage before uploading additional data."
+          "message": "Перевірте, скільки місця займають набори даних, перш ніж передавати додаткові дані."
         },
         "app.Q29oZXJl.action.Z2V0LWRhdGFzZXQtdXNhZ2U.option.WC1DbGllbnQtTmFtZQ.display_name": {
           "source": "X client name",
@@ -2868,12 +2976,12 @@
           "message": "Модель"
         },
         "app.Q29oZXJl.action.Y3JlYXRlLWVtYmVkLWpvYg.option.bW9kZWw.short_desc": {
-          "source": "ID of the embedding model",
-          "message": "ID моделі генерації ембедингів"
+          "source": "ID of one of the available…",
+          "message": "ID однієї з доступних…"
         },
         "app.Q29oZXJl.action.Y3JlYXRlLWVtYmVkLWpvYg.option.bW9kZWw.desc": {
-          "source": "ID of the embedding model.\n\nAvailable models and corresponding embedding dimensions:\n\n- `embed-english-v3.0` : 1024\n- `embed-multilingual-v3.0` : 1024\n- `embed-english-light-v3.0` : 384\n- `embed-multilingual-light-v3.0` : 384\n",
-          "message": "ID моделі генерації ембедингів.\n\nДоступні моделі та відповідні розміри генерації ембедингів:\n\n- `embed-english-v3.0` : 1024\n- `embed-multilingual-v3.0` : 1024\n- `embed-english-light-v3.0` : 384\n- `embed-multilingual-light-v3.0` : 384"
+          "source": "ID of one of the available [Embedding models](https://docs.cohere.com/docs/cohere-embed).\n",
+          "message": "ID однієї з доступних [моделей вбудовування](https://docs.cohere.com/docs/cohere-embed).\n"
         },
         "app.Q29oZXJl.action.Y3JlYXRlLWVtYmVkLWpvYg.option.ZGF0YXNldF9pZA.display_name": {
           "source": "Dataset ID",
@@ -2985,7 +3093,7 @@
         },
         "app.Q29oZXJl.action.bGlzdC1lbWJlZC1qb2Jz.desc": {
           "source": "List embedding jobs and inspect their current status.",
-          "message": "List embedding jobs and inspect their current status."
+          "message": "Перегляньте список завдань вбудовування та їхній поточний стан."
         },
         "app.Q29oZXJl.action.bGlzdC1lbWJlZC1qb2Jz.option.WC1DbGllbnQtTmFtZQ.display_name": {
           "source": "X client name",
@@ -3045,7 +3153,7 @@
         },
         "app.Q29oZXJl.action.Y2FuY2VsLWVtYmVkLWpvYg.desc": {
           "source": "Request cancellation of an embedding job that is still running.",
-          "message": "Request cancellation of an embedding job that is still running."
+          "message": "Надішліть запит на скасування завдання вбудовування, яке ще виконується."
         },
         "app.Q29oZXJl.action.Y2FuY2VsLWVtYmVkLWpvYg.option.aWQ.display_name": {
           "source": "ID",
@@ -3081,7 +3189,7 @@
         },
         "app.Q29oZXJl.action.Y3JlYXRlLWJhdGNo.desc": {
           "source": "Submit a dataset for batch inference with the selected model. Give the batch a recognizable `name` so it can be found later.",
-          "message": "Submit a dataset for batch inference with the selected model. Give the batch a recognizable `name` so it can be found later."
+          "message": "Передайте набір даних для пакетного інференсу за допомогою вибраної моделі. Укажіть для пакета впізнавану назву в полі `name`, щоб його було легко знайти згодом."
         },
         "app.Q29oZXJl.action.Y3JlYXRlLWJhdGNo.option.bmFtZQ.display_name": {
           "source": "Name",
@@ -3161,7 +3269,7 @@
         },
         "app.Q29oZXJl.action.bGlzdC1iYXRjaGVz.option.cGFnZV90b2tlbg.short_desc": {
           "source": "A page token, received from a previous 'ListBatches' call",
-          "message": "A page token, received from a previous 'ListBatches' call"
+          "message": "Токен сторінки, отриманий під час попереднього виклику 'ListBatches'"
         },
         "app.Q29oZXJl.action.bGlzdC1iYXRjaGVz.option.cGFnZV90b2tlbg.desc": {
           "source": "A page token, received from a previous `ListBatches` call.\nProvide this to retrieve the subsequent page.",
@@ -3173,11 +3281,11 @@
         },
         "app.Q29oZXJl.action.bGlzdC1iYXRjaGVz.option.b3JkZXJfYnk.short_desc": {
           "source": "Batches can be ordered by creation time or last updated time",
-          "message": "Batches can be ordered by creation time or last updated time"
+          "message": "Пакети можна сортувати за часом створення або останнього оновлення"
         },
         "app.Q29oZXJl.action.bGlzdC1iYXRjaGVz.option.b3JkZXJfYnk.desc": {
           "source": "Batches can be ordered by creation time or last updated time.\nUse `created_at` for creation time or `updated_at` for last updated time.",
-          "message": "Batches can be ordered by creation time or last updated time.\nUse `created_at` for creation time or `updated_at` for last updated time."
+          "message": "Пакети можна сортувати за часом створення або останнього оновлення.\nВикористовуйте `created_at` для часу створення або `updated_at` для часу останнього оновлення."
         },
         "app.Q29oZXJl.action.bGlzdC1iYXRjaGVz.option.WC1DbGllbnQtTmFtZQ.display_name": {
           "source": "X client name",
@@ -3201,7 +3309,7 @@
         },
         "app.Q29oZXJl.action.Z2V0LWJhdGNo.desc": {
           "source": "Retrieve batch status, record counts, token usage, and the output dataset identifier.",
-          "message": "Retrieve batch status, record counts, token usage, and the output dataset identifier."
+          "message": "Отримайте стан пакета, кількість записів, відомості про використання токенів та ідентифікатор вихідного набору даних."
         },
         "app.Q29oZXJl.action.Z2V0LWJhdGNo.option.aWQ.display_name": {
           "source": "ID",
@@ -3237,7 +3345,7 @@
         },
         "app.Q29oZXJl.action.Y2FuY2VsLWJhdGNo.desc": {
           "source": "Request cancellation of a batch that is still running.",
-          "message": "Request cancellation of a batch that is still running."
+          "message": "Надішліть запит на скасування пакета, який ще виконується."
         },
         "app.Q29oZXJl.action.Y2FuY2VsLWJhdGNo.option.aWQ.display_name": {
           "source": "ID",

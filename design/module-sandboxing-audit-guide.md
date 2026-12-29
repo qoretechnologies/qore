@@ -72,6 +72,8 @@ constants such as `File::readTextFile(get_script_dir() + "/app-logo.svg")` to be
 The exception has strict boundaries:
 
 - only `QSEC_READ` access is permitted;
+- the module's file or directory must exist: without it, no directory is taken for the module's. A module in a compiled
+  program has the path of its source when it was built: if that exists on the host, it is the module's directory;
 - both the module directory and target are canonicalized, so `..` traversal and symlinks cannot escape the module directory;
 - write, create, delete, execute, and network operations remain governed by the importing program's sandbox;
 - the capability ends when module initialization ends; ordinary module functions and methods always inherit the caller's
@@ -352,9 +354,10 @@ provider loaders of `ConnectionProvider`, `DatasourceProvider` and `DataProvider
 In `SandboxManager::callGoverned()` and `callGovernedComposed()` the host's code keeps its own functional domains, so
 `SandboxManager::isCallerRestricted()` and a declared domain (`[dom=...]`) give the host's answer there.  Input that
 the host's code evaluates as code in the call is the governed Program's, however: a module that evaluates input as
-code (an option string with `%EVAL=`, a template, a migration script) checks it with
+code (a command-line value with `%EVAL=`, a template, a migration script) checks it with
 `SandboxManager::isCallerOrGovernedRestricted(DOM_EMBEDDED_LOGIC)`, which counts the restrictions of the governed
-Program in the call and in the threads, objects and closures created in it, as `Util`'s `eval_text()`, `WebUtil`'s
+Program in the call and in the threads, objects and closures created in it, as
+`CommandLineValues`' `check_tool_caller()`, `WebUtil`'s
 `StaticTextTemplateBase::addIntern()` and `Schema`'s `MigrationExecutor::executeScript()` and
 `SchemaAccessCheck::effectiveAccessLevel()` do.  `examples/test/runner/test_embedded_logic_governed_checks.py`
 refuses an `isCallerRestricted()` check of `EMBEDDED_LOGIC` in the modules and an `EMBEDDED_LOGIC` declaration that
@@ -719,13 +722,27 @@ judges the C++ operation, not the class, as a `SocketPollOperation` object holds
   check that must not wait reports it as busy as long as a stream or session queue is registered, so repeating such a
   check does not help while the connection has one
 
-Three gaps remain:
+The visitor of `Socket`, `qore_socket_check_values()`, gives the event and warning queues' values and their arguments,
+and the values in the queues that `Socket::registerQuicDatagramQueue()`, `registerQuicConnectStreamQueue()` and
+`registerQuicConnectStreamFrameState()` give to a QUIC session of the socket (qore#9742;
+`qore_socket_private::getQuicValuesForCheck()`):
 
-- the visitor of `Socket`, `qore_socket_check_values()`, gives the event and warning queues and their arguments, but not
-  the queues that `Socket::registerQuicDatagramQueue()`, `registerQuicConnectStreamQueue()` and
-  `registerQuicConnectStreamFrameState()` give to a QUIC session of the socket, nor the streams that a session sends: a
-  value in them is not judged (qore#9742).  The datagram queue that an HTTP/3 stream handle of `HttpClientIo` gives to
-  the session of its client connection is one of them; the handle makes it, and it gets only binary data
+- the sessions are read with the lock of the socket's sessions held and without a reference to one, as the last
+  reference would destroy the session, with the values in its queues, in the checking thread.  The locks of a session's
+  queues are taken after it; the session's own lock is not taken, and no thread waits for it with the lock of the
+  socket's sessions held, as code can run under it.  A check that must not wait tries each lock and reports a
+  held one as busy: a publication that reaches the socket of a busy HTTP/3 server can get
+  `SANDBOX-REGISTRATION-BUSY` and be repeated
+- a session releases a queue or a frame state that is replaced or ended after its own lock and that of its queues
+  (`EndedQuicConsumer`, `QuicSessionMutex::releaseUnlocked()`), as the destructor of a value in it can run any code
+- the streams that an HTTP/2 or QUIC session sends are not given: a session accepts only streams that an I/O thread can
+  read, and those of the library hold no Qore values (`qore_input_stream_holds_no_values()`, which has the list;
+  `PipeInputStream` is not in it, as a session does not accept it).  A socket is refused while a session of it sends a
+  stream of any other class, which only a binary module can have.  **A new stream class of the library whose
+  `isIoThreadSafe()` returns true must be added to that list, and may be only if it holds no values**
+
+Two gaps remain:
+
 - an operation that keeps a socket without its object (the listening socket of `HttpAcceptPollOperationBase` once the
   inner accept operation is gone, for example) gives the values of the socket, but the `Socket` object itself is not
   judged, so code that kept that object can still change the socket
@@ -1336,7 +1353,22 @@ Further rules of the generic path:
   below).  A weak reference to a list or a hash is not followed by any walk: the storage that it designates is not
   part of the graph, and whoever else holds that storage can change it.  Governed code cannot store either (the
   registration check and the change check refuse "a reference"); host code must not give a registered graph a weak
-  list or hash reference to storage that governed code can reach.  This includes a hash or a
+  list or hash reference to storage that governed code can reach.  The walk of host code (`checkWeakTargets()`) refuses
+  a weak reference to a list or a hash that the value registered or written does not also hold through a strong
+  reference, except one to what another member of the object written holds (`acceptWeakTargetsOfLockedObject()`) and
+  one that the value replaced held already (`acceptWeakTargetsOfOriginal()`), which an assignment to the member must
+  not drop; a write of an element counts as one that replaces the whole member.  A merge of members and a store of
+  builtin code, which mark the values before they take the lock of the object, have the same rules
+  (`qore_registered_mark_before_store()` with the object, `acceptWeakTargetsOfStore()`); the values are walked as they
+  are stored, with the containers that weak references designate copied (`prepareMergeOperand()`).  A merge
+  accepts the weak references that any of the members it replaces held, not only those of the member that gets the
+  value.  The mark of a
+  registered graph on the target is never an argument to accept it, as it stays when the target leaves the graph; the
+  walk does not look for other registered values that hold the target.  Each weak reference to a list or a
+  hash records whether it was made for code that a sandbox governs (`qore_weak_reference_by_sandbox()`), its copies keep
+  the record, and one that is made from it takes it over (`LValueHelper::lockWeakAssignmentSource()`,
+  `qore_rt_make_weak_value_from()`): the walk of host code refuses it, whatever holds the target.  C++ code that makes
+  such a weak reference from another one must pass the record on (qore#9599).  This includes a hash or a
   list that governed code supplied and host code keeps in a context of its own (a member of a host object, a global
   variable): if the governed code still holds a reference to it, or to an lvalue that holds it, storing a weak reference to
   that context in a registered graph exposes what the reference designates to changes that no registration check
@@ -2120,9 +2152,15 @@ decides, so an action hash cannot name an allowed app with another app's class),
 `createWithTemplate()`, `getProviderFromExample()`, `getExampleProviderRecordOutput()`) refuses a factory whose class
 belongs to a module that registers such an app, however the factory was obtained (`DataProvider::getFactoryObject()`,
 `getFactory()`, `getFactoryEx()`, or creating it); reading its info is not refused. Every `AbstractConnection` method
-that does I/O (`get()`, `getAsync()`, `ping()`, `getFileLocationHandler()`, `getFileLocationRedirect()`) refuses a
-connection whose class belongs to such a module, also when trusted code created it, and a refused ping does not
-change the connection's status. Factories and connections decide with `DataProviderSandboxCheck` by their class
+that does I/O or gives out a client (`get()`, `getAsync()`, `getPollImpl()`, `ping()`, `getFileLocationHandler()`,
+`getFileLocationRedirect()`, and the methods of its subclasses that start a poll operation or give out a client or a
+token, such as `startPollConnect()`, `startPollRequest()`, `SmtpConnection::startPollSend()`,
+`Pop3Connection::startPollFetch()` and `UnstructuredRestConnection::getPlatformClient()`), and `getDataProvider()`,
+which makes the check with `get()`, `getAsync()` or `getLentDataProviderSource()` before a client is created
+(`examples/test/runner/test_connection_data_provider_access.py` reads every connection class in `qlib`), refuses a
+connection whose class belongs to such a module, also when trusted code created it, and a refused call of `ping()`
+does not change the connection's status (a refused start of a `PollingConnectionMonitor`'s own ping does: it is a failed
+ping). Factories and connections decide with `DataProviderSandboxCheck` by their class
 hierarchy, so a subclass defined elsewhere is refused too; a module's deferred app (`registerPendingApp()`) is
 initialized for a sandboxed caller before the decision, and a sandboxed caller is refused if it cannot be
 initialized. The flag is per app: a factory or connection of a module without such an app is not refused, and an

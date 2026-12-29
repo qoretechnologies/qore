@@ -98,7 +98,7 @@ public class AnthropicMessageCreateDataProvider inherits AnthropicDataProviderCo
             list<auto> saved_messages = ctx_info.messages ?? ();
             saved_messages += req.messages[req.messages.size() - 1];
             saved_messages += {"role": "assistant", "content": rv.content};
-            hash<auto> new_ctx = {
+            hash<auto!> new_ctx = {
                 "messages": saved_messages,
             };
             if (req.system) {

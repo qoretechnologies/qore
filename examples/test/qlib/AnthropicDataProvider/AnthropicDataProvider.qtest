@@ -243,6 +243,8 @@ public class AnthropicDataProviderTest inherits QUnit::Test {
         addTestCase("create message with tools", \createMessageWithToolsTest());
         addTestCase("create message with file", \createMessageWithFileTest());
         addTestCase("conversation context save", \conversationContextSaveTest());
+        addTestCase("conversation context save with a system prompt", \contextSaveSystemTest());
+        addTestCase("stream context save with a system prompt", \streamContextSaveSystemTest());
         addTestCase("conversation callback store", \conversationCallbackStoreTest());
         addTestCase("stream events", \streamEventsTest());
         addTestCase("stream error", \streamErrorTest());
@@ -642,6 +644,84 @@ public class AnthropicDataProviderTest inherits QUnit::Test {
         assertEq("test-conv", store.last_load_key);
         # the request should have prepended the stored messages
         assertTrue(rest.last_request.messages.lsize() > 1);
+    }
+
+    #! The saved context has the list of messages and the system prompt, a string (qore#10172)
+    contextSaveSystemTest() {
+        checkModule();
+        FakeAnthropicRestClientIo rest();
+        AnthropicMessageCreateDataProvider create(rest);
+        TestAnthropicConversationStore store();
+        create.setConversationContextStore(store);
+
+        create.doRequest({
+            "model": "claude-sonnet-4-6-20250514",
+            "max_tokens": 1024,
+            "system": "Be brief",
+            "messages": ({"role": "user", "content": "Hi"},),
+            "conversation_key": "system-conv",
+        });
+        assertEq("system-conv", store.last_save_key);
+        assertEq({
+            "messages": (
+                {"role": "user", "content": "Hi"},
+                {"role": "assistant", "content": ({"type": "text", "text": "Hello! How can I help you?"},)},
+            ),
+            "system": "Be brief",
+        }, store.last_saved);
+
+        # the next request takes the system prompt from the saved context
+        create.doRequest({
+            "model": "claude-sonnet-4-6-20250514",
+            "max_tokens": 1024,
+            "messages": ({"role": "user", "content": "Again"},),
+            "conversation_key": "system-conv",
+        });
+        assertEq("Be brief", rest.last_request.system);
+        assertEq(("user", "assistant", "user"), (map $1.role, rest.last_request.messages));
+    }
+
+    #! The context saved at the end of a stream has the messages and the system prompt, a string (qore#10172)
+    streamContextSaveSystemTest() {
+        checkModule();
+        FakeAnthropicRestClientIo rest();
+        rest.stream_events = (
+            <SseMessageInfo>{
+                "event": "message_start",
+                "data": make_json({"type": "message_start", "message": {"id": "msg_s2", "type": "message",
+                    "role": "assistant", "content": ({"type": "text", "text": "Hello"},)}}),
+            },
+            <SseMessageInfo>{
+                "event": "message_stop",
+                "data": make_json({"type": "message_stop"}),
+            },
+        );
+        AnthropicMessageStreamDataProvider stream(rest);
+        TestAnthropicConversationStore store();
+        stream.setConversationContextStore(store);
+        StreamObserver obs();
+        stream.registerObserver(obs);
+        stream.observersReady();
+        stream.doRequest({
+            "model": "claude-sonnet-4-6-20250514",
+            "max_tokens": 1024,
+            "system": "Be brief",
+            "messages": ({"role": "user", "content": "Hi"},),
+            "conversation_key": "stream-conv",
+        });
+        obs.wait(2);
+        # waits for the event thread, which saves the context after the last event
+        stream.stopEvents();
+
+        assertEq((), (map $1.error.err + ": " + $1.error.desc, obs.events, $1.type == "error"), "no error event");
+        assertEq("stream-conv", store.last_save_key);
+        assertEq({
+            "messages": (
+                {"role": "user", "content": "Hi"},
+                {"role": "assistant", "content": ({"type": "text", "text": "Hello"},)},
+            ),
+            "system": "Be brief",
+        }, store.last_saved);
     }
 
     conversationCallbackStoreTest() {

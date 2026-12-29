@@ -264,10 +264,11 @@ public:
     //! the type; holds a reference to a mortal derived type: a constant entry is shared with other Programs
     //! (refSelf()) and can outlive the Program that made the type (issue #6419)
     QoreTypeRefSlot typeInfo;
-    // unresolved declared type for an explicitly-typed constant; resolution is deferred to parseInit() so that
-    // forward references to hashdecls/classes declared later in the same module resolve correctly (the same
-    // deferral that type inference already gets); nullptr once resolved or for built-in/already-resolved types
+    // Resolve the declared type after parsing all declarations to allow forward references.
+    // Null for constants without a declared type and after resolution.
     QoreParseTypeInfo* parseTypeInfo = nullptr;
+    //! For a class constant without a declared type, the initializer kind before any parse-time substitution
+    std::string initializer_kind;
     QoreValue val{};
     //! The description of the first use of user code in the initialization expression, if any (qore#9207)
     /** Set when the constant is initialized at parse time (QoreParseContext::user_code), so that the value of a member
@@ -279,6 +280,7 @@ public:
     bool in_init : 1,     // being initialized
         pub : 1,          // public constant (modules only)
         builtin : 1,      // builtin vs user
+        deferred_type : 1, // a declared type requiring resolution, even if the class signature already resolved it
         explicit_type : 1, // constant has an explicit declared type
         untyped_init : 1, // neither the constant nor its delayed initializer has a declared type (#10189)
         has_init_expr : 1, // had a delayed-eval init expression (for AOT)
@@ -523,6 +525,8 @@ public:
     // AOT shells / external stubs as runtime references.
     DLLLOCAL static const QoreValue& resolveRtConstRef(const QoreValue& start);
 
+    DLLLOCAL int parseResolveSignatureType(const QoreClass* cls);
+    DLLLOCAL int parseResolveDeclaredType();
     DLLLOCAL int parseInit(ClassNs ptr);
 
     //! Initializes a delayed value once, optionally returning errors to a dependent constant's evaluation
@@ -835,6 +839,12 @@ public:
         }
     }
 
+    //! Moves the redeclarations with their references to \a removed
+    DLLLOCAL void takeAll(std::vector<ConstantEntry*>& removed) {
+        removed.insert(removed.end(), entries.begin(), entries.end());
+        entries.clear();
+    }
+
     DLLLOCAL bool empty() const {
         return entries.empty();
     }
@@ -863,7 +873,7 @@ private:
     have hundreds) is not a linear scan.  The index is built and kept only by the functions that change the map, which
     run under the parse lock, never by a lookup, so that lookups never write, as before.  Every erase drops the index
     (the run-time merge ConstantList::assimilate(ConstantList&) and the rollback of a failed parse
-    ConstantList::parseRemove() erase), and the lookups scan the vector until the next append rebuilds it.  A failure
+    ConstantList::parseTake() erase), and the lookups scan the vector until the next append rebuilds it.  A failure
     to allocate the index leaves the map with no index, not inconsistent.
 
     The key of a value is the name inside its ConstantEntry, which must live as long as the value is in the map.  The
@@ -1027,7 +1037,7 @@ private:
         inherited, unless its own source declares them too (\c exported_inherited, qore#8994).  The entries themselves
         are not changed, as they are shared with the Program that they were inherited from.  The list holds a reference
         to each entry, so a pointer stays valid while the entry is in the list; it is removed with the entry
-        (clear(), clearIntern(), parseRemove(), and assimilate(ConstantList&), which moves an entry with its marking),
+        (clear(), clearIntern(), parseTake(), and assimilate(ConstantList&), which moves an entry with its marking),
         so that it never refers to another entry allocated at the same address.
     */
     std::vector<const ConstantEntry*> inherited;
@@ -1173,8 +1183,8 @@ public:
     DLLLOCAL void collectValues(std::vector<QoreValue>& l) const;
     DLLLOCAL void deleteAll(ExceptionSink* xsink);
     DLLLOCAL void reset();
-    //! Removes a specific constant by name (for selective rollback support)
-    DLLLOCAL void parseRemove(const char* name, ExceptionSink* xsink);
+    //! Takes a constant out of the list, if the list has it, and adds it with its reference to \a removed
+    DLLLOCAL void parseTake(const char* name, std::vector<ConstantEntry*>& removed);
 
     DLLLOCAL bool empty() const {
         return cnemap.empty();

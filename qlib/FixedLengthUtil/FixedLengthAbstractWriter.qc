@@ -86,7 +86,7 @@ public class FixedLengthAbstractWriter inherits FixedLengthBase {
     /**
         @param line a hash describing the record to be formatted; the hash must have the following keys:
         - \c "type": a string giving the record type (must be defined in @ref fixedlengthspec given in the constructor)
-        - \c "record": a hash giving the input record to be rendered (with keys as defined in the @ref fixedlengthspecrecordhash for the record identified by the \a type argument)
+        - \c "record": a hash or a typed hash (@ref hashdecl "hashdecl") giving the input record to be rendered (with keys as defined in the @ref fixedlengthspecrecordhash for the record identified by the \a type argument)
 
         @throw INVALID-LINE-DATA line argument missing either \a type or \a record keys
         @throw INVALID-RECORD record name (\a type key in the record hash) not recognized
@@ -100,6 +100,12 @@ public class FixedLengthAbstractWriter inherits FixedLengthBase {
         @throw RECORD-TRANSITION-ERROR a record transition error occurred; an invalid record sequence was given in the input data
     */
     string formatLine(hash<auto> line) {
+        # a typed hash (hashdecl) has only the keys that it declares, and reading another one raises an exception: such
+        # a line or record is replaced with a hash without the hashdecl (qore#10245)
+        if (line.fullType() != "hash<auto>") {
+            hash<auto> h += line;
+            line = h;
+        }
         if (!line.type)
             throw "INVALID-LINE-DATA", sprintf("invalid line data; missing \"type\" key; got keys: %y", line.keys());
         if (!line.record)
@@ -108,6 +114,12 @@ public class FixedLengthAbstractWriter inherits FixedLengthBase {
         if (!m_specs{type})
             throw "INVALID-RECORD", sprintf("unknown record type %y; valid records: %y", type, m_specs.keys());
 
+        auto record = line.record;
+        if (record.fullType() != "hash<auto>" && record.typeCode() == NT_HASH) {
+            hash<auto> h += record;
+            record = h;
+        }
+
         # field lengths are bytes of the output encoding
         string enc = m_opts.encoding ?? get_default_encoding();
         string result = convert_encoding("", enc);
@@ -115,7 +127,7 @@ public class FixedLengthAbstractWriter inherits FixedLengthBase {
             # field description
             hash<auto> fh = m_specs{type}{field};
 
-            auto value = line.record{field} ?? fh.default;  # default value from specification
+            auto value = record{field} ?? fh.default;  # default value from specification
             # format output
             switch (fh.type) {
                 case "int": {

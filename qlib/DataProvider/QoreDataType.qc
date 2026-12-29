@@ -169,7 +169,9 @@ public class QoreDataType inherits AbstractDataProviderType {
         const hash<string, hash<DataProviderTypeOptionInfo>> SupportedOptions = {
             "qore.no_null": <DataProviderTypeOptionInfo>{
                 "type": Type::Boolean,
-                "desc": "if `True` then `NULL` is not supported on input if `NOTHING` is also not accepted",
+                "desc": "if `True` then `NULL` is not accepted on input; an optional type made from a type with this "
+                    "option accepts `NOTHING` but not `NULL`; string types excepted, a type created as an "
+                    "optional type ignores the option",
             },
         };
 
@@ -261,6 +263,14 @@ public class QoreDataType inherits AbstractDataProviderType {
         return base_type_hash;
     }
 
+    #! Returns the codes of the types of the values that the type has, also if its options convert them; keys are type
+    #! codes
+    /** @since DataProvider 3.66
+    */
+    *hash<string, bool> getValueTypeCodes() {
+        return base_type_hash + {type.getBaseTypeCode().toString(): True};
+    }
+
     #/! Returns @ref True if this type has a default value
     /** @par Example:
         @code{.py}
@@ -332,6 +342,10 @@ public class QoreDataType inherits AbstractDataProviderType {
         @return the value to be assigned; can be converted by the type
 
         @throw TYPE-VALUE-ERROR value cannot be assigned to type
+
+        @note A class derived from \c Type that overrides its \c acceptsValue() method must do so with a parameter that
+        takes every value: if it overrides the method for some values only, the others are refused with
+        \c INVALID-FUNCTION-ACCESS in a %Program with @ref Qore::PO_NO_REFLECTION
     */
     auto acceptsValue(auto value) {
         if (blacklist_type_hash && blacklist_type_hash{value.typeCode()}) {
@@ -467,7 +481,8 @@ public class QoreDataType inherits AbstractDataProviderType {
             # check if a soft type exists
             *Type soft_type = SoftTypeMap{type.getName()};
             if (soft_type) {
-                return (new QoreDataType(soft_type, options, tags, default_value)).copyWithConstraints(constraints);
+                return keepNullOption(new QoreDataType(soft_type, options, tags, default_value))
+                    .copyWithConstraints(constraints);
             }
         }
         return self;
@@ -493,9 +508,71 @@ public class QoreDataType inherits AbstractDataProviderType {
             }
             rv.type = type.getOrNothingType();
             rv.setOwnClass();
+            if (options."qore.no_null") {
+                # the option can have been set after the type was created
+                rv.refuseNull();
+            } else {
+                # the option can have been removed after the type was created
+                remove rv.blacklist_type_hash{NT_NULL};
+            }
             return rv;
         }
         return self;
+    }
+
+    #! Makes the type refuse @ref null, as the option \c qore.no_null does for a type created with it
+    /** An optional type does not support the option itself (see getSupportedOptions()), so it has to be given to an
+        optional type that is made from a type with the option
+    */
+    private refuseNull() {
+        options."qore.no_null" = True;
+        remove accept_type_hash."null";
+        remove accept_type_hash_simple."null";
+        blacklist_type_hash{NT_NULL} = True;
+    }
+
+    #! Returns the sets of types that the type takes, which can change with its options
+    private *hash<auto> getOptionState() {
+        return {
+            "base_type_hash": base_type_hash,
+            "accept_type_hash": accept_type_hash,
+            "accept_type_hash_simple": accept_type_hash_simple,
+            "blacklist_type_hash": blacklist_type_hash,
+        };
+    }
+
+    #! Restores the sets of types that the type takes
+    private restoreOptionState(*hash<auto> state) {
+        foreach hash<auto> i in (state.pairIterator()) {
+            if (exists i.value) {
+                self{i.key} = i.value;
+            } else {
+                remove self{i.key};
+            }
+        }
+    }
+
+    #! Sets whether values of the type's base type are taken as they are; see getDirectTypeHash()
+    /** @param direct False if an option of the type converts such values, so that they must go through acceptsValue()
+
+        @since DataProvider 3.66
+    */
+    private setBaseTypeDirect(bool direct) {
+        string code = type.getBaseTypeCode().toString();
+        if (direct) {
+            base_type_hash{code} = True;
+        } else {
+            remove base_type_hash{code};
+        }
+    }
+
+    #! Returns the type given, made by a conversion of this type; if this type is optional and has the option
+    #! \c qore.no_null, the type given gets it as well
+    private QoreDataType keepNullOption(QoreDataType rv) {
+        if (or_nothing_type && options."qore.no_null") {
+            rv.refuseNull();
+        }
+        return rv;
     }
 
     #! Returns a mandatory (i.e. not "or nothing") type equivalent to the current type

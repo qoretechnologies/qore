@@ -146,6 +146,12 @@ class DatasourceConnectionSensitiveOptionsTest inherits QUnit::Test {
             assertEq("****", o.getInfo().opts.fault, v);
             assertEq("****", o.ping().opts.fault, v);
         }
+        # the driver's rule shows such a value; the rule of all connections knows it as a credential by its form
+        foreach string v in ("Bearer aW52ZW50ZWQ", "Basic aW52ZW50ZWQ6eA") {
+            DatasourceConnection c("c7070", "test", "db://dbitest:u/p@db", {}, {"driver": {"fault": v}});
+            assertEq("****", c.getInfo().opts.fault, v);
+            assertEq("****", c.getInfoAsData().opts.fault, v);
+        }
     }
 
     undeclaredOptions() {

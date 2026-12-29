@@ -12,6 +12,8 @@
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+# the cloud clients that the test loads find credentials by themselves: removed unless live calls are enabled
+%requires ../../LiveProviderTest.qm
 
 %requires json
 

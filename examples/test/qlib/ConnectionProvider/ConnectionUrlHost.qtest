@@ -683,9 +683,9 @@ public class ConnectionUrlHostTest inherits QUnit::Test {
             }
         }
         foreach hash<auto> c in (
-            {"url": "https://api.assemblyai.com", "service": "llm-gateway", "host": "llm-gateway.assemblyai.com"},
+            {"url": "https://api.assemblyai.com", "service": "llm-gateway", "host": "llmgw.us.assemblyai.com"},
             {"url": "https://API.ASSEMBLYAI.COM", "service": "sync", "host": "sync.us.assemblyai.com"},
-            {"url": "https://api.eu.assemblyai.com", "service": "llm-gateway", "host": "llm-gateway.eu.assemblyai.com"},
+            {"url": "https://api.eu.assemblyai.com", "service": "llm-gateway", "host": "llmgw.eu.assemblyai.com"},
             {"url": "https://API.EU.ASSEMBLYAI.COM", "service": "dictation", "host": "dictation.eu.assemblyai.com"},
         ) {
             AssemblyAiRestClientIo client({"url": c.url} + opts);

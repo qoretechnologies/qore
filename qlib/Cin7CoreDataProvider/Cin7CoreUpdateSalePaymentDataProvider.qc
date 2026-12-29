@@ -74,7 +74,7 @@ public class Cin7CoreUpdateSalePaymentDataProvider inherits Cin7CoreDataProvider
         @assert(req.ID.val(), "ID is required");
         @assert(req.SaleID.val(), "SaleID is required");
 
-        hash<auto> body = {
+        hash<auto!> body = {
             "ID": req.ID,
             "SaleID": req.SaleID,
         };

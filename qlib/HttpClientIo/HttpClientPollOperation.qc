@@ -53,8 +53,16 @@ class HttpClientStreamListeners {
         #! the streams released last: a notification that was already on its way leaves nothing behind for them
         hash<string, bool> released;
 
+        #! the call context with the most time left kept for a stream during a call
+        hash<string, CallContext> kept;
+
         #! logger for the errors that cannot be raised
         *LoggerInterface logger;
+    }
+
+    private:internal {
+        #! Submits a task without inheriting the caller's sandbox call budgets (qore#10114)
+        static *code submit_task_call = HttpClientStreamListeners::initSubmitTaskCall();
     }
 
     constructor(*LoggerInterface logger) {
@@ -87,51 +95,96 @@ class HttpClientStreamListeners {
     /** @param key the stream ID
         @param repeat if @ref False, only one call is made here, and a task makes the others
         @param begun if @ref True, the stream was already taken for the calls; see @ref submitRest()
+        @param entered optional guard counter owned by @ref submitTaskIntern(); decremented once @ref resume()
+            transfers stream ownership to this call's @c on_exit handler
     */
-    private makeCalls(string key, bool repeat, bool begun = False) {
+    private makeCalls(string key, bool repeat, bool begun = False, *Counter entered) {
         *object listener;
         bool called = False;
+        *CallContext next_ctx;
         # the stream is given back in any case; a call that is left after the loop is made by a task: only one call is
-        # to be made here, an exception was raised, or the thread has been cancelled. It stays recorded if no task can
-        # be submitted, or if this is a task that has made no call
+        # to be made here, an exception was raised, the thread has been cancelled, or a kept notification's call context
+        # has more time left than the current call's time budget.  It stays recorded if no task can be submitted, or if
+        # this is a task that has made no call.  If entered is still non-zero, submitTaskIntern()'s on_exit owns
+        # leave(key, True).
         on_exit {
-            if (listener && (called || begun || !submitRest(key))) {
+            if (listener && (!entered || !entered.getCount())
+                    && (called || begun || !submitRest(key, next_ctx))) {
                 leave(key, !called);
             }
         }
-        listener = begun ? resume(key) : begin(key);
+        if (begun) {
+            listener = resume(key, entered);
+        } else {
+            listener = begin(key);
+        }
         while (listener) {
             # referenced during the call: another listener can be registered in it
             *object current = listener;
             called = True;
             begun = False;
             try {
+                if (entered && entered.getCount()) {
+                    entered.dec();
+                }
                 current.notifyIo();
             } catch (hash<ExceptionInfo> ex) {
+                if (entered && entered.getCount()) {
+                    # Failed before ownership transferred to makeCalls(); let submitTaskIntern()'s on_exit handle it
+                    rethrow;
+                }
                 # the notifications that arrived meanwhile are not lost
-                listener = next(key);
+                listener = next(key, \next_ctx);
                 called = False;
                 rethrow;
             }
-            listener = next(key);
+            listener = next(key, \next_ctx);
             called = False;
             if (!repeat) {
                 break;
             }
+            if (listener && next_ctx) {
+                CallContext cur_ctx = get_call_context();
+                if (exists cur_ctx.timeLimitRemainingUs() && isBetterContext(next_ctx, cur_ctx)) {
+                    break;
+                }
+            }
+            remove next_ctx;
         }
     }
 
-    #! Submits a task that makes the calls that are left; it takes over the stream from the caller
-    /** @return @ref True if the task was submitted or gave the stream back; @ref False if the caller still has it
-    */
-    private bool submitRest(string key) {
-        # the task keeps this object
-        HttpClientStreamListeners me = self;
+    #! Creates the trusted capability used to submit follow-up listener tasks without inheriting caller time budgets
+    private:internal static *code initSubmitTaskCall() {
+        try {
+            return call_static_method("SandboxManager", "createTrustedBuildCall",
+                \HttpClientStreamListeners::submitTaskIntern());
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "SANDBOX-CAPABILITY-ERROR" && ex.err != "INVALID-FUNCTION-ACCESS") {
+                rethrow;
+            }
+        }
+    }
+
+    #! Submits the task to the async I/O controller; runs outside any caller time budget when called through
+    #! @ref submit_task_call, applying @p ctx so the follow-up runs in the kept notification's context
+    private:internal static bool submitTaskIntern(HttpClientStreamListeners me, string key, code run,
+            *CallContext ctx, *Counter entered) {
         bool given_back = False;
         try {
             Qore::AsyncIoController::submitTask(task: sub () {
                 try {
-                    me.makeCalls(key, True, True);
+                    on_exit if (entered && entered.getCount()) {
+                        *CallContext better = me.takeBetterKept(key, ctx);
+                        if (!better || !HttpClientStreamListeners::submitTaskIntern(me, key, run, better, entered)) {
+                            me.leave(key, True);
+                        }
+                    }
+                    if (ctx) {
+                        # as if the kept notification had made the call: under its sandbox and in its time
+                        with_call_context(ctx, run);
+                    } else {
+                        run();
+                    }
                 } catch (hash<ExceptionInfo> ex) {
                     if (!me.logger) {
                         # the controller reports it
@@ -148,6 +201,44 @@ class HttpClientStreamListeners {
             # the controller is stopping, or it cannot start a thread for the task
             return given_back;
         }
+    }
+
+    #! Submits a task that makes the calls that are left; it takes over the stream from the caller
+    /** @return @ref True if the task was submitted or gave the stream back; @ref False if the caller still has it
+    */
+    private bool submitRest(string key, *CallContext ctx) {
+        bool sandboxed = SandboxManager::isSandboxed();
+        # the task keeps this object
+        HttpClientStreamListeners me = self;
+        Counter entered(1);
+        code<nothing()> run = sub () {
+            me.makeCalls(key, True, True, entered);
+        };
+        if (sandboxed && ctx && submit_task_call) {
+            try {
+                # Bind the governing sandbox without inheriting the current call's time budget; the task runs
+                # bound inside ctx (the kept notification's call context), so the notifier's own sandbox and
+                # time limit govern the follow-up
+                code bound = defer_thread_cancel(\SandboxManager::bindCall(), run);
+                return defer_thread_cancel(submit_task_call, me, key, bound, ctx, entered);
+            } catch (hash<ExceptionInfo> ex) {
+                return False;
+            }
+        }
+        return defer_thread_cancel(\HttpClientStreamListeners::submitTaskIntern(), me, key, run, NOTHING, entered);
+    }
+
+    #! Returns @ref True if @p candidate has more time left than @p current (no time limit beats any timed context)
+    private static bool isBetterContext(CallContext candidate, CallContext current) {
+        *int cur_rem = current.timeLimitRemainingUs();
+        if (!exists cur_rem) {
+            return False;
+        }
+        *int cand_rem = candidate.timeLimitRemainingUs();
+        if (!exists cand_rem) {
+            return True;
+        }
+        return cand_rem > cur_rem;
     }
 
     #! Logs an exception that a listener raised in a task; the caller masks it
@@ -168,6 +259,7 @@ class HttpClientStreamListeners {
     #! Removes all that is recorded for a stream, except for a call in progress, and returns its listener
     private synchronized *object take(string key) {
         remove pending{key};
+        remove kept{key};
         released{key} = True;
         if (released.size() > MaxReleased) {
             remove released{released.firstKey()};
@@ -182,7 +274,14 @@ class HttpClientStreamListeners {
     #! Takes a stream for a call; without a listener, or during a call, the notification is recorded
     private synchronized *object begin(string key) {
         if (exists running{key}) {
-            running{key} = True;
+            if (!released{key}) {
+                running{key} = True;
+                CallContext cand = get_call_context();
+                *CallContext cur = kept{key};
+                if (!cur || isBetterContext(cand, cur)) {
+                    kept{key} = cand;
+                }
+            }
             return;
         }
         *object listener = listeners{key};
@@ -193,26 +292,57 @@ class HttpClientStreamListeners {
             return;
         }
         remove pending{key};
+        remove kept{key};
         running{key} = False;
         return listener;
     }
 
     #! Returns the listener for a call of a stream that is already taken, or gives the stream back if it has none
-    private synchronized *object resume(string key) {
+    /** When @p entered is given (a follow-up task starting), @c running{key} and @c kept{key} are left intact so a
+        better notification that arrived between submission and task start is not lost if this task's call hits its
+        limit (at most one extra call if the call succeeds).
+    */
+    private synchronized *object resume(string key, *Counter entered) {
         *object listener = listeners{key};
         if (!listener) {
             leave(key, True);
+            if (entered) {
+                entered.dec();
+            }
             return;
         }
-        running{key} = False;
+        if (!entered) {
+            running{key} = False;
+            remove kept{key};
+        }
         return listener;
     }
 
-    #! Ends a call; returns the listener if it is to be called again, and gives the stream back otherwise
-    private synchronized *object next(string key) {
-        if (running{key}) {
-            return resume(key);
+    #! Takes a kept notification's context that arrived before a follow-up task started if it has more time left
+    #! than @p cur, keeping stream ownership for immediate resubmission
+    private synchronized *CallContext takeBetterKept(string key, *CallContext cur) {
+        if (!cur || !listeners{key} || released{key}) {
+            return;
         }
+        *CallContext cand = kept{key};
+        if (cand && isBetterContext(cand, cur)) {
+            remove kept{key};
+            running{key} = False;
+            return cand;
+        }
+    }
+
+    #! Ends a call; returns the listener if it is to be called again, and gives the stream back otherwise
+    private synchronized *object next(string key, reference<*CallContext> out_ctx) {
+        if (running{key}) {
+            *CallContext k = remove kept{key};
+            *object listener = resume(key);
+            if (listener) {
+                out_ctx = k;
+            }
+            return listener;
+        }
+        remove kept{key};
         remove running{key};
     }
 
@@ -221,6 +351,7 @@ class HttpClientStreamListeners {
         @param unserved if @ref True, a call that was to be made was not made
     */
     private synchronized leave(string key, bool unserved) {
+        remove kept{key};
         if ((remove running{key} || unserved) && !released{key}) {
             pending{key} = True;
         }

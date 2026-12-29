@@ -1584,17 +1584,6 @@ bool qore_weak_target_is_pinned(const AbstractQoreNode* n) {
     }
 }
 
-bool qore_weak_target_is_graph_registered(const AbstractQoreNode* n) {
-    switch (get_node_type(n)) {
-        case NT_LIST:
-            return qore_list_private::isWeakRegistered(*static_cast<const QoreListNode*>(n));
-        case NT_HASH:
-            return qore_hash_private::isWeakRegistered(*static_cast<const QoreHashNode*>(n));
-        default:
-            return false;
-    }
-}
-
 namespace {
 // Small stack-backed worklist and seen set for container graph walks (qore#8936): avoids heap allocation in the common
 // case of shallow or small graphs (flat hashes/lists, small nested containers) while spilling to std::vector and

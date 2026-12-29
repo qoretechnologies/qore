@@ -16,142 +16,183 @@ externalDocs:
   url: "https://developer.paddle.com/"
   description: "Paddle Developer Center"
 tags:
-- name: "Checkout domains"
-- name: "Subscription history"
+- name: "Verifications"
+  description: "Verification entities show whether an account is ready for live payments, and which steps are still outstanding. They're read-only."
+  externalDocs:
+    url: "https://developer.paddle.com/api-reference/verifications"
+    description: "Verifications overview"
 - name: "Transactions"
   description: "Transaction entities calculate and capture revenue. They hold information about an amount that you're billing for."
   externalDocs:
-    url: "https://developer.paddle.com/api-reference/transactions/overview"
+    url: "https://developer.paddle.com/api-reference/transactions"
     description: "Transaction entity overview"
 - name: "Subscriptions"
   description: "Subscription entities describe a recurring billing relationship with a customer. They're closely related to transactions."
   externalDocs:
-    url: "https://developer.paddle.com/api-reference/subscriptions/overview"
+    url: "https://developer.paddle.com/api-reference/subscriptions"
     description: "Subscription entity overview"
+- name: "Subscription history"
+  description: "Subscription history entries describe the changes made to a subscription over its lifetime, including what changed, when, and who made the change."
+  externalDocs:
+    url: "https://developer.paddle.com/api-reference/subscription-history"
+    description: "Subscription history overview"
 - name: "Simulations"
   description: "Simulation entities describe a reusable configuration for testing webhooks."
   externalDocs:
-    url: "https://developer.paddle.com/api-reference/simulations/overview"
+    url: "https://developer.paddle.com/api-reference/simulations"
     description: "Simulations entity overview"
 - name: "Simulation types"
   description: "Simulation type entities are the kinds of simulation you can use when testing webhooks."
   externalDocs:
-    url: "https://developer.paddle.com/api-reference/simulation-types/overview"
+    url: "https://developer.paddle.com/api-reference/simulation-types"
     description: "Simulation types overview"
 - name: "Simulation runs"
   description: "Simulation run entities describe an attempt by Paddle to send simulated events for a notification simulation."
   externalDocs:
-    url: "https://developer.paddle.com/api-reference/simulation-runs/overview"
+    url: "https://developer.paddle.com/api-reference/simulation-runs"
     description: "Simulation runs entity overview"
 - name: "Simulation run events"
   description: "Simulation run event entities describe a simulated event that happened as part of a notification simulation run."
   externalDocs:
-    url: "https://developer.paddle.com/api-reference/simulation-events/overview"
+    url: "https://developer.paddle.com/api-reference/simulation-run-events"
     description: "Simulation run events entity overview"
+- name: "Settings"
+  description: "Settings entities describe how your account is configured, including checkout, sales tax, currency, and statement descriptor settings. There's one of each for your account, so you get and update them without an ID."
+  externalDocs:
+    url: "https://developer.paddle.com/api-reference/settings"
+    description: "Settings overview"
 - name: "Reports"
   description: "Report entities describe a report generated in your Paddle system."
   externalDocs:
-    url: "https://developer.paddle.com/api-reference/reports/overview"
+    url: "https://developer.paddle.com/api-reference/reports"
     description: "Reports entity overview"
 - name: "Products"
   description: "Product entities describe the items that customers can purchase. They hold high-level product attributes."
   externalDocs:
-    url: "https://developer.paddle.com/api-reference/products/overview"
+    url: "https://developer.paddle.com/api-reference/products"
     description: "Product entity overview"
 - name: "Pricing preview"
   description: "Pricing previews are calculated totals for prices."
   externalDocs:
-    url: "https://developer.paddle.com/api-reference/pricing-preview/overview"
+    url: "https://developer.paddle.com/api-reference/pricing-preview"
     description: "Pricing preview overview"
 - name: "Prices"
   description: "Price entities describe how much and how often you charge for your products. They hold charging information."
   externalDocs:
-    url: "https://developer.paddle.com/api-reference/prices/overview"
+    url: "https://developer.paddle.com/api-reference/prices"
     description: "Price entity overview"
 - name: "Payouts"
   description: "Payouts are payments made by Paddle."
 - name: "Payment methods"
   description: "Payment method entities hold information about a payment method a customer saved at checkout for use in the future. They're related to customer entities."
   externalDocs:
-    url: "https://developer.paddle.com/api-reference/payment-methods/overview"
+    url: "https://developer.paddle.com/api-reference/payment-methods"
     description: "Payment methods entity overview"
 - name: "Notifications"
   description: "Notification entities describe a notification for an event that happened in your Paddle system."
   externalDocs:
-    url: "https://developer.paddle.com/api-reference/notifications/overview"
+    url: "https://developer.paddle.com/api-reference/notifications"
     description: "Notification entity overview"
 - name: "Notification settings"
   description: "Notification settings entities describe subscriptions to events. They're also called notification destinations."
   externalDocs:
-    url: "https://developer.paddle.com/api-reference/notification-settings/overview"
+    url: "https://developer.paddle.com/api-reference/notification-settings"
     description: "Notification settings entity overview"
 - name: "Notification logs"
   description: "Notification logs are records of an attempt to deliver a notification."
   externalDocs:
-    url: "https://developer.paddle.com/api-reference/notification-logs/overview"
+    url: "https://developer.paddle.com/api-reference/notification-logs"
     description: "Notification logs entity overview"
 - name: "Metrics"
   description: "Metrics entities contain timeseries data about your Paddle account, including revenue, subscribers, and conversions."
   externalDocs:
-    url: "https://developer.paddle.com/api-reference/metrics/overview"
+    url: "https://developer.paddle.com/api-reference/metrics"
     description: "Metrics overview"
 - name: "IP addresses"
-  description: "Get Paddle IP addresses."
+  description: "IP addresses are the Paddle IP addresses for the environment that you make the request in. You can add them to your allowlist."
+  externalDocs:
+    url: "https://developer.paddle.com/api-reference/ip-addresses"
+    description: "IP addresses overview"
 - name: "Events"
   description: "Event entities describe something notable that happened in your Paddle system."
   externalDocs:
-    url: "https://developer.paddle.com/api-reference/events/overview"
+    url: "https://developer.paddle.com/api-reference/events"
     description: "Event entity overview"
 - name: "Event types"
   description: "Event types are actions that Paddle creates events for."
   externalDocs:
-    url: "https://developer.paddle.com/api-reference/event-types/overview"
+    url: "https://developer.paddle.com/api-reference/event-types"
     description: "Event types overview"
 - name: "Discounts"
   description: "Discount entities describe percentage or amount-based discounts for transactions. They're sometimes called coupons or promo codes."
   externalDocs:
-    url: "https://developer.paddle.com/api-reference/discounts/overview"
+    url: "https://developer.paddle.com/api-reference/discounts"
     description: "Discount entity overview"
 - name: "Discount groups"
   description: "Discount group entities let you organize your discounts by grouping them together."
   externalDocs:
-    url: "https://developer.paddle.com/api-reference/discount-groups/overview"
+    url: "https://developer.paddle.com/api-reference/discount-groups"
     description: "Discount Groups overview"
 - name: "Customer portals"
   description: "The customer portal lets customers manage their subscriptions, payment methods, and account information. Customer portal sessions hold authenticated links to the portal for a customer."
   externalDocs:
-    url: "https://developer.paddle.com/api-reference/customer-portals/overview"
+    url: "https://developer.paddle.com/api-reference/customer-portals"
     description: "Customer portals overview"
 - name: "Customers"
   description: "Customer entities hold information about the people and businesses that make purchases. They're related to addresses and businesses."
   externalDocs:
-    url: "https://developer.paddle.com/api-reference/customers/overview"
+    url: "https://developer.paddle.com/api-reference/customers"
     description: "Customer entity overview"
+- name: "Currencies"
+  description: "Currency entities describe the currencies that Paddle supports, including the number of decimal places used and the minimum amount that Paddle can process."
+  externalDocs:
+    url: "https://developer.paddle.com/api-reference/currencies"
+    description: "Currencies overview"
+- name: "Countries"
+  description: "Country entities describe the countries that Paddle knows about, including whether Paddle supports sales to customers there."
+  externalDocs:
+    url: "https://developer.paddle.com/api-reference/countries"
+    description: "Countries overview"
 - name: "Client tokens"
   description: "Client token entities hold the details to authenticate Paddle.js in your frontend code."
   externalDocs:
-    url: "https://developer.paddle.com/api-reference/client-tokens/overview"
+    url: "https://developer.paddle.com/api-reference/client-tokens"
     description: "Client-side tokens entity overview"
+- name: "Checkout domains"
+  description: "Checkout domain entities hold the domains that you've submitted to serve Paddle Checkout for your account, and their approval status."
+  externalDocs:
+    url: "https://developer.paddle.com/api-reference/checkout-domains"
+    description: "Checkout domains overview"
 - name: "Businesses"
   description: "Business entities hold information about customer businesses. They're sub-entities of customers."
   externalDocs:
-    url: "https://developer.paddle.com/api-reference/businesses/overview"
+    url: "https://developer.paddle.com/api-reference/businesses"
     description: "Business entity overview"
+- name: "API root"
+  description: "The API root describes the Paddle API and the caller making the request, including the account and permissions for the credentials used."
+  externalDocs:
+    url: "https://developer.paddle.com/api-reference/api-root"
+    description: "API root overview"
 - name: "API keys"
   description: "API key entities hold details on the secure credentials that authenticate server-side requests to the Paddle API."
   externalDocs:
-    url: "https://developer.paddle.com/api-reference/about/api-keys"
-    description: "API keys overview"
+    url: "https://developer.paddle.com/api-reference/about/authentication"
+    description: "Authentication overview"
 - name: "Adjustments"
   description: "Adjustment entities describe post-billing adjustments to billed or completed transactions."
   externalDocs:
-    url: "https://developer.paddle.com/api-reference/adjustments/overview"
+    url: "https://developer.paddle.com/api-reference/adjustments"
     description: "Adjustments entity overview"
 - name: "Addresses"
   description: "Address entities hold billing address information for a customer. They're sub-entities of customers."
   externalDocs:
-    url: "https://developer.paddle.com/api-reference/addresses/overview"
+    url: "https://developer.paddle.com/api-reference/addresses"
     description: "Address entity overview"
+- name: "Account"
+  description: "The account entity holds the business identity of the Paddle account that you're authenticated as, like its legal name, display name, and contact email address."
+  externalDocs:
+    url: "https://developer.paddle.com/api-reference/account"
+    description: "Account overview"
 paths:
   /customers:
     get:
@@ -168,7 +209,7 @@ paths:
       - $ref: "#/components/parameters/ListCustomersQueryParams.search"
       - $ref: "#/components/parameters/SkipCountHeader"
       responses:
-        200:
+        "200":
           description: "The request has succeeded."
           headers:
             Request-Id:
@@ -260,7 +301,7 @@ paths:
       description: "Creates a new customer.\n\nIf successful, your response includes a copy of the new customer entity."
       parameters: []
       responses:
-        201:
+        "201":
           description: "The request has succeeded and a new resource has been created as a result."
           headers:
             Request-Id:
@@ -329,7 +370,7 @@ paths:
       parameters:
       - $ref: "#/components/parameters/CustomerIdPathParam"
       responses:
-        200:
+        "200":
           description: "The request has succeeded."
           headers:
             Request-Id:
@@ -385,7 +426,7 @@ paths:
       parameters:
       - $ref: "#/components/parameters/CustomerIdPathParam"
       responses:
-        200:
+        "200":
           description: "The request has succeeded."
           headers:
             Request-Id:
@@ -454,7 +495,7 @@ paths:
       - $ref: "#/components/parameters/CustomerIdPathParam"
       - $ref: "#/components/parameters/ListCreditBalancesQueryParams"
       responses:
-        200:
+        "200":
           description: "The request has succeeded."
           headers:
             Request-Id:
@@ -509,7 +550,7 @@ paths:
       parameters:
       - $ref: "#/components/parameters/CustomerIdPathParam"
       responses:
-        200:
+        "200":
           description: "The request has succeeded."
           headers:
             Request-Id:
@@ -557,7 +598,7 @@ paths:
       description: "Creates a new notification setting (notification destination).\n\nPass an array of event type names to `subscribed_events` to say which events you'd like to subscribe to. Paddle responds with the full event type object for each event type.\n\nIf successful, your response includes a copy of the new notification setting entity. Use the returned `endpoint_secret_key` for webhook signature verification."
       parameters: []
       responses:
-        201:
+        "201":
           description: "The request has succeeded and a new resource has been created as a result."
           headers:
             Request-Id:
@@ -719,7 +760,7 @@ paths:
       parameters:
       - $ref: "#/components/parameters/NotificationSettingIdPathParam"
       responses:
-        204:
+        "204":
           description: "There is no content to send for this request, but the headers may be useful. "
           headers:
             Request-Id:
@@ -758,7 +799,7 @@ paths:
       - $ref: "#/components/parameters/CatalogTypeQuery"
       - $ref: "#/components/parameters/SkipCountHeader"
       responses:
-        200:
+        "200":
           description: "The request has succeeded."
           headers:
             Request-Id:
@@ -1050,7 +1091,7 @@ paths:
       description: "Creates a new price.\n\nPrices describe how you charge for products. You must include a `product_id` in your request to relate this price to a product.\n\nIf you omit the `quantity` object, Paddle automatically sets a minimum of `1` and a maximum of `100` for you. This means the most units that a customer can buy is 100. Set a quantity if you'd like to offer a different amount.\n\nIf successful, your response includes a copy of the new price entity."
       parameters: []
       responses:
-        201:
+        "201":
           description: "The request has succeeded and a new resource has been created as a result."
           headers:
             Request-Id:
@@ -1200,7 +1241,7 @@ paths:
       - $ref: "#/components/parameters/PriceIncludeQuery"
       - $ref: "#/components/parameters/PriceIdPathParam"
       responses:
-        200:
+        "200":
           description: "The request has succeeded."
           headers:
             Request-Id:
@@ -1268,7 +1309,7 @@ paths:
       parameters:
       - $ref: "#/components/parameters/PriceIdPathParam"
       responses:
-        200:
+        "200":
           description: "The request has succeeded."
           headers:
             Request-Id:
@@ -1389,7 +1430,7 @@ paths:
       - $ref: "#/components/parameters/CatalogTypeQuery"
       - $ref: "#/components/parameters/SkipCountHeader"
       responses:
-        200:
+        "200":
           description: "The request has succeeded."
           headers:
             Request-Id:
@@ -1538,7 +1579,7 @@ paths:
       description: "Creates a new product.\n\nPaddle does not upload product images to a CDN. For `image_url`, you should host images on an HTTPS server that's publicly accessible. We recommend using square images (`1:1` ratio).\n\nIf successful, your response includes a copy of the new product entity."
       parameters: []
       responses:
-        201:
+        "201":
           description: "The request has succeeded and a new resource has been created as a result."
           headers:
             Request-Id:
@@ -1634,7 +1675,7 @@ paths:
       - $ref: "#/components/parameters/ProductIncludeQuery"
       - $ref: "#/components/parameters/ProductIdPathParam"
       responses:
-        200:
+        "200":
           description: "The request has succeeded."
           headers:
             Request-Id:
@@ -1702,7 +1743,7 @@ paths:
       parameters:
       - $ref: "#/components/parameters/ProductIdPathParam"
       responses:
-        200:
+        "200":
           description: "The request has succeeded."
           headers:
             Request-Id:
@@ -1786,7 +1827,7 @@ paths:
       - $ref: "#/components/parameters/ReportStatusQuery"
       - $ref: "#/components/parameters/SkipCountHeader"
       responses:
-        200:
+        "200":
           description: "The request has succeeded."
           headers:
             Request-Id:
@@ -1921,7 +1962,7 @@ paths:
       description: "Creates a new report.\n\nReports are created as `pending` initially while Paddle generates your report. They move to `ready` when they're ready to download.\n\nYou can download a report when it's ready using the [get a CSV file for a report operation](https://developer.paddle.com/api-reference/reports/get-report-csv).\n\nIf successful, your response includes a copy of the new report entity."
       parameters: []
       responses:
-        201:
+        "201":
           description: "The request has succeeded and a new resource has been created as a result."
           headers:
             Request-Id:
@@ -2007,7 +2048,7 @@ paths:
       parameters:
       - $ref: "#/components/parameters/ReportIdPathParam"
       responses:
-        200:
+        "200":
           description: "The request has succeeded."
           headers:
             Request-Id:
@@ -2072,7 +2113,7 @@ paths:
       parameters:
       - $ref: "#/components/parameters/ReportIdPathParam"
       responses:
-        200:
+        "200":
           description: "The request has succeeded."
           headers:
             Expires:
@@ -2128,7 +2169,7 @@ paths:
       - $ref: "#/components/parameters/ListSubscriptionsQueryParams.status"
       - $ref: "#/components/parameters/SkipCountHeader"
       responses:
-        200:
+        "200":
           description: "The request has succeeded."
           headers:
             Request-Id:
@@ -2278,6 +2319,7 @@ paths:
                       management_urls:
                         update_payment_method: "https://buyer-portal.paddle.com/subscriptions/sub_01hv959anj4zrw503h2acawb3p/update-payment-method"
                         cancel: "https://buyer-portal.paddle.com/subscriptions/sub_01hv959anj4zrw503h2acawb3p/cancel"
+                        view_subscription: "https://buyer-portal.paddle.com/subscriptions/sub_01hv959anj4zrw503h2acawb3p/view-subscription"
                       discount: null
                       import_meta: null
                       consent_requirements: []
@@ -2377,6 +2419,7 @@ paths:
                       management_urls:
                         update_payment_method: "https://buyer-portal.paddle.com/subscriptions/sub_01hv915hmgnwqd9n5yxgy8t60c/update-payment-method"
                         cancel: "https://buyer-portal.paddle.com/subscriptions/sub_01hv915hmgnwqd9n5yxgy8t60c/cancel"
+                        view_subscription: "https://buyer-portal.paddle.com/subscriptions/sub_01hv915hmgnwqd9n5yxgy8t60c/view-subscription"
                       discount: null
                       import_meta: null
                       consent_requirements: []
@@ -2545,6 +2588,7 @@ paths:
                       management_urls:
                         update_payment_method: "https://buyer-portal.paddle.com/subscriptions/sub_01hv8y5ehszzq0yv20ttx3166y/update-payment-method"
                         cancel: "https://buyer-portal.paddle.com/subscriptions/sub_01hv8y5ehszzq0yv20ttx3166y/cancel"
+                        view_subscription: "https://buyer-portal.paddle.com/subscriptions/sub_01hv8y5ehszzq0yv20ttx3166y/view-subscription"
                       discount: null
                       import_meta: null
                       consent_requirements: []
@@ -2676,6 +2720,7 @@ paths:
                       management_urls:
                         update_payment_method: null
                         cancel: "https://buyer-portal.paddle.com/subscriptions/sub_01hv8xqmay5w5rfsnzkxzgy0yp/cancel"
+                        view_subscription: "https://buyer-portal.paddle.com/subscriptions/sub_01hv8xqmay5w5rfsnzkxzgy0yp/view-subscription"
                       discount: null
                       import_meta: null
                       consent_requirements: []
@@ -2803,6 +2848,7 @@ paths:
                       management_urls:
                         update_payment_method: "https://buyer-portal.paddle.com/subscriptions/sub_01hv8x29kz0t586xy6zn1a62ny/update-payment-method"
                         cancel: "https://buyer-portal.paddle.com/subscriptions/sub_01hv8x29kz0t586xy6zn1a62ny/cancel"
+                        view_subscription: "https://buyer-portal.paddle.com/subscriptions/sub_01hv8x29kz0t586xy6zn1a62ny/view-subscription"
                       discount: null
                       import_meta: null
                       consent_requirements: []
@@ -2835,7 +2881,7 @@ paths:
       - $ref: "#/components/parameters/SubscriptionIncludeQuery"
       - $ref: "#/components/parameters/SubscriptionIdPathParam"
       responses:
-        200:
+        "200":
           description: "The request has succeeded."
           headers:
             Request-Id:
@@ -2983,6 +3029,7 @@ paths:
                       management_urls:
                         update_payment_method: "https://buyer-portal.paddle.com/subscriptions/sub_01hv8y5ehszzq0yv20ttx3166y/update-payment-method"
                         cancel: "https://buyer-portal.paddle.com/subscriptions/sub_01hv8y5ehszzq0yv20ttx3166y/cancel"
+                        view_subscription: "https://buyer-portal.paddle.com/subscriptions/sub_01hv8y5ehszzq0yv20ttx3166y/view-subscription"
                       discount: null
                       import_meta: null
                       consent_requirements: []
@@ -3023,7 +3070,7 @@ paths:
       - $ref: "#/components/parameters/ListTransactionsQueryParams.updated_at"
       - $ref: "#/components/parameters/SkipCountHeader"
       responses:
-        200:
+        "200":
           description: "The request has succeeded."
           headers:
             Request-Id:
@@ -3474,7 +3521,7 @@ paths:
                             last4: "3184"
                             expiry_month: 1
                             expiry_year: 2025
-                            cardholder_name: "Michael McGovern"
+                            cardholder_name: "Sam Miller"
                           paypal: null
                         created_at: "2024-04-12T10:24:01.692772Z"
                         captured_at: null
@@ -3742,7 +3789,7 @@ paths:
                             last4: "3184"
                             expiry_month: 1
                             expiry_year: 2025
-                            cardholder_name: "Michael McGovern"
+                            cardholder_name: "Sam Miller"
                           paypal: null
                         created_at: "2024-04-12T10:18:33.579142Z"
                         captured_at: "2024-04-12T10:18:47.635628Z"
@@ -3761,7 +3808,7 @@ paths:
                             last4: "0002"
                             expiry_month: 1
                             expiry_year: 2025
-                            cardholder_name: "Michael McGovern"
+                            cardholder_name: "Sam Miller"
                           paypal: null
                         created_at: "2024-04-12T10:15:57.888183Z"
                         captured_at: null
@@ -4484,7 +4531,7 @@ paths:
       parameters:
       - $ref: "#/components/parameters/BaseTransactionParams"
       responses:
-        201:
+        "201":
           description: "The request has succeeded and a new resource has been created as a result."
           headers:
             Request-Id:
@@ -4790,7 +4837,7 @@ paths:
       - $ref: "#/components/parameters/BaseTransactionParams"
       - $ref: "#/components/parameters/TransactionIdPathParam"
       responses:
-        200:
+        "200":
           description: "The request has succeeded."
           headers:
             Request-Id:
@@ -5076,7 +5123,7 @@ paths:
                             last4: "3184"
                             expiry_month: 1
                             expiry_year: 2025
-                            cardholder_name: "Michael McGovern"
+                            cardholder_name: "Sam Miller"
                           paypal: null
                         created_at: "2024-04-12T10:18:33.579142Z"
                         captured_at: "2024-04-12T10:18:47.635628Z"
@@ -5095,7 +5142,7 @@ paths:
                             last4: "0002"
                             expiry_month: 1
                             expiry_year: 2025
-                            cardholder_name: "Michael McGovern"
+                            cardholder_name: "Sam Miller"
                           paypal: null
                         created_at: "2024-04-12T10:15:57.888183Z"
                         captured_at: null
@@ -5593,6 +5640,107 @@ components:
       description: "Unique ID for the request relating to this response. Provide this when contacting Paddle support about a specific request."
       examples:
       - "b15ec92e-8688-40d4-a04d-f44cbec93355"
+    Email:
+      type: "string"
+      minLength: 1
+      maxLength: 320
+      format: "email"
+      description: "Email address for this entity."
+      title: "Email address"
+      examples:
+      - "test@paddle.com"
+    Meta:
+      type: "object"
+      required:
+      - "request_id"
+      properties:
+        request_id:
+          type: "string"
+          description: "Unique ID for the request relating to this response. Provide this when contacting Paddle support about a specific request."
+          examples:
+          - "b15ec92e-8688-40d4-a04d-f44cbec93355"
+          readOnly: true
+      description: "Information about this response."
+    ErrorResponseType:
+      type: "string"
+      enum:
+      - "request_error"
+      - "api_error"
+      description: "Represents an error."
+      x-enum-descriptions:
+        request_error:
+          description: "Typically means there's a problem with the request that you made."
+        api_error:
+          description: "Typically means there's a problem with the Paddle API."
+    ErrorItem:
+      type: "object"
+      required:
+      - "field"
+      - "message"
+      properties:
+        field:
+          type: "string"
+          description: "Field where validation error occurred."
+          examples:
+          - "image_url"
+          - "name"
+        message:
+          type: "string"
+          description: "Information about how the field failed validation."
+          examples:
+          - "must be a valid image"
+          - "max length of 200 exceeded, provided value length 220"
+      additionalProperties: false
+    ApiError:
+      type: "object"
+      required:
+      - "type"
+      - "code"
+      - "detail"
+      - "documentation_url"
+      properties:
+        type:
+          allOf:
+          - $ref: "#/components/schemas/ErrorResponseType"
+          description: "Type of error encountered."
+        code:
+          type: "string"
+          description: "Short snake case string that describes this error. Use to search the error reference."
+          examples:
+          - "not_found"
+        detail:
+          type: "string"
+          description: "Some information about what went wrong as a human-readable string."
+          examples:
+          - "Entity pro_01gsz97mq9pa4fkyy0wqenepkz not found"
+        documentation_url:
+          type: "string"
+          format: "uri"
+          description: "Link to a page in the error reference for this specific error."
+          examples:
+          - "https://developer.paddle.com/errors/shared/not_found"
+        errors:
+          type: "array"
+          items:
+            $ref: "#/components/schemas/ErrorItem"
+          description: "List of validation errors. Only returned when there's a validation error."
+      description: "Represents an error."
+      title: "Error"
+      additionalProperties: false
+    ErrorResponse:
+      type: "object"
+      required:
+      - "error"
+      - "meta"
+      properties:
+        error:
+          allOf:
+          - $ref: "#/components/schemas/ApiError"
+          description: "Represents an error."
+        meta:
+          $ref: "#/components/schemas/Meta"
+      description: "An error occurred. Check the `type`, `code`, and `detail` in the returned error object for more information.\n\nValidation errors include an array of `errors` with information about which fields failed validation."
+      title: "ErrorResponse"
     CreatedAt:
       type: "string"
       format: "date-time"
@@ -5841,7 +5989,8 @@ components:
       - "YT"
       - "ZA"
       - "ZM"
-      description: "Two-letter ISO 3166-1 alpha-2 representation of a supported country."
+      description: "Two-letter code for a country that Paddle supports sales to. Typically an ISO 3166-1 alpha-2 code, though Paddle uses a small number of codes that ISO doesn't currently assign."
+      title: "Country code (supported)"
       x-enum-descriptions:
         AD:
           description: "Andorra"
@@ -6149,7 +6298,7 @@ components:
           description: "Nigeria"
         NL:
           description: "Netherlands"
-        NO:
+        "NO":
           description: "Norway"
         NP:
           description: "Nepal"
@@ -6301,115 +6450,90 @@ components:
           description: "South Africa"
         ZM:
           description: "Zambia"
+    CountryCodeNonSupported:
+      type: "string"
+      enum:
+      - "AF"
+      - "AQ"
+      - "AN"
+      - "BY"
+      - "CD"
+      - "CF"
+      - "CU"
+      - "CS"
+      - "HT"
+      - "IR"
+      - "KP"
+      - "LY"
+      - "ML"
+      - "MM"
+      - "NI"
+      - "RU"
+      - "SO"
+      - "SS"
+      - "SD"
+      - "SY"
+      - "VE"
+      - "YE"
+      - "ZW"
+      description: "Two-letter code for a country that Paddle doesn't support sales to. Typically an ISO 3166-1 alpha-2 code, though Paddle uses a small number of codes that ISO doesn't currently assign."
+      title: "Country code (unsupported)"
+      x-enum-descriptions:
+        AF:
+          description: "Afghanistan"
+        AN:
+          description: "Netherlands Antilles. Withdrawn ISO 3166-1 code, succeeded by BQ, CW and SX."
+        AQ:
+          description: "Antarctica"
+        BY:
+          description: "Belarus"
+        CS:
+          description: "Serbia and Montenegro. Withdrawn ISO 3166-1 code, succeeded by RS and ME."
+        CD:
+          description: "Democratic Republic of Congo"
+        CF:
+          description: "Central African Republic"
+        CU:
+          description: "Cuba"
+        HT:
+          description: "Haiti"
+        IR:
+          description: "Iran"
+        KP:
+          description: "North Korea"
+        LY:
+          description: "Libya"
+        ML:
+          description: "Mali"
+        MM:
+          description: "Myanmar (Burma)"
+        NI:
+          description: "Nicaragua"
+        RU:
+          description: "Russia"
+        SO:
+          description: "Somalia"
+        SS:
+          description: "South Sudan"
+        SD:
+          description: "Sudan"
+        SY:
+          description: "Syria"
+        VE:
+          description: "Venezuela"
+        YE:
+          description: "Yemen"
+        ZW:
+          description: "Zimbabwe"
     CountryCode:
       oneOf:
       - $ref: "#/components/schemas/CountryCodeSupported"
-    Meta:
-      type: "object"
-      required:
-      - "request_id"
-      properties:
-        request_id:
-          type: "string"
-          description: "Unique ID for the request relating to this response. Provide this when contacting Paddle support about a specific request."
-          examples:
-          - "b15ec92e-8688-40d4-a04d-f44cbec93355"
-          readOnly: true
-      description: "Information about this response."
-    ErrorResponseType:
-      type: "string"
-      enum:
-      - "request_error"
-      - "api_error"
-      description: "Represents an error."
-      x-enum-descriptions:
-        request_error:
-          description: "Typically means there's a problem with the request that you made."
-        api_error:
-          description: "Typically means there's a problem with the Paddle API."
-    ErrorItem:
-      type: "object"
-      required:
-      - "field"
-      - "message"
-      properties:
-        field:
-          type: "string"
-          description: "Field where validation error occurred."
-          examples:
-          - "image_url"
-          - "name"
-        message:
-          type: "string"
-          description: "Information about how the field failed validation."
-          examples:
-          - "must be a valid image"
-          - "max length of 200 exceeded, provided value length 220"
-      additionalProperties: false
-    ApiError:
-      type: "object"
-      required:
-      - "type"
-      - "code"
-      - "detail"
-      - "documentation_url"
-      properties:
-        type:
-          allOf:
-          - $ref: "#/components/schemas/ErrorResponseType"
-          description: "Type of error encountered."
-        code:
-          type: "string"
-          description: "Short snake case string that describes this error. Use to search the error reference."
-          examples:
-          - "not_found"
-        detail:
-          type: "string"
-          description: "Some information about what went wrong as a human-readable string."
-          examples:
-          - "Entity pro_01gsz97mq9pa4fkyy0wqenepkz not found"
-        documentation_url:
-          type: "string"
-          format: "uri"
-          description: "Link to a page in the error reference for this specific error."
-          examples:
-          - "https://developer.paddle.com/errors/shared/not_found"
-        errors:
-          type: "array"
-          items:
-            $ref: "#/components/schemas/ErrorItem"
-          description: "List of validation errors. Only returned when there's a validation error."
-      description: "Represents an error."
-      title: "Error"
-      additionalProperties: false
-    ErrorResponse:
-      type: "object"
-      required:
-      - "error"
-      - "meta"
-      properties:
-        error:
-          allOf:
-          - $ref: "#/components/schemas/ApiError"
-          description: "Represents an error."
-        meta:
-          $ref: "#/components/schemas/Meta"
-      description: "An error occurred. Check the `type`, `code`, and `detail` in the returned error object for more information.\n\nValidation errors include an array of `errors` with information about which fields failed validation."
-      title: "ErrorResponse"
+      - $ref: "#/components/schemas/CountryCodeNonSupported"
     Name:
       type: "string"
       maxLength: 1024
       description: "Full name."
       title: "Name"
-    Email:
-      type: "string"
-      minLength: 1
-      maxLength: 320
-      format: "email"
-      description: "Email address for this entity."
-      title: "Email address"
-      examples:
-      - "test@paddle.com"
     AddressId:
       type: "string"
       pattern: "^add_[a-z\\d]{26}$"
@@ -6535,7 +6659,7 @@ components:
         customer_id:
           allOf:
           - $ref: "#/components/schemas/CustomerId"
-          description: "Paddle ID for the customer related to this address, prefixed with `cus_`."
+          description: "Paddle ID for the customer related to this address, prefixed with `ctm_`."
           readOnly: true
         description:
           anyOf:
@@ -6981,7 +7105,7 @@ components:
           readOnly: true
         earnings:
           type: "string"
-          description: "Total earnings. This is the subtotal minus the Paddle fee.\nFor tax adjustments, this value is negative, which means a positive effect in the transaction earnings.\nThis is because the fee is originally calculated from the transaction total, so if a tax adjustment is made,\nthen the fee portion of it is returned."
+          description: "Total earnings. This is the subtotal minus the fee.\nFor tax adjustments, this value is negative, which means a positive effect in the transaction earnings.\nThis is because the fee is originally calculated from the transaction total, so if a tax adjustment is made,\nthen the fee portion of it is returned."
           examples:
           - "14700"
           readOnly: true
@@ -7137,7 +7261,7 @@ components:
           description: "Chargeback fees incurred for this adjustment. Only returned when the adjustment `action` is `chargeback` or `chargeback_warning`."
         earnings:
           type: "string"
-          description: "Adjusted payout earnings. This is the adjustment total plus adjusted Paddle fees, excluding chargeback fees."
+          description: "Adjusted payout earnings. This is the adjustment total plus adjusted fees."
           examples:
           - "15120"
         currency_code:
@@ -7406,7 +7530,7 @@ components:
         customer_id:
           allOf:
           - $ref: "#/components/schemas/CustomerId"
-          description: "Paddle ID for the customer related to this business, prefixed with `cus_`."
+          description: "Paddle ID for the customer related to this business, prefixed with `ctm_`."
           readOnly: true
         name:
           allOf:
@@ -7461,6 +7585,114 @@ components:
           x-external-readOnly: true
       description: "Represents a business entity."
       title: "Business"
+    PriceName:
+      type: "string"
+      minLength: 1
+      maxLength: 150
+      description: "Name of this price, shown to customers at checkout and on invoices. Typically describes how often the related product bills."
+      title: "Price Name"
+    PaymentMethodId:
+      type: "string"
+      pattern: "^paymtd_[a-z\\d]{26}$"
+      description: "Unique Paddle ID for this payment method entity, prefixed with `paymtd_`."
+      title: "Payment Method ID"
+      examples:
+      - "paymtd_01hkm9xwqpbbpr1ksmvg3sx3v1"
+    TaxCategory:
+      type: "string"
+      enum:
+      - "digital-goods"
+      - "ebooks"
+      - "implementation-services"
+      - "professional-services"
+      - "saas"
+      - "software-programming-services"
+      - "standard"
+      - "training-services"
+      - "website-hosting"
+      description: "Tax category for this product. Used for charging the correct rate of tax. Selected tax category must be enabled on your Paddle account."
+      title: "Tax category"
+      x-enum-descriptions:
+        digital-goods:
+          description: "Non-customizable digital files or media (not software) acquired with an up front payment that can be accessed without any physical product being delivered."
+        ebooks:
+          description: "Digital books and educational material which is sold with permanent rights for use by the customer."
+        implementation-services:
+          description: "Remote configuration, set-up, and integrating software on behalf of a customer."
+        professional-services:
+          description: "Services that involve the application of your expertise and specialized knowledge of a software product."
+        saas:
+          description: "Products that allow users to connect to and use online or cloud-based applications over the Internet."
+        software-programming-services:
+          description: "Services that can be used to customize and white label software products."
+        standard:
+          description: "Software products that are pre-written and can be downloaded and installed onto a local device."
+        training-services:
+          description: "Training and education services related to software products."
+        website-hosting:
+          description: "Cloud storage service for personal or corporate information, assets, or intellectual property."
+    DiscountId:
+      type: "string"
+      pattern: "^dsc_[a-z\\d]{26}$"
+      description: "Unique Paddle ID for this discount, prefixed with `dsc_`."
+      title: "Discount ID"
+      examples:
+      - "dsc_01gv5kpg05xp104ek2fmgjwttf"
+    DiscountStatus:
+      type: "string"
+      enum:
+      - "active"
+      - "archived"
+      description: "Whether this entity can be used in Paddle."
+      x-enum-descriptions:
+        active:
+          description: "Entity is active and can be used."
+        archived:
+          description: "Entity is archived, so can't be used."
+    DiscountCode:
+      type: "string"
+      minLength: 1
+      maxLength: 32
+      pattern: "^[a-zA-Z0-9]{1,32}$"
+      description: "Unique code that customers can use to apply this discount at checkout. Use letters and numbers only, up to 32 characters. Not case-sensitive."
+      title: "Discount code"
+    DiscountType:
+      type: "string"
+      enum:
+      - "flat"
+      - "flat_per_seat"
+      - "percentage"
+      description: "Type of discount. Determines how this discount impacts the checkout or transaction total."
+      title: "DiscountType"
+      x-enum-descriptions:
+        flat:
+          description: "Discounts a checkout or transaction by a flat amount, for example -$100. Requires `currency_code`."
+        flat_per_seat:
+          description: "Discounts a checkout or transaction by a flat amount per unit, for example -$100 per user. Requires `currency_code`."
+        percentage:
+          description: "Discounts a checkout or transaction by a percentage of the total, for example -10%. Maximum 100%."
+    DiscountRestrictTo:
+      type: "string"
+      pattern: "^(pri|pro)_[a-z\\d]{26}$"
+    DiscountMode:
+      type: "string"
+      enum:
+      - "standard"
+      - "custom"
+      description: "Discount mode. Standard discounts are considered part of your catalog and are shown in the Paddle dashboard."
+      title: "DiscountMode"
+      x-enum-descriptions:
+        custom:
+          description: "Non-catalog discount. Can be created via the API, or by Paddle for checkout recovery discounts. Not returned when listing or shown in the Paddle dashboard."
+        standard:
+          description: "Standard discount. Can be considered part of your catalog and reused across transactions and subscriptions easily."
+    DiscountGroupId:
+      type: "string"
+      pattern: "^dsg_[a-z\\d]{26}$"
+      description: "Unique Paddle ID for this discount group, prefixed with `dsg_`."
+      title: "Discount Group ID"
+      examples:
+      - "dsg_01js2gqehzccfkywgx1jk2mtsp"
     PublicTransactionOrigin:
       type: "string"
       enum:
@@ -7484,8 +7716,7 @@ components:
         web:
           description: "Transaction created automatically by Paddle.js for a checkout."
     TransactionOrigin:
-      oneOf:
-      - $ref: "#/components/schemas/PublicTransactionOrigin"
+      $ref: "#/components/schemas/PublicTransactionOrigin"
     CollectionMode:
       type: "string"
       enum:
@@ -7498,20 +7729,6 @@ components:
           description: "Payment is collected automatically using a checkout initially, then using a payment method on file."
         manual:
           description: "Payment is collected manually. Customers are sent an invoice with payment terms and can make a payment offline or using a checkout. Requires `billing_details`."
-    DiscountId:
-      type: "string"
-      pattern: "^dsc_[a-z\\d]{26}$"
-      description: "Unique Paddle ID for this discount, prefixed with `dsc_`."
-      title: "Discount ID"
-      examples:
-      - "dsc_01gv5kpg05xp104ek2fmgjwttf"
-    DiscountCode:
-      type: "string"
-      minLength: 1
-      maxLength: 32
-      pattern: "^[a-zA-Z0-9]{1,32}$"
-      description: "Unique code that customers can use to apply this discount at checkout. Use letters and numbers only, up to 32 characters. Not case-sensitive."
-      title: "Discount code"
     DurationInterval:
       type: "string"
       enum:
@@ -7559,7 +7776,7 @@ components:
         payment_terms:
           allOf:
           - $ref: "#/components/schemas/Duration"
-          description: "How long a customer has to pay this invoice once issued."
+          description: "How long a customer has to pay this invoice once issued. The invoice is due at the end of its payment terms, and is marked as `past_due` 24 hours after its due date if unpaid."
       description: "Details for invoicing. Required if `collection_mode` is `manual`."
       title: "Billing details"
     PriceId:
@@ -7588,12 +7805,6 @@ components:
           description: "Non-catalog item. Typically created for a specific transaction or subscription. Not returned when listing or shown in the Paddle dashboard."
         standard:
           description: "Standard item. Can be considered part of your catalog and reused across transactions and subscriptions easily."
-    PriceName:
-      type: "string"
-      minLength: 1
-      maxLength: 150
-      description: "Name of this price, shown to customers at checkout and on invoices. Typically describes how often the related product bills."
-      title: "Price Name"
     PriceRequiresPaymentMethod:
       type: "boolean"
       description: "Whether this price requires a payment method (`true`) or not (`false`) when trialing. If `false`, customers can sign up for subscription without entering their payment details, often referred to as a \"cardless trial.\""
@@ -7929,7 +8140,7 @@ components:
           anyOf:
           - type: "string"
           - type: "null"
-          description: "Total earnings for this transaction. This is the total minus the Paddle fee.\n`null` until the transaction is `completed` and the fee is processed."
+          description: "Total earnings for this transaction. This is the total minus the fee.\n`null` until the transaction is `completed` and the fee is processed."
           examples:
           - "15675"
         currency_code:
@@ -8115,7 +8326,7 @@ components:
           description: "Details of any chargeback fees incurred for this transaction."
         earnings:
           type: "string"
-          description: "Total earnings for this payout. This is the subtotal minus the Paddle fee, excluding chargeback fees."
+          description: "Total earnings for this payout. This is the subtotal minus the fee."
           examples:
           - "15675"
         currency_code:
@@ -8133,39 +8344,6 @@ components:
       maxLength: 200
       description: "Name of this product."
       title: "Product Name"
-    TaxCategory:
-      type: "string"
-      enum:
-      - "digital-goods"
-      - "ebooks"
-      - "implementation-services"
-      - "professional-services"
-      - "saas"
-      - "software-programming-services"
-      - "standard"
-      - "training-services"
-      - "website-hosting"
-      description: "Tax category for this product. Used for charging the correct rate of tax. Selected tax category must be enabled on your Paddle account."
-      title: "Tax category"
-      x-enum-descriptions:
-        digital-goods:
-          description: "Non-customizable digital files or media (not software) acquired with an up front payment that can be accessed without any physical product being delivered."
-        ebooks:
-          description: "Digital books and educational material which is sold with permanent rights for use by the customer."
-        implementation-services:
-          description: "Remote configuration, set-up, and integrating software on behalf of a customer."
-        professional-services:
-          description: "Services that involve the application of your expertise and specialized knowledge of a software product."
-        saas:
-          description: "Products that allow users to connect to and use online or cloud-based applications over the Internet."
-        software-programmin-services:
-          description: "Services that can be used to customize and white label software products."
-        standard:
-          description: "Software products that are pre-written and can be downloaded and installed onto a local device."
-        training-services:
-          description: "Training and education services related to software products."
-        website-hosting:
-          description: "Cloud storage service for personal or corporate information, assets, or intellectual property."
     EmptyString:
       type: "string"
       minLength: 0
@@ -8235,13 +8413,6 @@ components:
           readOnly: true
       description: "Represents a product entity."
       title: "Product"
-    PaymentMethodId:
-      type: "string"
-      pattern: "^paymtd_[a-z\\d]{26}$"
-      description: "Unique Paddle ID for this payment method entity, prefixed with `paymtd_`."
-      title: "Payment Method ID"
-      examples:
-      - "paymtd_01hkm9xwqpbbpr1ksmvg3sx3v1"
     PaymentAttemptStatus:
       type: "string"
       enum:
@@ -8284,6 +8455,7 @@ components:
       - "already_canceled"
       - "already_refunded"
       - "authentication_failed"
+      - "blocked_by_policy"
       - "blocked_card"
       - "canceled"
       - "declined"
@@ -8309,7 +8481,9 @@ components:
         already_refunded:
           description: "Refund is not possible because the amount has already been refunded. Not typically returned for payments."
         authentication_failed:
-          description: "Payment required a 3DS2 authentication challenge. The customer completed the challenge but was not successful."
+          description: "Payment required an authentication challenge (e.g. 3DS2 for cards, redirects for APMs). The customer completed the challenge but was not successful."
+        blocked_by_policy:
+          description: "Payment was blocked by one of the seller's configured policy checks."
         blocked_card:
           description: "Payment method issuer has indicated that the card cannot be used as it is frozen, lost, damaged, or stolen."
         canceled:
@@ -8388,7 +8562,7 @@ components:
         kakao_pay:
           description: "Kakao Pay, a popular payment method in Korea."
         korea_local:
-          description: "Korean payment methods, which includes over 20 payment options for the Korean market. Check `underlying_payment_method.korea_local` for information about the Korean payment method used to pay."
+          description: "Multi-step Korean payment method workflow, which includes multiple payment options for the Korean market. Deprecated - use `south_korea_local_card`, `kakao_pay`, `naver_pay`, `payco`, or `samsung_pay` instead."
           deprecated: true
         south_korea_local_card:
           description: "Korean local credit or debit card."
@@ -8445,8 +8619,9 @@ components:
       - "tossbank"
       - "unknown"
       - "woori"
-      description: "Type of Korean payment method used to pay."
+      description: "Type of Korean payment method used to pay. Deprecated - use top-level type objects instead."
       title: "Korean market underlying payment method type"
+      deprecated: true
       readOnly: true
       x-enum-descriptions:
         bc:
@@ -8464,7 +8639,8 @@ components:
         kakaobank:
           description: "Card issued by Kakaobank in Korea. (주식회사 카카오뱅크)"
         kakaopay:
-          description: "KakaoPay digital wallet, popular in Korea. (카카오페이)"
+          description: "KakaoPay digital wallet, popular in Korea. (카카오페이) Deprecated - use `type.kakao_pay` instead."
+          deprecated: true
         kbank:
           description: "Card issued by K Bank in Korea. (케이뱅크)"
         kdbbank:
@@ -8478,22 +8654,22 @@ components:
         mg:
           description: "Card issued by MG Community Credit Cooperatives (KFCC) in Korea. (MG새마을금고)"
         naverpaycard:
-          description: "Card issued by Naver Pay in Korea. (네이버 페이)"
+          description: "Card issued by Naver Pay in Korea. (네이버 페이) Deprecated - use `type.naver_pay` instead."
           deprecated: true
         naverpaypoint:
-          description: "Naver Pay digital wallet, popular in Korea. (네이버 페이)"
+          description: "Naver Pay digital wallet, popular in Korea. (네이버 페이) Deprecated - use `type.naver_pay` instead."
           deprecated: true
         nh:
           description: "NH Card, a card issued by Nonghyup Bank in Korea. (NH농협은행)"
         payco:
-          description: "PayCo digital wallet, popular in Korea. (페이코)"
+          description: "PayCo digital wallet, popular in Korea. (페이코) Deprecated - use `type.payco` instead."
           deprecated: true
         post:
           description: "Card issued by Korea Post. (우체국예금보험)"
         samsung:
           description: "Samsung Card, a card issued by Samsung in Korea. (삼성카드)"
         samsungpay:
-          description: "Samsung Pay digital wallet, popular in Korea. (삼성 월렛)"
+          description: "Samsung Pay digital wallet, popular in Korea. (삼성 월렛) Deprecated - use `type.samsung_pay` instead."
           deprecated: true
         savingsbank:
           description: "Card issued by the Korean Federation of Savings Banks in Korea. (저축은행중앙회)"
@@ -8517,9 +8693,11 @@ components:
         type:
           allOf:
           - $ref: "#/components/schemas/KoreaLocalUnderlyingPaymentMethodType"
+          deprecated: true
           readOnly: true
-      description: "Information about the Korean payment method used to pay. `null` unless the type is `korea_local`."
+      description: "Information about the Korean payment method used to pay. `null` unless the type is `korea_local`. Deprecated - use top-level type objects instead."
       title: "Korean market underlying details"
+      deprecated: true
     UnderlyingDetails:
       type: "object"
       required:
@@ -8559,53 +8737,55 @@ components:
       - "tossbank"
       - "unknown"
       - "woori"
-      description: "Type of Korean payment method used to pay."
+      description: "Type of Korean credit or debit card used to pay."
       title: "SouthKoreaLocalCardType"
       x-enum-descriptions:
         bc:
-          description: "BC Card (BCard), a kind of card issued in Korea. (비씨카드)."
+          description: "BC Card (BCard), a kind of card issued in Korea. (비씨카드)"
         citi:
-          description: "Card issued by Citi Bank in Korea. (한국씨티은행)."
+          description: "Card issued by Citi Bank in Korea. (한국씨티은행)"
         hana:
-          description: "Card issued by Hana Bank in Korea. (하나카드)."
+          description: "Card issued by Hana Bank in Korea. (하나카드)"
         hyundai:
-          description: "Hyundai Card, a credit card issued by Hyundai in Korea. (현대카드)."
+          description: "Hyundai Card, a credit card issued by Hyundai in Korea. (현대카드)"
         jeju:
-          description: "Card issued by Jeju Bank in Korea. (제주은행)."
+          description: "Card issued by Jeju Bank in Korea. (제주은행)"
         jeonbuk:
-          description: "Card issued by Jeonbuk Bank in Korea. (전북은행)."
+          description: "Card issued by Jeonbuk Bank in Korea. (전북은행)"
+        kakaobank:
+          description: "Card issued by KakaoBank in Korea. (카카오뱅크)"
         kbank:
-          description: "Card issued by K Bank in Korea. (케이뱅크)."
+          description: "Card issued by K Bank in Korea. (케이뱅크)"
         kdbbank:
-          description: "Card issued by KDB Bank in Korea. (한국산업은행)."
+          description: "Card issued by KDB Bank in Korea. (한국산업은행)"
         kookmin:
-          description: "Card issued by Kookmin Bank in Korea. (국민은행)."
+          description: "Card issued by Kookmin Bank in Korea. (국민은행)"
         kwangju:
-          description: "Card issued by Kwangju Bank in Korea. (광주은행)."
+          description: "Card issued by Kwangju Bank in Korea. (광주은행)"
         lotte:
-          description: "Lotte Card, a credit card issued by the Lotte Corporation in Korea. (롯데카드)."
+          description: "Lotte Card, a credit card issued by the Lotte Corporation in Korea. (롯데카드)"
         mg:
-          description: "Card issued by MG Community Credit Cooperatives (KFCC) in Korea. (MG새마을금고)."
+          description: "Card issued by MG Community Credit Cooperatives (KFCC) in Korea. (MG새마을금고)"
         nh:
-          description: "NH Card, a card issued by Nonghyup Bank in Korea. (NH농협은행)."
+          description: "NH Card, a card issued by Nonghyup Bank in Korea. (NH농협은행)"
         post:
-          description: "Card issued by Korea Post. (우체국예금보험)."
+          description: "Card issued by Korea Post. (우체국예금보험)"
         samsung:
-          description: "Samsung Card, a card issued by Samsung in Korea. (삼성카드)."
+          description: "Samsung Card, a card issued by Samsung in Korea. (삼성카드)"
         savingsbank:
-          description: "Card issued by the Korean Federation of Savings Banks in Korea. (저축은행중앙회)."
+          description: "Card issued by the Korean Federation of Savings Banks in Korea. (저축은행중앙회)"
         shinhan:
-          description: "Card issued by Shinhan Bank in Korea. (주식회사 신한은행)."
+          description: "Card issued by Shinhan Bank in Korea. (주식회사 신한은행)"
         shinhyup:
-          description: "Card issued by the National Credit Unit Federation of Korea (Shinhyup) in Korea. (신한은행 신협)."
+          description: "Card issued by the National Credit Unit Federation of Korea (Shinhyup) in Korea. (신한은행 신협)"
         suhyup:
-          description: "Card issued by the National Federation of Fisheries Cooperation (Suhyup) in Korea. (수협은행)."
+          description: "Card issued by the National Federation of Fisheries Cooperation (Suhyup) in Korea. (수협은행)"
         tossbank:
-          description: "Card issued by Toss Bank in Korea. (토스뱅크)."
+          description: "Card issued by Toss Bank in Korea. (토스뱅크)"
         unknown:
           description: "Underlying payment method not recognized."
         woori:
-          description: "Card issued by Woori Bank in Korea. (주식회사 우리은행)."
+          description: "Card issued by Woori Bank in Korea. (주식회사 우리은행)"
     CardLast4:
       type: "string"
       description: "Last four digits of the card used to pay."
@@ -8619,7 +8799,7 @@ components:
           $ref: "#/components/schemas/SouthKoreaLocalCardType"
         last4:
           $ref: "#/components/schemas/CardLast4"
-      description: "Information about the Korean payment method used to pay."
+      description: "Information about the Korean credit or debit card used to pay."
       title: "SouthKoreaLocalCard"
     CardType:
       type: "string"
@@ -8812,60 +8992,6 @@ components:
           description: "Paddle Checkout URL for this transaction, composed of the URL passed in the request or your default payment URL + `?_ptxn=` and the Paddle ID for this transaction."
       description: "Paddle Checkout details for this transaction. Returned for automatically-collected transactions and where `billing_details.enable_checkout` is `true` for manually-collected transactions; `null` otherwise."
       title: "TransactionCheckout"
-    DiscountStatus:
-      type: "string"
-      enum:
-      - "active"
-      - "archived"
-      description: "Whether this entity can be used in Paddle."
-      x-enum-descriptions:
-        active:
-          description: "Entity is active and can be used."
-        archived:
-          description: "Entity is archived, so can't be used."
-        expired:
-          description: "Discount has expired. Automatically set by Paddle when the `expires_at` date elapses.\n\nExpired discounts can't be redeemed against transactions or checkouts, but can be applied when updating subscriptions."
-          readOnly: true
-        used:
-          description: "Discount has reached the maximum amount of redemptions. Automatically set by Paddle when the `usage_limit` is reached.\n\nUsed discounts can't be redeemed against transactions or checkouts, but can be applied when updating subscriptions."
-          readOnly: true
-    DiscountType:
-      type: "string"
-      enum:
-      - "flat"
-      - "flat_per_seat"
-      - "percentage"
-      description: "Type of discount. Determines how this discount impacts the checkout or transaction total."
-      title: "DiscountType"
-      x-enum-descriptions:
-        flat:
-          description: "Discounts a checkout or transaction by a flat amount, for example -$100. Requires `currency_code`."
-        flat_per_seat:
-          description: "Discounts a checkout or transaction by a flat amount per unit, for example -$100 per user. Requires `currency_code`."
-        percentage:
-          description: "Discounts a checkout or transaction by a percentage of the total, for example -10%. Maximum 100%."
-    DiscountRestrictTo:
-      type: "string"
-      pattern: "^(pri|pro)_[a-z\\d]{26}$"
-    DiscountMode:
-      type: "string"
-      enum:
-      - "standard"
-      - "custom"
-      description: "Discount mode. Standard discounts are considered part of your catalog and are shown in the Paddle dashboard."
-      title: "DiscountMode"
-      x-enum-descriptions:
-        custom:
-          description: "Non-catalog discount. Can be created via the API, or by Paddle for checkout recovery discounts. Not returned when listing or shown in the Paddle dashboard."
-        standard:
-          description: "Standard discount. Can be considered part of your catalog and reused across transactions and subscriptions easily."
-    DiscountGroupId:
-      type: "string"
-      pattern: "^dsg_[a-z\\d]{26}$"
-      description: "Unique Paddle ID for this discount group, prefixed with `dsg_`."
-      title: "Discount Group ID"
-      examples:
-      - "dsg_01js2gqehzccfkywgx1jk2mtsp"
     PaddleId:
       type: "string"
       pattern: "^[a-z]{3,10}_[a-z\\d]{26}$"
@@ -8959,71 +9085,6 @@ components:
           description: "Subscription is scheduled to pause. Its status changes to `paused` on the `effective_at` date."
         resume:
           description: "Subscription is scheduled to resume. Its status changes to `active` on the `effective_at` date."
-    SubscriptionScheduledChange:
-      type: "object"
-      required:
-      - "action"
-      - "effective_at"
-      - "resume_at"
-      properties:
-        action:
-          allOf:
-          - $ref: "#/components/schemas/SubscriptionScheduledChangeAction"
-          description: "Kind of change that's scheduled to be applied to this subscription."
-          title: "ScheduledChangeAction"
-          readOnly: true
-        effective_at:
-          allOf:
-          - $ref: "#/components/schemas/Timestamp"
-          description: "RFC 3339 datetime string of when this scheduled change takes effect."
-          readOnly: true
-        resume_at:
-          anyOf:
-          - $ref: "#/components/schemas/Timestamp"
-          - type: "null"
-          description: "RFC 3339 datetime string of when a paused subscription should resume. Only used for `pause` scheduled changes."
-          readOnly: true
-      description: "Change that's scheduled to be applied to a subscription. Use the pause subscription, cancel subscription, and resume subscription operations to create scheduled changes. `null` if no scheduled changes."
-      title: "Subscription scheduled change"
-    SubscriptionManagementUrls:
-      type: "object"
-      required:
-      - "update_payment_method"
-      - "cancel"
-      properties:
-        update_payment_method:
-          anyOf:
-          - type: "string"
-          - type: "null"
-          format: "uri"
-          description: "Link to the page for this subscription in the customer portal with the payment method update form pre-opened. Use as part of workflows to let customers update their payment details. `null` for manually-collected subscriptions."
-          examples:
-          - "https://buyer-portal.paddle.com/subscriptions/sub_01gtewvbsyeqyhtp2vtc2mctq8/update-payment-method?token="
-        cancel:
-          type: "string"
-          format: "uri"
-          description: "Link to the page for this subscription in the customer portal with the subscription cancellation form pre-opened. Use as part of cancel subscription workflows."
-          examples:
-          - "https://buyer-portal.paddle.com/subscriptions/sub_01gtewvbsyeqyhtp2vtc2mctq8/cancel?token="
-      description: "Customer portal deep links for this subscription.\n\nAuthenticated links are only returned when your API key has Customer portal session (Write) permission. For security, the `token` appended to authenticated links is temporary. You shouldn't store them."
-      title: "Subscription Management Urls"
-      readOnly: true
-    ItemSubscriptionStatus:
-      type: "string"
-      enum:
-      - "active"
-      - "inactive"
-      - "trialing"
-      description: "Status of this subscription item. Set automatically by Paddle."
-      title: "SubscriptionItemStatus"
-      readOnly: true
-      x-enum-descriptions:
-        active:
-          description: "This item is active. It is not in trial and Paddle bills for it."
-        inactive:
-          description: "This item is not active. Set when the related subscription is paused."
-        trialing:
-          description: "This item is in trial. Paddle has not billed for it."
     Price:
       type: "object"
       required:
@@ -9118,6 +9179,78 @@ components:
           readOnly: true
       description: "Represents a price entity."
       title: "Price"
+    SubscriptionScheduledChange:
+      type: "object"
+      required:
+      - "action"
+      - "effective_at"
+      - "resume_at"
+      properties:
+        action:
+          allOf:
+          - $ref: "#/components/schemas/SubscriptionScheduledChangeAction"
+          description: "Kind of change that's scheduled to be applied to this subscription."
+          title: "ScheduledChangeAction"
+          readOnly: true
+        effective_at:
+          allOf:
+          - $ref: "#/components/schemas/Timestamp"
+          description: "RFC 3339 datetime string of when this scheduled change takes effect."
+          readOnly: true
+        resume_at:
+          anyOf:
+          - $ref: "#/components/schemas/Timestamp"
+          - type: "null"
+          description: "RFC 3339 datetime string of when a paused subscription should resume. Only used for `pause` scheduled changes."
+          readOnly: true
+      description: "Change that's scheduled to be applied to a subscription. Use the pause subscription, cancel subscription, and resume subscription operations to create scheduled changes. `null` if no scheduled changes."
+      title: "Subscription scheduled change"
+    SubscriptionManagementUrls:
+      type: "object"
+      required:
+      - "update_payment_method"
+      - "cancel"
+      - "view_subscription"
+      properties:
+        update_payment_method:
+          anyOf:
+          - type: "string"
+          - type: "null"
+          format: "uri"
+          description: "Link to the page for this subscription in the customer portal with the payment method update form pre-opened. Use as part of workflows to let customers update their payment details. `null` for manually-collected subscriptions."
+          examples:
+          - "https://buyer-portal.paddle.com/subscriptions/sub_01gtewvbsyeqyhtp2vtc2mctq8/update-payment-method?token="
+        cancel:
+          type: "string"
+          format: "uri"
+          description: "Link to the page for this subscription in the customer portal with the subscription cancellation form pre-opened. Use as part of cancel subscription workflows."
+          examples:
+          - "https://buyer-portal.paddle.com/subscriptions/sub_01gtewvbsyeqyhtp2vtc2mctq8/cancel?token="
+        view_subscription:
+          type: "string"
+          format: "uri"
+          description: "Link to the page for this subscription in the customer portal, with no form pre-opened. Use to let customers manage the subscription themselves rather than sending them into one specific action."
+          examples:
+          - "https://buyer-portal.paddle.com/subscriptions/sub_01gtewvbsyeqyhtp2vtc2mctq8/view-subscription?token="
+      description: "Customer portal deep links for this subscription.\n\nAuthenticated links are only returned when your API key has Customer portal session (Write) permission. For security, the `token` appended to authenticated links is temporary. You shouldn't store them."
+      title: "Subscription Management Urls"
+      readOnly: true
+    ItemSubscriptionStatus:
+      type: "string"
+      enum:
+      - "active"
+      - "inactive"
+      - "trialing"
+      description: "Status of this subscription item. Set automatically by Paddle."
+      title: "SubscriptionItemStatus"
+      readOnly: true
+      x-enum-descriptions:
+        active:
+          description: "This item is active. It is not in trial and Paddle bills for it."
+        inactive:
+          description: "This item is not active. Set when the related subscription is paused."
+        trialing:
+          description: "This item is in trial. Paddle has not billed for it."
     ItemSubscription:
       type: "object"
       required:
@@ -9598,7 +9731,7 @@ components:
           description: "Transaction has all of the required fields to be marked as `billed` or `completed`."
           readOnly: true
         billed:
-          description: "Transaction has been updated to `billed`. Billed transactions get an invoice number and are considered a legal record. They cannot be changed. Typically used as part of an invoice workflow."
+          description: "Transaction has been updated to `billed`. Billed transactions get an invoice number and are considered a legal record. They cannot be updated, only canceled. Typically used as part of an invoice workflow."
         paid:
           description: "Transaction is fully paid, but has not yet been processed internally."
           readOnly: true
@@ -9608,7 +9741,7 @@ components:
         canceled:
           description: "Transaction has been updated to `canceled`. If an invoice, it's no longer due."
         past_due:
-          description: "Transaction is past due. Occurs for automatically-collected transactions when the related subscription is in dunning, and for manually-collected transactions when payment terms have elapsed."
+          description: "Transaction is past due. Occurs for automatically-collected transactions when the related subscription is in dunning, and for manually-collected transactions when no payment has been received 24 hours after the due date."
           readOnly: true
     DocumentNumber:
       type: "string"
@@ -9963,7 +10096,7 @@ components:
           - type: "integer"
           - type: "null"
           minimum: 1
-          description: "Maximum number of times this discount can be redeemed. This is an overall limit for this discount, rather than a per-customer limit. `null` if this discount can be redeemed an unlimited amount of times.\n\nPaddle counts a usage as a redemption on a checkout, transaction, or the initial application against a subscription. Transactions created for subscription renewals, midcycle changes, and one-time charges aren't considered a redemption."
+          description: "Maximum number of times this discount can be redeemed. This is an overall limit for this discount, rather than a per-customer limit. `null` if this discount can be redeemed an unlimited amount of times.\n\nPaddle counts a usage as a redemption on a checkout, transaction, or the initial application against a subscription. Transactions created for subscription renewals, midcycle changes, and one-time charges aren't considered a redemption.\n\nPaddle checks this limit when a discount is applied to a checkout or transaction, comparing it against `times_used` at that moment. As `times_used` only increments when a transaction completes, checkouts that are open at the same time can each pass this check, so in some cases a discount may be redeemed more times than this limit allows."
         restrict_to:
           anyOf:
           - type: "array"
@@ -9983,7 +10116,7 @@ components:
           - type: "null"
         times_used:
           type: "integer"
-          description: "How many times this discount has been redeemed. Automatically incremented by Paddle.\n\nPaddle counts a usage as a redemption on a checkout, transaction, or subscription. Transactions created for subscription renewals, midcycle changes, and one-time charges aren't considered a redemption."
+          description: "How many times this discount has been redeemed. Automatically incremented by Paddle.\n\nPaddle counts a usage as a redemption on a checkout, transaction, or subscription. Transactions created for subscription renewals, midcycle changes, and one-time charges aren't considered a redemption.\n\nIncremented when a transaction completes, rather than when a discount is applied to a checkout. See `usage_limit` for how this affects enforcement of the limit."
           readOnly: true
         discount_group_id:
           anyOf:
@@ -10212,6 +10345,36 @@ components:
           readOnly: true
       description: "Represents an event type."
       title: "Event type"
+    PriceTrialDurationCreate:
+      type: "object"
+      required:
+      - "interval"
+      - "frequency"
+      properties:
+        interval:
+          allOf:
+          - $ref: "#/components/schemas/DurationInterval"
+          description: "Unit of time."
+        frequency:
+          type: "integer"
+          minimum: 1
+          description: "Amount of time."
+        requires_payment_method:
+          allOf:
+          - $ref: "#/components/schemas/PriceRequiresPaymentMethod"
+          default: true
+        unit_price:
+          anyOf:
+          - $ref: "#/components/schemas/MoneyOptionalCurrency"
+          - type: "null"
+          description: "Trial price. Customers are billed this amount for the duration of the trial period. Applies to all customers except those in countries with `unit_price_overrides`. If `null`, customers are not charged during the trial."
+        unit_price_overrides:
+          type: "array"
+          items:
+            $ref: "#/components/schemas/PriceTrialUnitPriceOverride"
+          maxItems: 250
+          description: "List of unit price overrides for trial pricing. Use to override base trial price with a custom trial price and currency for a country or group of countries."
+      title: "Price Trial Duration"
     TransactionPriceCreateWithProductId:
       type: "object"
       required:
@@ -10238,7 +10401,7 @@ components:
           description: "How often this price should be charged. `null` if price is non-recurring (one-time)."
         trial_period:
           anyOf:
-          - $ref: "#/components/schemas/Duration"
+          - $ref: "#/components/schemas/PriceTrialDurationCreate"
           - type: "null"
           description: "Trial period for the product related to this price. The billing cycle begins once the trial period is over. `null` for no trial period. Requires `billing_cycle`."
         tax_mode:
@@ -10290,7 +10453,6 @@ components:
       title: "Notification setting ID"
       examples:
       - "ntfset_01gt21c5pdx9q1e4mh1xrsjjn6"
-      readOnly: true
     NotificationSettingType:
       type: "string"
       enum:
@@ -10379,7 +10541,7 @@ components:
         description:
           type: "string"
           minLength: 1
-          maxLength: 500
+          maxLength: 256
           description: "Short description for this notification destination. Shown in the Paddle Dashboard."
         type:
           allOf:
@@ -10421,36 +10583,6 @@ components:
           default: "platform"
       description: "Represents a notification destination when creating notification destinations."
       title: "NotificationSettingCreate"
-    PriceTrialDurationCreate:
-      type: "object"
-      required:
-      - "interval"
-      - "frequency"
-      properties:
-        interval:
-          allOf:
-          - $ref: "#/components/schemas/DurationInterval"
-          description: "Unit of time."
-        frequency:
-          type: "integer"
-          minimum: 1
-          description: "Amount of time."
-        requires_payment_method:
-          allOf:
-          - $ref: "#/components/schemas/PriceRequiresPaymentMethod"
-          default: true
-        unit_price:
-          anyOf:
-          - $ref: "#/components/schemas/MoneyOptionalCurrency"
-          - type: "null"
-          description: "Trial price. Customers are billed this amount for the duration of the trial period. Applies to all customers except those in countries with `unit_price_overrides`. If `null`, customers are not charged during the trial."
-        unit_price_overrides:
-          type: "array"
-          items:
-            $ref: "#/components/schemas/PriceTrialUnitPriceOverride"
-          maxItems: 250
-          description: "List of unit price overrides for trial pricing. Use to override base trial price with a custom trial price and currency for a country or group of countries."
-      title: "Price Trial Duration"
     PriceCreate:
       type: "object"
       required:
@@ -10926,7 +11058,7 @@ components:
         kakao_pay:
           description: "Kakao Pay, a popular payment method in South Korea."
         korea_local:
-          description: "Korean payment methods, which includes over 20 payment options for the Korean market."
+          description: "Multi-step Korean payment method workflow, which includes multiple payment options for the Korean market. Deprecated - use `south_korea_local_card`, `kakao_pay`, `naver_pay`, `payco`, or `samsung_pay` instead."
           deprecated: true
         mb_way:
           description: "MB WAY, a popular payment method in Portugal."
@@ -11188,7 +11320,7 @@ components:
               type: "string"
           - type: "string"
           description: "Value to filter by. Check the allowed values descriptions for the `name` field to see valid values for a field."
-      description: "Filter criteria for this report. If omitted when creating, reports are filtered to include data updated in the last 30 days. This means `updated_at` is greater than or equal to (`gte`) the date 30 days ago from the time the report was generated."
+      description: "Filter criteria for this report. If no `gte` filter for `updated_at` is passed when creating, reports are filtered to include data updated in the last month. This means `updated_at` is greater than or equal to (`gte`) the same date and time one calendar month before the report was generated, so the window is between 28 and 31 days depending on the month."
       title: "AdjustmentsReportFilters"
     ReportAdjustmentsModel:
       type: "object"
@@ -11243,7 +11375,7 @@ components:
           items:
             $ref: "#/components/schemas/ReportFilterAdjustments"
           maxItems: 10
-          description: "Filter criteria for this report. If omitted, reports are filtered to include data updated in the last 30 days. This means `updated_at` is greater than or equal to (`gte`) the date 30 days ago from the time the report was generated."
+          description: "Filter criteria for this report. If no `gte` filter for `updated_at` is passed, reports are filtered to include data updated in the last month. This means `updated_at` is greater than or equal to (`gte`) the same date and time one calendar month before the report was generated, so the window is between 28 and 31 days depending on the month."
       description: "Entity when working with reports for adjustments or adjustment line items."
       title: "Adjustments reports"
     ReportTypeTransactions:
@@ -11359,7 +11491,7 @@ components:
           items:
             $ref: "#/components/schemas/ReportFilterTransactions"
           maxItems: 10
-          description: "Filter criteria for this report. If omitted, reports are filtered to include data updated in the last 30 days. This means `updated_at` is greater than or equal to (`gte`) the date 30 days ago from the time the report was generated."
+          description: "Filter criteria for this report. If no `gte` filter for `updated_at` is passed, reports are filtered to include data updated in the last month. This means `updated_at` is greater than or equal to (`gte`) the same date and time one calendar month before the report was generated, so the window is between 28 and 31 days depending on the month."
       description: "Entity when working with reports for transaction or transaction line items."
       title: "Transactions reports"
     ReportTypeProductsPrices:
@@ -11479,7 +11611,7 @@ components:
           items:
             $ref: "#/components/schemas/ReportFilterProductsPrices"
           maxItems: 10
-          description: "Filter criteria for this report. If omitted, reports are filtered to include data updated in the last 30 days. This means `product_updated_at` and `price_updated_at` are greater than or equal to (`gte`) the date 30 days ago from the time the report was generated."
+          description: "Filter criteria for this report. `product_updated_at` and `price_updated_at` are defaulted independently: a field with no `gte` filter is filtered to include data updated in the last month, even when the other field has one. This means the field is set to greater than or equal to (`gte`) the same date and time one calendar month before the report was generated, so the window is between 28 and 31 days depending on the month."
       description: "Entity when working with a products and prices report."
       title: "Products and prices report"
     ReportTypeDiscounts:
@@ -11590,7 +11722,7 @@ components:
           items:
             $ref: "#/components/schemas/ReportFilterDiscounts"
           maxItems: 10
-          description: "Filter criteria for this report. If omitted, reports are filtered to include data updated in the last 30 days. This means `updated_at` is greater than or equal to (`gte`) the date 30 days ago from the time the report was generated."
+          description: "Filter criteria for this report. If no `gte` filter for `updated_at` is passed, reports are filtered to include data updated in the last month. This means `updated_at` is greater than or equal to (`gte`) the same date and time one calendar month before the report was generated, so the window is between 28 and 31 days depending on the month."
       description: "Entity when working with a discounts report."
       title: "Discounts report"
     ReportTypeBalance:
@@ -11697,7 +11829,7 @@ components:
           items:
             $ref: "#/components/schemas/ReportFilterBalance"
           maxItems: 10
-          description: "Filter criteria for this report. If omitted, reports are filtered to include data updated in the last 30 days. This means `updated_at` is greater than or equal to (`gte`) the date 30 days ago from the time the report was generated."
+          description: "Filter criteria for this report. If no `gte` filter for `updated_at` is passed, reports are filtered to include data updated in the last month. This means `updated_at` is greater than or equal to (`gte`) the same date and time one calendar month before the report was generated, so the window is between 28 and 31 days depending on the month."
       description: "Entity when working with a balance report. Deprecated."
       title: "Balance report"
       deprecated: true
@@ -11847,7 +11979,7 @@ components:
           items:
             $ref: "#/components/schemas/ReportFilterReconciliation"
           maxItems: 10
-          description: "Filter criteria for this report. If omitted, reports are filtered to include data updated in the last 30 days. This means `transaction_updated_at` is greater than or equal to (`gte`) the date 30 days ago from the time the report was generated."
+          description: "Filter criteria for this report. If none of a `gte` filter for `transaction_updated_at`, a `remittance_reference` filter, or a `balance_movement_date` filter is passed, reports are filtered to include data updated in the last month. This means `transaction_updated_at` is greater than or equal to (`gte`) the same date and time one calendar month before the report was generated, so the window is between 28 and 31 days depending on the month."
       description: "Entity when working with a reconciliation report."
       title: "Payout reconciliation report"
     ReportTypeCheckouts:
@@ -11954,9 +12086,168 @@ components:
           items:
             $ref: "#/components/schemas/ReportFilterCheckouts"
           maxItems: 10
-          description: "Filter criteria for this report. If omitted, reports are filtered to include checkouts created in the last 30 days. This means `checkout_created_at` is greater than or equal to (`gte`) the date 30 days ago from the time the report was generated. To filter by a specific date range, pass two `checkout_created_at` filters with `gte` and `lt` operators."
+          description: "Filter criteria for this report. If no `gte` filter for `checkout_created_at` is passed, reports are filtered to include checkouts created in the last month. This means `checkout_created_at` is greater than or equal to (`gte`) the same date and time one calendar month before the report was generated, so the window is between 28 and 31 days depending on the month. To filter by a specific date range, pass two `checkout_created_at` filters with `gte` and `lt` operators."
       description: "Entity when working with a checkouts report."
       title: "Checkouts report"
+    ReportTypeSubscriptions:
+      type: "string"
+      enum:
+      - "subscriptions"
+      description: "Type of report."
+      title: "SubscriptionsReportType"
+      examples:
+      - "subscriptions"
+      x-enum-descriptions:
+        subscriptions:
+          description: "Subscriptions reports contain information about your subscriptions, including status, items, billing cycle, billing dates, and customer location. Reports contain the current state of each subscription."
+    ReportFilterSubscriptionsName:
+      type: "string"
+      enum:
+      - "subscription_status"
+      - "subscription_created_at"
+      - "customer_country_code"
+      - "subscription_scheduled_change_action"
+      description: "Field name to filter by."
+      title: "SubscriptionsReportFilterName"
+      x-enum-descriptions:
+        subscription_status:
+          description: "Filter by subscription status. Pass one or more values from the `SubscriptionStatusFilter` enum."
+        subscription_created_at:
+          description: "Filter by subscription creation date. Pass an RFC 3339 datetime string. Combine two `subscription_created_at` filters with `gte` and `lt` operators to scope reports to a specific date range."
+        customer_country_code:
+          description: "Filter by customer country. Pass an array of strings containing any valid two-letter ISO 3166-1 alpha-2 country code."
+        subscription_scheduled_change_action:
+          description: "Filter by the change scheduled on a subscription. Pass one or more values from the `SubscriptionScheduledChangeActionFilter` enum."
+    SubscriptionStatusFilter:
+      type: "string"
+      enum:
+      - "active"
+      - "canceled"
+      - "past_due"
+      - "paused"
+      - "trialing"
+      description: "Subscription status to filter by."
+      title: "SubscriptionStatusFilter"
+      x-enum-descriptions:
+        active:
+          description: "Include subscriptions that Paddle is billing for and that aren't past due."
+        canceled:
+          description: "Include subscriptions that are canceled."
+        past_due:
+          description: "Include subscriptions that have an overdue payment."
+        paused:
+          description: "Include subscriptions that are paused."
+        trialing:
+          description: "Include subscriptions that are in trial."
+    SubscriptionScheduledChangeActionFilter:
+      type: "string"
+      enum:
+      - "cancel"
+      - "pause"
+      - "resume"
+      - "none"
+      description: "Scheduled change action to filter by."
+      title: "SubscriptionScheduledChangeActionFilter"
+      x-enum-descriptions:
+        cancel:
+          description: "Include subscriptions with a scheduled change to cancel."
+        pause:
+          description: "Include subscriptions with a scheduled change to pause."
+        resume:
+          description: "Include subscriptions with a scheduled change to resume. Only applies to paused subscriptions."
+        none:
+          description: "Include subscriptions that don't have a scheduled change."
+    ReportFilterSubscriptions:
+      type: "object"
+      required:
+      - "name"
+      - "operator"
+      - "value"
+      properties:
+        name:
+          allOf:
+          - $ref: "#/components/schemas/ReportFilterSubscriptionsName"
+          description: "Field name to filter by."
+          title: "SubscriptionsReportFilterName"
+        operator:
+          anyOf:
+          - $ref: "#/components/schemas/Operator"
+          - type: "null"
+          description: "Operator to use when filtering. Valid when filtering by `subscription_created_at` (must be `gte` or `lt`), `null` otherwise."
+        value:
+          anyOf:
+          - type: "array"
+            items:
+              type: "string"
+          - type: "string"
+          - type: "array"
+            items:
+              $ref: "#/components/schemas/SubscriptionStatusFilter"
+          - type: "array"
+            items:
+              $ref: "#/components/schemas/SubscriptionScheduledChangeActionFilter"
+          description: "Value to filter by. Check the allowed values descriptions for the `name` field to see valid values for a field."
+      description: "List of filters applied to this report."
+      title: "SubscriptionsReportFilters"
+    ReportSubscriptionsModel:
+      type: "object"
+      required:
+      - "id"
+      - "status"
+      - "rows"
+      - "expires_at"
+      - "updated_at"
+      - "created_at"
+      - "type"
+      - "filters"
+      properties:
+        id:
+          allOf:
+          - $ref: "#/components/schemas/PaddleId"
+          description: "Unique Paddle ID for this report, prefixed with `rep_`"
+          readOnly: true
+        status:
+          allOf:
+          - $ref: "#/components/schemas/ReportStatus"
+          readOnly: true
+          default: "pending"
+        rows:
+          anyOf:
+          - type: "integer"
+          - type: "null"
+          description: "Number of records in this report. `null` if the report is `pending`."
+          readOnly: true
+        expires_at:
+          anyOf:
+          - $ref: "#/components/schemas/Timestamp"
+          - type: "null"
+          description: "RFC 3339 datetime string of when this report expires. The report is no longer available to download after this date."
+          readOnly: true
+        updated_at:
+          allOf:
+          - $ref: "#/components/schemas/UpdatedAt"
+          description: "RFC 3339 datetime string of when this report was last updated."
+          readOnly: true
+        created_at:
+          allOf:
+          - $ref: "#/components/schemas/CreatedAt"
+          description: "RFC 3339 datetime string of when this report was created."
+          readOnly: true
+        type:
+          allOf:
+          - $ref: "#/components/schemas/ReportTypeSubscriptions"
+          description: "Type of report to create."
+          title: "SubscriptionsReportType"
+          examples:
+          - "subscriptions"
+        filters:
+          type: "array"
+          items:
+            $ref: "#/components/schemas/ReportFilterSubscriptions"
+          maxItems: 10
+          description: "Filter criteria for this report. Subscriptions reports have no default date range. If you don't pass a `subscription_created_at` filter, reports include all your subscriptions. To filter by a specific date range, pass two `subscription_created_at` filters with `gte` and `lt` operators."
+      description: "Entity when working with a subscriptions report."
+      title: "Subscriptions report"
     Report:
       oneOf:
       - $ref: "#/components/schemas/ReportAdjustmentsModel"
@@ -11966,6 +12257,7 @@ components:
       - $ref: "#/components/schemas/ReportBalanceModel"
       - $ref: "#/components/schemas/ReportPayoutReconciliationModel"
       - $ref: "#/components/schemas/ReportCheckoutsModel"
+      - $ref: "#/components/schemas/ReportSubscriptionsModel"
       description: "Represents a report entity."
       title: "Report"
     ReportFilterAdjustmentsCreate:
@@ -11997,7 +12289,7 @@ components:
               type: "string"
           - type: "string"
           description: "Value to filter by. Check the allowed values descriptions for the `name` field to see valid values for a field."
-      description: "Filter criteria for this report. If omitted when creating, reports are filtered to include data updated in the last 30 days. This means `updated_at` is greater than or equal to (`gte`) the date 30 days ago from the time the report was generated."
+      description: "Filter criteria for this report. If no `gte` filter for `updated_at` is passed when creating, reports are filtered to include data updated in the last month. This means `updated_at` is greater than or equal to (`gte`) the same date and time one calendar month before the report was generated, so the window is between 28 and 31 days depending on the month."
       title: "AdjustmentsReportFiltersCreate"
     ReportAdjustmentsCreateModel:
       type: "object"
@@ -12013,7 +12305,7 @@ components:
           items:
             $ref: "#/components/schemas/ReportFilterAdjustmentsCreate"
           maxItems: 10
-          description: "Filter criteria for this report. If omitted, reports are filtered to include data updated in the last 30 days. This means `updated_at` is greater than or equal to (`gte`) the date 30 days ago from the time the report was generated."
+          description: "Filter criteria for this report. If no `gte` filter for `updated_at` is passed, reports are filtered to include data updated in the last month. This means `updated_at` is greater than or equal to (`gte`) the same date and time one calendar month before the report was generated, so the window is between 28 and 31 days depending on the month."
       description: "Entity when working with reports for adjustments or adjustment line items."
       title: "Adjustments reports"
     ReportFilterTransactionsCreate:
@@ -12051,7 +12343,7 @@ components:
           items:
             $ref: "#/components/schemas/ReportFilterTransactionsCreate"
           maxItems: 10
-          description: "Filter criteria for this report. If omitted, reports are filtered to include data updated in the last 30 days. This means `updated_at` is greater than or equal to (`gte`) the date 30 days ago from the time the report was generated."
+          description: "Filter criteria for this report. If no `gte` filter for `updated_at` is passed, reports are filtered to include data updated in the last month. This means `updated_at` is greater than or equal to (`gte`) the same date and time one calendar month before the report was generated, so the window is between 28 and 31 days depending on the month."
       description: "Entity when working with reports for transaction or transaction line items."
       title: "Transactions reports"
     ReportFilterProductsPricesCreate:
@@ -12093,7 +12385,7 @@ components:
           items:
             $ref: "#/components/schemas/ReportFilterProductsPricesCreate"
           maxItems: 10
-          description: "Filter criteria for this report. If omitted, reports are filtered to include data updated in the last 30 days. This means `product_updated_at` and `price_updated_at` are greater than or equal to (`gte`) the date 30 days ago from the time the report was generated."
+          description: "Filter criteria for this report. `product_updated_at` and `price_updated_at` are defaulted independently: a field with no `gte` filter is filtered to include data updated in the last month, even when the other field has one. This means the field is set to greater than or equal to (`gte`) the same date and time one calendar month before the report was generated, so the window is between 28 and 31 days depending on the month."
       description: "Entity when working with a products and prices report."
       title: "Products and prices report"
     ReportFilterDiscountsCreate:
@@ -12135,7 +12427,7 @@ components:
           items:
             $ref: "#/components/schemas/ReportFilterDiscountsCreate"
           maxItems: 10
-          description: "Filter criteria for this report. If omitted, reports are filtered to include data updated in the last 30 days. This means `updated_at` is greater than or equal to (`gte`) the date 30 days ago from the time the report was generated."
+          description: "Filter criteria for this report. If no `gte` filter for `updated_at` is passed, reports are filtered to include data updated in the last month. This means `updated_at` is greater than or equal to (`gte`) the same date and time one calendar month before the report was generated, so the window is between 28 and 31 days depending on the month."
       description: "Entity when working with a discounts report."
       title: "Discounts report"
     ReportFilterBalanceCreate:
@@ -12177,7 +12469,7 @@ components:
           items:
             $ref: "#/components/schemas/ReportFilterBalanceCreate"
           maxItems: 10
-          description: "Filter criteria for this report. If omitted, reports are filtered to include data updated in the last 30 days. This means `updated_at` is greater than or equal to (`gte`) the date 30 days ago from the time the report was generated."
+          description: "Filter criteria for this report. If no `gte` filter for `updated_at` is passed, reports are filtered to include data updated in the last month. This means `updated_at` is greater than or equal to (`gte`) the same date and time one calendar month before the report was generated, so the window is between 28 and 31 days depending on the month."
       description: "Entity when working with a balance report. Deprecated."
       title: "Balance report"
       deprecated: true
@@ -12223,7 +12515,7 @@ components:
           items:
             $ref: "#/components/schemas/ReportFilterReconciliationCreate"
           maxItems: 10
-          description: "Filter criteria for this report. If omitted, reports are filtered to include data updated in the last 30 days. This means `transaction_updated_at` is greater than or equal to (`gte`) the date 30 days ago from the time the report was generated."
+          description: "Filter criteria for this report. If none of a `gte` filter for `transaction_updated_at`, a `remittance_reference` filter, or a `balance_movement_date` filter is passed, reports are filtered to include data updated in the last month. This means `transaction_updated_at` is greater than or equal to (`gte`) the same date and time one calendar month before the report was generated, so the window is between 28 and 31 days depending on the month."
       description: "Entity when working with a reconciliation report."
       title: "Payout reconciliation report"
     ReportFilterCheckoutsCreate:
@@ -12265,9 +12557,57 @@ components:
           items:
             $ref: "#/components/schemas/ReportFilterCheckoutsCreate"
           maxItems: 10
-          description: "Filter criteria for this report. If omitted, reports are filtered to include checkouts created in the last 30 days. This means `checkout_created_at` is greater than or equal to (`gte`) the date 30 days ago from the time the report was generated. To filter by a specific date range, pass two `checkout_created_at` filters with `gte` and `lt` operators."
+          description: "Filter criteria for this report. If no `gte` filter for `checkout_created_at` is passed, reports are filtered to include checkouts created in the last month. This means `checkout_created_at` is greater than or equal to (`gte`) the same date and time one calendar month before the report was generated, so the window is between 28 and 31 days depending on the month. To filter by a specific date range, pass two `checkout_created_at` filters with `gte` and `lt` operators."
       description: "Entity when working with a checkouts report."
       title: "Checkouts report"
+    ReportFilterSubscriptionsCreate:
+      type: "object"
+      properties:
+        name:
+          allOf:
+          - $ref: "#/components/schemas/ReportFilterSubscriptionsName"
+          description: "Field name to filter by."
+          title: "SubscriptionsReportFilterName"
+        operator:
+          anyOf:
+          - $ref: "#/components/schemas/Operator"
+          - type: "null"
+          description: "Operator to use when filtering. Valid when filtering by `subscription_created_at` (must be `gte` or `lt`), `null` otherwise."
+        value:
+          anyOf:
+          - type: "array"
+            items:
+              type: "string"
+          - type: "string"
+          - type: "array"
+            items:
+              $ref: "#/components/schemas/SubscriptionStatusFilter"
+          - type: "array"
+            items:
+              $ref: "#/components/schemas/SubscriptionScheduledChangeActionFilter"
+          description: "Value to filter by. Check the allowed values descriptions for the `name` field to see valid values for a field."
+      description: "List of filters applied to this report."
+      title: "SubscriptionsReportFiltersCreate"
+    ReportSubscriptionsCreateModel:
+      type: "object"
+      required:
+      - "type"
+      properties:
+        type:
+          allOf:
+          - $ref: "#/components/schemas/ReportTypeSubscriptions"
+          description: "Type of report to create."
+          title: "SubscriptionsReportType"
+          examples:
+          - "subscriptions"
+        filters:
+          type: "array"
+          items:
+            $ref: "#/components/schemas/ReportFilterSubscriptionsCreate"
+          maxItems: 10
+          description: "Filter criteria for this report. Subscriptions reports have no default date range. If you don't pass a `subscription_created_at` filter, reports include all your subscriptions. To filter by a specific date range, pass two `subscription_created_at` filters with `gte` and `lt` operators."
+      description: "Entity when working with a subscriptions report."
+      title: "Subscriptions report"
     ReportCreate:
       oneOf:
       - $ref: "#/components/schemas/ReportAdjustmentsCreateModel"
@@ -12277,6 +12617,7 @@ components:
       - $ref: "#/components/schemas/ReportBalanceCreateModel"
       - $ref: "#/components/schemas/ReportPayoutReconciliationCreateModel"
       - $ref: "#/components/schemas/ReportCheckoutsCreateModel"
+      - $ref: "#/components/schemas/ReportSubscriptionsCreateModel"
       description: "Represents a report entity."
       title: "ReportCreate"
     GetReportCsvData:
@@ -12315,7 +12656,7 @@ components:
         canceled:
           description: "Subscription is canceled. Automatically set by Paddle when a subscription is canceled. When a subscription is set to cancel on the next billing period, a scheduled change for the cancellation is created. The subscription status moves to canceled when the scheduled change takes effect."
         past_due:
-          description: "Subscription has an overdue payment. Automatically set by Paddle when payment fails for an automatically-collected transaction, or when payment terms have elapsed for a manually-collected transaction (an invoice)."
+          description: "Subscription has an overdue payment. Automatically set by Paddle when payment fails for an automatically-collected transaction, or when a manually-collected transaction (an invoice) isn't paid 24 hours after its due date."
         paused:
           description: "Subscription is paused. Automatically set by Paddle when a subscription is paused. When a subscription is set to pause on the next billing period, a scheduled change for the pause is created. The subscription status moves to `paused` when the scheduled change takes effect."
         trialing:
@@ -12656,7 +12997,7 @@ components:
         payment_terms:
           allOf:
           - $ref: "#/components/schemas/Duration"
-          description: "How long a customer has to pay this invoice once issued."
+          description: "How long a customer has to pay this invoice once issued. The invoice is due at the end of its payment terms, and is marked as `past_due` 24 hours after its due date if unpaid."
       description: "Details for invoicing. Required if `collection_mode` is `manual`."
       title: "Billing details"
     CollectionModeQuery:
@@ -12779,7 +13120,7 @@ components:
           description: "How often this price should be charged. `null` if price is non-recurring (one-time)."
         trial_period:
           anyOf:
-          - $ref: "#/components/schemas/Duration"
+          - $ref: "#/components/schemas/PriceTrialDurationCreate"
           - type: "null"
           description: "Trial period for the product related to this price. The billing cycle begins once the trial period is over. `null` for no trial period. Requires `billing_cycle`."
         tax_mode:
@@ -12878,7 +13219,7 @@ components:
           readOnly: true
         earnings:
           type: "string"
-          description: "Total earnings. This is the subtotal minus the Paddle fee.\nFor tax adjustments, this value is negative, which means a positive effect in the transaction earnings.\nThis is because the fee is originally calculated from the transaction total, so if a tax adjustment is made,\nthen the fee portion of it is returned.\nAs a result, the earnings from all the adjustments performed could be either negative, positive or zero."
+          description: "Total earnings. This is the subtotal minus the fee.\nFor tax adjustments, this value is negative, which means a positive effect in the transaction earnings.\nThis is because the fee is originally calculated from the transaction total, so if a tax adjustment is made,\nthen the fee portion of it is returned.\nAs a result, the earnings from all the adjustments performed could be either negative, positive or zero."
           examples:
           - "14700"
           readOnly: true
@@ -13155,7 +13496,7 @@ components:
         ready:
           description: "Return transactions where the status is `ready`. Returned transactions have all of the required fields to be marked as `billed` or `completed`."
         billed:
-          description: "Return transactions where the status is `billed`. Returned transactions are considered legal records and cannot be changed."
+          description: "Return transactions where the status is `billed`. Returned transactions are considered legal records and cannot be updated, only canceled."
         paid:
           description: "Return transactions where the status is `paid`. Returned transactions are fully paid, but have not yet been fully processed internally."
         completed:
@@ -13163,7 +13504,7 @@ components:
         canceled:
           description: "Return transactions where the status is `canceled`. Returned transactions have been canceled and are no longer due."
         past_due:
-          description: "Return transactions where the status is `past_due`. Returned transactions are past due, meaning payment failed for automatically-collected transactions or payment terms elapsed for manually-collected transactions."
+          description: "Return transactions where the status is `past_due`. Returned transactions are past due, meaning payment failed for automatically-collected transactions or no payment was received 24 hours after the due date for manually-collected transactions."
     TransactionStatusCreate:
       type: "string"
       enum:
@@ -13184,7 +13525,7 @@ components:
           description: "Transaction has all of the required fields to be marked as `billed` or `completed`."
           readOnly: true
         billed:
-          description: "Transaction has been updated to `billed`. Billed transactions get an invoice number and are considered a legal record. They cannot be changed. Typically used as part of an invoice workflow."
+          description: "Transaction has been updated to `billed`. Billed transactions get an invoice number and are considered a legal record. They cannot be updated, only canceled. Typically used as part of an invoice workflow."
         paid:
           description: "Transaction is fully paid, but has not yet been processed internally."
           readOnly: true
@@ -13194,7 +13535,7 @@ components:
         canceled:
           description: "Transaction has been updated to `canceled`. If an invoice, it's no longer due."
         past_due:
-          description: "Transaction is past due. Occurs for automatically-collected transactions when the related subscription is in dunning, and for manually-collected transactions when payment terms have elapsed."
+          description: "Transaction is past due. Occurs for automatically-collected transactions when the related subscription is in dunning, and for manually-collected transactions when no payment has been received 24 hours after the due date."
           readOnly: true
     DiscountCustom:
       type: "object"
@@ -13408,7 +13749,7 @@ components:
           anyOf:
           - $ref: "#/components/schemas/DiscountId"
           - type: "null"
-          description: "Paddle ID of the discount to apply to this transaction, prefixed with `dsc_`."
+          description: "Paddle ID of the discount to apply to this transaction, prefixed with `dsc_`. Send one of `discount_id` or `discount`."
         discount:
           anyOf:
           - $ref: "#/components/schemas/DiscountCustom"
@@ -13467,7 +13808,7 @@ components:
     BearerAuth:
       type: "http"
       scheme: "Bearer"
-      description: "Requests are authenticated with API keys. Provide your API key as a Bearer token in the Authorization header.\n\nAPI keys are assigned permissions, granting them access to entities and operations.\nEach endpoint may require one or more permissions, defined with the `x-permissions` extension.\nValues for include parameters may require specific permissions as defined in the `x-enum-permissions` extension.\nSee all available permissions in the apikey-permission schema or [documentation](https://developer.paddle.com/api-reference/about/permissions).\n\nGet an API key and select the permissions you need from the Paddle dashboard under [Paddle > Developer Tools > Authentication](https://vendors.paddle.com/authentication)."
+      description: "Requests are authenticated with API keys. Provide your API key as a Bearer token in the Authorization header.\n\nAPI keys are assigned permissions, granting them access to entities and operations.\nEach endpoint may require one or more permissions, defined with the `x-permissions` extension.\nValues for include parameters may require specific permissions as defined in the `x-enum-permissions` extension.\nSee all available permissions in the apikey-permission schema or [documentation](https://developer.paddle.com/api-reference/about/permissions).\n\nGet an API key and select the permissions you need from the Paddle dashboard under [Paddle > My account > Settings > Authentication](https://vendors.paddle.com/settings/authentication)."
 servers:
 - url: "https://sandbox-api.paddle.com"
   description: "Sandbox"

@@ -73,7 +73,7 @@ public class Cin7CoreAddSalePackDataProvider inherits Cin7CoreDataProviderBase {
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
         @assert(req.SaleID.val(), "SaleID is required");
 
-        hash<auto> body = {
+        hash<auto!> body = {
             "SaleID": req.SaleID,
         };
 

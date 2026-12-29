@@ -62,6 +62,7 @@ public class WooCommerceUpdateWebhookRequestDataType inherits HashDataType {
                 "display_name": "Secret",
                 "type": StringOrNothingType,
                 "desc": "Secret key for webhook verification",
+                "sensitive": True,
             },
             "status": {
                 "display_name": "Status",

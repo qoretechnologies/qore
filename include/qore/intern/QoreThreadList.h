@@ -42,6 +42,7 @@
 #include <chrono>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 #include <pthread.h>
 #include <sys/types.h>
@@ -182,6 +183,36 @@ struct QoreThreadVisibility {
 };
 
 struct QoreCallStackFramePids;
+class QoreSandboxManager;
+
+//! A reference to the file-system policy of code that registers to receive exceptions (qore#9181)
+/** Copies share the reference; the last one releases it
+*/
+class QoreReceiverPolicyRef {
+public:
+    DLLLOCAL QoreReceiverPolicyRef() = default;
+    DLLLOCAL QoreReceiverPolicyRef(const QoreReceiverPolicyRef& o);
+    DLLLOCAL QoreReceiverPolicyRef(QoreReceiverPolicyRef&& o) noexcept : sm(o.sm) {
+        o.sm = nullptr;
+    }
+    DLLLOCAL ~QoreReceiverPolicyRef();
+
+    DLLLOCAL QoreReceiverPolicyRef& operator=(QoreReceiverPolicyRef o) noexcept {
+        std::swap(sm, o.sm);
+        return *this;
+    }
+
+    //! Takes the reference of \a p (which may be nullptr) and releases the one held
+    DLLLOCAL void reset(QoreSandboxManager* p);
+
+    //! Returns the manager, not referenced, or nullptr
+    DLLLOCAL QoreSandboxManager* get() const {
+        return sm;
+    }
+
+private:
+    QoreSandboxManager* sm = nullptr;
+};
 
 //! The view of the call-stack locations of code that registers to receive exceptions later (qore#9255)
 /** Captured where the code registers (a task error callback of a ThreadPool, an SQL mutation observer, a
@@ -199,15 +230,37 @@ struct QoreReceiverLocationView {
     qore_program_id_t scope_pgm_id = 0;
     //! true if the receiver is restricted from external information (paths of the locations are restricted)
     bool no_external_info = false;
+    //! true if the receiver is library code (qore_running_code_is_library()), which gets the text of the exceptions
+    //! of trusted code unscrubbed where it is restricted from external information, as in its own catch blocks; the
+    //! receiver decides, not the thread that converts the exception (qore#9181)
+    bool library = false;
+    //! for a receiver restricted from external information: its temporary directory, folded, or empty; a path in it
+    //! is the receiver's own, which the text of trusted code gives it in full, as in its own catch blocks; the
+    //! receiver's, not the converting thread's (qore#9181)
+    std::string own_tmp;
+    //! for a receiver restricted from external information: the file-system policy that governs it, whose paths are
+    //! its own, or none (qore#9181)
+    QoreReceiverPolicyRef policy;
 
     //! Captures the view of the code running on the current thread
     /** @throw std::bad_alloc if memory cannot be allocated
     */
     DLLLOCAL void capture();
 
-    //! true if both views see the same locations
+    //! Returns the view of a receiver that is not known: no location of any code, and no host path in the text of
+    //! trusted code (fails closed)
+    DLLLOCAL static QoreReceiverLocationView unknownReceiver() {
+        QoreReceiverLocationView rv;
+        rv.restricted = true;
+        rv.no_external_info = true;
+        return rv;
+    }
+
+    //! true if both views see the same locations and the same text
     DLLLOCAL bool operator==(const QoreReceiverLocationView& o) const {
         return restricted == o.restricted && no_external_info == o.no_external_info
+            && (!no_external_info || (library == o.library && own_tmp == o.own_tmp
+                && policy.get() == o.policy.get()))
             && (!restricted || (scope_pgm_id == o.scope_pgm_id && tenant == o.tenant));
     }
 };

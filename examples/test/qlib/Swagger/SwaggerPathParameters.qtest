@@ -1,0 +1,275 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Swagger
+%requires HttpServer
+%requires RestHandler
+%requires RestClientIo
+%requires json
+
+%exec-class SwaggerPathParametersTest
+
+#! Returns the argument v of the request, which is the path parameter, for every path below it
+class EchoClass inherits AbstractRestClass {
+    private {
+        string class_name;
+    }
+
+    constructor(string class_name) {
+        self.class_name = class_name;
+    }
+
+    string name() {
+        return class_name;
+    }
+
+    *AbstractRestClass subClassImpl(string name, hash<auto> cx, *hash<auto> args) {
+        return self;
+    }
+
+    hash<HttpHandlerResponseInfo> get(hash<auto> cx, *hash<auto> args) {
+        return RestHandler::makeResponse(200, {"type": args.v.type(), "value": args.v});
+    }
+}
+
+#! Path parameters are checked like query parameters (qore#10342)
+class SwaggerPathParametersTest inherits QUnit::Test {
+    private {
+        const Refused = "SCHEMA-VALIDATION-ERROR";
+
+        #! For each schema: the texts that are accepted with their values, and those that are refused
+        /** These rows are for path and query parameters
+        */
+        const Scalars = {
+            "integer": {
+                "schema": {"type": "integer"},
+                "ok": {
+                    "0": 0, "1": 1, "-5": -5, "+5": 5, "%2B5": 5, "007": 7, "-0": 0, "%31": 1,
+                    "9223372036854775807": 9223372036854775807,
+                    "-9223372036854775808": -9223372036854775807 - 1,
+                    "00000000000000000000000000000012": 12,
+                },
+                "refused": ("abc", "1abc", "a1", "1.0", "1.5", "1e3", "0x10", "%201", "1%20", "%20", "1%0A", "%00",
+                    "1%00", "+", "-", "--1", "1,2", "9223372036854775808", "-9223372036854775809",
+                    "123456789012345678901234567890", "x2024-01-01", "P2024-01-01",
+                    "2024-01-01x", "2024-13-45", "%D9%A1"),
+            },
+            "integer with bounds": {
+                "schema": {"type": "integer", "minimum": 0, "maximum": 9, "exclusiveMinimum": True},
+                "ok": {"1": 1, "9": 9},
+                "refused": ("0", "-1", "10", "abc"),
+            },
+            "integer enumeration": {
+                "schema": {"type": "integer", "enum": (0, 2)},
+                "ok": {"0": 0, "2": 2},
+                "refused": ("1", "abc", "2x"),
+            },
+            "unix-time": {
+                "schema": {"type": "integer", "format": "unix-time"},
+                "ok": {"5": 1970-01-01T00:00:05Z, "2024-01-02T03:04:05Z": 2024-01-02T03:04:05Z},
+                "refused": ("abc", "5x", "2024-13-45", "x2024-01-02"),
+            },
+            "number": {
+                "schema": {"type": "number"},
+                "ok": {
+                    "1": 1.0, "0": 0.0, "1.5": 1.5, "-1.5E-2": -0.015, "1e3": 1000.0, "1e%2B3": 1000.0, ".5": 0.5,
+                    "5.": 5.0, "%2B2.5": 2.5, "007.5": 7.5,
+                },
+                "refused": ("abc", "1abc", "1n", "inf", "nan", "@nan@", "1e999", "-1e999", "0x10", "%201.5", "1.5%20",
+                    "1.5%0A", "1,5", ".", "e5", "1e", "1.2.3", "%20"),
+            },
+            "float with bounds": {
+                "schema": {"type": "number", "format": "float", "minimum": 0.5, "maximum": 1.5},
+                "ok": {"0.5": 0.5, "15e-1": 1.5},
+                "refused": ("0", "0.4", "1.6", "x"),
+            },
+            "boolean": {
+                "schema": {"type": "boolean"},
+                "ok": {"true": True, "false": False, "True": True, "1": True, "0": False, "yes": True, "no": False},
+                "refused": ("abc", "t", "truex", "%20true", "true%0A", "1.0", "%20"),
+            },
+            "string": {
+                "schema": {"type": "string"},
+                "ok": {"abc": "abc", "1": "1", "a%2Fb": "a/b", "a,b": "a,b", "%20a%20": " a ", ".a": ".a"},
+                "refused": (),
+            },
+            "date": {
+                "schema": {"type": "string", "format": "date"},
+                "ok": {"2024-01-02": 2024-01-02},
+                "refused": ("abc", "2024-13-45", "2024-02-30", "2024-01-02x"),
+            },
+            "date-time": {
+                "schema": {"type": "string", "format": "date-time"},
+                "ok": {
+                    "2024-01-02T03:04:05Z": 2024-01-02T03:04:05Z,
+                    "2024-01-02T03:04:05%2B02:00": 2024-01-02T03:04:05+02:00,
+                },
+                "refused": ("abc", "2024-01-02T25:00:00Z"),
+            },
+            "uuid": {
+                "schema": {"type": "string", "format": "uuid", "minLength": 36, "maxLength": 36},
+                "ok": {"123e4567-e89b-12d3-a456-426614174000": "123e4567-e89b-12d3-a456-426614174000"},
+                "refused": ("123",),
+            },
+            "byte": {
+                "schema": {"type": "string", "format": "byte"},
+                "ok": {"YWJj": <616263>},
+                "refused": ("%25%25", "a"),
+            },
+            "string enumeration": {
+                "schema": {"type": "string", "enum": ("a", "1")},
+                "ok": {"a": "a", "1": "1"},
+                "refused": ("b", "A", "a%20"),
+            },
+            "pattern": {
+                "schema": {"type": "string", "pattern": "^[a-z]{2,3}$"},
+                "ok": {"ab": "ab"},
+                "refused": ("a", "abcd", "a1"),
+            },
+        };
+
+        const IntArray = {"type": "array", "items": {"type": "integer", "minimum": 1}, "maxItems": 3};
+        const StringArray = {"type": "array", "items": {"type": "string"}};
+
+        #! Declaration, the texts that are accepted with their values, and those that are refused
+        const Arrays = (
+            (IntArray, {"3": (3,), "3,4,5": (3, 4, 5)}, ("a", "3,b", "3,0", "3,,4", "3,", "1,2,3,4", "3%2C4", "3%204")),
+            (IntArray + {"collectionFormat": "csv"}, {"3,4": (3, 4)}, ("3,b",)),
+            (IntArray + {"collectionFormat": "ssv"}, {"3%204": (3, 4)}, ("3,4", "3%20b")),
+            (IntArray + {"collectionFormat": "tsv"}, {"3%094": (3, 4)}, ("3,4", "3%09b")),
+            (IntArray + {"collectionFormat": "pipes"}, {"3%7C4": (3, 4)}, ("3,4", "3%7Cb")),
+            (StringArray, {"a": ("a",), "a,b": ("a", "b"), "a%2Cb,c": ("a,b", "c")}, ()),
+            ({"type": "array", "items": {"type": "boolean"}}, {"true,false": (True, False)}, ("true,x",)),
+        );
+    }
+
+    constructor() : Test("SwaggerPathParametersTest", "1.0", \ARGV) {
+        addTestCase("path parameters by type", \scalarTest(), "path");
+        addTestCase("query parameters by type", \scalarTest(), "query");
+        addTestCase("dates for integers", \integerDateTest());
+        addTestCase("empty query values", \emptyQueryTest());
+        addTestCase("arrays", \arrayTest());
+        addTestCase("server and client", \serverTest());
+        set_return_value(main());
+    }
+
+    private SwaggerSchema getSchema(string loc, hash<auto> declaration) {
+        return new SwaggerSchema("", {
+            "swagger": "2.0",
+            "info": {"title": "parameters", "version": "1"},
+            "paths": {(loc == "path" ? "/a/{v}" : "/a"): {"get": {
+                "parameters": ({"name": "v", "in": loc, "required": loc == "path"} + declaration,),
+                "responses": {"200": {"description": "ok"}},
+            }}},
+        });
+    }
+
+    #! Returns the code of the exception that a call raises, if any
+    private static *string getError(code c) {
+        try {
+            c();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
+    #! Checks the values and refused texts with the schema, as a server and as a client
+    private check(SwaggerSchema schema, string pfx, hash<auto> ok, list<string> refused, string label) {
+        hash<auto> hdr;
+        foreach hash<auto> i in (ok.pairIterator()) {
+            string path = pfx + i.key;
+            hash<RestRequestServerInfo> req;
+            assertNothing(getError(sub () { req = schema.parseRequest("GET", path, NOTHING, \hdr); }),
+                label + " server " + path);
+            auto value = req.path_args ? req.path_args.v : req.query.v;
+            assertEq(i.value, value, label + " server " + path);
+            assertEq(i.value.typeCode(), value.typeCode(), label + " server type " + path);
+            assertNothing(getError(sub () { schema.processRequest("GET", path); }), label + " client " + path);
+        }
+        foreach string text in (refused) {
+            string path = pfx + text;
+            assertEq(Refused, getError(sub () { schema.parseRequest("GET", path, NOTHING, \hdr); }),
+                label + " server " + path);
+            assertEq(Refused, getError(sub () { schema.processRequest("GET", path); }), label + " client " + path);
+        }
+    }
+
+    scalarTest(string loc) {
+        foreach hash<auto> i in (Scalars.pairIterator()) {
+            check(getSchema(loc, i.value.schema), loc == "path" ? "/a/" : "/a?v=", i.value.ok,
+                i.value.refused, i.key);
+        }
+    }
+
+    #! A date is an integer in a query, as before, but not in a path, except for the format unix-time
+    integerDateTest() {
+        hash<auto> declaration = {"type": "integer"};
+        check(getSchema("path", declaration), "/a/", {}, ("2024-01-02", "2024-01-02T03:04:05Z"), "path");
+        check(getSchema("query", declaration), "/a?v=", {"2024-01-02T03:04:05Z": 1704164645}, (), "query");
+    }
+
+    #! An empty number or boolean is accepted only with allowEmptyValue
+    emptyQueryTest() {
+        foreach hash<auto> i in ({"number": 0.0, "boolean": False}.pairIterator()) {
+            hash<auto> declaration = {"type": i.key};
+            check(getSchema("query", declaration), "/a?v=", {}, ("",), i.key);
+            check(getSchema("query", declaration + {"allowEmptyValue": True}), "/a?v=", {"": i.value}, ("x",), i.key);
+        }
+        check(getSchema("query", {"type": "integer"}), "/a?v=", {}, ("",), "integer");
+    }
+
+    arrayTest() {
+        foreach list<auto> row in (Arrays) {
+            check(getSchema("path", row[0]), "/a/", row[1], row[2], sprintf("array %y", row[0].collectionFormat));
+        }
+    }
+
+    #! A server answers a refused value with 400 without a call of the REST class, and a client does not send it
+    serverTest() {
+        hash<auto> ok = {"200": {"description": "ok", "schema": {"type": "object"}}};
+        hash<auto> paths = map {
+            "/" + $1.key + "/{v}": {"get": {
+                "parameters": ({"name": "v", "in": "path", "required": True} + $1.value,),
+                "responses": ok,
+            }},
+        }, {
+            "integer": {"type": "integer"},
+            "array": IntArray,
+        }.pairIterator();
+        SwaggerSchema schema("", {
+            "swagger": "2.0", "produces": ("application/json",), "info": {"title": "server", "version": "1"},
+            "paths": paths,
+        });
+        RestHandler handler(NOTHING, schema);
+        map handler.addClass(new EchoClass($1)), ("integer", "array");
+        HttpServer server(<HttpServerOptionInfo>{});
+        on_exit server.stop();
+        server.setDefaultHandler("rest", handler);
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        string url = "http://127.0.0.1:" + port;
+
+        RestClientIo plain({"url": url, "data": "json", "error_passthru": True});
+        RestClientIo checked({"url": url, "data": "json", "validator": schema});
+        foreach hash<auto> i in ({
+            "/integer/1": 1, "/integer/%2B7": 7, "/array/3,4": (3, 4),
+        }.pairIterator()) {
+            hash<RestResponseInfo> response = plain.restDoRawRequestTarget("GET", <RestRequestTarget>{"path": i.key});
+            assertEq(200, response.status_code, i.key);
+            assertEq({"type": i.value.type(), "value": i.value}, parse_json(response.response_body_raw.toString()),
+                i.key);
+            response = checked.restDoRequestTarget("GET", <RestRequestTarget>{"path": i.key});
+            assertEq(200, response.status_code, "checked " + i.key);
+        }
+        foreach string path in ("/integer/abc", "/integer/1abc", "/integer/1%20", "/array/3,x") {
+            hash<RestResponseInfo> response = plain.restDoRawRequestTarget("GET", <RestRequestTarget>{"path": path});
+            assertEq(400, response.status_code, path);
+            assertRegex("^SCHEMA-VALIDATION-ERROR: Parameter \"v\"", response.response_body_raw.toString(), path);
+            assertEq(Refused, getError(sub () {
+                checked.restDoRequestTarget("GET", <RestRequestTarget>{"path": path});
+            }), "checked " + path);
+        }
+    }
+}

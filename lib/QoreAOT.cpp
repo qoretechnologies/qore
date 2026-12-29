@@ -32228,43 +32228,6 @@ static bool readQoFragmentBlobs(const std::string& qo_path,
     return true;
 }
 
-// Phase 4 slice 11e: strip `%include` lines from a source buffer.
-// In batch-compile mode every target file is listed explicitly on
-// the qcc command line, so a `%include` that names a sibling target
-// would re-parse declarations the batch is already committing —
-// producing duplicate-symbol errors from the parser.  Replace each
-// matching line with an empty line so diagnostic line numbers line
-// up with the on-disk file.  Matches only at line start (optionally
-// preceded by whitespace) to avoid consuming `%include` substrings
-// inside string or regex literals.
-static std::string stripIncludeDirectives(const std::string& src) {
-    std::string out;
-    out.reserve(src.size());
-    size_t i = 0;
-    while (i < src.size()) {
-        size_t eol = src.find('\n', i);
-        size_t line_end = (eol == std::string::npos) ? src.size() : eol;
-        size_t ws = i;
-        while (ws < line_end && (src[ws] == ' ' || src[ws] == '\t')) {
-            ++ws;
-        }
-        bool is_include = (line_end - ws >= 8)
-            && src.compare(ws, 8, "%include") == 0
-            && (line_end - ws == 8 || src[ws + 8] == ' '
-                || src[ws + 8] == '\t');
-        if (!is_include) {
-            out.append(src, i, line_end - i);
-        }
-        if (eol != std::string::npos) {
-            out.push_back('\n');
-            i = eol + 1;
-        } else {
-            i = line_end;
-        }
-    }
-    return out;
-}
-
 static std::string canonicalizeDepPath(const std::string& path) {
     char* r = realpath(path.c_str(), nullptr);
     if (!r) {
@@ -33660,7 +33623,7 @@ bool QoreAOT::compileScriptFilesBatch(
             source_fingerprints->push_back({e.canon, e.source.size(),
                 XXH64(e.source.data(), e.source.size(), 0)});
         }
-        e.source = stripIncludeDirectives(e.source);
+        e.source = qore_aot_strip_include_directives(e.source);
         std::string source_id;
         if (!qore_aot_script_source_id(e.canon, source_id, error)) {
             return false;
@@ -34494,7 +34457,7 @@ bool QoreAOT::compileScriptAggregate(
             error = "target source file is empty or unreadable: " + e.canon;
             return false;
         }
-        e.source = stripIncludeDirectives(e.source);
+        e.source = qore_aot_strip_include_directives(e.source);
         if (!combined_source.empty()) {
             combined_source.push_back('\n');
         }
@@ -38183,7 +38146,7 @@ void buildAOTSlotMap(const QoreIRFunction& func, AOTSlotMap& slots, bool seed_ir
                 case QoreIROpcode::SwitchCaseMatch: {
                     auto* case_inst = static_cast<QoreIRSwitchCaseMatchInstruction*>(inst.get());
                     if (case_inst->case_node) {
-                        QoreValue case_val = case_inst->case_node->val;
+                        QoreValue case_val = case_inst->case_node->getValue();
                         // Unwrap enum values at slot-map time (matches codegen semantics)
                         if (case_val.isEnum()) {
                             case_val = case_val.getEnumMember()->getValue();
@@ -40802,7 +40765,7 @@ static AOTExprSlotId classifyExpression(uint64_t bits, const AOTSlotMap& slots,
     // NewComplexBufferNode: complex typed buffer construction (new buffer<int64>(...))
     if (auto* ncb = dynamic_cast<const NewComplexBufferNode*>(node)) {
         id.kind = AOTExprKind::COMPLEX_BUFFER_NEW;
-        id.ref1 = getSlotTypePath(ncb->typeInfo);
+        id.ref1 = qore_aot_list_call_arg_eval_map_prefix(ncb->args) + getSlotTypePath(ncb->typeInfo);
         id.flags = static_cast<uint8_t>(ncb->initKind);
         id.child_expr = ncb->args;
         return id;

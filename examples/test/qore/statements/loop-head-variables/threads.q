@@ -53,10 +53,12 @@ sub locked(Mutex m, int form) {
     on_exit out("exit " + state(m));
     if (form == 0) { while (AutoLock l(m)) { thread_exit; } }
     else if (form == 1) { while (AutoLock l(m)) { while (D v = mk(1)) { throw "X"; } } }
-    else { try { while (AutoLock l(m)) { throw "X"; } } catch () { out(state(m)); } }
+    else if (form == 2) { try { while (AutoLock l(m)) { throw "X"; } } catch () { out(state(m)); } }
+    else if (form == 3) { int n = 0; do { if (n++) { thread_exit; } } while (AutoLock l(m)); }
+    else { for (AutoLock l(m); ; ) { thread_exit; } }
 }
 for (int r = 0; r < 3; ++r) {
-    foreach int form in (0, 1, 2) {
+    foreach int form in (0, 1, 2, 3, 4) {
         Mutex m();
         Counter c(1);
         background sub () { on_exit c.dec(); try { locked(m, form); } catch (hash<ExceptionInfo> ex) { out("thread " + ex.err); } }();

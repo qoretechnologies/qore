@@ -1075,11 +1075,14 @@ public class GenericQccObjectTest inherits CMakeBuildTest {
     }
 
     #! Setup: has the provider's object published by a compile of the provider's component alone
-    /** A comment changes none of the provider's contracts, so its component is compiled on its own, and none of its
+    /** The edits of these tests that must compile a member append a block comment: for "# " lines at the end of a
+        source, qcc only refreshes the source metadata of the object (examples/test/cmake/test_qcc_fresh_build.py)
+
+        A comment changes none of the provider's contracts, so its component is compiled on its own, and none of its
         consumers with it
     */
     private publishProviderAlone(hash<GenericQccProject> project) {
-        write(project.provider, read(project.provider) + "# published by a single-component compile\n");
+        write(project.provider, read(project.provider) + "/* published by a single-component compile */\n");
         string single = runBuild(project.root, buildCommand(project.build_dir));
         assertTrue(single.find("compiling 1 stale component(s) incrementally") != -1,
             "a comment in the provider compiles its component alone: " + single);

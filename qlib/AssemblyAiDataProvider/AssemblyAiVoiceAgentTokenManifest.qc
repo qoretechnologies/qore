@@ -35,13 +35,18 @@ public class AssemblyAiVoiceAgentTokenManifest {
         const list<hash<RestSchemaActionInfo>> Manifest = (
             <RestSchemaActionInfo>{
                 "action": "create-voice-agent-token",
-                "method": "GET",
+                "method": "POST",
                 "path": "/v1/token",
                 "operation_id": "generateVoiceAgentToken",
                 "display_name": "Create voice agent token",
                 "short_desc": "Issue a temporary credential for a voice agent session",
-                "desc": "Create a one-use temporary token for a Voice Agent WebSocket session. Usage is attributed to the project that owns this connection.",
+                "desc": "Create a temporary token for Voice Agent WebSocket sessions. The token can open several sessions until its redemption window ends, so keep the window short. Usage is attributed to the project that owns this connection.",
                 "groups": ("Voice Agents",),
+                "fields": {
+                    "product": <RestSchemaFieldOverlayInfo>{"display_name": "Product", "short_desc": "The product that the token is for",
+                        "desc": "The product that the token is for; this action creates tokens for voice agents only.",
+                        "default_value": "speech_to_speech", "allowed_values": (<AllowedValueInfo>{"value": "speech_to_speech", "display_name": "Voice agents"},)},
+                },
             },
         );
     }

@@ -34,6 +34,7 @@
 
 #include "qore/intern/qore_thread_intern.h"
 #include "qore/intern/QoreSandboxPollOps.h"
+#include "qore/intern/QoreForkHandlers.h"
 
 #include <algorithm>
 #include <atomic>
@@ -117,7 +118,14 @@ public:
         delete this;
     }
 
-    DLLLOCAL QoreValue run(ExceptionSink* xsink) {
+    //! Runs the task's code
+    /** @param xsink for the exceptions of the code
+        @param entry set to the thread count that the task took in its Program, if any: the worker keeps it until all
+        that the task leaves behind has been released (its result, its code and data, and the thread-local data), so
+        that all of its destructors can run in the Program, also if one of them deletes it (qore#9890); it is then
+        left with qore_program_private::decThreadCount()
+    */
+    DLLLOCAL QoreValue run(ExceptionSink* xsink, QoreReferenceProgramEntry& entry) {
         // Get the program from the call reference and set up program context
         // This ensures tlpd is set up for thread pool threads
         // a call reference to builtin code has no Program: it runs in the context of the worker
@@ -154,7 +162,10 @@ public:
                 qore_module_cleanup_task_running = prev;
             }
         } cleanup_task_scope(module_cleanup_work);
-        return code->invoke(0, xsink);
+        ValueHolder rv(code->invoke(0, xsink), xsink);
+        // no other entry is made: the count that this one took is handed over
+        entry = pch.takeCountedEntry();
+        return rv.release();
     }
 
     //! Returns true if the task is part of the module cleanup; see qore_module_cleanup_delegation()
@@ -326,6 +337,15 @@ protected:
 
     DLLLOCAL void finalize(ExceptionSink* xsink);
 
+    //! Ends the worker in a child process that its task created with fork(), without a lock of the pool
+    /** The worker, its slot and its reference to the pool stay as they are, as the pool itself does (see
+        ThreadPool::inForkedChild())
+
+        @param entry the thread count that the task took in its Program, if any; it is given back here
+        @param xsink for the exceptions of the task and of the destructors
+    */
+    DLLLOCAL void endInForkedChild(const QoreReferenceProgramEntry& entry, ExceptionSink* xsink);
+
     //! Releases the thread slot of the worker and wakes the pools waiting for one; no pool lock may be held
     DLLLOCAL void releaseSlot() {
 #ifdef DEBUG
@@ -343,6 +363,9 @@ protected:
 public:
     //! The worker whose task runs in the current thread, or nullptr
     DLLLOCAL static thread_local constinit ThreadPoolThread* current;
+
+    //! Returns true if the current thread runs or releases a task of an async I/O controller's pool
+    DLLLOCAL static bool onIoTaskWorker();
 
     //! Starts the worker thread
     /** @param charge_sbx the sandbox manager whose OS thread limit the thread counts against until it is joined, or
@@ -483,6 +506,9 @@ protected:
         worker has ended, and releases it with \a task_cancel_cb; it cannot be set once the pool is stopping
     */
     ResolvedCallReferenceNode* task_error_cb = nullptr;
+
+    //! The process that created the pool (see inForkedChild())
+    const unsigned fork_generation = qore_fork_get_generation();
 
     //! The ID of the Program that created the pool, the only one that can set \a task_cancel_cb and \a task_error_cb
     qore_program_id_t owner_pgm_id;
@@ -666,7 +692,19 @@ public:
         return true;
     }
 
+    //! Marks the pool as the one that an async I/O controller runs tasks in; called before the first task is submitted
+    DLLLOCAL void setIoTaskPool() {
+        io_task_pool = true;
+    }
+
+    //! Returns true for the task pool of an async I/O controller
+    DLLLOCAL bool isIoTaskPool() const {
+        return io_task_pool;
+    }
+
 protected:
+    //! see setIoTaskPool(); not changed once the pool has a task
+    bool io_task_pool = false;
 
     int max,        // maximum number of threads in pool (if <= 0 then unlimited)
         minidle,     // minimum number of idle threads
@@ -1215,6 +1253,25 @@ public:
         int n_release_ms = QTP_DEFAULT_RELEASE_MS, QoreSandboxManager* n_sbx = nullptr,
         qore_program_id_t n_owner_pgm_id = 0);
 
+    //! Returns true in a child process created with fork() after the pool was created
+    /** The threads of the pool do not exist there, and its lock can be held by a thread of the parent: the child does
+        not use the pool in any way.  Its object is left unreleased, with the tasks and the callbacks that it holds, as
+        the registrations of the pool and the references of its threads are
+    */
+    DLLLOCAL bool inForkedChild() const {
+        return fork_generation != qore_fork_get_generation();
+    }
+
+    //! Raises an exception if the pool belongs to the parent process; see inForkedChild()
+    DLLLOCAL int checkForkedChild(const char* meth, ExceptionSink* xsink) const {
+        if (!inForkedChild()) {
+            return 0;
+        }
+        xsink->raiseException("THREADPOOL-ERROR", "ThreadPool::%s() cannot be called in a child process created with "
+            "fork(): the ThreadPool was created before, and its threads run only in the parent process", meth);
+        return -1;
+    }
+
     DLLLOCAL ~ThreadPool() {
         if (!stopped) {
             stop();
@@ -1264,6 +1321,10 @@ public:
     DLLLOCAL void runTaskErrorCallback(ThreadTask& task, ExceptionSink* xsink);
 
     DLLLOCAL void toString(QoreString& str) {
+        if (inForkedChild()) {
+            str.sprintf("ThreadPool %p of the parent process", this);
+            return;
+        }
         AutoLocker al(m);
 
         str.sprintf("ThreadPool %p total: %lu max: %d minidle: %d maxidle: %d release_ms: %d running: [", this,
@@ -1602,7 +1663,7 @@ public:
     DLLLOCAL QoreListNode* getValuesForCheck() {
         ExceptionSink xs;
         ON_BLOCK_EXIT_OBJ(xs, &ExceptionSink::clear);
-        if (sbx) {
+        if (sbx || inForkedChild()) {
             return nullptr;
         }
         // Lock order: ThreadPool::m -> ThreadPoolThread::m; never held while running tasks or callbacks.

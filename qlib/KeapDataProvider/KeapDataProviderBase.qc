@@ -52,6 +52,7 @@ public class KeapDataProviderBase inherits DataProvider::AbstractDataProvider {
                 "type": AbstractDataProviderType::get(AutoHashType),
                 "desc": "Options for creating a `KeapRestClientIo` object if one is not provided "
                     "directly",
+                "sensitive_entries": SensitiveOptionEntries::ClientOptionEntries,
             },
         };
     }

@@ -31,11 +31,112 @@
 #include "qore_logger.h"
 #include "QC_Logger.h"
 
+#include "qore/intern/QoreNeverDestroyed.h"
+
+namespace {
+//! Serializes the writes of the parent pointer of every logger, so that the check for a cycle sees a chain that no
+//! other change alters meanwhile
+/** Every write of QoreLogger::parent is made with it held: the change in setParentIntern() and the exchange at the last
+    reference (takeParentAtRelease()); a logger is created without a parent.  It is held only for the walk of a chain
+    and the exchange of one pointer: with it held, only the lock of the logger's fields (values_m) is taken, whose
+    holders take no other lock, no reference is released and no code runs.  The lock order is the logger's own write
+    lock (when setParent() makes the change), then this lock, then values_m.  The "parent" member of the object is
+    written without it.  A child process created with fork() can use it: it has a fork handler of the rank of the
+    module's leaf locks (QoreLogger::init())
+*/
+QoreNeverDestroyed<QoreThreadLock> logger_chain_m_storage;
+QoreThreadLock& logger_chain_m = logger_chain_m_storage.value;
+QoreForkHandlerRegistration* logger_chain_fork_reg = nullptr;
+
+//! The references taken while a message or an event is passed to the parent loggers
+/** A message is passed to the parent loggers in a loop: each logger that it reaches stays referenced until the message
+    has been passed on to the end of the chain, and the references are released in the reverse order, as a call made
+    for each parent in turn would release them
+*/
+class QoreLoggerChainRefs {
+public:
+    QoreLoggerChainRefs(ExceptionSink* xsink) : xsink(xsink) {
+    }
+
+    ~QoreLoggerChainRefs() {
+        for (auto i = refs.rbegin(), e = refs.rend(); i != e; ++i) {
+            i->deref(xsink);
+        }
+    }
+
+    QoreLoggerChainRefs(const QoreLoggerChainRefs&) = delete;
+    QoreLoggerChainRefs& operator=(const QoreLoggerChainRefs&) = delete;
+
+    //! Keeps the reference \a l until the end of the chain; released at once if it cannot be kept
+    bool push(QoreLogger* l) {
+        try {
+            refs.push_back(l);
+            return true;
+        } catch (std::bad_alloc&) {
+            l->deref(xsink);
+            xsink->outOfMemory();
+            return false;
+        }
+    }
+
+    //! Keeps the reference \a h until the end of the chain; released at once if it cannot be kept
+    bool push(QoreHashNode* h) {
+        try {
+            refs.push_back(h);
+            return true;
+        } catch (std::bad_alloc&) {
+            h->deref(xsink);
+            xsink->outOfMemory();
+            return false;
+        }
+    }
+
+private:
+    //! a reference to a logger or to the throwable hash of a message
+    struct Ref {
+        Ref(QoreLogger* l) : l(l), h(nullptr) {
+        }
+
+        Ref(QoreHashNode* h) : l(nullptr), h(h) {
+        }
+
+        void deref(ExceptionSink* xsink) {
+            if (l) {
+                l->deref(xsink);
+            } else {
+                h->deref(xsink);
+            }
+        }
+
+        QoreLogger* l;
+        QoreHashNode* h;
+    };
+
+    ExceptionSink* xsink;
+    std::vector<Ref> refs;
+};
+}
+
+void QoreLogger::init(ExceptionSink* xsink) {
+    assert(!logger_chain_fork_reg);
+    logger_chain_fork_reg = qore_register_fork_handler(QFR_MODULE_LEAF, "logger_chain", qore_fork_prepare_thread_lock,
+        qore_fork_parent_thread_lock, qore_fork_child_thread_lock, &logger_chain_m);
+    if (!logger_chain_fork_reg) {
+        xsink->outOfMemory();
+    }
+}
+
+void QoreLogger::del() {
+    qore_unregister_fork_handler(logger_chain_fork_reg);
+    logger_chain_fork_reg = nullptr;
+}
+
 void QoreLogger::setParent(ExceptionSink* xsink, ReferenceHolder<QoreObject>& parent,
         ReferenceHolder<QoreLogger>& p) {
-    // the parent is marked before the lock is taken (qore#7882); the parent that the member held is released after
-    // the lock (see setParentIntern())
+    // the parent is marked before the lock is taken (qore#7882); the parent that the member held and the parent logger
+    // that the logger referenced are released after the lock (see setParentIntern())
     ValueHolder displaced(xsink);
+    ReferenceHolder<QoreLogger> old_parent(xsink);
     QoreLoggerStoreMark sm(self);
     while (true) {
         if (sm.mark(*parent, xsink)) {
@@ -45,7 +146,7 @@ void QoreLogger::setParent(ExceptionSink* xsink, ReferenceHolder<QoreObject>& pa
         if (sm.registeredMeanwhile()) {
             continue;
         }
-        setParentIntern(xsink, parent, p, displaced);
+        setParentIntern(xsink, parent, p, displaced, old_parent);
         return;
     }
 }
@@ -189,6 +290,7 @@ void QoreLogger::setAdditivity(bool enable) {
 
 //! Returns the additivity flag.
 bool QoreLogger::getAdditivity() const {
+    QoreAutoRWReadLocker al(lock);
     return additivity;
 }
 
@@ -412,37 +514,50 @@ void QoreLogger::log(ExceptionSink* xsink, const QoreLoggerLevel* level, const Q
 }
 
 //! Logs an already prepared logging event object.
+/** The event is passed to the parent loggers in a loop (see QoreLoggerChainRefs), not by a call for each parent, so
+    that a long chain of parents does not use the thread's stack
+*/
 void QoreLogger::logEvent(ExceptionSink* xsink, const QoreObject* event, QoreLoggerEvent* e) {
-    if (isEnabledFor(xsink, e->getLoggerLevel())) {
-        callAppenders(xsink, event, e);
-    }
-    if (*xsink) {
-        return;
-    }
-
-    ReferenceHolder<QoreLogger> p(xsink);
-    if (!additivity) {
-        return;
-    }
-    {
-        QoreAutoRWReadLocker al(lock);
-        if (parent) {
-            p = parent;
-            p->ref();
+    QoreLoggerChainRefs refs(xsink);
+    QoreLogger* l = this;
+    while (true) {
+        if (l->isEnabledFor(xsink, e->getLoggerLevel())) {
+            l->callAppenders(xsink, event, e);
         }
-    }
-    // make calls unlocked
-    if (p) {
+        if (*xsink) {
+            return;
+        }
+
+        // the flag is read under the lock, as setAdditivity() writes it
+        QoreLogger* p = nullptr;
+        bool additive;
+        {
+            QoreAutoRWReadLocker al(l->lock);
+            additive = l->additivity;
+            if (additive && l->parent) {
+                p = l->parent;
+                p->ref();
+            }
+        }
+        if (!additive) {
+            return;
+        }
         // Forward the event upstream if additivity is turned on
-        p->logEvent(xsink, event, e);
-    } else {
-        ValueHolder pv(self->getReferencedMemberNoMethod("parent", QC_LOGGER, xsink), xsink);
+        if (p) {
+            if (!refs.push(p)) {
+                return;
+            }
+            l = p;
+            continue;
+        }
+        ValueHolder pv(l->self->getReferencedMemberNoMethod("parent", QC_LOGGER, xsink), xsink);
         if (!pv) {
             return;
         }
         ReferenceHolder<QoreListNode> args(new QoreListNode(autoTypeInfo), xsink);
         args->push(event->objectRefSelf(), xsink);
         pv->get<QoreObject>()->evalMethod("logEvent", *args, xsink).discard(xsink);
+        return;
     }
 }
 
@@ -477,43 +592,66 @@ void QoreLogger::setParentIntern(ExceptionSink* xsink, QoreObject* parent) {
             return;
         }
     }
-    // the parent that the member held, released when the change is made
+    // the parent that the member held, and the parent logger that the logger referenced, released after the change
     ValueHolder displaced(xsink);
-    setParentIntern(xsink, holder, p, displaced);
+    ReferenceHolder<QoreLogger> old_parent(xsink);
+    setParentIntern(xsink, holder, p, displaced, old_parent);
+}
+
+bool QoreLogger::chainHolds(const QoreLogger* l) const {
+    // every logger of the chain is referenced by the logger before it, whose parent pointer cannot change meanwhile
+    for (; l; l = l->parent) {
+        if (l == this) {
+            return true;
+        }
+    }
+    return false;
 }
 
 void QoreLogger::setParentIntern(ExceptionSink* xsink, ReferenceHolder<QoreObject>& holder,
-        ReferenceHolder<QoreLogger>& p, ValueHolder& displaced) {
-    if (p) {
-        ReferenceHolder<QoreLogger> lholder(xsink);
-        QoreLogger* l = this;
-        QoreSafeRWReadLocker al;
-        while (l) {
-            if (l == *p) {
-                xsink->raiseException("LOGGER-ERROR", "Circular logger chain");
-                return;
-            }
-            l = l->parent;
-            if (l) {
-                l->ref();
-                al.handoffTo(l->lock);
-            }
-            lholder = l;
-        }
+        ReferenceHolder<QoreLogger>& p, ValueHolder& displaced, ReferenceHolder<QoreLogger>& old_parent) {
+    // the new parent makes a cycle if this logger is in its chain: the new parent itself or one of its parents
+    bool cycle;
+    {
+        AutoLocker al(logger_chain_m);
+        cycle = chainHolds(*p);
     }
-    // the member is written first: a write that is refused (a shared logger changed by restricted code) leaves the
-    // logger as it was (qore#7950); the parent that it holds is kept, so that the write releases nothing that runs
-    // code (the destructor of the parent), and released by the caller after the lock
+    if (cycle) {
+        xsink->raiseException("LOGGER-ERROR", "Circular logger chain");
+        return;
+    }
+    // the member is written first, without the chain's lock (the write can wait for other threads): a write that is
+    // refused (a shared logger changed by restricted code) leaves the logger as it was (qore#7950); the parent that it
+    // holds is kept, so that the write releases nothing that runs code (the destructor of the parent), and released by
+    // the caller after the lock
     displaced = self->getReferencedInternalMemberValue("parent", QC_LOGGER, xsink);
     if (*xsink || self->setInternalMemberValue("parent", QC_LOGGER, holder.release(), xsink)) {
         return;
     }
-    // the pointer is changed with the lock of the visitor's fields held, and the parent that it pointed to is
-    // released after it (qore#8061)
-    QoreLogger* old_parent = parent.exchange(values_m, p.release());
-    if (old_parent) {
-        old_parent->deref(xsink);
+    // the chain is checked again with the pointer: another change made meanwhile can have put this logger in the chain
+    // of the new parent; the walk reads only the pointers, so a member that is written before its pointer changes
+    // does not matter to it.  The pointer is changed with the lock of the visitor's fields held, and the parent
+    // logger that it pointed to is released by the caller after the locks (qore#8061)
+    {
+        AutoLocker al(logger_chain_m);
+        cycle = chainHolds(*p);
+        if (!cycle) {
+            old_parent = parent.exchange(values_m, p.release());
+        }
     }
+    if (cycle) {
+        // the member gets the parent that it held back; the new parent that it holds now is released by the caller
+        ValueHolder written(self->getReferencedInternalMemberValue("parent", QC_LOGGER, xsink), xsink);
+        if (!*xsink && !self->setInternalMemberValue("parent", QC_LOGGER, displaced.release(), xsink)) {
+            displaced = written.release();
+            xsink->raiseException("LOGGER-ERROR", "Circular logger chain");
+        }
+    }
+}
+
+QoreLogger* QoreLogger::takeParentAtRelease() {
+    AutoLocker al(logger_chain_m);
+    return parent.exchange(values_m, nullptr);
 }
 
 void QoreLogger::setLevelIntern(ExceptionSink* xsink, QoreObject* level) {
@@ -567,84 +705,59 @@ void QoreLogger::logIntern(ExceptionSink* xsink, const QoreLoggerLevel* level, c
         const QoreCallStackFramePids* location_pids, bool check_throwable, const DateTimeNode* timestamp) {
     printd(5, "QoreLogger::logIntern() level: %p msg: '%s' args: %p loc: %p c: %d t: %p", level, message->c_str(),
         args, location, check_throwable, timestamp);
-
-    if (isEnabledFor(xsink, level)) {
-        ReferenceHolder<QoreHashNode> throwable(xsink);
-        if (check_throwable && args && (args->size() - offset)) {
-            // is the last argument hash<ExceptionInfo>?
-            const QoreValue a = args->retrieveEntry(args->size() - 1);
-            if (a.getType() == NT_HASH && a.getFullTypeInfo() == hashdeclExceptionInfo->getTypeInfo()) {
-                throwable = a.get<const QoreHashNode>()->hashRefSelf();
-            }
-        }
-        {
-            ReferenceHolder<QoreLoggerEvent> ev(new QoreLoggerEvent(self, *name, nullptr, level, message, args,
-                offset, location, location_pids, q_gettid(), timestamp, *throwable), xsink);
-            ev->ref();
-            ReferenceHolder<QoreObject> event(newEventObject(*ev, xsink), xsink);
-            if (*xsink) {
-                return;
-            }
-            callAppenders(xsink, *event, *ev);
-            if (*xsink) {
-                return;
-            }
-        }
-        ReferenceHolder<QoreLogger> p(xsink);
-        {
-            QoreAutoRWReadLocker al(lock);
-            if (parent && additivity) {
-                p = parent;
-                p->ref();
-            }
-        }
-        // Forward the event upstream if additivity is turned on
-        if (p) {
-            p->logIntern(xsink, level, message, args, offset, location, location_pids, *throwable, timestamp);
-        }
-    } else {
-        ReferenceHolder<QoreLogger> p(xsink);
-        {
-            QoreAutoRWReadLocker al(lock);
-            if (parent && additivity) {
-                p = parent;
-                p->ref();
-            }
-        }
-        // Forward the event upstream if additivity is turned on
-        if (p) {
-            p->logIntern(xsink, level, message, args, offset, location, location_pids, check_throwable, timestamp);
-        }
-    }
+    logChain(xsink, level, message, args, offset, location, location_pids, check_throwable, timestamp);
 }
 
-void QoreLogger::logIntern(ExceptionSink* xsink, const QoreLoggerLevel* level, const QoreStringNode* message,
+void QoreLogger::logChain(ExceptionSink* xsink, const QoreLoggerLevel* level, const QoreStringNode* message,
         const QoreListNode* args, size_t offset, const QoreHashNode* location,
-        const QoreCallStackFramePids* location_pids, const QoreHashNode* throwable, const DateTimeNode* timestamp) {
-    if (isEnabledFor(xsink, level)) {
-        ReferenceHolder<QoreLoggerEvent> ev(new QoreLoggerEvent(self, *name, nullptr, level, message, args, offset,
-            location, location_pids, q_gettid(), timestamp, throwable), xsink);
-        ev->ref();
-        ReferenceHolder<QoreObject> event(newEventObject(*ev, xsink), xsink);
-        if (*xsink) {
+        const QoreCallStackFramePids* location_pids, bool check_throwable, const DateTimeNode* timestamp) {
+    QoreLoggerChainRefs refs(xsink);
+    // the throwable of the message, which the first logger that logs it decides
+    bool throwable_known = false;
+    const QoreHashNode* throwable = nullptr;
+    QoreLogger* l = this;
+    while (true) {
+        if (l->isEnabledFor(xsink, level)) {
+            // the first logger that logs the message decides the throwable, which its parents use
+            if (!throwable_known) {
+                throwable_known = true;
+                if (check_throwable && args && (args->size() - offset)) {
+                    // is the last argument hash<ExceptionInfo>?
+                    const QoreValue a = args->retrieveEntry(args->size() - 1);
+                    if (a.getType() == NT_HASH && a.getFullTypeInfo() == hashdeclExceptionInfo->getTypeInfo()) {
+                        QoreHashNode* h = a.get<const QoreHashNode>()->hashRefSelf();
+                        if (!refs.push(h)) {
+                            return;
+                        }
+                        throwable = h;
+                    }
+                }
+            }
+            ReferenceHolder<QoreLoggerEvent> ev(new QoreLoggerEvent(l->self, *l->name, nullptr, level, message, args,
+                offset, location, location_pids, q_gettid(), timestamp, throwable), xsink);
+            ev->ref();
+            ReferenceHolder<QoreObject> event(l->newEventObject(*ev, xsink), xsink);
+            if (*xsink) {
+                return;
+            }
+            l->callAppenders(xsink, *event, *ev);
+            if (*xsink) {
+                return;
+            }
+        }
+        QoreLogger* p = nullptr;
+        {
+            QoreAutoRWReadLocker al(l->lock);
+            if (l->parent && l->additivity) {
+                p = l->parent;
+                p->ref();
+            }
+        }
+        // Forward the event upstream if additivity is turned on
+        if (!p || !refs.push(p)) {
             return;
         }
-        callAppenders(xsink, *event, *ev);
-        if (*xsink) {
-            return;
-        }
-    }
-    ReferenceHolder<QoreLogger> p(xsink);
-    {
-        QoreAutoRWReadLocker al(lock);
-        if (parent && additivity) {
-            p = parent;
-            p->ref();
-        }
-    }
-    // Forward the event upstream if additivity is turned on
-    if (p) {
-        p->logIntern(xsink, level, message, args, offset, location, location_pids, throwable, timestamp);
+        l = p;
     }
 }
 

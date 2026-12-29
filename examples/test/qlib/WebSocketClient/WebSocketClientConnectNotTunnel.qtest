@@ -36,6 +36,51 @@ class PlainPageHandler inherits AbstractHttpRequestHandler {
     }
 }
 
+#! refuses a request with 403 and a body, which it sends with the status, or later for "/refuse/apart"
+class RefusingHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! lets the handler send the body
+        Queue gate();
+        #! gets True if the test opened the gate, and False if the wait for it ran out
+        Queue opened();
+
+        const Body = "{\"message\":\"no tunnel here\"}";
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        hash<auto> rhdr = {"Content-Type": MimeTypeJson};
+        if (hdr.path !~ /apart$/) {
+            return makeResponse(403, Body, rhdr);
+        }
+        int stream_id = cx."header-info".stream_id;
+        *int session_id = cx."header-info".session_id;
+        bool h3 = cx."header-info".http3 ?? False;
+        if (h3) {
+            s.submitQuicResponseStreaming(session_id, stream_id, 403, rhdr);
+        } else {
+            s.submitHttp2StreamingResponseHeaders(stream_id, 403, rhdr);
+        }
+        # bounded, so that the server ends if the test fails before it opens the gate
+        try {
+            gate.get(20s);
+            opened.push(True);
+        } catch (hash<ExceptionInfo> ex) {
+            opened.push(False);
+        }
+        try {
+            if (h3) {
+                s.submitQuicStreamData(session_id, stream_id, binary(Body), True);
+            } else {
+                s.sendHttp2StreamData(stream_id, binary(Body), True);
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            # the client can have ended the stream
+        }
+        return <HttpResponseInfo>{"code": 403, "reply_sent": True};
+    }
+}
+
 #! a server that sends a handler's ordinary 2xx response to an extended CONNECT as it is (headers, body and the end of
 #! the stream together), as a server without the check of issue #5667 does
 class NoRefusalHttpServer inherits HttpServer {
@@ -145,6 +190,12 @@ l50Xb2GWQesIt9k5jF5IOw==
         addTestCase("HTTP/2 or HTTP/3 auto mode: the HTTP/1.1 Upgrade fallback is tried",
             sub () { testNoRefusal("auto"); });
         addTestCase("HTTP/3: a refused CONNECT reports the server's status", \testH3Refused());
+        foreach string http_version in ("2.0", "3.0") {
+            foreach string form in ("together", "apart") {
+                addTestCase(sprintf("HTTP/%s: the error of a refusal with a body, %s", http_version[0], form),
+                    \refusedWithBodyTest(), (http_version, form));
+            }
+        }
         addTestCase("HTTP/2: a 200 that ends the stream in its HEADERS frame fails the handshake", \testH2HeadersOnly());
         addTestCase("HTTP/2: a 202 response accepts the connection", \testH2Status202());
         set_return_value(main());
@@ -241,6 +292,26 @@ l50Xb2GWQesIt9k5jF5IOw==
         }
         string err = connectError(getClient("wss://127.0.0.1:" + setup.port + "/ws", "3.0"), "3.0");
         assertRegex("^WEBSOCKET-ERROR: HTTP/3 .* returned status code '501'", err, "3.0: the refusal is reported");
+    }
+
+    #! the error has the status of the refusal; the client does not wait for the body
+    private refusedWithBodyTest(string http_version, string form) {
+        hash<auto> setup = startServer(False);
+        HttpServer server = setup.server;
+        on_exit {
+            server.stop();
+        }
+        RefusingHandler handler();
+        server.setHandler("refuse", "/refuse", NOTHING, handler);
+        string location = sprintf("127.0.0.1:%d/refuse/%s", setup.port, form);
+        string err = connectError(getClient("wss://" + location, http_version), http_version);
+        assertEq(sprintf("WEBSOCKET-ERROR: HTTP/%s server at URL \"https://%s\" returned status code '403' to our "
+            "WebSocket CONNECT request; expecting a 2xx status", http_version[0], location), err);
+        if (form == "apart") {
+            # the server sends the body only now, when the client has read the status
+            handler.gate.push(True);
+            assertTrue(handler.opened.get(30s), "the client did not wait for the body");
+        }
     }
 
 %ifdef NoProcess

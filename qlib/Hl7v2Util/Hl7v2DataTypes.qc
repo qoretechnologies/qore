@@ -152,8 +152,9 @@ public namespace Hl7v2Util {
                 "delimiters": {
                     "display_name": "Delimiters",
                     "short_desc": "Message delimiter settings",
-                    "desc": "Delimiter settings parsed from the message `MSH` segment.",
-                    "type": Hl7v2DelimiterInfoDataType,
+                    "desc": "Delimiter settings parsed from the message `MSH` segment; a message without them is "
+                        "written with the default delimiters.",
+                    "type": Hl7v2DelimiterInfoDataType.getOrNothingType(),
                 },
                 "segments": {
                     "display_name": "Segments",
@@ -173,6 +174,11 @@ public namespace Hl7v2Util {
     public const Hl7v2MessageDataType = new Hl7v2MessageDataType();
 
     #! DataProvider metadata for records accepted by the write provider
+    /** A record has one of three forms: \c message, or \c segments, or \c tag and \c fields.  All fields are therefore
+        optional, and acceptsValue() checks the record as a whole, by the same rules as
+        @ref Hl7v2WriteDataProvider::createRecord() "Hl7v2WriteDataProvider::createRecord()": of several forms the
+        first one in this order counts, and a record with none of them is refused.
+    */
     public class Hl7v2WriteRecordDataType inherits HashDataType {
         public {
             const Fields = {
@@ -181,19 +187,27 @@ public namespace Hl7v2Util {
                     "short_desc": "Parsed message to serialize",
                     "desc": "A parsed HL7 v2 message hash with `delimiters` and `segments` keys. Use this "
                         "when round-tripping a parsed message or preserving custom delimiters.",
-                    "type": Hl7v2MessageDataType,
+                    "type": Hl7v2MessageDataType.getOrNothingType(),
                 },
                 "segments": {
                     "display_name": "Segments",
                     "short_desc": "Parsed segments to serialize",
-                    "desc": "Parsed HL7 v2 segments to serialize with default delimiters.",
-                    "type": new ListDataType(Hl7v2SegmentDataType),
+                    "desc": "Parsed HL7 v2 segments to serialize, with `delimiters` if they are given and otherwise "
+                        "with the default delimiters.",
+                    "type": new ListDataType(Hl7v2SegmentDataType, True),
+                },
+                "delimiters": {
+                    "display_name": "Delimiters",
+                    "short_desc": "Delimiters for `segments`",
+                    "desc": "Delimiter settings to serialize `segments` with. A parsed message can be given as the "
+                        "record itself with `delimiters` and `segments`.",
+                    "type": Hl7v2DelimiterInfoDataType.getOrNothingType(),
                 },
                 "tag": {
                     "display_name": "Segment tag",
                     "short_desc": "Single segment tag",
                     "desc": "The three-character HL7 v2 segment tag for a single segment record.",
-                    "type": AbstractDataProviderTypeMap."string",
+                    "type": AbstractDataProviderTypeMap."*string",
                     "example_value": "PID",
                 },
                 "fields": {
@@ -201,7 +215,7 @@ public namespace Hl7v2Util {
                     "short_desc": "Single segment fields",
                     "desc": "Field values for a single segment record. Each item may be a scalar value or "
                         "a nested component list.",
-                    "type": AbstractDataProviderTypeMap."list",
+                    "type": AbstractDataProviderTypeMap."*list",
                 },
             };
         }
@@ -209,6 +223,95 @@ public namespace Hl7v2Util {
         constructor() : HashDataType("Hl7v2WriteRecord") {
             addQoreFields(Fields);
         }
+
+        #! Returns the record as a plain hash if the write provider can write it
+        /** @param value the record, as a plain or a typed hash
+
+            @return the record as a plain hash; its values are not changed
+
+            @throw TYPE-VALUE-ERROR the value is not a hash, has none of the three forms, or cannot be written
+            @throw MISSING-VALUE-ERROR there is no value, and the type is not optional
+        */
+        auto acceptsValue(auto value) {
+            if (!exists value && !or_nothing_type) {
+                throw "MISSING-VALUE-ERROR", sprintf("No input value provided for hash type %y with defined fields: "
+                    "%y", getName(), keys fields);
+            }
+            if (value.typeCode() != NT_HASH) {
+                return HashDataType::acceptsValue(value);
+            }
+            hash<auto> rv += value;
+            try {
+                # the text is made as in the write provider, so that both accept the same records (qore#10260)
+                hl7v2_format_write_record(rv);
+            } catch (hash<ExceptionInfo> ex) {
+                # the calls and assignments depend only on the record here, so that a language error of a call or an
+                # assignment also means that the record is refused
+                string code = ex.err == "RUNTIME-TYPE-ERROR" || ex.err == "RUNTIME-OVERLOAD-ERROR"
+                    ? "TYPE-VALUE-ERROR"
+                    : AbstractDataProviderType::getValueErrorCode(ex.err);
+                rethrow code, sprintf("Error in type %y: %s: %s", getName(), ex.err, ex.desc);
+            }
+            checkConstraints(rv);
+            return rv;
+        }
+    }
+
+    #! The text of a record of the write provider
+    hashdecl Hl7v2WriteText {
+        #! the serialized segments
+        string text;
+        #! the number of segments
+        int segments;
+    }
+
+    #! Returns the text of a record for the write provider and the record type
+    /** @param rec the record, as a plain or a typed hash; see @ref Hl7v2WriteDataProvider
+
+        @return the text and the number of segments
+
+        @throw HL7V2-WRITE-ERROR the record has none of the three forms, or a message without segments
+    */
+    hash<Hl7v2WriteText> sub hl7v2_format_write_record(hash<auto> rec) {
+        Hl7v2Base base();
+        # a plain copy without the hashdecl of the record, as reading a member that a typed hash does not declare raises
+        # an exception (qore#10245)
+        hash<auto> h += rec;
+        if (exists h.message || exists h.segments) {
+            hash<auto> msg = h.message ?? h;
+            hash<Hl7v2MessageInfo> message = hl7v2_get_write_message(msg);
+            return <Hl7v2WriteText>{
+                "text": base.formatMessage(message),
+                "segments": message.segments.size(),
+            };
+        }
+        if (exists h.tag && exists h.fields) {
+            return <Hl7v2WriteText>{
+                "text": base.formatSegment(h) + "\r",
+                "segments": 1,
+            };
+        }
+        throw "HL7V2-WRITE-ERROR", "record must contain `message`, `segments`, or `tag` and `fields`";
+    }
+
+    #! Returns the message to write from a typed or a plain hash with the segments and optionally the delimiters
+    /** @param msg the message; without \c delimiters, the default delimiters are used
+
+        @return the message with only the members of @ref Hl7v2MessageInfo
+
+        @throw HL7V2-WRITE-ERROR the message has no segments
+    */
+    hash<Hl7v2MessageInfo> sub hl7v2_get_write_message(hash<auto> msg) {
+        # a plain copy: see hl7v2_format_write_record()
+        hash<auto> h += msg;
+        if (!exists h.segments) {
+            throw "HL7V2-WRITE-ERROR", "`message` must contain `segments`";
+        }
+        hash<auto> info = h.delimiters ?? (new Hl7v2Delimiters()).getInfo();
+        return <Hl7v2MessageInfo>{
+            "delimiters": new hash<Hl7v2DelimiterInfo>(info),
+            "segments": h.segments,
+        };
     }
 
     #! Singleton write request metadata data type

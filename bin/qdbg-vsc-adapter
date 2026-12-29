@@ -5,6 +5,7 @@
 
 %requires qore >= 2.0
 %requires VscDebugAdapter
+%requires CommandLineValues
 %requires DebugProgramControl >= 0.3
 
 %requires WebSocketClient >= 2.6
@@ -46,6 +47,12 @@ class VscDebugAdapterLocal inherits VscDebugAdapter {
         Sequence uidSeq();
         *hash<auto> programOpts;
     }
+
+    #! Reads a value that the user gives in a command: the text is the tool's own user's input
+    auto readCommandValue(string str) {
+        return evaluate_command_line_value(str);
+    }
+
     constructor(Logger logger, DebugProgramControlLocal n_dpc, hash<auto> opts) : VscDebugAdapter(logger) {
         dpc = n_dpc;
         dpc.vda = self;
@@ -114,6 +121,11 @@ class VscDebugAdapterRemote inherits VscDebugAdapter {
         *hash<ExceptionInfo> connectError;
         #! True when the adapter closes the connection itself
         bool closing;
+    }
+
+    #! Reads a value that the user gives in a command: the text is the tool's own user's input
+    auto readCommandValue(string str) {
+        return evaluate_command_line_value(str);
     }
 
     constructor(hash<auto> opts, *Logger::LoggerInterface logger) : VscDebugAdapter(logger) {

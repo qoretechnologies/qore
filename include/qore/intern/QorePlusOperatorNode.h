@@ -40,22 +40,22 @@ public:
             : QoreBinaryOperatorNode<>(loc, left, right), returnTypeInfo(nullptr) {
     }
 
-    DLLLOCAL virtual QoreString* getAsString(bool& del, int foff, ExceptionSink* xsink) const {
+    DLLLOCAL virtual QoreString* getAsString(bool& del, int foff, ExceptionSink* xsink) const override {
         del = false;
         return &plus_str;
     }
 
-    DLLLOCAL virtual int getAsString(QoreString& str, int foff, ExceptionSink* xsink) const {
+    DLLLOCAL virtual int getAsString(QoreString& str, int foff, ExceptionSink* xsink) const override {
         qore_string_private::get(str)->concatAsciiName(plus_str);
         return 0;
     }
 
     // returns the type name as a c string
-    DLLLOCAL virtual const char* getTypeName() const {
+    DLLLOCAL virtual const char* getTypeName() const override {
         return plus_str.getBuffer();
     }
 
-    DLLLOCAL virtual const QoreTypeInfo* getTypeInfo() const {
+    DLLLOCAL virtual const QoreTypeInfo* getTypeInfo() const override {
         return returnTypeInfo;
     }
 
@@ -79,10 +79,16 @@ public:
         check_date_timeout_variant = date_timeout;
     }
 
-    DLLLOCAL virtual QoreOperatorNode* copyBackground(ExceptionSink* xsink) const {
+    //! Returns true if both operands can have no value, and the type of one of them does not show it
+    DLLLOCAL virtual bool mayGiveNothing() const override {
+        return may_give_nothing;
+    }
+
+    DLLLOCAL virtual QoreOperatorNode* copyBackground(ExceptionSink* xsink) const override {
         QorePlusOperatorNode* rv = copyBackgroundExplicit<QorePlusOperatorNode>(xsink);
         if (rv) {
             rv->returnTypeInfo = returnTypeInfo;
+            rv->may_give_nothing = may_give_nothing;
             rv->check_timeout_date_variant = check_timeout_date_variant;
             rv->check_date_timeout_variant = check_date_timeout_variant;
         }
@@ -93,12 +99,14 @@ protected:
     const QoreTypeInfo* returnTypeInfo;
     bool check_timeout_date_variant = false;
     bool check_date_timeout_variant = false;
+    //! see mayGiveNothing()
+    bool may_give_nothing = false;
 
     DLLLOCAL static QoreString& plus_str;
 
-    DLLLOCAL virtual QoreValue evalImpl(bool& needs_deref, ExceptionSink* xsink) const;
+    DLLLOCAL virtual QoreValue evalImpl(bool& needs_deref, ExceptionSink* xsink) const override;
 
-    DLLLOCAL virtual int parseInitImpl(QoreValue& val, QoreParseContext& parse_context);
+    DLLLOCAL virtual int parseInitImpl(QoreValue& val, QoreParseContext& parse_context) override;
 };
 
 #endif

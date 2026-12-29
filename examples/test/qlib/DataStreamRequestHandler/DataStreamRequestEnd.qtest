@@ -467,19 +467,20 @@ class DataStreamRequestEndTest inherits QUnit::Test {
             string desc) {
         HttpClientStreamHandle stream = mgr.acquireStream(url);
         stream.startStreaming("POST", "/test", hdr, True);
+        # the server stops reading a body with a message that it cannot take, so the client can see the end of the stream
+        # or connection before the answer
+        bool stops_early = inlist(RecvError, body.calls);
         *int status;
         try {
             map stream.sendData($1), body.parts;
             stream.writesDone();
             status = getStatus(stream);
         } catch (hash<ExceptionInfo> ex) {
-            # the server stops reading a body with a message that it cannot take, so the client can see the end of the
-            # stream or connection before the answer
-            if (body.code != 500) {
+            if (!stops_early) {
                 rethrow;
             }
         }
-        if (status || body.code != 500) {
+        if (status || !stops_early) {
             assertEq(body.code, status, desc + ": status");
         }
         assertEq(body.calls, get_calls(events), desc + ": calls");

@@ -43,7 +43,7 @@
 %requires QoreLlmTypes
 
 module GrokRestClient {
-    version = "1.4";
+    version = "1.5";
     desc = "user module for calling xAI Grok REST API services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -79,7 +79,7 @@ module GrokRestClient {
     The module registers the \c grok mode in the @ref QoreLlmUtils::LlmProviderRegistry "LlmProviderRegistry"
     with @ref GrokRestClient::GrokLlmProvider "GrokLlmProvider", an OpenAI-compatible chat provider with the xAI
     default URL.  The \c chat-model connection option sets the model used when the connection is selected for chat
-    (default: \c "grok-3").
+    (default: \c "grok-4.3").
 
     @par Example:
     @code{.py}
@@ -99,7 +99,7 @@ printf("%Y\n", ans.body);
     @code{.py}
 GrokRestClient rest({"apikey": api_key});
 GrokResponseSseStream stream = rest.openResponsesStream({
-    "model": "grok-3",
+    "model": "grok-4.3",
     "stream": True,
     "input": (
         {
@@ -140,6 +140,15 @@ stream.close();
     variables.
 
     @section GrokRestClientRelnotes Release Notes
+
+    @subsection GrokRestClientv1_5 GrokRestClient v1.5
+    - the default chat model of new connections is \c "grok-4.3", also of the \c chat-model connection option; xAI
+      retired the former default, \c "grok-3", on 15 May 2026:
+      - existing connections are not changed: xAI goes on answering requests for \c "grok-3", with \c "grok-4.3" and
+        without reasoning; a connection that was last saved before the option \c chat-model existed names no model and
+        uses the new default
+      - a new connection reasons with the effort \c low, and reasoning counts as output: a request with a low output
+        limit can turn it off with the reasoning effort \c "none" or a reasoning token budget of zero
 
     @subsection GrokRestClientv1_4 GrokRestClient v1.4
     - clients that the connection creates for code it is lent to now get the \c update_options callback, which it may
@@ -183,7 +192,7 @@ public class GrokRestClientBase {
         const DefaultApiVersion = "v1";
 
         #! Default xAI Grok chat model
-        const DefaultChatModel = "grok-3";
+        const DefaultChatModel = "grok-4.3";
 
         #! Default constructor options
         const DefaultOptions = {
@@ -333,7 +342,7 @@ public class GrokRestConnection inherits RestClient::RestConnection {
                         "selected for chat.\n\n"
                         "Chat models are a separate family from embedding models and cannot "
                         "be used interchangeably."
-                        "\n\nExample values: `grok-3` (the default)",
+                        "\n\nExample values: `grok-4.3` (the default), `grok-4.7`",
                     "type": "string",
                     "default_value": GrokRestClientBase::DefaultChatModel,
                 },
@@ -597,7 +606,7 @@ public class GrokResponseSseStreamIo {
 
     - \c url (optional): override the default \c https://api.x.ai
     - \c api_key (required): xAI API key
-    - \c model (required): Grok model name, e.g. \c "grok-3"
+    - \c model (required): Grok model name, e.g. \c "grok-4.3"
 */
 public class GrokLlmProvider inherits OpenAiRestClient::OpenAiLlmProvider {
     public {

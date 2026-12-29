@@ -1942,11 +1942,14 @@ bool QoreRemovedValueTracker::visit(const AbstractQoreNode* container) {
     return getState().containers.insert(container).second;
 }
 
-inline bool LValueHelper::vivifiedTypedListHole() const {
+inline bool LValueHelper::incompleteVivification() const {
     // a list whose element type does not take NOTHING gets only the element at its end (a gap is refused), so only
     // the first element added is checked; a gap in another list starts with NOTHING there, and as no list type is
     // narrowed in place, the type check then finds a list that takes NOTHING
     for (const VivifiedEntry& entry : vivified) {
+        if (entry.alternatives || (entry.rollback_on_error && *vl.xsink)) {
+            return true;
+        }
         if (entry.list && entry.list_size < entry.list->length && !entry.list->entry[entry.list_size]
             && entry.list->elementTypeRejectsNothing()) {
             return true;
@@ -3013,6 +3016,9 @@ int LValueHelper::markWeakRegisteredCopies() noexcept {
         for (const WeakRegisteredWrite::Entry& e : w.entries) {
             if (e.root) {
                 walk->addValue(QoreValue(e.copy));
+                // a weak reference that the original held before the change can designate what the rest of the
+                // registered value holds, which the walk does not read (qore#9599)
+                walk->acceptWeakTargetsOfOriginal(QoreValue(e.orig), true);
             }
         }
         // the commit counts of the originals, compared after a wait
@@ -3707,8 +3713,8 @@ void LValueHelper::pinWeakTarget() {
     // that a registered closure captured, a registered or published object, or a list or a hash that one reaches):
     // its target is marked as the walk of the registration would have marked it, as it may have been stored there
     // after the walk ran (qore#6948); if a registered cell or object of the path holds it, it is also a pinned
-    // container of a registered graph (qore#8936), and a registration that holds it only through a weak reference is
-    // accepted (see checkWeakTargets() in QoreSandboxManager.cpp)
+    // container of a registered graph (qore#8936), whose changes through a weak reference follow the rule of its owner;
+    // the mark does not make a registration that holds it only through a weak reference accepted (qore#9599)
     // held: the path starts at a registered cell or passes a registered or published object, which holds the target
     // through the path (a list or a hash with the mark of its own may be a copy that unregistered code holds)
     bool held = cold_flags & ColdRegisteredCell;
@@ -4368,6 +4374,182 @@ void LValueHelper::clearPathKeys() {
     }
 }
 
+// Do not give an ambiguous slot the first member's default value. For example, an initial
+// += "a" must see an empty slot even when the first alternative is a list of integers.
+struct UnionContainerChoice {
+    qore_type_t kind;
+    bool gap;
+    const QoreValue* value = nullptr;
+    qore_type_t next = NT_NOTHING;
+    const char* key = nullptr;
+    const QoreTypeInfo* first = nullptr;
+    const QoreTypeInfo* converting = nullptr;
+    const QoreTypeInfo* selected = nullptr;
+    const TypedHashDecl* decl = nullptr;
+    bool several = false;
+    bool has_declarations = false;
+
+    const QoreTypeInfo* element(const QoreTypeInfo* member) const {
+        if (kind == NT_HASH) {
+            return QoreTypeInfo::getReturnComplexHashOrNothing(member);
+        }
+        return QoreTypeInfo::getReturnComplexListOrNothing(member);
+    }
+
+    void visit(const QoreUnionTypeInfo* u) {
+        for (const QoreTypeInfo* member : orphanable_type_vec_view_t(u->getOrphanableMemberTypes())) {
+            if (const QoreUnionTypeInfo* nested = QoreTypeInfo::getUnionType(member)) {
+                visit(nested);
+                if (selected) {
+                    return;
+                }
+                continue;
+            }
+            if (!QoreTypeInfo::parseAcceptsReturns(member, kind)) {
+                continue;
+            }
+            if (kind == NT_HASH) {
+                if (auto hd = QoreTypeInfo::getUniqueReturnHashDecl(qore_get_value_type(member))) {
+                    // A hashdecl initializer cannot run under the lvalue lock.
+                    has_declarations = true;
+                    const HashDeclMemberInfo* field = typed_hash_decl_private::get(*hd)->findMember(key);
+                    if (!decl && field && (!value
+                            || QoreTypeInfo::runtimeAcceptsValueOrFold(field->getTypeInfo(), *value) > QTI_NOT_EQUAL)
+                            && (next == NT_NOTHING || QoreTypeInfo::parseAcceptsReturns(field->getTypeInfo(), next))) {
+                        decl = hd;
+                    }
+                    continue;
+                }
+            }
+            const QoreTypeInfo* ti = element(member);
+            if (gap && !QoreTypeInfo::runtimeTakesNothing(ti)) {
+                continue;
+            }
+            if (!first) {
+                first = member;
+            } else {
+                several = true;
+            }
+            if (value) {
+                auto score = QoreTypeInfo::runtimeAcceptsValueOrFold(ti, *value);
+                if (!QoreTypeInfo::hasType(ti) || score == QTI_IDENT) {
+                    selected = member;
+                    return;
+                }
+                if (!converting && score > QTI_NOT_EQUAL) {
+                    converting = member;
+                }
+            } else if (next != NT_NOTHING && QoreTypeInfo::parseAcceptsReturns(ti, next)) {
+                selected = member;
+                return;
+            }
+        }
+    }
+};
+
+// Only the container created for this step can change type. Its rollback entry immediately
+// precedes the entry for its first key or index. Existing lists and hashes never participate.
+QORE_INTERN_NOINLINE int LValueHelper::selectUnionContainer(const QoreValue* value, qore_type_t next) {
+    cold_flags &= ~ColdUnionChoice;
+    if (vivified.size() < 2 || !vivified[vivified.size() - 2].alternatives
+            || (!vivified.back().list && !vivified.back().hash)) [[unlikely]] {
+        vl.xsink->raiseException("LVALUE-ERROR", "Missing container for the first write to a union");
+        write_rejected = true;
+        return -1;
+    }
+    auto& container = vivified[vivified.size() - 2];
+    auto& slot = vivified.back();
+    UnionContainerChoice choice{slot.list ? NT_LIST : NT_HASH, slot.list && slot.list->length > 1, value, next};
+    choice.key = slot.key.c_str();
+    choice.visit(container.alternatives);
+    container.alternatives = nullptr;
+    const QoreTypeInfo* member = choice.selected ? choice.selected : choice.converting;
+    if (!member) {
+        if (choice.decl) {
+            vl.xsink->raiseException("HASHDECL-IMPLICIT-CONSTRUCTION-ERROR",
+                "Cannot implicitly create typed hash '%s' with an assignment; to address this error, "
+                "declare the typed hash before the assignment", choice.decl->getName());
+        } else if (slot.list) {
+            vl.xsink->raiseException("RUNTIME-TYPE-ERROR", "No list alternative accepts the element at index %zu",
+                slot.list->length - 1);
+        } else {
+            vl.xsink->raiseException("RUNTIME-TYPE-ERROR", "No hash alternative accepts the value for key '%s'",
+                choice.key);
+        }
+        write_rejected = true;
+        return -1;
+    }
+    if (choice.element(member) != typeInfo) {
+        typeInfo = choice.element(member);
+        if (slot.list) {
+            slot.list->complexTypeInfo = typeInfo ? qore_get_complex_list_type(typeInfo) : nullptr;
+            setValueTypeSource(typeInfo ? QLVTS_List : QLVTS_None);
+        } else {
+            slot.hash->complexTypeInfo = typeInfo ? qore_get_complex_hash_type(typeInfo) : nullptr;
+            if (typeInfo) {
+                setHashKey(slot.key.c_str(), nullptr);
+            } else {
+                setValueTypeSource(QLVTS_None);
+            }
+        }
+    }
+    return 0;
+}
+
+void LValueHelper::trackUnionContainer(const QoreUnionTypeInfo* alternatives) {
+    assert(val || qv);
+    std::unique_ptr<ValueHolder> previous;
+    if (!isNothing()) {
+        previous = std::make_unique<ValueHolder>(vl.xsink);
+        *previous = getValue().refSelf();
+        reserveTemp();
+    }
+    trackVivifiedContainer();
+    if (alternatives) {
+        cold_flags |= ColdUnionChoice;
+        vivified.back().alternatives = alternatives;
+    }
+    vivified.back().rollback_on_error = !*vl.xsink;
+    vivified.back().previous = std::move(previous);
+    if (!isNothing()) {
+        saveCurrentValue();
+    }
+}
+
+QORE_INTERN_NOINLINE QoreListNode* LValueHelper::vivifyList(size_t index) {
+    const QoreUnionTypeInfo* u = QoreTypeInfo::getUnionType(typeInfo);
+    UnionContainerChoice choice{NT_LIST, index != 0};
+    if (u) {
+        choice.visit(u);
+        if (!choice.first && index) {
+            // Let the usual gap check report a declaration with no optional element type.
+            choice.gap = false;
+            choice.visit(u);
+            choice.several = false;
+        }
+    }
+    const QoreTypeInfo* element = nullptr;
+    if (choice.first) {
+        element = choice.several ? autoTypeInfo : choice.element(choice.first);
+    } else if (!qore_lvalue_vivifies_untyped_list(typeInfo)) {
+        element = isNothing() ? QoreTypeInfo::getReturnComplexListOrNothing(typeInfo) : nullptr;
+        if (!element) {
+            element = autoTypeInfo;
+        }
+    }
+    ReferenceHolder<QoreListNode> l(new QoreListNode(element), vl.xsink);
+    if (choice.first) {
+        trackUnionContainer(choice.several ? u : nullptr);
+    } else if (isNothing()) {
+        trackVivifiedContainer();
+    } else {
+        saveCurrentValue();
+    }
+    QoreListNode* rv = l.release();
+    assignNodeIntern(rv);
+    return rv;
+}
+
 template <bool WeakSource>
 int LValueHelper::doListLValueImpl(const QoreSquareBracketsOperatorNode* op, bool for_remove) {
     // the key or index is a statement of its own: its temporaries are released before the lvalue is changed, as
@@ -4506,6 +4688,10 @@ int LValueHelper::doListLValueImpl(const QoreSquareBracketsOperatorNode* op, boo
 
         // if the lvalue is not already a list, then make it one
         // but first make sure the lvalue can be converted to a list
+        if ((cold_flags & ColdUnionChoice) && selectUnionContainer(nullptr, NT_LIST)) [[unlikely]] {
+            clearPtr();
+            return -1;
+        }
         if (!QoreTypeInfo::parseAcceptsReturns(typeInfo, NT_LIST)) {
             var_type_err(typeInfo, "list", vl.xsink);
             clearPtr();
@@ -4513,39 +4699,7 @@ int LValueHelper::doListLValueImpl(const QoreSquareBracketsOperatorNode* op, boo
         }
 
         //printd(5, "LValueHelper::doListLValue() this: %p saving old value: %p '%s'\n", this, vp, get_type_name(vp));
-        // create a hash of the required type if the lvalue has a complex hash type and currently has no value
-        if (isNothing()) {
-            // issue #2652: assign the current runtime type based on the declared complex list type
-            if (qore_lvalue_vivifies_untyped_list(typeInfo)) {
-                // issue #3429 assign an untyped list if required; a softlist is untyped as well, as the list that
-                // a softlist variable is initialized with is, and the IR interpreter and native code vivify (qore#7573)
-                assignNodeIntern((l = new QoreListNode));
-                // the container was created for this assignment; a rejected assignment removes it again
-                trackVivifiedContainer();
-            } else {
-                const QoreTypeInfo* sti = typeInfo == autoTypeInfo
-                    ? autoTypeInfo
-                    : QoreTypeInfo::getReturnComplexListOrNothing(typeInfo);
-                if (sti) {
-                    assignNodeIntern((l = new QoreListNode(sti)));
-                    // the container was created for this assignment; a rejected assignment removes it again
-                    trackVivifiedContainer();
-                }
-            }
-        }
-
-        // create an untyped list
-        if (!l) {
-            // save the old value for dereferencing outside any locks that may have been acquired
-            saveCurrentValue();
-            const QoreTypeInfo* valueTypeInfo;
-            if (qore_lvalue_vivifies_untyped_list(typeInfo)) {
-                valueTypeInfo = nullptr;
-            } else {
-                valueTypeInfo = autoTypeInfo;
-            }
-            assignNodeIntern((l = new QoreListNode(valueTypeInfo)));
-        }
+        l = vivifyList(static_cast<size_t>(ind));
     }
 
     pushPathContainer(l, shared, removal_path_info);
@@ -4700,45 +4854,17 @@ int LValueHelper::doListLValueImpl(const QoreSquareBracketsOperatorNode* op, Run
 
         // if the lvalue is not already a list, then make it one
         // but first make sure the lvalue can be converted to a list
+        if ((cold_flags & ColdUnionChoice) && selectUnionContainer(nullptr, NT_LIST)) [[unlikely]] {
+            clearPtr();
+            return -1;
+        }
         if (!QoreTypeInfo::parseAcceptsReturns(typeInfo, NT_LIST)) {
             var_type_err(typeInfo, "list", vl.xsink);
             clearPtr();
             return -1;
         }
 
-        // create a hash of the required type if the lvalue has a complex hash type and currently has no value
-        if (isNothing()) {
-            // issue #2652: assign the current runtime type based on the declared complex list type
-            if (qore_lvalue_vivifies_untyped_list(typeInfo)) {
-                // issue #3429 assign an untyped list if required; a softlist is untyped as well, as the list that
-                // a softlist variable is initialized with is, and the IR interpreter and native code vivify (qore#7573)
-                assignNodeIntern((l = new QoreListNode));
-                // the container was created for this assignment; a rejected assignment removes it again
-                trackVivifiedContainer();
-            } else {
-                const QoreTypeInfo* sti = typeInfo == autoTypeInfo
-                    ? autoTypeInfo
-                    : QoreTypeInfo::getReturnComplexListOrNothing(typeInfo);
-                if (sti) {
-                    assignNodeIntern((l = new QoreListNode(sti)));
-                    // the container was created for this assignment; a rejected assignment removes it again
-                    trackVivifiedContainer();
-                }
-            }
-        }
-
-        // create an untyped list
-        if (!l) {
-            // save the old value for dereferencing outside any locks that may have been acquired
-            saveCurrentValue();
-            const QoreTypeInfo* valueTypeInfo;
-            if (qore_lvalue_vivifies_untyped_list(typeInfo)) {
-                valueTypeInfo = nullptr;
-            } else {
-                valueTypeInfo = autoTypeInfo;
-            }
-            assignNodeIntern((l = new QoreListNode(valueTypeInfo)));
-        }
+        l = vivifyList(static_cast<size_t>(ind));
     }
 
     pushPathContainer(l, shared, removal_path_info);
@@ -4878,6 +5004,10 @@ int LValueHelper::doHashLValue(qore_type_t t, const char* mem, bool for_remove) 
 
         // if the variable's value is not already a hash or an object, then make it a hash
         // but first make sure the lvalue can be converted to a hash
+        if ((cold_flags & ColdUnionChoice) && selectUnionContainer(nullptr, NT_HASH)) [[unlikely]] {
+            clearPtr();
+            return -1;
+        }
         if (!QoreTypeInfo::parseAcceptsReturns(typeInfo, NT_HASH)) {
             var_type_err(typeInfo, "hash", vl.xsink);
             clearPtr();
@@ -4885,10 +5015,21 @@ int LValueHelper::doHashLValue(qore_type_t t, const char* mem, bool for_remove) 
         }
 
         h = nullptr;
-        //printd(5, "LValueHelper::doHashLValue() cv: '%s' ti: %p '%s' c: %p\n", getValue().getFullTypeName(),
-        //    typeInfo, QoreTypeInfo::getName(typeInfo), QoreTypeInfo::getReturnComplexHashOrNothing(typeInfo));
-        // create a hash of the required type if the lvalue has a complex hash type and currently has no value
-        if (isNothing()) {
+        const QoreUnionTypeInfo* u = QoreTypeInfo::getUnionType(typeInfo);
+        UnionContainerChoice choice{NT_HASH, false};
+        if (u) {
+            choice.key = mem;
+            choice.visit(u);
+        }
+        if (choice.first || choice.has_declarations) {
+            // When only declarations are available, use a temporary slot to check the value. No
+            // declaration is initialized under the lock and the temporary hash is never committed.
+            bool pending = choice.several || choice.has_declarations;
+            ReferenceHolder<QoreHashNode> hash(new QoreHashNode(pending ? autoTypeInfo
+                : choice.element(choice.first)), vl.xsink);
+            trackUnionContainer(pending ? u : nullptr);
+            assignNodeIntern((h = hash.release()));
+        } else if (isNothing()) {
             if (!typeInfo || typeInfo == anyTypeInfo || typeInfo == hashTypeInfo
                 || typeInfo == hashOrNothingTypeInfo) {
                 // issue #3429 assign an untyped hash if required
@@ -5638,6 +5779,9 @@ int LValueHelper::markRegisteredWrite(RegisteredMemberWrite& rw) {
     }
     QoreRegisteredWaitBound bound;
     for (;;) {
+        // and one that the member's value held before the change (qore#9599); the value is another one if the member
+        // was changed while the thread waited
+        rw.walk->acceptWeakTargetsOfOriginal(rw.orig, false);
         // the thread holds the object's lock: the walk takes no lock that another thread holds
         int rc = rw.walk->run(rw.obj, true);
         if (!rc) {
@@ -6002,6 +6146,9 @@ int LValueHelper::markRegisteredCellWrite(RegisteredCellWrite& rw) {
     if (!rw.walk) {
         rw.walk = qore_registered_mark_walk_new(false, false, what.c_str(), nullptr, true);
         rw.walk->addValue(rw.temp);
+        // a weak reference that the variable's value held before the change can designate what the rest of the
+        // registered value holds, such as another variable that a closure captured (qore#9599)
+        rw.walk->acceptWeakTargetsOfOriginal(rw.orig, false);
         // the walk does not follow a weak reference to a list or hash: the containers that the write changed through
         // such references are walked as values of their own
         for (const QoreValue& t : rw.weak_targets) {
@@ -6960,6 +7107,10 @@ int LValueHelper::navigatePath(const LVPathStep* steps, uint32_t num_steps, bool
                     }
                     // if the lvalue is not already a list, then make it one
                     // but first make sure the lvalue can be converted to a list
+                    if ((cold_flags & ColdUnionChoice) && selectUnionContainer(nullptr, NT_LIST)) [[unlikely]] {
+                        clearPtr();
+                        return -1;
+                    }
                     if (!QoreTypeInfo::parseAcceptsReturns(typeInfo, NT_LIST)) {
                         if (QoreTypeInfo::isRefused(typeInfo)) {
                             return var_type_err(typeInfo, "list", vl.xsink);
@@ -6968,36 +7119,7 @@ int LValueHelper::navigatePath(const LVPathStep* steps, uint32_t num_steps, bool
                             "cannot convert to list for index access");
                         return -1;
                     }
-                    // auto-vivify: create list with appropriate type
-                    if (isNothing()) {
-                        // a softlist is untyped, as in doListLValue() (qore#7573)
-                        if (qore_lvalue_vivifies_untyped_list(typeInfo)) {
-                            assignNodeIntern((l = new QoreListNode));
-                            // the container was created for this assignment; a rejected assignment removes it again
-                            trackVivifiedContainer();
-                        } else {
-                            const QoreTypeInfo* sti = typeInfo == autoTypeInfo
-                                ? autoTypeInfo
-                                : QoreTypeInfo::getReturnComplexListOrNothing(typeInfo);
-                            if (sti) {
-                                assignNodeIntern((l = new QoreListNode(sti)));
-                                // the container was created for this assignment; a rejected assignment removes it again
-                                trackVivifiedContainer();
-                            }
-                        }
-                    }
-                    if (!l) {
-                        // save the old value for dereferencing outside locks
-                        saveCurrentValue();
-                        const QoreTypeInfo* valueTypeInfo;
-                        // a softlist is untyped, as in doListLValue() (qore#7573)
-                        if (qore_lvalue_vivifies_untyped_list(typeInfo)) {
-                            valueTypeInfo = nullptr;
-                        } else {
-                            valueTypeInfo = autoTypeInfo;
-                        }
-                        assignNodeIntern((l = new QoreListNode(valueTypeInfo)));
-                    }
+                    l = vivifyList(static_cast<size_t>(idx));
                 }
                 pushPathContainer(l, t == NT_WEAKREF_LIST, for_remove);
                 int step_rc = qore_list_private::get(*l)->getLValue(static_cast<size_t>(idx), *this, for_remove,
@@ -7096,7 +7218,7 @@ void LValueHelper::finishVivified() {
             return;
         }
     }
-    if ((*vl.xsink && (write_rejected || (!val && !qv))) || vivifiedTypedListHole()) {
+    if ((*vl.xsink && (write_rejected || (!val && !qv))) || incompleteVivification()) {
         rollbackVivification();
     }
 }
@@ -7319,15 +7441,18 @@ void LValueHelper::rollbackVivificationTo(size_t mark) {
             }
             entry.list->resize(entry.list_size);
         } else if (entry.slot_val) {
-            QoreValue nothing;
             // room for the save first: the entry is taken for it (qore#8081)
             reserveTemp();
-            saveTemp(entry.slot_val->assignAssume(nothing));
+            QoreValue previous = entry.previous ? entry.previous->release() : QoreValue();
+            saveTemp(entry.slot_val->assignAssume(previous));
         } else if (entry.slot_qv) {
             // room for the save first: the entry is taken for it (qore#8081)
             reserveTemp();
             saveTemp(entry.slot_qv->takeIfNode());
-            *entry.slot_qv = QoreValue();
+            *entry.slot_qv = entry.previous ? entry.previous->release() : QoreValue();
+        }
+        if (entry.alternatives) {
+            cold_flags &= ~ColdUnionChoice;
         }
         vivified.pop_back();
     }
@@ -7805,12 +7930,19 @@ void LValueHelper::lockWeakAssignmentSource(QoreValue& n) {
     // room for the save first, before the container is locked (qore#8081)
     reserveTemp();
     QoreValue target;
+    // the weak reference stored is made from this one, whose record it takes over (qore#9599)
     switch (n.getType()) {
         case NT_WEAKREF_HASH:
             target = n.get<const WeakHashReferenceNode>()->lock();
+            if (n.get<const WeakHashReferenceNode>()->isSandboxMade()) {
+                weak_source_sandbox_made = true;
+            }
             break;
         case NT_WEAKREF_LIST:
             target = n.get<const WeakListReferenceNode>()->lock();
+            if (n.get<const WeakListReferenceNode>()->isSandboxMade()) {
+                weak_source_sandbox_made = true;
+            }
             break;
         default:
             return;
@@ -7933,6 +8065,14 @@ int LValueHelper::assignImpl(QoreValue n, const char* desc, bool check_types, As
         }
     }
     try {
+        if (cold_flags & ColdUnionChoice) [[unlikely]] {
+            if (selectUnionContainer(&n, NT_NOTHING)) {
+                saveTempRef(n);
+                rollbackVivification();
+                return -1;
+            }
+            check_types = true;
+        }
         if (check_types) {
             // a type that can bind a reference element, or whose cached byte is not known yet, is checked out of line:
             // references are not bound under the lvalue lock that this helper holds (qore#7391).  The normal path is
@@ -7996,7 +8136,10 @@ int LValueHelper::assignImpl(QoreValue n, const char* desc, bool check_types, As
     // holder holds it (one that nothing else holds is moved), to any other lvalue always; a weak assignment designates
     // it, and an opaque one keeps the reference
     if constexpr (!WeakOrOpaque) {
-        if ((val && val == local_var_lvalue ? qore_weak_shared_local(n) : qore_weak_shared(n))) [[unlikely]] {
+        if ((val && val == local_var_lvalue ? qore_weak_shared_local(n) : qore_weak_shared(n))
+                // the value of a += of the local, which is what the local takes (keepWeakContainer()), unless the local
+                // holds a reference now: no copy is made only if the first flag is set and the second is not
+                && (cold_flags & (KeepWeakContainer | LocalHoldsReference)) != KeepWeakContainer) [[unlikely]] {
             // qore_weak_share_copy() takes ownership of n and releases it if copying throws std::bad_alloc;
             // roll back any vivified container entries and report via vl.xsink so compiled code never aborts
             // across extern "C" frames and AST does not keep a vivified list extension (qore#9538, qore#9557)
@@ -8084,8 +8227,8 @@ int LValueHelper::assignImpl(QoreValue n, const char* desc, bool check_types, As
                     QoreValue target = qore_weak_source_container(old);
                     saveTemp(target);
                     n = target.getType() == NT_HASH
-                        ? QoreValue(new WeakHashReferenceNode(target.get<QoreHashNode>()))
-                        : QoreValue(new WeakListReferenceNode(target.get<QoreListNode>()));
+                        ? QoreValue(new WeakHashReferenceNode(target.get<QoreHashNode>(), weak_source_sandbox_made))
+                        : QoreValue(new WeakListReferenceNode(target.get<QoreListNode>(), weak_source_sandbox_made));
                 }
             } else {
                 // an opaque reference keeps the strong reference the value already carries but stores it in
@@ -8513,6 +8656,9 @@ static bool is_typed_lvalue_type(const QoreTypeInfo* ti) {
 }
 
 bool LValueHelper::intResultNeedsConversion() const {
+    if (cold_flags & ColdUnionChoice) [[unlikely]] {
+        return true;
+    }
     return typeInfo && is_typed_lvalue_type(typeInfo)
         && QoreTypeInfo::parseReturnsInline(typeInfo, NT_INT) == QTI_NOT_EQUAL
         && QoreTypeInfo::parseAccepts(typeInfo, bigIntTypeInfo);
@@ -8525,6 +8671,9 @@ int64 LValueHelper::storeIntResult(int64 newVal, const char* desc) {
 }
 
 bool LValueHelper::floatResultNeedsConversion() const {
+    if (cold_flags & ColdUnionChoice) [[unlikely]] {
+        return true;
+    }
     return typeInfo && is_typed_lvalue_type(typeInfo)
         && QoreTypeInfo::parseReturns(typeInfo, NT_FLOAT) == QTI_NOT_EQUAL
         && QoreTypeInfo::parseAccepts(typeInfo, floatTypeInfo);
@@ -8537,6 +8686,9 @@ double LValueHelper::storeFloatResult(double newVal, const char* desc) {
 }
 
 bool LValueHelper::numberResultNeedsConversion() const {
+    if (cold_flags & ColdUnionChoice) [[unlikely]] {
+        return true;
+    }
     return typeInfo && is_typed_lvalue_type(typeInfo)
         && QoreTypeInfo::parseReturns(typeInfo, NT_NUMBER) == QTI_NOT_EQUAL
         && QoreTypeInfo::parseAccepts(typeInfo, numberTypeInfo);
@@ -10622,6 +10774,7 @@ int LocalVarValue::getLValue(LValueHelper& lvh, bool for_remove, const QoreTypeI
         // the helper's entry into the reference's Program is kept until the lvalue has been used: the helper leaves
         // it when it is destroyed, before the caller assigns the lvalue
         lvh.adoptReferenceProgram(helper.takeProgramEntry());
+        lvh.noteLocalReference();
         // the declared type of a typed reference (reference<list<int>>) decides delete and remove of an element of the
         // list it names as well (qore#6435)
         if (for_remove && QoreTypeInfo::hasType(refTypeInfo)) {

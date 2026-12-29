@@ -264,6 +264,11 @@ int ForStatement::parseInitImpl(QoreParseContext& parse_context) {
         }
 
         if (code) {
+            if (iterator) {
+                // the iterator is parsed before the body but runs after it: the first run of the body has the state
+                // before the loop, and the next ones the state after the iterator
+                ash.mergeLoopAndApply();
+            }
             QoreParseContextFlagHelper fh0(parse_context);
             fh0.setFlags(PF_BREAK_OK | PF_CONTINUE_OK);
 

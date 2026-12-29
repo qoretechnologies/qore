@@ -296,6 +296,9 @@ public hashdecl DataTypeInfo {
     string unique_key;
 
     #! Recursive flag
+    /** If @ref True, the type is below a description of itself, which has the same \c unique_key, and the fields and the
+        element type are not described again
+    */
     bool recursive;
 
     #! Any tags set on the type
@@ -334,6 +337,24 @@ public hashdecl DataTypeInfo {
         @since DataProvider 3.11
     */
     *hash<string, hash<DataTypeInfo>> type_graph;
+
+    #! @ref True if this description is shortened: it does not say what the type is made of; not set otherwise
+    /** The answer of @ref DataProvider::DpqlActionSession "DpqlActionSession" to \c dpql-set-context describes the type
+        of a field in this way if the type needs too many type descriptions; see
+        @ref DataProvider::AbstractDataProviderType::getInfo() "AbstractDataProviderType::getInfo()".  So does
+        @ref DataProvider::DataProvider::getInfoAsData() "DataProvider::getInfoAsData()" with type information for the
+        types of options, expressions, events and messages.  The description gives the type's name, texts, base type,
+        requiredness, accepted and returned types, tags, and path, if it has one.  It gives no fields, element type,
+        alternatives of a union, type of other fields, allowed values, options, default value or constraints, so a
+        type without \c fields here can have fields.
+
+        The complete type cannot be made from such a description, unless it has the path of a type that is registered
+        in the process:
+        @ref DataProvider::AbstractDataProviderType::get() "AbstractDataProviderType::get()" refuses it otherwise.
+        Code that has the type object describes the complete type with
+        @ref DataProvider::AbstractDataProviderType::getInfoGraph() "AbstractDataProviderType::getInfoGraph()"
+    */
+    *bool shortened;
 }
 
 #! A type graph description, in which each type with fields and each union type is described once
@@ -882,9 +903,13 @@ public class AbstractDataProviderType inherits Qore::Serializable {
         - \c fields
         - \c base_type
 
+        @throw DATA-TYPE-INFO-ERROR the types that the type refers to refer to each other in too many ways to be
+        described as a tree; see getInfo()
+
         @note A type whose example needs too many values is described without an example; see getExampleValue()
 
         @since DataProvider 3.49 the number of values made for the examples in one description has a limit
+        @since DataProvider 3.64 the number of type descriptions made for one description has a limit
     */
     hash<DataTypeInfo> getInputInfo(*bool simple) {
         # the examples of all fields in the description have one count
@@ -892,27 +917,40 @@ public class AbstractDataProviderType inherits Qore::Serializable {
         on_exit if (first_example) {
             remove Priv::exmade;
         }
+        # the types described for the description have one count
+        bool first_part = Priv::open_type_parts(self);
+        on_exit if (first_part) {
+            remove Priv::iroot;
+        }
+        # a hashdecl that refers to itself has a new type object at each reference
+        bool first_identity = Priv::open_type_identities();
+        on_exit if (first_identity) {
+            remove Priv::type_identities;
+        }
         # to catch recursive fields
-        string uh = get_object_unique_hash(self);
+        string uh = Priv::get_described_identity(self);
         # the descriptions of the fields' types are kept until the outermost description ends, as in getInfo()
         bool toplevel = !rimap;
         on_exit if (toplevel) {
             remove imap;
             remove itrunc;
         }
-        bool recursive = rimap{uh} ?? False;
+        # a truncated description has the key of the description that it stands for, so that it is restored as that type
+        *string unique_key = rimap{uh};
+        bool recursive = exists unique_key;
         if (!recursive) {
-            rimap{uh} = True;
+            unique_key = rimap{uh} = get_object_unique_hash(self);
         }
         on_exit if (!recursive) {
             remove rimap{uh};
         }
+        Priv::count_type_part();
         return <DataTypeInfo>{
             "name": getName(),
             "types_returned": keys getReturnTypeHash(simple),
             "fields": !recursive ? getFieldInfo() : NOTHING,
             "recursive": recursive,
-            "unique_key": uh,
+            "unique_key": unique_key,
             "base_type": getBaseTypeName(),
         };
     }
@@ -922,9 +960,25 @@ public class AbstractDataProviderType inherits Qore::Serializable {
 
         @return a description of the type
 
-        @note A type whose example needs too many values is described without an example; see getExampleValue()
+        @note
+        - A type whose example needs too many values is described without an example; see getExampleValue()
+        - A type that refers to itself, directly or through other types, is described with its fields once on each path;
+          below that, its description has \c recursive set to @ref True and the \c unique_key of the description that it
+          stands for.  The types of the members of @ref hashdecl "hashdecls" are recognized by the hashdecl, so
+          \c hash<Node> and \c *hash<Node> are described once each if \c Node has a member of the type \c *hash<Node>
+
+        - Types that refer to each other are described again on each path to them, so the number of type descriptions to
+          be made can grow exponentially with the number of such types, as in a large REST schema whose records refer
+          to each other.  At most 10000 are made for one description; a type that needs more, also one with that many
+          types that do not refer to each other, is described with getInfoGraph()
+
+        @throw DATA-TYPE-INFO-ERROR the description needs more than 10000 type descriptions
+
+        @see getInfoGraph() for a description in which each type is described once and that has no such limit
 
         @since DataProvider 3.49 the number of values made for the examples in one description has a limit
+        @since DataProvider 3.64 a type of a hashdecl that refers to itself can be described
+        @since DataProvider 3.64 the number of type descriptions made for one description has a limit
     */
     hash<DataTypeInfo> getInfo(*bool simple) {
         # the examples of all fields in the description have one count
@@ -932,8 +986,18 @@ public class AbstractDataProviderType inherits Qore::Serializable {
         on_exit if (first_example) {
             remove Priv::exmade;
         }
+        # the types described for the description have one count
+        bool first_part = Priv::open_type_parts(self);
+        on_exit if (first_part) {
+            remove Priv::iroot;
+        }
+        # a hashdecl that refers to itself has a new type object at each reference
+        bool first_identity = Priv::open_type_identities();
+        on_exit if (first_identity) {
+            remove Priv::type_identities;
+        }
         # to catch recursive fields
-        string uh = get_object_unique_hash(self);
+        string uh = Priv::get_described_identity(self);
 
         # while a type graph is described (see DataTypeGraphBuilder), a type with fields or a union type below the
         # type being described is a reference to its description in the graph
@@ -958,16 +1022,19 @@ public class AbstractDataProviderType inherits Qore::Serializable {
         if (*hash<DataTypeInfo> cached = imap{ck}) {
             return cached;
         }
+        Priv::count_type_part();
 
-        bool recursive = rimap{uh} ?? False;
+        # a truncated description has the key of the description that it stands for, so that it is restored as that type
+        *string unique_key = rimap{uh};
+        bool recursive = exists unique_key;
         if (!recursive) {
-            rimap{uh} = True;
+            unique_key = rimap{uh} = get_object_unique_hash(self);
         }
         on_exit if (!recursive) {
             remove rimap{uh};
         }
-        on_error rethrow $1.err, sprintf("%s (while reading type %s %s recursive: %y rimap: %y)", $1.desc, getName(),
-            uh, recursive, rimap.size());
+        on_error rethrow $1.err, Priv::get_read_error_desc($1, "type", getName(),
+            sprintf("%s recursive: %y rimap: %y", uh, recursive, rimap.size()));
 
         # info for a type truncated by a cycle depends on the path taken to reach it, so it cannot be memoized;
         # record truncations so that every type on the cycle's path is excluded from the cache as well
@@ -992,7 +1059,7 @@ public class AbstractDataProviderType inherits Qore::Serializable {
             "fields": !recursive ? getFieldInfo() : NOTHING,
             "recursive": recursive,
             # in a type graph description, a type is identified by its key; a type described in place has none
-            "unique_key": tgraph ? tgraph.key_map{uh} ?? "" : uh,
+            "unique_key": tgraph ? tgraph.key_map{uh} ?? "" : unique_key,
             "tags": tags,
             "constraints": constraints,
         };
@@ -1116,7 +1183,13 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
 
     #! Returns information on fields supported
     *hash<string, hash<DataFieldInfo>> getFieldInfo() {
-        return cast<hash<string, hash<DataFieldInfo>>>(map {$1.key: $1.value.getInfo()}, getFields().pairIterator());
+        # an empty hash if the type has no fields
+        hash<string, hash<DataFieldInfo>> rv = {};
+        # a loop statement, so that a description in progress can be cancelled at each field
+        foreach hash<auto> i in (getFields().pairIterator()) {
+            rv{i.key} = i.value.getInfo();
+        }
+        return rv;
     }
 
     #! Returns True if this type can be assigned from values of the argument type
@@ -1276,6 +1349,18 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
                 thistype.getBaseTypeCode(): True,
             };
         }
+    }
+
+    #! Returns the codes of the types of the values that the type has; keys are type codes
+    /** In contrast to getDirectTypeHash(), the type of values that the type converts, for example to the encoding of its
+        option \c string.encoding, is included.
+
+        @return the codes of the types of the values that the type has, or @ref nothing if they are not known
+
+        @since DataProvider 3.66
+    */
+    *hash<string, bool> getValueTypeCodes() {
+        return getDirectTypeHash();
     }
 
     #! Returns True if the type also accepts @ref nothing
@@ -1862,12 +1947,14 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
         @since DataProvider 3.8
     */
     static AbstractDataProviderType getSoftTypeShared(AbstractDataProviderType type) {
-        string uh = get_object_unique_hash(type);
-        if (*hash<SoftTypeMemoInfo> cached = smap{uh}) {
-            return cached.soft;
-        }
         AbstractDataProviderType::softTypeScopeEnter();
         on_exit AbstractDataProviderType::softTypeScopeExit();
+        string uh = Priv::get_described_identity(type);
+        # publishSoftType() publishes a type for the one object that it is given, whatever other types of the same
+        # hashdecl were converted to
+        if (*hash<SoftTypeMemoInfo> cached = smap{get_object_unique_hash(type)} ?? smap{uh}) {
+            return cached.soft;
+        }
         AbstractDataProviderType rv = type.getSoftType();
         # a composite type publishes its own placeholder before converting its fields; keep that object
         if (*hash<SoftTypeMemoInfo> published = smap{uh}) {
@@ -1894,7 +1981,8 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
     }
 
     #! Publishes the soft type of a composite type before its members are converted
-    /** A recursive edge back to \a src then resolves to \a soft instead of converting \a src again.
+    /** A recursive edge back to \a src then resolves to \a soft instead of converting \a src again.  It is used for the
+        object \a src only, not for other types of the same @ref hashdecl "hashdecl".
 
         @param src the source type being converted
         @param soft the soft type being built for \a src
@@ -1918,6 +2006,9 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
         @since DataProvider 3.8
     */
     static softTypeScopeEnter() {
+        if (!sdepth) {
+            Priv::soft_identities = Priv::open_type_identities();
+        }
         ++sdepth;
     }
 
@@ -1929,6 +2020,9 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
     static softTypeScopeExit() {
         if (!--sdepth) {
             remove smap;
+            if (Priv::soft_identities) {
+                remove Priv::type_identities;
+            }
         }
     }
 
@@ -1970,7 +2064,12 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
         @since DataProvider 3.49 the number of values made for examples has a limit
     */
     auto getExampleValue(*hash<string, bool> emap, *string fname) {
-        string u = get_object_unique_hash(self);
+        # a hashdecl that refers to itself has a new type object at each reference
+        bool first_identity = Priv::open_type_identities();
+        on_exit if (first_identity) {
+            remove Priv::type_identities;
+        }
+        string u = Priv::get_described_identity(self);
 
         # "emap" is passed by value, so it only tracks types on the current path; a type object shared by more than
         # one parent (i.e. any shared subtype in a type DAG) therefore has its example value rebuilt at every
@@ -2306,7 +2405,8 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
         or of a hash type with a described type of other fields has more than 20480 bytes
         @throw TYPE-ARG-ERROR the description has a \c path that is not registered in this process, and no name or
         base type to restore the type from, or it refers to a type graph that it is not part of, or it is nested in
-        more than 256 levels
+        more than 256 levels, or it is shortened (@ref DataProvider::DataTypeInfo::shortened "shortened") and has no
+        \c path that is registered in this process
 
         @note Each type of a description is restored once: a type described again at another place in the
         description, which has the same \c unique_key and name, is the type already restored, and a recursion marker
@@ -2481,6 +2581,11 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
                     "structure to restore it from", info.path);
             }
         }
+        # what the type is made of is not known, so it must not be taken for a type without fields
+        if (info.shortened) {
+            throw "TYPE-ARG-ERROR", sprintf("type %y cannot be restored from its description, which is shortened: it "
+                "does not say what the type is made of", Priv::get_type_text_shown(info.name ?? ""));
+        }
         # class-backed named types (e.g. "file", "email") are identified by their name, even when their description
         # also lists fields
         if (*AbstractDataProviderType adt = AbstractDataProviderType::getNamedClassBackedType(info, \shared)) {
@@ -2538,6 +2643,9 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
             }
             rv.setFields(AbstractDataProviderType::getDataFields(info.fields ?? {}));
             AbstractDataProviderType::setHashDataTypeInfo(rv, info);
+            if (!info.mandatory && info.options."qore.no_null") {
+                rv.refuseNull();
+            }
             return rv;
         }
         if ((info.base_type == "list" || info.name =~ /^.?list</) && info.element_type) {
@@ -2582,6 +2690,9 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
                 remove rctx.pending{key};
             }
             rv.updateElementType(Priv::get_data_type(info.element_type), True);
+            if (!info.mandatory && info.options."qore.no_null") {
+                rv.refuseNull();
+            }
             return rv;
         }
         # from here on, the name is read as the name of a Qore type
@@ -2665,6 +2776,9 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
         }
         AbstractDataProviderType rv = adt.copy();
         rv.setOptions(info.options);
+        if (info.options."qore.no_null" && rv.isOrNothingType()) {
+            rv.refuseNull();
+        }
         return rv;
     }
 
@@ -2844,6 +2958,7 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
         SandboxManager::checkPublishedObjects((values,));
         # the options member has no value until an option is set
         *hash<auto> old_options = options;
+        *hash<auto> old_state = getOptionState();
         try {
             change();
             if (SandboxManager::canShareObjects()) {
@@ -2857,13 +2972,36 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
             } else {
                 remove options;
             }
+            restoreOptionState(old_state);
             rethrow;
         }
+    }
+
+    #! Returns what the type derives from its options and changes with them; the base class method returns nothing
+    /** @return the values that restoreOptionState() needs if a change of the options is refused (qore#10352)
+
+        @since DataProvider 3.66
+    */
+    private *hash<auto> getOptionState() {
+    }
+
+    #! Restores what getOptionState() returned; the base class method does nothing
+    /** @param state the value returned by getOptionState() before the change
+
+        @since DataProvider 3.66
+    */
+    private restoreOptionState(*hash<auto> state) {
     }
 
     #! sets the given option without any validation of the option
     private setOptionIntern(string opt, auto value) {
         options{opt} = value;
+    }
+
+    #! Makes the type refuse @ref null; the base class method does nothing
+    /** @since DataProvider 3.64
+    */
+    private refuseNull() {
     }
 
     #! Returns a list of allowed value entries for all field names in the given type
@@ -2892,7 +3030,12 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
         if (!fields) {
             return result;
         }
-        string uid = get_object_unique_hash(type);
+        # a hashdecl that refers to itself has a new type object at each reference
+        bool first_identity = Priv::open_type_identities();
+        on_exit if (first_identity) {
+            remove Priv::type_identities;
+        }
+        string uid = Priv::get_described_identity(type);
         if (visited{uid}) {
             return result;
         }
@@ -3017,8 +3160,8 @@ bool sub write_unshared_cache(object obj, code write) {
     }
 }
 
-#! Recursive info map: unique key -> True
-thread_local hash<string, bool> rimap;
+#! Recursive info map: the identity of the type (see get_described_identity()) -> the unique key of its description
+thread_local hash<string, string> rimap;
 
 #! Memoizes type info for the duration of a single getInfo() traversal, keyed by type object identity
 /** Without this, a type object shared by multiple parents in a type DAG is re-expanded once per path, which is
@@ -3028,6 +3171,60 @@ thread_local hash<string, hash<DataTypeInfo>> imap;
 
 #! Counts cycle truncations during a getInfo() traversal, so that path-dependent results are not memoized
 thread_local int itrunc;
+
+#! The type whose description is being made in this thread, if any; the types described for it have one count
+thread_local *AbstractDataProviderType iroot;
+
+#! The number of type descriptions made for it, without those taken from the memo
+thread_local int iwork;
+
+#! The number of type descriptions that can still be made for several descriptions together, if they have a limit
+/** Set by the code that makes the descriptions; it is negative when there are no more
+*/
+thread_local *int ileft;
+
+#! The greatest number of type descriptions made for one description, without those taken from the memo
+const int MaxTypeParts = 10000;
+
+#! The error of a type whose description has more
+const string TypeInfoLimitError = "DATA-TYPE-INFO-ERROR";
+
+#! Counts a type description that is made
+/** A type description taken from the memo costs nothing and is not counted.  A type graph describes each type once and
+    has no limit
+
+    @throw DATA-TYPE-INFO-ERROR the description needs too many type descriptions
+*/
+sub count_type_part() {
+    if (tgraph) {
+        return;
+    }
+    if (exists ileft && --ileft < 0) {
+        throw TypeInfoLimitError, sprintf("type %s needs more type descriptions than can still be made for the types "
+            "that are described together", AbstractDataProvider::getErrorName(iroot.getName()));
+    }
+    if (++iwork <= MaxTypeParts) {
+        return;
+    }
+    throw TypeInfoLimitError, sprintf("type %s needs more than %d type descriptions to be described as a tree, as "
+        "types that refer to each other are described again on each path to them; use getInfoGraph(), which describes "
+        "each type once", AbstractDataProvider::getErrorName(iroot.getName()), MaxTypeParts);
+}
+
+#! Starts the count of the type descriptions if there is none in this thread
+/** @param type the type that is described
+
+    @return @ref True if the caller must remove \c iroot when it ends, without a call, as a call can fail at the
+    stack limit
+*/
+bool sub open_type_parts(AbstractDataProviderType type) {
+    if (iroot) {
+        return False;
+    }
+    iwork = 0;
+    iroot = type;
+    return True;
+}
 
 #! The base type names of the base type codes, for a type whose name is not a Qore type name
 const BaseTypeCodeNames = {
@@ -3049,7 +3246,7 @@ const BaseTypeCodeNames = {
 hashdecl TypeGraphItem {
     #! The key of the type in the graph
     string key;
-    #! The unique hash of the type
+    #! The identity of the type
     string uh;
     #! The type
     AbstractDataProviderType type;
@@ -3057,11 +3254,11 @@ hashdecl TypeGraphItem {
 
 #! The state of the description of a type graph; see DataTypeGraphBuilder
 hashdecl TypeGraphState {
-    #! The key of each type in the graph, by unique hash
+    #! The key of each type in the graph, by identity; see get_described_identity()
     hash<string, string> key_map = {};
     #! The types referred to whose descriptions are pending
     list<hash<TypeGraphItem>> queue = ();
-    #! The unique hash of the type being described, whose own description is not a reference
+    #! The identity of the type being described, whose own description is not a reference
     *string build;
 }
 
@@ -3112,6 +3309,113 @@ hash<DataTypeInfo> sub type_graph_reference(AbstractDataProviderType type, strin
     };
 }
 
+#! Returns a description of a type that does not say what the type is made of
+/** @param type the type
+
+    @return the description with \c shortened set
+*/
+hash<DataTypeInfo> sub get_shortened_info(AbstractDataProviderType type) {
+    hash<DataTypeInfo> rv = <DataTypeInfo>{
+        "name": type.getName(),
+        "display_name": type.getDisplayName(),
+        "short_desc": type.getShortDescription(),
+        "desc": type.getDesc(),
+        "base_type": type.getBaseTypeName(),
+        "mandatory": type.isMandatory(),
+        "types_accepted": keys type.getAcceptTypeHash(),
+        "types_returned": keys type.getReturnTypeHash(),
+        "unique_key": get_object_unique_hash(type),
+        "recursive": False,
+        # what a type is used for, such as an option that is not offered to every client
+        "tags": type.getTags(),
+        "shortened": True,
+    };
+    if (*string path = type.getPath()) {
+        rv.path = path;
+    }
+    return rv;
+}
+
+#! The greatest number of type descriptions made for the types of one answer that describes several types
+/** Half of them, as many as getInfo() makes for one description, can be used for the first type, and half of those
+    that are left for each type after it
+*/
+const MaxAnswerTypes = 2 * MaxTypeParts;
+
+#! Returns the description of one of several types of an answer, shortened if it needs too many type descriptions
+/** Any other error is raised as it is
+
+    @param type the type
+    @param left the number of type descriptions that can still be made for the answer; those made for the type are
+    taken off, also if its description is shortened.  The type can have half of them, so that a large type leaves some
+    for the types after it, and always one, so that a type that refers to no other type is described completely
+*/
+hash<DataTypeInfo> sub get_answer_type_info(AbstractDataProviderType type, reference<int> left) {
+    int allowed = max(left / 2, 1);
+    *int outer = ileft;
+    ileft = allowed;
+    on_exit {
+        # negative if a description was refused
+        left -= allowed - max(ileft, 0);
+        ileft = outer;
+    }
+    try {
+        return type.getInfo();
+    } catch (hash<ExceptionInfo> ex) {
+        if (ex.err != TypeInfoLimitError) {
+            rethrow;
+        }
+    }
+    return get_shortened_info(type);
+}
+
+#! Returns the description of an error with a text added to it
+/** @param desc the description of the error, which is not always a string
+    @param text the text to add
+    @param nodesc the text to use if the error has no description
+
+    @return the description with the text, or @ref nothing if it cannot be written as valid text
+*/
+*string sub get_error_text(auto desc, string text, string nodesc) {
+    if (!exists desc) {
+        return sprintf("%s (%s)", nodesc, text);
+    }
+    try {
+        string rv = desc.typeCode() == NT_STRING
+            ? sprintf("%s (%s)", desc, text)
+            : sprintf("%y (%s)", desc, text);
+        if (rv.isEncodingValid()) {
+            return rv;
+        }
+    } catch (hash<ExceptionInfo> ex) {
+        if (ex.err != "ENCODING-CONVERSION-ERROR") {
+            rethrow;
+        }
+    }
+}
+
+#! Returns the description of an error raised while a type or a field is described
+/** The denial of a sandbox or policy is not changed; the error of the limit names the type that is described and what
+    to use for it, so nothing is added to it, and nothing is added to a description that cannot be written as valid
+    text
+
+    @param ex the error
+    @param what \c "type" or \c "field"
+    @param type_name the name of the type
+    @param more for a field, its name; for a type, more information
+
+    @return the description to raise
+*/
+auto sub get_read_error_desc(hash<ExceptionInfo> ex, string what, string type_name, string more) {
+    if (ex.err == TypeInfoLimitError || dp_is_sandbox_denial_error(ex.err)) {
+        return ex.desc;
+    }
+    return get_error_text(ex.desc, sprintf("while reading %s %s %s", what,
+        AbstractDataProvider::getErrorName(type_name),
+        what == "field" ? AbstractDataProvider::getErrorName(more) : more),
+        sprintf("the %s cannot be described", what)) ?? ex.desc;
+}
+
 #! Memoizes example values for the duration of a single getExampleValue() traversal
 /** Keyed by type object identity and field name; without this, a type object shared by multiple parents in a type
     DAG has its example value rebuilt once per path, which is exponential in the depth of the graph
@@ -3148,8 +3452,8 @@ bool sub open_examples() {
 #! An entry in the soft type conversion memo
 hashdecl SoftTypeMemoInfo {
     #! The source type
-    /** The memo is keyed by the engine's identity of this object (get_object_unique_hash()), which is never used again
-        for another object, also after the object has been released
+    /** The memo is keyed by the identity of this type (get_described_identity()), which is never used again for
+        another type during the conversion, also after the object has been released
     */
     AbstractDataProviderType src;
 
@@ -3164,8 +3468,27 @@ hashdecl SoftTypeMemoInfo {
 */
 thread_local hash<string, hash<SoftTypeMemoInfo>> smap;
 
+#! Publishes the soft type that HashDeclDataType makes for a type before the fields are converted
+/** It is used for every type that only the declaration of the same hashdecl makes, as each member of the hashdecl gives
+    a new type object; only for the module's own conversion: see AbstractDataProviderType::publishSoftType()
+*/
+sub publish_hashdecl_soft_type(HashDeclDataType src, HashDataType soft) {
+    smap{get_described_identity(src)} = <SoftTypeMemoInfo>{
+        "src": src,
+        "soft": soft,
+    };
+}
+
 #! Tracks the nesting depth of getSoftType() conversions, so that the memo is released by the outermost call
 thread_local int sdepth;
+
+#! If the outermost getSoftType() conversion opened the identities of types and so must remove them
+thread_local bool soft_identities;
+
+#! The "or nothing" types made in the conversion of a hashdecl type in progress, by the identity of the source type
+/** See HashDeclDataType::getOrNothingType()
+*/
+thread_local *hash<string, AbstractDataProviderType> or_nothing_types;
 
 #! True while a type or field is frozen for a type that is a shared object, or that the process-wide type cache gets
 /** Then every type and field that it holds must be marked as a shared object (qore#7740); see freeze_for_shared()

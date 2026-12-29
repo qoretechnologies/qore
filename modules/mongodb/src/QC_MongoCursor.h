@@ -96,7 +96,7 @@ public:
     DLLLOCAL bool more(ExceptionSink* xsink) const;
 
     //! Get all remaining documents as a list
-    DLLLOCAL QoreListNode* toList(ExceptionSink* xsink);
+    DLLLOCAL QoreListNode* toList(ExceptionSink* xsink, int64 max_bytes = 0);
 
     //! Close the cursor: it waits for a call of the cursor in another thread to end, as it holds the client's lock
     //! (qoretechnologies/qore#9298); a later call raises an exception

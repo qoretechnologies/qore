@@ -55,6 +55,32 @@ public class ElasticSearchDataProviderTest inherits QUnit::Test {
         assertEq("ElasticSearchDataProvider", prov.className());
         # requests fail when they are sent
         assertTrue(prov.getChildProviderNames().size() > 0);
+
+        # a connection that is made for the type of the application, as in the user interface
+        foreach string scheme in ("esrest", "esrests") {
+            hash<ConnectionSchemeInfo> info = ConnectionSchemeCache::getSchemeEx(scheme);
+            assertEq("ElasticSearchRestConnection", info.cls.getName(), scheme);
+            AbstractConnection registered = info.cls.newObject({
+                "name": "test", "desc": "test", "url": scheme + "://localhost:1",
+            });
+            assertTrue(registered.hasDataProvider(), scheme);
+            assertRegex(scheme == "esrest" ? "^http://" : "^https://", registered.real_url, scheme);
+            prov = registered.getDataProvider();
+            assertEq("ElasticSearchDataProvider", prov.className(), scheme);
+            # every action of the application starts at this data provider; the actions of a table have an option for
+            # its name, which is the next part of the path
+            foreach hash<DataProviderActionInfo> action in (DataProviderActionCatalog::getActions("ElasticSearch")) {
+                if (action.path !~ /\{/) {
+                    assertTrue(prov.getChildProviderPath(action.path).supportsRequest(), action.action);
+                }
+            }
+            # the paths of the generic data provider, which the connection returned before, are accepted and not offered
+            assertFalse(inlist("get", prov.getChildProviderNames()), scheme);
+            foreach string name in ("call", "delete", "get", "head", "options", "patch", "post", "put") {
+                assertEq(name, prov.getChildProviderEx(name).getName(), scheme);
+            }
+            assertNothing(prov.getChildProvider("other"), scheme);
+        }
     }
 
     private mainTest() {

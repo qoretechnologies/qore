@@ -422,6 +422,41 @@ public class AbstractStreamContext {
         return -1;
     }
 
+    #! Returns if the stream had no data to read for a time
+    /** A WebSocket stream over HTTP/2 or HTTP/3 also has data if it waits unread in the connection's socket, as the
+        connection's I/O thread is late.  If that thread must read again before the answer is known, the call wakes it
+        and returns @ref nothing; the caller asks again a little later.
+
+        @param since_us a time of the monotonic clock in microseconds (@ref clock_get_monotonic_us()) from which the
+        caller knows of no data; data that the transport received later counts from its arrival
+        @param idle_us the idle time in microseconds, which has passed since \a since_us
+
+        @return @ref True if the stream was idle for that time, also if it has ended, and always on a transport that
+        does not know when its data arrives; @ref False if it was not; @ref nothing if this is not known yet
+
+        @since AsyncSocketIo 3.10
+    */
+    *bool isIdle(int since_us, int idle_us) {
+        return True;
+    }
+
+    #! Returns the number of bytes of the stream's data that wait for the peer
+    /** On HTTP/2, the data in the stream's send buffer, which waits there until the peer grants flow-control credit
+        (@ref Qore::Socket::getHttp2StreamBufferedBytes() "Socket::getHttp2StreamBufferedBytes()"); on HTTP/3, the data
+        that the peer has not acknowledged (@ref Qore::Socket::getQuicStreamBufferedBytes()
+        "Socket::getQuicStreamBufferedBytes()"), where the call waits for the I/O thread.  The data of a send that waits
+        for room in the buffer is not included.
+
+        @return the number of bytes; 0 if the stream has ended, and on a transport that does not count them
+
+        @throw SOCKET-SYNC-ON-IO-THREAD-ERROR called on the async I/O controller's I/O thread
+
+        @since AsyncSocketIo 3.6
+    */
+    int getBufferedBytes() {
+        return 0;
+    }
+
     #! Refuses every further WebSocket data frame on the stream with \c WEBSOCKET-CLOSING-ERROR
     /** Control frames, such as a close frame, are still sent.  The call cannot be undone.
 
@@ -608,6 +643,14 @@ if (ctx.endSendWaits() && drop) {
         is False, meaning @ref readData() returns raw bytes.
     */
     bool usesFrameState() {
+        return False;
+    }
+
+    #! Returns True if decoded WebSocket frames wait for the handler to read them (only with usesFrameState())
+    /** The transport takes a stream's data only as fast as the handler takes its messages: while frames wait, the
+        client can send nothing more on the stream, also no answer to a heartbeat PING.  The default is False.
+    */
+    bool hasUnreadFrames() {
         return False;
     }
 

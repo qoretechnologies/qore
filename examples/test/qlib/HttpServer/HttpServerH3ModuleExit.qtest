@@ -1,0 +1,423 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - HTTP/3 listener shutdown during module cleanup
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires HttpServer
+%requires HttpClientIo
+%requires Util
+%requires ../../TestCertificates.qm
+%requires ../../TestInterpreter.qm
+
+%exec-class HttpServerH3ModuleExitTest
+
+#! Simple 200 OK handler for the HTTP/2 wake-other-module test
+class SimpleOkHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        return <HttpResponseInfo>{"code": 200, "body": "ok"};
+    }
+}
+
+#! Tests module-cleanup wake behavior for HTTP/3 listeners and long-lived connections (qore#10187)
+class HttpServerH3ModuleExitTest inherits QUnit::Test {
+    private {
+        TmpDir tmp("h3-mod-exit-");
+        string qore_bin;
+        string child_opts;
+        string qlib_dir;
+    }
+
+    constructor() : QUnit::Test("HttpServerH3ModuleExitTest", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        child_opts = TestInterpreter::quoted_child_interpreter_options(get_script_path());
+        qlib_dir = normalize_dir(get_script_dir() + "/../../../../qlib");
+
+        File cf();
+        cf.open2(tmp.path + "/cert.pem", O_CREAT | O_WRONLY | O_TRUNC);
+        cf.write(TestCertificates::CertPem);
+        cf.close();
+
+        File kf();
+        kf.open2(tmp.path + "/key.pem", O_CREAT | O_WRONLY | O_TRUNC);
+        kf.write(TestCertificates::KeyPem);
+        kf.close();
+
+        File mf();
+        mf.open2(tmp.path + "/H3KeepExitMod.qm", O_CREAT | O_WRONLY | O_TRUNC);
+        mf.write(sprintf("%%modern
+module H3KeepExitMod {
+    version = \"1.0\";
+    desc = \"test module holding an HTTP/3 server until process exit\";
+    author = \"Qore\";
+    url = \"http://qore.org\";
+    license = \"MIT\";
+    init = sub () {
+        H3KeepExitMod::init_mod();
+    };
+}
+%%requires HttpServer
+public namespace H3KeepExitMod {
+    public our *HttpServer srv;
+    sub init_mod() {
+        string cert = File::readTextFile(%y);
+        string key = File::readTextFile(%y);
+        srv = new HttpServer(<HttpServerOptionInfo>{\"name\": \"h3keep\", \"debug\": False});
+        srv.addListener(<HttpListenerOptionInfo>{
+            \"node\": \"127.0.0.1\",
+            \"service\": 0,
+            \"cert\": new SSLCertificate(cert),
+            \"key\": new SSLPrivateKey(key),
+            \"enable_h3\": True,
+        });
+    }
+}
+", tmp.path + "/cert.pem", tmp.path + "/key.pem"));
+        mf.close();
+
+        File sf();
+        sf.open2(tmp.path + "/run.q", O_CREAT | O_WRONLY | O_TRUNC);
+        sf.write(sprintf("%%modern
+%%prepend-module-path %y
+%%prepend-module-path %y
+%%requires H3KeepExitMod
+if (ARGV[0] == \"stop\") {
+    H3KeepExitMod::srv.stop();
+    delete H3KeepExitMod::srv;
+}
+print(\"OK\\n\");
+", qlib_dir, tmp.path));
+        sf.close();
+
+        # Modules for the cross-module wake test: WakeOtherModA depends on WakeOtherModB, so
+        # WakeOtherModA's namespace data (and destructor) is cleared first, followed by
+        # qore_module_cleanup_drain_work(), before WakeOtherModB's destructor closes its manager.
+        File mbf();
+        mbf.open2(tmp.path + "/WakeOtherModB.qm", O_CREAT | O_WRONLY | O_TRUNC);
+        mbf.write("%modern
+module WakeOtherModB {
+    version = \"1.0\";
+    desc = \"test module holding a live HTTP/2 client connection manager until cleanup\";
+    author = \"Qore\";
+    url = \"http://qore.org\";
+    license = \"MIT\";
+}
+%requires HttpClientIo
+public namespace WakeOtherModB {
+    public class ModBHolder {
+        public {
+            HttpClientIo::HttpClientConnectionManager mgr;
+            HttpClientIo::HttpClientStreamHandle stream;
+        }
+
+        constructor(string url) {
+            mgr = new HttpClientIo::HttpClientConnectionManager(<HttpClientIo::HttpClientConnectionManagerOptions>{
+                \"protocol\": \"h2\",
+                \"accept_all_certs\": True,
+            });
+            # Open a streaming HTTP/2 request on a live pooled connection
+            stream = mgr.acquireStream(url);
+            stream.startStreaming(\"POST\", \"/\", NOTHING, True);
+        }
+
+        destructor() {
+            delete stream;
+            mgr.closeAll();
+            print(\"MODB_CLOSED\\n\");
+        }
+    }
+
+    public our *ModBHolder holder;
+
+    public sub setup(string url) {
+        holder = new ModBHolder(url);
+    }
+
+    public sub sendLastDataFromOtherModule() {
+        # Send the last data on the stream of Module B's connection: wakes the connection's poll operation
+        # without ending it
+        holder.stream.sendData(binary(\"last\"), True);
+    }
+}
+");
+        mbf.close();
+
+        File maf();
+        maf.open2(tmp.path + "/WakeOtherModA.qm", O_CREAT | O_WRONLY | O_TRUNC);
+        maf.write("%modern
+module WakeOtherModA {
+    version = \"1.0\";
+    desc = \"test module whose destructor sends on WakeOtherModB's live HTTP/2 connection\";
+    author = \"Qore\";
+    url = \"http://qore.org\";
+    license = \"MIT\";
+}
+%requires WakeOtherModB
+public namespace WakeOtherModA {
+    public class ModAHolder {
+        destructor() {
+            WakeOtherModB::sendLastDataFromOtherModule();
+            print(\"MODA_WOKE\\n\");
+        }
+    }
+
+    public our *ModAHolder holder;
+
+    public sub setup() {
+        holder = new ModAHolder();
+    }
+}
+");
+        maf.close();
+
+        File wsf();
+        wsf.open2(tmp.path + "/run_wake_other.q", O_CREAT | O_WRONLY | O_TRUNC);
+        wsf.write(sprintf("%%modern
+%%prepend-module-path %y
+%%prepend-module-path %y
+%%requires WakeOtherModB
+%%requires WakeOtherModA
+WakeOtherModB::setup(ARGV[0]);
+WakeOtherModA::setup();
+print(\"READY\\n\");
+", qlib_dir, tmp.path));
+        wsf.close();
+
+        # Modules for the mark-cleared-after-drain test: WakeAfterDrainModC creates AfterDrainOp (so the op's
+        # Program is WakeAfterDrainModC, cleaned up AFTER WakeAfterDrainModB). WakeAfterDrainModA's destructor
+        # wakes WakeAfterDrainModB's socket; qore_module_cleanup_drain_work() after A clears module_cleanup_woken;
+        # then WakeAfterDrainModB's destructor completes the operation from the peer while WakeAfterDrainModC's
+        # Program is still closed (not yet terminated), and onComplete() must NOT enter WakeAfterDrainModC.
+        File adcf();
+        adcf.open2(tmp.path + "/WakeAfterDrainModC.qm", O_CREAT | O_WRONLY | O_TRUNC);
+        adcf.write("%modern
+module WakeAfterDrainModC {
+    version = \"1.0\";
+    desc = \"test module owning AfterDrainOp's Program (cleaned up after WakeAfterDrainModB)\";
+    author = \"Qore\";
+    url = \"http://qore.org\";
+    license = \"MIT\";
+}
+public namespace WakeAfterDrainModC {
+    public class AfterDrainOp inherits DelegatingPollOperation {
+        constructor(object inner) : DelegatingPollOperation(inner) {
+        }
+
+        nothing onComplete(hash<SocketPollResultInfo> result) {
+            print(\"ON_COMPLETE_ENTERED\\n\");
+        }
+    }
+
+    public AfterDrainOp sub makeOp(Socket cli) {
+        return new AfterDrainOp(cli.startPollReadHttpHeader());
+    }
+}
+");
+        adcf.close();
+
+        File adbf();
+        adbf.open2(tmp.path + "/WakeAfterDrainModB.qm", O_CREAT | O_WRONLY | O_TRUNC);
+        adbf.write("%modern
+module WakeAfterDrainModB {
+    version = \"1.0\";
+    desc = \"test module verifying wake mark is cleared when Module A's cleanup drain ends\";
+    author = \"Qore\";
+    url = \"http://qore.org\";
+    license = \"MIT\";
+}
+%requires AsyncSocketIo
+%requires WakeAfterDrainModC
+public namespace WakeAfterDrainModB {
+    public class AfterDrainBHolder {
+        public {
+            Socket srv_sock();
+            Socket cli_sock();
+            Socket peer_sock;
+            Queue<hash<SocketPollStateInfo>> state_q();
+        }
+
+        constructor() {
+            srv_sock.bind(\"127.0.0.1:0\");
+            srv_sock.listen();
+            int port = srv_sock.getSocketInfo().port;
+
+            cli_sock.connect(sprintf(\"127.0.0.1:%d\", port), 5s);
+            peer_sock = srv_sock.accept(5s);
+
+            WakeAfterDrainModC::AfterDrainOp op = WakeAfterDrainModC::makeOp(cli_sock);
+            AsyncSocketIo::getGlobalAsyncIoController().submit(<SocketPollOperationInfo>{
+                \"sock\": cli_sock,
+                \"spop\": op,
+                \"owner\": \"after-drain-b\",
+                \"stateQueue\": state_q,
+                \"notifyStates\": (\"done\",),
+                \"to\": 30s,
+            });
+        }
+
+        destructor() {
+            # Runs after Module A's cleanup drain (cancelModuleCleanupUncounted()) has finished, while
+            # WakeAfterDrainModC's Program is still closed (not yet terminated).
+            # Complete the operation normally from the peer so onComplete() is dispatched without cancellation.
+            peer_sock.send(\"HTTP/1.1 200 OK\\r\\nContent-Length: 0\\r\\n\\r\\n\");
+            state_q.get(5s);
+            # Round-trip to the I/O thread so Phase 3's deliverDeferred() has definitely queued onComplete()
+            AsyncSocketIo::getGlobalAsyncIoController().cancelByKey(\"after-drain-barrier\");
+            AsyncSocketIo::getGlobalAsyncIoController().flushCallbacksByOwner(\"after-drain-b\");
+            peer_sock.close();
+            cli_sock.close();
+            srv_sock.close();
+            print(\"MODB_DONE\\n\");
+        }
+    }
+
+    public our *AfterDrainBHolder holder;
+
+    public sub setup() {
+        holder = new AfterDrainBHolder();
+    }
+
+    public sub wakeFromModA() {
+        AsyncSocketIo::getGlobalAsyncIoController().wakeSocket(holder.cli_sock);
+    }
+}
+");
+        adbf.close();
+
+        File adaf();
+        adaf.open2(tmp.path + "/WakeAfterDrainModA.qm", O_CREAT | O_WRONLY | O_TRUNC);
+        adaf.write("%modern
+module WakeAfterDrainModA {
+    version = \"1.0\";
+    desc = \"test module whose destructor wakes WakeAfterDrainModB's operation before A's drain ends\";
+    author = \"Qore\";
+    url = \"http://qore.org\";
+    license = \"MIT\";
+}
+%requires WakeAfterDrainModB
+public namespace WakeAfterDrainModA {
+    public class AfterDrainAHolder {
+        destructor() {
+            WakeAfterDrainModB::wakeFromModA();
+            print(\"MODA_WOKE\\n\");
+        }
+    }
+
+    public our *AfterDrainAHolder holder;
+
+    public sub setup() {
+        holder = new AfterDrainAHolder();
+    }
+}
+");
+        adaf.close();
+
+        File adsf();
+        adsf.open2(tmp.path + "/run_after_drain.q", O_CREAT | O_WRONLY | O_TRUNC);
+        adsf.write(sprintf("%%modern
+%%prepend-module-path %y
+%%prepend-module-path %y
+%%requires WakeAfterDrainModC
+%%requires WakeAfterDrainModB
+%%requires WakeAfterDrainModA
+WakeAfterDrainModB::setup();
+WakeAfterDrainModA::setup();
+print(\"READY\\n\");
+", qlib_dir, tmp.path));
+        adsf.close();
+
+        addTestCase("HTTP/3 server kept by module exits without 5 s drain delay", \moduleExitNoDelayTest());
+        addTestCase("Module A waking Module B's live HTTP/2 connection does not stall or cancel it",
+            \moduleWakesOtherConnectionTest());
+        addTestCase("Wake mark is cleared when Module A's drain ends so later completion does not enter module Program",
+            \moduleWakeMarkClearedAfterDrainTest());
+        set_return_value(main());
+    }
+
+    private hash<auto> runChild(string script, string args, string env_prefix = "") {
+        string err_file = sprintf("%s/child_%d.err", tmp.path, clock_getmicros());
+        int t0 = clock_getmicros();
+        int rc;
+        string opts = child_opts.val() ? child_opts + " " : "";
+        string out = backquote(sprintf("%s'%s' %s--enable-debug '%s/%s' %s 2>'%s'",
+            env_prefix, qore_bin, opts, tmp.path, script, args, err_file), \rc);
+        int elapsed_ms = (clock_getmicros() - t0) / 1000;
+        return {
+            "rc": rc,
+            "out": out,
+            "err": ReadOnlyFile::readTextFile(err_file),
+            "elapsed_ms": elapsed_ms,
+        };
+    }
+
+    moduleExitNoDelayTest() {
+        if (!Option::HAVE_HTTP3) {
+            testSkip("HTTP/3 not supported in this build");
+        }
+        # Run 3 times each and compare minimums so transient CI host load does not cause false failures
+        int min_stop_ms = 1000000;
+        int min_keep_ms = 1000000;
+        for (int i = 0; i < 3; ++i) {
+            hash<auto> stopped = runChild("run.q", "stop");
+            assertEq(0, stopped.rc, sprintf("stop child[%d] exited 0 (err=%y)", i, stopped.err));
+            assertEq("OK\n", stopped.out, sprintf("stop child[%d] output", i));
+            assertEq("", stopped.err, sprintf("stop child[%d] stderr empty", i));
+            if (stopped.elapsed_ms < min_stop_ms) {
+                min_stop_ms = stopped.elapsed_ms;
+            }
+
+            hash<auto> kept = runChild("run.q", "keep");
+            assertEq(0, kept.rc, sprintf("keep child[%d] exited 0 (err=%y)", i, kept.err));
+            assertEq("OK\n", kept.out, sprintf("keep child[%d] output", i));
+            assertEq("", kept.err, sprintf("keep child[%d] stderr empty", i));
+            if (kept.elapsed_ms < min_keep_ms) {
+                min_keep_ms = kept.elapsed_ms;
+            }
+        }
+        # Without the fix, the drain waits for its full 5000 ms timeout; with the fix, the extra time over explicit
+        # stop is well under 3000 ms (typically < 200 ms)
+        int extra_ms = min_keep_ms - min_stop_ms;
+        assertLt(3000, extra_ms,
+            sprintf("module-kept HTTP/3 server exited promptly (min_keep=%d ms, min_stop=%d ms, extra=%d ms)",
+                min_keep_ms, min_stop_ms, extra_ms));
+    }
+
+    moduleWakesOtherConnectionTest() {
+        HttpServer srv(<HttpServerOptionInfo>{"name": "h2wake", "debug": False});
+        SimpleOkHandler ok_handler();
+        srv.setHandler("ok", "", NOTHING, ok_handler);
+        srv.setDefaultHandler("ok", ok_handler);
+        hash<auto> linfo = srv.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+        });
+        on_exit srv.stop();
+
+        string url = sprintf("https://127.0.0.1:%d", linfo.port);
+        # Set a 30000 ms module-cleanup deadline: if waking Module B's live connection counted it as Module A's
+        # cleanup work, the drain after Module A would wait 30000 ms and emit a deadline-canceled warning on stderr.
+        hash<auto> res = runChild("run_wake_other.q", sprintf("'%s'", url),
+            "QORE_MODULE_CLEANUP_TIMEOUT=30000 ");
+        assertEq(0, res.rc, sprintf("wake-other child exited 0 (err=%y)", res.err));
+        assertEq("READY\nMODA_WOKE\nMODB_CLOSED\n", res.out, "Module A woke B's connection and Module B closed cleanly");
+        assertEq("", res.err, "no module-cleanup deadline warning or error on stderr");
+        assertLt(15000, res.elapsed_ms,
+            sprintf("wake-other child did not wait for 30000 ms cleanup deadline (elapsed=%d ms)", res.elapsed_ms));
+    }
+
+    moduleWakeMarkClearedAfterDrainTest() {
+        hash<auto> res = runChild("run_after_drain.q", "");
+        assertEq(0, res.rc, sprintf("after-drain child exited 0 (err=%y)", res.err));
+        assertEq("READY\nMODA_WOKE\nMODB_DONE\n", res.out,
+            "onComplete() did not enter closed module Program after Module A's drain ended");
+        assertEq("", res.err, "no error on stderr when closed module Program refuses onComplete()");
+    }
+}

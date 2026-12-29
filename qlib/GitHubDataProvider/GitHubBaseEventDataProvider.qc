@@ -227,6 +227,7 @@ public class GitHubBaseEventDataProvider inherits AbstractDataProvider, DataProv
         webhook_info = DataProvider::DataProviderWebhook::createWebhook({
             "method": "POST",
             "callback": \handleWebhookEvent(),
+            "signature_headers": (SignatureHeader, EventHeader, DeliveryHeader),
         });
         try {
             registerGitHubHook(webhook_info.url);
@@ -373,8 +374,8 @@ public class GitHubBaseEventDataProvider inherits AbstractDataProvider, DataProv
             return;
         }
         if (sig.find(SignaturePrefix) != 0) {
-            log(LoggerLevel::ERROR, "%s: dropping a delivery whose %s header is not an %s digest: %y",
-                self.className(), SignatureHeader, SignaturePrefix, sig);
+            log(LoggerLevel::ERROR, "%s: dropping a delivery whose %s header is not an %s digest",
+                self.className(), SignatureHeader, SignaturePrefix);
             return;
         }
 
@@ -430,6 +431,19 @@ public class GitHubBaseEventDataProvider inherits AbstractDataProvider, DataProv
                 return i.value.toString();
             }
         }
+    }
+
+    #! Sets the logger of the data provider and of its REST client
+    /** The REST client gets the logger only if the calling code may give it to it (see
+        @ref Logger::LoggerWrapper::mayGiveLoggerTo() "LoggerWrapper::mayGiveLoggerTo()"), and keeps its logger
+        otherwise
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code tried to change the logger
+        of a data provider that its sandbox did not create (see
+        @ref Logger::LoggerWrapper::setLogger() "LoggerWrapper::setLogger()")
+    */
+    setLogger(*LoggerInterface logger) {
+        Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (rest,));
     }
 }
 }

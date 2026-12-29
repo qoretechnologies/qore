@@ -270,6 +270,9 @@ public class AbstractOrderedWatchDataProvider inherits AbstractWatchDataProvider
 
         @throw WATCH-POLICY-ERROR the threshold is less than 1
         @throw WATCH-HANDLER-ERROR polling has already started
+        @throw SANDBOX-OBJECT-ACCESS-ERROR the caller is sandboxed, and its sandbox did not create this object: the
+        handler is called in the polling thread of the owner; a provider that a factory makes for sandboxed code is
+        created by library code
 
         @note the handler is called from the polling thread, so it must be installed before polling
         starts; installing it afterwards is rejected rather than raced
@@ -281,6 +284,7 @@ public class AbstractOrderedWatchDataProvider inherits AbstractWatchDataProvider
             throw "WATCH-POLICY-ERROR", sprintf("the blocked-item threshold must be at least 1 (got %d); a "
                 "threshold of 0 would report every transient failure as a block", threshold);
         }
+        SandboxManager::checkObjectOwnedByCaller(self, "change the blocked-item handler of");
         AutoLock al(sleep_m);
         if (started) {
             throw "WATCH-HANDLER-ERROR", "the blocked-item handler cannot be configured after polling has started";

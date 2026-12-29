@@ -32,8 +32,8 @@
 #ifndef _QORE_ENCODINGCONVERTOR_H
 #define _QORE_ENCODINGCONVERTOR_H
 
-#include "qore/Transform.h"
 #include "qore/intern/IconvHelper.h"
+#include "qore/intern/SharedTransform.h"
 #include "qore/intern/StringReaderHelper.h"
 #include "qore/intern/Utf8OffsetDecoder.h"
 #include "qore/intern/qore_string_private.h"
@@ -68,7 +68,7 @@
     so that a block of input cut off in a character is decoded correctly with every iconv library, and the UTF-8 text
     is then converted to the target encoding; the offsets of errors are the offsets in the input.
 */
-class EncodingConvertor : public Transform {
+class EncodingConvertor : public SharedTransform {
 
 public:
    //! creates the convertor

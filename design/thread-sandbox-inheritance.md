@@ -46,6 +46,7 @@ started for an *unrestricted* caller is not in any sandbox's scope, so sandboxed
 | `ThreadPool` workers | **no** (opt out) — each task carries its own capture; the workers count against the creating Program's sandbox (see "The thread limit") | `QTF_NO_SANDBOX_INHERIT`; `ThreadTask` captures per task (`include/qore/intern/ThreadPool.h`) |
 | async I/O controller I/O and callback threads | **no** (opt out) — each operation carries its own capture | `QTF_NO_SANDBOX_INHERIT`; `AsyncIoSandboxContext` per operation (`lib/AsyncIoControllerPriv.cpp`) |
 | `ml` `OnnxSessionPool` async/leader threads | **no** (opt out) — each request/batch carries its own capture | `QTF_NO_SANDBOX_INHERIT`; `QoreSandboxCapture` per request (`modules/ml`) |
+| queue threads of a `DataProviderPipeline` | **the creator's** — the sandbox of the code that created the pipeline, or none; each submission carries its own capture | `SandboxManager::bindCall()` at creation and per submission, `createSystemThreadCall()` for a sandboxed caller that starts a host's pipeline (`qlib/DataProvider/DataProviderPipeline.qc`) |
 
 ### Default inherit, opt-out for shared workers
 

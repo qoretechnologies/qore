@@ -45,7 +45,7 @@
 %requires Swagger >= 2.20
 
 module OpenAiRestClient {
-    version = "1.10";
+    version = "1.14";
     desc = "user module for calling OpenAi REST API services";
     author = "David Nichols <david@qore.org>";
     url = "https://qore.org";
@@ -98,7 +98,7 @@ printf("%Y\n", ans.body);
     @code{.py}
 OpenAiRestClient rest = get_connection("my-openai-connection");
 OpenAiResponseSseStream stream = rest.openResponsesStream({
-    "model": "gpt-4o-mini",
+    "model": "gpt-6-luna",
     "stream": True,
     "input": (
         {
@@ -143,6 +143,47 @@ stream.close();
     client certificates and a pinned certificate, or else the same TLS options from \c provider_options.
 
     @section OpenAiRestClientRelnotes Release Notes
+
+    @subsection OpenAiRestClientv1_14 OpenAiRestClient v1.14
+    - OpenAI's servers for Australia, Canada, India, Japan, Singapore, South Korea, the United Arab Emirates, and the
+      United Kingdom are handled like the ones for the United States and Europe:
+      - a saved connection to one of them with a chat model that OpenAI shuts down uses another one from this version
+        on, as described for version 1.13 below; before, it kept the model
+      - OpenAI processes requests in some of these regions only with certain models: for the United Arab Emirates the
+        connection uses \c "gpt-5.6-luna", and for Australia, India, and Japan \c "gpt-6-luna".  A connection without
+        a chat model uses the same one
+      - requests of a model that reasons use the Responses API there, and the \c prompt_cache_key of a request is sent
+      - to keep a model until OpenAI shuts it down, name it in the step or the request
+
+    @subsection OpenAiRestClientv1_13 OpenAiRestClient v1.13
+    - the default chat model is \c "gpt-6-luna", also of the \c chat-model connection option; OpenAI shuts down the
+      former default, \c "gpt-4o-mini", on 14 January 2027:
+      - <b>existing connections use the new model from this version on</b>, not only from the day on which OpenAI
+        shuts down theirs: a connection to \c api.openai.com, \c us.api.openai.com, or \c eu.api.openai.com (the other
+        regions follow in version 1.14) with the chat model \c "gpt-4o-mini", \c "gpt-4o",
+        \c "gpt-4.1", or \c "gpt-4.1-mini", or with a dated name of one of them that ends on the same day, uses
+        \c "gpt-6-luna" instead.  This is also done if the model was chosen on purpose, as a saved connection does not
+        tell this apart from the former default, and the connection cannot be set back to such a model
+      - to go on using one of these models until OpenAI shuts it down, name it in the step or the request: a model
+        that is named there is used as before
+      - a connection with a model that OpenAI has shut down already uses the replacement that OpenAI names:
+        \c "gpt-5.6-luna" for \c "gpt-4.1-nano", and \c "gpt-5.6-sol" for \c "gpt-4o-2024-05-13".  Any other model
+        of a connection is used as before
+      - the new default model answers in its own way and has another price.  It reasons by default, and reasoning
+        counts as output: a request with a low output limit can turn it off with the reasoning effort \c "none" or a
+        reasoning token budget of zero.  While it reasons, it takes no temperature, and none is sent
+      - requests to OpenAI's own servers use the Responses API unless reasoning is off
+      - for another server with an OpenAI-compatible API, name the model that it has: without one, requests name the
+        new default model, have \c max_completion_tokens instead of \c max_tokens, and have no temperature; function
+        calls need the reasoning effort \c "none", or the \c openai_api provider option \c "responses"
+
+    @subsection OpenAiRestClientv1_12 OpenAiRestClient v1.12
+    - @ref QoreRagUtils::OpenAiEmbedder "OpenAiEmbedder" sends more than 2048 texts, the most that the service takes in
+      one request, in several requests
+
+    @subsection OpenAiRestClientv1_11 OpenAiRestClient v1.11
+    - @ref OpenAiRestClient::OpenAiLlmProvider forwards \c prompt_cache_key to Azure OpenAI v1 chat completions
+      (<a href="https://github.com/qoretechnologies/qore/issues/10325">issue 10325</a>)
 
     @subsection OpenAiRestClientv1_10 OpenAiRestClient v1.10
     - JSON documents of the service are read with at most 224 nesting levels, as \c json_peer_parse_options() of the
@@ -279,7 +320,42 @@ public class OpenAiRestClientBase {
         const DefaultApiVersion = "v1";
 
         #! Default OpenAI chat model
-        const DefaultChatModel = "gpt-4o-mini";
+        const DefaultChatModel = "gpt-6-luna";
+
+        #! Chat models that a saved connection can name and that OpenAI shuts down, with their replacements
+        /** From https://developers.openai.com/api/docs/deprecations, read on 2026-12-28
+
+            @since OpenAiRestClient 1.13
+        */
+        const EndedChatModels = {
+            # these end on 14 January 2027
+            "gpt-4o-mini": DefaultChatModel,
+            "gpt-4o-mini-2024-07-18": DefaultChatModel,
+            "gpt-4o": DefaultChatModel,
+            "gpt-4o-2024-08-06": DefaultChatModel,
+            "gpt-4o-2024-11-20": DefaultChatModel,
+            "gpt-4.1": DefaultChatModel,
+            "gpt-4.1-2025-04-14": DefaultChatModel,
+            "gpt-4.1-mini": DefaultChatModel,
+            "gpt-4.1-mini-2025-04-14": DefaultChatModel,
+            # these ended on 23 October 2026
+            "gpt-4o-2024-05-13": "gpt-5.6-sol",
+            "gpt-4.1-nano": "gpt-5.6-luna",
+            "gpt-4.1-nano-2025-04-14": "gpt-5.6-luna",
+        };
+
+        #! The chat models of the regions in which OpenAI processes requests only with certain models
+        /** The keys are the first parts of the names of OpenAI's servers for the regions.  From
+            https://developers.openai.com/api/docs/guides/data-residency, read on 2026-12-28
+
+            @since OpenAiRestClient 1.14
+        */
+        const RegionalChatModels = {
+            "ae": "gpt-5.6-luna",
+            "au": "gpt-6-luna",
+            "in": "gpt-6-luna",
+            "jp": "gpt-6-luna",
+        };
 
         #! Default embedding model
         const DefaultEmbeddingModel = "text-embedding-3-small";
@@ -290,6 +366,22 @@ public class OpenAiRestClientBase {
             "api": DefaultApiVersion,
             "default_path": "/" + DefaultApiVersion,
         };
+    }
+
+    #! Returns the region of one of OpenAI's own servers
+    /** @param host the name of a server
+
+        @return the first part of the name of a server for a region, such as \c "eu", an empty string for
+        \c api.openai.com, and @ref nothing for a server that is not OpenAI's
+
+        @since OpenAiRestClient 1.14
+    */
+    static *string getServerRegion(*string host) {
+        string name = (host ?? "").lwr();
+        if (name == "api.openai.com") {
+            return "";
+        }
+        return (name =~ x/^([a-z]{2})\.api\.openai\.com$/)[0];
     }
 
     #! returns options for @ref OpenAiRestClient::OpenAiRestClient::constructor()
@@ -423,7 +515,13 @@ public class OpenAiRestConnection inherits RestClient::RestConnection {
                         "selected for chat.\n\n"
                         "Chat models are a separate family from embedding models and cannot "
                         "be used interchangeably."
-                        "\n\nExample values: `gpt-4o-mini` (the default), `gpt-4o`, `o3-mini`",
+                        "\n\nExample values: `gpt-6-luna` (the default), `gpt-6.2-sol`\n\n"
+                        "OpenAI shuts down `gpt-4o`, `gpt-4o-mini`, `gpt-4.1`, and `gpt-4.1-mini` on 14 January 2027. "
+                        "A connection to OpenAI's own servers with one of these uses `gpt-6-luna` already now, even if "
+                        "the model was chosen on purpose. This model reasons before it answers, takes no temperature "
+                        "while it does, and has another price. A model that is named in a step is not changed; it "
+                        "works until OpenAI shuts it down. On the server for the United Arab Emirates "
+                        "(`ae.api.openai.com`), the replacement is `gpt-5.6-luna`.",
                     "type": "string",
                     "default_value": OpenAiRestClientBase::DefaultChatModel,
                 },
@@ -577,6 +675,34 @@ public class OpenAiRestConnection inherits RestClient::RestConnection {
         children_can_support_apis = True;
     }
 
+    #! Checks the options and replaces a chat model that OpenAI shuts down
+    /** Connections are saved with the default values of their options, so a saved connection names a model also if
+        nobody chose it.  See @ref OpenAiRestClientBase::EndedChatModels for the models and their replacements, and
+        @ref OpenAiRestClientBase::RegionalChatModels for the regions that have models of their own; a connection to one
+        of these that names no model uses the same one.
+
+        Only connections to OpenAI's own servers are changed, also with a placeholder address that a connection replaces
+        by OpenAI's own (see @ref isGeneratedUrl()); another server can have a model with such a name.
+
+        @param options the options of the connection
+        @param check_required whether options that are required must be there
+
+        @return the options to use, which are also the ones to save
+
+        @since OpenAiRestClient 1.13
+    */
+    private hash<auto> validateOptions(hash<auto> options, bool check_required = True) {
+        hash<auto> rv = RestConnection::validateOptions(options, check_required);
+        *string region = isGeneratedUrl(url) ? "" : OpenAiRestClientBase::getServerRegion(urlh.host);
+        if (exists region) {
+            *string model = OpenAiRestClientBase::EndedChatModels{rv."chat-model" ?? ""};
+            if (model || !options."chat-model") {
+                rv."chat-model" = OpenAiRestClientBase::RegionalChatModels{region} ?? model ?? rv."chat-model";
+            }
+        }
+        return rv;
+    }
+
     #! returns a @ref OpenAiRestClient object
     /** @param connect if @ref True "True", then the connection is returned already connected
         @param rtopts this connection type does not accept any runtime options, so this parameter is ignored
@@ -626,7 +752,7 @@ public class OpenAiRestClientIo inherits RestClientIo::RestClientIo, OpenAiRestC
         @code{.py}
 OpenAiRestClientIo rest({"url": "https://api.openai.com", "token": api_key, "data": "json"});
 OpenAiResponseSseStreamIo stream = rest.openResponsesStream({
-    "model": "gpt-4o-mini",
+    "model": "gpt-6-luna",
     "stream": True,
     "input": ({"role": "user", "content": "Hello!"},),
 });
@@ -1375,8 +1501,23 @@ public class OpenAiLlmProvider inherits QoreLlmUtils::AbstractLlmProvider, HttpC
         return path + endpoint;
     }
 
+    #! Returns True for an Azure resource host that serves the OpenAI API
+    private bool isAzureOpenAiResource() {
+        return config_h.url =~ /^https:\/\/[a-z0-9-]+\.(openai|cognitiveservices|services\.ai)\.azure\.com(:443)?\//i;
+    }
+
+    #! Whether the endpoint accepts a cache-routing hint, independently of native Responses API selection
+    private bool supportsPromptCacheKey() {
+        return isNativeOpenAiEndpoint() || (getMode() == "http" && isAzureOpenAiResource()
+            && getChatCompletionsPath() == "/openai/v1/chat/completions");
+    }
+
     #! Preserves supported OpenAI wire controls at the generic facade boundary
-    /** @param body_options provider-specific body options to update
+    /** Both ordinary and streaming requests pass a nonempty string \c prompt_cache_key to OpenAI and to
+        Azure resource hosts under \c openai.azure.com, \c cognitiveservices.azure.com or \c services.ai.azure.com
+        at the HTTPS path \c /openai/v1/chat/completions. Other compatible servers may reject this field.
+
+        @param body_options provider-specific body options to update
         @param request the incoming OpenAI-compatible request
     */
     applyOpenAiRequestControls(reference<hash<auto!>> body_options,
@@ -1387,10 +1528,8 @@ public class OpenAiLlmProvider inherits QoreLlmUtils::AbstractLlmProvider, HttpC
                 body_options{key} = request{key};
             }
         }
-        # a cache-routing hint only OpenAI itself defines; another
-        # OpenAI-compatible server may reject the unknown field
         if (request.prompt_cache_key.typeCode() == NT_STRING && request.prompt_cache_key.val()
-                && isNativeOpenAiEndpoint()) {
+                && supportsPromptCacheKey()) {
             body_options.prompt_cache_key = request.prompt_cache_key;
         }
     }
@@ -1398,7 +1537,7 @@ public class OpenAiLlmProvider inherits QoreLlmUtils::AbstractLlmProvider, HttpC
     #! Returns True if this client talks to OpenAI's own API rather than another OpenAI-compatible server
     private bool isNativeOpenAiEndpoint() {
         return getMode() == "http"
-            && config_h.url =~ /^https:\/\/(api|us\.api|eu\.api)\.openai\.com(:443)?(\/|$)/;
+            && config_h.url =~ /^https:\/\/([a-z]{2}\.)?api\.openai\.com(:443)?(\/|$)/i;
     }
 
     hash<QoreLlmUtils::LlmCompletionResult> complete(string system_prompt,
@@ -2830,6 +2969,12 @@ public class OpenAiEmbedder inherits AbstractEmbedder, HttpClientIo::AbstractOwn
 
         #! Backend identifier reported in @c EMBEDDER-MODEL-CONFIG-ERROR
         const Backend = "openai";
+
+        #! The most texts that OpenAI takes in one request
+        /** See https://developers.openai.com/api/reference/resources/embeddings/methods/create; its limit of 300,000
+            tokens in one request is not checked here
+        */
+        const MaxTextsPerRequest = 2048;
     }
 
     private {
@@ -2869,7 +3014,11 @@ public class OpenAiEmbedder inherits AbstractEmbedder, HttpClientIo::AbstractOwn
     }
 
     #! Encodes a batch of texts into vectors
-    /** @param texts input texts
+    /** More than @ref MaxTextsPerRequest texts are sent in several requests, one after the other, which share the time
+        budget of the call (\c retry_timeout, see @ref AbstractEmbedder); if one of them fails, the call fails with its
+        error and returns no vectors
+
+        @param texts input texts
         @param opts optional per-call overrides; recognized keys:
         - \c timeout (\c *timeout) — request timeout
         - \c connect_timeout (\c *timeout) — connection timeout
@@ -2888,17 +3037,28 @@ public class OpenAiEmbedder inherits AbstractEmbedder, HttpClientIo::AbstractOwn
         }
         opts = embedderRequestOptions(config, opts, Backend);
 
-        hash<auto> body = {
+        # all requests of a call have the same parameters
+        hash<auto!> body = {
             "model": model_name,
-            "input": texts,
         };
         if (exists cached_dimension) {
             body.dimensions = cached_dimension;
         }
+        OpenAiRestClient::OpenAiRestClientIo client = pickRestClient(opts);
+        list<list<float>> result = ();
+        for (int i = 0; i < texts.size(); i += MaxTextsPerRequest) {
+            result += encodeRequest(client, body, texts[i .. i + MaxTextsPerRequest - 1], opts);
+        }
+        return result;
+    }
 
+    #! Encodes the texts of one request
+    private list<list<float>> encodeRequest(OpenAiRestClient::OpenAiRestClientIo client, hash<auto> body,
+            list<string> texts, hash<auto> opts) {
         hash<auto> resp;
         try {
-            resp = pickRestClient(opts).restPostWithRetry("/embeddings", body, NOTHING, opts._embedder_retry_policy);
+            resp = client.restPostWithRetry("/embeddings", body + {"input": texts}, NOTHING,
+                opts._embedder_retry_policy);
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err == "REST-RESPONSE-ERROR" && isPermanentEmbedderConfigError(ex)) {
                 throwEmbedderModelConfigError(ex, Backend, model_name);

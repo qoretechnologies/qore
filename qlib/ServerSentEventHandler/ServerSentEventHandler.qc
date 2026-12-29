@@ -89,6 +89,10 @@ public class ServerSentEventHandler inherits HttpServer::AbstractHttpSocketHandl
 
     private {
         #! connection read-write lock
+        /** Each method that uses it holds a reference to it (a local variable whose name ends in \c _pin): the members
+            of a deleted handler are destroyed while another thread can still be in one of its methods, and a lock that
+            is destroyed while it is held raises \c LOCK-ERROR in the thread that deletes the handler.
+        */
         RWLock rwl();
 
         #! The value of the serialization option
@@ -120,6 +124,8 @@ public class ServerSentEventHandler inherits HttpServer::AbstractHttpSocketHandl
     }
 
     private:internal {
+        #! False if the object has the getHeartbeatMessage() of this class: its fixed message needs no handler thread
+        bool makes_heartbeat_msg = True;
     }
 
     #! Create the object optionally with the given @ref HttpServer::AbstractAuthenticator "AbstractAuthenticator"
@@ -144,7 +150,8 @@ public class ServerSentEventHandler inherits HttpServer::AbstractHttpSocketHandl
         - \c asyncapi_channel: the AsyncAPI channel name to use with \c asyncapi or \c validator; required when
           either validation option is configured
         - \c max_queue_size: the maximum number of events queued for a connection by this handler before the client
-          is dropped; \c 0 (the default) means no limit (see @ref setMaxQueueSize())
+          is dropped; \c 0 (the default) means no limit (see @ref setMaxQueueSize()); has no effect on HTTP/2, where
+          the events are bounded in bytes only (see \c sse_max_buffer_size)
         - \c sse_max_buffer_size: the bound in bytes of the data held for the client of each stream of this handler;
           overrides the \c sse_max_buffer_size option of the listener (see @ref setSseMaxBufferSize())
 
@@ -195,7 +202,9 @@ public class ServerSentEventHandler inherits HttpServer::AbstractHttpSocketHandl
     }
 
     #! sets the maximum per-connection outbound event queue size before a slow client is dropped (0 = unlimited)
-    /** @param size the maximum number of queued events; \c 0 disables the limit
+    /** The limit has no effect on HTTP/2, where the events are bounded in bytes only (see @ref setSseMaxBufferSize()).
+
+        @param size the maximum number of queued events; \c 0 disables the limit
 
         @throw SERVERSENTEVENTHANDLER-OPTION-ERROR the value is negative
 
@@ -286,8 +295,9 @@ public class ServerSentEventHandler inherits HttpServer::AbstractHttpSocketHandl
     /**
     */
     *list<string> getConnectionIds() {
-        rwl.readLock();
-        on_exit rwl.readUnlock();
+        RWLock rwl_pin = rwl;
+        rwl_pin.readLock();
+        on_exit rwl_pin.readUnlock();
         return keys ch;
     }
 
@@ -311,8 +321,9 @@ public class ServerSentEventHandler inherits HttpServer::AbstractHttpSocketHandl
     private:internal deregisterConnectionDeferred(string cid) {
         *ServerSentEventConnection conn;
         {
-            rwl.writeLock();
-            on_exit rwl.writeUnlock();
+            RWLock rwl_pin = rwl;
+            rwl_pin.writeLock();
+            on_exit rwl_pin.writeUnlock();
             conn = removeConnectionLocked(cid);
         }
         if (!conn) {
@@ -390,7 +401,7 @@ public class ServerSentEventHandler inherits HttpServer::AbstractHttpSocketHandl
         # Create and register the connection
         ServerSentEventConnection conn = createConnectionIntern(sock, cx, hdr, cid);
         conn.setAsyncPollOp(poll_op);
-        poll_op.setHeartbeatMessageCallback(getHeartbeatMessageCallback(conn));
+        poll_op.setHeartbeatMessageCallback(makes_heartbeat_msg ? getHeartbeatMessageCallback(conn) : NOTHING);
 
         registerAndInvokeHooks(conn, cid, hdr);
 
@@ -428,7 +439,7 @@ public class ServerSentEventHandler inherits HttpServer::AbstractHttpSocketHandl
 
         ServerSentEventConnection conn = createConnectionIntern(sock, cx, hdr, cid);
         conn.setAsyncSseConnection(sse_conn);
-        sse_conn.setHeartbeatMessageCallback(getHeartbeatMessageCallback(conn));
+        sse_conn.setHeartbeatMessageCallback(makes_heartbeat_msg ? getHeartbeatMessageCallback(conn) : NOTHING);
 
         registerAndInvokeHooks(conn, cid, hdr);
     }
@@ -467,7 +478,7 @@ public class ServerSentEventHandler inherits HttpServer::AbstractHttpSocketHandl
 
         ServerSentEventConnection conn = createConnectionIntern(sock, cx, hdr, cid);
         conn.setAsyncSseConnection(sse_stream);
-        sse_stream.setHeartbeatMessageCallback(getHeartbeatMessageCallback(conn));
+        sse_stream.setHeartbeatMessageCallback(makes_heartbeat_msg ? getHeartbeatMessageCallback(conn) : NOTHING);
 
         registerAndInvokeHooks(conn, cid, hdr);
 
@@ -509,7 +520,7 @@ public class ServerSentEventHandler inherits HttpServer::AbstractHttpSocketHandl
 
         ServerSentEventConnection conn = createConnectionIntern(sock, cx, hdr, cid);
         conn.setAsyncSseConnection(sse_stream);
-        sse_stream.setHeartbeatMessageCallback(getHeartbeatMessageCallback(conn));
+        sse_stream.setHeartbeatMessageCallback(makes_heartbeat_msg ? getHeartbeatMessageCallback(conn) : NOTHING);
 
         registerAndInvokeHooks(conn, cid, hdr);
 
@@ -542,8 +553,9 @@ public class ServerSentEventHandler inherits HttpServer::AbstractHttpSocketHandl
         }
 
         {
-            rwl.writeLock();
-            on_exit rwl.writeUnlock();
+            RWLock rwl_pin = rwl;
+            rwl_pin.writeLock();
+            on_exit rwl_pin.writeUnlock();
             registerNewConnectionIntern(cid, conn);
         }
 
@@ -557,8 +569,9 @@ public class ServerSentEventHandler inherits HttpServer::AbstractHttpSocketHandl
             logError("Exception registering ServerSentEvent connection: %s", log_get_masked_exception_string(ex));
             # a cancelled thread gets no lock: without the deferral the connection would stay in the handler
             defer_thread_cancel(sub () {
-                rwl.writeLock();
-                on_exit rwl.writeUnlock();
+                RWLock rwl_pin = rwl;
+                rwl_pin.writeLock();
+                on_exit rwl_pin.writeUnlock();
                 removeConnectionLocked(cid);
             });
             rethrow;
@@ -671,8 +684,9 @@ public class ServerSentEventHandler inherits HttpServer::AbstractHttpSocketHandl
         list<ServerSentEventConnection> conns();
         list<string> ids();
         {
-            rwl.readLock();
-            on_exit rwl.readUnlock();
+            RWLock rwl_pin = rwl;
+            rwl_pin.readLock();
+            on_exit rwl_pin.readUnlock();
             foreach hash<auto> h in (ch.pairIterator()) {
                 if (debug) {
                     ids += h.key;
@@ -769,8 +783,9 @@ public class ServerSentEventHandler inherits HttpServer::AbstractHttpSocketHandl
     sendOne(softstring id, hash<SseMessageInfo> msg) {
         ServerSentEventConnection conn;
         {
-            rwl.readLock();
-            on_exit rwl.readUnlock();
+            RWLock rwl_pin = rwl;
+            rwl_pin.readLock();
+            on_exit rwl_pin.readUnlock();
 
             if (!exists ch{id})
                 throw "SERVERSENTEVENT-CONNECTION-ERROR", sprintf("connection %y does not exist (valid "
@@ -788,8 +803,9 @@ public class ServerSentEventHandler inherits HttpServer::AbstractHttpSocketHandl
 
     #! stop given connection ID
     stopOne(softstring id) {
-        rwl.readLock();
-        on_exit rwl.readUnlock();
+        RWLock rwl_pin = rwl;
+        rwl_pin.readLock();
+        on_exit rwl_pin.readUnlock();
 
         if (!exists ch{id})
             throw "SERVERSENTEVENT-CONNECTION-ERROR", sprintf("connection %y does not exist (valid connections: %y)",
@@ -822,8 +838,10 @@ public class ServerSentEventHandler inherits HttpServer::AbstractHttpSocketHandl
     /** A subclass can override this method to generate the heartbeat messages of a connection, ex: a JSON-RPC
         request in a \c data event, as the heartbeat of an MCP server.  It is called for each heartbeat of each
         connection on every transport (HTTP/1.x, HTTP/2 and HTTP/3), when the heartbeat interval (see
-        @ref setHeartbeat()) has passed with no event sent, on the thread of the I/O controller that sends the
-        heartbeat, with no lock of the stream held; it can therefore use the connection.
+        @ref setHeartbeat()) has passed with no event sent, on a thread of the handler pool of the server, with no
+        lock of the stream held; it can therefore use the connection.  Only one call runs at a time for a connection:
+        if it does not return in time, or no handler thread is free, the message of the \c heartbeat_msg option is sent
+        (see @ref HttpServerAsyncIo::AbstractSseConnection::setHeartbeatMessageCallback()).
 
         The message is sent as it is returned, in UTF-8 (a message in another encoding is converted): it is any text
         of an event stream, and is not required to be a comment as the \c heartbeat_msg option is, so that the
@@ -876,6 +894,12 @@ public class ServerSentEventHandler inherits HttpServer::AbstractHttpSocketHandl
 
     #! Common constructor initialization
     private constructorInit(*hash<auto> opts) {
+        try {
+            makes_heartbeat_msg = !Class::getClass(self).findNormalMethod("getHeartbeatMessage").method.getClass()
+                .isEqual(Class::forName("ServerSentEventHandler::ServerSentEventHandler"));
+        } catch (hash<ExceptionInfo> ex) {
+            # the method is called then
+        }
         *string asyncapi_url;
         foreach hash<auto> h in (opts.pairIterator()) {
             switch (h.key) {

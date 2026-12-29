@@ -110,13 +110,14 @@ public class Http2ClientStreamHandle inherits HttpClientStreamHandle {
     #! Protocol-specific async request submission — returns {stream_id, future}
     hash<auto> submitAsyncImpl(string method, string path, *hash<auto> headers,
             *data body) {
-        return conn.submitRequest(method, path, headers, body);
+        return conn.submitRequest(method, path, headers, body, False, \request_sent);
     }
 
     #! Protocol-specific async submission with EventNotifier signaling
     hash<auto> submitAsyncWithNotifierImpl(string method, string path, *hash<auto> headers,
             *data body, EventNotifier notifier) {
-        return conn.submitRequestWithNotifier(method, path, headers, body, notifier);
+        return conn.submitRequestWithNotifier(method, path, headers, body, notifier,
+            \request_sent);
     }
 
     #! Returns True; HTTP/2 supports streaming (WebSocket, SSE)
@@ -163,6 +164,7 @@ public class Http2ClientStreamHandle inherits HttpClientStreamHandle {
             }
             state = HttpClientStreamState::Open;
             submitting = True;
+            request_sent = False;
             streaming = True;
             request_body_streaming = body_streaming;
             data_channel = new Channel(-1);
@@ -227,8 +229,10 @@ public class Http2ClientStreamHandle inherits HttpClientStreamHandle {
         callBeforeSubmitHookIfSet();
         bool cancelled;
         try {
+            checkTls();
             cancelled = recordSubmittedStream(h2conn.submitRequestStreaming(method, path, headers, body,
-                data_channel, body_streaming, notifier, sse_install_eligible));
+                data_channel, body_streaming, notifier, sse_install_eligible,
+                \request_sent));
             @assert(stream_id >= 0);
         } catch (hash<ExceptionInfo> ex) {
             # before the lock, which raises an interrupt again
@@ -272,6 +276,7 @@ public class Http2ClientStreamHandle inherits HttpClientStreamHandle {
             }
             state = HttpClientStreamState::Open;
             submitting = True;
+            request_sent = False;
             streaming = True;
         }
         # the submission ends with this call, whatever its result (see cancel())
@@ -319,7 +324,9 @@ public class Http2ClientStreamHandle inherits HttpClientStreamHandle {
 
         bool cancelled;
         try {
-            cancelled = recordSubmittedStream(h2conn.submitRequestSse(method, path, headers, body, queue, notifier));
+            checkTls();
+            cancelled = recordSubmittedStream(h2conn.submitRequestSse(method, path, headers, body, queue, notifier,
+                \request_sent));
             @assert(stream_id >= 0);
         } catch (hash<ExceptionInfo> ex) {
             # before the lock, which raises an interrupt again
@@ -341,7 +348,8 @@ public class Http2ClientStreamHandle inherits HttpClientStreamHandle {
     /** @param timeout_ms timeout for waiting for data
 
         @return the data received, NOTHING on timeout (never for a stream that has ended), or a hash with key
-        "end_stream" set to True when the stream is complete
+        "end_stream" set to True when the stream is complete, which also has the status and the headers of a response
+        that ends with its headers
 
         @throw HTTPCLIENT-STATE-ERROR if not in streaming mode
         @throw HTTPCLIENT-STREAM-CLOSED if the stream is closed and no data is queued, including a read made after the
@@ -430,9 +438,12 @@ public class Http2ClientStreamHandle inherits HttpClientStreamHandle {
                 {
                     AutoLock al(lock);
                     # a response can have a status without any header field (qore#9738)
-                    if ((rv.status_code || rv.headers) && state == HttpClientStreamState::Open) {
-                        state = HttpClientStreamState::HeadersReceived;
+                    if (first_response && (rv.status_code || rv.headers)) {
+                        # also after a cancel, so that the status of a later event is not taken for the first one
                         response = rv;
+                        if (state == HttpClientStreamState::Open) {
+                            state = HttpClientStreamState::HeadersReceived;
+                        }
                     }
                     if (rv.body && state < HttpClientStreamState::Complete) {
                         state = HttpClientStreamState::ReceivingBody;
@@ -454,26 +465,33 @@ public class Http2ClientStreamHandle inherits HttpClientStreamHandle {
                         }
                     }
                 }
-                # Coalesced response metadata + first body chunk WITHOUT
-                # end_stream (the WebSocket extended-CONNECT case): deliver the
-                # response hash as a standalone event so the handshake can
-                # validate the status code, and defer the body to the next
-                # readData() call.  See getCoalescedDeferredBody() for the gating.
+                # Coalesced response metadata + first body chunk (the WebSocket
+                # extended-CONNECT case): deliver the response hash as a
+                # standalone event so the handshake can validate the status
+                # code, and defer the body to the next readData() call.  The
+                # end of the stream is an event of its own here (see
+                # deliverResponse() in the client poll operation); an event
+                # with a body and the end is handled above and here only as a
+                # safeguard.
                 *data coalesced_body = getCoalescedDeferredBody(rv, first_response);
                 if (exists coalesced_body) {
                     {
                         AutoLock al(lock);
                         pending_body = coalesced_body;
                     }
-                    return rv - "body";
+                    return rv - ("body", "end_stream");
                 }
                 # Return body data extracted from the hash
                 if (rv.body) {
                     return rv.body;
                 }
-                # Return end_stream sentinel
+                # Return the end of the stream; a response without a body can end with its headers, and the status
+                # and the headers are returned with the end then.  The status in a later event is the one of the
+                # headers event, which was returned already
                 if (rv.end_stream) {
-                    return returnStreamEnd({"end_stream": True});
+                    return returnStreamEnd(first_response && (rv.status_code || rv.headers)
+                        ? rv
+                        : {"end_stream": True});
                 }
                 # Headers-only or other metadata — return the hash as-is
                 # (callers handle unknown hashes by skipping them)
@@ -838,6 +856,18 @@ public class Http2ClientStreamHandle inherits HttpClientStreamHandle {
             sid = stream_id;
         }
         return exists sid ? h2conn.getStreamLastDataUs(sid) : 0;
+    }
+
+    #! @see HttpClientStreamHandle::isIdle()
+    bool isIdle(int since_us, int idle_us) {
+        *int sid;
+        {
+            AutoLock al(lock);
+            sid = stream_id;
+        }
+        return exists sid
+            ? h2conn.isStreamIdle(sid, since_us, idle_us)
+            : HttpClientStreamHandle::isIdle(since_us, idle_us);
     }
 
 }

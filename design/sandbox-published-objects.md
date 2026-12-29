@@ -284,7 +284,13 @@ object that a published value reaches must be frozen (shared) or a constant of t
   a stop by a limit or a cancellation, an object that is not frozen in a strict publication or the check of a
   published value (code 14, qore#8992)
 - `SANDBOX-REGISTRATION-BUSY`: a lock that another thread holds (decision code 7; marking failures `QRMR_BUSY`,
-  `QRMR_PRIVATE_DATA_BUSY`, `QRMR_CONCURRENT`); retryable
+  `QRMR_PRIVATE_DATA_BUSY`, `QRMR_CONCURRENT`); retryable.  The setters of the async I/O loggers
+  (`qore_publish_async_io_logger()`) publish with `wait_locks` (`QorePublication::wait_locks`): for code that no
+  sandbox governs, the walks then wait for the locks of objects and captured variables, as those of a registration
+  do, because a logger's appenders are locked for each line that other threads log.  This cannot deadlock: no Qore
+  code runs with such a lock held, except that of an iterator whose values a store puts into a list (qore#9672), and
+  the setters hold none.  Locks of private data are only tried, as a class can hold one while it runs Qore code
+  (qore#9880)
 
 A refusal after the marking walk started leaves registered (possibly pending) marks on the publisher's objects: the
 #7882 over-mark. Objects and call references that the publication refuses itself are never marked or followed, also
@@ -315,6 +321,26 @@ under an isolation domain; the classes are set only once (`publication_set`), an
 change the classes, also not after a refused or busy commit; for a value that governed code created
 (`created_by_sandboxed`) only the code of the creating Program (`creator_pgm_id`) sets them, so trusted code of another
 Program cannot set them first and lock the creator out.
+
+## Pause after a failed build (`lib/QoreLazyShared.cpp`)
+
+The lazy values and maps of library code are shared by the process, and a build that fails is repeated by the next
+caller. So that the code of a sandbox cannot have trusted code run such a build as often as it calls, `getIntern()`
+keeps the error code and the description of a failed process-shared build in `QoreLazySharedBase::failures`
+(`keepFailure()`) and raises them again to callers that a sandbox governs (`qore_caller_is_sandboxed()`) until the pause
+ends (`raiseKeptFailure()`): 1 second, doubled by each failure that follows, at most 10 seconds. The host always builds.
+Errors that the state of the calling code can cause (`lazy_shared_failure_of_caller()`: interrupts, limits, cycles,
+busy locks; and a walk of the build that the caller's state stopped, of the check of the value, of its publication or
+of the builder itself, which `qore_value_check_stops()` counts, as its error has the code of a refusal) are not kept,
+so one tenant's limit never pauses the others. A builder that turns such an error into one of its own hides the cause,
+so it lets them through.
+
+The callers of a map give the keys, and the memory of the kept failures is charged to no sandbox, so it is limited: at
+most 256 failures (the one whose pause ends first makes room), the digest of a key of more than 64 bytes, 128 bytes of
+the error code and 1024 of the description. A build that succeeds removes the failure, and a new failure removes those
+whose pause ended 10 seconds ago or earlier (until then, the next failure of the key doubles its pause). The
+description tells neither when the build failed nor when the pause ends, which would tell one tenant about the calls of
+another (qore#7002).
 
 ## Obligation of trusted code
 
@@ -645,6 +671,14 @@ busy).
   - the reader waits for the worker's job (`runOnWorker()`); a reader that is loading a module cannot wait (the module
     cannot be loaded by another thread meanwhile) and is refused with `DATA-PROVIDER-LAZY-INIT-ERROR`, and the
     registration stays pending for the next reader;
+  - code that may not publish what it builds and that a worker's registration or callback calls is a reader as any
+    other, although it is on the worker's thread (qore#8407, qore#8970).  It does not queue its job, which could wait
+    for this worker: `runOnWorker()` starts a host thread for this job only (`startHostThread()`), which no sandbox governs and
+    which runs it as a worker does.  The host thread's ID (`lazy_job_running`) and then the reader's wait for the job
+    (`init_waits`) are recorded after the thread started and before it gets the job, so that the cycle checks
+    (`waitReaches()`, `keyJobWaitsFor()`) never see a wait for a job that no thread runs, and find the host thread by
+    its job also when the reader ended its wait.  If the thread cannot start, the reader gets
+    `DATA-PROVIDER-LAZY-INIT-ERROR` and the registration stays pending;
   - nothing sticks because of the reader: a registration that fails by itself fails as it does for every reader (as
     before #8245: it is removed, and its error is retained, see `reportInitializationFailure()` and
     `getInitializationFailures()`), as the worker runs it as trusted code; a transient failure (the reader's thread

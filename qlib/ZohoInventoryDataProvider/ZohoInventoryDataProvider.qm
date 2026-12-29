@@ -30,7 +30,7 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.27
+%requires(reexport) DataProvider >= 3.67
 %requires(reexport) ZohoInventoryRestClient
 %requires json
 %requires Logger >= 1.12
@@ -38,7 +38,7 @@
 module ZohoInventoryDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.5";
+    version = "1.7";
     desc = "User module providing a data provider API for Zoho Inventory";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -142,58 +142,9 @@ module ZohoInventoryDataProvider {
             "short_desc": "Create a new contact",
             "desc": "Create a new contact in Zoho Inventory",
             "action_code": DPAT_API,
-            "options": {
-                "organization_id": <ActionOptionInfo>{
-                    "display_name": "Organization",
-                    "short_desc": "Zoho Inventory organization",
-                    "type": AbstractDataProviderTypeMap."string",
-                    "required": True,
-                    "preselected": True,
-                    "ref_data": "organizations",
-                },
-                "contact_name": <ActionOptionInfo>{
-                    "display_name": "Contact name",
-                    "short_desc": "Name of the contact",
-                    "type": AbstractDataProviderTypeMap."string",
-                    "required": True,
-                },
-                "company_name": <ActionOptionInfo>{
-                    "display_name": "Company name",
-                    "short_desc": "Company name for the contact",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-                "contact_type": <ActionOptionInfo>{
-                    "display_name": "Contact type",
-                    "short_desc": "Type of contact",
-                    "type": AbstractDataProviderTypeMap."*string",
-                    "desc": "The type of contact",
-                    "allowed_values": (
-                        <AllowedValueInfo>{"value": "customer", "desc": "Customer contact"},
-                        <AllowedValueInfo>{"value": "vendor", "desc": "Vendor contact"},
-                    ),
-                },
-                "payment_terms": <ActionOptionInfo>{
-                    "display_name": "Payment terms",
-                    "short_desc": "Payment terms in days",
-                    "type": AbstractDataProviderTypeMap."*int",
-                },
-                "currency_id": <ActionOptionInfo>{
-                    "display_name": "Currency",
-                    "short_desc": "Currency for the contact",
-                    "type": AbstractDataProviderTypeMap."*string",
-                    "ref_data": "currencies",
-                },
-                "website": <ActionOptionInfo>{
-                    "display_name": "Website",
-                    "short_desc": "Website URL of the contact",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-                "notes": <ActionOptionInfo>{
-                    "display_name": "Notes",
-                    "short_desc": "Notes about the contact",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-            },
+            "options": ZohoInventoryDataProviderBase::getActionOptions(
+                ZohoInventoryCreateContactRequestDataType::Fields
+            ),
             "output_type": new ZohoInventoryContactDataType(),
         };
 
@@ -216,6 +167,8 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "contact_id": <ActionOptionInfo>{
                     "display_name": "Contact",
@@ -224,6 +177,7 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "contacts",
+                    "depends_on": ("organization_id",),
                 },
             },
             "output_type": new ZohoInventoryContactDataType(),
@@ -237,61 +191,14 @@ module ZohoInventoryDataProvider {
             "groups": "Contacts",
             "display_name": "Update contact",
             "short_desc": "Update an existing contact",
-            "desc": "Update an existing contact in Zoho Inventory",
+            "desc": "Update an existing contact in Zoho Inventory. "
+                "An option without a value is not sent, so an update leaves that field as it is. "
+                "An empty text and an empty list are sent; an empty number is not. "
+                "The documentation of the API names the contact name as required.",
             "action_code": DPAT_API,
-            "options": {
-                "organization_id": <ActionOptionInfo>{
-                    "display_name": "Organization",
-                    "short_desc": "Zoho Inventory organization",
-                    "type": AbstractDataProviderTypeMap."string",
-                    "required": True,
-                    "preselected": True,
-                    "ref_data": "organizations",
-                },
-                "contact_id": <ActionOptionInfo>{
-                    "display_name": "Contact",
-                    "short_desc": "The contact to update",
-                    "type": AbstractDataProviderTypeMap."string",
-                    "required": True,
-                    "preselected": True,
-                    "ref_data": "contacts",
-                },
-                "contact_name": <ActionOptionInfo>{
-                    "display_name": "Contact name",
-                    "short_desc": "Name of the contact",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-                "company_name": <ActionOptionInfo>{
-                    "display_name": "Company name",
-                    "short_desc": "Company name for the contact",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-                "contact_type": <ActionOptionInfo>{
-                    "display_name": "Contact type",
-                    "short_desc": "Type of contact",
-                    "type": AbstractDataProviderTypeMap."*string",
-                    "desc": "The type of contact",
-                    "allowed_values": (
-                        <AllowedValueInfo>{"value": "customer", "desc": "Customer contact"},
-                        <AllowedValueInfo>{"value": "vendor", "desc": "Vendor contact"},
-                    ),
-                },
-                "payment_terms": <ActionOptionInfo>{
-                    "display_name": "Payment terms",
-                    "short_desc": "Payment terms in days",
-                    "type": AbstractDataProviderTypeMap."*int",
-                },
-                "website": <ActionOptionInfo>{
-                    "display_name": "Website",
-                    "short_desc": "Website URL of the contact",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-                "notes": <ActionOptionInfo>{
-                    "display_name": "Notes",
-                    "short_desc": "Notes about the contact",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-            },
+            "options": ZohoInventoryDataProviderBase::getActionOptions(
+                ZohoInventoryUpdateContactRequestDataType::Fields
+            ),
             "output_type": new ZohoInventoryContactDataType(),
         };
 
@@ -313,6 +220,8 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "contact_id": <ActionOptionInfo>{
                     "display_name": "Contact",
@@ -321,6 +230,7 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "contacts",
+                    "depends_on": ("organization_id",),
                 },
             },
             "output_type": new ZohoInventoryDeleteResponseDataType(),
@@ -344,6 +254,8 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "contact_id": <ActionOptionInfo>{
                     "display_name": "Contact",
@@ -352,6 +264,7 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "contacts",
+                    "depends_on": ("organization_id",),
                 },
                 "active": <ActionOptionInfo>{
                     "display_name": "Active",
@@ -384,6 +297,8 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "contact_id": <ActionOptionInfo>{
                     "display_name": "Contact",
@@ -392,6 +307,7 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "contacts",
+                    "depends_on": ("organization_id",),
                 },
             },
         };
@@ -406,50 +322,9 @@ module ZohoInventoryDataProvider {
             "short_desc": "Create a new contact person",
             "desc": "Create a new contact person for a contact in Zoho Inventory",
             "action_code": DPAT_API,
-            "options": {
-                "organization_id": <ActionOptionInfo>{
-                    "display_name": "Organization",
-                    "short_desc": "Zoho Inventory organization",
-                    "type": AbstractDataProviderTypeMap."string",
-                    "required": True,
-                    "preselected": True,
-                    "ref_data": "organizations",
-                },
-                "contact_id": <ActionOptionInfo>{
-                    "display_name": "Contact",
-                    "short_desc": "The parent contact",
-                    "type": AbstractDataProviderTypeMap."string",
-                    "required": True,
-                    "preselected": True,
-                    "ref_data": "contacts",
-                },
-                "first_name": <ActionOptionInfo>{
-                    "display_name": "First name",
-                    "short_desc": "First name of the contact person",
-                    "type": AbstractDataProviderTypeMap."string",
-                    "required": True,
-                },
-                "last_name": <ActionOptionInfo>{
-                    "display_name": "Last name",
-                    "short_desc": "Last name of the contact person",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-                "email": <ActionOptionInfo>{
-                    "display_name": "Email",
-                    "short_desc": "Email address",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-                "phone": <ActionOptionInfo>{
-                    "display_name": "Phone",
-                    "short_desc": "Phone number",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-                "designation": <ActionOptionInfo>{
-                    "display_name": "Designation",
-                    "short_desc": "Job title or designation",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-            },
+            "options": ZohoInventoryDataProviderBase::getActionOptions(
+                ZohoInventoryCreateContactPersonRequestDataType::Fields
+            ),
             "output_type": new ZohoInventoryContactPersonDataType(),
         };
 
@@ -472,6 +347,8 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "contact_id": <ActionOptionInfo>{
                     "display_name": "Contact",
@@ -480,6 +357,7 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "contacts",
+                    "depends_on": ("organization_id",),
                 },
                 "contact_person_id": <ActionOptionInfo>{
                     "display_name": "Contact person",
@@ -487,6 +365,7 @@ module ZohoInventoryDataProvider {
                     "type": AbstractDataProviderTypeMap."string",
                     "required": True,
                     "ref_data": "contact_persons",
+                    "depends_on": ("organization_id",),
                 },
             },
             "output_type": new ZohoInventoryContactPersonDataType(),
@@ -500,50 +379,12 @@ module ZohoInventoryDataProvider {
             "groups": "Contact Persons",
             "display_name": "Update contact person",
             "short_desc": "Update an existing contact person",
-            "desc": "Update an existing contact person in Zoho Inventory",
+            "desc": "Update an existing contact person in Zoho Inventory. "
+                "An option without a value is not sent, so an update does not clear a field.",
             "action_code": DPAT_API,
-            "options": {
-                "organization_id": <ActionOptionInfo>{
-                    "display_name": "Organization",
-                    "short_desc": "Zoho Inventory organization",
-                    "type": AbstractDataProviderTypeMap."string",
-                    "required": True,
-                    "preselected": True,
-                    "ref_data": "organizations",
-                },
-                "contact_person_id": <ActionOptionInfo>{
-                    "display_name": "Contact person",
-                    "short_desc": "The contact person to update",
-                    "type": AbstractDataProviderTypeMap."string",
-                    "required": True,
-                    "ref_data": "contact_persons",
-                },
-                "first_name": <ActionOptionInfo>{
-                    "display_name": "First name",
-                    "short_desc": "First name of the contact person",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-                "last_name": <ActionOptionInfo>{
-                    "display_name": "Last name",
-                    "short_desc": "Last name of the contact person",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-                "email": <ActionOptionInfo>{
-                    "display_name": "Email",
-                    "short_desc": "Email address",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-                "phone": <ActionOptionInfo>{
-                    "display_name": "Phone",
-                    "short_desc": "Phone number",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-                "designation": <ActionOptionInfo>{
-                    "display_name": "Designation",
-                    "short_desc": "Job title or designation",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-            },
+            "options": ZohoInventoryDataProviderBase::getActionOptions(
+                ZohoInventoryUpdateContactPersonRequestDataType::Fields
+            ),
             "output_type": new ZohoInventoryContactPersonDataType(),
         };
 
@@ -565,6 +406,8 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "contact_person_id": <ActionOptionInfo>{
                     "display_name": "Contact person",
@@ -572,6 +415,7 @@ module ZohoInventoryDataProvider {
                     "type": AbstractDataProviderTypeMap."string",
                     "required": True,
                     "ref_data": "contact_persons",
+                    "depends_on": ("organization_id",),
                 },
             },
             "output_type": new ZohoInventoryDeleteResponseDataType(),
@@ -595,6 +439,8 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "contact_person_id": <ActionOptionInfo>{
                     "display_name": "Contact person",
@@ -602,6 +448,7 @@ module ZohoInventoryDataProvider {
                     "type": AbstractDataProviderTypeMap."string",
                     "required": True,
                     "ref_data": "contact_persons",
+                    "depends_on": ("organization_id",),
                 },
             },
             "output_type": new ZohoInventoryDeleteResponseDataType(),
@@ -663,75 +510,9 @@ module ZohoInventoryDataProvider {
             "short_desc": "Create a new item",
             "desc": "Create a new item in Zoho Inventory",
             "action_code": DPAT_API,
-            "options": {
-                "organization_id": <ActionOptionInfo>{
-                    "display_name": "Organization",
-                    "short_desc": "Zoho Inventory organization",
-                    "type": AbstractDataProviderTypeMap."string",
-                    "required": True,
-                    "preselected": True,
-                    "ref_data": "organizations",
-                },
-                "name": <ActionOptionInfo>{
-                    "display_name": "Name",
-                    "short_desc": "Item name",
-                    "type": AbstractDataProviderTypeMap."string",
-                    "required": True,
-                },
-                "rate": <ActionOptionInfo>{
-                    "display_name": "Rate",
-                    "short_desc": "Selling price of the item",
-                    "type": AbstractDataProviderTypeMap."float",
-                    "required": True,
-                },
-                "description": <ActionOptionInfo>{
-                    "display_name": "Description",
-                    "short_desc": "Item description",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-                "sku": <ActionOptionInfo>{
-                    "display_name": "SKU",
-                    "short_desc": "Stock keeping unit",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-                "unit": <ActionOptionInfo>{
-                    "display_name": "Unit",
-                    "short_desc": "Unit of measurement",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-                "item_type": <ActionOptionInfo>{
-                    "display_name": "Item type",
-                    "short_desc": "Type of item",
-                    "type": AbstractDataProviderTypeMap."*string",
-                    "desc": "The type of the item",
-                    "allowed_values": (
-                        <AllowedValueInfo>{"value": "inventory", "desc": "Inventory item"},
-                        <AllowedValueInfo>{"value": "sales", "desc": "Sales item"},
-                        <AllowedValueInfo>{"value": "purchases", "desc": "Purchase item"},
-                        <AllowedValueInfo>{"value": "sales_and_purchases", "desc": "Sales and purchase item"},
-                    ),
-                },
-                "purchase_rate": <ActionOptionInfo>{
-                    "display_name": "Purchase rate",
-                    "short_desc": "Cost price of the item",
-                    "type": AbstractDataProviderTypeMap."*float",
-                },
-                "account_id": <ActionOptionInfo>{
-                    "display_name": "Sales account",
-                    "short_desc": "Sales account",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-                "purchase_account_id": <ActionOptionInfo>{
-                    "display_name": "Purchase account",
-                    "short_desc": "Purchase account",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-                "inventory_account_id": <ActionOptionInfo>{
-                    "display_name": "Inventory account",
-                    "short_desc": "Inventory account",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-            },
+            "options": ZohoInventoryDataProviderBase::getActionOptions(
+                ZohoInventoryCreateItemRequestDataType::Fields
+            ),
             "output_type": new ZohoInventoryItemDataType(),
         };
 
@@ -754,6 +535,8 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "item_id": <ActionOptionInfo>{
                     "display_name": "Item",
@@ -762,6 +545,7 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "items",
+                    "depends_on": ("organization_id",),
                 },
             },
             "output_type": new ZohoInventoryItemDataType(),
@@ -775,56 +559,14 @@ module ZohoInventoryDataProvider {
             "groups": "Items",
             "display_name": "Update item",
             "short_desc": "Update an existing item",
-            "desc": "Update an existing item in Zoho Inventory",
+            "desc": "Update an existing item in Zoho Inventory. "
+                "An option without a value is not sent, so an update leaves that field as it is. "
+                "An empty text and an empty list are sent; an empty number is not. "
+                "The documentation of the API names the name as required.",
             "action_code": DPAT_API,
-            "options": {
-                "organization_id": <ActionOptionInfo>{
-                    "display_name": "Organization",
-                    "short_desc": "Zoho Inventory organization",
-                    "type": AbstractDataProviderTypeMap."string",
-                    "required": True,
-                    "preselected": True,
-                    "ref_data": "organizations",
-                },
-                "item_id": <ActionOptionInfo>{
-                    "display_name": "Item",
-                    "short_desc": "The item to update",
-                    "type": AbstractDataProviderTypeMap."string",
-                    "required": True,
-                    "preselected": True,
-                    "ref_data": "items",
-                },
-                "name": <ActionOptionInfo>{
-                    "display_name": "Name",
-                    "short_desc": "Item name",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-                "rate": <ActionOptionInfo>{
-                    "display_name": "Rate",
-                    "short_desc": "Selling price of the item",
-                    "type": AbstractDataProviderTypeMap."*float",
-                },
-                "description": <ActionOptionInfo>{
-                    "display_name": "Description",
-                    "short_desc": "Item description",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-                "sku": <ActionOptionInfo>{
-                    "display_name": "SKU",
-                    "short_desc": "Stock keeping unit",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-                "unit": <ActionOptionInfo>{
-                    "display_name": "Unit",
-                    "short_desc": "Unit of measurement",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-                "purchase_rate": <ActionOptionInfo>{
-                    "display_name": "Purchase rate",
-                    "short_desc": "Cost price of the item",
-                    "type": AbstractDataProviderTypeMap."*float",
-                },
-            },
+            "options": ZohoInventoryDataProviderBase::getActionOptions(
+                ZohoInventoryUpdateItemRequestDataType::Fields
+            ),
             "output_type": new ZohoInventoryItemDataType(),
         };
 
@@ -846,6 +588,8 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "item_id": <ActionOptionInfo>{
                     "display_name": "Item",
@@ -854,6 +598,7 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "items",
+                    "depends_on": ("organization_id",),
                 },
                 "active": <ActionOptionInfo>{
                     "display_name": "Active",
@@ -883,6 +628,8 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "item_id": <ActionOptionInfo>{
                     "display_name": "Item",
@@ -891,6 +638,7 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "items",
+                    "depends_on": ("organization_id",),
                 },
             },
             "output_type": new ZohoInventoryDeleteResponseDataType(),
@@ -935,49 +683,9 @@ module ZohoInventoryDataProvider {
             "short_desc": "Create a new item group",
             "desc": "Create a new item group in Zoho Inventory",
             "action_code": DPAT_API,
-            "options": {
-                "organization_id": <ActionOptionInfo>{
-                    "display_name": "Organization",
-                    "short_desc": "Zoho Inventory organization",
-                    "type": AbstractDataProviderTypeMap."string",
-                    "required": True,
-                    "preselected": True,
-                    "ref_data": "organizations",
-                },
-                "group_name": <ActionOptionInfo>{
-                    "display_name": "Group name",
-                    "short_desc": "Name of the item group",
-                    "type": AbstractDataProviderTypeMap."string",
-                    "required": True,
-                },
-                "unit": <ActionOptionInfo>{
-                    "display_name": "Unit",
-                    "short_desc": "Unit of measurement",
-                    "type": AbstractDataProviderTypeMap."string",
-                    "required": True,
-                },
-                "description": <ActionOptionInfo>{
-                    "display_name": "Description",
-                    "short_desc": "Group description",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-                "manufacturer": <ActionOptionInfo>{
-                    "display_name": "Manufacturer",
-                    "short_desc": "Manufacturer name",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-                "brand": <ActionOptionInfo>{
-                    "display_name": "Brand",
-                    "short_desc": "Brand name",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-                "items": <ActionOptionInfo>{
-                    "display_name": "Items",
-                    "short_desc": "Items in the group",
-                    "type": AbstractDataProviderTypeMap."*list",
-                    "desc": "List of items in the group with attributes",
-                },
-            },
+            "options": ZohoInventoryDataProviderBase::getActionOptions(
+                ZohoInventoryCreateItemGroupRequestDataType::Fields
+            ),
             "output_type": new ZohoInventoryItemGroupDataType(),
         };
 
@@ -1000,6 +708,8 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "group_id": <ActionOptionInfo>{
                     "display_name": "Item group",
@@ -1008,6 +718,7 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "item_groups",
+                    "depends_on": ("organization_id",),
                 },
             },
             "output_type": new ZohoInventoryItemGroupDataType(),
@@ -1021,56 +732,15 @@ module ZohoInventoryDataProvider {
             "groups": "Item Groups",
             "display_name": "Update item group",
             "short_desc": "Update an existing item group",
-            "desc": "Update an existing item group in Zoho Inventory",
+            "desc": "Update an existing item group in Zoho Inventory. "
+                "An option without a value is not sent, so an update leaves that field as it is. "
+                "An empty text and an empty list are sent; an empty number is not. "
+                "The documentation of the API names the group name, the unit, and the name, the rates, and the SKU "
+                "of an item as required.",
             "action_code": DPAT_API,
-            "options": {
-                "organization_id": <ActionOptionInfo>{
-                    "display_name": "Organization",
-                    "short_desc": "Zoho Inventory organization",
-                    "type": AbstractDataProviderTypeMap."string",
-                    "required": True,
-                    "preselected": True,
-                    "ref_data": "organizations",
-                },
-                "group_id": <ActionOptionInfo>{
-                    "display_name": "Item group",
-                    "short_desc": "The item group to update",
-                    "type": AbstractDataProviderTypeMap."string",
-                    "required": True,
-                    "preselected": True,
-                    "ref_data": "item_groups",
-                },
-                "group_name": <ActionOptionInfo>{
-                    "display_name": "Group name",
-                    "short_desc": "Name of the item group",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-                "unit": <ActionOptionInfo>{
-                    "display_name": "Unit",
-                    "short_desc": "Unit of measurement",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-                "description": <ActionOptionInfo>{
-                    "display_name": "Description",
-                    "short_desc": "Group description",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-                "manufacturer": <ActionOptionInfo>{
-                    "display_name": "Manufacturer",
-                    "short_desc": "Manufacturer name",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-                "brand": <ActionOptionInfo>{
-                    "display_name": "Brand",
-                    "short_desc": "Brand name",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-                "items": <ActionOptionInfo>{
-                    "display_name": "Items",
-                    "short_desc": "Items in the group",
-                    "type": AbstractDataProviderTypeMap."*list",
-                },
-            },
+            "options": ZohoInventoryDataProviderBase::getActionOptions(
+                ZohoInventoryUpdateItemGroupRequestDataType::Fields
+            ),
             "output_type": new ZohoInventoryItemGroupDataType(),
         };
 
@@ -1092,6 +762,8 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "group_id": <ActionOptionInfo>{
                     "display_name": "Item group",
@@ -1100,6 +772,7 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "item_groups",
+                    "depends_on": ("organization_id",),
                 },
             },
             "output_type": new ZohoInventoryDeleteResponseDataType(),
@@ -1139,56 +812,9 @@ module ZohoInventoryDataProvider {
             "short_desc": "Create a new inventory adjustment",
             "desc": "Create a new inventory adjustment in Zoho Inventory",
             "action_code": DPAT_API,
-            "options": {
-                "organization_id": <ActionOptionInfo>{
-                    "display_name": "Organization",
-                    "short_desc": "Zoho Inventory organization",
-                    "type": AbstractDataProviderTypeMap."string",
-                    "required": True,
-                    "preselected": True,
-                    "ref_data": "organizations",
-                },
-                "date": <ActionOptionInfo>{
-                    "display_name": "Date",
-                    "short_desc": "Adjustment date",
-                    "type": AbstractDataProviderTypeMap."string",
-                    "required": True,
-                },
-                "reason": <ActionOptionInfo>{
-                    "display_name": "Reason",
-                    "short_desc": "Reason for the adjustment",
-                    "type": AbstractDataProviderTypeMap."string",
-                    "required": True,
-                },
-                "adjustment_type": <ActionOptionInfo>{
-                    "display_name": "Adjustment type",
-                    "short_desc": "Type of adjustment",
-                    "type": AbstractDataProviderTypeMap."string",
-                    "required": True,
-                    "desc": "The type of inventory adjustment",
-                    "allowed_values": (
-                        <AllowedValueInfo>{"value": "quantity", "desc": "Quantity adjustment"},
-                        <AllowedValueInfo>{"value": "value", "desc": "Value adjustment"},
-                    ),
-                },
-                "line_items": <ActionOptionInfo>{
-                    "display_name": "Line items",
-                    "short_desc": "Adjustment line items",
-                    "type": AbstractDataProviderTypeMap."list",
-                    "required": True,
-                    "desc": "List of line items with item_id, quantity_adjusted, etc.",
-                },
-                "description": <ActionOptionInfo>{
-                    "display_name": "Description",
-                    "short_desc": "Adjustment description",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-                "reference_number": <ActionOptionInfo>{
-                    "display_name": "Reference number",
-                    "short_desc": "Reference number for the adjustment",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-            },
+            "options": ZohoInventoryDataProviderBase::getActionOptions(
+                ZohoInventoryCreateItemAdjustmentRequestDataType::Fields
+            ),
             "output_type": new ZohoInventoryItemAdjustmentDataType(),
         };
 
@@ -1211,6 +837,8 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "inventory_adjustment_id": <ActionOptionInfo>{
                     "display_name": "Inventory adjustment",
@@ -1219,6 +847,7 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "inventory_adjustments",
+                    "depends_on": ("organization_id",),
                 },
             },
             "output_type": new ZohoInventoryItemAdjustmentDataType(),
@@ -1242,6 +871,8 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "inventory_adjustment_id": <ActionOptionInfo>{
                     "display_name": "Inventory adjustment",
@@ -1250,6 +881,7 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "inventory_adjustments",
+                    "depends_on": ("organization_id",),
                 },
             },
             "output_type": new ZohoInventoryDeleteResponseDataType(),
@@ -1275,12 +907,15 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "salesorder_id": <ActionOptionInfo>{
                     "display_name": "Sales order",
                     "short_desc": "Filter by sales order",
                     "type": AbstractDataProviderTypeMap."*string",
                     "ref_data": "salesorders",
+                    "depends_on": ("organization_id",),
                 },
                 "package_number": <ActionOptionInfo>{
                     "display_name": "Package number",
@@ -1300,47 +935,9 @@ module ZohoInventoryDataProvider {
             "short_desc": "Create a new package",
             "desc": "Create a new package for a sales order in Zoho Inventory",
             "action_code": DPAT_API,
-            "options": {
-                "organization_id": <ActionOptionInfo>{
-                    "display_name": "Organization",
-                    "short_desc": "Zoho Inventory organization",
-                    "type": AbstractDataProviderTypeMap."string",
-                    "required": True,
-                    "preselected": True,
-                    "ref_data": "organizations",
-                },
-                "salesorder_id": <ActionOptionInfo>{
-                    "display_name": "Sales order",
-                    "short_desc": "The sales order for this package",
-                    "type": AbstractDataProviderTypeMap."string",
-                    "required": True,
-                    "preselected": True,
-                    "ref_data": "salesorders",
-                },
-                "date": <ActionOptionInfo>{
-                    "display_name": "Date",
-                    "short_desc": "Package date",
-                    "type": AbstractDataProviderTypeMap."string",
-                    "required": True,
-                },
-                "line_items": <ActionOptionInfo>{
-                    "display_name": "Line items",
-                    "short_desc": "Package line items",
-                    "type": AbstractDataProviderTypeMap."list",
-                    "required": True,
-                    "desc": "List of items with so_line_item_id and quantity",
-                },
-                "notes": <ActionOptionInfo>{
-                    "display_name": "Notes",
-                    "short_desc": "Package notes",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-                "package_number": <ActionOptionInfo>{
-                    "display_name": "Package number",
-                    "short_desc": "Custom package number",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-            },
+            "options": ZohoInventoryDataProviderBase::getActionOptions(
+                ZohoInventoryCreatePackageRequestDataType::Fields
+            ),
             "output_type": new ZohoInventoryPackageDataType(),
         };
 
@@ -1363,6 +960,8 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "package_id": <ActionOptionInfo>{
                     "display_name": "Package",
@@ -1371,6 +970,7 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "packages",
+                    "depends_on": ("organization_id",),
                 },
             },
             "output_type": new ZohoInventoryPackageDataType(),
@@ -1384,41 +984,12 @@ module ZohoInventoryDataProvider {
             "groups": "Packages",
             "display_name": "Update package",
             "short_desc": "Update an existing package",
-            "desc": "Update an existing package in Zoho Inventory",
+            "desc": "Update an existing package in Zoho Inventory. "
+                "An option without a value is not sent, so an update does not clear a field.",
             "action_code": DPAT_API,
-            "options": {
-                "organization_id": <ActionOptionInfo>{
-                    "display_name": "Organization",
-                    "short_desc": "Zoho Inventory organization",
-                    "type": AbstractDataProviderTypeMap."string",
-                    "required": True,
-                    "preselected": True,
-                    "ref_data": "organizations",
-                },
-                "package_id": <ActionOptionInfo>{
-                    "display_name": "Package",
-                    "short_desc": "The package to update",
-                    "type": AbstractDataProviderTypeMap."string",
-                    "required": True,
-                    "preselected": True,
-                    "ref_data": "packages",
-                },
-                "date": <ActionOptionInfo>{
-                    "display_name": "Date",
-                    "short_desc": "Package date",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-                "line_items": <ActionOptionInfo>{
-                    "display_name": "Line items",
-                    "short_desc": "Package line items",
-                    "type": AbstractDataProviderTypeMap."*list",
-                },
-                "notes": <ActionOptionInfo>{
-                    "display_name": "Notes",
-                    "short_desc": "Package notes",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-            },
+            "options": ZohoInventoryDataProviderBase::getActionOptions(
+                ZohoInventoryUpdatePackageRequestDataType::Fields
+            ),
             "output_type": new ZohoInventoryPackageDataType(),
         };
 
@@ -1440,6 +1011,8 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "package_id": <ActionOptionInfo>{
                     "display_name": "Package",
@@ -1448,6 +1021,7 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "packages",
+                    "depends_on": ("organization_id",),
                 },
             },
             "output_type": new ZohoInventoryDeleteResponseDataType(),
@@ -1473,6 +1047,8 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "vendor_id": <ActionOptionInfo>{
                     "display_name": "Vendor",
@@ -1480,6 +1056,7 @@ module ZohoInventoryDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                     "preselected": True,
                     "ref_data": "vendors",
+                    "depends_on": ("organization_id",),
                 },
                 "status": <ActionOptionInfo>{
                     "display_name": "Status",
@@ -1507,55 +1084,9 @@ module ZohoInventoryDataProvider {
             "short_desc": "Create a new purchase order",
             "desc": "Create a new purchase order in Zoho Inventory",
             "action_code": DPAT_API,
-            "options": {
-                "organization_id": <ActionOptionInfo>{
-                    "display_name": "Organization",
-                    "short_desc": "Zoho Inventory organization",
-                    "type": AbstractDataProviderTypeMap."string",
-                    "required": True,
-                    "preselected": True,
-                    "ref_data": "organizations",
-                },
-                "vendor_id": <ActionOptionInfo>{
-                    "display_name": "Vendor",
-                    "short_desc": "The vendor for this purchase order",
-                    "type": AbstractDataProviderTypeMap."string",
-                    "required": True,
-                    "preselected": True,
-                    "ref_data": "vendors",
-                },
-                "line_items": <ActionOptionInfo>{
-                    "display_name": "Line items",
-                    "short_desc": "Purchase order line items",
-                    "type": AbstractDataProviderTypeMap."list",
-                    "required": True,
-                },
-                "purchaseorder_number": <ActionOptionInfo>{
-                    "display_name": "Purchase order number",
-                    "short_desc": "Custom purchase order number",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-                "date": <ActionOptionInfo>{
-                    "display_name": "Date",
-                    "short_desc": "Purchase order date",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-                "delivery_date": <ActionOptionInfo>{
-                    "display_name": "Delivery date",
-                    "short_desc": "Expected delivery date",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-                "reference_number": <ActionOptionInfo>{
-                    "display_name": "Reference number",
-                    "short_desc": "Reference number",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-                "notes": <ActionOptionInfo>{
-                    "display_name": "Notes",
-                    "short_desc": "Purchase order notes",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-            },
+            "options": ZohoInventoryDataProviderBase::getActionOptions(
+                ZohoInventoryCreatePurchaseOrderRequestDataType::Fields
+            ),
             "output_type": new ZohoInventoryPurchaseOrderDataType(),
         };
 
@@ -1578,6 +1109,8 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "purchaseorder_id": <ActionOptionInfo>{
                     "display_name": "Purchase order",
@@ -1586,6 +1119,7 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "purchaseorders",
+                    "depends_on": ("organization_id",),
                 },
             },
             "output_type": new ZohoInventoryPurchaseOrderDataType(),
@@ -1599,57 +1133,16 @@ module ZohoInventoryDataProvider {
             "groups": "Purchase Orders",
             "display_name": "Update purchase order",
             "short_desc": "Update an existing purchase order",
-            "desc": "Update an existing purchase order in Zoho Inventory",
+            "desc": "Update an existing purchase order in Zoho Inventory. "
+                "An option without a value is not sent, so an update leaves that field as it is. "
+                "An empty text and an empty list are sent; an empty number is not. "
+                "To remove a date, empty the field; Zoho decides whether it accepts that. "
+                "The documentation of the API names the purchase order number, the vendor, and the line items as "
+                "required.",
             "action_code": DPAT_API,
-            "options": {
-                "organization_id": <ActionOptionInfo>{
-                    "display_name": "Organization",
-                    "short_desc": "Zoho Inventory organization",
-                    "type": AbstractDataProviderTypeMap."string",
-                    "required": True,
-                    "preselected": True,
-                    "ref_data": "organizations",
-                },
-                "purchaseorder_id": <ActionOptionInfo>{
-                    "display_name": "Purchase order",
-                    "short_desc": "The purchase order to update",
-                    "type": AbstractDataProviderTypeMap."string",
-                    "required": True,
-                    "preselected": True,
-                    "ref_data": "purchaseorders",
-                },
-                "vendor_id": <ActionOptionInfo>{
-                    "display_name": "Vendor",
-                    "short_desc": "The vendor for this purchase order",
-                    "type": AbstractDataProviderTypeMap."*string",
-                    "ref_data": "vendors",
-                },
-                "line_items": <ActionOptionInfo>{
-                    "display_name": "Line items",
-                    "short_desc": "Purchase order line items",
-                    "type": AbstractDataProviderTypeMap."*list",
-                },
-                "date": <ActionOptionInfo>{
-                    "display_name": "Date",
-                    "short_desc": "Purchase order date",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-                "delivery_date": <ActionOptionInfo>{
-                    "display_name": "Delivery date",
-                    "short_desc": "Expected delivery date",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-                "reference_number": <ActionOptionInfo>{
-                    "display_name": "Reference number",
-                    "short_desc": "Reference number",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-                "notes": <ActionOptionInfo>{
-                    "display_name": "Notes",
-                    "short_desc": "Purchase order notes",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-            },
+            "options": ZohoInventoryDataProviderBase::getActionOptions(
+                ZohoInventoryUpdatePurchaseOrderRequestDataType::Fields
+            ),
             "output_type": new ZohoInventoryPurchaseOrderDataType(),
         };
 
@@ -1671,6 +1164,8 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "purchaseorder_id": <ActionOptionInfo>{
                     "display_name": "Purchase order",
@@ -1679,6 +1174,7 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "purchaseorders",
+                    "depends_on": ("organization_id",),
                 },
             },
             "output_type": new ZohoInventoryDeleteResponseDataType(),
@@ -1704,6 +1200,8 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "customer_id": <ActionOptionInfo>{
                     "display_name": "Customer",
@@ -1711,6 +1209,7 @@ module ZohoInventoryDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                     "preselected": True,
                     "ref_data": "customers",
+                    "depends_on": ("organization_id",),
                 },
                 "status": <ActionOptionInfo>{
                     "display_name": "Status",
@@ -1737,60 +1236,9 @@ module ZohoInventoryDataProvider {
             "short_desc": "Create a new sales order",
             "desc": "Create a new sales order in Zoho Inventory",
             "action_code": DPAT_API,
-            "options": {
-                "organization_id": <ActionOptionInfo>{
-                    "display_name": "Organization",
-                    "short_desc": "Zoho Inventory organization",
-                    "type": AbstractDataProviderTypeMap."string",
-                    "required": True,
-                    "preselected": True,
-                    "ref_data": "organizations",
-                },
-                "customer_id": <ActionOptionInfo>{
-                    "display_name": "Customer",
-                    "short_desc": "The customer for this sales order",
-                    "type": AbstractDataProviderTypeMap."string",
-                    "required": True,
-                    "preselected": True,
-                    "ref_data": "customers",
-                },
-                "line_items": <ActionOptionInfo>{
-                    "display_name": "Line items",
-                    "short_desc": "Sales order line items",
-                    "type": AbstractDataProviderTypeMap."list",
-                    "required": True,
-                },
-                "salesorder_number": <ActionOptionInfo>{
-                    "display_name": "Sales order number",
-                    "short_desc": "Custom sales order number",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-                "date": <ActionOptionInfo>{
-                    "display_name": "Date",
-                    "short_desc": "Sales order date",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-                "shipment_date": <ActionOptionInfo>{
-                    "display_name": "Shipment date",
-                    "short_desc": "Expected shipment date",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-                "reference_number": <ActionOptionInfo>{
-                    "display_name": "Reference number",
-                    "short_desc": "Reference number",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-                "notes": <ActionOptionInfo>{
-                    "display_name": "Notes",
-                    "short_desc": "Sales order notes",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-                "terms": <ActionOptionInfo>{
-                    "display_name": "Terms",
-                    "short_desc": "Terms and conditions",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-            },
+            "options": ZohoInventoryDataProviderBase::getActionOptions(
+                ZohoInventoryCreateSalesOrderRequestDataType::Fields
+            ),
             "output_type": new ZohoInventorySalesOrderDataType(),
         };
 
@@ -1813,6 +1261,8 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "salesorder_id": <ActionOptionInfo>{
                     "display_name": "Sales order",
@@ -1821,6 +1271,7 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "salesorders",
+                    "depends_on": ("organization_id",),
                 },
             },
             "output_type": new ZohoInventorySalesOrderDataType(),
@@ -1834,62 +1285,16 @@ module ZohoInventoryDataProvider {
             "groups": "Sales Orders",
             "display_name": "Update sales order",
             "short_desc": "Update an existing sales order",
-            "desc": "Update an existing sales order in Zoho Inventory",
+            "desc": "Update an existing sales order in Zoho Inventory. "
+                "An option without a value is not sent, so an update leaves that field as it is. "
+                "An empty text and an empty list are sent; an empty number is not. "
+                "To remove a date, empty the field; Zoho decides whether it accepts that. "
+                "The documentation of the API names the sales order number, the customer, and the line items as "
+                "required.",
             "action_code": DPAT_API,
-            "options": {
-                "organization_id": <ActionOptionInfo>{
-                    "display_name": "Organization",
-                    "short_desc": "Zoho Inventory organization",
-                    "type": AbstractDataProviderTypeMap."string",
-                    "required": True,
-                    "preselected": True,
-                    "ref_data": "organizations",
-                },
-                "salesorder_id": <ActionOptionInfo>{
-                    "display_name": "Sales order",
-                    "short_desc": "The sales order to update",
-                    "type": AbstractDataProviderTypeMap."string",
-                    "required": True,
-                    "preselected": True,
-                    "ref_data": "salesorders",
-                },
-                "customer_id": <ActionOptionInfo>{
-                    "display_name": "Customer",
-                    "short_desc": "The customer for this sales order",
-                    "type": AbstractDataProviderTypeMap."*string",
-                    "ref_data": "customers",
-                },
-                "line_items": <ActionOptionInfo>{
-                    "display_name": "Line items",
-                    "short_desc": "Sales order line items",
-                    "type": AbstractDataProviderTypeMap."*list",
-                },
-                "date": <ActionOptionInfo>{
-                    "display_name": "Date",
-                    "short_desc": "Sales order date",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-                "shipment_date": <ActionOptionInfo>{
-                    "display_name": "Shipment date",
-                    "short_desc": "Expected shipment date",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-                "reference_number": <ActionOptionInfo>{
-                    "display_name": "Reference number",
-                    "short_desc": "Reference number",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-                "notes": <ActionOptionInfo>{
-                    "display_name": "Notes",
-                    "short_desc": "Sales order notes",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-                "terms": <ActionOptionInfo>{
-                    "display_name": "Terms",
-                    "short_desc": "Terms and conditions",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-            },
+            "options": ZohoInventoryDataProviderBase::getActionOptions(
+                ZohoInventoryUpdateSalesOrderRequestDataType::Fields
+            ),
             "output_type": new ZohoInventorySalesOrderDataType(),
         };
 
@@ -1911,6 +1316,8 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "salesorder_id": <ActionOptionInfo>{
                     "display_name": "Sales order",
@@ -1919,6 +1326,7 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "salesorders",
+                    "depends_on": ("organization_id",),
                 },
             },
             "output_type": new ZohoInventoryDeleteResponseDataType(),
@@ -1944,12 +1352,15 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "invoice_id": <ActionOptionInfo>{
                     "display_name": "Invoice",
                     "short_desc": "Filter by invoice ID",
                     "type": AbstractDataProviderTypeMap."*string",
                     "ref_data": "invoices",
+                    "depends_on": ("organization_id",),
                 },
                 "customer_id": <ActionOptionInfo>{
                     "display_name": "Customer",
@@ -1957,6 +1368,7 @@ module ZohoInventoryDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                     "preselected": True,
                     "ref_data": "customers",
+                    "depends_on": ("organization_id",),
                 },
                 "status": <ActionOptionInfo>{
                     "display_name": "Status",
@@ -1986,77 +1398,9 @@ module ZohoInventoryDataProvider {
             "short_desc": "Create a new invoice",
             "desc": "Create a new invoice in Zoho Inventory",
             "action_code": DPAT_API,
-            "options": {
-                "organization_id": <ActionOptionInfo>{
-                    "display_name": "Organization",
-                    "short_desc": "Zoho Inventory organization",
-                    "type": AbstractDataProviderTypeMap."string",
-                    "required": True,
-                    "preselected": True,
-                    "ref_data": "organizations",
-                },
-                "customer_id": <ActionOptionInfo>{
-                    "display_name": "Customer",
-                    "short_desc": "The customer for this invoice",
-                    "type": AbstractDataProviderTypeMap."string",
-                    "required": True,
-                    "preselected": True,
-                    "ref_data": "customers",
-                },
-                "line_items": <ActionOptionInfo>{
-                    "display_name": "Line items",
-                    "short_desc": "Invoice line items",
-                    "type": AbstractDataProviderTypeMap."list",
-                    "required": True,
-                    "desc": "List of line items with item_id, rate, quantity, etc.",
-                },
-                "invoice_number": <ActionOptionInfo>{
-                    "display_name": "Invoice number",
-                    "short_desc": "Custom invoice number",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-                "date": <ActionOptionInfo>{
-                    "display_name": "Date",
-                    "short_desc": "Invoice date",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-                "due_date": <ActionOptionInfo>{
-                    "display_name": "Due date",
-                    "short_desc": "Payment due date",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-                "payment_terms": <ActionOptionInfo>{
-                    "display_name": "Payment terms",
-                    "short_desc": "Payment terms in days",
-                    "type": AbstractDataProviderTypeMap."*int",
-                },
-                "discount": <ActionOptionInfo>{
-                    "display_name": "Discount",
-                    "short_desc": "Discount amount or percentage",
-                    "type": AbstractDataProviderTypeMap."*float",
-                },
-                "notes": <ActionOptionInfo>{
-                    "display_name": "Notes",
-                    "short_desc": "Invoice notes",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-                "terms": <ActionOptionInfo>{
-                    "display_name": "Terms",
-                    "short_desc": "Terms and conditions",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-                "reference_number": <ActionOptionInfo>{
-                    "display_name": "Reference number",
-                    "short_desc": "Reference number",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-                "salesorder_id": <ActionOptionInfo>{
-                    "display_name": "Sales order",
-                    "short_desc": "Associated sales order",
-                    "type": AbstractDataProviderTypeMap."*string",
-                    "ref_data": "salesorders",
-                },
-            },
+            "options": ZohoInventoryDataProviderBase::getActionOptions(
+                ZohoInventoryCreateInvoiceRequestDataType::Fields
+            ),
             "output_type": new ZohoInventoryInvoiceDataType(),
         };
 
@@ -2079,6 +1423,8 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "invoice_id": <ActionOptionInfo>{
                     "display_name": "Invoice",
@@ -2087,6 +1433,7 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "invoices",
+                    "depends_on": ("organization_id",),
                 },
             },
             "output_type": new ZohoInventoryInvoiceDataType(),
@@ -2100,72 +1447,16 @@ module ZohoInventoryDataProvider {
             "groups": "Invoices",
             "display_name": "Update invoice",
             "short_desc": "Update an existing invoice",
-            "desc": "Update an existing invoice in Zoho Inventory",
+            "desc": "Update an existing invoice in Zoho Inventory. "
+                "An option without a value is not sent, so an update leaves that field as it is. "
+                "An empty text and an empty list are sent; an empty number is not. "
+                "To remove a date, empty the field; Zoho decides whether it accepts that. "
+                "The documentation of the API names the customer and the line items as required.",
             "action_code": DPAT_API,
-            "options": {
-                "organization_id": <ActionOptionInfo>{
-                    "display_name": "Organization",
-                    "short_desc": "Zoho Inventory organization",
-                    "type": AbstractDataProviderTypeMap."string",
-                    "required": True,
-                    "preselected": True,
-                    "ref_data": "organizations",
-                },
-                "invoice_id": <ActionOptionInfo>{
-                    "display_name": "Invoice",
-                    "short_desc": "The invoice to update",
-                    "type": AbstractDataProviderTypeMap."string",
-                    "required": True,
-                    "preselected": True,
-                    "ref_data": "invoices",
-                },
-                "customer_id": <ActionOptionInfo>{
-                    "display_name": "Customer",
-                    "short_desc": "The customer for this invoice",
-                    "type": AbstractDataProviderTypeMap."*string",
-                    "ref_data": "customers",
-                },
-                "line_items": <ActionOptionInfo>{
-                    "display_name": "Line items",
-                    "short_desc": "Invoice line items",
-                    "type": AbstractDataProviderTypeMap."*list",
-                },
-                "date": <ActionOptionInfo>{
-                    "display_name": "Date",
-                    "short_desc": "Invoice date",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-                "due_date": <ActionOptionInfo>{
-                    "display_name": "Due date",
-                    "short_desc": "Payment due date",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-                "payment_terms": <ActionOptionInfo>{
-                    "display_name": "Payment terms",
-                    "short_desc": "Payment terms in days",
-                    "type": AbstractDataProviderTypeMap."*int",
-                },
-                "discount": <ActionOptionInfo>{
-                    "display_name": "Discount",
-                    "short_desc": "Discount amount or percentage",
-                    "type": AbstractDataProviderTypeMap."*float",
-                },
-                "notes": <ActionOptionInfo>{
-                    "display_name": "Notes",
-                    "short_desc": "Invoice notes",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-                "terms": <ActionOptionInfo>{
-                    "display_name": "Terms",
-                    "short_desc": "Terms and conditions",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-                "reference_number": <ActionOptionInfo>{
-                    "display_name": "Reference number",
-                    "short_desc": "Reference number",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-            },
+            "options": ZohoInventoryDataProviderBase::getActionOptions(
+                # the discount was a number before, and saved actions have one
+                ZohoInventoryUpdateInvoiceRequestDataType::Fields, ("discount",)
+            ),
             "output_type": new ZohoInventoryInvoiceDataType(),
         };
 
@@ -2187,6 +1478,8 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "invoice_id": <ActionOptionInfo>{
                     "display_name": "Invoice",
@@ -2195,6 +1488,7 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "invoices",
+                    "depends_on": ("organization_id",),
                 },
             },
             "output_type": new ZohoInventoryDeleteResponseDataType(),
@@ -2220,6 +1514,8 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "salesorder_id": <ActionOptionInfo>{
                     "display_name": "Sales order",
@@ -2227,6 +1523,7 @@ module ZohoInventoryDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                     "preselected": True,
                     "ref_data": "salesorders",
+                    "depends_on": ("organization_id",),
                 },
                 "status": <ActionOptionInfo>{
                     "display_name": "Status",
@@ -2247,64 +1544,9 @@ module ZohoInventoryDataProvider {
             "short_desc": "Create a new shipment order",
             "desc": "Create a new shipment order in Zoho Inventory",
             "action_code": DPAT_API,
-            "options": {
-                "organization_id": <ActionOptionInfo>{
-                    "display_name": "Organization",
-                    "short_desc": "Zoho Inventory organization",
-                    "type": AbstractDataProviderTypeMap."string",
-                    "required": True,
-                    "preselected": True,
-                    "ref_data": "organizations",
-                },
-                "shipment_number": <ActionOptionInfo>{
-                    "display_name": "Shipment number",
-                    "short_desc": "Shipment order number",
-                    "type": AbstractDataProviderTypeMap."string",
-                    "required": True,
-                },
-                "date": <ActionOptionInfo>{
-                    "display_name": "Date",
-                    "short_desc": "Shipment date",
-                    "type": AbstractDataProviderTypeMap."string",
-                    "required": True,
-                },
-                "delivery_method": <ActionOptionInfo>{
-                    "display_name": "Delivery method",
-                    "short_desc": "Method of delivery",
-                    "type": AbstractDataProviderTypeMap."string",
-                    "required": True,
-                },
-                "salesorder_id": <ActionOptionInfo>{
-                    "display_name": "Sales order",
-                    "short_desc": "The sales order for this shipment",
-                    "type": AbstractDataProviderTypeMap."string",
-                    "required": True,
-                    "preselected": True,
-                    "ref_data": "salesorders",
-                },
-                "package_ids": <ActionOptionInfo>{
-                    "display_name": "Package IDs",
-                    "short_desc": "Packages to include in shipment",
-                    "type": AbstractDataProviderTypeMap."list",
-                    "required": True,
-                    "desc": "List of package IDs to include",
-                },
-                "tracking_number": <ActionOptionInfo>{
-                    "display_name": "Tracking number",
-                    "short_desc": "Shipment tracking number",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-                "shipping_charge": <ActionOptionInfo>{
-                    "display_name": "Shipping charge",
-                    "short_desc": "Shipping charge amount",
-                    "type": AbstractDataProviderTypeMap."*float",
-                },
-                "notes": <ActionOptionInfo>{
-                    "display_name": "Notes",
-                    "short_desc": "Shipment notes",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-            },
+            "options": ZohoInventoryDataProviderBase::getActionOptions(
+                ZohoInventoryCreateShipmentOrderRequestDataType::Fields
+            ),
             "output_type": new ZohoInventoryShipmentOrderDataType(),
         };
 
@@ -2327,6 +1569,8 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "shipment_id": <ActionOptionInfo>{
                     "display_name": "Shipment order",
@@ -2335,6 +1579,7 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "shipmentorders",
+                    "depends_on": ("organization_id",),
                 },
             },
             "output_type": new ZohoInventoryShipmentOrderDataType(),
@@ -2348,56 +1593,14 @@ module ZohoInventoryDataProvider {
             "groups": "Shipment Orders",
             "display_name": "Update shipment order",
             "short_desc": "Update an existing shipment order",
-            "desc": "Update an existing shipment order in Zoho Inventory",
+            "desc": "Update an existing shipment order in Zoho Inventory. "
+                "An option without a value is not sent, so an update does not clear a field. "
+                "The documentation of the API names the shipment number, the date, the delivery method, the packages, "
+                "and the sales order as required.",
             "action_code": DPAT_API,
-            "options": {
-                "organization_id": <ActionOptionInfo>{
-                    "display_name": "Organization",
-                    "short_desc": "Zoho Inventory organization",
-                    "type": AbstractDataProviderTypeMap."string",
-                    "required": True,
-                    "preselected": True,
-                    "ref_data": "organizations",
-                },
-                "shipment_id": <ActionOptionInfo>{
-                    "display_name": "Shipment order",
-                    "short_desc": "The shipment order to update",
-                    "type": AbstractDataProviderTypeMap."string",
-                    "required": True,
-                    "preselected": True,
-                    "ref_data": "shipmentorders",
-                },
-                "shipment_number": <ActionOptionInfo>{
-                    "display_name": "Shipment number",
-                    "short_desc": "Shipment order number",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-                "date": <ActionOptionInfo>{
-                    "display_name": "Date",
-                    "short_desc": "Shipment date",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-                "delivery_method": <ActionOptionInfo>{
-                    "display_name": "Delivery method",
-                    "short_desc": "Method of delivery",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-                "tracking_number": <ActionOptionInfo>{
-                    "display_name": "Tracking number",
-                    "short_desc": "Shipment tracking number",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-                "shipping_charge": <ActionOptionInfo>{
-                    "display_name": "Shipping charge",
-                    "short_desc": "Shipping charge amount",
-                    "type": AbstractDataProviderTypeMap."*float",
-                },
-                "notes": <ActionOptionInfo>{
-                    "display_name": "Notes",
-                    "short_desc": "Shipment notes",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-            },
+            "options": ZohoInventoryDataProviderBase::getActionOptions(
+                ZohoInventoryUpdateShipmentOrderRequestDataType::Fields
+            ),
             "output_type": new ZohoInventoryShipmentOrderDataType(),
         };
 
@@ -2419,6 +1622,8 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "shipment_id": <ActionOptionInfo>{
                     "display_name": "Shipment order",
@@ -2427,6 +1632,7 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "shipmentorders",
+                    "depends_on": ("organization_id",),
                 },
             },
             "output_type": new ZohoInventoryDeleteResponseDataType(),
@@ -2450,6 +1656,8 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "organizations",
+                    "has_dependents": True,
+                    "on_change": ("refetch",),
                 },
                 "shipment_id": <ActionOptionInfo>{
                     "display_name": "Shipment order",
@@ -2458,6 +1666,7 @@ module ZohoInventoryDataProvider {
                     "required": True,
                     "preselected": True,
                     "ref_data": "shipmentorders",
+                    "depends_on": ("organization_id",),
                 },
             },
             "output_type": new ZohoInventoryDeleteResponseDataType(),
@@ -2744,6 +1953,85 @@ map printf("Item: %s - %s\n", $1.name, $1.rate),
 
     @section zohoinventorydataproviderrelnotes Release Notes
 
+    @subsection zohoinventorydataproviderv1_6 ZohoInventoryDataProvider v1.6
+    - the lists in the forms are read again when another organization is chosen
+      (<a href="https://github.com/qoretechnologies/qore/issues/10125">issue 10125</a>)
+    - fixed the actions \c create-shipment-order, \c update-contact-person, and \c update-package: their request types
+      refused or required other values than the forms had, so that the actions failed.  The request types of
+      \c create-item, \c create-invoice, and \c update-shipment-order have all options of the forms, too
+      (<a href="https://github.com/qoretechnologies/qore/issues/10125">issue 10125</a>)
+    - the forms of these actions and of \c create-package have the fields and the required fields of the API's
+      documentation, and the packages and the sales order of a shipment, and the sales order of a new package, are
+      sent in the address, as documented.  The options that the API does not have, and that were refused when they were
+      given, are gone: \c account_id of \c create-item, and \c salesorder_id of \c create-invoice, whose lines have
+      \c salesorder_item_id; and, in the request types only, \c carrier and \c line_items of the shipment orders, and
+      \c salesorder_id of \c update-package.  The action \c update-shipment-order requires only the shipment order, as
+      before; its other options are sent if they are given.  A line item of a request can have other fields of the API
+      as well; a request itself still refuses them
+      (<a href="https://github.com/qoretechnologies/qore/issues/10125">issue 10125</a>)
+    - these options are required now, as in the API: \c contact_id and \c first_name of \c update-contact-person,
+      \c date and \c line_items of \c update-package, and \c tracking_number of \c create-shipment-order.  The option
+      \c rate of \c create-item is no longer required
+      (<a href="https://github.com/qoretechnologies/qore/issues/10125">issue 10125</a>)
+    - the option \c discount of \c create-invoice is a text, as it can be a percentage.  An action that was saved with a
+      number as the discount sends it as before, but an editor that compares the types of the options reports the
+      number until the discount is entered again
+      (<a href="https://github.com/qoretechnologies/qore/issues/10125">issue 10125</a>)
+    - the public classes \c ZohoInventoryContactPersonUpdateDataType, \c ZohoInventoryItemCreateDataType,
+      \c ZohoInventoryInvoiceCreateDataType, \c ZohoInventoryPackageCreateDataType,
+      \c ZohoInventoryPackageUpdateDataType, \c ZohoInventoryShipmentOrderCreateDataType, and
+      \c ZohoInventoryShipmentOrderUpdateDataType are gone.  The types of these requests have the names of the actions
+      now: \c ZohoInventoryUpdateContactPersonRequestDataType, \c ZohoInventoryCreateItemRequestDataType,
+      \c ZohoInventoryCreateInvoiceRequestDataType, \c ZohoInventoryCreatePackageRequestDataType,
+      \c ZohoInventoryUpdatePackageRequestDataType, \c ZohoInventoryCreateShipmentOrderRequestDataType, and
+      \c ZohoInventoryUpdateShipmentOrderRequestDataType
+      (<a href="https://github.com/qoretechnologies/qore/issues/10125">issue 10125</a>)
+    - in these actions a value that is empty is not sent, and a required one is refused before anything is sent; so an
+      update does not clear a field.  A date is sent as \c YYYY-MM-DD and must be between 2000 and 2100, a discount is
+      an amount or a percentage such as \c "10%", and a number that the record is given (\c invoice_number) is sent
+      with the argument that the API requires for it
+      (<a href="https://github.com/qoretechnologies/qore/issues/10125">issue 10125</a>)
+    - the forms and the request types of the other actions that create or update a record have the same options now,
+      too: \c create-contact, \c create-contact-person, \c create-item-adjustment, \c create-item-group,
+      \c create-purchase-order, \c create-sales-order, \c update-contact, \c update-invoice, \c update-item,
+      \c update-item-group, \c update-purchase-order, and \c update-sales-order.  All former options of the forms are
+      among them, and more fields of the API's documentation; the lines, the items of a group, the contact persons, and
+      the addresses have fields in the form.  An update requires only the record, as before; the contact persons of a
+      contact that exists have actions of their own.  The ID of the record is URL-encoded
+      (<a href="https://github.com/qoretechnologies/qore/issues/10125">issue 10125</a>)
+    - saved actions of these 12 send their values as before, and an update still sends an empty text, an empty date, an
+      empty ID of another record, and an empty list.  To remove a date, empty the field: it is sent as an empty text,
+      and Zoho decides whether it accepts that, which was not tried with the service.  What changes is this.  A date is
+      sent as \c YYYY-MM-DD: a text that is no such date between 2000 and 2100, ex: \c "26/12/2026" or \c "today", was
+      sent as it was and is refused now, with an error that names the option.  A number with other text, ex:
+      \c "2 pcs", and a negative discount are refused, too.  An empty number was sent as 0 and is not sent now: an
+      update whose discount, shipping charge, price, or payment terms were emptied sent 0 for them, and leaves them as
+      they are now; to remove a discount or a shipping charge, enter 0, which is sent as before.  A line without a
+      value, a list that has no other lines, and the value @ref null, which a template without a result gives, are not
+      sent, either.  An action that creates a record leaves out an empty text, date, and list, too
+      (<a href="https://github.com/qoretechnologies/qore/issues/10125">issue 10125</a>)
+    - the option \c last_name of \c create-contact-person can be left out, as the form says; the request type required
+      it; \c reason of \c create-item-adjustment is required by the request type, too, as by the form.
+      \c purchaseorder_number and \c salesorder_number are sent with the argument that the API requires for a
+      number that the record is given.  The actions \c create-item-group and \c update-item-group return the item
+      group of an answer that has the fields of the group beside its code and its message, as documented
+      (<a href="https://github.com/qoretechnologies/qore/issues/10125">issue 10125</a>)
+    - two more answers are read as the API's documentation has them: \c get-item-group returns the item group of an
+      answer that has the fields of the group beside its code and its message, and returned nothing before; and a
+      search for packages finds those of an answer that has them under the name \c package, and found none before
+      (<a href="https://github.com/qoretechnologies/qore/issues/10125">issue 10125</a>)
+    - the option \c discount of \c update-invoice is a text that takes a number, too, as it can be a percentage: the
+      number of a saved action is accepted and sent as before
+      (<a href="https://github.com/qoretechnologies/qore/issues/10125">issue 10125</a>)
+    - the public classes \c ZohoInventoryContactCreateDataType, \c ZohoInventoryContactUpdateDataType,
+      \c ZohoInventoryContactPersonCreateDataType, \c ZohoInventoryItemUpdateDataType,
+      \c ZohoInventoryItemGroupCreateDataType, \c ZohoInventoryItemGroupUpdateDataType,
+      \c ZohoInventoryItemAdjustmentCreateDataType, \c ZohoInventoryInvoiceUpdateDataType,
+      \c ZohoInventorySalesOrderCreateDataType, \c ZohoInventorySalesOrderUpdateDataType,
+      \c ZohoInventoryPurchaseOrderCreateDataType, and \c ZohoInventoryPurchaseOrderUpdateDataType are gone, too.  The
+      types of these requests have the names of the actions, ex: \c ZohoInventoryCreateContactRequestDataType
+      (<a href="https://github.com/qoretechnologies/qore/issues/10125">issue 10125</a>)
+
     @subsection zohoinventorydataproviderv1_5 ZohoInventoryDataProvider v1.5
     - the types of the replies accept fields that they do not name, in nested records as well, as the service can add
       a field to a reply at any time; before, a whole reply was refused (\c TYPE-VALUE-ERROR); the request types still
@@ -2753,7 +2041,7 @@ map printf("Item: %s - %s\n", $1.name, $1.rate),
     @subsection zohoinventorydataproviderv1_4 ZohoInventoryDataProvider v1.4
     - fixed the 24 actions that get, delete, convert, or mark one record: their request and response types have fields;
       the request types had none, so that the values of the options were not sent and the actions failed or addressed
-      no record
+      no record; \c delete-invoice, which reported success without deleting the invoice, deletes it now
       (<a href="https://github.com/qoretechnologies/qore/issues/10125">issue 10125</a>)
     - the action \c get-contact-person has the option \c contact_id (required) and sends its request to the address in
       the API's documentation, which has the contact's ID

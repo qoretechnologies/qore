@@ -1,0 +1,196 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+# Options given as a typed hash that does not declare every option are taken like a plain hash with the same values
+# (qore#10260): reading an option that the typed hash does not declare raised INVALID-MEMBER.
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires FsUtil
+%requires Hl7v2Util
+
+%exec-class Hl7v2TypedOptionsTest
+
+hashdecl UnknownSegments {
+    bool allow_unknown_segments;
+}
+
+hashdecl ZSegments {
+    bool allow_z_segments;
+}
+
+hashdecl UnknownZSegments inherits UnknownSegments {
+    bool allow_z_segments;
+}
+
+hashdecl RequiredFields {
+    bool validate_required_fields;
+}
+
+hashdecl DataOption {
+    string data;
+}
+
+hashdecl PathOption {
+    string path;
+}
+
+hashdecl EncodingOption {
+    string encoding_errors;
+}
+
+hashdecl PathEncodingOptions inherits PathOption {
+    string encoding_errors;
+}
+
+#! an option that is declared, but has no value
+hashdecl DataPathOptions inherits PathOption {
+    *string data;
+}
+
+hashdecl PathSummaryOptions inherits PathOption {
+    bool summary_only;
+}
+
+hashdecl VersionOption {
+    string version;
+}
+
+hashdecl VersionOptions inherits VersionOption {
+    string schema_dir;
+}
+
+public class Hl7v2TypedOptionsTest inherits QUnit::Test {
+    public {
+        const Message = "MSH|^~\\&|A|B\rPID|1\r";
+        const SchemaPath = get_script_dir() + "fixtures" + DirSep + "v251-schema.qv";
+    }
+
+    private {
+        TmpDir tmp();
+    }
+
+    constructor() : Test("Hl7v2TypedOptionsTest", "1.0") {
+        addTestCase("the validation of a message", \validateTest());
+        addTestCase("the read provider", \readTest());
+        addTestCase("the schema provider", \schemaTest());
+        addTestCase("the schema summary provider", \summaryTest());
+        set_return_value(main());
+    }
+
+    private string write(string name, data contents) {
+        string path = tmp.path + DirSep + name;
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(contents);
+        f.close();
+        return path;
+    }
+
+    validateTest() {
+        Hl7v2Schema schema({"version": "1", "segments": {
+            "PID": {"name": "p", "fields": ({"name": "id", "min": 1},)},
+        }});
+        hash<Hl7v2MessageInfo> message = new Hl7v2Message("PID|\rYYY|1\rZZZ|1\r").getMessage();
+        code codes = list<auto> sub (*hash<auto> opts) {
+            return map ($1.code, $1.segment), schema.validateMessage(message, opts);
+        };
+        list<auto> missing = ("missing-required-field", "PID");
+        list<auto> unknown = ("unknown-segment", "YYY");
+        assertEq((missing,), codes());
+        assertEq((missing,), codes({}));
+        assertEq((missing, unknown), codes({"allow_unknown_segments": False}));
+        assertEq((missing, unknown), codes(<UnknownSegments>{"allow_unknown_segments": False}));
+        assertEq((missing,), codes(<ZSegments>{"allow_z_segments": False}));
+        assertEq((missing, unknown, ("unknown-segment", "ZZZ")), codes(<UnknownZSegments>{
+            "allow_unknown_segments": False,
+            "allow_z_segments": False,
+        }));
+        assertEq((), codes(<RequiredFields>{"validate_required_fields": False}));
+        # the other methods with these options
+        assertEq(2, schema.validateMessageText("PID|\rYYY|1\r",
+            <UnknownSegments>{"allow_unknown_segments": False}).size());
+        assertThrows("HL7V2-VALIDATION-ERROR", "unknown-segment", \schema.assertValidMessage(),
+            (message, <UnknownSegments>{"allow_unknown_segments": False}));
+        assertThrows("HL7V2-VALIDATION-ERROR", "missing-required-field", \schema.assertValidMessage(),
+            (message, <ZSegments>{"allow_z_segments": False}));
+        # nothing is left to report
+        schema.assertValidMessage(message, <RequiredFields>{"validate_required_fields": False});
+    }
+
+    #! Returns the tags that the provider reads
+    private static list<auto> readTags(hash<auto> opts) {
+        return map $1.tag, new Hl7v2ReadDataProvider(opts).searchRecords();
+    }
+
+    readTest() {
+        string path = write("in.hl7", Message);
+        list<auto> tags = ("MSH", "PID");
+        assertEq(tags, Hl7v2TypedOptionsTest::readTags(<DataOption>{"data": Message}));
+        assertEq(tags, Hl7v2TypedOptionsTest::readTags(<PathOption>{"path": path}));
+        assertEq(tags, Hl7v2TypedOptionsTest::readTags(<DataPathOptions>{"path": path}));
+        assertEq(tags, Hl7v2TypedOptionsTest::readTags({"path": path}));
+
+        # the option encoding_errors is used, and without it the text is refused
+        string latin1 = write("latin1.hl7", binary("ZZZ|") + <e9> + binary("\r"));
+        AbstractDataProviderRecordIterator i = new Hl7v2ReadDataProvider(<PathEncodingOptions>{
+            "path": latin1,
+            "encoding_errors": "latin1",
+        }).searchRecords();
+        assertTrue(i.next());
+        assertEq("é", i.getValue().fields[0].raw);
+        assertThrows("INVALID-ENCODING", \Hl7v2TypedOptionsTest::readTags(), <PathOption>{"path": latin1});
+
+        assertThrows("HL7V2-READ-ERROR", "one of `path` or `data`", \Hl7v2TypedOptionsTest::readTags(),
+            <EncodingOption>{"encoding_errors": "latin1"});
+    }
+
+    #! Returns the only record of the provider
+    private static hash<auto> read(AbstractDataProvider provider) {
+        list<auto> records = map $1, provider.searchRecords();
+        return records.size() == 1 ? records[0] : {"records": records.size()};
+    }
+
+    #! Returns the record of the schema provider
+    private static hash<auto> readSchema(hash<auto> opts) {
+        return Hl7v2TypedOptionsTest::read(new Hl7v2SchemaDataProvider(opts));
+    }
+
+    schemaTest() {
+        hash<auto> plain = Hl7v2TypedOptionsTest::readSchema({"path": SchemaPath});
+        assertEq(("2.5.1", True), (plain.version, plain.summary_only));
+        assertEq(plain, Hl7v2TypedOptionsTest::readSchema(<PathOption>{"path": SchemaPath}));
+        hash<auto> full = Hl7v2TypedOptionsTest::readSchema(<PathSummaryOptions>{
+            "path": SchemaPath,
+            "summary_only": False,
+        });
+        assertEq((False, "2.5.1"), (full.summary_only, full.schema.version));
+
+        # by version
+        mkdir(tmp.path + DirSep + "2.9");
+        write("2.9" + DirSep + "schema.qv", Hl7v2SchemaValueSerializer::serializeSchema(new Hl7v2Schema("2.9")));
+        assertEq("2.9", Hl7v2TypedOptionsTest::readSchema(<VersionOptions>{
+            "version": "2.9",
+            "schema_dir": tmp.path,
+        }).version);
+
+        assertThrows("HL7V2-SCHEMA-ERROR", "provide `path` or both", \Hl7v2TypedOptionsTest::readSchema(),
+            <VersionOption>{"version": "2.9"});
+    }
+
+    summaryTest() {
+        hash<PathOption> opts = <PathOption>{"path": SchemaPath};
+        hash<auto> summary = Hl7v2TypedOptionsTest::read(new Hl7v2SchemaSummaryDataProvider(opts));
+        assertEq(("2.5.1", True), (summary.version, summary.summary_only));
+        assertNothing(summary.schema);
+        # the option is replaced, and the options given are not changed
+        hash<PathSummaryOptions> full = <PathSummaryOptions>{"path": SchemaPath, "summary_only": False};
+        assertEq(True, Hl7v2TypedOptionsTest::read(new Hl7v2SchemaSummaryDataProvider(full)).summary_only);
+        assertEq(False, full.summary_only);
+        assertEq("hash<PathOption>", opts.fullType());
+        assertThrows("HL7V2-SCHEMA-ERROR", "provide `path` or both", sub () { new Hl7v2SchemaSummaryDataProvider(); });
+    }
+}

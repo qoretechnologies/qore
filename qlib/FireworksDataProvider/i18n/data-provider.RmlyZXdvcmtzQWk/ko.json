@@ -612,8 +612,8 @@
           "message": "필터"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1hdWRpdC1sb2dz.option.ZmlsdGVy.short_desc": {
-          "source": "Optional",
-          "message": "선택 사항"
+          "source": "Unused but required to use existing ListRequest functionality",
+          "message": "사용되지 않지만 기존 ListRequest 기능을 사용하는 데 필요합니다"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1hdWRpdC1sb2dz.option.ZmlsdGVy.desc": {
           "source": "Filter the results using the [Fireworks filter syntax](https://docs.fireworks.ai/api-reference/list-models).",
@@ -624,8 +624,8 @@
           "message": "정렬 기준"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1hdWRpdC1sb2dz.option.b3JkZXJCeQ.short_desc": {
-          "source": "Unused",
-          "message": "사용되지 않음"
+          "source": "Unused but required to use existing ListRequest functionality",
+          "message": "사용되지 않지만 기존 ListRequest 기능을 사용하는 데 필요합니다"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1hdWRpdC1sb2dz.option.b3JkZXJCeQ.desc": {
           "source": "Order results by supported resource fields, for example `name`.",
@@ -642,6 +642,30 @@
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1hdWRpdC1sb2dz.option.cmVhZE1hc2s.desc": {
           "source": "The fields to be returned in the response. If empty or \"*\", all fields will be returned.",
           "message": "응답에 포함될 필드. 비어 있거나 \"*\"이면 모든 필드가 반환됩니다."
+        },
+        "app.RmlyZXdvcmtzQWk.action.bGlzdC1hdWRpdC1sb2dz.option.dmVyc2lvbg.display_name": {
+          "source": "Version",
+          "message": "버전"
+        },
+        "app.RmlyZXdvcmtzQWk.action.bGlzdC1hdWRpdC1sb2dz.option.dmVyc2lvbg.short_desc": {
+          "source": "The audit log version to read",
+          "message": "읽을 감사 로그 버전"
+        },
+        "app.RmlyZXdvcmtzQWk.action.bGlzdC1hdWRpdC1sb2dz.option.dmVyc2lvbg.desc": {
+          "source": "The audit log version to read. Defaults to VERSION_UNSPECIFIED. Any other\nvalue is rejected with INVALID_ARGUMENT. A page_token can only be used\nwith the version that issued it, except that VERSION_UNSPECIFIED\ncontinues a V2 read; a mismatch is rejected with INVALID_ARGUMENT.\n\n - VERSION_UNSPECIFIED: The account's default version.\n - V1: The original audit log format, with RPC method names such as\n`CreateDeployment`. Requires audit logs to be enabled for the account;\notherwise PERMISSION_DENIED.\n - V2: Canonical audit events, with `event_type` names such as\n`deployment.created` and the `api_key_id` and `target_api_key_id`\nfields, which can also be filtered on. Returns UNIMPLEMENTED when\nversion 2 is not yet available.",
+          "message": "읽을 감사 로그 버전. 기본값은 VERSION_UNSPECIFIED입니다. 다른 값은\nINVALID_ARGUMENT로 거부됩니다. page_token은 이를 발급한 버전에서만\n사용할 수 있습니다. 단, VERSION_UNSPECIFIED는 V2 읽기를\n계속합니다. 일치하지 않으면 INVALID_ARGUMENT로 거부됩니다.\n\n - VERSION_UNSPECIFIED: 계정의 기본 버전.\n - V1: 원래의 감사 로그 형식으로, `CreateDeployment` 같은 RPC 메서드 이름을\n사용합니다. 계정에 감사 로그가 활성화되어 있어야 하며,\n그렇지 않으면 PERMISSION_DENIED가 반환됩니다.\n - V2: 표준 감사 이벤트로, `deployment.created` 같은 `event_type` 이름과\n필터링에도 사용할 수 있는 `api_key_id` 및 `target_api_key_id`\n필드를 포함합니다. 버전 2를 아직 사용할 수 없는 경우\nUNIMPLEMENTED를 반환합니다."
+        },
+        "app.RmlyZXdvcmtzQWk.action.bGlzdC1hdWRpdC1sb2dz.option.dmVyc2lvbg.allowed-value.c3RyaW5nOlZFUlNJT05fVU5TUEVDSUZJRUQ.display_name": {
+          "source": "VERSION_UNSPECIFIED",
+          "message": "VERSION_UNSPECIFIED"
+        },
+        "app.RmlyZXdvcmtzQWk.action.bGlzdC1hdWRpdC1sb2dz.option.dmVyc2lvbg.allowed-value.c3RyaW5nOlYx.display_name": {
+          "source": "V1",
+          "message": "V1"
+        },
+        "app.RmlyZXdvcmtzQWk.action.bGlzdC1hdWRpdC1sb2dz.option.dmVyc2lvbg.allowed-value.c3RyaW5nOlYy.display_name": {
+          "source": "V2",
+          "message": "V2"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1iYXRjaC1pbmZlcmVuY2Utam9icw.display_name": {
           "source": "List batch inference jobs",
@@ -879,6 +903,30 @@
           "source": "Top-p sampling parameter, typically between 0 and 1.",
           "message": "Top-p 샘플링 매개변수로, 일반적으로 0과 1 사이의 값입니다."
         },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWJhdGNoLWluZmVyZW5jZS1qb2I.option.aW5mZXJlbmNlRW5kcG9pbnQ.display_name": {
+          "source": "Inference endpoint",
+          "message": "추론 엔드포인트"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWJhdGNoLWluZmVyZW5jZS1qb2I.option.aW5mZXJlbmNlRW5kcG9pbnQ.short_desc": {
+          "source": "The inference API endpoint used for every row in this job",
+          "message": "이 작업의 모든 행에 사용되는 추론 API 엔드포인트"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWJhdGNoLWluZmVyZW5jZS1qb2I.option.aW5mZXJlbmNlRW5kcG9pbnQ.desc": {
+          "source": "The inference API endpoint used for every row in this job. The control\nplane constructs the gateway URL from this value; dataset row URLs are\nvalidated but never used as transport destinations.\n\nUnspecified defaults to CHAT_COMPLETIONS for backwards compatibility.",
+          "message": "이 작업의 모든 행에 사용되는 추론 API 엔드포인트. 컨트롤 플레인은\n이 값으로 게이트웨이 URL을 구성합니다. 데이터셋 행의 URL은\n검증되지만 전송 대상으로는 사용되지 않습니다.\n\n지정하지 않으면 이전 버전과의 호환성을 위해 기본값은 CHAT_COMPLETIONS입니다."
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWJhdGNoLWluZmVyZW5jZS1qb2I.option.aW5mZXJlbmNlRW5kcG9pbnQ.allowed-value.c3RyaW5nOklORkVSRU5DRV9FTkRQT0lOVF9VTlNQRUNJRklFRA.display_name": {
+          "source": "Unspecified",
+          "message": "지정되지 않음"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWJhdGNoLWluZmVyZW5jZS1qb2I.option.aW5mZXJlbmNlRW5kcG9pbnQ.allowed-value.c3RyaW5nOkNIQVRfQ09NUExFVElPTlM.display_name": {
+          "source": "Chat completions",
+          "message": "채팅 완료"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWJhdGNoLWluZmVyZW5jZS1qb2I.option.aW5mZXJlbmNlRW5kcG9pbnQ.allowed-value.c3RyaW5nOkVNQkVERElOR1M.display_name": {
+          "source": "Embeddings",
+          "message": "임베딩"
+        },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWJhdGNoLWluZmVyZW5jZS1qb2I.option.cHJlY2lzaW9u.display_name": {
           "source": "Precision",
           "message": "정밀도"
@@ -971,6 +1019,14 @@
           "source": "Multi region",
           "message": "다중 지역"
         },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWJhdGNoLWluZmVyZW5jZS1qb2I.option.cGxhY2VtZW50.field.bXVsdGlSZWdpb24.short_desc": {
+          "source": "- NOT_US: All regions outside the US multi-region",
+          "message": "- NOT_US: US 다중 리전 외부의 모든 리전"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWJhdGNoLWluZmVyZW5jZS1qb2I.option.cGxhY2VtZW50.field.bXVsdGlSZWdpb24.desc": {
+          "source": "- NOT_US: All regions outside the US multi-region.\n - NA: The US and CANADA multi-regions combined, for North America locality.",
+          "message": "- NOT_US: US 다중 리전 외부의 모든 리전.\n - NA: 북미 지역성을 위해 US 및 CANADA 다중 리전을 결합한 것."
+        },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWJhdGNoLWluZmVyZW5jZS1qb2I.option.cGxhY2VtZW50.field.bXVsdGlSZWdpb24.allowed-value.c3RyaW5nOk1VTFRJX1JFR0lPTl9VTlNQRUNJRklFRA.display_name": {
           "source": "Unspecified",
           "message": "지정되지 않음"
@@ -990,6 +1046,18 @@
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWJhdGNoLWluZmVyZW5jZS1qb2I.option.cGxhY2VtZW50.field.bXVsdGlSZWdpb24.allowed-value.c3RyaW5nOkFQQUM.display_name": {
           "source": "Apac",
           "message": "아시아 태평양"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWJhdGNoLWluZmVyZW5jZS1qb2I.option.cGxhY2VtZW50.field.bXVsdGlSZWdpb24.allowed-value.c3RyaW5nOkNBTkFEQQ.display_name": {
+          "source": "Canada",
+          "message": "캐나다"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWJhdGNoLWluZmVyZW5jZS1qb2I.option.cGxhY2VtZW50.field.bXVsdGlSZWdpb24.allowed-value.c3RyaW5nOk5PVF9VUw.display_name": {
+          "source": "Outside the US",
+          "message": "미국 외"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWJhdGNoLWluZmVyZW5jZS1qb2I.option.cGxhY2VtZW50.field.bXVsdGlSZWdpb24.allowed-value.c3RyaW5nOk5B.display_name": {
+          "source": "North America",
+          "message": "북아메리카"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWJhdGNoLWluZmVyZW5jZS1qb2I.option.cGxhY2VtZW50.field.cmVnaW9u.display_name": {
           "source": "Region",
@@ -1146,6 +1214,18 @@
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWJhdGNoLWluZmVyZW5jZS1qb2I.option.cGxhY2VtZW50.field.cmVnaW9u.allowed-value.c3RyaW5nOkFQX1RBSVdBTl8x.display_name": {
           "source": "Asia Pacific: Taiwan 1",
           "message": "아시아 태평양: 대만 1"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWJhdGNoLWluZmVyZW5jZS1qb2I.option.cGxhY2VtZW50.field.cmVnaW9u.allowed-value.c3RyaW5nOkFQX0lORElBXzE.display_name": {
+          "source": "Asia Pacific: India 1",
+          "message": "아시아 태평양: 인도 1"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWJhdGNoLWluZmVyZW5jZS1qb2I.option.cGxhY2VtZW50.field.cmVnaW9u.allowed-value.c3RyaW5nOkFQX01BTEFZU0lBXzM.display_name": {
+          "source": "Asia Pacific: Malaysia 3",
+          "message": "아시아 태평양: 말레이시아 3"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWJhdGNoLWluZmVyZW5jZS1qb2I.option.cGxhY2VtZW50.field.cmVnaW9u.allowed-value.c3RyaW5nOkFQX0lORElBXzM.display_name": {
+          "source": "Asia Pacific: India 3",
+          "message": "아시아 태평양: 인도 3"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWJhdGNoLWluZmVyZW5jZS1qb2I.option.cGxhY2VtZW50.field.cmVnaW9ucw.display_name": {
           "source": "Regions",
@@ -1400,8 +1480,52 @@
           "message": "그룹화할 차원"
         },
         "app.RmlyZXdvcmtzQWk.action.cXVlcnktdXNhZ2UtY29zdHM.option.Z3JvdXBCeQ.desc": {
-          "source": "Dimensions to group by. At most two dimensions may be combined. HOUR and\nDAY are mutually exclusive. SESSION is intentionally filter-only to\nprevent high-cardinality enumeration.",
-          "message": "그룹화할 차원. 최대 두 개의 차원만 결합할 수 있습니다. HOUR와 DAY는 상호 배타적이며, SESSION은 고카디널리티 열거를 방지하기 위해 필터 전용입니다."
+          "source": "Dimensions to group by. At most three dimensions may be combined, of which\nat most two may be non-time. A three-dimension breakdown is served only for\nan unfiltered ACCOUNT query over at most 32 days. HOUR and DAY are mutually\nexclusive. SESSION is intentionally filter-only to prevent high-cardinality\nenumeration.\n\nSERVERLESS_INFERENCE queries group by HOUR, DAY, MODEL, MODEL_TIER, USER,\nAPI_KEY and SERVICE_TIER. TRAINING queries group by DAY, JOB_ID, JOB_TYPE, OFFERING and\nTRAINING_SESSION, at most two of them besides OFFERING, over up to 100 days.\nTRAINING results are not paginated and hold at most 10,100 rows.",
+          "message": "그룹화할 차원. 최대 세 개의 차원을 결합할 수 있으며, 그중\n시간이 아닌 차원은 최대 두 개입니다. 3차원 분석은 최대 32일 동안의\n필터링되지 않은 ACCOUNT 쿼리에만 제공됩니다. HOUR와 DAY는 상호\n배타적입니다. SESSION은 고카디널리티 열거를 방지하기 위해 의도적으로 필터\n전용입니다.\n\nSERVERLESS_INFERENCE 쿼리는 HOUR, DAY, MODEL, MODEL_TIER, USER,\nAPI_KEY 및 SERVICE_TIER로 그룹화합니다. TRAINING 쿼리는 DAY, JOB_ID, JOB_TYPE, OFFERING 및\nTRAINING_SESSION으로 그룹화하며, OFFERING 외에 최대 두 개까지, 최대 100일 동안 사용할 수 있습니다.\nTRAINING 결과는 페이지로 나뉘지 않으며 최대 10,100개의 행을 포함합니다."
+        },
+        "app.RmlyZXdvcmtzQWk.action.cXVlcnktdXNhZ2UtY29zdHM.option.Z3JvdXBCeQ.allowed-value.c3RyaW5nOkhPVVI.display_name": {
+          "source": "Hour",
+          "message": "시간"
+        },
+        "app.RmlyZXdvcmtzQWk.action.cXVlcnktdXNhZ2UtY29zdHM.option.Z3JvdXBCeQ.allowed-value.c3RyaW5nOkRBWQ.display_name": {
+          "source": "Day",
+          "message": "* 이름 *"
+        },
+        "app.RmlyZXdvcmtzQWk.action.cXVlcnktdXNhZ2UtY29zdHM.option.Z3JvdXBCeQ.allowed-value.c3RyaW5nOk1PREVM.display_name": {
+          "source": "Model",
+          "message": "모델"
+        },
+        "app.RmlyZXdvcmtzQWk.action.cXVlcnktdXNhZ2UtY29zdHM.option.Z3JvdXBCeQ.allowed-value.c3RyaW5nOk1PREVMX1RJRVI.display_name": {
+          "source": "Model tier",
+          "message": "모델 티어"
+        },
+        "app.RmlyZXdvcmtzQWk.action.cXVlcnktdXNhZ2UtY29zdHM.option.Z3JvdXBCeQ.allowed-value.c3RyaW5nOlVTRVI.display_name": {
+          "source": "User",
+          "message": "사용자"
+        },
+        "app.RmlyZXdvcmtzQWk.action.cXVlcnktdXNhZ2UtY29zdHM.option.Z3JvdXBCeQ.allowed-value.c3RyaW5nOkFQSV9LRVk.display_name": {
+          "source": "API key",
+          "message": "API 키"
+        },
+        "app.RmlyZXdvcmtzQWk.action.cXVlcnktdXNhZ2UtY29zdHM.option.Z3JvdXBCeQ.allowed-value.c3RyaW5nOlNFUlZJQ0VfVElFUg.display_name": {
+          "source": "Service tier",
+          "message": "서비스 계층"
+        },
+        "app.RmlyZXdvcmtzQWk.action.cXVlcnktdXNhZ2UtY29zdHM.option.Z3JvdXBCeQ.allowed-value.c3RyaW5nOkpPQl9JRA.display_name": {
+          "source": "Job ID",
+          "message": "작업 ID"
+        },
+        "app.RmlyZXdvcmtzQWk.action.cXVlcnktdXNhZ2UtY29zdHM.option.Z3JvdXBCeQ.allowed-value.c3RyaW5nOkpPQl9UWVBF.display_name": {
+          "source": "Job type",
+          "message": "작업 유형"
+        },
+        "app.RmlyZXdvcmtzQWk.action.cXVlcnktdXNhZ2UtY29zdHM.option.Z3JvdXBCeQ.allowed-value.c3RyaW5nOk9GRkVSSU5H.display_name": {
+          "source": "Offering",
+          "message": "오퍼링"
+        },
+        "app.RmlyZXdvcmtzQWk.action.cXVlcnktdXNhZ2UtY29zdHM.option.Z3JvdXBCeQ.allowed-value.c3RyaW5nOlRSQUlOSU5HX1NFU1NJT04.display_name": {
+          "source": "Training session",
+          "message": "학습 세션"
         },
         "app.RmlyZXdvcmtzQWk.action.cXVlcnktdXNhZ2UtY29zdHM.option.ZmlsdGVy.display_name": {
           "source": "Filter",
@@ -1427,9 +1551,73 @@
           "source": "Stable API key ID. This is never plaintext key material.",
           "message": "안정적인 API 키 ID. 이 값은 절대 평문 키 자료가 아닙니다."
         },
+        "app.RmlyZXdvcmtzQWk.action.cXVlcnktdXNhZ2UtY29zdHM.option.ZmlsdGVy.field.am9iSWQ.display_name": {
+          "source": "Job ID",
+          "message": "작업 ID"
+        },
+        "app.RmlyZXdvcmtzQWk.action.cXVlcnktdXNhZ2UtY29zdHM.option.ZmlsdGVy.field.am9iSWQ.short_desc": {
+          "source": "Training job ID, as returned by JOB_ID grouping",
+          "message": "JOB_ID 그룹화에서 반환되는 학습 작업 ID"
+        },
+        "app.RmlyZXdvcmtzQWk.action.cXVlcnktdXNhZ2UtY29zdHM.option.ZmlsdGVy.field.am9iSWQ.desc": {
+          "source": "Training job ID, as returned by JOB_ID grouping. Valid only for TRAINING\nqueries.",
+          "message": "JOB_ID 그룹화에서 반환되는 학습 작업 ID. TRAINING 쿼리에만\n유효합니다."
+        },
         "app.RmlyZXdvcmtzQWk.action.cXVlcnktdXNhZ2UtY29zdHM.option.ZmlsdGVy.field.bW9kZWw.display_name": {
           "source": "Model",
           "message": "모델"
+        },
+        "app.RmlyZXdvcmtzQWk.action.cXVlcnktdXNhZ2UtY29zdHM.option.ZmlsdGVy.field.bW9kZWxUaWVy.display_name": {
+          "source": "Model tier",
+          "message": "모델 티어"
+        },
+        "app.RmlyZXdvcmtzQWk.action.cXVlcnktdXNhZ2UtY29zdHM.option.ZmlsdGVy.field.bW9kZWxUaWVy.short_desc": {
+          "source": "Exact model tier returned by MODEL_TIER grouping",
+          "message": "MODEL_TIER 그룹화에서 반환되는 정확한 모델 티어"
+        },
+        "app.RmlyZXdvcmtzQWk.action.cXVlcnktdXNhZ2UtY29zdHM.option.ZmlsdGVy.field.bW9kZWxUaWVy.desc": {
+          "source": "Exact model tier returned by MODEL_TIER grouping.",
+          "message": "MODEL_TIER 그룹화에서 반환되는 정확한 모델 티어."
+        },
+        "app.RmlyZXdvcmtzQWk.action.cXVlcnktdXNhZ2UtY29zdHM.option.ZmlsdGVy.field.b2ZmZXJpbmc.display_name": {
+          "source": "Offering",
+          "message": "오퍼링"
+        },
+        "app.RmlyZXdvcmtzQWk.action.cXVlcnktdXNhZ2UtY29zdHM.option.ZmlsdGVy.field.b2ZmZXJpbmc.short_desc": {
+          "source": "Training product offering",
+          "message": "학습 제품 오퍼링"
+        },
+        "app.RmlyZXdvcmtzQWk.action.cXVlcnktdXNhZ2UtY29zdHM.option.ZmlsdGVy.field.b2ZmZXJpbmc.desc": {
+          "source": "Training product offering. A training price belongs to exactly one offering,\nderived from its billable metric.\n\n - DEDICATED_TRAINING: GPU-hour billed training: Training API trainers and GPU-billed\nreinforcement fine-tuning.\n - SERVERLESS_TRAINING: Token-billed serverless training sessions.\n - MANAGED_TRAINING: Token-billed managed jobs: supervised fine-tuning, DPO, ORPO, and\ntoken-billed reinforcement fine-tuning.",
+          "message": "학습 제품 오퍼링. 학습 가격은 청구 가능한 지표에서 도출되는\n정확히 하나의 오퍼링에 속합니다.\n\n - DEDICATED_TRAINING: GPU 시간으로 청구되는 학습: Training API 트레이너 및 GPU로 청구되는\n강화 미세 조정.\n - SERVERLESS_TRAINING: 토큰으로 청구되는 서버리스 학습 세션.\n - MANAGED_TRAINING: 토큰으로 청구되는 관리형 작업: 지도 미세 조정, DPO, ORPO 및\n토큰으로 청구되는 강화 미세 조정."
+        },
+        "app.RmlyZXdvcmtzQWk.action.cXVlcnktdXNhZ2UtY29zdHM.option.ZmlsdGVy.field.b2ZmZXJpbmc.allowed-value.c3RyaW5nOlRSQUlOSU5HX09GRkVSSU5HX1VOU1BFQ0lGSUVE.display_name": {
+          "source": "TRAINING_OFFERING_UNSPECIFIED",
+          "message": "TRAINING_OFFERING_UNSPECIFIED"
+        },
+        "app.RmlyZXdvcmtzQWk.action.cXVlcnktdXNhZ2UtY29zdHM.option.ZmlsdGVy.field.b2ZmZXJpbmc.allowed-value.c3RyaW5nOkRFRElDQVRFRF9UUkFJTklORw.display_name": {
+          "source": "DEDICATED_TRAINING",
+          "message": "DEDICATED_TRAINING"
+        },
+        "app.RmlyZXdvcmtzQWk.action.cXVlcnktdXNhZ2UtY29zdHM.option.ZmlsdGVy.field.b2ZmZXJpbmc.allowed-value.c3RyaW5nOlNFUlZFUkxFU1NfVFJBSU5JTkc.display_name": {
+          "source": "SERVERLESS_TRAINING",
+          "message": "SERVERLESS_TRAINING"
+        },
+        "app.RmlyZXdvcmtzQWk.action.cXVlcnktdXNhZ2UtY29zdHM.option.ZmlsdGVy.field.b2ZmZXJpbmc.allowed-value.c3RyaW5nOk1BTkFHRURfVFJBSU5JTkc.display_name": {
+          "source": "MANAGED_TRAINING",
+          "message": "MANAGED_TRAINING"
+        },
+        "app.RmlyZXdvcmtzQWk.action.cXVlcnktdXNhZ2UtY29zdHM.option.ZmlsdGVy.field.c2VydmljZVRpZXI.display_name": {
+          "source": "Service tier",
+          "message": "서비스 계층"
+        },
+        "app.RmlyZXdvcmtzQWk.action.cXVlcnktdXNhZ2UtY29zdHM.option.ZmlsdGVy.field.c2VydmljZVRpZXI.short_desc": {
+          "source": "Exact, case-sensitive SERVICE_TIER value",
+          "message": "대소문자를 구분하는 정확한 SERVICE_TIER 값"
+        },
+        "app.RmlyZXdvcmtzQWk.action.cXVlcnktdXNhZ2UtY29zdHM.option.ZmlsdGVy.field.c2VydmljZVRpZXI.desc": {
+          "source": "Exact, case-sensitive SERVICE_TIER value. Use up to 64 ASCII letters,\ndigits, underscores, periods, or hyphens. Cannot select unattributed usage.",
+          "message": "대소문자를 구분하는 정확한 SERVICE_TIER 값. 최대 64자의 ASCII 문자,\n숫자, 밑줄, 마침표 또는 하이픈을 사용하세요. 귀속되지 않은 사용량은 선택할 수 없습니다."
         },
         "app.RmlyZXdvcmtzQWk.action.cXVlcnktdXNhZ2UtY29zdHM.option.ZmlsdGVy.field.c2Vzc2lvbklk.display_name": {
           "source": "Session ID",
@@ -1442,6 +1630,18 @@
         "app.RmlyZXdvcmtzQWk.action.cXVlcnktdXNhZ2UtY29zdHM.option.ZmlsdGVy.field.c2Vzc2lvbklk.desc": {
           "source": "Exact client session ID. Valid only for self-scoped queries. This value is\nused only as a filter and is never returned in the response.",
           "message": "정확한 클라이언트 세션 ID. 자체 범위 쿼리에서만 유효. 이 값은 필터로만 사용되며 응답에 반환되지 않습니다."
+        },
+        "app.RmlyZXdvcmtzQWk.action.cXVlcnktdXNhZ2UtY29zdHM.option.ZmlsdGVy.field.dHJhaW5pbmdTZXNzaW9uSWQ.display_name": {
+          "source": "Training session ID",
+          "message": "학습 세션 ID"
+        },
+        "app.RmlyZXdvcmtzQWk.action.cXVlcnktdXNhZ2UtY29zdHM.option.ZmlsdGVy.field.dHJhaW5pbmdTZXNzaW9uSWQ.short_desc": {
+          "source": "Serverless training session ID, as returned by TRAINING_SESSION grouping",
+          "message": "TRAINING_SESSION 그룹화에서 반환되는 서버리스 학습 세션 ID"
+        },
+        "app.RmlyZXdvcmtzQWk.action.cXVlcnktdXNhZ2UtY29zdHM.option.ZmlsdGVy.field.dHJhaW5pbmdTZXNzaW9uSWQ.desc": {
+          "source": "Serverless training session ID, as returned by TRAINING_SESSION grouping.\nValid only for TRAINING queries. This is unrelated to session_id, which is\na client session for serverless inference.",
+          "message": "TRAINING_SESSION 그룹화에서 반환되는 서버리스 학습 세션 ID.\nTRAINING 쿼리에만 유효합니다. 서버리스 추론의 클라이언트 세션인\nsession_id와는 관련이 없습니다."
         },
         "app.RmlyZXdvcmtzQWk.action.cXVlcnktdXNhZ2UtY29zdHM.option.ZmlsdGVy.field.dXNlcg.display_name": {
           "source": "User",
@@ -1470,6 +1670,30 @@
         "app.RmlyZXdvcmtzQWk.action.cXVlcnktdXNhZ2UtY29zdHM.option.cGFnZVRva2Vu.desc": {
           "source": "Opaque token from a previous response. Set this to retrieve the next page\nwhile keeping all other request fields unchanged.",
           "message": "이전 응답에서 받은 불투명 토큰입니다. 이 값을 설정하면 다른 요청 필드를 그대로 유지하면서 다음 페이지를 가져올 수 있습니다."
+        },
+        "app.RmlyZXdvcmtzQWk.action.cXVlcnktdXNhZ2UtY29zdHM.option.cHJvZHVjdA.display_name": {
+          "source": "Product",
+          "message": "제품"
+        },
+        "app.RmlyZXdvcmtzQWk.action.cXVlcnktdXNhZ2UtY29zdHM.option.cHJvZHVjdA.short_desc": {
+          "source": "- PRODUCT_UNSPECIFIED: Same as SERVERLESS_INFERENCE",
+          "message": "- PRODUCT_UNSPECIFIED: SERVERLESS_INFERENCE와 동일"
+        },
+        "app.RmlyZXdvcmtzQWk.action.cXVlcnktdXNhZ2UtY29zdHM.option.cHJvZHVjdA.desc": {
+          "source": "The product to query the usage of: serverless inference (the default), or training, with managed jobs, dedicated training and serverless training sessions.",
+          "message": "사용량을 조회할 제품: 서버리스 추론(기본값) 또는 관리형 작업, 전용 학습, 서버리스 학습 세션을 포함하는 학습."
+        },
+        "app.RmlyZXdvcmtzQWk.action.cXVlcnktdXNhZ2UtY29zdHM.option.cHJvZHVjdA.allowed-value.c3RyaW5nOlBST0RVQ1RfVU5TUEVDSUZJRUQ.display_name": {
+          "source": "Unspecified",
+          "message": "지정되지 않음"
+        },
+        "app.RmlyZXdvcmtzQWk.action.cXVlcnktdXNhZ2UtY29zdHM.option.cHJvZHVjdA.allowed-value.c3RyaW5nOlNFUlZFUkxFU1NfSU5GRVJFTkNF.display_name": {
+          "source": "Serverless inference",
+          "message": "서버리스 추론"
+        },
+        "app.RmlyZXdvcmtzQWk.action.cXVlcnktdXNhZ2UtY29zdHM.option.cHJvZHVjdA.allowed-value.c3RyaW5nOlRSQUlOSU5H.display_name": {
+          "source": "Training",
+          "message": "학습"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWJpbGxpbmctc2V0dGluZ3M.display_name": {
           "source": "Get billing settings",
@@ -1799,31 +2023,27 @@
           "source": "Transformed",
           "message": "변환됨"
         },
-        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdSaGRHRnpaWFE6KmdhdGV3YXlUcmFuc2Zvcm1lZCNlZmQxMWU3OWNlZGJmMjcxYTc3YWQ3ZWRhMjU3MTc3MDA2ZmJiNzUwZDRmMzAyNDE5MTUzMTk2NmVhNjMyYzk1.field.ZmlsdGVy.display_name": {
-          "source": "Filter",
-          "message": "필터"
-        },
-        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdSaGRHRnpaWFE6KmdhdGV3YXlUcmFuc2Zvcm1lZCNlZmQxMWU3OWNlZGJmMjcxYTc3YWQ3ZWRhMjU3MTc3MDA2ZmJiNzUwZDRmMzAyNDE5MTUzMTk2NmVhNjMyYzk1.field.b3JpZ2luYWxGb3JtYXQ.display_name": {
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdSaGRHRnpaWFE6KmdhdGV3YXlUcmFuc2Zvcm1lZCM2OTA1OGVjNDVmNTk5MTA0N2E3YjhkNGY5OThmMDhkM2I3OGJhMmMxY2Y0ZWY5YTY3YjY3YWI4Y2NmZDM1OWIz.field.b3JpZ2luYWxGb3JtYXQ.display_name": {
           "source": "Original format",
           "message": "원본 형식"
         },
-        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdSaGRHRnpaWFE6KmdhdGV3YXlUcmFuc2Zvcm1lZCNlZmQxMWU3OWNlZGJmMjcxYTc3YWQ3ZWRhMjU3MTc3MDA2ZmJiNzUwZDRmMzAyNDE5MTUzMTk2NmVhNjMyYzk1.field.b3JpZ2luYWxGb3JtYXQ.allowed-value.c3RyaW5nOkZPUk1BVF9VTlNQRUNJRklFRA.display_name": {
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdSaGRHRnpaWFE6KmdhdGV3YXlUcmFuc2Zvcm1lZCM2OTA1OGVjNDVmNTk5MTA0N2E3YjhkNGY5OThmMDhkM2I3OGJhMmMxY2Y0ZWY5YTY3YjY3YWI4Y2NmZDM1OWIz.field.b3JpZ2luYWxGb3JtYXQ.allowed-value.c3RyaW5nOkZPUk1BVF9VTlNQRUNJRklFRA.display_name": {
           "source": "Unspecified",
           "message": "지정되지 않음"
         },
-        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdSaGRHRnpaWFE6KmdhdGV3YXlUcmFuc2Zvcm1lZCNlZmQxMWU3OWNlZGJmMjcxYTc3YWQ3ZWRhMjU3MTc3MDA2ZmJiNzUwZDRmMzAyNDE5MTUzMTk2NmVhNjMyYzk1.field.b3JpZ2luYWxGb3JtYXQ.allowed-value.c3RyaW5nOkNIQVQ.display_name": {
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdSaGRHRnpaWFE6KmdhdGV3YXlUcmFuc2Zvcm1lZCM2OTA1OGVjNDVmNTk5MTA0N2E3YjhkNGY5OThmMDhkM2I3OGJhMmMxY2Y0ZWY5YTY3YjY3YWI4Y2NmZDM1OWIz.field.b3JpZ2luYWxGb3JtYXQ.allowed-value.c3RyaW5nOkNIQVQ.display_name": {
           "source": "Chat",
           "message": "채팅"
         },
-        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdSaGRHRnpaWFE6KmdhdGV3YXlUcmFuc2Zvcm1lZCNlZmQxMWU3OWNlZGJmMjcxYTc3YWQ3ZWRhMjU3MTc3MDA2ZmJiNzUwZDRmMzAyNDE5MTUzMTk2NmVhNjMyYzk1.field.b3JpZ2luYWxGb3JtYXQ.allowed-value.c3RyaW5nOkNPTVBMRVRJT04.display_name": {
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdSaGRHRnpaWFE6KmdhdGV3YXlUcmFuc2Zvcm1lZCM2OTA1OGVjNDVmNTk5MTA0N2E3YjhkNGY5OThmMDhkM2I3OGJhMmMxY2Y0ZWY5YTY3YjY3YWI4Y2NmZDM1OWIz.field.b3JpZ2luYWxGb3JtYXQ.allowed-value.c3RyaW5nOkNPTVBMRVRJT04.display_name": {
           "source": "Completion",
           "message": "완료"
         },
-        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdSaGRHRnpaWFE6KmdhdGV3YXlUcmFuc2Zvcm1lZCNlZmQxMWU3OWNlZGJmMjcxYTc3YWQ3ZWRhMjU3MTc3MDA2ZmJiNzUwZDRmMzAyNDE5MTUzMTk2NmVhNjMyYzk1.field.b3JpZ2luYWxGb3JtYXQ.allowed-value.c3RyaW5nOlJM.display_name": {
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdSaGRHRnpaWFE6KmdhdGV3YXlUcmFuc2Zvcm1lZCM2OTA1OGVjNDVmNTk5MTA0N2E3YjhkNGY5OThmMDhkM2I3OGJhMmMxY2Y0ZWY5YTY3YjY3YWI4Y2NmZDM1OWIz.field.b3JpZ2luYWxGb3JtYXQ.allowed-value.c3RyaW5nOlJM.display_name": {
           "source": "Reinforcement learning",
           "message": "강화 학습"
         },
-        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdSaGRHRnpaWFE6KmdhdGV3YXlUcmFuc2Zvcm1lZCNlZmQxMWU3OWNlZGJmMjcxYTc3YWQ3ZWRhMjU3MTc3MDA2ZmJiNzUwZDRmMzAyNDE5MTUzMTk2NmVhNjMyYzk1.field.c291cmNlRGF0YXNldElk.display_name": {
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdSaGRHRnpaWFE6KmdhdGV3YXlUcmFuc2Zvcm1lZCM2OTA1OGVjNDVmNTk5MTA0N2E3YjhkNGY5OThmMDhkM2I3OGJhMmMxY2Y0ZWY5YTY3YjY3YWI4Y2NmZDM1OWIz.field.c291cmNlRGF0YXNldElk.display_name": {
           "source": "Source dataset ID",
           "message": "소스 데이터셋 ID"
         },
@@ -1839,9 +2059,13 @@
           "source": "Source dataset ID",
           "message": "소스 데이터셋 ID"
         },
-        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRhdGFzZXQ.option.ZmlsdGVy.display_name": {
-          "source": "Filter",
-          "message": "필터"
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRhdGFzZXQ.option.c291cmNlRGF0YXNldElk.short_desc": {
+          "source": "If set, indicates we are creating a new dataset by transforming this existing…",
+          "message": "설정하면 이 기존 …을(를) 변환하여 새 데이터셋을 생성함을 나타냅니다"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRhdGFzZXQ.option.c291cmNlRGF0YXNldElk.desc": {
+          "source": "If set, indicates we are creating a new dataset by transforming this existing dataset ID.",
+          "message": "설정하면 이 기존 데이터셋 ID를 변환하여 새 데이터셋을 생성함을 나타냅니다."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRhdGFzZXQ.display_name": {
           "source": "Get dataset",
@@ -1950,10 +2174,6 @@
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRhdGFzZXQ.option.dHJhbnNmb3JtZWQ.display_name": {
           "source": "Transformed",
           "message": "변환됨"
-        },
-        "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRhdGFzZXQ.option.dHJhbnNmb3JtZWQ.field.ZmlsdGVy.display_name": {
-          "source": "Filter",
-          "message": "필터"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRhdGFzZXQ.option.dHJhbnNmb3JtZWQ.field.b3JpZ2luYWxGb3JtYXQ.display_name": {
           "source": "Original format",
@@ -3087,18 +3307,6 @@
           "source": "Description of the deployment.",
           "message": "배포 설명."
         },
-        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.ZXhwaXJlVGltZQ.display_name": {
-          "source": "Expire time",
-          "message": "만료 시간"
-        },
-        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.ZXhwaXJlVGltZQ.short_desc": {
-          "source": "Deprecated: This field is deprecated and no longer causes auto-deletion",
-          "message": "사용 중단: 이 필드는 더 이상 자동 삭제를 일으키지 않음"
-        },
-        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.ZXhwaXJlVGltZQ.desc": {
-          "source": "Deprecated: This field is deprecated and no longer causes auto-deletion.\nThe time at which this deployment will automatically be deleted.\n\nThis value is sent as an ISO-8601 timestamp in UTC.",
-          "message": "사용 중단: 이 필드는 더 이상 자동 삭제를 일으키지 않음.\n배포가 자동으로 삭제되는 시점.\n\n값은 UTC 기준 ISO-8601 타임스탬프로 전송됩니다."
-        },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.YW5ub3RhdGlvbnM.display_name": {
           "source": "Annotations",
           "message": "주석"
@@ -3108,8 +3316,8 @@
           "message": "배포 속성을 식별하기 위한 주석"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.YW5ub3RhdGlvbnM.desc": {
-          "source": "Annotations to identify deployment properties.\nKey/value pairs may be used by external tools or other services.\nThe \"image-tag-reason\" key is redacted from API responses for non-superuser principals.",
-          "message": "배포 속성을 식별하기 위한 주석.\n키/값 쌍은 외부 도구나 다른 서비스에서 사용할 수 있습니다.\n\"image-tag-reason\" 키는 비슈퍼유저 원칙에 대해 API 응답에서 가려집니다."
+          "source": "Annotations to identify deployment properties.\nKey/value pairs may be used by external tools or other services.\nResponses to regular account users include only customer-owned tags with keys under the \"custom/\" prefix.",
+          "message": "배포 속성을 식별하기 위한 주석.\n키/값 쌍은 외부 도구나 다른 서비스에서 사용할 수 있습니다.\n일반 계정 사용자에 대한 응답에는 \"custom/\" 접두사가 붙은 키를 가진 고객 소유 태그만 포함됩니다."
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.bWluUmVwbGljYUNvdW50.display_name": {
           "source": "Min replica count",
@@ -3140,12 +3348,12 @@
           "message": "취소 가능한 복제본 수 포함 최대값"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.bWF4V2l0aFJldm9jYWJsZVJlcGxpY2FDb3VudA.short_desc": {
-          "source": "max_with_revocable_replica_count is max replica count including revocable…",
-          "message": "max_with_revocable_replica_count는 회수 가능한 용량을 포함한 최대 복제본 수입니다…"
+          "source": "Deprecated: revocable deployment capacity is no longer supported",
+          "message": "사용 중단: 취소 가능한 배포 용량은 더 이상 지원되지 않음"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.bWF4V2l0aFJldm9jYWJsZVJlcGxpY2FDb3VudA.desc": {
-          "source": "max_with_revocable_replica_count is max replica count including revocable capacity.\nThe max revocable capacity will be max_with_revocable_replica_count - max_replica_count.",
-          "message": "max_with_revocable_replica_count는 회수 가능한 용량을 포함한 최대 복제본 수입니다.\n최대 회수 가능한 용량은 max_with_revocable_replica_count - max_replica_count 로 계산됩니다."
+          "source": "Deprecated: revocable deployment capacity is no longer supported.\nExisting deployments may clear this field by setting it to 0.",
+          "message": "사용 중단: 취소 가능한 배포 용량은 더 이상 지원되지 않음.\n기존 배포에서는 이 필드를 0으로 설정하여 지울 수 있습니다."
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.YXV0b3NjYWxpbmdQb2xpY3k.display_name": {
           "source": "Autoscaling policy",
@@ -3279,6 +3487,18 @@
           "source": "NVIDIA GB300",
           "message": "NVIDIA GB300"
         },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.YWNjZWxlcmF0b3JUeXBl.allowed-value.c3RyaW5nOk5WSURJQV9WUjIwMA.display_name": {
+          "source": "NVIDIA VR200",
+          "message": "NVIDIA VR200"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.YWNjZWxlcmF0b3JUeXBl.allowed-value.c3RyaW5nOkFNRF9NSTM1NVg.display_name": {
+          "source": "AMD MI355X",
+          "message": "AMD MI355X"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.YWNjZWxlcmF0b3JUeXBl.allowed-value.c3RyaW5nOkFNRF9NSTQ1NVg.display_name": {
+          "source": "AMD MI455X",
+          "message": "AMD MI455X"
+        },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.cHJlY2lzaW9u.display_name": {
           "source": "Precision",
           "message": "정밀도"
@@ -3352,8 +3572,8 @@
           "message": "단일 복제본이 처리할 수 있는 최대 동시(인플라이트) 요청 수"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.bWF4Q29uY3VycmVuY3lQZXJSZXBsaWNh.desc": {
-          "source": "The maximum number of concurrent (in-flight) requests a single replica\nwill accept before shedding load. Requests that arrive while a replica is\nalready at this limit are rejected early with HTTP 429 instead of\nqueueing — a per-replica admission gate for controlling tail latency.\nWhen unset (0), the platform default is used.",
-          "message": "단일 복제본이 처리할 수 있는 최대 동시(인플라이트) 요청 수\n복제본이 이 한도에 도달하면 부하를 줄이기 위해 더 이상 요청을 받지 않습니다. 이 한도에 도달한 상태에서 도착한 요청은 HTTP 429로 즉시 거부되며 대기열에 넣어지지 않습니다 — 꼬리 지연을 제어하기 위한 복제본당 입장 게이트입니다.\n설정되지 않으면(0) 플랫폼 기본값이 사용됩니다."
+          "source": "The maximum number of concurrent (in-flight) requests a single replica\nwill accept before shedding load. Requests that arrive while a replica is\nalready at this limit are rejected early with HTTP 429 instead of\nqueueing — a per-replica admission gate for controlling tail latency.\nAvailability depends on the deployment configuration. Use\nvalidateOnly=true to validate support without creating a deployment.\nUnsupported configurations reject non-zero values.\nWhen unset (0), the platform default is used.",
+          "message": "단일 복제본이 부하를 줄이기 전에 수락하는 최대 동시(처리 중) 요청 수.\n복제본이 이미 이 한도에 도달한 상태에서 도착한 요청은\n대기열에 넣어지지 않고 HTTP 429로 즉시 거부됩니다.\n이는 꼬리 지연을 제어하기 위한 복제본당 입장 게이트입니다.\n사용 가능 여부는 배포 구성에 따라 다릅니다. 배포를 생성하지 않고\n지원 여부를 검증하려면 validateOnly=true를 사용하세요.\n지원되지 않는 구성은 0이 아닌 값을 거부합니다.\n설정되지 않으면(0) 플랫폼 기본값이 사용됩니다."
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.ZW5hYmxlQWRkb25z.display_name": {
           "source": "Enable addons",
@@ -3376,8 +3596,8 @@
           "message": "추측 디코딩을 위한 단계당 후보 토큰 수"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.ZHJhZnRUb2tlbkNvdW50.desc": {
-          "source": "The number of candidate tokens to generate per step for speculative\ndecoding.\nDefault is the base model's draft_token_count. Set\nCreateDeploymentRequest.disable_speculative_decoding to false to disable\nthis behavior.",
-          "message": "추측 디코딩을 위한 단계당 후보 토큰 수.\n기본값은 기본 모델의 draft_token_count입니다. 이 동작을 비활성화하려면 CreateDeploymentRequest.disable_speculative_decoding을 false로 설정하세요."
+          "source": "The number of candidate tokens to generate per step for speculative\ndecoding.\nDefaults from the base model or its compatible in-checkpoint drafter. Set\nCreateDeploymentRequest.disable_speculative_decoding to true to disable\nthis defaulting behavior.",
+          "message": "추측 디코딩을 위해 단계당 생성할 후보\n토큰 수.\n기본값은 기본 모델 또는 호환되는 체크포인트 내장 드래프터에서 가져옵니다.\n이 기본 동작을 비활성화하려면\nCreateDeploymentRequest.disable_speculative_decoding을 true로 설정하세요."
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.ZHJhZnRNb2RlbA.display_name": {
           "source": "Draft model",
@@ -3388,8 +3608,8 @@
           "message": "추측 디코딩을 위한 초안 모델 이름"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.ZHJhZnRNb2RlbA.desc": {
-          "source": "The draft model name for speculative decoding. e.g. accounts/fireworks/models/my-draft-model\nIf empty, speculative decoding using a draft model is disabled.\nDefault is the base model's default_draft_model. Set\nCreateDeploymentRequest.disable_speculative_decoding to false to disable\nthis behavior.",
-          "message": "추측 디코딩을 위한 초안 모델 이름. 예: accounts/fireworks/models/my-draft-model\n비어 있으면 초안 모델을 사용하는 추측 디코딩이 비활성화됩니다.\n기본값은 기본 모델의 default_draft_model입니다. 이 동작을 비활성화하려면\nCreateDeploymentRequest.disable_speculative_decoding을 false로 설정하십시오."
+          "source": "The draft model name for speculative decoding. e.g.\naccounts/fireworks/models/my-draft-model, or the in-checkpoint literals\n\"mtp\" or \"dspark\".\nIf empty, defaults from the base model or auto-selects a compatible\nin-checkpoint drafter. Set\nCreateDeploymentRequest.disable_speculative_decoding to true to disable\nthis defaulting behavior.",
+          "message": "추측 디코딩을 위한 초안 모델 이름. 예:\naccounts/fireworks/models/my-draft-model 또는 체크포인트 내장 리터럴\n\"mtp\" 또는 \"dspark\".\n비어 있으면 기본 모델의 기본값을 사용하거나 호환되는\n체크포인트 내장 드래프터를 자동으로 선택합니다.\n이 기본 동작을 비활성화하려면\nCreateDeploymentRequest.disable_speculative_decoding을 true로 설정하세요."
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.bmdyYW1TcGVjdWxhdGlvbkxlbmd0aA.display_name": {
           "source": "Ngram speculation length",
@@ -3495,6 +3715,14 @@
           "source": "Multi region",
           "message": "다중 지역"
         },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.cGxhY2VtZW50.field.bXVsdGlSZWdpb24.short_desc": {
+          "source": "- NOT_US: All regions outside the US multi-region",
+          "message": "- NOT_US: US 다중 리전 외부의 모든 리전"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.cGxhY2VtZW50.field.bXVsdGlSZWdpb24.desc": {
+          "source": "- NOT_US: All regions outside the US multi-region.\n - NA: The US and CANADA multi-regions combined, for North America locality.",
+          "message": "- NOT_US: US 다중 리전 외부의 모든 리전.\n - NA: 북미 지역성을 위해 US 및 CANADA 다중 리전을 결합한 것."
+        },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.cGxhY2VtZW50.field.bXVsdGlSZWdpb24.allowed-value.c3RyaW5nOk1VTFRJX1JFR0lPTl9VTlNQRUNJRklFRA.display_name": {
           "source": "Unspecified",
           "message": "지정되지 않음"
@@ -3514,6 +3742,18 @@
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.cGxhY2VtZW50.field.bXVsdGlSZWdpb24.allowed-value.c3RyaW5nOkFQQUM.display_name": {
           "source": "Apac",
           "message": "아시아 태평양"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.cGxhY2VtZW50.field.bXVsdGlSZWdpb24.allowed-value.c3RyaW5nOkNBTkFEQQ.display_name": {
+          "source": "Canada",
+          "message": "캐나다"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.cGxhY2VtZW50.field.bXVsdGlSZWdpb24.allowed-value.c3RyaW5nOk5PVF9VUw.display_name": {
+          "source": "Outside the US",
+          "message": "미국 외"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.cGxhY2VtZW50.field.bXVsdGlSZWdpb24.allowed-value.c3RyaW5nOk5B.display_name": {
+          "source": "North America",
+          "message": "북아메리카"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.cGxhY2VtZW50.field.cmVnaW9u.display_name": {
           "source": "Region",
@@ -3671,6 +3911,18 @@
           "source": "Asia Pacific: Taiwan 1",
           "message": "아시아 태평양: 대만 1"
         },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.cGxhY2VtZW50.field.cmVnaW9u.allowed-value.c3RyaW5nOkFQX0lORElBXzE.display_name": {
+          "source": "Asia Pacific: India 1",
+          "message": "아시아 태평양: 인도 1"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.cGxhY2VtZW50.field.cmVnaW9u.allowed-value.c3RyaW5nOkFQX01BTEFZU0lBXzM.display_name": {
+          "source": "Asia Pacific: Malaysia 3",
+          "message": "아시아 태평양: 말레이시아 3"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.cGxhY2VtZW50.field.cmVnaW9u.allowed-value.c3RyaW5nOkFQX0lORElBXzM.display_name": {
+          "source": "Asia Pacific: India 3",
+          "message": "아시아 태평양: 인도 3"
+        },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.cGxhY2VtZW50.field.cmVnaW9ucw.display_name": {
           "source": "Regions",
           "message": "지역"
@@ -3756,32 +4008,32 @@
           "message": "이 배포가 사용하는 배포 형태 이름"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.ZGVwbG95bWVudFNoYXBl.desc": {
-          "source": "The name of the deployment shape that this deployment is using.\nOn the server side, this will be replaced with the deployment shape version name.",
-          "message": "이 배포가 사용하는 배포 형태 이름.\n서버 측에서는 배포 형태 버전 이름으로 교체됩니다."
+          "source": "The name of the deployment shape that this deployment is using.\nOn the server side, this will be replaced with the deployment shape version name.\n\nOn create, may also be \"default\": the server picks a default validated\nshape version for the base model.\n\nPrefer this over manual accelerator_type/accelerator_count sizing; use\nMatchDeploymentShapeVersions to find a compatible shape for a model.",
+          "message": "이 배포가 사용하는 배포 형태의 이름.\n서버 측에서는 배포 형태 버전 이름으로 교체됩니다.\n\n생성 시 \"default\"로 지정할 수도 있습니다. 이 경우 서버가 기본 모델에 대해\n검증된 기본 형태 버전을 선택합니다.\n\naccelerator_type/accelerator_count를 사용한 수동 크기 지정보다 이 방법을 권장합니다.\n모델과 호환되는 형태를 찾으려면 MatchDeploymentShapeVersions를 사용하세요."
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.YWN0aXZlTW9kZWxWZXJzaW9u.display_name": {
           "source": "Active model version",
           "message": "활성 모델 버전"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.YWN0aXZlTW9kZWxWZXJzaW9u.short_desc": {
-          "source": "The model version that is currently active and applied to running replicas of…",
-          "message": "현재 활성화되어 배포 복제본에 적용된 모델 버전…"
+          "source": "Deprecated: the model-version rollout path has no production usage",
+          "message": "사용 중단: 모델 버전 롤아웃 경로는 프로덕션에서 사용되지 않음"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.YWN0aXZlTW9kZWxWZXJzaW9u.desc": {
-          "source": "The model version that is currently active and applied to running replicas of a deployment.",
-          "message": "현재 활성화되어 배포 복제본에 적용된 모델 버전"
+          "source": "Deprecated: the model-version rollout path has no production usage.\nThe model version that is currently active and applied to running replicas of a deployment.",
+          "message": "사용 중단: 모델 버전 롤아웃 경로는 프로덕션에서 사용되지 않음.\n현재 활성화되어 배포의 실행 중인 복제본에 적용된 모델 버전."
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.dGFyZ2V0TW9kZWxWZXJzaW9u.display_name": {
           "source": "Target model version",
           "message": "대상 모델 버전"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.dGFyZ2V0TW9kZWxWZXJzaW9u.short_desc": {
-          "source": "The target model version that is being rolled out to the deployment",
-          "message": "배포에 롤아웃되는 대상 모델 버전"
+          "source": "Deprecated: the model-version rollout path has no production usage",
+          "message": "사용 중단: 모델 버전 롤아웃 경로는 프로덕션에서 사용되지 않음"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.dGFyZ2V0TW9kZWxWZXJzaW9u.desc": {
-          "source": "The target model version that is being rolled out to the deployment.\nIn a ready steady state, the target model version is the same as the active model version.",
-          "message": "배포에 롤아웃되는 대상 모델 버전.\n안정된 상태에서는 대상 모델 버전이 활성 모델 버전과 동일합니다."
+          "source": "Deprecated: the model-version rollout path has no production usage.\nThe target model version that is being rolled out to the deployment.\nIn a ready steady state, the target model version is the same as the active model version.",
+          "message": "사용 중단: 모델 버전 롤아웃 경로는 프로덕션에서 사용되지 않음.\n배포에 롤아웃되는 대상 모델 버전.\n준비된 안정 상태에서는 대상 모델 버전이 활성 모델 버전과 동일합니다."
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.aG90TG9hZEJ1Y2tldFVybA.display_name": {
           "source": "Hot load bucket URL",
@@ -3831,6 +4083,42 @@
           "source": "When true, this deployment runs as preemptible.",
           "message": "true인 경우, 이 배포는 선점형(preemptible)으로 실행됩니다."
         },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.cmVzZXJ2YXRpb25UYXJnZXQ.display_name": {
+          "source": "Reservation target",
+          "message": "예약 대상"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.cmVzZXJ2YXRpb25UYXJnZXQ.short_desc": {
+          "source": "If specified, this deployment will consume from the specified reservation",
+          "message": "지정하면 이 배포는 지정된 예약을 사용합니다"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.cmVzZXJ2YXRpb25UYXJnZXQ.desc": {
+          "source": "If specified, this deployment will consume from the specified reservation.\nIf not specified, the deployment consume non-targeted reservations or use the on-demand pool.",
+          "message": "지정하면 이 배포는 지정된 예약을 사용합니다.\n지정하지 않으면 배포는 대상이 지정되지 않은 예약을 사용하거나 온디맨드 풀을 사용합니다."
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.dGVuYW50SWQ.display_name": {
+          "source": "Tenant ID",
+          "message": "테넌트 ID"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.dGVuYW50SWQ.short_desc": {
+          "source": "Opaque Microsoft Foundry tenant ID associated with this single-tenant PTU",
+          "message": "이 단일 테넌트 PTU와 연결된 불투명 Microsoft Foundry 테넌트 ID"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.dGVuYW50SWQ.desc": {
+          "source": "Opaque Microsoft Foundry tenant ID associated with this single-tenant PTU\ndeployment. May be set only for deployments in accounts/msft-foundry-prod\nand is immutable after creation. When omitted for that account, it defaults\nto `msft-foundry-prod`. Customer-specific values must start with the\n`msft-foundry-prod-` prefix.",
+          "message": "이 단일 테넌트 PTU 배포와 연결된 불투명 Microsoft Foundry 테넌트\nID. accounts/msft-foundry-prod의 배포에만 설정할 수 있으며\n생성 후에는 변경할 수 없습니다. 해당 계정에서 생략하면 기본값은\n`msft-foundry-prod`입니다. 고객별 값은\n`msft-foundry-prod-` 접두사로 시작해야 합니다."
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.cmF0ZUxpbWl0TG9hZFRhcmdldHM.display_name": {
+          "source": "Rate limit load targets",
+          "message": "속도 제한 부하 대상"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.cmF0ZUxpbWl0TG9hZFRhcmdldHM.short_desc": {
+          "source": "Map of load metric names to the thresholds used for dedicated-deployment",
+          "message": "부하 지표 이름과 전용 배포의 속도 제한에 사용되는 임계값의 맵"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.cmF0ZUxpbWl0TG9hZFRhcmdldHM.desc": {
+          "source": "Map of load metric names to the thresholds used for dedicated-deployment\nrate limiting. Keys and values use the same units as\nautoscaling_policy.load_targets so the two thresholds can be compared.\nAn empty map disables dedicated-deployment rate limiting.",
+          "message": "부하 지표 이름과 전용 배포의 속도 제한에 사용되는 임계값의\n맵. 키와 값은 autoscaling_policy.load_targets와 동일한 단위를\n사용하므로 두 임계값을 비교할 수 있습니다.\n빈 맵은 전용 배포의 속도 제한을 비활성화합니다."
+        },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.ZGlzYWJsZUF1dG9EZXBsb3k.display_name": {
           "source": "Disable auto deploy",
           "message": "자동 배포 비활성화"
@@ -3848,12 +4136,12 @@
           "message": "추측 디코딩 비활성화"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.ZGlzYWJsZVNwZWN1bGF0aXZlRGVjb2Rpbmc.short_desc": {
-          "source": "By default, a deployment will use the speculative decoding settings from",
-          "message": "배포는 기본 모델의 추측 디코딩 설정을 기본적으로 사용합니다"
+          "source": "Omission inherits the deployment shape's speculation default, then model…",
+          "message": "생략하면 배포 형태의 추측 디코딩 기본값, 그다음 모델…을 상속합니다"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.ZGlzYWJsZVNwZWN1bGF0aXZlRGVjb2Rpbmc.desc": {
-          "source": "By default, a deployment will use the speculative decoding settings from\nthe base model. If true, this will disable speculative decoding.",
-          "message": "배포는 기본 모델의 추측 디코딩 설정을 기본적으로 사용합니다. true인 경우 추측 디코딩이 비활성화됩니다."
+          "source": "Omission inherits the deployment shape's speculation default, then model defaults.\nTrue disables drafting. False allows shape/model defaults to apply.",
+          "message": "생략하면 배포 형태의 추측 디코딩 기본값, 그다음 모델 기본값을 상속합니다.\ntrue이면 초안 생성이 비활성화됩니다. false이면 형태/모델 기본값이 적용됩니다."
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.ZGVwbG95bWVudElk.display_name": {
           "source": "Deployment ID",
@@ -3902,6 +4190,18 @@
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.c2tpcEltYWdlVGFnVmFsaWRhdGlvbg.desc": {
           "source": "If true, skip the image tag policy validation that blocks certain image tags.\nThis allows creating deployments with image tags that would otherwise be blocked.",
           "message": "true이면 특정 이미지 태그를 차단하는 이미지 태그 정책 검증을 건너뜁니다.\n이렇게 하면 차단될 수 있는 이미지 태그로 배포를 생성할 수 있습니다."
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.YWNjZXB0U2hhcGVsZXNzUmlzaw.display_name": {
+          "source": "Accept shapeless risk",
+          "message": "형태 미지정 위험 수락"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.YWNjZXB0U2hhcGVsZXNzUmlzaw.short_desc": {
+          "source": "Explicit opt-out of deployment shapes, allowing a custom config directly",
+          "message": "배포 형태를 명시적으로 사용하지 않고 사용자 정의 구성을 직접 허용"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.YWNjZXB0U2hhcGVsZXNzUmlzaw.desc": {
+          "source": "Explicit opt-out of deployment shapes, allowing a custom config directly.\nMutually exclusive with setting deployment.deployment_shape. Warning:\nshapeless deployments skip pre-validated configurations and are much more\nlikely to fail at creation. Currently accepted but not enforced.",
+          "message": "배포 형태를 명시적으로 사용하지 않고 사용자 정의 구성을 직접 허용합니다.\ndeployment.deployment_shape 설정과 함께 사용할 수 없습니다. 경고:\n형태가 없는 배포는 사전 검증된 구성을 건너뛰므로 생성 시\n실패할 가능성이 훨씬 높습니다. 현재는 허용되지만 강제되지는 않습니다."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRlcGxveW1lbnQ.display_name": {
           "source": "Get deployment",
@@ -4011,18 +4311,6 @@
           "source": "Description of the deployment.",
           "message": "배포 설명."
         },
-        "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.ZXhwaXJlVGltZQ.display_name": {
-          "source": "Expire time",
-          "message": "만료 시간"
-        },
-        "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.ZXhwaXJlVGltZQ.short_desc": {
-          "source": "Deprecated: This field is deprecated and no longer causes auto-deletion",
-          "message": "사용 중단: 이 필드는 더 이상 자동 삭제를 일으키지 않음"
-        },
-        "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.ZXhwaXJlVGltZQ.desc": {
-          "source": "Deprecated: This field is deprecated and no longer causes auto-deletion.\nThe time at which this deployment will automatically be deleted.\n\nThis value is sent as an ISO-8601 timestamp in UTC.",
-          "message": "사용 중단: 이 필드는 더 이상 자동 삭제를 일으키지 않음.\n배포가 자동으로 삭제되는 시점.\n\n값은 UTC 기준 ISO-8601 타임스탬프로 전송됩니다."
-        },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.YW5ub3RhdGlvbnM.display_name": {
           "source": "Annotations",
           "message": "주석"
@@ -4032,8 +4320,8 @@
           "message": "배포 속성을 식별하기 위한 주석"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.YW5ub3RhdGlvbnM.desc": {
-          "source": "Annotations to identify deployment properties.\nKey/value pairs may be used by external tools or other services.\nThe \"image-tag-reason\" key is redacted from API responses for non-superuser principals.",
-          "message": "배포 속성을 식별하기 위한 주석.\n키/값 쌍은 외부 도구나 다른 서비스에서 사용할 수 있습니다.\n\"image-tag-reason\" 키는 비슈퍼유저 원칙에 대해 API 응답에서 가려집니다."
+          "source": "Annotations to identify deployment properties.\nKey/value pairs may be used by external tools or other services.\nResponses to regular account users include only customer-owned tags with keys under the \"custom/\" prefix.",
+          "message": "배포 속성을 식별하기 위한 주석.\n키/값 쌍은 외부 도구나 다른 서비스에서 사용할 수 있습니다.\n일반 계정 사용자에 대한 응답에는 \"custom/\" 접두사가 붙은 키를 가진 고객 소유 태그만 포함됩니다."
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.bWluUmVwbGljYUNvdW50.display_name": {
           "source": "Min replica count",
@@ -4064,12 +4352,12 @@
           "message": "취소 가능한 복제본 수 포함 최대값"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.bWF4V2l0aFJldm9jYWJsZVJlcGxpY2FDb3VudA.short_desc": {
-          "source": "max_with_revocable_replica_count is max replica count including revocable…",
-          "message": "max_with_revocable_replica_count는 회수 가능한 용량을 포함한 최대 복제본 수입니다…"
+          "source": "Deprecated: revocable deployment capacity is no longer supported",
+          "message": "사용 중단: 취소 가능한 배포 용량은 더 이상 지원되지 않음"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.bWF4V2l0aFJldm9jYWJsZVJlcGxpY2FDb3VudA.desc": {
-          "source": "max_with_revocable_replica_count is max replica count including revocable capacity.\nThe max revocable capacity will be max_with_revocable_replica_count - max_replica_count.",
-          "message": "max_with_revocable_replica_count는 회수 가능한 용량을 포함한 최대 복제본 수입니다.\n최대 회수 가능한 용량은 max_with_revocable_replica_count - max_replica_count 로 계산됩니다."
+          "source": "Deprecated: revocable deployment capacity is no longer supported.\nExisting deployments may clear this field by setting it to 0.",
+          "message": "사용 중단: 취소 가능한 배포 용량은 더 이상 지원되지 않음.\n기존 배포에서는 이 필드를 0으로 설정하여 지울 수 있습니다."
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.YXV0b3NjYWxpbmdQb2xpY3k.display_name": {
           "source": "Autoscaling policy",
@@ -4203,6 +4491,18 @@
           "source": "NVIDIA GB300",
           "message": "NVIDIA GB300"
         },
+        "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.YWNjZWxlcmF0b3JUeXBl.allowed-value.c3RyaW5nOk5WSURJQV9WUjIwMA.display_name": {
+          "source": "NVIDIA VR200",
+          "message": "NVIDIA VR200"
+        },
+        "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.YWNjZWxlcmF0b3JUeXBl.allowed-value.c3RyaW5nOkFNRF9NSTM1NVg.display_name": {
+          "source": "AMD MI355X",
+          "message": "AMD MI355X"
+        },
+        "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.YWNjZWxlcmF0b3JUeXBl.allowed-value.c3RyaW5nOkFNRF9NSTQ1NVg.display_name": {
+          "source": "AMD MI455X",
+          "message": "AMD MI455X"
+        },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.cHJlY2lzaW9u.display_name": {
           "source": "Precision",
           "message": "정밀도"
@@ -4276,8 +4576,8 @@
           "message": "단일 복제본이 처리할 수 있는 최대 동시(인플라이트) 요청 수"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.bWF4Q29uY3VycmVuY3lQZXJSZXBsaWNh.desc": {
-          "source": "The maximum number of concurrent (in-flight) requests a single replica\nwill accept before shedding load. Requests that arrive while a replica is\nalready at this limit are rejected early with HTTP 429 instead of\nqueueing — a per-replica admission gate for controlling tail latency.\nWhen unset (0), the platform default is used.",
-          "message": "단일 복제본이 처리할 수 있는 최대 동시(인플라이트) 요청 수\n복제본이 이 한도에 도달하면 부하를 줄이기 위해 더 이상 요청을 받지 않습니다. 이 한도에 도달한 상태에서 도착한 요청은 HTTP 429로 즉시 거부되며 대기열에 넣어지지 않습니다 — 꼬리 지연을 제어하기 위한 복제본당 입장 게이트입니다.\n설정되지 않으면(0) 플랫폼 기본값이 사용됩니다."
+          "source": "The maximum number of concurrent (in-flight) requests a single replica\nwill accept before shedding load. Requests that arrive while a replica is\nalready at this limit are rejected early with HTTP 429 instead of\nqueueing — a per-replica admission gate for controlling tail latency.\nAvailability depends on the deployment configuration. Use\nvalidateOnly=true to validate support without creating a deployment.\nUnsupported configurations reject non-zero values.\nWhen unset (0), the platform default is used.",
+          "message": "단일 복제본이 부하를 줄이기 전에 수락하는 최대 동시(처리 중) 요청 수.\n복제본이 이미 이 한도에 도달한 상태에서 도착한 요청은\n대기열에 넣어지지 않고 HTTP 429로 즉시 거부됩니다.\n이는 꼬리 지연을 제어하기 위한 복제본당 입장 게이트입니다.\n사용 가능 여부는 배포 구성에 따라 다릅니다. 배포를 생성하지 않고\n지원 여부를 검증하려면 validateOnly=true를 사용하세요.\n지원되지 않는 구성은 0이 아닌 값을 거부합니다.\n설정되지 않으면(0) 플랫폼 기본값이 사용됩니다."
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.ZW5hYmxlQWRkb25z.display_name": {
           "source": "Enable addons",
@@ -4300,8 +4600,8 @@
           "message": "추측 디코딩을 위한 단계당 후보 토큰 수"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.ZHJhZnRUb2tlbkNvdW50.desc": {
-          "source": "The number of candidate tokens to generate per step for speculative\ndecoding.\nDefault is the base model's draft_token_count. Set\nCreateDeploymentRequest.disable_speculative_decoding to false to disable\nthis behavior.",
-          "message": "추측 디코딩을 위한 단계당 후보 토큰 수.\n기본값은 기본 모델의 draft_token_count입니다. 이 동작을 비활성화하려면 CreateDeploymentRequest.disable_speculative_decoding을 false로 설정하세요."
+          "source": "The number of candidate tokens to generate per step for speculative\ndecoding.\nDefaults from the base model or its compatible in-checkpoint drafter. Set\nCreateDeploymentRequest.disable_speculative_decoding to true to disable\nthis defaulting behavior.",
+          "message": "추측 디코딩을 위해 단계당 생성할 후보\n토큰 수.\n기본값은 기본 모델 또는 호환되는 체크포인트 내장 드래프터에서 가져옵니다.\n이 기본 동작을 비활성화하려면\nCreateDeploymentRequest.disable_speculative_decoding을 true로 설정하세요."
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.ZHJhZnRNb2RlbA.display_name": {
           "source": "Draft model",
@@ -4312,8 +4612,8 @@
           "message": "추측 디코딩을 위한 초안 모델 이름"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.ZHJhZnRNb2RlbA.desc": {
-          "source": "The draft model name for speculative decoding. e.g. accounts/fireworks/models/my-draft-model\nIf empty, speculative decoding using a draft model is disabled.\nDefault is the base model's default_draft_model. Set\nCreateDeploymentRequest.disable_speculative_decoding to false to disable\nthis behavior.",
-          "message": "추측 디코딩을 위한 초안 모델 이름. 예: accounts/fireworks/models/my-draft-model\n비어 있으면 초안 모델을 사용하는 추측 디코딩이 비활성화됩니다.\n기본값은 기본 모델의 default_draft_model입니다. 이 동작을 비활성화하려면\nCreateDeploymentRequest.disable_speculative_decoding을 false로 설정하십시오."
+          "source": "The draft model name for speculative decoding. e.g.\naccounts/fireworks/models/my-draft-model, or the in-checkpoint literals\n\"mtp\" or \"dspark\".\nIf empty, defaults from the base model or auto-selects a compatible\nin-checkpoint drafter. Set\nCreateDeploymentRequest.disable_speculative_decoding to true to disable\nthis defaulting behavior.",
+          "message": "추측 디코딩을 위한 초안 모델 이름. 예:\naccounts/fireworks/models/my-draft-model 또는 체크포인트 내장 리터럴\n\"mtp\" 또는 \"dspark\".\n비어 있으면 기본 모델의 기본값을 사용하거나 호환되는\n체크포인트 내장 드래프터를 자동으로 선택합니다.\n이 기본 동작을 비활성화하려면\nCreateDeploymentRequest.disable_speculative_decoding을 true로 설정하세요."
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.bmdyYW1TcGVjdWxhdGlvbkxlbmd0aA.display_name": {
           "source": "Ngram speculation length",
@@ -4419,6 +4719,14 @@
           "source": "Multi region",
           "message": "다중 지역"
         },
+        "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.cGxhY2VtZW50.field.bXVsdGlSZWdpb24.short_desc": {
+          "source": "- NOT_US: All regions outside the US multi-region",
+          "message": "- NOT_US: US 다중 리전 외부의 모든 리전"
+        },
+        "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.cGxhY2VtZW50.field.bXVsdGlSZWdpb24.desc": {
+          "source": "- NOT_US: All regions outside the US multi-region.\n - NA: The US and CANADA multi-regions combined, for North America locality.",
+          "message": "- NOT_US: US 다중 리전 외부의 모든 리전.\n - NA: 북미 지역성을 위해 US 및 CANADA 다중 리전을 결합한 것."
+        },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.cGxhY2VtZW50.field.bXVsdGlSZWdpb24.allowed-value.c3RyaW5nOk1VTFRJX1JFR0lPTl9VTlNQRUNJRklFRA.display_name": {
           "source": "Unspecified",
           "message": "지정되지 않음"
@@ -4438,6 +4746,18 @@
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.cGxhY2VtZW50.field.bXVsdGlSZWdpb24.allowed-value.c3RyaW5nOkFQQUM.display_name": {
           "source": "Apac",
           "message": "아시아 태평양"
+        },
+        "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.cGxhY2VtZW50.field.bXVsdGlSZWdpb24.allowed-value.c3RyaW5nOkNBTkFEQQ.display_name": {
+          "source": "Canada",
+          "message": "캐나다"
+        },
+        "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.cGxhY2VtZW50.field.bXVsdGlSZWdpb24.allowed-value.c3RyaW5nOk5PVF9VUw.display_name": {
+          "source": "Outside the US",
+          "message": "미국 외"
+        },
+        "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.cGxhY2VtZW50.field.bXVsdGlSZWdpb24.allowed-value.c3RyaW5nOk5B.display_name": {
+          "source": "North America",
+          "message": "북아메리카"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.cGxhY2VtZW50.field.cmVnaW9u.display_name": {
           "source": "Region",
@@ -4595,6 +4915,18 @@
           "source": "Asia Pacific: Taiwan 1",
           "message": "아시아 태평양: 대만 1"
         },
+        "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.cGxhY2VtZW50.field.cmVnaW9u.allowed-value.c3RyaW5nOkFQX0lORElBXzE.display_name": {
+          "source": "Asia Pacific: India 1",
+          "message": "아시아 태평양: 인도 1"
+        },
+        "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.cGxhY2VtZW50.field.cmVnaW9u.allowed-value.c3RyaW5nOkFQX01BTEFZU0lBXzM.display_name": {
+          "source": "Asia Pacific: Malaysia 3",
+          "message": "아시아 태평양: 말레이시아 3"
+        },
+        "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.cGxhY2VtZW50.field.cmVnaW9u.allowed-value.c3RyaW5nOkFQX0lORElBXzM.display_name": {
+          "source": "Asia Pacific: India 3",
+          "message": "아시아 태평양: 인도 3"
+        },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.cGxhY2VtZW50.field.cmVnaW9ucw.display_name": {
           "source": "Regions",
           "message": "지역"
@@ -4680,32 +5012,32 @@
           "message": "이 배포가 사용하는 배포 형태 이름"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.ZGVwbG95bWVudFNoYXBl.desc": {
-          "source": "The name of the deployment shape that this deployment is using.\nOn the server side, this will be replaced with the deployment shape version name.",
-          "message": "이 배포가 사용하는 배포 형태 이름.\n서버 측에서는 배포 형태 버전 이름으로 교체됩니다."
+          "source": "The name of the deployment shape that this deployment is using.\nOn the server side, this will be replaced with the deployment shape version name.\n\nOn create, may also be \"default\": the server picks a default validated\nshape version for the base model.\n\nPrefer this over manual accelerator_type/accelerator_count sizing; use\nMatchDeploymentShapeVersions to find a compatible shape for a model.",
+          "message": "이 배포가 사용하는 배포 형태의 이름.\n서버 측에서는 배포 형태 버전 이름으로 교체됩니다.\n\n생성 시 \"default\"로 지정할 수도 있습니다. 이 경우 서버가 기본 모델에 대해\n검증된 기본 형태 버전을 선택합니다.\n\naccelerator_type/accelerator_count를 사용한 수동 크기 지정보다 이 방법을 권장합니다.\n모델과 호환되는 형태를 찾으려면 MatchDeploymentShapeVersions를 사용하세요."
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.YWN0aXZlTW9kZWxWZXJzaW9u.display_name": {
           "source": "Active model version",
           "message": "활성 모델 버전"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.YWN0aXZlTW9kZWxWZXJzaW9u.short_desc": {
-          "source": "The model version that is currently active and applied to running replicas of…",
-          "message": "현재 활성화되어 배포 복제본에 적용된 모델 버전…"
+          "source": "Deprecated: the model-version rollout path has no production usage",
+          "message": "사용 중단: 모델 버전 롤아웃 경로는 프로덕션에서 사용되지 않음"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.YWN0aXZlTW9kZWxWZXJzaW9u.desc": {
-          "source": "The model version that is currently active and applied to running replicas of a deployment.",
-          "message": "현재 활성화되어 배포 복제본에 적용된 모델 버전"
+          "source": "Deprecated: the model-version rollout path has no production usage.\nThe model version that is currently active and applied to running replicas of a deployment.",
+          "message": "사용 중단: 모델 버전 롤아웃 경로는 프로덕션에서 사용되지 않음.\n현재 활성화되어 배포의 실행 중인 복제본에 적용된 모델 버전."
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.dGFyZ2V0TW9kZWxWZXJzaW9u.display_name": {
           "source": "Target model version",
           "message": "대상 모델 버전"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.dGFyZ2V0TW9kZWxWZXJzaW9u.short_desc": {
-          "source": "The target model version that is being rolled out to the deployment",
-          "message": "배포에 롤아웃되는 대상 모델 버전"
+          "source": "Deprecated: the model-version rollout path has no production usage",
+          "message": "사용 중단: 모델 버전 롤아웃 경로는 프로덕션에서 사용되지 않음"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.dGFyZ2V0TW9kZWxWZXJzaW9u.desc": {
-          "source": "The target model version that is being rolled out to the deployment.\nIn a ready steady state, the target model version is the same as the active model version.",
-          "message": "배포에 롤아웃되는 대상 모델 버전.\n안정된 상태에서는 대상 모델 버전이 활성 모델 버전과 동일합니다."
+          "source": "Deprecated: the model-version rollout path has no production usage.\nThe target model version that is being rolled out to the deployment.\nIn a ready steady state, the target model version is the same as the active model version.",
+          "message": "사용 중단: 모델 버전 롤아웃 경로는 프로덕션에서 사용되지 않음.\n배포에 롤아웃되는 대상 모델 버전.\n준비된 안정 상태에서는 대상 모델 버전이 활성 모델 버전과 동일합니다."
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.aG90TG9hZEJ1Y2tldFVybA.display_name": {
           "source": "Hot load bucket URL",
@@ -4754,6 +5086,42 @@
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.cHJlZW1wdGlibGU.desc": {
           "source": "When true, this deployment runs as preemptible.",
           "message": "true인 경우, 이 배포는 선점형(preemptible)으로 실행됩니다."
+        },
+        "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.cmVzZXJ2YXRpb25UYXJnZXQ.display_name": {
+          "source": "Reservation target",
+          "message": "예약 대상"
+        },
+        "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.cmVzZXJ2YXRpb25UYXJnZXQ.short_desc": {
+          "source": "If specified, this deployment will consume from the specified reservation",
+          "message": "지정하면 이 배포는 지정된 예약을 사용합니다"
+        },
+        "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.cmVzZXJ2YXRpb25UYXJnZXQ.desc": {
+          "source": "If specified, this deployment will consume from the specified reservation.\nIf not specified, the deployment consume non-targeted reservations or use the on-demand pool.",
+          "message": "지정하면 이 배포는 지정된 예약을 사용합니다.\n지정하지 않으면 배포는 대상이 지정되지 않은 예약을 사용하거나 온디맨드 풀을 사용합니다."
+        },
+        "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.dGVuYW50SWQ.display_name": {
+          "source": "Tenant ID",
+          "message": "테넌트 ID"
+        },
+        "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.dGVuYW50SWQ.short_desc": {
+          "source": "Opaque Microsoft Foundry tenant ID associated with this single-tenant PTU",
+          "message": "이 단일 테넌트 PTU와 연결된 불투명 Microsoft Foundry 테넌트 ID"
+        },
+        "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.dGVuYW50SWQ.desc": {
+          "source": "Opaque Microsoft Foundry tenant ID associated with this single-tenant PTU\ndeployment. May be set only for deployments in accounts/msft-foundry-prod\nand is immutable after creation. When omitted for that account, it defaults\nto `msft-foundry-prod`. Customer-specific values must start with the\n`msft-foundry-prod-` prefix.",
+          "message": "이 단일 테넌트 PTU 배포와 연결된 불투명 Microsoft Foundry 테넌트\nID. accounts/msft-foundry-prod의 배포에만 설정할 수 있으며\n생성 후에는 변경할 수 없습니다. 해당 계정에서 생략하면 기본값은\n`msft-foundry-prod`입니다. 고객별 값은\n`msft-foundry-prod-` 접두사로 시작해야 합니다."
+        },
+        "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.cmF0ZUxpbWl0TG9hZFRhcmdldHM.display_name": {
+          "source": "Rate limit load targets",
+          "message": "속도 제한 부하 대상"
+        },
+        "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.cmF0ZUxpbWl0TG9hZFRhcmdldHM.short_desc": {
+          "source": "Map of load metric names to the thresholds used for dedicated-deployment",
+          "message": "부하 지표 이름과 전용 배포의 속도 제한에 사용되는 임계값의 맵"
+        },
+        "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.cmF0ZUxpbWl0TG9hZFRhcmdldHM.desc": {
+          "source": "Map of load metric names to the thresholds used for dedicated-deployment\nrate limiting. Keys and values use the same units as\nautoscaling_policy.load_targets so the two thresholds can be compared.\nAn empty map disables dedicated-deployment rate limiting.",
+          "message": "부하 지표 이름과 전용 배포의 속도 제한에 사용되는 임계값의\n맵. 키와 값은 autoscaling_policy.load_targets와 동일한 단위를\n사용하므로 두 임계값을 비교할 수 있습니다.\n빈 맵은 전용 배포의 속도 제한을 비활성화합니다."
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.c2tpcFNoYXBlVmFsaWRhdGlvbg.display_name": {
           "source": "Skip shape validation",
@@ -5332,24 +5700,24 @@
           "message": "배치 크기"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRwby1qb2I.option.dHJhaW5pbmdDb25maWc.field.YmF0Y2hTaXpl.short_desc": {
-          "source": "Deprecated: legacy V1 token budget",
-          "message": "사용 중단: 레거시 V1 토큰 예산"
+          "source": "Legacy V1 token-packing budget",
+          "message": "레거시 V1 토큰 패킹 예산"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRwby1qb2I.option.dHJhaW5pbmdDb25maWc.field.YmF0Y2hTaXpl.desc": {
-          "source": "Deprecated: legacy V1 token budget. Training V2 batches by samples via\nbatch_size_samples.",
-          "message": "사용 중단: 레거시 V1 토큰 예산. V2 배치는 batch_size_samples 로 샘플 기반입니다."
+          "source": "Legacy V1 token-packing budget. V1 SFT, DPO, RFT, and RLOR training paths\nuse this together with the optional batch_size_samples control. Training V2\nSFT and DPO reject nonzero values and batch by samples via\nbatch_size_samples.",
+          "message": "레거시 V1 토큰 패킹 예산. V1 SFT, DPO, RFT 및 RLOR 학습 경로는\n이를 선택적 batch_size_samples 제어와 함께 사용합니다. 학습 V2의\nSFT와 DPO는 0이 아닌 값을 거부하고 batch_size_samples를 통해\n샘플 기반으로 배치를 구성합니다."
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRwby1qb2I.option.dHJhaW5pbmdDb25maWc.field.YmF0Y2hTaXplU2FtcGxlcw.display_name": {
           "source": "Batch size samples",
           "message": "배치 크기 샘플"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRwby1qb2I.option.dHJhaW5pbmdDb25maWc.field.YmF0Y2hTaXplU2FtcGxlcw.short_desc": {
-          "source": "The number of samples per gradient batch",
-          "message": "그라디언트 배치당 샘플 수"
+          "source": "Sample-count batching control",
+          "message": "샘플 수 기반 배치 제어"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRwby1qb2I.option.dHJhaW5pbmdDb25maWc.field.YmF0Y2hTaXplU2FtcGxlcw.desc": {
-          "source": "The number of samples per gradient batch.",
-          "message": "그라디언트 배치당 샘플 수."
+          "source": "Sample-count batching control. On V1 training paths this works alongside\nbatch_size: batch_size limits packed tokens per microbatch while this field\nlimits samples per gradient batch. On Training V2 SFT and DPO, this maps to\nexamples or preference pairs per optimizer step.",
+          "message": "샘플 수 기반 배치 제어. V1 학습 경로에서는 batch_size와 함께\n작동합니다. batch_size는 마이크로배치당 패킹된 토큰 수를 제한하고, 이 필드는\n그래디언트 배치당 샘플 수를 제한합니다. 학습 V2의 SFT와 DPO에서는 최적화기\n단계당 예시 수 또는 선호 쌍 수에 해당합니다."
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRwby1qb2I.option.dHJhaW5pbmdDb25maWc.field.ZXBvY2hz.display_name": {
           "source": "Epochs",
@@ -5559,6 +5927,18 @@
           "source": "The maximum context length to use with the model.",
           "message": "모델에 사용할 최대 컨텍스트 길이."
         },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRwby1qb2I.option.dHJhaW5pbmdDb25maWc.field.b3B0aW1pemVy.display_name": {
+          "source": "Optimizer",
+          "message": "최적화기"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRwby1qb2I.option.dHJhaW5pbmdDb25maWc.field.b3B0aW1pemVy.short_desc": {
+          "source": "Optimizer family for a trainable service-mode trainer: \"adamw\" or \"dimuon\"",
+          "message": "학습 가능한 서비스 모드 트레이너의 최적화기 계열: \"adamw\" 또는 \"dimuon\""
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRwby1qb2I.option.dHJhaW5pbmdDb25maWc.field.b3B0aW1pemVy.desc": {
+          "source": "Optimizer family for a trainable service-mode trainer: \"adamw\" or \"dimuon\".\nSupported only for dedicated trainers; managed jobs reject an explicit value.\nFixed at trainer creation, independently of the training shape. When\nomitted, uses AdamW. DiMuon requires LoRA and no projection head.\nModel creation and optimizer steps must use the same family.",
+          "message": "학습 가능한 서비스 모드 트레이너의 최적화기 계열: \"adamw\" 또는 \"dimuon\".\n전용 트레이너에서만 지원되며, 관리형 작업은 명시적 값을 거부합니다.\n학습 형태와 관계없이 트레이너 생성 시 고정됩니다. 생략하면\nAdamW를 사용합니다. DiMuon에는 LoRA가 필요하며 프로젝션 헤드가 없어야 합니다.\n모델 생성과 최적화기 단계는 동일한 계열을 사용해야 합니다."
+        },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRwby1qb2I.option.dHJhaW5pbmdDb25maWc.field.b3B0aW1pemVyV2VpZ2h0RGVjYXk.display_name": {
           "source": "Optimizer weight decay",
           "message": "옵티마이저 가중치 감쇠"
@@ -5582,6 +5962,30 @@
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRwby1qb2I.option.dHJhaW5pbmdDb25maWc.field.b3V0cHV0TW9kZWw.desc": {
           "source": "The model ID to be assigned to the resulting fine-tuned model. If not specified, the job ID will be used.",
           "message": "결과 파인튜닝 모델에 할당될 모델 ID. 지정하지 않으면 작업 ID가 사용됩니다."
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRwby1qb2I.option.dHJhaW5pbmdDb25maWc.field.cHJvamVjdGlvbkhlYWREaW0.display_name": {
+          "source": "Projection head dim",
+          "message": "프로젝션 헤드 차원"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRwby1qb2I.option.dHJhaW5pbmdDb25maWc.field.cHJvamVjdGlvbkhlYWREaW0.short_desc": {
+          "source": "Adds a trainable linear projection over each token's final hidden state,",
+          "message": "각 토큰의 최종 은닉 상태에 대한 학습 가능한 선형 프로젝션을 추가합니다"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRwby1qb2I.option.dHJhaW5pbmdDb25maWc.field.cHJvamVjdGlvbkhlYWREaW0.desc": {
+          "source": "Adds a trainable linear projection over each token's final hidden state,\nseparate from the language-model logits. The value specifies the number of\noutputs per token: use 1 for scalar value prediction, such as a critic, or\na larger value for vector or categorical predictions. Projection outputs\nhave shape [tokens, projection_head_dim] and are available through the\nprojection forward and custom-loss training APIs.\n\nSupported only for service-mode trainers. The dimension is fixed for the\ntrainer's lifetime and must match when restoring its checkpoints. Any\ncompatible validated training shape may be used. Set a positive value to\nenable the head. When unset or 0, this field does not request a head and\ndoes not remove one supplied through legacy trainer arguments.",
+          "message": "언어 모델 로짓과 별도로 각 토큰의 최종 은닉 상태에 대한\n학습 가능한 선형 프로젝션을 추가합니다. 값은 토큰당 출력 수를\n지정합니다. 크리틱과 같은 스칼라 값 예측에는 1을, 벡터 또는\n범주형 예측에는 더 큰 값을 사용하세요. 프로젝션 출력은\n[tokens, projection_head_dim] 형태이며 프로젝션 순전파 및\n사용자 정의 손실 학습 API를 통해 사용할 수 있습니다.\n\n서비스 모드 트레이너에서만 지원됩니다. 차원은 트레이너의 수명 동안\n고정되며 체크포인트를 복원할 때 일치해야 합니다. 호환되는\n검증된 학습 형태는 무엇이든 사용할 수 있습니다. 헤드를 활성화하려면\n양수 값을 설정하세요. 설정하지 않거나 0이면 이 필드는 헤드를 요청하지 않으며\n레거시 트레이너 인수로 제공된 헤드를 제거하지도 않습니다."
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRwby1qb2I.option.dHJhaW5pbmdDb25maWc.field.c2FtcGxlckNoZWNrcG9pbnRTYXZlSW50ZXJ2YWxTdGVwcw.display_name": {
+          "source": "Sampler checkpoint save interval steps",
+          "message": "샘플러 체크포인트 저장 간격(단계)"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRwby1qb2I.option.dHJhaW5pbmdDb25maWc.field.c2FtcGxlckNoZWNrcG9pbnRTYXZlSW50ZXJ2YWxTdGVwcw.short_desc": {
+          "source": "Step interval for promotable sampler checkpoints in managed SFT/DPO/ORPO",
+          "message": "관리형 SFT/DPO/ORPO에서 승격 가능한 샘플러 체크포인트의 단계 간격"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRwby1qb2I.option.dHJhaW5pbmdDb25maWc.field.c2FtcGxlckNoZWNrcG9pbnRTYXZlSW50ZXJ2YWxTdGVwcw.desc": {
+          "source": "Step interval for promotable sampler checkpoints in managed SFT/DPO/ORPO\njobs. A positive value enables periodic sampler checkpoints at this\ncadence. When unset or set to 0, no intermediate sampler checkpoints are\nsaved. Resumable DCP checkpoints use a separate server-managed cadence.",
+          "message": "관리형 SFT/DPO/ORPO 작업에서 승격 가능한 샘플러 체크포인트의 단계\n간격. 양수 값은 이 주기로 정기적인 샘플러 체크포인트를\n활성화합니다. 설정하지 않거나 0으로 설정하면 중간 샘플러 체크포인트가\n저장되지 않습니다. 재개 가능한 DCP 체크포인트는 서버가 관리하는 별도의 주기를 사용합니다."
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRwby1qb2I.option.dHJhaW5pbmdDb25maWc.field.dHJhaW5lclNoYXJkaW5nU2NoZW1l.display_name": {
           "source": "Trainer sharding scheme",
@@ -5948,12 +6352,84 @@
           "message": "예약 사용"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRwby1qb2I.option.dXNlUmVzZXJ2YXRpb24.short_desc": {
-          "source": "Whether to try the account's reservation capacity before falling back to…",
-          "message": "공유 트레이너 용량으로 대체하기 전에 계정의 예약 용량을 사용해볼지 여부…"
+          "source": "Whether to require the account's reservation capacity",
+          "message": "계정의 예약 용량을 필수로 할지 여부"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRwby1qb2I.option.dXNlUmVzZXJ2YXRpb24.desc": {
-          "source": "Whether to try the account's reservation capacity before falling back to shared trainer capacity.",
-          "message": "공유 트레이너 용량으로 대체하기 전에 계정의 예약 용량을 사용해볼지 여부."
+          "source": "Whether to require the account's reservation capacity. Shared trainer capacity is not used.",
+          "message": "계정의 예약 용량을 필수로 할지 여부. 공유 트레이너 용량은 사용되지 않습니다."
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRwby1qb2I.option.cmVzZXJ2YXRpb25UYXJnZXQ.display_name": {
+          "source": "Reservation target",
+          "message": "예약 대상"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRwby1qb2I.option.cmVzZXJ2YXRpb25UYXJnZXQ.short_desc": {
+          "source": "If specified, this job will consume from the specified reservation",
+          "message": "지정하면 이 작업은 지정된 예약을 사용합니다"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRwby1qb2I.option.cmVzZXJ2YXRpb25UYXJnZXQ.desc": {
+          "source": "If specified, this job will consume from the specified reservation.\nIf not specified, the job consumes non-targeted reservations or uses the on-demand pool.",
+          "message": "지정하면 이 작업은 지정된 예약을 사용합니다.\n지정하지 않으면 작업은 대상이 지정되지 않은 예약을 사용하거나 온디맨드 풀을 사용합니다."
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRwby1qb2I.option.dGhpbmtpbmdUcmFjZUhpc3RvcnlNb2Rl.display_name": {
+          "source": "Thinking trace history mode",
+          "message": "사고 추적 히스토리 모드"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRwby1qb2I.option.dGhpbmtpbmdUcmFjZUhpc3RvcnlNb2Rl.short_desc": {
+          "source": "Controls whether assistant thinking traces from earlier user turns remain in",
+          "message": "이전 사용자 턴의 어시스턴트 사고 추적을 유지할지 여부를 제어합니다"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRwby1qb2I.option.dGhpbmtpbmdUcmFjZUhpc3RvcnlNb2Rl.desc": {
+          "source": "Controls whether assistant thinking traces from earlier user turns remain in\nlater training contexts. This is independent from whether the model emits\nthinking traces.\n\n - THINKING_TRACE_HISTORY_MODE_UNSPECIFIED: Use the registered model's default renderer. For models without a\nregistered capability, retain the existing renderer fallback behavior.\n - THINKING_TRACE_HISTORY_MODE_INTERLEAVED: Remove thinking across user-turn boundaries while retaining an interleaved\nassistant-tool-assistant trajectory within the current user turn.\n - THINKING_TRACE_HISTORY_MODE_PRESERVED: Preserve thinking traces from every user turn.",
+          "message": "이전 사용자 턴의 어시스턴트 사고 추적을 이후 학습 컨텍스트에\n유지할지 여부를 제어합니다. 이는 모델이 사고 추적을 출력하는지\n여부와는 무관합니다.\n\n - THINKING_TRACE_HISTORY_MODE_UNSPECIFIED: 등록된 모델의 기본 렌더러를 사용합니다. 등록된 기능이\n없는 모델의 경우 기존 렌더러 대체 동작을 유지합니다.\n - THINKING_TRACE_HISTORY_MODE_INTERLEAVED: 현재 사용자 턴 내에서 인터리브된 어시스턴트-도구-어시스턴트 궤적을\n유지하면서 사용자 턴 경계를 넘는 사고를 제거합니다.\n - THINKING_TRACE_HISTORY_MODE_PRESERVED: 모든 사용자 턴의 사고 추적을 보존합니다."
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRwby1qb2I.option.dGhpbmtpbmdUcmFjZUhpc3RvcnlNb2Rl.allowed-value.c3RyaW5nOlRISU5LSU5HX1RSQUNFX0hJU1RPUllfTU9ERV9VTlNQRUNJRklFRA.display_name": {
+          "source": "Unspecified",
+          "message": "지정되지 않음"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRwby1qb2I.option.dGhpbmtpbmdUcmFjZUhpc3RvcnlNb2Rl.allowed-value.c3RyaW5nOlRISU5LSU5HX1RSQUNFX0hJU1RPUllfTU9ERV9JTlRFUkxFQVZFRA.display_name": {
+          "source": "Current turn only",
+          "message": "현재 턴만"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRwby1qb2I.option.dGhpbmtpbmdUcmFjZUhpc3RvcnlNb2Rl.allowed-value.c3RyaW5nOlRISU5LSU5HX1RSQUNFX0hJU1RPUllfTU9ERV9QUkVTRVJWRUQ.display_name": {
+          "source": "All turns",
+          "message": "모든 턴"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRwby1qb2I.option.cmVuZGVyZXJIdWdnaW5nRmFjZVJlcG9JZA.display_name": {
+          "source": "Renderer hugging face repo ID",
+          "message": "렌더러 Hugging Face 저장소 ID"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRwby1qb2I.option.cmVuZGVyZXJIdWdnaW5nRmFjZVJlcG9JZA.short_desc": {
+          "source": "Curated renderer Hugging Face repo ID used by Training V2 to select the",
+          "message": "학습 V2가 렌더러를 선택하는 데 사용하는 엄선된 렌더러 Hugging Face 저장소 ID"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRwby1qb2I.option.cmVuZGVyZXJIdWdnaW5nRmFjZVJlcG9JZA.desc": {
+          "source": "Curated renderer Hugging Face repo ID used by Training V2 to select the\nconcrete chat renderer for this job. This is selected from Fireworks'\nsupported renderer list, for example \"meta-llama/Llama-3.1-8B-Instruct\".\nIt is only used for renderer selection; tokenizer loading still uses the\nmanaged model artifacts.",
+          "message": "학습 V2가 이 작업의 구체적인 채팅 렌더러를 선택하는 데 사용하는\n엄선된 렌더러 Hugging Face 저장소 ID. Fireworks의 지원되는\n렌더러 목록에서 선택됩니다. 예: \"meta-llama/Llama-3.1-8B-Instruct\".\n렌더러 선택에만 사용되며, 토크나이저 로드에는 계속\n관리형 모델 아티팩트가 사용됩니다."
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRwby1qb2I.option.ZXZhbHVhdGlvbkRhdGFzZXQ.display_name": {
+          "source": "Evaluation dataset",
+          "message": "평가 데이터셋"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRwby1qb2I.option.ZXZhbHVhdGlvbkRhdGFzZXQ.short_desc": {
+          "source": "The name of a separate preference dataset to use for held-out evaluation",
+          "message": "홀드아웃 평가에 사용할 별도 선호도 데이터셋의 이름"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRwby1qb2I.option.ZXZhbHVhdGlvbkRhdGFzZXQ.desc": {
+          "source": "The name of a separate preference dataset to use for held-out evaluation.\nSupported for DPO only, not ORPO.",
+          "message": "홀드아웃 평가에 사용할 별도 선호도 데이터셋의 이름.\nDPO에서만 지원되며 ORPO에서는 지원되지 않습니다."
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRwby1qb2I.option.ZXZhbEF1dG9DYXJ2ZW91dA.display_name": {
+          "source": "Eval auto carveout",
+          "message": "평가 자동 할당"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRwby1qb2I.option.ZXZhbEF1dG9DYXJ2ZW91dA.short_desc": {
+          "source": "Whether to auto-carve the dataset for eval",
+          "message": "평가를 위해 데이터셋을 자동으로 분할할지 여부"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRwby1qb2I.option.ZXZhbEF1dG9DYXJ2ZW91dA.desc": {
+          "source": "Whether to auto-carve the dataset for eval. Supported for DPO only, not ORPO.",
+          "message": "평가를 위해 데이터셋을 자동으로 분할할지 여부. DPO에서만 지원되며 ORPO에서는 지원되지 않습니다."
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRwby1qb2I.option.ZHBvSm9iSWQ.display_name": {
           "source": "DPO job ID",
@@ -7823,35 +8299,35 @@
           "source": "Source",
           "message": "소스"
         },
-        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmNISmxkbWxsZHkxbGRtRnNkV0YwYjNJOipFdmFsdWF0b3JTb3VyY2UjMzM5ZjYzYWYzNTc0MGRjYjc5YTFkNTliY2NiOGQ0NDAxNjBlNWMyOGYyNDU5MTE5YjNhN2E4NDg1NThiNjAzYg.field.Z2l0aHViUmVwb3NpdG9yeU5hbWU.display_name": {
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmNISmxkbWxsZHkxbGRtRnNkV0YwYjNJOipnYXRld2F5RXZhbHVhdG9yU291cmNlIzhhNGJkNmZlZTdiNDYzMTdmODJkNDRjNDAyODgwY2MxNzU2YmJhMTFiMjg2YjgzNzgzNTUyMWE4ZWU3YzI4NDA.field.Z2l0aHViUmVwb3NpdG9yeU5hbWU.display_name": {
           "source": "GitHub repository name",
           "message": "GitHub 저장소 이름"
         },
-        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmNISmxkbWxsZHkxbGRtRnNkV0YwYjNJOipFdmFsdWF0b3JTb3VyY2UjMzM5ZjYzYWYzNTc0MGRjYjc5YTFkNTliY2NiOGQ0NDAxNjBlNWMyOGYyNDU5MTE5YjNhN2E4NDg1NThiNjAzYg.field.Z2l0aHViUmVwb3NpdG9yeU5hbWU.short_desc": {
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmNISmxkbWxsZHkxbGRtRnNkV0YwYjNJOipnYXRld2F5RXZhbHVhdG9yU291cmNlIzhhNGJkNmZlZTdiNDYzMTdmODJkNDRjNDAyODgwY2MxNzU2YmJhMTFiMjg2YjgzNzgzNTUyMWE4ZWU3YzI4NDA.field.Z2l0aHViUmVwb3NpdG9yeU5hbWU.short_desc": {
           "source": "Normalized GitHub repository name (e.g. owner/repository) when the source is…",
           "message": "소스가 GitHub일 경우 정규화된 GitHub 저장소 이름 (예: 소유자/저장소)."
         },
-        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmNISmxkbWxsZHkxbGRtRnNkV0YwYjNJOipFdmFsdWF0b3JTb3VyY2UjMzM5ZjYzYWYzNTc0MGRjYjc5YTFkNTliY2NiOGQ0NDAxNjBlNWMyOGYyNDU5MTE5YjNhN2E4NDg1NThiNjAzYg.field.Z2l0aHViUmVwb3NpdG9yeU5hbWU.desc": {
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmNISmxkbWxsZHkxbGRtRnNkV0YwYjNJOipnYXRld2F5RXZhbHVhdG9yU291cmNlIzhhNGJkNmZlZTdiNDYzMTdmODJkNDRjNDAyODgwY2MxNzU2YmJhMTFiMjg2YjgzNzgzNTUyMWE4ZWU3YzI4NDA.field.Z2l0aHViUmVwb3NpdG9yeU5hbWU.desc": {
           "source": "Normalized GitHub repository name (e.g. owner/repository) when the source is GitHub.",
           "message": "소스가 GitHub일 경우 정규화된 GitHub 저장소 이름 (예: 소유자/저장소)"
         },
-        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmNISmxkbWxsZHkxbGRtRnNkV0YwYjNJOipFdmFsdWF0b3JTb3VyY2UjMzM5ZjYzYWYzNTc0MGRjYjc5YTFkNTliY2NiOGQ0NDAxNjBlNWMyOGYyNDU5MTE5YjNhN2E4NDg1NThiNjAzYg.field.dHlwZQ.display_name": {
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmNISmxkbWxsZHkxbGRtRnNkV0YwYjNJOipnYXRld2F5RXZhbHVhdG9yU291cmNlIzhhNGJkNmZlZTdiNDYzMTdmODJkNDRjNDAyODgwY2MxNzU2YmJhMTFiMjg2YjgzNzgzNTUyMWE4ZWU3YzI4NDA.field.dHlwZQ.display_name": {
           "source": "Type",
           "message": "유형"
         },
-        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmNISmxkbWxsZHkxbGRtRnNkV0YwYjNJOipFdmFsdWF0b3JTb3VyY2UjMzM5ZjYzYWYzNTc0MGRjYjc5YTFkNTliY2NiOGQ0NDAxNjBlNWMyOGYyNDU5MTE5YjNhN2E4NDg1NThiNjAzYg.field.dHlwZQ.allowed-value.c3RyaW5nOlRZUEVfVU5TUEVDSUZJRUQ.display_name": {
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmNISmxkbWxsZHkxbGRtRnNkV0YwYjNJOipnYXRld2F5RXZhbHVhdG9yU291cmNlIzhhNGJkNmZlZTdiNDYzMTdmODJkNDRjNDAyODgwY2MxNzU2YmJhMTFiMjg2YjgzNzgzNTUyMWE4ZWU3YzI4NDA.field.dHlwZQ.allowed-value.c3RyaW5nOlRZUEVfVU5TUEVDSUZJRUQ.display_name": {
           "source": "Unspecified",
           "message": "지정되지 않음"
         },
-        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmNISmxkbWxsZHkxbGRtRnNkV0YwYjNJOipFdmFsdWF0b3JTb3VyY2UjMzM5ZjYzYWYzNTc0MGRjYjc5YTFkNTliY2NiOGQ0NDAxNjBlNWMyOGYyNDU5MTE5YjNhN2E4NDg1NThiNjAzYg.field.dHlwZQ.allowed-value.c3RyaW5nOlRZUEVfVVBMT0FE.display_name": {
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmNISmxkbWxsZHkxbGRtRnNkV0YwYjNJOipnYXRld2F5RXZhbHVhdG9yU291cmNlIzhhNGJkNmZlZTdiNDYzMTdmODJkNDRjNDAyODgwY2MxNzU2YmJhMTFiMjg2YjgzNzgzNTUyMWE4ZWU3YzI4NDA.field.dHlwZQ.allowed-value.c3RyaW5nOlRZUEVfVVBMT0FE.display_name": {
           "source": "Type upload",
           "message": "유형 업로드"
         },
-        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmNISmxkbWxsZHkxbGRtRnNkV0YwYjNJOipFdmFsdWF0b3JTb3VyY2UjMzM5ZjYzYWYzNTc0MGRjYjc5YTFkNTliY2NiOGQ0NDAxNjBlNWMyOGYyNDU5MTE5YjNhN2E4NDg1NThiNjAzYg.field.dHlwZQ.allowed-value.c3RyaW5nOlRZUEVfR0lUSFVC.display_name": {
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmNISmxkbWxsZHkxbGRtRnNkV0YwYjNJOipnYXRld2F5RXZhbHVhdG9yU291cmNlIzhhNGJkNmZlZTdiNDYzMTdmODJkNDRjNDAyODgwY2MxNzU2YmJhMTFiMjg2YjgzNzgzNTUyMWE4ZWU3YzI4NDA.field.dHlwZQ.allowed-value.c3RyaW5nOlRZUEVfR0lUSFVC.display_name": {
           "source": "Type GitHub",
           "message": "유형 Github"
         },
-        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmNISmxkbWxsZHkxbGRtRnNkV0YwYjNJOipFdmFsdWF0b3JTb3VyY2UjMzM5ZjYzYWYzNTc0MGRjYjc5YTFkNTliY2NiOGQ0NDAxNjBlNWMyOGYyNDU5MTE5YjNhN2E4NDg1NThiNjAzYg.field.dHlwZQ.allowed-value.c3RyaW5nOlRZUEVfVEVNUE9SQVJZ.display_name": {
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmNISmxkbWxsZHkxbGRtRnNkV0YwYjNJOipnYXRld2F5RXZhbHVhdG9yU291cmNlIzhhNGJkNmZlZTdiNDYzMTdmODJkNDRjNDAyODgwY2MxNzU2YmJhMTFiMjg2YjgzNzgzNTUyMWE4ZWU3YzI4NDA.field.dHlwZQ.allowed-value.c3RyaW5nOlRZUEVfVEVNUE9SQVJZ.display_name": {
           "source": "Type temporary",
           "message": "유형 임시"
         },
@@ -7963,35 +8439,35 @@
           "source": "Source",
           "message": "소스"
         },
-        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdWMllXeDFZWFJ2Y2c6KkV2YWx1YXRvclNvdXJjZSMzMzlmNjNhZjM1NzQwZGNiNzlhMWQ1OWJjY2I4ZDQ0MDE2MGU1YzI4ZjI0NTkxMTliM2E3YTg0ODU1OGI2MDNi.field.Z2l0aHViUmVwb3NpdG9yeU5hbWU.display_name": {
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdWMllXeDFZWFJ2Y2c6KmdhdGV3YXlFdmFsdWF0b3JTb3VyY2UjOGE0YmQ2ZmVlN2I0NjMxN2Y4MmQ0NGM0MDI4ODBjYzE3NTZiYmExMWIyODZiODM3ODM1NTIxYThlZTdjMjg0MA.field.Z2l0aHViUmVwb3NpdG9yeU5hbWU.display_name": {
           "source": "GitHub repository name",
           "message": "GitHub 저장소 이름"
         },
-        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdWMllXeDFZWFJ2Y2c6KkV2YWx1YXRvclNvdXJjZSMzMzlmNjNhZjM1NzQwZGNiNzlhMWQ1OWJjY2I4ZDQ0MDE2MGU1YzI4ZjI0NTkxMTliM2E3YTg0ODU1OGI2MDNi.field.Z2l0aHViUmVwb3NpdG9yeU5hbWU.short_desc": {
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdWMllXeDFZWFJ2Y2c6KmdhdGV3YXlFdmFsdWF0b3JTb3VyY2UjOGE0YmQ2ZmVlN2I0NjMxN2Y4MmQ0NGM0MDI4ODBjYzE3NTZiYmExMWIyODZiODM3ODM1NTIxYThlZTdjMjg0MA.field.Z2l0aHViUmVwb3NpdG9yeU5hbWU.short_desc": {
           "source": "Normalized GitHub repository name (e.g. owner/repository) when the source is…",
           "message": "소스가 GitHub일 경우 정규화된 GitHub 저장소 이름 (예: 소유자/저장소)."
         },
-        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdWMllXeDFZWFJ2Y2c6KkV2YWx1YXRvclNvdXJjZSMzMzlmNjNhZjM1NzQwZGNiNzlhMWQ1OWJjY2I4ZDQ0MDE2MGU1YzI4ZjI0NTkxMTliM2E3YTg0ODU1OGI2MDNi.field.Z2l0aHViUmVwb3NpdG9yeU5hbWU.desc": {
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdWMllXeDFZWFJ2Y2c6KmdhdGV3YXlFdmFsdWF0b3JTb3VyY2UjOGE0YmQ2ZmVlN2I0NjMxN2Y4MmQ0NGM0MDI4ODBjYzE3NTZiYmExMWIyODZiODM3ODM1NTIxYThlZTdjMjg0MA.field.Z2l0aHViUmVwb3NpdG9yeU5hbWU.desc": {
           "source": "Normalized GitHub repository name (e.g. owner/repository) when the source is GitHub.",
           "message": "소스가 GitHub일 경우 정규화된 GitHub 저장소 이름 (예: 소유자/저장소)"
         },
-        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdWMllXeDFZWFJ2Y2c6KkV2YWx1YXRvclNvdXJjZSMzMzlmNjNhZjM1NzQwZGNiNzlhMWQ1OWJjY2I4ZDQ0MDE2MGU1YzI4ZjI0NTkxMTliM2E3YTg0ODU1OGI2MDNi.field.dHlwZQ.display_name": {
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdWMllXeDFZWFJ2Y2c6KmdhdGV3YXlFdmFsdWF0b3JTb3VyY2UjOGE0YmQ2ZmVlN2I0NjMxN2Y4MmQ0NGM0MDI4ODBjYzE3NTZiYmExMWIyODZiODM3ODM1NTIxYThlZTdjMjg0MA.field.dHlwZQ.display_name": {
           "source": "Type",
           "message": "유형"
         },
-        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdWMllXeDFZWFJ2Y2c6KkV2YWx1YXRvclNvdXJjZSMzMzlmNjNhZjM1NzQwZGNiNzlhMWQ1OWJjY2I4ZDQ0MDE2MGU1YzI4ZjI0NTkxMTliM2E3YTg0ODU1OGI2MDNi.field.dHlwZQ.allowed-value.c3RyaW5nOlRZUEVfVU5TUEVDSUZJRUQ.display_name": {
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdWMllXeDFZWFJ2Y2c6KmdhdGV3YXlFdmFsdWF0b3JTb3VyY2UjOGE0YmQ2ZmVlN2I0NjMxN2Y4MmQ0NGM0MDI4ODBjYzE3NTZiYmExMWIyODZiODM3ODM1NTIxYThlZTdjMjg0MA.field.dHlwZQ.allowed-value.c3RyaW5nOlRZUEVfVU5TUEVDSUZJRUQ.display_name": {
           "source": "Unspecified",
           "message": "지정되지 않음"
         },
-        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdWMllXeDFZWFJ2Y2c6KkV2YWx1YXRvclNvdXJjZSMzMzlmNjNhZjM1NzQwZGNiNzlhMWQ1OWJjY2I4ZDQ0MDE2MGU1YzI4ZjI0NTkxMTliM2E3YTg0ODU1OGI2MDNi.field.dHlwZQ.allowed-value.c3RyaW5nOlRZUEVfVVBMT0FE.display_name": {
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdWMllXeDFZWFJ2Y2c6KmdhdGV3YXlFdmFsdWF0b3JTb3VyY2UjOGE0YmQ2ZmVlN2I0NjMxN2Y4MmQ0NGM0MDI4ODBjYzE3NTZiYmExMWIyODZiODM3ODM1NTIxYThlZTdjMjg0MA.field.dHlwZQ.allowed-value.c3RyaW5nOlRZUEVfVVBMT0FE.display_name": {
           "source": "Type upload",
           "message": "유형 업로드"
         },
-        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdWMllXeDFZWFJ2Y2c6KkV2YWx1YXRvclNvdXJjZSMzMzlmNjNhZjM1NzQwZGNiNzlhMWQ1OWJjY2I4ZDQ0MDE2MGU1YzI4ZjI0NTkxMTliM2E3YTg0ODU1OGI2MDNi.field.dHlwZQ.allowed-value.c3RyaW5nOlRZUEVfR0lUSFVC.display_name": {
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdWMllXeDFZWFJ2Y2c6KmdhdGV3YXlFdmFsdWF0b3JTb3VyY2UjOGE0YmQ2ZmVlN2I0NjMxN2Y4MmQ0NGM0MDI4ODBjYzE3NTZiYmExMWIyODZiODM3ODM1NTIxYThlZTdjMjg0MA.field.dHlwZQ.allowed-value.c3RyaW5nOlRZUEVfR0lUSFVC.display_name": {
           "source": "Type GitHub",
           "message": "유형 Github"
         },
-        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdWMllXeDFZWFJ2Y2c6KkV2YWx1YXRvclNvdXJjZSMzMzlmNjNhZjM1NzQwZGNiNzlhMWQ1OWJjY2I4ZDQ0MDE2MGU1YzI4ZjI0NTkxMTliM2E3YTg0ODU1OGI2MDNi.field.dHlwZQ.allowed-value.c3RyaW5nOlRZUEVfVEVNUE9SQVJZ.display_name": {
+        "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdWMllXeDFZWFJ2Y2c6KmdhdGV3YXlFdmFsdWF0b3JTb3VyY2UjOGE0YmQ2ZmVlN2I0NjMxN2Y4MmQ0NGM0MDI4ODBjYzE3NTZiYmExMWIyODZiODM3ODM1NTIxYThlZTdjMjg0MA.field.dHlwZQ.allowed-value.c3RyaW5nOlRZUEVfVEVNUE9SQVJZ.display_name": {
           "source": "Type temporary",
           "message": "유형 임시"
         },
@@ -8292,8 +8768,8 @@
           "message": "배포 생성 시 사용할 기본 초안 모델"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLW1vZGVs.option.bW9kZWw.field.ZGVmYXVsdERyYWZ0TW9kZWw.desc": {
-          "source": "The default draft model to use when creating a deployment. If empty,\nspeculative decoding is disabled by default.",
-          "message": "배포 생성 시 사용할 기본 초안 모델. 비어 있으면 기본적으로 추측 디코딩이 비활성화됩니다."
+          "source": "The default draft model to use when creating a deployment. May be a model\nresource name or the in-checkpoint literals \"mtp\" or \"dspark\". A deployment\nmay still auto-select a compatible in-checkpoint drafter when this is empty.",
+          "message": "배포 생성 시 사용할 기본 초안 모델. 모델 리소스 이름이거나\n체크포인트 내장 리터럴 \"mtp\" 또는 \"dspark\"일 수 있습니다. 이 값이 비어 있어도\n배포가 호환되는 체크포인트 내장 드래프터를 자동으로 선택할 수 있습니다."
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLW1vZGVs.option.bW9kZWw.field.ZGVmYXVsdERyYWZ0VG9rZW5Db3VudA.display_name": {
           "source": "Default draft token count",
@@ -8499,6 +8975,18 @@
           "source": "If true, the model will be publicly readable.",
           "message": "true이면 모델이 공개적으로 읽을 수 있게 됩니다."
         },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLW1vZGVs.option.bW9kZWw.field.cmV3YXJkTW9kZWxEZXRhaWxz.display_name": {
+          "source": "Reward model details",
+          "message": "보상 모델 상세 정보"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLW1vZGVs.option.bW9kZWw.field.cmV3YXJkTW9kZWxEZXRhaWxz.short_desc": {
+          "source": "Frozen targets for a trained Model",
+          "message": "학습된 Model의 고정된 대상"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLW1vZGVs.option.bW9kZWw.field.cmV3YXJkTW9kZWxEZXRhaWxz.desc": {
+          "source": "Frozen targets for a trained Model.\nEach training run publishes a new Model. Its producing job and base model use\nthe existing Model.fine_tuning_job and Model.peft_details fields.",
+          "message": "학습된 Model의 고정된 대상.\n각 학습 실행은 새 Model을 게시합니다. 이를 생성한 작업과 기본 모델에는\n기존 Model.fine_tuning_job 및 Model.peft_details 필드를 사용합니다."
+        },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLW1vZGVs.option.bW9kZWw.field.c25hcHNob3RUeXBl.display_name": {
           "source": "Snapshot type",
           "message": "스냅샷 유형"
@@ -8562,6 +9050,10 @@
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLW1vZGVs.option.bW9kZWw.field.dHJhaW5pbmdDb250ZXh0TGVuZ3Ro.desc": {
           "source": "The maximum context length supported by the model.",
           "message": "모델이 지원하는 최대 컨텍스트 길이."
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLW1vZGVs.option.bW9kZWw.field.dXBsb2FkVmFsaWRhdGlvbg.display_name": {
+          "source": "Upload validation",
+          "message": "업로드 검증"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLW1vZGVs.option.bW9kZWw.field.dXNlSGZBcHBseUNoYXRUZW1wbGF0ZQ.display_name": {
           "source": "Use hf apply chat template",
@@ -9048,8 +9540,8 @@
           "message": "배포 생성 시 사용할 기본 초안 모델"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLW1vZGVs.option.ZGVmYXVsdERyYWZ0TW9kZWw.desc": {
-          "source": "The default draft model to use when creating a deployment. If empty,\nspeculative decoding is disabled by default.",
-          "message": "배포 생성 시 사용할 기본 초안 모델. 비어 있으면 기본적으로 추측 디코딩이 비활성화됩니다."
+          "source": "The default draft model to use when creating a deployment. May be a model\nresource name or the in-checkpoint literals \"mtp\" or \"dspark\". A deployment\nmay still auto-select a compatible in-checkpoint drafter when this is empty.",
+          "message": "배포 생성 시 사용할 기본 초안 모델. 모델 리소스 이름이거나\n체크포인트 내장 리터럴 \"mtp\" 또는 \"dspark\"일 수 있습니다. 이 값이 비어 있어도\n배포가 호환되는 체크포인트 내장 드래프터를 자동으로 선택할 수 있습니다."
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLW1vZGVs.option.ZGVmYXVsdERyYWZ0VG9rZW5Db3VudA.display_name": {
           "source": "Default draft token count",
@@ -9479,6 +9971,18 @@
           "source": "The fields to be returned in the response. If empty or \"*\", all fields will be returned.",
           "message": "응답에 포함될 필드. 비어 있거나 \"*\"이면 모든 필드가 반환됩니다."
         },
+        "app.RmlyZXdvcmtzQWk.action.Z2V0LW1vZGVsLXVwbG9hZC1lbmRwb2ludA.option.YWNjZXB0U2VydmVyU2lkZUVuY3J5cHRpb24.display_name": {
+          "source": "Accept server side encryption",
+          "message": "서버 측 암호화 수락"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Z2V0LW1vZGVsLXVwbG9hZC1lbmRwb2ludA.option.YWNjZXB0U2VydmVyU2lkZUVuY3J5cHRpb24.short_desc": {
+          "source": "Required for FIREWORKS_MANAGED models",
+          "message": "FIREWORKS_MANAGED 모델에 필수입니다"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Z2V0LW1vZGVsLXVwbG9hZC1lbmRwb2ludA.option.YWNjZXB0U2VydmVyU2lkZUVuY3J5cHRpb24.desc": {
+          "source": "Required for FIREWORKS_MANAGED models. The caller sends plaintext bytes\nto the storage proxy, which encrypts before writing the object. Older\nclients that encrypt locally must fail closed rather than double-encrypt.",
+          "message": "FIREWORKS_MANAGED 모델에 필수입니다. 호출자는 평문 바이트를 스토리지\n프록시로 보내고, 프록시는 객체를 쓰기 전에 암호화합니다. 로컬에서 암호화하는\n이전 클라이언트는 이중으로 암호화하지 말고 안전하게 실패해야 합니다."
+        },
         "app.RmlyZXdvcmtzQWk.action.aW1wb3J0LW1vZGVs.display_name": {
           "source": "Import model",
           "message": "모델 가져오기"
@@ -9530,6 +10034,18 @@
         "app.RmlyZXdvcmtzQWk.action.aW1wb3J0LW1vZGVs.option.YXdzUzNTb3VyY2U.field.cm9sZUFybg.display_name": {
           "source": "Role arn",
           "message": "역할 ARN"
+        },
+        "app.RmlyZXdvcmtzQWk.action.aW1wb3J0LW1vZGVs.option.YXdzUzNTb3VyY2U.field.cm9sZUFyblNlY3JldA.display_name": {
+          "source": "Role arn secret",
+          "message": "역할 ARN 시크릿"
+        },
+        "app.RmlyZXdvcmtzQWk.action.aW1wb3J0LW1vZGVs.option.YXdzUzNTb3VyY2U.field.cm9sZUFyblNlY3JldA.short_desc": {
+          "source": "Account-owned Fireworks secret whose value is the AWS role ARN used by",
+          "message": "사용되는 AWS 역할 ARN을 값으로 가진 계정 소유의 Fireworks 시크릿"
+        },
+        "app.RmlyZXdvcmtzQWk.action.aW1wb3J0LW1vZGVs.option.YXdzUzNTb3VyY2U.field.cm9sZUFyblNlY3JldA.desc": {
+          "source": "Account-owned Fireworks secret whose value is the AWS role ARN used by\nencrypted imports. The role trust policy must restrict the workload token\naudience to this Fireworks account. No AWS access key is stored in the\nimport operation. Format: accounts/{account}/secrets/{secret_id}.",
+          "message": "암호화된 가져오기에 사용되는 AWS 역할 ARN을 값으로 가진 계정 소유의\nFireworks 시크릿. 역할 신뢰 정책은 워크로드 토큰의 대상(audience)을\n이 Fireworks 계정으로 제한해야 합니다. AWS 액세스 키는 가져오기 작업에\n저장되지 않습니다. 형식: accounts/{account}/secrets/{secret_id}."
         },
         "app.RmlyZXdvcmtzQWk.action.aW1wb3J0LW1vZGVs.option.YXdzUzNTb3VyY2U.field.czNCdWNrZXQ.display_name": {
           "source": "S3Bucket",
@@ -9600,12 +10116,12 @@
           "message": "Sas 토큰 비밀번호"
         },
         "app.RmlyZXdvcmtzQWk.action.aW1wb3J0LW1vZGVs.option.YXp1cmVCbG9iU291cmNl.field.c2FzVG9rZW5TZWNyZXQ.short_desc": {
-          "source": "Reference to a Fireworks secret containing the Azure SAS token",
-          "message": "Azure SAS 토큰을 포함하는 Fireworks 시크릿에 대한 참조"
+          "source": "Reference to a Fireworks secret containing the full HTTPS container SAS URL",
+          "message": "전체 HTTPS 컨테이너 SAS URL을 포함하는 Fireworks 시크릿에 대한 참조"
         },
         "app.RmlyZXdvcmtzQWk.action.aW1wb3J0LW1vZGVs.option.YXp1cmVCbG9iU291cmNl.field.c2FzVG9rZW5TZWNyZXQ.desc": {
-          "source": "Reference to a Fireworks secret containing the Azure SAS token.\nFormat: accounts/{account}/secrets/{secret_id}\nThe secret's value should contain the SAS token.\nCreate a secret first using the Secrets API, then reference it here.",
-          "message": "Azure SAS 토큰을 포함하는 Fireworks 시크릿에 대한 참조.\n형식: accounts/{account}/secrets/{secret_id}\n시크릿 값은 SAS 토큰을 포함해야 합니다.\n먼저 Secrets API를 사용하여 시크릿을 생성한 후 여기에 참조하십시오."
+          "source": "Reference to a Fireworks secret containing the full HTTPS container SAS URL.\nFormat: accounts/{account}/secrets/{secret_id}\nThe URL storage account and container must match this request.\nCreate a secret first using the Secrets API, then reference it here.",
+          "message": "전체 HTTPS 컨테이너 SAS URL을 포함하는 Fireworks 시크릿에 대한 참조.\n형식: accounts/{account}/secrets/{secret_id}\nURL의 스토리지 계정과 컨테이너는 이 요청과 일치해야 합니다.\n먼저 Secrets API를 사용하여 시크릿을 생성한 후 여기에 참조하십시오."
         },
         "app.RmlyZXdvcmtzQWk.action.aW1wb3J0LW1vZGVs.option.YXp1cmVCbG9iU291cmNl.field.c3RvcmFnZUFjY291bnQ.display_name": {
           "source": "Storage account",
@@ -9812,12 +10328,12 @@
           "message": "원격 코드 신뢰"
         },
         "app.RmlyZXdvcmtzQWk.action.dmFsaWRhdGUtbW9kZWwtdXBsb2Fk.option.dHJ1c3RSZW1vdGVDb2Rl.short_desc": {
-          "source": "If true, trusts remote code when validating the Hugging Face config",
-          "message": "true이면 Hugging Face 구성 검증 시 원격 코드를 신뢰합니다."
+          "source": "Deprecated and ignored",
+          "message": "사용 중단되었으며 무시됨"
         },
         "app.RmlyZXdvcmtzQWk.action.dmFsaWRhdGUtbW9kZWwtdXBsb2Fk.option.dHJ1c3RSZW1vdGVDb2Rl.desc": {
-          "source": "If true, trusts remote code when validating the Hugging Face config.",
-          "message": "true이면 Hugging Face 구성 검증 시 원격 코드를 신뢰합니다."
+          "source": "Deprecated and ignored. Config validation never executes remote model code.",
+          "message": "사용 중단되었으며 무시됨. 구성 검증은 원격 모델 코드를 실행하지 않습니다."
         },
         "app.RmlyZXdvcmtzQWk.action.dmFsaWRhdGUtbW9kZWwtdXBsb2Fk.option.Y29uZmlnT25seQ.display_name": {
           "source": "Config only",
@@ -10264,24 +10780,24 @@
           "message": "배치 크기"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.dHJhaW5pbmdDb25maWc.field.YmF0Y2hTaXpl.short_desc": {
-          "source": "Deprecated: legacy V1 token budget",
-          "message": "사용 중단: 레거시 V1 토큰 예산"
+          "source": "Legacy V1 token-packing budget",
+          "message": "레거시 V1 토큰 패킹 예산"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.dHJhaW5pbmdDb25maWc.field.YmF0Y2hTaXpl.desc": {
-          "source": "Deprecated: legacy V1 token budget. Training V2 batches by samples via\nbatch_size_samples.",
-          "message": "사용 중단: 레거시 V1 토큰 예산. V2 배치는 batch_size_samples 로 샘플 기반입니다."
+          "source": "Legacy V1 token-packing budget. V1 SFT, DPO, RFT, and RLOR training paths\nuse this together with the optional batch_size_samples control. Training V2\nSFT and DPO reject nonzero values and batch by samples via\nbatch_size_samples.",
+          "message": "레거시 V1 토큰 패킹 예산. V1 SFT, DPO, RFT 및 RLOR 학습 경로는\n이를 선택적 batch_size_samples 제어와 함께 사용합니다. 학습 V2의\nSFT와 DPO는 0이 아닌 값을 거부하고 batch_size_samples를 통해\n샘플 기반으로 배치를 구성합니다."
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.dHJhaW5pbmdDb25maWc.field.YmF0Y2hTaXplU2FtcGxlcw.display_name": {
           "source": "Batch size samples",
           "message": "배치 크기 샘플"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.dHJhaW5pbmdDb25maWc.field.YmF0Y2hTaXplU2FtcGxlcw.short_desc": {
-          "source": "The number of samples per gradient batch",
-          "message": "그라디언트 배치당 샘플 수"
+          "source": "Sample-count batching control",
+          "message": "샘플 수 기반 배치 제어"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.dHJhaW5pbmdDb25maWc.field.YmF0Y2hTaXplU2FtcGxlcw.desc": {
-          "source": "The number of samples per gradient batch.",
-          "message": "그라디언트 배치당 샘플 수."
+          "source": "Sample-count batching control. On V1 training paths this works alongside\nbatch_size: batch_size limits packed tokens per microbatch while this field\nlimits samples per gradient batch. On Training V2 SFT and DPO, this maps to\nexamples or preference pairs per optimizer step.",
+          "message": "샘플 수 기반 배치 제어. V1 학습 경로에서는 batch_size와 함께\n작동합니다. batch_size는 마이크로배치당 패킹된 토큰 수를 제한하고, 이 필드는\n그래디언트 배치당 샘플 수를 제한합니다. 학습 V2의 SFT와 DPO에서는 최적화기\n단계당 예시 수 또는 선호 쌍 수에 해당합니다."
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.dHJhaW5pbmdDb25maWc.field.ZXBvY2hz.display_name": {
           "source": "Epochs",
@@ -10491,6 +11007,18 @@
           "source": "The maximum context length to use with the model.",
           "message": "모델에 사용할 최대 컨텍스트 길이."
         },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.dHJhaW5pbmdDb25maWc.field.b3B0aW1pemVy.display_name": {
+          "source": "Optimizer",
+          "message": "최적화기"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.dHJhaW5pbmdDb25maWc.field.b3B0aW1pemVy.short_desc": {
+          "source": "Optimizer family for a trainable service-mode trainer: \"adamw\" or \"dimuon\"",
+          "message": "학습 가능한 서비스 모드 트레이너의 최적화기 계열: \"adamw\" 또는 \"dimuon\""
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.dHJhaW5pbmdDb25maWc.field.b3B0aW1pemVy.desc": {
+          "source": "Optimizer family for a trainable service-mode trainer: \"adamw\" or \"dimuon\".\nSupported only for dedicated trainers; managed jobs reject an explicit value.\nFixed at trainer creation, independently of the training shape. When\nomitted, uses AdamW. DiMuon requires LoRA and no projection head.\nModel creation and optimizer steps must use the same family.",
+          "message": "학습 가능한 서비스 모드 트레이너의 최적화기 계열: \"adamw\" 또는 \"dimuon\".\n전용 트레이너에서만 지원되며, 관리형 작업은 명시적 값을 거부합니다.\n학습 형태와 관계없이 트레이너 생성 시 고정됩니다. 생략하면\nAdamW를 사용합니다. DiMuon에는 LoRA가 필요하며 프로젝션 헤드가 없어야 합니다.\n모델 생성과 최적화기 단계는 동일한 계열을 사용해야 합니다."
+        },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.dHJhaW5pbmdDb25maWc.field.b3B0aW1pemVyV2VpZ2h0RGVjYXk.display_name": {
           "source": "Optimizer weight decay",
           "message": "옵티마이저 가중치 감쇠"
@@ -10514,6 +11042,30 @@
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.dHJhaW5pbmdDb25maWc.field.b3V0cHV0TW9kZWw.desc": {
           "source": "The model ID to be assigned to the resulting fine-tuned model. If not specified, the job ID will be used.",
           "message": "결과 파인튜닝 모델에 할당될 모델 ID. 지정하지 않으면 작업 ID가 사용됩니다."
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.dHJhaW5pbmdDb25maWc.field.cHJvamVjdGlvbkhlYWREaW0.display_name": {
+          "source": "Projection head dim",
+          "message": "프로젝션 헤드 차원"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.dHJhaW5pbmdDb25maWc.field.cHJvamVjdGlvbkhlYWREaW0.short_desc": {
+          "source": "Adds a trainable linear projection over each token's final hidden state,",
+          "message": "각 토큰의 최종 은닉 상태에 대한 학습 가능한 선형 프로젝션을 추가합니다"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.dHJhaW5pbmdDb25maWc.field.cHJvamVjdGlvbkhlYWREaW0.desc": {
+          "source": "Adds a trainable linear projection over each token's final hidden state,\nseparate from the language-model logits. The value specifies the number of\noutputs per token: use 1 for scalar value prediction, such as a critic, or\na larger value for vector or categorical predictions. Projection outputs\nhave shape [tokens, projection_head_dim] and are available through the\nprojection forward and custom-loss training APIs.\n\nSupported only for service-mode trainers. The dimension is fixed for the\ntrainer's lifetime and must match when restoring its checkpoints. Any\ncompatible validated training shape may be used. Set a positive value to\nenable the head. When unset or 0, this field does not request a head and\ndoes not remove one supplied through legacy trainer arguments.",
+          "message": "언어 모델 로짓과 별도로 각 토큰의 최종 은닉 상태에 대한\n학습 가능한 선형 프로젝션을 추가합니다. 값은 토큰당 출력 수를\n지정합니다. 크리틱과 같은 스칼라 값 예측에는 1을, 벡터 또는\n범주형 예측에는 더 큰 값을 사용하세요. 프로젝션 출력은\n[tokens, projection_head_dim] 형태이며 프로젝션 순전파 및\n사용자 정의 손실 학습 API를 통해 사용할 수 있습니다.\n\n서비스 모드 트레이너에서만 지원됩니다. 차원은 트레이너의 수명 동안\n고정되며 체크포인트를 복원할 때 일치해야 합니다. 호환되는\n검증된 학습 형태는 무엇이든 사용할 수 있습니다. 헤드를 활성화하려면\n양수 값을 설정하세요. 설정하지 않거나 0이면 이 필드는 헤드를 요청하지 않으며\n레거시 트레이너 인수로 제공된 헤드를 제거하지도 않습니다."
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.dHJhaW5pbmdDb25maWc.field.c2FtcGxlckNoZWNrcG9pbnRTYXZlSW50ZXJ2YWxTdGVwcw.display_name": {
+          "source": "Sampler checkpoint save interval steps",
+          "message": "샘플러 체크포인트 저장 간격(단계)"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.dHJhaW5pbmdDb25maWc.field.c2FtcGxlckNoZWNrcG9pbnRTYXZlSW50ZXJ2YWxTdGVwcw.short_desc": {
+          "source": "Step interval for promotable sampler checkpoints in managed SFT/DPO/ORPO",
+          "message": "관리형 SFT/DPO/ORPO에서 승격 가능한 샘플러 체크포인트의 단계 간격"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.dHJhaW5pbmdDb25maWc.field.c2FtcGxlckNoZWNrcG9pbnRTYXZlSW50ZXJ2YWxTdGVwcw.desc": {
+          "source": "Step interval for promotable sampler checkpoints in managed SFT/DPO/ORPO\njobs. A positive value enables periodic sampler checkpoints at this\ncadence. When unset or set to 0, no intermediate sampler checkpoints are\nsaved. Resumable DCP checkpoints use a separate server-managed cadence.",
+          "message": "관리형 SFT/DPO/ORPO 작업에서 승격 가능한 샘플러 체크포인트의 단계\n간격. 양수 값은 이 주기로 정기적인 샘플러 체크포인트를\n활성화합니다. 설정하지 않거나 0으로 설정하면 중간 샘플러 체크포인트가\n저장되지 않습니다. 재개 가능한 DCP 체크포인트는 서버가 관리하는 별도의 주기를 사용합니다."
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.dHJhaW5pbmdDb25maWc.field.dHJhaW5lclNoYXJkaW5nU2NoZW1l.display_name": {
           "source": "Trainer sharding scheme",
@@ -11012,12 +11564,24 @@
           "message": "예약 사용"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.dXNlUmVzZXJ2YXRpb24.short_desc": {
-          "source": "Whether to try the account's reservation capacity before falling back to…",
-          "message": "공유 트레이너 용량으로 대체하기 전에 계정의 예약 용량을 사용해볼지 여부…"
+          "source": "Whether to require the account's reservation capacity",
+          "message": "계정의 예약 용량을 필수로 할지 여부"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.dXNlUmVzZXJ2YXRpb24.desc": {
-          "source": "Whether to try the account's reservation capacity before falling back to shared trainer capacity.",
-          "message": "공유 트레이너 용량으로 대체하기 전에 계정의 예약 용량을 사용해볼지 여부."
+          "source": "Whether to require the account's reservation capacity. Shared trainer capacity is not used.",
+          "message": "계정의 예약 용량을 필수로 할지 여부. 공유 트레이너 용량은 사용되지 않습니다."
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.cmVzZXJ2YXRpb25UYXJnZXQ.display_name": {
+          "source": "Reservation target",
+          "message": "예약 대상"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.cmVzZXJ2YXRpb25UYXJnZXQ.short_desc": {
+          "source": "If specified, this job will consume from the specified reservation",
+          "message": "지정하면 이 작업은 지정된 예약을 사용합니다"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.cmVzZXJ2YXRpb25UYXJnZXQ.desc": {
+          "source": "If specified, this job will consume from the specified reservation.\nIf not specified, the job consumes non-targeted reservations or uses the on-demand pool.",
+          "message": "지정하면 이 작업은 지정된 예약을 사용합니다.\n지정하지 않으면 작업은 대상이 지정되지 않은 예약을 사용하거나 온디맨드 풀을 사용합니다."
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.cmVpbmZvcmNlbWVudEZpbmVUdW5pbmdKb2JJZA.display_name": {
           "source": "Reinforcement fine tuning job ID",
@@ -11176,24 +11740,24 @@
           "message": "배치 크기"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.dHJhaW5pbmdDb25maWc.field.YmF0Y2hTaXpl.short_desc": {
-          "source": "Deprecated: legacy V1 token budget",
-          "message": "사용 중단: 레거시 V1 토큰 예산"
+          "source": "Legacy V1 token-packing budget",
+          "message": "레거시 V1 토큰 패킹 예산"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.dHJhaW5pbmdDb25maWc.field.YmF0Y2hTaXpl.desc": {
-          "source": "Deprecated: legacy V1 token budget. Training V2 batches by samples via\nbatch_size_samples.",
-          "message": "사용 중단: 레거시 V1 토큰 예산. V2 배치는 batch_size_samples 로 샘플 기반입니다."
+          "source": "Legacy V1 token-packing budget. V1 SFT, DPO, RFT, and RLOR training paths\nuse this together with the optional batch_size_samples control. Training V2\nSFT and DPO reject nonzero values and batch by samples via\nbatch_size_samples.",
+          "message": "레거시 V1 토큰 패킹 예산. V1 SFT, DPO, RFT 및 RLOR 학습 경로는\n이를 선택적 batch_size_samples 제어와 함께 사용합니다. 학습 V2의\nSFT와 DPO는 0이 아닌 값을 거부하고 batch_size_samples를 통해\n샘플 기반으로 배치를 구성합니다."
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.dHJhaW5pbmdDb25maWc.field.YmF0Y2hTaXplU2FtcGxlcw.display_name": {
           "source": "Batch size samples",
           "message": "배치 크기 샘플"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.dHJhaW5pbmdDb25maWc.field.YmF0Y2hTaXplU2FtcGxlcw.short_desc": {
-          "source": "The number of samples per gradient batch",
-          "message": "그라디언트 배치당 샘플 수"
+          "source": "Sample-count batching control",
+          "message": "샘플 수 기반 배치 제어"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.dHJhaW5pbmdDb25maWc.field.YmF0Y2hTaXplU2FtcGxlcw.desc": {
-          "source": "The number of samples per gradient batch.",
-          "message": "그라디언트 배치당 샘플 수."
+          "source": "Sample-count batching control. On V1 training paths this works alongside\nbatch_size: batch_size limits packed tokens per microbatch while this field\nlimits samples per gradient batch. On Training V2 SFT and DPO, this maps to\nexamples or preference pairs per optimizer step.",
+          "message": "샘플 수 기반 배치 제어. V1 학습 경로에서는 batch_size와 함께\n작동합니다. batch_size는 마이크로배치당 패킹된 토큰 수를 제한하고, 이 필드는\n그래디언트 배치당 샘플 수를 제한합니다. 학습 V2의 SFT와 DPO에서는 최적화기\n단계당 예시 수 또는 선호 쌍 수에 해당합니다."
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.dHJhaW5pbmdDb25maWc.field.ZXBvY2hz.display_name": {
           "source": "Epochs",
@@ -11403,6 +11967,18 @@
           "source": "The maximum context length to use with the model.",
           "message": "모델에 사용할 최대 컨텍스트 길이."
         },
+        "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.dHJhaW5pbmdDb25maWc.field.b3B0aW1pemVy.display_name": {
+          "source": "Optimizer",
+          "message": "최적화기"
+        },
+        "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.dHJhaW5pbmdDb25maWc.field.b3B0aW1pemVy.short_desc": {
+          "source": "Optimizer family for a trainable service-mode trainer: \"adamw\" or \"dimuon\"",
+          "message": "학습 가능한 서비스 모드 트레이너의 최적화기 계열: \"adamw\" 또는 \"dimuon\""
+        },
+        "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.dHJhaW5pbmdDb25maWc.field.b3B0aW1pemVy.desc": {
+          "source": "Optimizer family for a trainable service-mode trainer: \"adamw\" or \"dimuon\".\nSupported only for dedicated trainers; managed jobs reject an explicit value.\nFixed at trainer creation, independently of the training shape. When\nomitted, uses AdamW. DiMuon requires LoRA and no projection head.\nModel creation and optimizer steps must use the same family.",
+          "message": "학습 가능한 서비스 모드 트레이너의 최적화기 계열: \"adamw\" 또는 \"dimuon\".\n전용 트레이너에서만 지원되며, 관리형 작업은 명시적 값을 거부합니다.\n학습 형태와 관계없이 트레이너 생성 시 고정됩니다. 생략하면\nAdamW를 사용합니다. DiMuon에는 LoRA가 필요하며 프로젝션 헤드가 없어야 합니다.\n모델 생성과 최적화기 단계는 동일한 계열을 사용해야 합니다."
+        },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.dHJhaW5pbmdDb25maWc.field.b3B0aW1pemVyV2VpZ2h0RGVjYXk.display_name": {
           "source": "Optimizer weight decay",
           "message": "옵티마이저 가중치 감쇠"
@@ -11426,6 +12002,30 @@
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.dHJhaW5pbmdDb25maWc.field.b3V0cHV0TW9kZWw.desc": {
           "source": "The model ID to be assigned to the resulting fine-tuned model. If not specified, the job ID will be used.",
           "message": "결과 파인튜닝 모델에 할당될 모델 ID. 지정하지 않으면 작업 ID가 사용됩니다."
+        },
+        "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.dHJhaW5pbmdDb25maWc.field.cHJvamVjdGlvbkhlYWREaW0.display_name": {
+          "source": "Projection head dim",
+          "message": "프로젝션 헤드 차원"
+        },
+        "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.dHJhaW5pbmdDb25maWc.field.cHJvamVjdGlvbkhlYWREaW0.short_desc": {
+          "source": "Adds a trainable linear projection over each token's final hidden state,",
+          "message": "각 토큰의 최종 은닉 상태에 대한 학습 가능한 선형 프로젝션을 추가합니다"
+        },
+        "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.dHJhaW5pbmdDb25maWc.field.cHJvamVjdGlvbkhlYWREaW0.desc": {
+          "source": "Adds a trainable linear projection over each token's final hidden state,\nseparate from the language-model logits. The value specifies the number of\noutputs per token: use 1 for scalar value prediction, such as a critic, or\na larger value for vector or categorical predictions. Projection outputs\nhave shape [tokens, projection_head_dim] and are available through the\nprojection forward and custom-loss training APIs.\n\nSupported only for service-mode trainers. The dimension is fixed for the\ntrainer's lifetime and must match when restoring its checkpoints. Any\ncompatible validated training shape may be used. Set a positive value to\nenable the head. When unset or 0, this field does not request a head and\ndoes not remove one supplied through legacy trainer arguments.",
+          "message": "언어 모델 로짓과 별도로 각 토큰의 최종 은닉 상태에 대한\n학습 가능한 선형 프로젝션을 추가합니다. 값은 토큰당 출력 수를\n지정합니다. 크리틱과 같은 스칼라 값 예측에는 1을, 벡터 또는\n범주형 예측에는 더 큰 값을 사용하세요. 프로젝션 출력은\n[tokens, projection_head_dim] 형태이며 프로젝션 순전파 및\n사용자 정의 손실 학습 API를 통해 사용할 수 있습니다.\n\n서비스 모드 트레이너에서만 지원됩니다. 차원은 트레이너의 수명 동안\n고정되며 체크포인트를 복원할 때 일치해야 합니다. 호환되는\n검증된 학습 형태는 무엇이든 사용할 수 있습니다. 헤드를 활성화하려면\n양수 값을 설정하세요. 설정하지 않거나 0이면 이 필드는 헤드를 요청하지 않으며\n레거시 트레이너 인수로 제공된 헤드를 제거하지도 않습니다."
+        },
+        "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.dHJhaW5pbmdDb25maWc.field.c2FtcGxlckNoZWNrcG9pbnRTYXZlSW50ZXJ2YWxTdGVwcw.display_name": {
+          "source": "Sampler checkpoint save interval steps",
+          "message": "샘플러 체크포인트 저장 간격(단계)"
+        },
+        "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.dHJhaW5pbmdDb25maWc.field.c2FtcGxlckNoZWNrcG9pbnRTYXZlSW50ZXJ2YWxTdGVwcw.short_desc": {
+          "source": "Step interval for promotable sampler checkpoints in managed SFT/DPO/ORPO",
+          "message": "관리형 SFT/DPO/ORPO에서 승격 가능한 샘플러 체크포인트의 단계 간격"
+        },
+        "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.dHJhaW5pbmdDb25maWc.field.c2FtcGxlckNoZWNrcG9pbnRTYXZlSW50ZXJ2YWxTdGVwcw.desc": {
+          "source": "Step interval for promotable sampler checkpoints in managed SFT/DPO/ORPO\njobs. A positive value enables periodic sampler checkpoints at this\ncadence. When unset or set to 0, no intermediate sampler checkpoints are\nsaved. Resumable DCP checkpoints use a separate server-managed cadence.",
+          "message": "관리형 SFT/DPO/ORPO 작업에서 승격 가능한 샘플러 체크포인트의 단계\n간격. 양수 값은 이 주기로 정기적인 샘플러 체크포인트를\n활성화합니다. 설정하지 않거나 0으로 설정하면 중간 샘플러 체크포인트가\n저장되지 않습니다. 재개 가능한 DCP 체크포인트는 서버가 관리하는 별도의 주기를 사용합니다."
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.dHJhaW5pbmdDb25maWc.field.dHJhaW5lclNoYXJkaW5nU2NoZW1l.display_name": {
           "source": "Trainer sharding scheme",
@@ -11918,6 +12518,30 @@
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.cHVycG9zZQ.allowed-value.c3RyaW5nOlBVUlBPU0VfUElMT1Q.display_name": {
           "source": "Pilot",
           "message": "파일럿"
+        },
+        "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.dXNlUmVzZXJ2YXRpb24.display_name": {
+          "source": "Use reservation",
+          "message": "예약 사용"
+        },
+        "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.dXNlUmVzZXJ2YXRpb24.short_desc": {
+          "source": "Whether to require the account's reservation capacity",
+          "message": "계정의 예약 용량을 필수로 할지 여부"
+        },
+        "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.dXNlUmVzZXJ2YXRpb24.desc": {
+          "source": "Whether to require the account's reservation capacity. Shared trainer capacity is not used.",
+          "message": "계정의 예약 용량을 필수로 할지 여부. 공유 트레이너 용량은 사용되지 않습니다."
+        },
+        "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.cmVzZXJ2YXRpb25UYXJnZXQ.display_name": {
+          "source": "Reservation target",
+          "message": "예약 대상"
+        },
+        "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.cmVzZXJ2YXRpb25UYXJnZXQ.short_desc": {
+          "source": "If specified, this job will consume from the specified reservation",
+          "message": "지정하면 이 작업은 지정된 예약을 사용합니다"
+        },
+        "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.cmVzZXJ2YXRpb25UYXJnZXQ.desc": {
+          "source": "If specified, this job will consume from the specified reservation.\nIf not specified, the job consumes non-targeted reservations or uses the on-demand pool.",
+          "message": "지정하면 이 작업은 지정된 예약을 사용합니다.\n지정하지 않으면 작업은 대상이 지정되지 않은 예약을 사용하거나 온디맨드 풀을 사용합니다."
         },
         "app.RmlyZXdvcmtzQWk.action.ZGVsZXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.display_name": {
           "source": "Delete reinforcement fine tuning job",
@@ -12955,6 +13579,30 @@
           "source": "The rank of the LoRA layers.",
           "message": "LoRA 레이어의 랭크."
         },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.dHVuZVZpc2lvbkVuY29kZXI.display_name": {
+          "source": "Tune vision encoder",
+          "message": "비전 인코더 조정"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.dHVuZVZpc2lvbkVuY29kZXI.short_desc": {
+          "source": "Whether to add vision-encoder LoRA adapters to the default text targets",
+          "message": "기본 텍스트 대상에 비전 인코더 LoRA 어댑터를 추가할지 여부"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.dHVuZVZpc2lvbkVuY29kZXI.desc": {
+          "source": "Whether to add vision-encoder LoRA adapters to the default text targets.\nDefaults to false. Requires LoRA training and an approved, validated\ntraining shape. Unsupported shapes are rejected.",
+          "message": "기본 텍스트 대상에 비전 인코더 LoRA 어댑터를 추가할지 여부.\n기본값은 false입니다. LoRA 학습과 승인 및 검증된 학습 형태가\n필요합니다. 지원되지 않는 형태는 거부됩니다."
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.bG9yYUFscGhh.display_name": {
+          "source": "Lora alpha",
+          "message": "LoRA 알파"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.bG9yYUFscGhh.short_desc": {
+          "source": "LoRA alpha scaling factor",
+          "message": "LoRA 알파 스케일링 인자"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.bG9yYUFscGhh.desc": {
+          "source": "LoRA alpha scaling factor.\nIf not specified (or 0), defaults to 32.",
+          "message": "LoRA 알파 스케일링 인자.\n지정하지 않거나 0일 경우 기본값은 32입니다."
+        },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.d2FuZGJDb25maWc.display_name": {
           "source": "Wandb config",
           "message": "Wandb 설정"
@@ -13063,17 +13711,17 @@
           "source": "Whether to auto-carve the dataset for eval.",
           "message": "평가를 위해 데이터셋을 자동으로 분할할지 여부."
         },
-        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.bm9kZXM.display_name": {
-          "source": "Nodes",
-          "message": "노드"
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.Z2VuZXJhdGlvbkV2YWw.display_name": {
+          "source": "Generation eval",
+          "message": "생성 평가"
         },
-        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.bm9kZXM.short_desc": {
-          "source": "Deprecated: multi-node scheduling is now handled by the cookbook",
-          "message": "사용 중단: 다중 노드 스케줄링은 이제 쿠크북에서 처리됨"
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.Z2VuZXJhdGlvbkV2YWw.short_desc": {
+          "source": "Save paired base-model and trained-model answers on held-out data, without",
+          "message": "홀드아웃 데이터에 대한 기본 모델과 학습된 모델의 답변을 쌍으로 저장(자동 채점 없음)"
         },
-        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.bm9kZXM.desc": {
-          "source": "Deprecated: multi-node scheduling is now handled by the cookbook\norchestrator in V2 workflows. This field is ignored for V2 jobs and\nwill be removed in a future release.",
-          "message": "사용 중단: 다중 노드 스케줄링은 V2 워크플로우의 쿠크북 오케스트레이터에서 처리됩니다. 이 필드는 V2 작업에서 무시되며 향후 릴리스에서 제거될 예정입니다."
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.Z2VuZXJhdGlvbkV2YWw.desc": {
+          "source": "Save paired base-model and trained-model answers on held-out data, without\nautomatic scoring. Requires serverless SFT and text-only prompts.",
+          "message": "홀드아웃 데이터에 대한 기본 모델과 학습된 모델의 답변을 쌍으로 저장하며,\n자동 채점은 하지 않습니다. 서버리스 SFT와 텍스트 전용 프롬프트가 필요합니다."
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.YmF0Y2hTaXpl.display_name": {
           "source": "Batch size",
@@ -13282,6 +13930,78 @@
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.cHVycG9zZQ.allowed-value.c3RyaW5nOlBVUlBPU0VfUElMT1Q.display_name": {
           "source": "Pilot",
           "message": "파일럿"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.dXNlUmVzZXJ2YXRpb24.display_name": {
+          "source": "Use reservation",
+          "message": "예약 사용"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.dXNlUmVzZXJ2YXRpb24.short_desc": {
+          "source": "Whether to require the account's reservation capacity",
+          "message": "계정의 예약 용량을 필수로 할지 여부"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.dXNlUmVzZXJ2YXRpb24.desc": {
+          "source": "Whether to require the account's reservation capacity. Shared trainer capacity is not used.",
+          "message": "계정의 예약 용량을 필수로 할지 여부. 공유 트레이너 용량은 사용되지 않습니다."
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.cmVzZXJ2YXRpb25UYXJnZXQ.display_name": {
+          "source": "Reservation target",
+          "message": "예약 대상"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.cmVzZXJ2YXRpb25UYXJnZXQ.short_desc": {
+          "source": "If specified, this job will consume from the specified reservation",
+          "message": "지정하면 이 작업은 지정된 예약을 사용합니다"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.cmVzZXJ2YXRpb25UYXJnZXQ.desc": {
+          "source": "If specified, this job will consume from the specified reservation.\nIf not specified, the job consumes non-targeted reservations or uses the on-demand pool.",
+          "message": "지정하면 이 작업은 지정된 예약을 사용합니다.\n지정하지 않으면 작업은 대상이 지정되지 않은 예약을 사용하거나 온디맨드 풀을 사용합니다."
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.dGhpbmtpbmdUcmFjZUhpc3RvcnlNb2Rl.display_name": {
+          "source": "Thinking trace history mode",
+          "message": "사고 추적 히스토리 모드"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.dGhpbmtpbmdUcmFjZUhpc3RvcnlNb2Rl.short_desc": {
+          "source": "Controls whether assistant thinking traces from earlier user turns remain in",
+          "message": "이전 사용자 턴의 어시스턴트 사고 추적을 유지할지 여부를 제어합니다"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.dGhpbmtpbmdUcmFjZUhpc3RvcnlNb2Rl.desc": {
+          "source": "Controls whether assistant thinking traces from earlier user turns remain in\nlater training contexts. This is independent from whether the model emits\nthinking traces.\n\n - THINKING_TRACE_HISTORY_MODE_UNSPECIFIED: Use the registered model's default renderer. For models without a\nregistered capability, retain the existing renderer fallback behavior.\n - THINKING_TRACE_HISTORY_MODE_INTERLEAVED: Remove thinking across user-turn boundaries while retaining an interleaved\nassistant-tool-assistant trajectory within the current user turn.\n - THINKING_TRACE_HISTORY_MODE_PRESERVED: Preserve thinking traces from every user turn.",
+          "message": "이전 사용자 턴의 어시스턴트 사고 추적을 이후 학습 컨텍스트에\n유지할지 여부를 제어합니다. 이는 모델이 사고 추적을 출력하는지\n여부와는 무관합니다.\n\n - THINKING_TRACE_HISTORY_MODE_UNSPECIFIED: 등록된 모델의 기본 렌더러를 사용합니다. 등록된 기능이\n없는 모델의 경우 기존 렌더러 대체 동작을 유지합니다.\n - THINKING_TRACE_HISTORY_MODE_INTERLEAVED: 현재 사용자 턴 내에서 인터리브된 어시스턴트-도구-어시스턴트 궤적을\n유지하면서 사용자 턴 경계를 넘는 사고를 제거합니다.\n - THINKING_TRACE_HISTORY_MODE_PRESERVED: 모든 사용자 턴의 사고 추적을 보존합니다."
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.dGhpbmtpbmdUcmFjZUhpc3RvcnlNb2Rl.allowed-value.c3RyaW5nOlRISU5LSU5HX1RSQUNFX0hJU1RPUllfTU9ERV9VTlNQRUNJRklFRA.display_name": {
+          "source": "Unspecified",
+          "message": "지정되지 않음"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.dGhpbmtpbmdUcmFjZUhpc3RvcnlNb2Rl.allowed-value.c3RyaW5nOlRISU5LSU5HX1RSQUNFX0hJU1RPUllfTU9ERV9JTlRFUkxFQVZFRA.display_name": {
+          "source": "Current turn only",
+          "message": "현재 턴만"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.dGhpbmtpbmdUcmFjZUhpc3RvcnlNb2Rl.allowed-value.c3RyaW5nOlRISU5LSU5HX1RSQUNFX0hJU1RPUllfTU9ERV9QUkVTRVJWRUQ.display_name": {
+          "source": "All turns",
+          "message": "모든 턴"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.cmVuZGVyZXJIdWdnaW5nRmFjZVJlcG9JZA.display_name": {
+          "source": "Renderer hugging face repo ID",
+          "message": "렌더러 Hugging Face 저장소 ID"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.cmVuZGVyZXJIdWdnaW5nRmFjZVJlcG9JZA.short_desc": {
+          "source": "Curated renderer Hugging Face repo ID used by Training V2 to select the",
+          "message": "학습 V2가 렌더러를 선택하는 데 사용하는 엄선된 렌더러 Hugging Face 저장소 ID"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.cmVuZGVyZXJIdWdnaW5nRmFjZVJlcG9JZA.desc": {
+          "source": "Curated renderer Hugging Face repo ID used by Training V2 to select the\nconcrete chat renderer for this job. This is selected from Fireworks'\nsupported renderer list, for example \"meta-llama/Llama-3.1-8B-Instruct\".\nIt is only used for renderer selection; tokenizer loading still uses the\nmanaged model artifacts.",
+          "message": "학습 V2가 이 작업의 구체적인 채팅 렌더러를 선택하는 데 사용하는\n엄선된 렌더러 Hugging Face 저장소 ID. Fireworks의 지원되는\n렌더러 목록에서 선택됩니다. 예: \"meta-llama/Llama-3.1-8B-Instruct\".\n렌더러 선택에만 사용되며, 토크나이저 로드에는 계속\n관리형 모델 아티팩트가 사용됩니다."
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.c2FtcGxlckNoZWNrcG9pbnRTYXZlSW50ZXJ2YWxTdGVwcw.display_name": {
+          "source": "Sampler checkpoint save interval steps",
+          "message": "샘플러 체크포인트 저장 간격(단계)"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.c2FtcGxlckNoZWNrcG9pbnRTYXZlSW50ZXJ2YWxTdGVwcw.short_desc": {
+          "source": "Step interval for promotable sampler checkpoints",
+          "message": "승격 가능한 샘플러 체크포인트의 단계 간격"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.c2FtcGxlckNoZWNrcG9pbnRTYXZlSW50ZXJ2YWxTdGVwcw.desc": {
+          "source": "Step interval for promotable sampler checkpoints. A positive value enables\nperiodic sampler checkpoints at this cadence. When unset or set to 0, no\nintermediate sampler checkpoints are saved. Resumable DCP checkpoints use\na separate server-managed cadence.",
+          "message": "승격 가능한 샘플러 체크포인트의 단계 간격. 양수 값은 이 주기로\n정기적인 샘플러 체크포인트를 활성화합니다. 설정하지 않거나 0으로 설정하면\n중간 샘플러 체크포인트가 저장되지 않습니다. 재개 가능한 DCP 체크포인트는\n서버가 관리하는 별도의 주기를 사용합니다."
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.c3VwZXJ2aXNlZEZpbmVUdW5pbmdKb2JJZA.display_name": {
           "source": "Supervised fine tuning job ID",
@@ -13659,6 +14379,30 @@
           "source": "The rank of the LoRA layers.",
           "message": "LoRA 레이어의 랭크."
         },
+        "app.RmlyZXdvcmtzQWk.action.ZXN0aW1hdGUtc3VwZXJ2aXNlZC1maW5lLXR1bmluZy1qb2ItY29zdA.option.dHVuZVZpc2lvbkVuY29kZXI.display_name": {
+          "source": "Tune vision encoder",
+          "message": "비전 인코더 조정"
+        },
+        "app.RmlyZXdvcmtzQWk.action.ZXN0aW1hdGUtc3VwZXJ2aXNlZC1maW5lLXR1bmluZy1qb2ItY29zdA.option.dHVuZVZpc2lvbkVuY29kZXI.short_desc": {
+          "source": "Whether to add vision-encoder LoRA adapters to the default text targets",
+          "message": "기본 텍스트 대상에 비전 인코더 LoRA 어댑터를 추가할지 여부"
+        },
+        "app.RmlyZXdvcmtzQWk.action.ZXN0aW1hdGUtc3VwZXJ2aXNlZC1maW5lLXR1bmluZy1qb2ItY29zdA.option.dHVuZVZpc2lvbkVuY29kZXI.desc": {
+          "source": "Whether to add vision-encoder LoRA adapters to the default text targets.\nDefaults to false. Requires LoRA training and an approved, validated\ntraining shape. Unsupported shapes are rejected.",
+          "message": "기본 텍스트 대상에 비전 인코더 LoRA 어댑터를 추가할지 여부.\n기본값은 false입니다. LoRA 학습과 승인 및 검증된 학습 형태가\n필요합니다. 지원되지 않는 형태는 거부됩니다."
+        },
+        "app.RmlyZXdvcmtzQWk.action.ZXN0aW1hdGUtc3VwZXJ2aXNlZC1maW5lLXR1bmluZy1qb2ItY29zdA.option.bG9yYUFscGhh.display_name": {
+          "source": "Lora alpha",
+          "message": "LoRA 알파"
+        },
+        "app.RmlyZXdvcmtzQWk.action.ZXN0aW1hdGUtc3VwZXJ2aXNlZC1maW5lLXR1bmluZy1qb2ItY29zdA.option.bG9yYUFscGhh.short_desc": {
+          "source": "LoRA alpha scaling factor",
+          "message": "LoRA 알파 스케일링 인자"
+        },
+        "app.RmlyZXdvcmtzQWk.action.ZXN0aW1hdGUtc3VwZXJ2aXNlZC1maW5lLXR1bmluZy1qb2ItY29zdA.option.bG9yYUFscGhh.desc": {
+          "source": "LoRA alpha scaling factor.\nIf not specified (or 0), defaults to 32.",
+          "message": "LoRA 알파 스케일링 인자.\n지정하지 않거나 0일 경우 기본값은 32입니다."
+        },
         "app.RmlyZXdvcmtzQWk.action.ZXN0aW1hdGUtc3VwZXJ2aXNlZC1maW5lLXR1bmluZy1qb2ItY29zdA.option.d2FuZGJDb25maWc.display_name": {
           "source": "Wandb config",
           "message": "Wandb 설정"
@@ -13767,17 +14511,17 @@
           "source": "Whether to auto-carve the dataset for eval.",
           "message": "평가를 위해 데이터셋을 자동으로 분할할지 여부."
         },
-        "app.RmlyZXdvcmtzQWk.action.ZXN0aW1hdGUtc3VwZXJ2aXNlZC1maW5lLXR1bmluZy1qb2ItY29zdA.option.bm9kZXM.display_name": {
-          "source": "Nodes",
-          "message": "노드"
+        "app.RmlyZXdvcmtzQWk.action.ZXN0aW1hdGUtc3VwZXJ2aXNlZC1maW5lLXR1bmluZy1qb2ItY29zdA.option.Z2VuZXJhdGlvbkV2YWw.display_name": {
+          "source": "Generation eval",
+          "message": "생성 평가"
         },
-        "app.RmlyZXdvcmtzQWk.action.ZXN0aW1hdGUtc3VwZXJ2aXNlZC1maW5lLXR1bmluZy1qb2ItY29zdA.option.bm9kZXM.short_desc": {
-          "source": "Deprecated: multi-node scheduling is now handled by the cookbook",
-          "message": "사용 중단: 다중 노드 스케줄링은 이제 쿠크북에서 처리됨"
+        "app.RmlyZXdvcmtzQWk.action.ZXN0aW1hdGUtc3VwZXJ2aXNlZC1maW5lLXR1bmluZy1qb2ItY29zdA.option.Z2VuZXJhdGlvbkV2YWw.short_desc": {
+          "source": "Save paired base-model and trained-model answers on held-out data, without",
+          "message": "홀드아웃 데이터에 대한 기본 모델과 학습된 모델의 답변을 쌍으로 저장(자동 채점 없음)"
         },
-        "app.RmlyZXdvcmtzQWk.action.ZXN0aW1hdGUtc3VwZXJ2aXNlZC1maW5lLXR1bmluZy1qb2ItY29zdA.option.bm9kZXM.desc": {
-          "source": "Deprecated: multi-node scheduling is now handled by the cookbook\norchestrator in V2 workflows. This field is ignored for V2 jobs and\nwill be removed in a future release.",
-          "message": "사용 중단: 다중 노드 스케줄링은 V2 워크플로우의 쿠크북 오케스트레이터에서 처리됩니다. 이 필드는 V2 작업에서 무시되며 향후 릴리스에서 제거될 예정입니다."
+        "app.RmlyZXdvcmtzQWk.action.ZXN0aW1hdGUtc3VwZXJ2aXNlZC1maW5lLXR1bmluZy1qb2ItY29zdA.option.Z2VuZXJhdGlvbkV2YWw.desc": {
+          "source": "Save paired base-model and trained-model answers on held-out data, without\nautomatic scoring. Requires serverless SFT and text-only prompts.",
+          "message": "홀드아웃 데이터에 대한 기본 모델과 학습된 모델의 답변을 쌍으로 저장하며,\n자동 채점은 하지 않습니다. 서버리스 SFT와 텍스트 전용 프롬프트가 필요합니다."
         },
         "app.RmlyZXdvcmtzQWk.action.ZXN0aW1hdGUtc3VwZXJ2aXNlZC1maW5lLXR1bmluZy1qb2ItY29zdA.option.YmF0Y2hTaXpl.display_name": {
           "source": "Batch size",
@@ -13986,6 +14730,78 @@
         "app.RmlyZXdvcmtzQWk.action.ZXN0aW1hdGUtc3VwZXJ2aXNlZC1maW5lLXR1bmluZy1qb2ItY29zdA.option.cHVycG9zZQ.allowed-value.c3RyaW5nOlBVUlBPU0VfUElMT1Q.display_name": {
           "source": "Pilot",
           "message": "파일럿"
+        },
+        "app.RmlyZXdvcmtzQWk.action.ZXN0aW1hdGUtc3VwZXJ2aXNlZC1maW5lLXR1bmluZy1qb2ItY29zdA.option.dXNlUmVzZXJ2YXRpb24.display_name": {
+          "source": "Use reservation",
+          "message": "예약 사용"
+        },
+        "app.RmlyZXdvcmtzQWk.action.ZXN0aW1hdGUtc3VwZXJ2aXNlZC1maW5lLXR1bmluZy1qb2ItY29zdA.option.dXNlUmVzZXJ2YXRpb24.short_desc": {
+          "source": "Whether to require the account's reservation capacity",
+          "message": "계정의 예약 용량을 필수로 할지 여부"
+        },
+        "app.RmlyZXdvcmtzQWk.action.ZXN0aW1hdGUtc3VwZXJ2aXNlZC1maW5lLXR1bmluZy1qb2ItY29zdA.option.dXNlUmVzZXJ2YXRpb24.desc": {
+          "source": "Whether to require the account's reservation capacity. Shared trainer capacity is not used.",
+          "message": "계정의 예약 용량을 필수로 할지 여부. 공유 트레이너 용량은 사용되지 않습니다."
+        },
+        "app.RmlyZXdvcmtzQWk.action.ZXN0aW1hdGUtc3VwZXJ2aXNlZC1maW5lLXR1bmluZy1qb2ItY29zdA.option.cmVzZXJ2YXRpb25UYXJnZXQ.display_name": {
+          "source": "Reservation target",
+          "message": "예약 대상"
+        },
+        "app.RmlyZXdvcmtzQWk.action.ZXN0aW1hdGUtc3VwZXJ2aXNlZC1maW5lLXR1bmluZy1qb2ItY29zdA.option.cmVzZXJ2YXRpb25UYXJnZXQ.short_desc": {
+          "source": "If specified, this job will consume from the specified reservation",
+          "message": "지정하면 이 작업은 지정된 예약을 사용합니다"
+        },
+        "app.RmlyZXdvcmtzQWk.action.ZXN0aW1hdGUtc3VwZXJ2aXNlZC1maW5lLXR1bmluZy1qb2ItY29zdA.option.cmVzZXJ2YXRpb25UYXJnZXQ.desc": {
+          "source": "If specified, this job will consume from the specified reservation.\nIf not specified, the job consumes non-targeted reservations or uses the on-demand pool.",
+          "message": "지정하면 이 작업은 지정된 예약을 사용합니다.\n지정하지 않으면 작업은 대상이 지정되지 않은 예약을 사용하거나 온디맨드 풀을 사용합니다."
+        },
+        "app.RmlyZXdvcmtzQWk.action.ZXN0aW1hdGUtc3VwZXJ2aXNlZC1maW5lLXR1bmluZy1qb2ItY29zdA.option.dGhpbmtpbmdUcmFjZUhpc3RvcnlNb2Rl.display_name": {
+          "source": "Thinking trace history mode",
+          "message": "사고 추적 히스토리 모드"
+        },
+        "app.RmlyZXdvcmtzQWk.action.ZXN0aW1hdGUtc3VwZXJ2aXNlZC1maW5lLXR1bmluZy1qb2ItY29zdA.option.dGhpbmtpbmdUcmFjZUhpc3RvcnlNb2Rl.short_desc": {
+          "source": "Controls whether assistant thinking traces from earlier user turns remain in",
+          "message": "이전 사용자 턴의 어시스턴트 사고 추적을 유지할지 여부를 제어합니다"
+        },
+        "app.RmlyZXdvcmtzQWk.action.ZXN0aW1hdGUtc3VwZXJ2aXNlZC1maW5lLXR1bmluZy1qb2ItY29zdA.option.dGhpbmtpbmdUcmFjZUhpc3RvcnlNb2Rl.desc": {
+          "source": "Controls whether assistant thinking traces from earlier user turns remain in\nlater training contexts. This is independent from whether the model emits\nthinking traces.\n\n - THINKING_TRACE_HISTORY_MODE_UNSPECIFIED: Use the registered model's default renderer. For models without a\nregistered capability, retain the existing renderer fallback behavior.\n - THINKING_TRACE_HISTORY_MODE_INTERLEAVED: Remove thinking across user-turn boundaries while retaining an interleaved\nassistant-tool-assistant trajectory within the current user turn.\n - THINKING_TRACE_HISTORY_MODE_PRESERVED: Preserve thinking traces from every user turn.",
+          "message": "이전 사용자 턴의 어시스턴트 사고 추적을 이후 학습 컨텍스트에\n유지할지 여부를 제어합니다. 이는 모델이 사고 추적을 출력하는지\n여부와는 무관합니다.\n\n - THINKING_TRACE_HISTORY_MODE_UNSPECIFIED: 등록된 모델의 기본 렌더러를 사용합니다. 등록된 기능이\n없는 모델의 경우 기존 렌더러 대체 동작을 유지합니다.\n - THINKING_TRACE_HISTORY_MODE_INTERLEAVED: 현재 사용자 턴 내에서 인터리브된 어시스턴트-도구-어시스턴트 궤적을\n유지하면서 사용자 턴 경계를 넘는 사고를 제거합니다.\n - THINKING_TRACE_HISTORY_MODE_PRESERVED: 모든 사용자 턴의 사고 추적을 보존합니다."
+        },
+        "app.RmlyZXdvcmtzQWk.action.ZXN0aW1hdGUtc3VwZXJ2aXNlZC1maW5lLXR1bmluZy1qb2ItY29zdA.option.dGhpbmtpbmdUcmFjZUhpc3RvcnlNb2Rl.allowed-value.c3RyaW5nOlRISU5LSU5HX1RSQUNFX0hJU1RPUllfTU9ERV9VTlNQRUNJRklFRA.display_name": {
+          "source": "Unspecified",
+          "message": "지정되지 않음"
+        },
+        "app.RmlyZXdvcmtzQWk.action.ZXN0aW1hdGUtc3VwZXJ2aXNlZC1maW5lLXR1bmluZy1qb2ItY29zdA.option.dGhpbmtpbmdUcmFjZUhpc3RvcnlNb2Rl.allowed-value.c3RyaW5nOlRISU5LSU5HX1RSQUNFX0hJU1RPUllfTU9ERV9JTlRFUkxFQVZFRA.display_name": {
+          "source": "Current turn only",
+          "message": "현재 턴만"
+        },
+        "app.RmlyZXdvcmtzQWk.action.ZXN0aW1hdGUtc3VwZXJ2aXNlZC1maW5lLXR1bmluZy1qb2ItY29zdA.option.dGhpbmtpbmdUcmFjZUhpc3RvcnlNb2Rl.allowed-value.c3RyaW5nOlRISU5LSU5HX1RSQUNFX0hJU1RPUllfTU9ERV9QUkVTRVJWRUQ.display_name": {
+          "source": "All turns",
+          "message": "모든 턴"
+        },
+        "app.RmlyZXdvcmtzQWk.action.ZXN0aW1hdGUtc3VwZXJ2aXNlZC1maW5lLXR1bmluZy1qb2ItY29zdA.option.cmVuZGVyZXJIdWdnaW5nRmFjZVJlcG9JZA.display_name": {
+          "source": "Renderer hugging face repo ID",
+          "message": "렌더러 Hugging Face 저장소 ID"
+        },
+        "app.RmlyZXdvcmtzQWk.action.ZXN0aW1hdGUtc3VwZXJ2aXNlZC1maW5lLXR1bmluZy1qb2ItY29zdA.option.cmVuZGVyZXJIdWdnaW5nRmFjZVJlcG9JZA.short_desc": {
+          "source": "Curated renderer Hugging Face repo ID used by Training V2 to select the",
+          "message": "학습 V2가 렌더러를 선택하는 데 사용하는 엄선된 렌더러 Hugging Face 저장소 ID"
+        },
+        "app.RmlyZXdvcmtzQWk.action.ZXN0aW1hdGUtc3VwZXJ2aXNlZC1maW5lLXR1bmluZy1qb2ItY29zdA.option.cmVuZGVyZXJIdWdnaW5nRmFjZVJlcG9JZA.desc": {
+          "source": "Curated renderer Hugging Face repo ID used by Training V2 to select the\nconcrete chat renderer for this job. This is selected from Fireworks'\nsupported renderer list, for example \"meta-llama/Llama-3.1-8B-Instruct\".\nIt is only used for renderer selection; tokenizer loading still uses the\nmanaged model artifacts.",
+          "message": "학습 V2가 이 작업의 구체적인 채팅 렌더러를 선택하는 데 사용하는\n엄선된 렌더러 Hugging Face 저장소 ID. Fireworks의 지원되는\n렌더러 목록에서 선택됩니다. 예: \"meta-llama/Llama-3.1-8B-Instruct\".\n렌더러 선택에만 사용되며, 토크나이저 로드에는 계속\n관리형 모델 아티팩트가 사용됩니다."
+        },
+        "app.RmlyZXdvcmtzQWk.action.ZXN0aW1hdGUtc3VwZXJ2aXNlZC1maW5lLXR1bmluZy1qb2ItY29zdA.option.c2FtcGxlckNoZWNrcG9pbnRTYXZlSW50ZXJ2YWxTdGVwcw.display_name": {
+          "source": "Sampler checkpoint save interval steps",
+          "message": "샘플러 체크포인트 저장 간격(단계)"
+        },
+        "app.RmlyZXdvcmtzQWk.action.ZXN0aW1hdGUtc3VwZXJ2aXNlZC1maW5lLXR1bmluZy1qb2ItY29zdA.option.c2FtcGxlckNoZWNrcG9pbnRTYXZlSW50ZXJ2YWxTdGVwcw.short_desc": {
+          "source": "Step interval for promotable sampler checkpoints",
+          "message": "승격 가능한 샘플러 체크포인트의 단계 간격"
+        },
+        "app.RmlyZXdvcmtzQWk.action.ZXN0aW1hdGUtc3VwZXJ2aXNlZC1maW5lLXR1bmluZy1qb2ItY29zdA.option.c2FtcGxlckNoZWNrcG9pbnRTYXZlSW50ZXJ2YWxTdGVwcw.desc": {
+          "source": "Step interval for promotable sampler checkpoints. A positive value enables\nperiodic sampler checkpoints at this cadence. When unset or set to 0, no\nintermediate sampler checkpoints are saved. Resumable DCP checkpoints use\na separate server-managed cadence.",
+          "message": "승격 가능한 샘플러 체크포인트의 단계 간격. 양수 값은 이 주기로\n정기적인 샘플러 체크포인트를 활성화합니다. 설정하지 않거나 0으로 설정하면\n중간 샘플러 체크포인트가 저장되지 않습니다. 재개 가능한 DCP 체크포인트는\n서버가 관리하는 별도의 주기를 사용합니다."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC10cmFpbmluZy1zaGFwZXM.display_name": {
           "source": "List training shapes",
@@ -14712,8 +15528,8 @@
           "message": "요청에 사용할 서비스 티어"
         },
         "app.RmlyZXdvcmtzQWk.action.dGV4dC1jb21wbGV0aW9u.option.c2VydmljZV90aWVy.desc": {
-          "source": "The service tier to use for the request. Specifies the processing type used for serving the request. Only \"priority\" is supported, while all other values will be treated as \"default\" tier.",
-          "message": "요청에 사용할 서비스 티어. 요청을 제공하는 데 사용되는 처리 유형을 지정합니다. \"priority\"만 지원되며, 다른 모든 값은 \"default\" 티어로 처리됩니다."
+          "source": "The service tier to use for the request. Set \"priority\" for Priority tier or \"spot\" for Spot.",
+          "message": "요청에 사용할 서비스 티어. 우선 처리 티어는 \"priority\", 스팟은 \"spot\"으로 설정하세요."
         },
         "app.RmlyZXdvcmtzQWk.action.dGV4dC1jb21wbGV0aW9u.option.c2VydmljZV90aWVy.allowed-value.c3RyaW5nOmF1dG8.display_name": {
           "source": "Automatic",
@@ -14726,6 +15542,10 @@
         "app.RmlyZXdvcmtzQWk.action.dGV4dC1jb21wbGV0aW9u.option.c2VydmljZV90aWVy.allowed-value.c3RyaW5nOmZsZXg.display_name": {
           "source": "Flex",
           "message": "Flex"
+        },
+        "app.RmlyZXdvcmtzQWk.action.dGV4dC1jb21wbGV0aW9u.option.c2VydmljZV90aWVy.allowed-value.c3RyaW5nOnNwb3Q.display_name": {
+          "source": "Spot",
+          "message": "스팟"
         },
         "app.RmlyZXdvcmtzQWk.action.dGV4dC1jb21wbGV0aW9u.option.c2VydmljZV90aWVy.allowed-value.c3RyaW5nOnByaW9yaXR5.display_name": {
           "source": "Priority",
@@ -15232,12 +16052,12 @@
           "message": "추론 노력"
         },
         "app.RmlyZXdvcmtzQWk.action.dGV4dC1jb21wbGV0aW9u.option.cmVhc29uaW5nX2VmZm9ydA.short_desc": {
-          "source": "Controls reasoning behavior for supported models",
-          "message": "지원되는 모델에 대한 추론 동작 제어"
+          "source": "Controls reasoning generation for raw completions",
+          "message": "원시 완성에 대한 추론 생성 제어"
         },
         "app.RmlyZXdvcmtzQWk.action.dGV4dC1jb21wbGV0aW9u.option.cmVhc29uaW5nX2VmZm9ydA.desc": {
-          "source": "Controls reasoning behavior for supported models. When enabled, the model's reasoning appears in the `reasoning_content` field of the response, separate from the final answer in `content`.\n\n**Accepted values:**\n\n- **String** (OpenAI-compatible): `'low'`, `'medium'`, `'high'`, or `'max'` to enable reasoning with varying effort levels; `'none'` to disable reasoning.\n- **Boolean** (Fireworks extension): `true` to enable reasoning, `false` to disable it.\n- **Integer** (Fireworks extension): A positive integer to set a hard token limit on reasoning output. Integer values enable the model's normal medium-style thinking behavior and force the model to end its thinking phase after at most that many generated thinking tokens.\n\n**Important:** Boolean values are normalized internally: `true` becomes `'medium'`, and `false` becomes `'none'`. This normalization happens before model-specific validation, so if a model doesn't support `'none'`, passing `false` will produce an error referencing `'none'`.\n\n**Model-specific behavior:**\n\n- **Qwen3**: Grammar-based reasoning on the reasoning-enabled `qwen3`/`qwen3p5` conversation styles. Older chat-mode Qwen3 deployments may opt into `qwen3-no-thinking`, which disables reasoning support. For reasoning-enabled styles, use `'none'` or `false` to disable. Supports integer token limits to cap reasoning output. `'low'`, `'medium'`, and `'high'` keep their model-specific behavior and are not hard budgets.\n- **MiniMax M2**: Reasoning is required (always on). Defaults to `'medium'` when omitted. Accepts only string `reasoning_effort`: `'low'`, `'medium'`, or `'high'`. `'none'` and boolean values are rejected.\n- **DeepSeek V3.1**: Binary on/off reasoning. Default reasoning off (matches chat template). Use `true`, `'low'`, `'medium'`, or `'high'` to enable; `'none'` or `false` to disable.\n- **DeepSeek V3.2**: Binary on/off reasoning. Default reasoning on. Use `'none'` or `false` to disable; effort levels and integers have no additional effect.\n- **DeepSeek V4**: Accepts `'none'`, `'low'`, `'medium'`, `'high'`, `'xhigh'`, and `'max'`. Default reasoning on (`'high'`). `'xhigh'` is silently promoted to `'max'`. `'max'` prepends a thorough-reasoning preamble; `'high'` enables thinking. `'low'` and `'medium'` are silently promoted to `'high'`. `'none'` or `false` disables thinking.\n- **GLM 4.5, GLM 4.5 Air, GLM 4.6, GLM 4.7, GLM 5.1**: Binary on/off reasoning. Default reasoning on. Use `'none'` or `false` to disable; effort levels and integers have no additional effect.\n- **GLM 5.2**: Two thinking tiers, `High` and `Max` (rendered as a `Reasoning Effort:` system line). `'high'` selects High; `'low'` and `'medium'` are collapsed to `'high'`; `'max'` and `'xhigh'` select Max; when omitted, the model default (`Max`) applies. `'none'` or `false` disables thinking.\n- **Harmony (OpenAI GPT-OSS 120B, GPT-OSS 20B)**: Accepts only `'low'`, `'medium'`, or `'high'`. Does not support `'none'`, `false`, or integer values — using these will return an error (e.g., \"Invalid reasoning effort: none\"). When omitted, defaults to `'medium'`. Lower effort produces faster responses with shorter reasoning.",
-          "message": "지원되는 모델에 대한 추론 동작 제어. 활성화되면 모델의 추론이 최종 답변이 들어 있는 `content` 와 별도로 `reasoning_content` 필드에 표시됩니다.\n\n**허용 값:**\n\n- **문자열** (OpenAI 호환): `'low'`, `'medium'`, `'high'`, 또는 `'max'` 로 다양한 노력 수준의 추론을 활성화; `'none'` 로 추론 비활성화.\n- **불리언** (Fireworks 확장): `true` 로 추론 활성화, `false` 로 비활성화.\n- **정수** (Fireworks 확장): 추론 출력에 대한 하드 토큰 제한을 설정하는 양의 정수. 정수 값은 모델의 일반 중간 스타일 사고를 활성화하고, 해당 토큰 수를 초과하면 사고 단계가 종료됩니다.\n\n**중요:** 불리언 값은 내부적으로 정규화됩니다: `true` 은 `'medium'` 로, `false` 은 `'none'` 로 변환됩니다. 이 정규화는 모델별 검증 전에 이루어지므로, 모델이 `'none'` 을 지원하지 않을 경우 `false` 를 전달하면 `'none'` 을 참조하는 오류가 발생합니다.\n\n**모델별 동작:**\n\n- **Qwen3**: 추론이 활성화된 `qwen3`/`qwen3p5` 대화 스타일에서 문법 기반 추론. 오래된 챗 모드 Qwen3 배포는 `qwen3-no-thinking` 을 선택할 수 있으며, 이는 추론 지원을 비활성화합니다. 추론 활성화 스타일에서는 `'none'` 또는 `false` 로 비활성화합니다. 정수 토큰 제한을 지원하여 추론 출력을 제한합니다. `'low'`, `'medium'`, `'high'` 은 모델 고유 동작을 유지하며 하드 예산이 아닙니다.\n- **MiniMax M2**: 추론은 필수(항상 켜짐). 생략 시 기본값은 `'medium'` . 문자열 `reasoning_effort` 만 허용: `'low'`, `'medium'`, `'high'`. `'none'` 및 불리언 값은 거부됩니다.\n- **DeepSeek V3.1**: 이진 on/off 추론. 기본은 추론 비활성화(채팅 템플릿과 일치). `true`, `'low'`, `'medium'`, `'high'` 로 활성화; `'none'` 또는 `false` 로 비활성화.\n- **DeepSeek V3.2**: 이진 on/off 추론. 기본은 추론 활성화. `'none'` 또는 `false` 로 비활성화; 노력 수준 및 정수는 추가 효과 없음.\n- **DeepSeek V4**: `'none'`, `'low'`, `'medium'`, `'high'`, `'xhigh'`, `'max'` 을 허용. 기본은 추론 활성화(`'high'`). `'xhigh'` 은 조용히 `'max'` 로 승격. `'max'` 은 철저한 추론 서문을 앞에 추가; `'high'` 은 사고 활성화. `'low'` 및 `'medium'` 은 조용히 `'high'` 로 승격. `'none'` 또는 `false` 은 사고 비활성화.\n- **GLM 4.5, GLM 4.5 Air, GLM 4.6, GLM 4.7, GLM 5.1**: 이진 on/off 추론. 기본은 추론 활성화. `'none'` 또는 `false` 로 비활성화; 노력 수준 및 정수는 추가 효과 없음.\n- **GLM 5.2**: 두 가지 사고 티어, `High` 와 `Max` ( `Reasoning Effort:` 시스템 라인으로 표시). `'high'` 은 High 선택; `'low'` 및 `'medium'` 은 `'high'` 로 축소; `'max'` 및 `'xhigh'` 은 Max 선택; 생략 시 모델 기본값(`Max`) 적용. `'none'` 또는 `false` 은 사고 비활성화.\n- **Harmony (OpenAI GPT-OSS 120B, GPT-OSS 20B)**: `'low'`, `'medium'`, `'high'` 만 허용. `'none'`, `false`, 정수 값은 지원되지 않으며 사용 시 오류 반환(예: \"Invalid reasoning effort: none\"). 생략 시 기본값은 `'medium'`. 낮은 노력은 더 빠른 응답과 짧은 추론을 제공합니다."
+          "source": "Controls reasoning generation for raw completions. A positive integer sets a hard thinking-token cap and forces the model''s end-thinking delimiter. On DeepSeek V4.1, integers below 1024 are not a token cap (1-100 is the prompt scale and 101-1023 maps to `''low''`); 1024 or more is sent as `''high''` and remains the hard cap. Raw completions do not apply a conversation template, so the prompt must already establish the intended reasoning state.",
+          "message": "원시 완성에 대한 추론 생성을 제어합니다. 양의 정수는 사고 토큰의 하드 상한을 설정하고 모델의 사고 종료 구분자를 강제합니다. DeepSeek V4.1에서 1024 미만의 정수는 토큰 상한이 아닙니다(1-100은 프롬프트 척도이고 101-1023은 `''low''`에 매핑됨). 1024 이상은 `''high''`로 전송되며 하드 상한으로 유지됩니다. 원시 완성은 대화 템플릿을 적용하지 않으므로 프롬프트가 의도한 추론 상태를 미리 설정해야 합니다."
         },
         "app.RmlyZXdvcmtzQWk.action.dGV4dC1jb21wbGV0aW9u.option.cmVhc29uaW5nX2hpc3Rvcnk.display_name": {
           "source": "Reasoning history",
@@ -15251,17 +16071,29 @@
           "source": "Controls how historical assistant reasoning content is included in the prompt for multi-turn conversations.\n\n**Accepted values:**\n\n- `null`: Use model/template default behavior (for **GLM-4.7**, the model/template default is `'interleaved'`, i.e. historical reasoning is cleared by default)\n- `'disabled'`: Strip `reasoning_content` from all messages before prompt construction\n- `'interleaved'`: Strip `reasoning_content` from messages up to (and including) the last user message\n- `'preserved'`: Preserve historical `reasoning_content` across the conversation\n\n**Model support:**\n\n| Model | Default | Supported values |\n| --- | --- | --- |\n| Kimi K2.7 | `'preserved'` | `'disabled'`, `'interleaved'`, `'preserved'` |\n| Kimi K2.6 | `'interleaved'` | `'disabled'`, `'interleaved'`, `'preserved'` |\n| Kimi K2 Instruct | `'preserved'` | `'disabled'`, `'interleaved'`, `'preserved'` |\n| MiniMax M2 | `'interleaved'` | `'disabled'`, `'interleaved'` |\n| GLM-5.2 | `'interleaved'` | `'disabled'`, `'interleaved'`, `'preserved'` |\n| GLM-4.7 | `'interleaved'` | `'disabled'`, `'interleaved'`, `'preserved'` |\n| GLM-4.6 | `'interleaved'` | `'disabled'`, `'interleaved'` |\n| Qwen 3.6 | `'preserved'` | `'disabled'`, `'preserved'` |\n| DeepSeek V4 | `'interleaved'` | `'interleaved'` |\n\nFor other models, refer to the model provider's documentation.\n\n**Note:** This parameter controls prompt formatting only. To disable reasoning computation entirely, use `reasoning_effort='none'`.",
           "message": "다중 턴 대화에서 프롬프트에 과거 어시스턴트 사고 내용을 포함하는 방식을 제어합니다.\n\n**허용 값:**\n\n- `null`: 모델/템플릿 기본 동작 사용 (**GLM-4.7** 의 경우 기본값은 `'interleaved'`, 즉 과거 사고가 기본적으로 삭제됨)\n- `'disabled'`: 프롬프트 구성 전에 모든 메시지에서 `reasoning_content` 제거\n- `'interleaved'`: 마지막 사용자 메시지까지(포함) 메시지에서 `reasoning_content` 제거\n- `'preserved'`: 대화 전체에 걸쳐 과거 `reasoning_content` 보존\n\n**모델 지원:**\n\n| 모델 | 기본값 | 지원 값 |\n| --- | --- | --- |\n| Kimi K2.7 | `'preserved'` | `'disabled'`, `'interleaved'`, `'preserved'` |\n| Kimi K2.6 | `'interleaved'` | `'disabled'`, `'interleaved'`, `'preserved'` |\n| Kimi K2 Instruct | `'preserved'` | `'disabled'`, `'interleaved'`, `'preserved'` |\n| MiniMax M2 | `'interleaved'` | `'disabled'`, `'interleaved'` |\n| GLM-5.2 | `'interleaved'` | `'disabled'`, `'interleaved'`, `'preserved'` |\n| GLM-4.7 | `'interleaved'` | `'disabled'`, `'interleaved'`, `'preserved'` |\n| GLM-4.6 | `'interleaved'` | `'disabled'`, `'interleaved'` |\n| Qwen 3.6 | `'preserved'` | `'disabled'`, `'preserved'` |\n| DeepSeek V4 | `'interleaved'` | `'interleaved'` |\n\n다른 모델에 대해서는 모델 제공자의 문서를 참고하세요.\n\n**참고:** 이 매개변수는 프롬프트 포맷만 제어합니다. 추론 계산을 완전히 비활성화하려면 `reasoning_effort='none'` 을 사용하세요."
         },
+        "app.RmlyZXdvcmtzQWk.action.dGV4dC1jb21wbGV0aW9u.option.cmVhc29uaW5nX2hpc3Rvcnk.allowed-value.c3RyaW5nOmRpc2FibGVk.display_name": {
+          "source": "disabled",
+          "message": "비활성화됨"
+        },
+        "app.RmlyZXdvcmtzQWk.action.dGV4dC1jb21wbGV0aW9u.option.cmVhc29uaW5nX2hpc3Rvcnk.allowed-value.c3RyaW5nOmludGVybGVhdmVk.display_name": {
+          "source": "interleaved",
+          "message": "인터리브됨"
+        },
+        "app.RmlyZXdvcmtzQWk.action.dGV4dC1jb21wbGV0aW9u.option.cmVhc29uaW5nX2hpc3Rvcnk.allowed-value.c3RyaW5nOnByZXNlcnZlZA.display_name": {
+          "source": "preserved",
+          "message": "보존됨"
+        },
         "app.RmlyZXdvcmtzQWk.action.dGV4dC1jb21wbGV0aW9u.option.dGhpbmtpbmc.display_name": {
           "source": "Thinking",
           "message": "생각"
         },
         "app.RmlyZXdvcmtzQWk.action.dGV4dC1jb21wbGV0aW9u.option.dGhpbmtpbmc.short_desc": {
-          "source": "Configuration for enabling extended thinking (Anthropic-compatible format)",
-          "message": "확장 사고를 활성화하기 위한 구성 (Anthropic 호환 형식)"
+          "source": "Alternative reasoning configuration for raw completions",
+          "message": "원시 완성에 대한 대체 추론 구성"
         },
         "app.RmlyZXdvcmtzQWk.action.dGV4dC1jb21wbGV0aW9u.option.dGhpbmtpbmc.desc": {
-          "source": "Configuration for enabling extended thinking (Anthropic-compatible format). This is an alternative to `reasoning_effort` for controlling reasoning behavior.\n\n**Format:**\n\n- `{\"type\": \"enabled\"}` - Enable thinking (equivalent to `reasoning_effort: true`)\n- `{\"type\": \"enabled\", \"budget_tokens\": <int>}` - Enable thinking with a token budget (equivalent to `reasoning_effort: <int>`). Must be >= 1024.\n- `{\"type\": \"enabled\", \"keep\": \"all\"}` - Enable thinking and preserve all historical reasoning content in the prompt (equivalent to `reasoning_history: \"preserved\"`).\n- `{\"type\": \"disabled\"}` - Disable thinking (equivalent to `reasoning_effort: \"none\"`)\n\n**Precedence with `reasoning_effort`:** `thinking.effort` (when set) overrides `reasoning_effort`; otherwise, for `type=enabled`, `reasoning_effort` is used as the effort level. `type=disabled` always disables thinking.",
-          "message": "확장 사고를 활성화하기 위한 구성 (Anthropic 호환 형식). `reasoning_effort` 대신 사고 행동을 제어하는 대안입니다.\n\n**형식:**\n\n- `{\"type\": \"enabled\"}` - 사고 활성화 ( `reasoning_effort: true` 와 동일)\n- `{\"type\": \"enabled\", \"budget_tokens\": <int>}` - 토큰 예산과 함께 사고 활성화 ( `reasoning_effort: <int>` 와 동일). 최소 1024 이상이어야 함.\n- `{\"type\": \"enabled\", \"keep\": \"all\"}` - 사고 활성화 및 프롬프트에 모든 과거 사고 내용을 보존 ( `reasoning_history: \"preserved\"` 와 동일).\n- `{\"type\": \"disabled\"}` - 사고 비활성화 ( `reasoning_effort: \"none\"` 와 동일)\n\n**`reasoning_effort` 와의 우선순위:** `thinking.effort` (설정된 경우) 가 `reasoning_effort` 을 덮어씀; 그렇지 않으면 `type=enabled` 에 대해 `reasoning_effort` 이 노력 수준으로 사용됨. `type=disabled` 은 항상 사고를 비활성화합니다."
+          "source": "Alternative reasoning configuration for raw completions. `budget_tokens` sets a hard thinking-token cap. Raw completions do not apply a conversation template, so the prompt must establish the intended reasoning state.",
+          "message": "원시 완성에 대한 대체 추론 구성. `budget_tokens`는 사고 토큰의 하드 상한을 설정합니다. 원시 완성은 대화 템플릿을 적용하지 않으므로 프롬프트가 의도한 추론 상태를 설정해야 합니다."
         },
         "app.RmlyZXdvcmtzQWk.action.dGV4dC1jb21wbGV0aW9u.option.dGhpbmtpbmc.union.KlRoaW5raW5nQ29uZmlnRW5hYmxlZCNkMzM0OWEzOTVhYmQyZDUzMzg4YTYxNmFiOWZiYjBjOWY5NjdiYTg0MjhjMGU0YTVkZjdmNjdlMjRjNWMyYmQ2.field.YnVkZ2V0X2VuZF9zdHI.display_name": {
           "source": "Budget end str",
@@ -15688,8 +16520,8 @@
           "message": "호출할 함수의 이름"
         },
         "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1OipDaGF0Q29tcGxldGlvbkZ1bmN0aW9uIzhkNGY4Y2U3MTc1MzUwOTc0OWRhY2E4NDQzMmEwYzc2ZDNmMjEwYmVjZGJhYTVjMDU0ODI2YWUxNjllZjdmZGI.field.bmFtZQ.desc": {
-          "source": "The name of the function to be called. Must be a-z, A-Z, 0-9, or contain underscores and dashes, with a maximum length of 64.",
-          "message": "호출할 함수의 이름. a-z, A-Z, 0-9, 언더스코어 및 하이픈만 포함 가능하며 최대 길이 64자입니다."
+          "source": "The name of the function to be called. Must be a-z, A-Z, 0-9, or contain underscores and dashes, with a maximum length of 128.",
+          "message": "호출할 함수의 이름. a-z, A-Z, 0-9, 언더스코어 및 하이픈만 포함 가능하며 최대 길이는 128자입니다."
         },
         "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkyaGhkQzFqYjIxd2JHVjBhVzl1OipDaGF0Q29tcGxldGlvbkZ1bmN0aW9uIzhkNGY4Y2U3MTc1MzUwOTc0OWRhY2E4NDQzMmEwYzc2ZDNmMjEwYmVjZGJhYTVjMDU0ODI2YWUxNjllZjdmZGI.field.cGFyYW1ldGVycw.display_name": {
           "source": "Parameters",
@@ -15952,8 +16784,8 @@
           "message": "요청에 사용할 서비스 티어"
         },
         "app.RmlyZXdvcmtzQWk.action.Y2hhdC1jb21wbGV0aW9u.option.c2VydmljZV90aWVy.desc": {
-          "source": "The service tier to use for the request. Specifies the processing type used for serving the request. Only \"priority\" is supported, while all other values will be treated as \"default\" tier.",
-          "message": "요청에 사용할 서비스 티어. 요청을 제공하는 데 사용되는 처리 유형을 지정합니다. \"priority\"만 지원되며, 다른 모든 값은 \"default\" 티어로 처리됩니다."
+          "source": "The service tier to use for the request. Set \"priority\" for Priority tier or \"spot\" for Spot.",
+          "message": "요청에 사용할 서비스 티어. 우선 처리 티어는 \"priority\", 스팟은 \"spot\"으로 설정하세요."
         },
         "app.RmlyZXdvcmtzQWk.action.Y2hhdC1jb21wbGV0aW9u.option.c2VydmljZV90aWVy.allowed-value.c3RyaW5nOmF1dG8.display_name": {
           "source": "Automatic",
@@ -15966,6 +16798,10 @@
         "app.RmlyZXdvcmtzQWk.action.Y2hhdC1jb21wbGV0aW9u.option.c2VydmljZV90aWVy.allowed-value.c3RyaW5nOmZsZXg.display_name": {
           "source": "Flex",
           "message": "Flex"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y2hhdC1jb21wbGV0aW9u.option.c2VydmljZV90aWVy.allowed-value.c3RyaW5nOnNwb3Q.display_name": {
+          "source": "Spot",
+          "message": "스팟"
         },
         "app.RmlyZXdvcmtzQWk.action.Y2hhdC1jb21wbGV0aW9u.option.c2VydmljZV90aWVy.allowed-value.c3RyaW5nOnByaW9yaXR5.display_name": {
           "source": "Priority",
@@ -16288,8 +17124,8 @@
           "message": "지원되는 모델에 대한 추론 동작 제어"
         },
         "app.RmlyZXdvcmtzQWk.action.Y2hhdC1jb21wbGV0aW9u.option.cmVhc29uaW5nX2VmZm9ydA.desc": {
-          "source": "Controls reasoning behavior for supported models. When enabled, the model's reasoning appears in the `reasoning_content` field of the response, separate from the final answer in `content`.\n\n**Accepted values:**\n\n- **String** (OpenAI-compatible): `'low'`, `'medium'`, `'high'`, or `'max'` to enable reasoning with varying effort levels; `'none'` to disable reasoning.\n- **Boolean** (Fireworks extension): `true` to enable reasoning, `false` to disable it.\n- **Integer** (Fireworks extension): A positive integer to set a hard token limit on reasoning output. Integer values enable the model's normal medium-style thinking behavior and force the model to end its thinking phase after at most that many generated thinking tokens.\n\n**Important:** Boolean values are normalized internally: `true` becomes `'medium'`, and `false` becomes `'none'`. This normalization happens before model-specific validation, so if a model doesn't support `'none'`, passing `false` will produce an error referencing `'none'`.\n\n**Model-specific behavior:**\n\n- **Qwen3**: Grammar-based reasoning on the reasoning-enabled `qwen3`/`qwen3p5` conversation styles. Older chat-mode Qwen3 deployments may opt into `qwen3-no-thinking`, which disables reasoning support. For reasoning-enabled styles, use `'none'` or `false` to disable. Supports integer token limits to cap reasoning output. `'low'`, `'medium'`, and `'high'` keep their model-specific behavior and are not hard budgets.\n- **MiniMax M2**: Reasoning is required (always on). Defaults to `'medium'` when omitted. Accepts only string `reasoning_effort`: `'low'`, `'medium'`, or `'high'`. `'none'` and boolean values are rejected.\n- **DeepSeek V3.1**: Binary on/off reasoning. Default reasoning off (matches chat template). Use `true`, `'low'`, `'medium'`, or `'high'` to enable; `'none'` or `false` to disable.\n- **DeepSeek V3.2**: Binary on/off reasoning. Default reasoning on. Use `'none'` or `false` to disable; effort levels and integers have no additional effect.\n- **DeepSeek V4**: Accepts `'none'`, `'low'`, `'medium'`, `'high'`, `'xhigh'`, and `'max'`. Default reasoning on (`'high'`). `'xhigh'` is silently promoted to `'max'`. `'max'` prepends a thorough-reasoning preamble; `'high'` enables thinking. `'low'` and `'medium'` are silently promoted to `'high'`. `'none'` or `false` disables thinking.\n- **GLM 4.5, GLM 4.5 Air, GLM 4.6, GLM 4.7, GLM 5.1**: Binary on/off reasoning. Default reasoning on. Use `'none'` or `false` to disable; effort levels and integers have no additional effect.\n- **GLM 5.2**: Two thinking tiers, `High` and `Max` (rendered as a `Reasoning Effort:` system line). `'high'` selects High; `'low'` and `'medium'` are collapsed to `'high'`; `'max'` and `'xhigh'` select Max; when omitted, the model default (`Max`) applies. `'none'` or `false` disables thinking.\n- **Harmony (OpenAI GPT-OSS 120B, GPT-OSS 20B)**: Accepts only `'low'`, `'medium'`, or `'high'`. Does not support `'none'`, `false`, or integer values — using these will return an error (e.g., \"Invalid reasoning effort: none\"). When omitted, defaults to `'medium'`. Lower effort produces faster responses with shorter reasoning.",
-          "message": "지원되는 모델에 대한 추론 동작 제어. 활성화되면 모델의 추론이 최종 답변이 들어 있는 `content` 와 별도로 `reasoning_content` 필드에 표시됩니다.\n\n**허용 값:**\n\n- **문자열** (OpenAI 호환): `'low'`, `'medium'`, `'high'`, 또는 `'max'` 로 다양한 노력 수준의 추론을 활성화; `'none'` 로 추론 비활성화.\n- **불리언** (Fireworks 확장): `true` 로 추론 활성화, `false` 로 비활성화.\n- **정수** (Fireworks 확장): 추론 출력에 대한 하드 토큰 제한을 설정하는 양의 정수. 정수 값은 모델의 일반 중간 스타일 사고를 활성화하고, 해당 토큰 수를 초과하면 사고 단계가 종료됩니다.\n\n**중요:** 불리언 값은 내부적으로 정규화됩니다: `true` 은 `'medium'` 로, `false` 은 `'none'` 로 변환됩니다. 이 정규화는 모델별 검증 전에 이루어지므로, 모델이 `'none'` 을 지원하지 않을 경우 `false` 를 전달하면 `'none'` 을 참조하는 오류가 발생합니다.\n\n**모델별 동작:**\n\n- **Qwen3**: 추론이 활성화된 `qwen3`/`qwen3p5` 대화 스타일에서 문법 기반 추론. 오래된 챗 모드 Qwen3 배포는 `qwen3-no-thinking` 을 선택할 수 있으며, 이는 추론 지원을 비활성화합니다. 추론 활성화 스타일에서는 `'none'` 또는 `false` 로 비활성화합니다. 정수 토큰 제한을 지원하여 추론 출력을 제한합니다. `'low'`, `'medium'`, `'high'` 은 모델 고유 동작을 유지하며 하드 예산이 아닙니다.\n- **MiniMax M2**: 추론은 필수(항상 켜짐). 생략 시 기본값은 `'medium'` . 문자열 `reasoning_effort` 만 허용: `'low'`, `'medium'`, `'high'`. `'none'` 및 불리언 값은 거부됩니다.\n- **DeepSeek V3.1**: 이진 on/off 추론. 기본은 추론 비활성화(채팅 템플릿과 일치). `true`, `'low'`, `'medium'`, `'high'` 로 활성화; `'none'` 또는 `false` 로 비활성화.\n- **DeepSeek V3.2**: 이진 on/off 추론. 기본은 추론 활성화. `'none'` 또는 `false` 로 비활성화; 노력 수준 및 정수는 추가 효과 없음.\n- **DeepSeek V4**: `'none'`, `'low'`, `'medium'`, `'high'`, `'xhigh'`, `'max'` 을 허용. 기본은 추론 활성화(`'high'`). `'xhigh'` 은 조용히 `'max'` 로 승격. `'max'` 은 철저한 추론 서문을 앞에 추가; `'high'` 은 사고 활성화. `'low'` 및 `'medium'` 은 조용히 `'high'` 로 승격. `'none'` 또는 `false` 은 사고 비활성화.\n- **GLM 4.5, GLM 4.5 Air, GLM 4.6, GLM 4.7, GLM 5.1**: 이진 on/off 추론. 기본은 추론 활성화. `'none'` 또는 `false` 로 비활성화; 노력 수준 및 정수는 추가 효과 없음.\n- **GLM 5.2**: 두 가지 사고 티어, `High` 와 `Max` ( `Reasoning Effort:` 시스템 라인으로 표시). `'high'` 은 High 선택; `'low'` 및 `'medium'` 은 `'high'` 로 축소; `'max'` 및 `'xhigh'` 은 Max 선택; 생략 시 모델 기본값(`Max`) 적용. `'none'` 또는 `false` 은 사고 비활성화.\n- **Harmony (OpenAI GPT-OSS 120B, GPT-OSS 20B)**: `'low'`, `'medium'`, `'high'` 만 허용. `'none'`, `false`, 정수 값은 지원되지 않으며 사용 시 오류 반환(예: \"Invalid reasoning effort: none\"). 생략 시 기본값은 `'medium'`. 낮은 노력은 더 빠른 응답과 짧은 추론을 제공합니다."
+          "source": "Controls reasoning behavior for supported models. When enabled, the model's reasoning appears in the `reasoning_content` field of the response, separate from the final answer in `content`.\n\n**Accepted values:**\n\n- **String** (OpenAI-compatible): `'low'`, `'medium'`, `'high'`, `'xhigh'`, or `'max'` to enable reasoning with varying effort levels; `'none'` to disable reasoning. `'adaptive'` is supported only by MiniMax M3.\n- **Boolean** (Fireworks extension): `true` to enable reasoning, `false` to disable it.\n- **Integer** (Fireworks extension): A positive integer to set a hard token limit on reasoning output. Integer values enable the model's normal medium-style thinking behavior and force the model to end its thinking phase after at most that many generated thinking tokens. DeepSeek V4.1 is the exception; see below.\n\n**Important:** Boolean values are normalized internally: `true` becomes `'medium'`, and `false` becomes `'none'`. This normalization happens before model-specific validation, so if a model doesn't support `'none'`, passing `false` will produce an error referencing `'none'`.\n\n**Model-specific behavior:**\n\n- **Qwen3.8 / Qwen3.8 Max**: Hybrid thinking for deployments using the `qwen3p8` or `qwen3p8-max` conversation styles. Use `'none'` or `false` to disable thinking. Omitted or boolean-true effort uses the model-default `'xhigh'` prompt with a 131072-token budget. Named levels condition the prompt and map to hard budgets: `'low'` to 4096, `'medium'` to 16384, and `'high'`/`'xhigh'`/`'max'` to 262144. A positive integer remains an explicit hard budget and selects the corresponding low/medium/xhigh prompt tier.\n- **Other Qwen3 models**: Grammar-based reasoning on the reasoning-enabled `qwen3`/`qwen3p5` conversation styles. Older chat-mode deployments may opt into `qwen3-no-thinking`, which disables reasoning support. For reasoning-enabled styles, use `'none'` or `false` to disable. Supports integer token limits to cap reasoning output. `'low'`, `'medium'`, and `'high'` keep their model-specific behavior and are not hard budgets.\n- **MiniMax M2**: Reasoning is required (always on). Defaults to `'medium'` when omitted. Accepts only string `reasoning_effort`: `'low'`, `'medium'`, or `'high'`. `'none'` and boolean values are rejected.\n- **DeepSeek V3.1**: Binary on/off reasoning. Default reasoning off (matches chat template). Use `true`, `'low'`, `'medium'`, or `'high'` to enable; `'none'` or `false` to disable.\n- **DeepSeek V3.2**: Binary on/off reasoning. Default reasoning on. Use `'none'` or `false` to disable; effort levels and integers have no additional effect.\n- **DeepSeek V4**: Three thinking tiers: `Low`, `High`, and `Max`. Default reasoning on at the vendor default tier (`'low'`). `'low'` selects Low (no reasoning-effort preamble); `'medium'` is silently promoted to `'high'`; `'high'` selects High; `'xhigh'` is silently promoted to `'max'`; `'max'` selects Max (the most thorough preamble). Boolean `true` defers to the vendor default tier. `'none'` or `false` disables thinking.\n- **DeepSeek V4.1**: Follows the official thinking-mode map. `'low'` stays `'low'`; `'medium'`, `'high'`, and `'xhigh'` select `'high'` (default); `'max'` stays `'max'`. Omitted or boolean `true` also select `'high'`. `'none'` or `false` disables thinking. The staged encoder (`encoding/encoding.py`) turns those names into the vendor 1-100 prompt scale (official Flash map: `'low'`=50, `'high'`=75, `'max'`=100). An integer from 1 to 100 is sent as that number and does not set a thinking-token cap. Integers from 101 to 1023 are sent as `'low'` and do not set a cap. An integer >= 1024 is sent as `'high'` and is also a hard thinking-token budget. `minimal` and `ultra` are outside the shared effort enum and are rejected before this map. DeepSeek V4 (not V4.1) does not use this numeric scale.\n- **GLM 4.5, GLM 4.5 Air, GLM 4.6, GLM 4.7, GLM 5.1**: Binary on/off reasoning. Default reasoning on. Use `'none'` or `false` to disable; effort levels and integers have no additional effect.\n- **GLM 5.2**: Two thinking tiers, `High` and `Max` (rendered as a `Reasoning Effort:` system line). `'high'` selects High; `'low'` and `'medium'` are collapsed to `'high'`; `'max'` and `'xhigh'` select Max; when omitted, the model default (`Max`) applies. `'none'` or `false` disables thinking.\n- **Kimi K3**: Three thinking tiers: `Low`, `High`, and `Max`. Default reasoning on when omitted (vendor default effort `Max`). Boolean `true` defers to that vendor default (K3 clears it before the global `true` → `'medium'` normalization). `'none'` or `false` disables thinking. `'low'` selects Low; `'medium'` is silently promoted to `'high'`; `'high'` selects High; `'xhigh'` is silently promoted to `'max'`; `'max'` selects Max.\n- **Harmony (OpenAI GPT-OSS 120B, GPT-OSS 20B)**: Accepts only `'low'`, `'medium'`, or `'high'`. Does not support `'none'`, `false`, or integer values — using these will return an error (e.g., \"Invalid reasoning effort: none\"). When omitted, defaults to `'medium'`. Lower effort produces faster responses with shorter reasoning.",
+          "message": "지원되는 모델에 대한 추론 동작을 제어합니다. 활성화되면 모델의 추론이 최종 답변이 들어 있는 `content`와 별도로 응답의 `reasoning_content` 필드에 표시됩니다.\n\n**허용 값:**\n\n- **문자열** (OpenAI 호환): `'low'`, `'medium'`, `'high'`, `'xhigh'` 또는 `'max'`로 다양한 노력 수준의 추론을 활성화하고, `'none'`으로 추론을 비활성화합니다. `'adaptive'`는 MiniMax M3에서만 지원됩니다.\n- **불리언** (Fireworks 확장): `true`로 추론을 활성화하고 `false`로 비활성화합니다.\n- **정수** (Fireworks 확장): 추론 출력에 대한 하드 토큰 제한을 설정하는 양의 정수. 정수 값은 모델의 일반적인 medium 스타일 사고 동작을 활성화하고, 생성된 사고 토큰이 최대 해당 수에 도달하면 모델이 사고 단계를 종료하도록 합니다. DeepSeek V4.1은 예외입니다. 아래를 참조하세요.\n\n**중요:** 불리언 값은 내부적으로 정규화됩니다: `true`는 `'medium'`으로, `false`는 `'none'`으로 변환됩니다. 이 정규화는 모델별 검증 전에 이루어지므로, 모델이 `'none'`을 지원하지 않을 경우 `false`를 전달하면 `'none'`을 참조하는 오류가 발생합니다.\n\n**모델별 동작:**\n\n- **Qwen3.8 / Qwen3.8 Max**: `qwen3p8` 또는 `qwen3p8-max` 대화 스타일을 사용하는 배포를 위한 하이브리드 사고. 사고를 비활성화하려면 `'none'` 또는 `false`를 사용하세요. 노력 수준을 생략하거나 불리언 true로 지정하면 131072 토큰 예산과 함께 모델 기본값인 `'xhigh'` 프롬프트를 사용합니다. 이름이 지정된 수준은 프롬프트를 조정하며 하드 예산에 매핑됩니다: `'low'`는 4096, `'medium'`은 16384, `'high'`/`'xhigh'`/`'max'`는 262144. 양의 정수는 명시적인 하드 예산으로 유지되며 해당하는 low/medium/xhigh 프롬프트 티어를 선택합니다.\n- **기타 Qwen3 모델**: 추론이 활성화된 `qwen3`/`qwen3p5` 대화 스타일에서 문법 기반 추론. 오래된 챗 모드 배포는 `qwen3-no-thinking`을 선택할 수 있으며, 이는 추론 지원을 비활성화합니다. 추론 활성화 스타일에서는 `'none'` 또는 `false`로 비활성화합니다. 추론 출력을 제한하는 정수 토큰 제한을 지원합니다. `'low'`, `'medium'`, `'high'`는 모델 고유 동작을 유지하며 하드 예산이 아닙니다.\n- **MiniMax M2**: 추론은 필수(항상 켜짐). 생략 시 기본값은 `'medium'`. 문자열 `reasoning_effort`만 허용: `'low'`, `'medium'` 또는 `'high'`. `'none'` 및 불리언 값은 거부됩니다.\n- **DeepSeek V3.1**: 이진 on/off 추론. 기본은 추론 비활성화(채팅 템플릿과 일치). `true`, `'low'`, `'medium'` 또는 `'high'`로 활성화하고, `'none'` 또는 `false`로 비활성화.\n- **DeepSeek V3.2**: 이진 on/off 추론. 기본은 추론 활성화. `'none'` 또는 `false`로 비활성화하며, 노력 수준 및 정수는 추가 효과 없음.\n- **DeepSeek V4**: 세 가지 사고 티어: `Low`, `High`, `Max`. 기본은 공급업체 기본 티어(`'low'`)로 추론 활성화. `'low'`는 Low 선택(추론 노력 서문 없음), `'medium'`은 조용히 `'high'`로 승격, `'high'`는 High 선택, `'xhigh'`는 조용히 `'max'`로 승격, `'max'`는 Max 선택(가장 철저한 서문). 불리언 `true`는 공급업체 기본 티어를 따릅니다. `'none'` 또는 `false`는 사고를 비활성화합니다.\n- **DeepSeek V4.1**: 공식 사고 모드 맵을 따릅니다. `'low'`는 `'low'`로 유지되고, `'medium'`, `'high'`, `'xhigh'`는 `'high'`(기본값)를 선택하며, `'max'`는 `'max'`로 유지됩니다. 생략하거나 불리언 `true`인 경우에도 `'high'`를 선택합니다. `'none'` 또는 `false`는 사고를 비활성화합니다. 단계적 인코더(`encoding/encoding.py`)는 이 이름을 공급업체의 1-100 프롬프트 척도로 변환합니다(공식 Flash 맵: `'low'`=50, `'high'`=75, `'max'`=100). 1에서 100까지의 정수는 해당 숫자로 전송되며 사고 토큰 상한을 설정하지 않습니다. 101에서 1023까지의 정수는 `'low'`로 전송되며 상한을 설정하지 않습니다. 1024 이상의 정수는 `'high'`로 전송되며 사고 토큰의 하드 예산이기도 합니다. `minimal`과 `ultra`는 공유 노력 수준 열거형에 속하지 않으며 이 맵 이전에 거부됩니다. DeepSeek V4(V4.1 아님)는 이 숫자 척도를 사용하지 않습니다.\n- **GLM 4.5, GLM 4.5 Air, GLM 4.6, GLM 4.7, GLM 5.1**: 이진 on/off 추론. 기본은 추론 활성화. `'none'` 또는 `false`로 비활성화하며, 노력 수준 및 정수는 추가 효과 없음.\n- **GLM 5.2**: 두 가지 사고 티어, `High`와 `Max`(`Reasoning Effort:` 시스템 라인으로 표시). `'high'`는 High 선택, `'low'` 및 `'medium'`은 `'high'`로 축소, `'max'` 및 `'xhigh'`는 Max 선택, 생략 시 모델 기본값(`Max`) 적용. `'none'` 또는 `false`는 사고를 비활성화합니다.\n- **Kimi K3**: 세 가지 사고 티어: `Low`, `High`, `Max`. 생략 시 기본은 추론 활성화(공급업체 기본 노력 수준 `Max`). 불리언 `true`는 해당 공급업체 기본값을 따릅니다(K3는 전역 `true` → `'medium'` 정규화 이전에 이를 지웁니다). `'none'` 또는 `false`는 사고를 비활성화합니다. `'low'`는 Low 선택, `'medium'`은 조용히 `'high'`로 승격, `'high'`는 High 선택, `'xhigh'`는 조용히 `'max'`로 승격, `'max'`는 Max 선택.\n- **Harmony (OpenAI GPT-OSS 120B, GPT-OSS 20B)**: `'low'`, `'medium'` 또는 `'high'`만 허용. `'none'`, `false`, 정수 값은 지원되지 않으며 사용 시 오류 반환(예: \"Invalid reasoning effort: none\"). 생략 시 기본값은 `'medium'`. 낮은 노력은 더 빠른 응답과 짧은 추론을 제공합니다."
         },
         "app.RmlyZXdvcmtzQWk.action.Y2hhdC1jb21wbGV0aW9u.option.cmVhc29uaW5nX2hpc3Rvcnk.display_name": {
           "source": "Reasoning history",
@@ -16303,6 +17139,18 @@
           "source": "Controls how historical assistant reasoning content is included in the prompt for multi-turn conversations.\n\n**Accepted values:**\n\n- `null`: Use model/template default behavior (for **GLM-4.7**, the model/template default is `'interleaved'`, i.e. historical reasoning is cleared by default)\n- `'disabled'`: Strip `reasoning_content` from all messages before prompt construction\n- `'interleaved'`: Strip `reasoning_content` from messages up to (and including) the last user message\n- `'preserved'`: Preserve historical `reasoning_content` across the conversation\n\n**Model support:**\n\n| Model | Default | Supported values |\n| --- | --- | --- |\n| Kimi K2.7 | `'preserved'` | `'disabled'`, `'interleaved'`, `'preserved'` |\n| Kimi K2.6 | `'interleaved'` | `'disabled'`, `'interleaved'`, `'preserved'` |\n| Kimi K2 Instruct | `'preserved'` | `'disabled'`, `'interleaved'`, `'preserved'` |\n| MiniMax M2 | `'interleaved'` | `'disabled'`, `'interleaved'` |\n| GLM-5.2 | `'interleaved'` | `'disabled'`, `'interleaved'`, `'preserved'` |\n| GLM-4.7 | `'interleaved'` | `'disabled'`, `'interleaved'`, `'preserved'` |\n| GLM-4.6 | `'interleaved'` | `'disabled'`, `'interleaved'` |\n| Qwen 3.6 | `'preserved'` | `'disabled'`, `'preserved'` |\n| DeepSeek V4 | `'interleaved'` | `'interleaved'` |\n\nFor other models, refer to the model provider's documentation.\n\n**Note:** This parameter controls prompt formatting only. To disable reasoning computation entirely, use `reasoning_effort='none'`.",
           "message": "다중 턴 대화에서 프롬프트에 과거 어시스턴트 사고 내용을 포함하는 방식을 제어합니다.\n\n**허용 값:**\n\n- `null`: 모델/템플릿 기본 동작 사용 (**GLM-4.7** 의 경우 기본값은 `'interleaved'`, 즉 과거 사고가 기본적으로 삭제됨)\n- `'disabled'`: 프롬프트 구성 전에 모든 메시지에서 `reasoning_content` 제거\n- `'interleaved'`: 마지막 사용자 메시지까지(포함) 메시지에서 `reasoning_content` 제거\n- `'preserved'`: 대화 전체에 걸쳐 과거 `reasoning_content` 보존\n\n**모델 지원:**\n\n| 모델 | 기본값 | 지원 값 |\n| --- | --- | --- |\n| Kimi K2.7 | `'preserved'` | `'disabled'`, `'interleaved'`, `'preserved'` |\n| Kimi K2.6 | `'interleaved'` | `'disabled'`, `'interleaved'`, `'preserved'` |\n| Kimi K2 Instruct | `'preserved'` | `'disabled'`, `'interleaved'`, `'preserved'` |\n| MiniMax M2 | `'interleaved'` | `'disabled'`, `'interleaved'` |\n| GLM-5.2 | `'interleaved'` | `'disabled'`, `'interleaved'`, `'preserved'` |\n| GLM-4.7 | `'interleaved'` | `'disabled'`, `'interleaved'`, `'preserved'` |\n| GLM-4.6 | `'interleaved'` | `'disabled'`, `'interleaved'` |\n| Qwen 3.6 | `'preserved'` | `'disabled'`, `'preserved'` |\n| DeepSeek V4 | `'interleaved'` | `'interleaved'` |\n\n다른 모델에 대해서는 모델 제공자의 문서를 참고하세요.\n\n**참고:** 이 매개변수는 프롬프트 포맷만 제어합니다. 추론 계산을 완전히 비활성화하려면 `reasoning_effort='none'` 을 사용하세요."
         },
+        "app.RmlyZXdvcmtzQWk.action.Y2hhdC1jb21wbGV0aW9u.option.cmVhc29uaW5nX2hpc3Rvcnk.allowed-value.c3RyaW5nOmRpc2FibGVk.display_name": {
+          "source": "disabled",
+          "message": "비활성화됨"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y2hhdC1jb21wbGV0aW9u.option.cmVhc29uaW5nX2hpc3Rvcnk.allowed-value.c3RyaW5nOmludGVybGVhdmVk.display_name": {
+          "source": "interleaved",
+          "message": "인터리브됨"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y2hhdC1jb21wbGV0aW9u.option.cmVhc29uaW5nX2hpc3Rvcnk.allowed-value.c3RyaW5nOnByZXNlcnZlZA.display_name": {
+          "source": "preserved",
+          "message": "보존됨"
+        },
         "app.RmlyZXdvcmtzQWk.action.Y2hhdC1jb21wbGV0aW9u.option.dGhpbmtpbmc.display_name": {
           "source": "Thinking",
           "message": "생각"
@@ -16312,8 +17160,8 @@
           "message": "확장 사고를 활성화하기 위한 구성 (Anthropic 호환 형식)"
         },
         "app.RmlyZXdvcmtzQWk.action.Y2hhdC1jb21wbGV0aW9u.option.dGhpbmtpbmc.desc": {
-          "source": "Configuration for enabling extended thinking (Anthropic-compatible format). This is an alternative to `reasoning_effort` for controlling reasoning behavior.\n\n**Format:**\n\n- `{\"type\": \"enabled\"}` - Enable thinking (equivalent to `reasoning_effort: true`)\n- `{\"type\": \"enabled\", \"budget_tokens\": <int>}` - Enable thinking with a token budget (equivalent to `reasoning_effort: <int>`). Must be >= 1024.\n- `{\"type\": \"enabled\", \"keep\": \"all\"}` - Enable thinking and preserve all historical reasoning content in the prompt (equivalent to `reasoning_history: \"preserved\"`).\n- `{\"type\": \"disabled\"}` - Disable thinking (equivalent to `reasoning_effort: \"none\"`)\n\n**Precedence with `reasoning_effort`:** `thinking.effort` (when set) overrides `reasoning_effort`; otherwise, for `type=enabled`, `reasoning_effort` is used as the effort level. `type=disabled` always disables thinking.",
-          "message": "확장 사고를 활성화하기 위한 구성 (Anthropic 호환 형식). `reasoning_effort` 대신 사고 행동을 제어하는 대안입니다.\n\n**형식:**\n\n- `{\"type\": \"enabled\"}` - 사고 활성화 ( `reasoning_effort: true` 와 동일)\n- `{\"type\": \"enabled\", \"budget_tokens\": <int>}` - 토큰 예산과 함께 사고 활성화 ( `reasoning_effort: <int>` 와 동일). 최소 1024 이상이어야 함.\n- `{\"type\": \"enabled\", \"keep\": \"all\"}` - 사고 활성화 및 프롬프트에 모든 과거 사고 내용을 보존 ( `reasoning_history: \"preserved\"` 와 동일).\n- `{\"type\": \"disabled\"}` - 사고 비활성화 ( `reasoning_effort: \"none\"` 와 동일)\n\n**`reasoning_effort` 와의 우선순위:** `thinking.effort` (설정된 경우) 가 `reasoning_effort` 을 덮어씀; 그렇지 않으면 `type=enabled` 에 대해 `reasoning_effort` 이 노력 수준으로 사용됨. `type=disabled` 은 항상 사고를 비활성화합니다."
+          "source": "Configuration for enabling extended thinking (Anthropic-compatible format). This is an alternative to `reasoning_effort` for controlling reasoning behavior.\n\n**Format:**\n\n- `{\"type\": \"enabled\"}` - Enable thinking (equivalent to `reasoning_effort: true`)\n- `{\"type\": \"enabled\", \"budget_tokens\": <int>}` - Enable thinking with a token budget (equivalent to `reasoning_effort: <int>`). Must be >= 1024.\n- `{\"type\": \"enabled\", \"keep\": \"all\"}` - Enable thinking and preserve all historical reasoning content in the prompt (equivalent to `reasoning_history: \"preserved\"`).\n- `{\"type\": \"disabled\"}` - Disable thinking (equivalent to `reasoning_effort: \"none\"`). Thinking-only models reject this value.\n\n**Precedence with `reasoning_effort`:** `thinking.effort` (when set) overrides `reasoning_effort`; otherwise, for `type=enabled`, `reasoning_effort` is used as the effort level. When both `thinking.effort` and `thinking.budget_tokens` are set, the effort selects the model prompt tier and the budget remains a hard token cap. `type=disabled` disables thinking when the selected model supports it.",
+          "message": "확장 사고를 활성화하기 위한 구성(Anthropic 호환 형식). 추론 동작을 제어하기 위한 `reasoning_effort`의 대안입니다.\n\n**형식:**\n\n- `{\"type\": \"enabled\"}` - 사고 활성화(`reasoning_effort: true`와 동일)\n- `{\"type\": \"enabled\", \"budget_tokens\": <int>}` - 토큰 예산과 함께 사고 활성화(`reasoning_effort: <int>`와 동일). 1024 이상이어야 합니다.\n- `{\"type\": \"enabled\", \"keep\": \"all\"}` - 사고 활성화 및 프롬프트에 모든 과거 추론 내용을 보존(`reasoning_history: \"preserved\"`와 동일).\n- `{\"type\": \"disabled\"}` - 사고 비활성화(`reasoning_effort: \"none\"`과 동일). 사고 전용 모델은 이 값을 거부합니다.\n\n**`reasoning_effort`와의 우선순위:** `thinking.effort`(설정된 경우)가 `reasoning_effort`를 덮어씁니다. 그렇지 않으면 `type=enabled`에 대해 `reasoning_effort`가 노력 수준으로 사용됩니다. `thinking.effort`와 `thinking.budget_tokens`가 모두 설정된 경우 노력 수준은 모델 프롬프트 티어를 선택하고 예산은 하드 토큰 상한으로 유지됩니다. `type=disabled`는 선택한 모델이 지원하는 경우 사고를 비활성화합니다."
         },
         "app.RmlyZXdvcmtzQWk.action.Y2hhdC1jb21wbGV0aW9u.option.dGhpbmtpbmc.union.KlRoaW5raW5nQ29uZmlnRW5hYmxlZCNkMzM0OWEzOTVhYmQyZDUzMzg4YTYxNmFiOWZiYjBjOWY5NjdiYTg0MjhjMGU0YTVkZjdmNjdlMjRjNWMyYmQ2.field.YnVkZ2V0X2VuZF9zdHI.display_name": {
           "source": "Budget end str",
@@ -16448,8 +17296,8 @@
           "message": "호출할 함수의 이름"
         },
         "app.RmlyZXdvcmtzQWk.action.Y2hhdC1jb21wbGV0aW9u.option.ZnVuY3Rpb25z.field.bmFtZQ.desc": {
-          "source": "The name of the function to be called. Must be a-z, A-Z, 0-9, or contain underscores and dashes, with a maximum length of 64.",
-          "message": "호출할 함수의 이름. a-z, A-Z, 0-9, 언더스코어 및 하이픈만 포함 가능하며 최대 길이 64자입니다."
+          "source": "The name of the function to be called. Must be a-z, A-Z, 0-9, or contain underscores and dashes, with a maximum length of 128.",
+          "message": "호출할 함수의 이름. a-z, A-Z, 0-9, 언더스코어 및 하이픈만 포함 가능하며 최대 길이는 128자입니다."
         },
         "app.RmlyZXdvcmtzQWk.action.Y2hhdC1jb21wbGV0aW9u.option.ZnVuY3Rpb25z.field.cGFyYW1ldGVycw.display_name": {
           "source": "Parameters",
@@ -16648,8 +17496,8 @@
           "message": "응답을 저장할지 여부"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXJlc3BvbnNl.option.c3RvcmU.desc": {
-          "source": "Whether to store the response. When set to false, the response will not be stored and will not be retrievable via the API. This is useful for ephemeral or sensitive data. See an example in our [Controlling Response Storage cookbook](https://github.com/fw-ai/cookbook/blob/main/archived/learn/response-api/mcp_server_with_store_false_argument.ipynb). Default is True.",
-          "message": "응답을 저장할지 여부. false로 설정하면 응답이 저장되지 않으며 API를 통해 조회할 수 없습니다. 일시적이거나 민감한 데이터에 유용합니다. 예시는 [Controlling Response Storage cookbook](https://github.com/fw-ai/cookbook/blob/main/archived/learn/response-api/mcp_server_with_store_false_argument.ipynb)를 참고하세요. 기본값은 True."
+          "source": "Whether to store the response. When set to false, the response will not be stored and will not be retrievable via the API. This is useful for ephemeral or sensitive data. Default is True.",
+          "message": "응답을 저장할지 여부. false로 설정하면 응답이 저장되지 않으며 API를 통해 조회할 수 없습니다. 일시적이거나 민감한 데이터에 유용합니다. 기본값은 True입니다."
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXJlc3BvbnNl.option.dGVtcGVyYXR1cmU.display_name": {
           "source": "Temperature",
@@ -16696,8 +17544,8 @@
           "message": "모델이 호출할 수 있는 MCP 도구 목록"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9vbHM.desc": {
-          "source": "A list of MCP tools the model may call. See our cookbooks for examples on [basic MCP usage](https://github.com/fw-ai/cookbook/blob/main/archived/learn/response-api/fireworks_mcp_examples.ipynb) and [streaming with MCP](https://github.com/fw-ai/cookbook/blob/main/archived/learn/response-api/fireworks_mcp_with_streaming.ipynb).",
-          "message": "모델이 호출할 수 있는 MCP 도구 목록. [기본 MCP 사용법](https://github.com/fw-ai/cookbook/blob/main/archived/learn/response-api/fireworks_mcp_examples.ipynb) 및 [MCP 스트리밍](https://github.com/fw-ai/cookbook/blob/main/archived/learn/response-api/fireworks_mcp_with_streaming.ipynb)에 대한 예시는 우리 쿠킹북을 참고하세요."
+          "source": "A list of MCP tools the model may call.",
+          "message": "모델이 호출할 수 있는 MCP 도구 목록."
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXJlc3BvbnNl.option.dG9wX3A.display_name": {
           "source": "Top p",
@@ -17415,6 +18263,34 @@
           "source": "Custom text sequences that will cause the model to stop generating.\n\nModels will normally stop when they have naturally completed their turn, which will result in a response `stop_reason` of `\"end_turn\"`.\n\nIf you want the model to stop generating when it encounters custom strings of text, you can use the `stop_sequences` parameter. If the model encounters one of the custom sequences, the response `stop_reason` value will be `\"stop_sequence\"` and the response `stop_sequence` value will contain the matched stop sequence.",
           "message": "모델이 생성을 중단하도록 할 맞춤 텍스트 시퀀스.\n\n모델은 일반적으로 자신의 차례를 자연스럽게 마쳤을 때 중단되며, 이는 응답 `stop_reason`이 `\"end_turn\"`이 되는 결과를 낳습니다.\n\n맞춤 텍스트 문자열을 만나면 모델이 생성을 중단하도록 하려면 `stop_sequences` 매개변수를 사용할 수 있습니다. 모델이 맞춤 시퀀스 중 하나를 만나면 응답 `stop_reason` 값은 `\"stop_sequence\"`가 되고, 응답 `stop_sequence` 값에는 일치한 중단 시퀀스가 포함됩니다."
         },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLW1lc3NhZ2U.option.c2VydmljZV90aWVy.display_name": {
+          "source": "Service tier",
+          "message": "서비스 계층"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLW1lc3NhZ2U.option.c2VydmljZV90aWVy.short_desc": {
+          "source": "The service tier to use for the request",
+          "message": "요청에 사용할 서비스 티어"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLW1lc3NhZ2U.option.c2VydmljZV90aWVy.desc": {
+          "source": "The service tier to use for the request. Set \"priority\" for Priority tier or \"spot\" for Spot.",
+          "message": "요청에 사용할 서비스 티어. 우선 처리 티어는 \"priority\", 스팟은 \"spot\"으로 설정하세요."
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLW1lc3NhZ2U.option.c2VydmljZV90aWVy.allowed-value.c3RyaW5nOmF1dG8.display_name": {
+          "source": "Automatic",
+          "message": "자동"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLW1lc3NhZ2U.option.c2VydmljZV90aWVy.allowed-value.c3RyaW5nOnN0YW5kYXJkX29ubHk.display_name": {
+          "source": "Standard only",
+          "message": "표준만"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLW1lc3NhZ2U.option.c2VydmljZV90aWVy.allowed-value.c3RyaW5nOnByaW9yaXR5.display_name": {
+          "source": "Priority",
+          "message": "우선순위"
+        },
+        "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLW1lc3NhZ2U.option.c2VydmljZV90aWVy.allowed-value.c3RyaW5nOnNwb3Q.display_name": {
+          "source": "Spot",
+          "message": "스팟"
+        },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLW1lc3NhZ2U.option.c3lzdGVt.display_name": {
           "source": "System",
           "message": "시스템"
@@ -17906,30 +18782,6 @@
         "app.RmlyZXdvcmtzQWk.action.cmVyYW5r.option.dGFzaw.desc": {
           "source": "Optional instruction describing the relevance task.",
           "message": "관련성 작업을 설명하는 선택적 지시문입니다."
-        },
-        "app.RmlyZXdvcmtzQWk.action.dGV4dC1jb21wbGV0aW9u.option.cmVhc29uaW5nX2hpc3Rvcnk.allowed-value.c3RyaW5nOmRpc2FibGVk.display_name": {
-          "source": "disabled",
-          "message": "비활성화됨"
-        },
-        "app.RmlyZXdvcmtzQWk.action.dGV4dC1jb21wbGV0aW9u.option.cmVhc29uaW5nX2hpc3Rvcnk.allowed-value.c3RyaW5nOmludGVybGVhdmVk.display_name": {
-          "source": "interleaved",
-          "message": "인터리브됨"
-        },
-        "app.RmlyZXdvcmtzQWk.action.dGV4dC1jb21wbGV0aW9u.option.cmVhc29uaW5nX2hpc3Rvcnk.allowed-value.c3RyaW5nOnByZXNlcnZlZA.display_name": {
-          "source": "preserved",
-          "message": "보존됨"
-        },
-        "app.RmlyZXdvcmtzQWk.action.Y2hhdC1jb21wbGV0aW9u.option.cmVhc29uaW5nX2hpc3Rvcnk.allowed-value.c3RyaW5nOmRpc2FibGVk.display_name": {
-          "source": "disabled",
-          "message": "비활성화됨"
-        },
-        "app.RmlyZXdvcmtzQWk.action.Y2hhdC1jb21wbGV0aW9u.option.cmVhc29uaW5nX2hpc3Rvcnk.allowed-value.c3RyaW5nOmludGVybGVhdmVk.display_name": {
-          "source": "interleaved",
-          "message": "인터리브됨"
-        },
-        "app.RmlyZXdvcmtzQWk.action.Y2hhdC1jb21wbGV0aW9u.option.cmVhc29uaW5nX2hpc3Rvcnk.allowed-value.c3RyaW5nOnByZXNlcnZlZA.display_name": {
-          "source": "preserved",
-          "message": "보존됨"
         }
       }
     }

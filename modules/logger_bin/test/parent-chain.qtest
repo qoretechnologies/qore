@@ -1,0 +1,244 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires Logger
+
+%exec-class LoggerParentChainTest
+
+#! collects the messages that the appenders of the test receive, in the order in which they receive them
+class ParentChainCollector {
+    public {
+        list<string> seen = ();
+    }
+
+    add(string s) {
+        seen += s;
+    }
+
+    list<string> take() {
+        list<string> rv = seen;
+        seen = ();
+        return rv;
+    }
+}
+
+#! an appender that records "<tag>:<message>" for each message that it receives
+class ParentChainAppender inherits LoggerAppenderWithLayout {
+    private {
+        string tag;
+        ParentChainCollector col;
+    }
+
+    constructor(string tag, ParentChainCollector col) : LoggerAppenderWithLayout(tag, new LoggerLayoutPattern("%m")) {
+        self.tag = tag;
+        self.col = col;
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG) {
+            col.add(tag + ":" + params);
+        }
+    }
+}
+
+#! an appender that records the throwable of each event that it receives
+class ParentChainThrowableAppender inherits LoggerAppender {
+    private {
+        string tag;
+        ParentChainCollector col;
+    }
+
+    constructor(string tag, ParentChainCollector col) : LoggerAppender(tag) {
+        self.tag = tag;
+        self.col = col;
+        open();
+    }
+
+    private auto serializeImpl(LoggerEvent event) {
+        *hash<ExceptionInfo> t = event.getThrowableInfo();
+        col.add(sprintf("%s:%s", tag, t ? t.err : "-"));
+    }
+
+    processEventImpl(int type, auto params) {
+    }
+}
+
+#! an appender that records its messages and changes the parent of a logger at its first message
+class ParentChainMovingAppender inherits ParentChainAppender {
+    private {
+        Logger moved_logger;
+        Logger new_parent;
+        bool moved = False;
+    }
+
+    constructor(string tag, ParentChainCollector col, Logger logger, Logger new_parent)
+            : ParentChainAppender(tag, col) {
+        self.moved_logger = logger;
+        self.new_parent = new_parent;
+    }
+
+    processEventImpl(int type, auto params) {
+        ParentChainAppender::processEventImpl(type, params);
+        if (type == EVENT_LOG && !moved) {
+            moved = True;
+            moved_logger.setParent(new_parent);
+        }
+    }
+}
+
+#! a parent logger whose class is written in Qore
+class ParentChainQoreLogger inherits Logger {
+    constructor(string name, LoggerLevel level) : Logger(name, level) {
+    }
+}
+
+#! Tests that a message reaches the parent loggers of a logger in the order of the chain, at their levels and with
+#! their additivity
+/** A message is passed to the parent loggers in a loop
+*/
+class LoggerParentChainTest inherits QUnit::Test {
+    constructor() : QUnit::Test("Logger parent chain", "1.0") {
+        addTestCase("messages, order and levels", \levelTest());
+        addTestCase("additivity", \additivityTest());
+        addTestCase("logged events", \eventTest());
+        addTestCase("the throwable of a message", \throwableTest());
+        addTestCase("a parent written in Qore", \qoreParentTest());
+        addTestCase("a parent changed during a message", \movedParentTest());
+        set_return_value(main());
+    }
+
+    #! returns a logger with an appender that records its messages with the tag \a name
+    private Logger makeLogger(string name, LoggerLevel level, ParentChainCollector col) {
+        Logger l(name, level);
+        l.addAppender(new ParentChainAppender(name, col));
+        return l;
+    }
+
+    levelTest() {
+        ParentChainCollector col();
+        Logger root = makeLogger("root", LoggerLevel::getLevelWarn(), col);
+        Logger mid = makeLogger("mid", LoggerLevel::getLevelInfo(), col);
+        Logger leaf = makeLogger("leaf", LoggerLevel::getLevelDebug(), col);
+        mid.setParent(root);
+        leaf.setParent(mid);
+
+        leaf.debug("d");
+        leaf.info("i");
+        leaf.warn("w");
+        leaf.error("e");
+        leaf.trace("t");
+        assertEq(("leaf:d", "leaf:i", "mid:i", "leaf:w", "mid:w", "root:w", "leaf:e", "mid:e", "root:e"),
+            col.take());
+
+        # a logger that does not log the message still passes it on
+        mid.debug("md");
+        mid.error("me");
+        leaf.setLevel(LoggerLevel::getLevelError());
+        leaf.warn("lw");
+        assertEq(("mid:me", "root:me", "mid:lw", "root:lw"), col.take());
+    }
+
+    additivityTest() {
+        ParentChainCollector col();
+        Logger root = makeLogger("root", LoggerLevel::getLevelInfo(), col);
+        Logger mid = makeLogger("mid", LoggerLevel::getLevelInfo(), col);
+        Logger leaf = makeLogger("leaf", LoggerLevel::getLevelInfo(), col);
+        mid.setParent(root);
+        leaf.setParent(mid);
+
+        mid.setAdditivity(False);
+        leaf.info("a");
+        assertEq(("leaf:a", "mid:a"), col.take());
+
+        mid.setAdditivity(True);
+        leaf.setAdditivity(False);
+        leaf.info("b");
+        mid.info("c");
+        assertEq(("leaf:b", "mid:c", "root:c"), col.take());
+
+        leaf.setAdditivity(True);
+        leaf.info("d");
+        assertEq(("leaf:d", "mid:d", "root:d"), col.take());
+    }
+
+    eventTest() {
+        ParentChainCollector col();
+        Logger root = makeLogger("root", LoggerLevel::getLevelWarn(), col);
+        Logger mid = makeLogger("mid", LoggerLevel::getLevelInfo(), col);
+        Logger leaf = makeLogger("leaf", LoggerLevel::getLevelError(), col);
+        mid.setParent(root);
+        leaf.setParent(mid);
+
+        leaf.logEvent(new LoggerEvent(leaf, LoggerLevel::getLevelInfo(), "i"));
+        leaf.logEvent(new LoggerEvent(leaf, LoggerLevel::getLevelError(), "e"));
+        assertEq(("mid:i", "leaf:e", "mid:e", "root:e"), col.take());
+
+        mid.setAdditivity(False);
+        leaf.logEvent(new LoggerEvent(leaf, LoggerLevel::getLevelError(), "f"));
+        assertEq(("leaf:f", "mid:f"), col.take());
+    }
+
+    throwableTest() {
+        ParentChainCollector col();
+        Logger root("root", LoggerLevel::getLevelInfo());
+        root.addAppender(new ParentChainThrowableAppender("root", col));
+        Logger mid("mid", LoggerLevel::getLevelInfo());
+        mid.addAppender(new ParentChainThrowableAppender("mid", col));
+        Logger leaf("leaf", LoggerLevel::getLevelError());
+        leaf.addAppender(new ParentChainThrowableAppender("leaf", col));
+        mid.setParent(root);
+        leaf.setParent(mid);
+
+        hash<ExceptionInfo> ex;
+        try {
+            throw "CHAIN-ERR", "chain";
+        } catch (hash<ExceptionInfo> e) {
+            ex = e;
+        }
+        # the leaf does not log the message; its parents do, with the throwable
+        leaf.info("x %y", ex);
+        leaf.error("y %y", ex);
+        leaf.info("z");
+        assertEq(("mid:CHAIN-ERR", "root:CHAIN-ERR", "leaf:CHAIN-ERR", "mid:CHAIN-ERR", "root:CHAIN-ERR", "mid:-",
+            "root:-"), col.take());
+    }
+
+    qoreParentTest() {
+        ParentChainCollector col();
+        ParentChainQoreLogger root("root", LoggerLevel::getLevelInfo());
+        root.addAppender(new ParentChainAppender("root", col));
+        ParentChainQoreLogger mid("mid", LoggerLevel::getLevelInfo());
+        mid.addAppender(new ParentChainAppender("mid", col));
+        Logger leaf = makeLogger("leaf", LoggerLevel::getLevelInfo(), col);
+        mid.setParent(root);
+        leaf.setParent(mid);
+
+        leaf.info("q");
+        leaf.logEvent(new LoggerEvent(leaf, LoggerLevel::getLevelWarn(), "r"));
+        assertEq(("leaf:q", "mid:q", "root:q", "leaf:r", "mid:r", "root:r"), col.take());
+    }
+
+    movedParentTest() {
+        ParentChainCollector col();
+        Logger root = makeLogger("root", LoggerLevel::getLevelInfo(), col);
+        Logger other = makeLogger("other", LoggerLevel::getLevelInfo(), col);
+        Logger mid = makeLogger("mid", LoggerLevel::getLevelInfo(), col);
+        Logger leaf("leaf", LoggerLevel::getLevelInfo());
+        # the appender of the leaf moves mid from root to other while the message is with the leaf
+        leaf.addAppender(new ParentChainMovingAppender("leaf", col, mid, other));
+        mid.setParent(root);
+        leaf.setParent(mid);
+
+        # the message goes on to the parent that mid has when the message reaches it
+        leaf.info("a");
+        leaf.info("b");
+        assertEq(("leaf:a", "mid:a", "other:a", "leaf:b", "mid:b", "other:b"), col.take());
+        assertEq("other", mid.getParent().getName());
+    }
+}

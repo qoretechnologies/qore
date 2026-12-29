@@ -401,6 +401,37 @@ public class AbstractDataProcessor inherits Qore::Serializable {
         return flushRecordsImpl();
     }
 
+    #! Discards any pending buffered data without emitting or writing it
+    /** Called by @ref DataProviderPipeline when a pipeline aborts or fails, or is deleted before its run has
+        ended, so processors with buffered output (such as bulk writers) can discard unwritten records instead of
+        leaving them buffered.
+
+        Sets thread-local data before running and clears on exit if any is set.
+
+        @note Calls discardPendingImpl() to do the actual cleanup
+
+        @since %DataProvider 3.62
+    */
+    discardPending() {
+        *hash<auto> tld;
+        *list<string> proc_keys;
+        *hash<auto> proc_tld = thread_local_data;
+        if (proc_tld) {
+            proc_keys = keys proc_tld;
+            tld = get_all_thread_data();
+        }
+        on_exit if (proc_keys) {
+            delete_thread_data(proc_keys);
+            if (tld) {
+                save_thread_data(tld);
+            }
+        }
+        if (proc_tld) {
+            save_thread_data(proc_tld);
+        }
+        discardPendingImpl();
+    }
+
     #! Returns the processor capability bitfield
     /** @return a bitfield of DPC_* constants describing the processor's capabilities
 
@@ -489,6 +520,170 @@ public class AbstractDataProcessor inherits Qore::Serializable {
             }
         }
         return result;
+    }
+
+    #! Returns True if \a a and \a b have the exact same set of field names (regardless of key order)
+    /** @param a first hash
+        @param b second hash
+
+        @return True if \a a and \a b have the same field set
+
+        @since %DataProvider 3.64
+    */
+    static bool sameFieldSet(hash<auto> a, hash<auto> b) {
+        int sz = a.size();
+        if (sz != b.size()) {
+            return False;
+        }
+        if (!sz) {
+            return True;
+        }
+        list<string> ak = keys a;
+        if (ak == keys b) {
+            return True;
+        }
+        foreach string k in (ak) {
+            if (!b.hasKey(k)) {
+                return False;
+            }
+        }
+        return True;
+    }
+
+    #! Returns True if \a rec has the exact same set of field names as \a expected_keys (regardless of key order)
+    /** @param expected_keys expected field names (must be distinct)
+        @param rec hash to check
+
+        @return True if \a rec has the same field set as \a expected_keys
+
+        @since %DataProvider 3.64
+    */
+    static bool sameFieldSet(list<string> expected_keys, hash<auto> rec) {
+        int sz = expected_keys.size();
+        if (sz != rec.size()) {
+            return False;
+        }
+        if (!sz) {
+            return True;
+        }
+        if (expected_keys == keys rec) {
+            return True;
+        }
+        foreach string k in (expected_keys) {
+            if (!rec.hasKey(k)) {
+                return False;
+            }
+        }
+        return True;
+    }
+
+    #! Splits a list of record hashes into neighbouring groups with the same set of fields, in order
+    /** Unlike alignedRecordsToHashList(), missing fields are never padded with @ref nothing: each group contains
+        only the fields present on its records.  Each non-empty group is returned as a hash-of-lists block; each
+        contiguous run of empty hashes (\c {}) is returned as a list of empty hashes.
+
+        @param records a list of record hashes
+
+        @return a list of groups in order: each element is either a hash-of-lists block (for non-empty records) or a
+        list of empty hashes (for empty records); an empty list if \a records is empty
+
+        @throw PROCESSOR-SHAPE-ERROR an element of \a records is not a hash
+
+        @since %DataProvider 3.64
+    */
+    static list<auto> groupRecordsByFieldSet(list<auto> records) {
+        int n = records.size();
+        if (!n) {
+            return ();
+        }
+        # Validate all elements up front so a non-hash never causes a partial write
+        for (int i = 0; i < n; ++i) {
+            if (records[i].typeCode() != NT_HASH) {
+                throw "PROCESSOR-SHAPE-ERROR", sprintf("record %d/%d is type %y; expected a hash",
+                    i + 1, n, records[i].fullType());
+            }
+        }
+
+        hash<auto> first = records[0];
+        list<string> cur_keys = keys first;
+        int cur_sz = cur_keys.size();
+
+        # Fast path: check if all records share the same field set
+        bool single_group = True;
+        for (int i = 1; i < n; ++i) {
+            hash<auto> rec = records[i];
+            if (rec.size() != cur_sz) {
+                single_group = False;
+                break;
+            }
+            if (cur_sz && keys rec != cur_keys) {
+                foreach string k in (cur_keys) {
+                    if (!rec.hasKey(k)) {
+                        single_group = False;
+                        break;
+                    }
+                }
+                if (!single_group) {
+                    break;
+                }
+            }
+        }
+
+        if (single_group) {
+            if (!cur_sz) {
+                return (records,);
+            }
+            hash<auto> block = map {$1: ()}, cur_keys;
+            foreach hash<auto> rec in (records) {
+                foreach string k in (cur_keys) {
+                    push block{k}, rec{k};
+                }
+            }
+            return (block,);
+        }
+
+        # Multi-group path: split into neighbouring groups with the same field set, in order
+        list<auto> groups = ();
+        int start = 0;
+        while (start < n) {
+            hash<auto> gfirst = records[start];
+            list<string> gkeys = keys gfirst;
+            int gsz = gkeys.size();
+            int end = start + 1;
+            while (end < n) {
+                hash<auto> rec = records[end];
+                if (rec.size() != gsz) {
+                    break;
+                }
+                if (gsz && keys rec != gkeys) {
+                    bool same = True;
+                    foreach string k in (gkeys) {
+                        if (!rec.hasKey(k)) {
+                            same = False;
+                            break;
+                        }
+                    }
+                    if (!same) {
+                        break;
+                    }
+                }
+                ++end;
+            }
+            if (!gsz) {
+                push groups, AbstractDataProcessor::repeatValue({}, end - start);
+            } else {
+                hash<auto> block = map {$1: ()}, gkeys;
+                for (int i = start; i < end; ++i) {
+                    hash<auto> rec = records[i];
+                    foreach string k in (gkeys) {
+                        push block{k}, rec{k};
+                    }
+                }
+                push groups, block;
+            }
+            start = end;
+        }
+        return groups;
     }
 
     #! Returns True if the value is a list of records that all have no fields
@@ -830,7 +1025,11 @@ public class AbstractDataProcessor inherits Qore::Serializable {
     }
 
     #! Returns the DataFrame class, loading the module into this program if needed
-    /** @since %DataProvider 3.5
+    /** Use it also to make a DataFrame like another one: the class is final, and the class that reflection returns for
+        an object that the host lent to restricted code is that of the host's %Program, which code that works for the
+        restricted code may not create objects with.
+
+        @since %DataProvider 3.5
     */
     static auto getDataFrameClass() {
         load_module("dataframe");
@@ -1344,6 +1543,23 @@ public class AbstractDataProcessor inherits Qore::Serializable {
         }
     }
 
+    #! Discards any pending buffered data when a pipeline aborts, fails, or is deleted before its run has ended
+    /** The default implementation does nothing; subclasses that buffer output (such as bulk output operations)
+        override this method to discard unwritten data.
+
+        Restore running state to the last completed flush, or to the initial state before the first flush.
+        If a later processor fails, a processor that has already completed its own flush keeps the state saved by
+        that flush. Drop pending records, partial training data of the failed run, window sums and the shape of
+        buffered output.
+        Keep configuration, thread-local settings and previously fitted models. A completed update to an existing
+        model can stand.
+        The pipeline holds its lock during this call. Do not call the pipeline, emit output or raise an exception.
+
+        @since %DataProvider 3.62
+    */
+    private discardPendingImpl() {
+    }
+
     #! Submits the data for processing using the closure-based API
     /** @param enqueue a closure taking a single argument that enqueues the processed data for the next step in the
         pipeline; if no data should be processed onwards, do not call enqueue; if only one record should be processed
@@ -1434,7 +1650,7 @@ public class AbstractDataProcessor inherits Qore::Serializable {
                 if (!bulk) {
                     return;
                 }
-                return Class::getClass(records).newObject(bulk);
+                return AbstractDataProcessor::getDataFrameClass().newObject(bulk);
             }
         }
         throw "PROCESSOR-SHAPE-ERROR", sprintf("%s cannot process unsupported data shape %s",

@@ -38,8 +38,7 @@ public class SGLangGenerateRequestDataType inherits HashDataType {
                     "is tokenized and fed directly to the model.  Include any role markers or "
                     "formatting the model expects yourself.\n\n"
                     "**Example**: `\"Extract the invoice number from: Invoice #INV-2026-0041 ...\"`",
-                "type": AbstractDataProviderTypeMap."softlist",
-                "required": True,
+                "type": AbstractDataProviderTypeMap."*softlist",
                 "example_value": (
                     "Extract the total amount from this invoice as a number: "
                     "Invoice total due: $1,234.56",

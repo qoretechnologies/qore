@@ -284,6 +284,9 @@ Program p(opts);
       @ref Qore::AsyncIoController::exec() "exec()" of a poll operation of a class of such a %Program
     - the completion code, the operation and the counter of a @ref Qore::DelegatingPollOperation
       "DelegatingPollOperation", and the frame callback of a WebSocket poll operation, also one that the host lends
+    - the callback of a watched response, the stream listener, and the controller and target of the completion of the
+      poll operations of the HTTP server (HTTP/1.x, HTTP/2 and HTTP/3), as their code is called on the threads of the
+      I/O controller
     - @ref Qore::call_async() "call_async()", @ref Qore::parallel_map() "parallel_map()" and
       @ref Qore::parallel_foreach() "parallel_foreach()"
 
@@ -686,6 +689,18 @@ class Catalog {
     (<a href="../../modules/QoreLlmTypes/html/index.html">QoreLlmTypes</a>) are an example: sandboxed code gets with
     @ref QoreLlmUtils::AbstractLlmProvider::getConfig() "getConfig()" of a provider that its sandbox does not own only
     the fields that the class names as harmless, so a field that is added later stays hidden until it is named.
+
+    Nor may a borrower choose the code that a lent object runs for all of its users, such as a callback, a log code or
+    a token counter. A method that sets such code calls
+    @ref Qore::SandboxManager::checkObjectOwnedByCaller() "SandboxManager::checkObjectOwnedByCaller(self, ...)", as
+    @ref DataProvider::AbstractDataProvider::setDebugCollector() "AbstractDataProvider::setDebugCollector()" does, and
+    library code that would set it only as a side effect leaves an object alone for which
+    @ref Qore::SandboxManager::isObjectOwnedByCaller() "SandboxManager::isObjectOwnedByCaller()" returns
+    @ref False. A method that sets plain data needs no such check.
+
+    Observers are the exception: any borrower of a @ref DataProvider::Observable "DataProvider::Observable" can register
+    its own, which are called in the calls that send the events, also in those of other users. Lend such an object only
+    if the borrower's observers may run there; otherwise give the borrower a provider of its own.
 
     A trusted build is for objects, not for threads that serve others later: a thread that it starts has no
     restrictions of the caller, but belongs to the caller's isolation domain for as long as it runs, so code of
@@ -2316,14 +2331,15 @@ tenant.callFunction("setLogger", new RestrictedLogger(logger));
     that its caller gives, and a record that undoes a change (such as the undo records of the type build of a REST
     schema) refuses to run outside the operation that recorded it, and more than once.
 
-    An update scope admits only the code that runs in it for the class that opened it: code that sandboxed code
-    supplied and that runs in the scope (a callback of the caller, a method of a class of a sandboxed %Program, the
-    destructor of an object of such a class), and any code that such code calls, also a method of the object's own
-    class, acts for sandboxed code: it cannot change the object, open another update scope or share objects.  So does
-    the code of a class that restricted code declared, also in a %Program whose sandbox has since been relaxed to
-    trust its code, and any code that it calls in the scope, however deep, and code that runs in the scope under the
-    context of a thread, task or operation of restricted code.  When that code returns, the scope's own code changes
-    the object again.
+    An update scope admits only the code that runs in it for the class that opened it, and that of the other classes of
+    the object, such as a class of a module that its class inherits, that runs for the object itself: code that
+    sandboxed code supplied and that runs in the scope (a callback of the caller, a method of a class of a sandboxed
+    %Program, the destructor of an object of such a class), and any code that such code calls, also a method of the
+    object's own class, acts for sandboxed code: it cannot change the object, open another update scope or share
+    objects.  So does the code of a class that restricted code declared, also in a %Program whose sandbox has since been
+    relaxed to trust its code, and any code that it calls in the scope, however deep, and code that runs in the scope
+    under the context of a thread, task or operation of restricted code.  When that code returns, the scope's own code
+    changes the object again.
 
     Only code that may share objects
     (@ref Qore::SandboxManager::canShareObjects() "SandboxManager::canShareObjects()") can mark an object with
@@ -2460,7 +2476,25 @@ tenant.callFunction("setLogger", new RestrictedLogger(logger));
     the whole object registered); a registration of a value that holds a reference to any other storage (a global,
     thread-local or static class variable), which cannot be registered, is refused with
     \c SANDBOX-REGISTRATION-ERROR.  A weak list or hash reference is not followed: what it designates is not part of
-    the registered value; a weak list or hash reference that
+    the registered value.  A registration of code that no sandbox governs, and a later change of a registered value by
+    such code, is refused with \c SANDBOX-REGISTRATION-ERROR if the value holds a weak reference to a list or a hash
+    that the value does not also hold through a strong reference:
+    - it is not enough that another registered value holds the list or hash: register both in one value (a list of the
+      two objects, for example), before either is registered on its own; a value registered later that holds the object
+      with the weak reference must hold the list or hash too;
+    - a change of a member can store a weak reference to a list or a hash that another member of the object holds, but
+      not to one in the member itself, as the change stores a copy of it: make such a weak reference before the
+      registration; a change made through a weak reference to a list or a hash (\c :=) can store only one to what that
+      list or hash holds itself after the change: write the member instead;
+    - a weak reference that the value held before a change stays accepted, but an assignment to a member cannot replace
+      the list or hash that a weak reference of the member designates;
+    - a weak reference to a list or a hash that code that a sandbox governs made, or that was made from such a weak
+      reference itself (not from an element of the list or hash that it designates), is refused also if the value holds
+      the list or hash; it counts for whom the assignment runs, so that one that a function of the host makes for its
+      sandboxed caller is refused as well.  Assign the list or hash itself (\c =) before the registration, or make the
+      weak reference in code that no sandbox governs.
+
+    The rule is checked for the value that is registered or assigned.  A weak list or hash reference that
     code that no sandbox governs stores anywhere in registered data, or hands out where code that a sandbox governs can
     reach it, gives the code that reads it a path to change the target container in place, which no check of the
     registered object sees, as copies of the list or hash that holds it, and iterations over it, keep the weak
@@ -2502,7 +2536,8 @@ tenant.callFunction("setLogger", new RestrictedLogger(logger));
     designates (at any depth), is stored as a copy of it (with a copy of each container on the path to it), so that no
     weak reference made outside the graph reaches what the graph holds.  Code that stores a value in a registered
     object with the C++ API (qore_registered_object_mark_store()) must copy such a container itself.  This mark also
-    stays when the container leaves the graph.  The lists and hashes that a registration or a publication reaches
+    stays when the container leaves the graph, and does not make a registration that holds only a weak reference to the
+    container accepted.  The lists and hashes that a registration or a publication reaches
     carry a mark of their own, and code that a sandbox governs cannot change one through a weak reference, also one
     that it took before the registration or that designates a copy that it holds of such a container (qore#6948).  The
     marks are never cleared
@@ -2793,6 +2828,8 @@ tenant.callFunction("setLogger", new RestrictedLogger(logger));
     The publication never waits for a lock that other code can hold: it takes the lock of each object that it reads
     only if it is free, and a lock that another thread holds refuses it with \c SANDBOX-REGISTRATION-BUSY, which the
     registry can retry; it calls no method, gate or iterator of the value, and holds no lock while %Qore code runs.
+    A value that is in use can be refused in this way at any time, for example one that leads to the socket of a busy
+    HTTP/3 server.
     Every publication walk — host, governed, sandboxed-reader trusted builds, and the
     @ref Qore::Thread::LazySharedValue "LazySharedValue" builder pre-check — bounds the number of unique graph nodes
     visited (lists, hashes, objects, and closures/call references) to 1,000,000 (scalars do not count toward the node
@@ -2898,10 +2935,11 @@ tenant.callFunction("setLogger", new RestrictedLogger(logger));
     code cannot make; it is refused before an event is taken, and the queued events stay queued. Code of an isolation
     domain cannot process the events of a queue that a process-wide registration accepted either. A logger that only
     code that a sandbox governs set is published in full by the next set of other code, also by a server that restores
-    it. A refused publication marks nothing as shared. As for any publication, a lock of an object that the logger
-    reaches that another thread holds refuses the setter with \c SANDBOX-REGISTRATION-BUSY, and the previous logger
-    stays set: set a logger before other code uses it (a logger written in %Qore that holds its own lock while it logs
-    makes the setter fail so while it logs).
+    it. A refused publication marks nothing as shared. Unlike other publications, these setters wait for the locks of
+    the objects and variables that the logger reaches, so that a logger can be set while other threads log with it;
+    internal data of an object that another thread uses at that moment, such as a queue, still refuses the setter with
+    \c SANDBOX-REGISTRATION-BUSY, as does any such lock if code that a sandbox governs sets the logger: the previous
+    logger stays set then, and the call can be made again.
 
     The registries of \c DataProvider publish what they store: a factory that
     @ref DataProvider::DataProvider::registerFactory() "DataProvider::registerFactory()" registers, and every type
@@ -3059,12 +3097,9 @@ SandboxManager::checkPublishedObjects({"entry": h});
       <a href="https://github.com/qoretechnologies/qore/issues/6945">issue 6945</a>), and lazily created process-wide
       objects that do not use @ref Qore::Thread::LazySharedValue "LazySharedValue" take the first caller's sandbox
       (<a href="https://github.com/qoretechnologies/qore/issues/7002">issue 7002</a>).
-    - \c DataProvider action catalog gaps: deferred dynamic options bypass publication
-      (<a href="https://github.com/qoretechnologies/qore/issues/8407">issue 8407</a>); host callbacks can reach
+    - \c DataProvider action catalog gaps: host callbacks can reach
       restricted readers (<a href="https://github.com/qoretechnologies/qore/issues/8882">issue 8882</a>,
-      <a href="https://github.com/qoretechnologies/qore/issues/9243">issue 9243</a>); nested trusted registrations
-      inside a governed build are not handled separately
-      (<a href="https://github.com/qoretechnologies/qore/issues/8970">issue 8970</a>); the entered %Program of a
+      <a href="https://github.com/qoretechnologies/qore/issues/9243">issue 9243</a>); the entered %Program of a
       registered capability is not accounted for
       (<a href="https://github.com/qoretechnologies/qore/issues/9037">issue 9037</a>); library-created trusted builds
       record the library as creator
@@ -3281,7 +3316,15 @@ SandboxManager::checkPublishedObjects({"entry": h});
     (@ref Qore::SQL::Datasource::setMutationObserver() "Datasource::setMutationObserver()",
     @ref Qore::SQL::DatasourcePool::setMutationObserver() "DatasourcePool::setMutationObserver()"), and the \c error
     and \c cleanup_error keys of the thread events of a subscription
-    (@ref Qore::Program::subscribeThreadEvents() "Program::subscribeThreadEvents()").
+    (@ref Qore::Program::subscribeThreadEvents() "Program::subscribeThreadEvents()"), and the \c ex key of the result
+    of an operation that it submits to the @ref Qore::AsyncIoController "AsyncIoController" as its result queue gives
+    it (also when the operation's object is the host's or a module's, whose step runs in that code's %Program).  The
+    \c onComplete() method of the operation's object gets it as the code of that object sees it, in the %Program of
+    that code with the sandbox of the code that submitted the operation applied, as the operation's steps run: the
+    \c onComplete() of an operation of the host that sandboxed code submitted gets no location of the host's code,
+    while that of an operation of the host that code restricted from external information (without a sandbox)
+    submitted gets the exception with its full text and every location, as the host's own catch blocks do; the host
+    that submits an operation of restricted code gets every location in its result queue.
 
     A tenant is identified by the isolation domain of its sandboxes, or by the sandbox itself if it has none, so the
     Programs of a domain, and the Programs that share a sandbox without a domain, see each other's threads; a request
@@ -3835,6 +3878,15 @@ SandboxManager::checkPublishedObjects({"entry": h});
     clients that a lent connection creates from a private copy of itself (see below) take it as its own; a copy that
     restricted code makes of a lent connection has no proof, so its clients are that code's own and are refused, while
     a copy that the host makes keeps it.
+
+    An HTTP connection manager that the host creates for several clients is bound in the same way if the host gives it a
+    proof, as with @ref RestClientIo::RestClientIo::buildConnectionManager() "RestClientIo::buildConnectionManager()":
+    bound code that uses the manager, or a client that the host created with it, reaches only the target, the proxy and
+    the CA certificate locations of the proof; the host gives the manager the same proxy and CA certificate locations as
+    the proof.  The proof binds code restricted from the \c NETWORK domain, and code that a sandbox restricts (see
+    @ref Qore::SandboxManager::isRestricted() "SandboxManager::isRestricted()") unless it is code of the Program that
+    took the proof, to which the manager belongs.  Code that parse options restrict from other domains only, such as
+    \c FILESYSTEM, is not bound.  A manager without a proof is not bound.
 
     The connections whose clients are not HTTP clients (for example Telnet, SMTP, POP3, IMAP, FTP, Redis,
     Memcached, MLLP, MongoDB, Connect, file and datasource connections, and the poll operations of WebSocket and
@@ -4924,7 +4976,7 @@ sm.setFilesystemSandboxRoot("/home/sandbox/userdata");
 
     A path is given as the bytes that the operating system gets for it: where a path string in another
     encoding (ex: \c "ISO-8859-1") is passed to the operating system unconverted, its non-ASCII
-    characters are shown as the escaped bytes that name the file (\c "caf\\xe9"), as the name of a
+    characters are shown as the escaped bytes that name the file (<tt>caf\\xe9</tt>), as the name of a
     file of the host in another encoding is.  A string that is not a path (a class name, a source label) in another
     encoding is converted to the default encoding.
 
@@ -5029,7 +5081,8 @@ string text = ReadOnlyFile::readTextFile(path);  # raises FILE-OPEN2-ERROR
     @ref Qore::TimeZone::constructor() "TimeZone::constructor()",
     @ref Qore::TimeZone::setRegion() "TimeZone::setRegion()",
     @ref Qore::Program::setTimeZoneRegion() "Program::setTimeZoneRegion()", the
-    @ref set-time-zone "%set-time-zone" parse directive and to deserialized dates.
+    @ref set-time-zone "%set-time-zone" parse directive and to deserialized dates.  \c "UTC", \c "Etc/UTC" and
+    \c "GMT" can also be used if their files do not exist (see @ref time_zones_without_files).
 
     @note The zoneinfo directory and its subdirectories must not be writable by code that is not trusted: a file or
     a hard link put there would be read as a region.
@@ -5200,6 +5253,31 @@ sm.setFilesystemDefaultPolicy(False);
 # Alternative: allow unlisted paths, only deny explicitly listed
 sm.setFilesystemDefaultPolicy(True);
     @endcode
+
+    @par The proc File System
+    @parblock
+    On Linux, access to files of the \c proc file system is decided separately, as they describe the process and the
+    host and not data of the code: neither the default policy nor an allowed path above the file system (such as
+    <tt>"/"</tt>) allows them.  The host allows them with a path in the file system:
+
+    @code{.py}
+# the description of the processors only
+sm.addFilesystemAllowedPath("/proc/cpuinfo", QSEC_READ);
+    @endcode
+
+    The file system of the resolved path decides, wherever it is mounted and whatever link leads to it (\c /dev/fd is a
+    link to \c /proc/self/fd, for example); any other access raises \c FILESYSTEM-ACCESS-DENIED.  A link in the \c proc
+    file system that leads to a file of another file system (such as \c /proc/self/fd/0) is checked as that file when it
+    is followed; an operation on the link itself (such as readlink()) is one on the \c proc file system.  Files of other
+    file systems that are mounted in the \c /proc directory (such as \c /proc/sys/fs/binfmt_misc) are not files of the
+    \c proc file system.  An allowed path is resolved when it is added, so <tt>"/proc/self"</tt> allows the files of
+    the process that adds it, and not those of a child process after fork().  If the system does not tell which file
+    system a file is on, the access is refused as well.
+
+    This rule alone does not make the policy a restricting one
+    (@ref Qore::SandboxManager::filesystemRestricts() "SandboxManager::filesystemRestricts()"): code that the host
+    allows to use uncontrolled APIs in a sandbox that restricts nothing else uses them without it.
+    @endparblock
 
     @subsection sandbox_fs_shell Shell Commands
 
@@ -6101,7 +6179,8 @@ sm.setCPUTimeLimit(1000);  # 1 second of CPU time per call
     - <b>What is not counted.</b>  Memory allocated inside third-party libraries, by modules that do not use
       \c q_sb_malloc(), or by the interpreter itself (code, caches, stacks).  The working memory of the scrypt and
       Argon2 password hashes and KDFs, which OpenSSL allocates, is an exception: it is charged while the derivation
-      runs, and a derivation whose memory does not fit is refused (see @ref password_hash_limits).
+      runs, and a derivation whose memory does not fit is refused (see @ref password_hash_limits).  The working memory
+      of decompression is charged as well.
 
     When the memory in use exceeds the limit, the thread that exceeded it raises a \c SANDBOX-MEMORY-LIMIT exception
     (with <tt>arg = {"memory_limit": </tt><em>bytes</em><tt>}</tt>) at its next
@@ -6109,7 +6188,8 @@ sm.setCPUTimeLimit(1000);  # 1 second of CPU time per call
     the limit.  Unlike a timeout, it can therefore be handled: code that catches the exception and frees memory (or
     lets the data that the failed operation created go) can go on.  An allocation itself never fails because of the
     limit; operations that know a large size in advance, such as @ref Qore::strmul() "strmul()" and
-    @ref Qore::range() "range()", check it first and raise the exception instead of allocating.
+    @ref Qore::range() "range()", check it first and raise the exception instead of allocating.  Decompression, such
+    as with @ref Qore::gunzip_to_binary() "gunzip_to_binary()", checks each growth of its result in the same way.
 
     @code{.py}
 SandboxManager sm();
@@ -6138,6 +6218,19 @@ sm.setMemoryLimit(10 * 1024 * 1024);  # 10MB
     made at every function and method call in all execution modes.  The thread's own stack limit still applies: the
     sandbox limit can only make it tighter.  After the call, the thread has its whole stack again.
 
+    @note An @ref on_exit_stack "on_exit, on_success or on_error handler" that runs because the limit was exceeded can
+    use 20 KB, so that it can release what the sandboxed code holds: beyond the limit that was exceeded, that of the
+    innermost call or the thread's own, once for all handlers nested in it, and never beyond the limit of another call.
+    It has only the stack that is left there, and can fail before it has released anything:
+    - with nested sandboxes, if less than 20 KB lies between two of the limits or the limit of an outer call was
+      exceeded
+    - in code that a sandbox calls back while the thread is in another one
+    - if a sandbox's limit is exceeded in a trusted build (see
+      @ref Qore::SandboxManager::createTrustedBuildCall() "SandboxManager::createTrustedBuildCall()") or in code that a
+      module's \c init closure calls
+    .
+    Give sandboxed code that takes locks a limit well below those of the sandboxes that it is called from.
+
     @code{.py}
 SandboxManager sm();
 sm.setMaxStackSize(1024 * 1024);  # 1MB per call
@@ -6146,10 +6239,16 @@ sm.setMaxStackSize(1024 * 1024);  # 1MB per call
     @note The stack size limit is only enforced where %Qore checks the stack of its threads, as it does for the
     \c STACK-LIMIT-EXCEEDED exception of all code.
 
-    @note The slice of the stack that the destructor of an object released at the thread's stack limit can use (see
-    @ref destructors_at_stack_limit) never extends a sandbox's limit: in a call into a sandbox with a stack size limit, a
-    destructor that cannot start within the limit does not run, also that of an object of trusted code that the
-    sandboxed code releases.
+    @note The destructor of an object that is released where the limit is exceeded can use 32 KB beyond it (see
+    @ref destructors_at_stack_limit), so that it can release a lock that the object holds, for example.  This applies to
+    the objects of the sandboxed code and to those of trusted code that it releases.  It is given to one destructor of a
+    thread at a time, with all that it calls: destructors that run in it share it, so that they end at the same depth
+    however they call each other.  In a handler that has the 20 KB above, it is counted from their end.  It is never
+    beyond the limit of another call into a sandbox that the thread is in, also one of the code that started the thread,
+    and all other limits of the sandbox hold in it.  There is none where such a
+    handler has none, and none when a destructor that uses it already calls into a sandbox again.  The destructors of
+    builtin classes, such as @ref Qore::Thread::AutoLock "AutoLock", run at any limit (see
+    @ref destructors_at_stack_limit for the one case in which they do not).
 
     @subsection sandbox_limit_caps Limits of Sandboxes That Sandboxed Code Creates
 

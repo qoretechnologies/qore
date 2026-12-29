@@ -504,6 +504,9 @@ hashdecl MetadataDeserializeContext {
     *hash<auto> ui_view_map;
     # DataProvider::getIndexedInfo(), which converts the data provider info of a registered action
     code get_indexed_dp_info;
+    # the DataProvider::DataTypeGraphBuilder for the option types of registered actions, if they are described with
+    # type tables
+    *object type_builder;
     # DataProvider::DataProviderInfoOptionMembers
     list<string> dp_option_members;
 }
@@ -919,31 +922,33 @@ class ProviderIndexDiagnosticScope {
         thread, end() only stops the collection.
     */
     end() {
-        {
-            m.lock();
-            on_exit m.unlock();
-            if (!active) {
+        defer_thread_cancel(sub () {
+            {
+                m.lock();
+                on_exit m.unlock();
+                if (!active) {
+                    return;
+                }
+                active = False;
+            }
+            if (gettid() != tid) {
                 return;
             }
-            active = False;
-        }
-        if (gettid() != tid) {
-            return;
-        }
-        # end the scopes that were made after this one in this thread, then restore the scope that encloses it
-        *ProviderIndexDiagnosticScope scope = active_diagnostic_scope;
-        list<ProviderIndexDiagnosticScope> inner = ();
-        while (scope && scope !== self) {
-            push inner, scope;
-            scope = scope.getParent();
-        }
-        if (!scope) {
-            # this scope is not in the chain of the thread's active scope: it was ended already by the end() of the
-            # scope that encloses it
-            return;
-        }
-        map $1.stop(), inner;
-        active_diagnostic_scope = parent;
+            # end the scopes that were made after this one in this thread, then restore the scope that encloses it
+            *ProviderIndexDiagnosticScope scope = active_diagnostic_scope;
+            list<ProviderIndexDiagnosticScope> inner = ();
+            while (scope && scope !== self) {
+                push inner, scope;
+                scope = scope.getParent();
+            }
+            if (!scope) {
+                # this scope is not in the chain of the thread's active scope: it was ended already by the end() of the
+                # scope that encloses it
+                return;
+            }
+            map $1.stop(), inner;
+            active_diagnostic_scope = parent;
+        });
     }
 
     #! Returns the scope that was active in the thread when this one was created
@@ -953,9 +958,11 @@ class ProviderIndexDiagnosticScope {
 
     #! Stops the collection without changing the active scope of the thread; for end()
     stop() {
-        m.lock();
-        on_exit m.unlock();
-        active = False;
+        defer_thread_cancel(sub () {
+            m.lock();
+            on_exit m.unlock();
+            active = False;
+        });
     }
 
     #! Returns the records that were reported so far
@@ -1894,6 +1901,12 @@ if (published && published.sha256 != ProviderIndexUtil::getIndexSha256()) {
 
         @param actions registered actions as \c DataProvider::DataProviderActionInfo hashes, for example from
         \c DataProvider::DataProviderActionCatalog::getActions()
+        @param tables if @ref True, each type with fields and each union type that a type description refers to is
+        described once in the \c type_graph table of the description, and the description refers to it by its key in
+        \c type_ref, as the option types of indexed actions are described; otherwise a type is described again at every
+        place that refers to it.  Code that reads descriptions with tables must restore them: the option types with
+        \c DataProvider::AbstractDataProviderType::get(), and the data provider info with
+        \c DataProvider::DataProvider::restoreIndexedInfo()
 
         @return the actions as \c DataProvider::DataProviderIndexedActionInfo hashes, in the order given
 
@@ -1904,10 +1917,12 @@ list<hash<auto>> actions = ProviderIndexUtil::getIndexedActionInfo(DataProviderA
 
         @throw PERMISSION-DENIED the calling code is restricted from loading modules or from reflection, which the
         conversion uses
+        @throw DATA-TYPE-GRAPH-ERROR \a tables is @ref True and a type graph is already being described in this thread
 
         @since ProviderIndexUtil 1.6
+        @since ProviderIndexUtil 1.12 added the \a tables argument
     */
-    static list<hash<auto>> getIndexedActionInfo(*list<hash<auto>> actions) {
+    static list<hash<auto>> getIndexedActionInfo(*list<hash<auto>> actions, *bool tables) {
         if (SandboxManager::isCallerRestricted(DOM_MODULE | DOM_REFLECTION)) {
             throw "PERMISSION-DENIED", "the calling code may not convert actions to their indexed form, as it is "
                 "restricted from loading modules or from reflection";
@@ -1916,6 +1931,10 @@ list<hash<auto>> actions = ProviderIndexUtil::getIndexedActionInfo(DataProviderA
             return ();
         }
         hash<MetadataDeserializeContext> ctx = createMetadataDeserializeContext();
+        if (tables) {
+            # one builder for the option types of all actions, so that a type of several options is described once
+            ctx.type_builder = Class::forName("DataProvider::DataTypeGraphBuilder").newObject();
+        }
         # the result is static metadata, as in the index: dynamic type and default value callbacks must not run
         # (DataProvider::DataProviderStaticMetadataHelper, which cannot be required here: see
         # createMetadataDeserializeContext())
@@ -5758,7 +5777,9 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
             "type_info_map": (map {$1.key: $1.value.getInfo()}, type_map.pairIterator()),
             "shape_map": getDataProviderShapeMap(),
             "ui_view_map": Constant::forName("DataProvider::UiOptionViewMap").getValue(),
-            "get_indexed_dp_info": hash<auto> sub (hash<auto> info) { return get_indexed_dp_info.call(info); },
+            "get_indexed_dp_info": hash<auto> sub (hash<auto> info, *bool tables) {
+                return get_indexed_dp_info.call(info, tables);
+            },
             "dp_option_members": Constant::forName("DataProvider::DataProviderInfoOptionMembers").getValue(),
         };
     }
@@ -5866,7 +5887,7 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
             "data_provider_info": (action.data_provider_info
                 ? (indexed
                     ? deserializeDataProviderInfo(action.data_provider_info, ctx)
-                    : ctx.get_indexed_dp_info(action.data_provider_info))
+                    : ctx.get_indexed_dp_info(action.data_provider_info, exists ctx.type_builder))
                 : NOTHING),
         });
     }
@@ -5898,7 +5919,9 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
         switch (option.type.typeCode()) {
             case NT_OBJECT:
                 # a registered action's option
-                return option.type.getInfo();
+                return ctx.type_builder
+                    ? ctx.type_builder.getDescription(ctx.type_builder.add(option.type))
+                    : option.type.getInfo();
             case NT_STRING:
                 # a primitive type name from an index written before ProviderIndex 1.2
                 return (ctx.type_map{option.type} ?? ctx.type_map."auto").getInfo();

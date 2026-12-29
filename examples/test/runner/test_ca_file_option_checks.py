@@ -414,6 +414,9 @@ def unchecked_connections(scanned):
 # the functions whose code may name a private key label or call SSLPrivateKey::hasPemPrivateKey(): {path: {function:
 # reason}}
 PRIVATE_KEY_CODE_ALLOWED = {
+    "DataProvider/SensitiveOptionEntries.qc": {
+        "sensitive_text_has_private_key": "hides an option value with a private key block, also one that is cut off",
+    },
     "HttpClientIo/HttpClientIo.qm": {
         "http_client_ca_data_has_private_key": "the one rule of every CA certificate option (qore#9124)",
     },
@@ -727,10 +730,10 @@ class CaFileOptionChecksTest(unittest.TestCase):
         for name in ("HttpConnection", "HttpBasedConnection", "RestConnection", "JsonRpcConnection",
                      "WebSocketConnectionObject", "ServerSentEventConnection", "DataStreamConnectionIo",
                      "McpConnection", "ImapConnection", "Pop3Connection", "MllpConnection", "RedisConnection",
-                     "MemcachedConnection", "SmtpConnection", "ConnectConnection"):
+                     "MemcachedConnection", "SmtpConnection", "ConnectConnection", "FtpConnection"):
             self.assertIn(name, offers)
         # connections whose own constant has the name of another class's constant that holds the option
-        for name in ("FtpConnection", "DatasourceConnection", "MongoDbConnection"):
+        for name in ("DatasourceConnection", "MongoDbConnection"):
             self.assertNotIn(name, offers)
 
     def test_unchecked_scheme_user(self):

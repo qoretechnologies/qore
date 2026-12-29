@@ -4536,6 +4536,9 @@ typedef vector_map_t<QoreClass*, unsigned> qc_ref_map_t;
 */
 DLLLOCAL bool qore_program_torn_down_by_current_thread(const QoreProgram* pgm);
 
+//! Returns the Program with the ID \a id if the calling thread is deleting its data, otherwise nullptr
+DLLLOCAL QoreProgram* qore_get_program_torn_down_by_current_thread(qore_program_id_t id);
+
 //! see qore_thread_intern.h
 DLLLOCAL bool qore_program_has_module_lifetime(const QoreProgram* pgm);
 //! see qore_thread_intern.h
@@ -7659,6 +7662,19 @@ public:
         }
     }
 
+    //! Releases the values of the static variables and the key-value data of a class whose parse is rolled back
+    /** The variables stay until parseRollback() and derefClass() are called.
+
+        @param ns_vars true if the entry of the class that the rollback took out of its list holds a reference to the
+        values
+        @param xsink for the exceptions that the release of the values raises
+    */
+    DLLLOCAL void parseRollbackValues(bool ns_vars, ExceptionSink* xsink) {
+        if (has_new_user_changes || (ns_vars && var_refs.reference_count() == 1)) {
+            releaseVarValues(xsink);
+        }
+    }
+
     //! Records whether the source Program that releases the class is that of a user module (qore#9252)
     /** @param pgm the Program; the caller holds dataLock()
     */
@@ -7814,6 +7830,18 @@ public:
     //! a part in the destruction of an object (see execBaseClassDestructor())
     DLLLOCAL bool hasDestructorPart() const {
         return destructor || (sys && defaultDestructorReleasesPrivateData());
+    }
+
+    //! Returns true if the destructor of the class is Qore code: the class has a user (Qore) destructor
+    /** Used at the hard cap of a runaway exception release (QoreDestructorCancelHelper): a Qore destructor could
+        raise again and keep the release from ending, so it is left out there.  A builtin destructor is run at the
+        hard cap, so that it cannot keep a lock or a resource for good; the few builtin destructors that call a Qore
+        method (AbstractThreadResource's cleanup(), AbstractConnectionPool's destroyResource(),
+        SqlMutationDeclaration's popMutationDeclaration()) skip only that call at the hard cap
+        (qore_exception_release_at_hard_cap()), doing their C++ work either way, so they need not be named here.
+    */
+    DLLLOCAL bool destructorIsQoreCode() const {
+        return destructor && destructor->isUser();
     }
 
     //! Returns true if sandboxed code declared the class (qore#6843)
@@ -8784,6 +8812,10 @@ public:
     DLLLOCAL QoreValue evalMethodGivenArgs(QoreObject* self, const char* nme, QoreListNode* args,
             const qore_class_private* class_ctx, RuntimeConfig& rc, ExceptionSink* xsink, QoreProgram* pgm_ctx,
             const qore_class_private* fallback_ctx = qore_fallback_current_class()) const;
+
+    //! Completes a call after getMethodForEval() found no method, while its Program entry is held (qore#10162)
+    DLLLOCAL QoreValue evalMissingMethod(QoreObject* self, const char* nme, QoreListNode* args,
+            const qore_class_private* class_ctx, RuntimeConfig& rc, ExceptionSink* xsink, bool given) const;
 
     //! as evalMethod() by name, with method \a w that getMethodForEval() found with \a entry for the call (qore#8395)
     /** The call adopts the Program entry of the lookup (see getMethodForEval()) instead of entering the method's
@@ -10084,7 +10116,8 @@ protected:
     //! type parameters of a binary module's class and of its module base classes (qore#7533)
     DLLLOCAL void getTypeOwnerModuleSignatureNames(std::vector<QoreTypeOwner*>& names) const;
 
-    //! Calls \a f with each type of the members, static variables, method signatures and type parameters
+    //! Calls \a f with each type of the members, static variables, method signatures and type parameters, with the
+    //! default types and bounds of the type parameters of the methods; \a f can be called with nullptr
     template <typename F>
     DLLLOCAL void forEachTypeOwnerType(F&& f) const;
 
@@ -10337,6 +10370,13 @@ public:
         return setNamespaceProgramSlow(c, p, id);
     }
 
+    //! takes the Program with the ID \a id, which has released a class that it compiled; may be called once, when set()
+    //! found no Program
+    /** sourceDeleted() returns true afterwards if the Program does not exist any more, or if a reference to it is
+        needed and there is no exception sink to release it with
+    */
+    DLLLOCAL QORE_INTERN_NOINLINE void setReleasedProgram(qore_program_id_t id);
+
     //! the Program, or nullptr if the class has no source Program (it has released the class, or it is deleted)
     DLLLOCAL QoreProgram* get() const {
         return pgm;
@@ -10444,8 +10484,9 @@ DLLLOCAL QoreProgram* qore_get_method_pgm_context(const QoreClass& cls, QoreSour
 
 //! Returns true if a method call of the class decides the Program that it runs in itself
 /** Its source Program or the Program of its namespace, which a call from code of another Program enters (see
-    qore_get_method_pgm_context()); for a class that its source Program has released, the Program of the calling code;
-    for a class whose owning Program has been deleted, none (the call is refused)
+    qore_get_method_pgm_context()); for a class that its source Program has released, that Program, if it still runs
+    code, for a user class (otherwise the call is refused), and the Program of the calling code for a builtin class; for
+    a class whose owning Program has been deleted, none (the call is refused)
 */
 DLLLOCAL bool qore_method_call_has_pgm_context(const QoreClass& cls);
 

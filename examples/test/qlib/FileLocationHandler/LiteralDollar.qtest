@@ -1,0 +1,32 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - local file reads and writes through file URLs
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires FsUtil
+%requires FileLocationHandler
+%exec-class LiteralDollarTest
+
+class LiteralDollarTest inherits QUnit::Test {
+    constructor() : Test("LiteralDollarTest", "1.0") {
+        addTestCase("Literal dollars and unset variables in file URLs", \paths());
+        set_return_value(main());
+    }
+
+    private paths() {
+        TmpDir dir();
+        string prefix = dir.path + DirSep + "price";
+        string url = "file://" + replace(prefix, "$", "$$");
+        string missing = "$Q9667_UNSET_65D4B";
+        assertFalse(ENV.hasKey("Q9667_UNSET_65D4B"));
+        FileLocationHandler::writeFileToLocation(url + missing + ".csv", "empty");
+        FileLocationHandler::writeFileToLocation(url + "$" + missing + ".csv", "literal");
+        assertEq("empty", FileLocationHandler::getTextFileFromLocation(url + missing + ".csv"));
+        assertEq("literal", FileLocationHandler::getTextFileFromLocation(url + "$" + missing + ".csv"));
+        assertTrue(is_file(prefix + ".csv"));
+        assertTrue(is_file(prefix + missing + ".csv"));
+    }
+}

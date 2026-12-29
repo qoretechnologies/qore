@@ -1,0 +1,403 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../LiveProviderTest.qm
+%requires QUnit
+%requires HttpServer
+%requires Mime
+%requires QoreRagTypes
+%requires CohereRestClient
+%requires FireworksRestClient
+%requires OpenAiRestClient
+%requires PineconeRestClient
+%requires json
+
+%exec-class RequestLimitsTest
+
+#! Stands in for the services: refuses the requests that they refuse
+class LimitedService inherits AbstractHttpRequestHandler {
+    public {
+        #! The most items in a request by path
+        const MaxItems = {
+            "/v2/embed": 96,
+            "/v1/embeddings": 2048,
+            "/inference/v1/embeddings": 2048,
+            "/vectors/upsert": 1000,
+            "/vectors/delete": 1000,
+        };
+
+        #! The key of the items by path
+        const Keys = {
+            "/v2/embed": "texts",
+            "/v1/embeddings": "input",
+            "/inference/v1/embeddings": "input",
+            "/vectors/upsert": "vectors",
+            "/vectors/delete": "ids",
+        };
+
+        #! The number of the request that fails, from 1
+        int fail = 0;
+
+        #! If the request that fails is carried out, as when only its answer is lost
+        bool fail_applied = False;
+
+        #! The stored records by ID, with the number of times that each was stored
+        hash<string, int> stored;
+
+        #! The requests: \c path, \c size, the decoded \c body and its \c items
+        list<hash<auto>> requests = ();
+
+        #! The address of the server
+        string url;
+    }
+
+    private {
+        HttpServer server(<HttpServerOptionInfo>{"idle_threads": 1});
+    }
+
+    constructor() {
+        server.setDefaultHandler("limits", self);
+        url = sprintf("http://127.0.0.1:%d",
+            server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port);
+    }
+
+    stop() {
+        server.stop();
+    }
+
+    hash<HttpHandlerResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        string path = "/" + regex_subst(cx.raw_path, "^/+", "");
+        hash<auto> req = parse_json(body.toString());
+        list<auto> items = req{Keys{path}};
+        push requests, {"path": path, "size": body.size(), "body": req, "items": items};
+        if (requests.size() != fail || fail_applied) {
+            if (path == "/vectors/upsert") {
+                map stored{$1.id} = (stored{$1.id} ?? 0) + 1, items;
+            } else if (path == "/vectors/delete") {
+                map remove stored{$1}, items;
+            }
+        }
+        if (requests.size() == fail) {
+            return reply(400, {"message": "refused by the test"});
+        }
+        if (items.size() > MaxItems{path} || (path == "/vectors/upsert" && body.size() > 2000000)) {
+            return reply(400, {"message": "over the limit"});
+        }
+        switch (path) {
+            case "/v2/embed":
+                return reply(200, {"embeddings": {"float": map vector($1), items}});
+
+            case "/v1/embeddings":
+            case "/inference/v1/embeddings":
+                # the order of a response is given by the index
+                return reply(200, {"data": reverse(map ("index": $#, "embedding": vector($1)), items)});
+        }
+        return reply(200, {});
+    }
+
+    #! The vector of a text has the text's number
+    private static list<float> vector(string text) {
+        return (text.substr(5).toFloat(), 1.0);
+    }
+
+    private static hash<HttpHandlerResponseInfo> reply(int code, hash<auto> h) {
+        return <HttpHandlerResponseInfo>{
+            "code": code,
+            "hdr": {"Content-Type": MimeTypeJson},
+            "body": make_json(h),
+        };
+    }
+}
+
+#! The embedders and vector stores keep to the documented limits of the services for one request
+class RequestLimitsTest inherits QUnit::Test {
+    public {
+        #! The documented limits
+        const Limits = {"cohere": 96, "openai": 2048, "fireworks": 2048};
+    }
+
+    constructor() : QUnit::Test("RequestLimitsTest", "1.0", \ARGV) {
+        addTestCase("texts of the embedders", \testEmbedders());
+        addTestCase("an embedding request that fails after another", \testEmbedderError());
+        addTestCase("number of records of Pinecone", \testUpsertRecords());
+        addTestCase("size of the requests of Pinecone", \testUpsertSize());
+        addTestCase("a record that is too large for Pinecone", \testLargeRecord());
+        addTestCase("an upsert request that fails", \testUpsertError());
+        addTestCase("going on after an upsert request that failed", \testUpsertRetry());
+        addTestCase("going on after a delete request that failed", \testDeleteRetry());
+        addTestCase("payload values without a value", \testNullPayload());
+        addTestCase("IDs that Pinecone deletes", \testDelete());
+        set_return_value(main());
+    }
+
+    private static hash<string, AbstractEmbedder> getEmbedders(LimitedService service) {
+        hash<EmbedderConfig> config = <EmbedderConfig>{
+            "api_key": "k", "url": service.url, "model": "m", "max_retries": 0,
+        };
+        hash<EmbedderConfig> fireworks = config;
+        fireworks.url += "/inference";
+        return {
+            "cohere": new CohereEmbedder(config),
+            "openai": new OpenAiEmbedder(config),
+            "fireworks": new FireworksEmbedder(fireworks),
+        };
+    }
+
+    private static list<string> getTexts(int n) {
+        return map "text " + $1, xrange(n);
+    }
+
+    private static PineconeVectorStore getStore(LimitedService service, string ns = "") {
+        return new PineconeVectorStore(<VectorStoreConfig>{
+            "backend": "pinecone",
+            "collection": "idx",
+            "options": {"namespace": ns},
+        }, new PineconeRestClient::PineconeRestClientIo({"url": service.url, "apikey": "k"}));
+    }
+
+    private static list<hash<VectorRecord>> getRecords(int n, *hash<auto> payload) {
+        return map <VectorRecord>{"id": "id-" + $1, "vector": (0.5, 1.0), "payload": payload}, xrange(n);
+    }
+
+    #! Returns the numbers of items of the requests, and forgets the requests
+    private static list<int> takeCounts(LimitedService service) {
+        on_exit service.requests = ();
+        return map $1.items.size(), service.requests;
+    }
+
+    #! Calls the code and returns the exception
+    private hash<ExceptionInfo> getError(code f) {
+        try {
+            f();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+        throw "NO-ERROR", "the call must fail";
+    }
+
+    testEmbedders() {
+        LimitedService service();
+        on_exit service.stop();
+        foreach hash<auto> i in (RequestLimitsTest::getEmbedders(service).pairIterator()) {
+            int max = Limits{i.key};
+            hash<string, list<int>> sizes = {
+                max.toString(): (max,),
+                (max + 1).toString(): (max, 1),
+                (2 * max).toString(): (max, max),
+                (2 * max + 1).toString(): (max, max, 1),
+            };
+            foreach hash<auto> s in (sizes.pairIterator()) {
+                int n = s.key.toInt();
+                list<string> texts = RequestLimitsTest::getTexts(n);
+                list<list<float>> vectors = i.value.encodeBatch(texts, {"input_type": "search_query"});
+                string label = i.key + ": " + n;
+                assertEq(texts, (foldl $1 + $2, map $1.items, service.requests), label);
+                # all requests of a call are the same but for the texts
+                assertEq(1, (map {make_json($1.body - ("texts", "input")): True}, service.requests).size(), label);
+                assertEq(s.value, RequestLimitsTest::takeCounts(service), label);
+                assertEq((map $1.toFloat(), xrange(n)), (map $1[0], vectors), label);
+            }
+            assertEq((), i.value.encodeBatch(()));
+            assertEq(0, service.requests.size());
+        }
+    }
+
+    testEmbedderError() {
+        LimitedService service();
+        on_exit service.stop();
+        foreach hash<auto> i in (RequestLimitsTest::getEmbedders(service).pairIterator()) {
+            int max = Limits{i.key};
+            service.fail = 2;
+            hash<ExceptionInfo> ex = getError(sub () {
+                i.value.encodeBatch(RequestLimitsTest::getTexts(2 * max + 1));
+            });
+            assertEq("REST-RESPONSE-ERROR", ex.err, i.key);
+            assertEq(400, ex.arg.status_code, i.key);
+            # nothing is sent after the error
+            assertEq((max, max), RequestLimitsTest::takeCounts(service), i.key);
+        }
+    }
+
+    testUpsertRecords() {
+        LimitedService service();
+        on_exit service.stop();
+        foreach string ns in ("", "ns-1") {
+            PineconeVectorStore store = RequestLimitsTest::getStore(service, ns);
+            foreach hash<auto> i in ({"1": (1,), "1000": (1000,), "1001": (1000, 1), "2500": (1000, 1000, 500)}
+                .pairIterator()) {
+                list<hash<VectorRecord>> records = RequestLimitsTest::getRecords(i.key.toInt(), {"a": 1});
+                store.upsert(records);
+                # all records in their order, each request with the namespace
+                assertEq((map $1.id, records), (foldl $1 + $2, map (map $1.id, $1.items), service.requests), i.key);
+                map assertEq(ns.val() ? ns : NOTHING, $1.body."namespace"), service.requests;
+                assertEq(i.value, RequestLimitsTest::takeCounts(service), i.key);
+            }
+            store.upsert(());
+            assertEq(0, service.requests.size());
+        }
+    }
+
+    #! Returns records whose upsert request has exactly the given size
+    private static list<hash<VectorRecord>> getSizedRecords(int n, int size, string ns) {
+        list<hash<VectorRecord>> rv = RequestLimitsTest::getRecords(n, {"t": ""});
+        int base = make_json((ns.val() ? {"namespace": ns} : {}) + {
+            "vectors": map ("id": $1.id, "values": $1.vector, "metadata": $1.payload), rv,
+        }).size();
+        int each = (size - base) / n;
+        # characters of two bytes, so that bytes are counted and not characters
+        for (int i = 0; i < n; ++i) {
+            rv[i].payload = {
+                "t": strmul("é", each / 2) + strmul("x", each % 2 + (i ? 0 : (size - base) % n)),
+            };
+        }
+        return rv;
+    }
+
+    testUpsertSize() {
+        LimitedService service();
+        on_exit service.stop();
+        int max = PineconeVectorStore::MaxUpsertSize;
+        foreach string ns in ("", "ns-1") {
+            PineconeVectorStore store = RequestLimitsTest::getStore(service, ns);
+            foreach int n in (1, 3) {
+                store.upsert(RequestLimitsTest::getSizedRecords(n, max, ns));
+                assertEq(max, service.requests[0].size);
+                assertEq((n,), RequestLimitsTest::takeCounts(service));
+            }
+            store.upsert(RequestLimitsTest::getSizedRecords(3, max + 1, ns));
+            assertEq((2, 1), RequestLimitsTest::takeCounts(service));
+
+            # as many records as fit in each request
+            store.upsert(RequestLimitsTest::getSizedRecords(10, max * 12 / 5, ns));
+            assertEq((4, 4, 2), RequestLimitsTest::takeCounts(service));
+        }
+    }
+
+    testLargeRecord() {
+        LimitedService service();
+        on_exit service.stop();
+        PineconeVectorStore store = RequestLimitsTest::getStore(service);
+        list<hash<VectorRecord>> records = RequestLimitsTest::getRecords(1200)
+            + RequestLimitsTest::getSizedRecords(1, PineconeVectorStore::MaxUpsertSize + 1, "");
+        records[1200].id = "id-x";
+        hash<ExceptionInfo> ex = getError(sub () { store.upsert(records); });
+        assertEq("PINECONE-VECTOR-STORE-ERROR", ex.err);
+        assertRegex("\"id-x\".*no records were sent", ex.desc);
+        assertEq(0, service.requests.size());
+    }
+
+    testUpsertError() {
+        LimitedService service();
+        on_exit service.stop();
+        PineconeVectorStore store = RequestLimitsTest::getStore(service);
+        foreach hash<auto> i in ({"1": 0, "2": 1000, "3": 2000}.pairIterator()) {
+            service.fail = i.key.toInt();
+            hash<ExceptionInfo> ex = getError(sub () { store.upsert(RequestLimitsTest::getRecords(2500)); });
+            # the error of the request, and what is stored
+            assertEq("REST-RESPONSE-ERROR", ex.err);
+            assertEq(400, ex.arg.status_code);
+            assertEq(i.value, ex.arg.done);
+            assertRegex(sprintf("request %s of 3 to /vectors/upsert; %d of 2500 records were confirmed", i.key,
+                i.value), ex.desc);
+            assertEq(service.fail, RequestLimitsTest::takeCounts(service).size());
+        }
+        # the error of a single request is given as it is
+        service.fail = 1;
+        hash<ExceptionInfo> ex = getError(sub () { store.upsert(RequestLimitsTest::getRecords(2)); });
+        assertEq("REST-RESPONSE-ERROR", ex.err);
+        assertNRegex("records", ex.desc);
+        assertFalse(get_exception_arg_hash(ex.arg).hasKey("done"));
+    }
+
+    testUpsertRetry() {
+        # large records before and after small ones, so that the requests have different numbers of records
+        list<hash<VectorRecord>> records = RequestLimitsTest::getRecords(1100);
+        foreach int i in ((0, 1, 2, 1098, 1099)) {
+            records[i].payload = {"t": strmul("x", 900000)};
+        }
+        list<string> ids = map $1.id, records;
+        foreach bool applied in ((False, True)) {
+            foreach hash<auto> i in ({"1": 0, "2": 2, "3": 1002}.pairIterator()) {
+                LimitedService service();
+                on_exit service.stop();
+                PineconeVectorStore store = RequestLimitsTest::getStore(service);
+                service.fail = i.key.toInt();
+                service.fail_applied = applied;
+                hash<ExceptionInfo> ex = getError(sub () { store.upsert(records); });
+                string label = sprintf("request %s, applied: %y", i.key, applied);
+                assertEq(i.value, ex.arg.done, label);
+                int failed = service.requests.last().items.size();
+                assertEq(i.value + (applied ? failed : 0), service.stored.size(), label);
+                # what is confirmed is stored
+                assertEq((), (select ids, $# < ex.arg.done && !service.stored{$1}) ?? (), label);
+
+                service.fail = 0;
+                store.upsert(records[ex.arg.done .. records.size() - 1]);
+                assertEq(sort(ids), sort(keys service.stored), label);
+                # only the records of the failed request can have been stored twice
+                assertEq(applied ? ids[i.value .. i.value + failed - 1] : (),
+                    (select ids, service.stored{$1} != 1) ?? (), label);
+            }
+        }
+    }
+
+    testDeleteRetry() {
+        list<hash<VectorRecord>> records = RequestLimitsTest::getRecords(2600);
+        # other records in the list's order, which stay
+        list<string> ids = map $1.id, records, $1.id !~ /7$/;
+        foreach bool applied in ((False, True)) {
+            LimitedService service();
+            on_exit service.stop();
+            PineconeVectorStore store = RequestLimitsTest::getStore(service);
+            store.upsert(records);
+            service.requests = ();
+            service.fail = 2;
+            service.fail_applied = applied;
+            hash<ExceptionInfo> ex = getError(sub () { store.deleteByIds(ids); });
+            assertEq(1000, ex.arg.done);
+            assertEq(2600 - (applied ? 2000 : 1000), service.stored.size());
+
+            service.fail = 0;
+            store.deleteByIds(ids[ex.arg.done .. ids.size() - 1]);
+            assertEq((map $1.id, records, $1.id =~ /7$/), keys service.stored);
+        }
+    }
+
+    testNullPayload() {
+        LimitedService service();
+        on_exit service.stop();
+        PineconeVectorStore store = RequestLimitsTest::getStore(service);
+        store.upsert((
+            <VectorRecord>{"id": "a", "vector": (1.0,), "payload": {
+                "none": NOTHING, "null": NULL, "zero": 0, "no": False, "empty": "", "tags": ("x", "y"),
+            }},
+            <VectorRecord>{"id": "b", "vector": (1.0,), "payload": {"none": NOTHING}},
+            <VectorRecord>{"id": "c", "vector": (1.0,)},
+        ));
+        assertEq(({"zero": 0, "no": False, "empty": "", "tags": ("x", "y")}, {}, {}),
+            (map $1.metadata, service.requests[0].items));
+    }
+
+    testDelete() {
+        LimitedService service();
+        on_exit service.stop();
+        PineconeVectorStore store = RequestLimitsTest::getStore(service, "ns-1");
+        foreach hash<auto> i in ({"1000": (1000,), "1001": (1000, 1), "2000": (1000, 1000)}.pairIterator()) {
+            list<string> ids = map "id-" + $1, xrange(i.key.toInt());
+            store.deleteByIds(ids);
+            assertEq(ids, (foldl $1 + $2, map $1.items, service.requests), i.key);
+            map assertEq("ns-1", $1.body."namespace"), service.requests;
+            assertEq(i.value, RequestLimitsTest::takeCounts(service), i.key);
+        }
+        store.deleteByIds(());
+        assertEq(0, service.requests.size());
+
+        service.fail = 2;
+        hash<ExceptionInfo> ex = getError(sub () { store.deleteByIds(map "id-" + $1, xrange(2500)); });
+        assertEq("REST-RESPONSE-ERROR", ex.err);
+        assertEq(1000, ex.arg.done);
+        assertEq((1000, 1000), RequestLimitsTest::takeCounts(service));
+    }
+}

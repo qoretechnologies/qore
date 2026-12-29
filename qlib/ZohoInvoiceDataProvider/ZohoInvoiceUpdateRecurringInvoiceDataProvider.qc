@@ -77,7 +77,7 @@ public class ZohoInvoiceUpdateRecurringInvoiceDataProvider inherits ZohoInvoiceD
 
     #! Returns the request type
     private *AbstractDataProviderType getRequestTypeImpl() {
-        return new ZohoInvoiceCreateRecurringInvoiceRequestDataType();
+        return new ZohoInvoiceUpdateRecurringInvoiceRequestDataType();
     }
 
     #! Returns the response type
@@ -87,11 +87,11 @@ public class ZohoInvoiceUpdateRecurringInvoiceDataProvider inherits ZohoInvoiceD
 
     #! Makes a request and returns the response
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        string id = request_options.recurring_invoice_id ?? recurring_invoice_id;
-        if (!id) {
-            throw "ZOHOINVOICE-ERROR", "recurring_invoice_id is required for update operation";
-        }
-        hash<auto> response = doPut(sprintf("/recurringinvoices/%s", id), req);
+        string org_id = getRequiredOrganizationId(getOrganizationIdFromReq(\req));
+        string id = getPathId("recurring_invoice_id",
+            (remove req.recurring_invoice_id) ?? request_options.recurring_invoice_id ?? recurring_invoice_id,
+            "update");
+        hash<auto> response = doPut("/recurringinvoices/" + id, req, org_id);
         return response.recurring_invoice;
     }
 

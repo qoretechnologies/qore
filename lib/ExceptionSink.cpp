@@ -39,6 +39,7 @@
 
 #include <charconv>
 #include <cstdlib>
+#include <optional>
 
 // Read once per report so a running host can adjust its next report without changing a report in progress.
 static unsigned exception_report_limit() {
@@ -47,6 +48,89 @@ static unsigned exception_report_limit() {
     unsigned limit;
     auto result = std::from_chars(text.data(), text.data() + text.size(), limit);
     return result.ec == std::errc{} && result.ptr == text.data() + text.size() && limit ? limit : 10;
+}
+
+unsigned qore_es_private::countStackLimit() const {
+    unsigned rv = 0;
+    for (const QoreException* e = head; e; e = e->next) {
+        rv = qore_add_stack_failures(rv, e->countStackLimit());
+    }
+    return rv;
+}
+
+unsigned qore_es_private::dropStackLimit(unsigned keep, QoreException*& note) {
+    unsigned rv = 0;
+    QoreException* prev = nullptr;
+    for (QoreException* e = head; e;) {
+        QoreException* next = e->next;
+        if (!e->dropped && (keep || !e->stack_limit)) {
+            if (keep) {
+                --keep;
+            }
+            prev = e;
+            e = next;
+            continue;
+        }
+        rv = qore_add_stack_failures(rv, e->countStackLimit());
+        (prev ? prev->next : head) = next;
+        if (tail == e) {
+            tail = prev;
+        }
+        if (!externally_managed) {
+            assert(count);
+            --count;
+            inc_active_exceptions(-1);
+        }
+        e->next = nullptr;
+        if (e->dropped && !note) {
+            // its number is in the returned one
+            e->stack_failures = 0;
+            note = e;
+        } else {
+            e->del(nullptr);
+        }
+        e = next;
+    }
+    syncPending();
+    return rv;
+}
+
+void qore_exit_block_merge(ExceptionSink& xsink, ExceptionSink& block_xsink) {
+    qore_es_private* es = qore_es_private::get(xsink);
+    // the exceptions themselves are counted, as a sink that is managed outside of Qore keeps no number of them
+    unsigned kept = 0;
+    bool noted = false;
+    for (const QoreException* e = es->head; e; e = e->next) {
+        if (e->dropped) {
+            noted = true;
+        } else if (kept < QORE_EXIT_BLOCK_STACK_KEPT) {
+            ++kept;
+        }
+    }
+    // the exceptions of the exit block for which there is room are kept, the first ones first; one exception, the last
+    // of the chain, gives the number of all others of the stack limit
+    QoreException* note = nullptr;
+    unsigned dropped = noted ? es->dropStackLimit(UINT_MAX, note) : 0;
+    dropped = qore_add_stack_failures(dropped,
+        qore_es_private::get(block_xsink)->dropStackLimit(QORE_EXIT_BLOCK_STACK_KEPT - kept, note));
+    xsink.assimilate(block_xsink);
+    if (!dropped) {
+        assert(!note);
+        return;
+    }
+    if (note) {
+        es->insert(note);
+    } else {
+        xsink.raiseException("STACK-LIMIT-EXCEEDED", new QoreStringNode);
+        note = es->tail;
+        note->stack_limit = true;
+    }
+    QoreStringNode* desc = new QoreStringNodeMaker("the stack size limit was exceeded %u more time%s in exit blocks "
+        "(on_exit, on_success, or on_error); these exceptions are not reported one by one", dropped,
+        dropped == 1 ? "" : "s");
+    note->desc.discard(nullptr);
+    note->desc = desc;
+    note->dropped = dropped;
 }
 
 void qore_es_private::assimilate(qore_es_private& xs) {
@@ -246,6 +330,58 @@ void ExceptionSink::handleExceptions() {
     }
 }
 
+void qore_es_private::releaseExceptions(QoreException* e, ExceptionSink& xs) {
+    assert(e);
+    // count the chain this release starts with; the working sink xs is empty here (the caller's sink on the first
+    // turn, emptied by catchException() on the next)
+    unsigned starting_chain = 0;
+    for (QoreException* c = e; c; c = c->next) {
+        ++starting_chain;
+    }
+    // the release state is kept on the thread, so a destructor that re-enters the release (by clearing another sink)
+    // shares one budget with this release and the total counted recursion stays bounded (a chain that keeps raising
+    // ends at the cap; nested releases whose count returns are bounded by the stack-depth check); a nested release
+    // counts its starting chain against the limit while it runs
+    QoreExceptionReleaseScope scope(starting_chain, xs.priv);
+    // only the outermost release holds the recorder of the classes left out and reports the summary
+    std::optional<QoreDestructorSkipHelper> skip;
+    if (scope.outermost()) {
+        skip.emplace();
+    }
+    while (true) {
+        // a thread exit raised by a destructor is dropped with the sink; xs is empty here
+        e->del(&xs);
+        if (!xs.isException()) {
+            break;
+        }
+        // report this turn's exceptions and detach them; the cancel helper of each destructor that runs next reads
+        // the thread's latched limits (set from the number seen at once) and leaves out the Qore destructors that
+        // are not part of a library module once the soft limit is passed, every Qore destructor once the hard cap is
+        // reached, so the loop always ends
+        const unsigned n = xs.priv->count;
+        qore_exception_sink_ops ops(&xs);
+        ops.defaultExceptionHandler(ops.getException());
+        e = ops.catchException();
+        scope.addFinished(n);
+    }
+    // the outermost release reports the summaries once, after the released exceptions; each summary is raised into a
+    // local sink whose destructor reports it through the same handler (ExceptionSink::handleExceptions()) and then
+    // releases it, so the order is the exceptions first and the summary last
+    if (scope.outermost()) {
+        if (skip && skip->count()) {
+            ExceptionSink sxs;
+            skip->raise(QORE_EXCEPTION_RELEASE_MAX, &sxs);
+        }
+        if (scope.hitHardCap()) {
+            ExceptionSink hxs;
+            hxs.raiseException("EXCEPTION-RELEASE-ERROR", "the release of an exception raised at least %d "
+                "exceptions, one after the other, and was ended at its hard limit; the destructors of Qore code "
+                "were left out so that the release could end, and the members and private data of the objects were "
+                "released", scope.peak());
+        }
+    }
+}
+
 void ExceptionSink::handleWarnings() {
     if (priv->head) {
         qore_exception_sink_ops(this).defaultWarningHandler(priv->head);
@@ -288,7 +424,10 @@ void ExceptionSink::clear() {
         QoreException* e = priv->head;
         priv->head = priv->tail = nullptr;
         priv->syncPending();
-        e->del(&xs);
+        // released in a loop, not by recursion, so that destructors raising exceptions cannot overflow the stack;
+        // xs, allocated above before the chain was detached, is the working sink (reused each turn) and keeps
+        // clear() from starting the teardown without the memory it needs (qore_es_private::releaseExceptions())
+        qore_es_private::releaseExceptions(e, xs);
     }
     assert(!priv->count);
     priv->thread_exit = false;
@@ -706,6 +845,15 @@ void qore_set_last_exception_host_origin(ExceptionSink& xsink, bool host_origin)
         e = e->next;
     }
     e->host_origin = host_origin;
+}
+
+void qore_raise_exception_values(ExceptionSink& xsink, QoreValue err, QoreValue desc, QoreValue arg) {
+    QoreExceptionValueHolder err_holder(err);
+    // the constructor releases the description and the argument if it fails
+    QoreException* e = new QoreException("", desc, arg);
+    e->err.discard(nullptr);
+    e->err = err_holder.release();
+    qore_exception_sink_ops(xsink).raiseException(e);
 }
 
 QoreHashNode* qore_exception_take_raw_info(ExceptionSink& xsink) {

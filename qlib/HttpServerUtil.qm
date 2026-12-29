@@ -42,7 +42,7 @@
 %allow-weak-references
 
 module HttpServerUtil {
-    version = "1.22";
+    version = "1.26";
     desc = "HttpServerUtil class definition";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -517,6 +517,29 @@ class MyHandler inherits AbstractHttpRequestHandler {
     See @subpage httpserverutil_relnotes "HttpServerUtil Module Release Notes" for the changes in each version.
 */
 /** @page httpserverutil_relnotes HttpServerUtil Module Release Notes
+
+    @section httputil1_26 HttpServerUtil 1.26
+    - the internal cleanup that takes a lock also completes in a thread that is canceled
+      (<a href="https://github.com/qoretechnologies/qore/issues/10170">issue 10170</a>)
+    - internal support for the memory limit of the request bodies that HttpServerAsyncIo 1.22 reads
+    - the maximum request body size limits the whole body that an
+      @ref HttpServer::AbstractStreamRequest "AbstractStreamRequest" reads over HTTP/2 and HTTP/3, as over HTTP/1.1; an
+      interactive stream has no limit for its whole data (see
+      @ref HttpServer::HttpListenerOptionInfo::max_request_body_size "max_request_body_size")
+      (<a href="https://github.com/qoretechnologies/qore/issues/10147">issue 10147</a>)
+
+    @section httputil1_25 HttpServerUtil 1.25
+    - @ref HttpServer::StreamResponseProducer::start() "StreamResponseProducer::start()" takes an optional call at the
+      end of the producer, and resets the response's stream if no thread can be started
+
+    @section httputil1_24 HttpServerUtil 1.24
+    - new listener option @ref HttpServer::HttpListenerOptionInfo::max_connection_handler_threads
+      "max_connection_handler_threads"; its default is @ref HttpServer::DefaultMaxConnectionHandlerThreads
+      "DefaultMaxConnectionHandlerThreads"
+
+    @section httputil1_23 HttpServerUtil 1.23
+    - an @ref HttpServer::AbstractHttpSocketHandlerInterface "AbstractHttpSocketHandlerInterface" object can be deleted
+      while other threads end its connections; before, the deletion could raise \c LOCK-ERROR
 
     @section httputil1_22 HttpServerUtil 1.22
     - SSL certificate and private key location error messages in @ref HttpServer::http_get_ssl_objects()
@@ -1928,7 +1951,13 @@ public hashdecl HttpListenerOptionInfo {
         which is @ref HttpServer::DefaultMaxRequestBodySize "DefaultMaxRequestBodySize" for the bodies that the
         server reads into memory if none is set.
 
-        A handler that reads the request body as a stream (see
+        A body read as a stream by a stream request (@ref HttpServer::AbstractStreamRequest "AbstractStreamRequest",
+        such as the stream handlers of REST methods and DataStream handlers) has the same limit for the whole body with
+        every protocol version, but not an interactive HTTP/2 or HTTP/3 stream (see
+        @ref HttpServer::AbstractStreamRequest::wantsInteractiveStreaming() "wantsInteractiveStreaming()"), of which
+        only the data that the server buffers is limited.
+
+        Another handler that reads the request body as a stream (see
         @ref HttpServer::AbstractHttpRequestHandler::wantsBodyStreaming() "wantsBodyStreaming()") enforces the limit on
         the total body size itself using \c cx."header-info".max_request_body_size, which holds the effective limit of
         the listener for every request; for such a handler, the server applies this value only to the data that it
@@ -2084,6 +2113,14 @@ public hashdecl HttpListenerOptionInfo {
         @since HttpServerUtil 1.19
     */
     *timeout request_body_timeout;
+
+    #! The most requests of one HTTP/2 or HTTP/3 connection that have a handler thread at a time; 0 = no limit
+    /** The next requests of the connection wait until another one ends.  Without a value, the \c
+        max_connection_handler_threads option of the server applies; see @ref httpserverasyncio_connection_threads
+
+        @since HttpServerUtil 1.24
+    */
+    *int max_connection_handler_threads;
 
     #! If True, skip bind/listen (for QUIC listeners that use a separate UDP socket)
     /** @since HttpServer 1.6
@@ -3624,10 +3661,10 @@ string sub http_mask_host_header_value(string val) {
 /** The user information of a URL starts after the \c "//" of its authority and ends at the last \c "@" before the
     end of the authority.  In free text, such as the value of a header that is not a URL header, the end of a URL is not
     known, and a password can hold white space, quotes, angle brackets, \c "?", \c "#" and \c "@", so the text after
-    each \c "//" (also \c "\\\\", \c "/\\" and \c "\\/", which some clients take for \c "//") up to the last \c "@" before
-    the next \c "/", \c "\\", carriage return or line feed is replaced with \c "<masked>".  As a URL parser takes any
+    each \c "//" (also <tt>\\\\</tt>, <tt>/\\</tt> and <tt>\\/</tt>, which some clients take for \c "//") up to the last \c "@" before
+    the next \c "/", <tt>\\</tt>, carriage return or line feed is replaced with \c "<masked>".  As a URL parser takes any
     number of slashes or backslashes (also none) after a special scheme (\c http, \c https, \c ws, \c wss, \c ftp)
-    for the start of the authority, the text after such a scheme and one or no \c "/" or \c "\\" is masked in the same
+    for the start of the authority, the text after such a scheme and one or no \c "/" or <tt>\\</tt> is masked in the same
     way (\c "http:user:password@host", \c "http:/user:password@host").  Text between a \c "//" and a later \c "@" on
     the same line is masked too when it is not a URL: a value is masked rather than given when it cannot be told from
     user information.
@@ -3955,6 +3992,15 @@ public class HttpListenerInterface inherits AbstractLogger {
     /** @since HttpServerUtil 1.19
     */
     *int getRequestBodyTimeout() {
+        return NOTHING;
+    }
+
+    #! Returns the most requests of one HTTP/2 or HTTP/3 connection that have a handler thread at a time
+    /** @return the listener's own value (0 = no limit), or nothing if the value of the server applies
+
+        @since HttpServerUtil 1.24
+    */
+    *int getMaxConnectionHandlerThreads() {
         return NOTHING;
     }
 
@@ -6663,6 +6709,10 @@ public class AbstractStreamRequest {
         On HTTP/1.x (half-duplex) this method has no effect; the legacy recv-all-then-send model is
         always used.
 
+        The maximum request body size (\c max_request_body_size) limits the whole body in the recv-all-then-send
+        model; an interactive stream can receive operations for as long as it is open, so only its data that the
+        server buffers ahead of the handler is limited.
+
         @return @ref True "True" to drive an interactive bidirectional stream on HTTP/2 or HTTP/3,
         @ref False "False" (the default) to use the legacy recv-all-then-send model
 
@@ -6749,6 +6799,15 @@ public class AbstractStreamRequest {
             # response in progress must cancel the stream in both directions instead (see
             # handleInteractiveStream()).
             int sid = raw_cx."header-info".stream_id;
+            # the maximum size of the whole body, as for HTTP/1.x: the I/O layer limits only the data that it buffers
+            # ahead of this thread (qore#10147)
+            int max_body = raw_cx."header-info".max_request_body_size ?? 0;
+            # the size of the parts received; a body whose size is known to exceed the maximum is refused before any of
+            # it is given to the handler
+            int body_size = 0;
+            int content_length = max_body > 0
+                ? (http_parse_content_length(http_get_field(raw_hdr, "content-length")) ?? 0)
+                : 0;
             if (raw_cx."header-info".http3) {
                 int session_id = raw_cx."header-info".session_id;
                 # Locally-captured abort flag flipped by the body_cancel closure
@@ -6771,6 +6830,7 @@ public class AbstractStreamRequest {
                 });
                 on_exit setBodyCancel(NOTHING);
                 try {
+                    AbstractStreamRequest::checkStreamedBodySize(content_length, max_body, "3");
                     while (True) {
                         *binary chunk;
                         try {
@@ -6793,6 +6853,8 @@ public class AbstractStreamRequest {
                             }
                             break;
                         }
+                        body_size += chunk.size();
+                        AbstractStreamRequest::checkStreamedBodySize(body_size, max_body, "3");
                         recv({"data": chunk});
                         if (hasRecvError()) {
                             # Reset this stream — remaining DATA frames must be discarded
@@ -6812,28 +6874,40 @@ public class AbstractStreamRequest {
                 }
                 # NOTE: cleanupQuicStream is called by the controller's on_exit handler
             } else {
-                # HTTP/2: drive inbound DATA frames through register_body_queue.
+                # HTTP/2: drive inbound DATA frames through open_body_queue (server-owned Queue, qore#9767)
+                # or fall back to register_body_queue for custom targets.
                 # The I/O thread drains frames into the Queue (NOTHING sentinel
                 # = END_STREAM); the handler thread never touches the H2 session.
-                *code<nothing(Queue)> register_body_queue
-                    = raw_cx."header-info".register_body_queue;
-                if (!register_body_queue) {
-                    throw "HTTP2-BODY-STREAMING-ERROR",
-                        sprintf("body_streaming dispatch missing register_body_queue "
-                            "closure for stream %d", sid);
+                AbstractStreamRequest::checkStreamedBodySize(content_length, max_body, "2");
+                Queue body_queue;
+                *code<nothing(string, string)> cancel_body_queue;
+                if (*code<Queue(*int)> open_body_queue = raw_cx."header-info".open_body_queue) {
+                    body_queue = open_body_queue();
+                    cancel_body_queue = raw_cx."header-info".cancel_body_queue;
+                } else {
+                    *code<nothing(Queue)> register_body_queue
+                        = raw_cx."header-info".register_body_queue;
+                    if (!register_body_queue) {
+                        throw "HTTP2-BODY-STREAMING-ERROR",
+                            sprintf("body_streaming dispatch missing register_body_queue "
+                                "closure for stream %d", sid);
+                    }
+                    body_queue = new Queue(-1);
+                    register_body_queue(body_queue);
                 }
-                Queue body_queue(-1);
-                register_body_queue(body_queue);
                 # Allow another thread to abort this body read by calling the
                 # registered cancel closure (e.g. a service stop deciding to
-                # interrupt an in-flight request).  Queue::setError() is
-                # thread-safe: the next body_queue.get() raises an exception
-                # with the supplied error name and any further pushes from the
-                # I/O thread silently no-op (see qore_queue_private), so the
-                # cancellation is race-free against the I/O thread.
+                # interrupt an in-flight request).  For a server-owned registered
+                # Queue, cancel_body_queue ends the read with the server's own
+                # authority so sandboxed handlers can cancel their own stream
+                # read without calling Queue::setError() directly (qore#9767).
                 setBodyCancel(sub () {
-                    body_queue.setError("STREAM-ABORTED",
-                        sprintf("inbound HTTP/2 body read cancelled on stream %d", sid));
+                    string desc = sprintf("inbound HTTP/2 body read cancelled on stream %d", sid);
+                    if (cancel_body_queue) {
+                        cancel_body_queue("STREAM-ABORTED", desc);
+                    } else {
+                        body_queue.setError("STREAM-ABORTED", desc);
+                    }
                 });
                 on_exit setBodyCancel(NOTHING);
                 while (True) {
@@ -6864,6 +6938,8 @@ public class AbstractStreamRequest {
                         # NOTHING sentinel → END_STREAM
                         break;
                     }
+                    body_size += chunk.size();
+                    AbstractStreamRequest::checkStreamedBodySize(body_size, max_body, "2");
                     recv({"data": chunk});
                     if (hasRecvError()) {
                         break;
@@ -6942,6 +7018,20 @@ public class AbstractStreamRequest {
             resp.hdr.Connection = "close";
         }
         return resp;
+    }
+
+    #! Checks the size of a body that an HTTP/2 or HTTP/3 request sends as a stream (qore#10147)
+    /** @param size the size of the body received so far, or as the request declares it
+        @param max_body the maximum size of the body; \c 0 for no limit
+        @param version the HTTP version, for the error
+
+        @throw HTTP-BODY-TOO-LARGE the body exceeds the maximum size; the server answers this error with HTTP 413
+    */
+    private:internal static checkStreamedBodySize(int size, int max_body, string version) {
+        if (max_body > 0 && size > max_body) {
+            throw "HTTP-BODY-TOO-LARGE", sprintf("HTTP/%s request body size %d exceeds maximum allowed body size %d",
+                version, size, max_body);
+        }
     }
 
     #! called to create the response hash with optional chunked streaming setup
@@ -7080,18 +7170,25 @@ public class AbstractStreamRequest {
         }
         io_wake();
 
-        # set up inbound DATA delivery: HTTP/2 registers a Queue the I/O thread fills (NOTHING
-        # sentinel = END_STREAM); HTTP/3 reads directly from the per-stream CV-driven QUIC reader
+        # set up inbound DATA delivery: HTTP/2 uses open_body_queue (server-owned Queue, qore#9767)
+        # or falls back to register_body_queue (NOTHING sentinel = END_STREAM); HTTP/3 reads directly
+        # from the per-stream CV-driven QUIC reader
         Queue body_queue;
+        *code<nothing(string, string)> cancel_body_queue;
         if (!http3) {
-            *code<nothing(Queue)> register_body_queue = raw_cx."header-info".register_body_queue;
-            if (!register_body_queue) {
-                throw "INTERACTIVE-STREAM-ERROR",
-                    sprintf("interactive streaming dispatch missing register_body_queue closure "
-                        "for stream %d", sid);
+            if (*code<Queue(*int)> open_body_queue = raw_cx."header-info".open_body_queue) {
+                body_queue = open_body_queue();
+                cancel_body_queue = raw_cx."header-info".cancel_body_queue;
+            } else {
+                *code<nothing(Queue)> register_body_queue = raw_cx."header-info".register_body_queue;
+                if (!register_body_queue) {
+                    throw "INTERACTIVE-STREAM-ERROR",
+                        sprintf("interactive streaming dispatch missing register_body_queue closure "
+                            "for stream %d", sid);
+                }
+                body_queue = new Queue(-1);
+                register_body_queue(body_queue);
             }
-            body_queue = new Queue(-1);
-            register_body_queue(body_queue);
         }
 
         # allow another thread (e.g. a service stop) to abort the inbound read
@@ -7103,8 +7200,12 @@ public class AbstractStreamRequest {
             });
         } else {
             setBodyCancel(sub () {
-                body_queue.setError("STREAM-ABORTED",
-                    sprintf("inbound interactive read cancelled on stream %d", sid));
+                string desc = sprintf("inbound interactive read cancelled on stream %d", sid);
+                if (cancel_body_queue) {
+                    cancel_body_queue("STREAM-ABORTED", desc);
+                } else {
+                    body_queue.setError("STREAM-ABORTED", desc);
+                }
             });
         }
         on_exit setBodyCancel(NOTHING);
@@ -7485,6 +7586,17 @@ public const StreamStallTimeout = 30m;
 */
 public const DefaultStreamSendMinRate = 1024;
 
+#! The default for the most requests of one HTTP/2 or HTTP/3 connection that have a handler thread at a time
+/** It is above the 100 streams that a client can have open at a time, so that a connection reaches it only if handlers
+    run on after their streams have ended (see @ref httpserverasyncio_connection_threads).
+
+    @see @ref HttpServer::HttpListenerOptionInfo::max_connection_handler_threads
+    "HttpListenerOptionInfo::max_connection_handler_threads"
+
+    @since HttpServerUtil 1.24
+*/
+public const DefaultMaxConnectionHandlerThreads = 128;
+
 #! The default minimum rate in bytes per second at which a client must send a request body
 /** @see @ref HttpServer::HttpListenerOptionInfo::request_body_min_rate "HttpListenerOptionInfo::request_body_min_rate"
 
@@ -7685,6 +7797,171 @@ public class RequestBodyBound {
 
 #! The most bytes of a request body that are collected before a thread handles the request
 public const DeferredRequestBodySize = 1024 * 1024;
+
+#! The memory of the HTTP/1.x request bodies that are collected without a thread
+/** A body counts with its whole size from its first part until a thread has its request, unless it is complete with its
+    first part: then it is not counted, as it takes no other memory than any request that waits for a thread
+*/
+public class PendingRequestBodies {
+    public {
+        #! the most bytes of all bodies together
+        const MaxSize = 64 * 1024 * 1024;
+
+        #! True if there was no room for a body, until the room of another one is released
+        bool full = False;
+    }
+
+    private:internal {
+        Mutex lck();
+        Condition none();
+        int size = 0;
+    }
+
+    #! Reserves the room for a body; returns @ref False if there is none
+    bool reserve(int bytes) {
+        AutoLock al(lck);
+        if (size + bytes > MaxSize) {
+            full = True;
+            return False;
+        }
+        size += bytes;
+        return True;
+    }
+
+    #! Releases the room of a body
+    release(int bytes) {
+        AutoLock al(lck);
+        size -= bytes;
+        full = False;
+        if (!size) {
+            none.broadcast();
+        }
+    }
+
+    #! Waits until no room is reserved, for the given time at most; returns the bytes that are still reserved
+    int wait(timeout max_wait) {
+        int end = clock_get_monotonic_us() / 1000 + max_wait;
+        AutoLock al(lck);
+        while (size) {
+            int rest = end - clock_get_monotonic_us() / 1000;
+            if (rest <= 0) {
+                break;
+            }
+            none.wait(lck, rest);
+        }
+        return size;
+    }
+}
+
+#! An HTTP/1.x request body that is collected without a thread
+/** Only a body that is not complete with its first part has one.  The parts are appended in place, so that a body that
+    arrives in many small parts is not copied for each of them.  Only one thread uses it at a time: the I/O callbacks of
+    the connection, then the thread that has the request.
+*/
+public class PendingRequestBody {
+    private:internal {
+        #! the part of the body that has arrived
+        binary body = binary();
+        #! the size of the whole body
+        int size;
+        #! the time in which the body must arrive
+        RequestBodyBound bound;
+        #! where the room of the body is reserved, until it is released
+        *PendingRequestBodies room;
+    }
+
+    #! Creates the object
+    /** @param size the size of the whole body
+        @param listener the listener of the request
+        @param start the start of the read on the monotonic clock in milliseconds
+    */
+    constructor(int size, *HttpListenerInterface listener, int start) {
+        self.size = size;
+        bound = new RequestBodyBound(PendingRequestBody::getLimits(listener).limits,
+            get_duration_milliseconds(ReadTimeout), start);
+    }
+
+    #! Releases the room of a body whose request no thread got
+    destructor() {
+        release();
+    }
+
+    #! Returns the limits for a body and the time to wait for its first part
+    static hash<auto> getLimits(*HttpListenerInterface listener) {
+        return listener
+            ? listener.getAsyncRequestBodyLimits()
+            : RequestBodyBound::getAsyncLimitInfo();
+    }
+
+    #! Reserves the room for the whole body; returns @ref False if there is none
+    bool reserve(PendingRequestBodies room) {
+        @assert(!self.room);
+        if (!room.reserve(size)) {
+            return False;
+        }
+        self.room = room;
+        return True;
+    }
+
+    #! Releases the room of the body, if it has any
+    /** Runs with the cancellation of the thread deferred: the lock is a cancellation point, and room that is not given
+        back is lost for the life of the controller
+    */
+    release() {
+        if (*PendingRequestBodies r = remove room) {
+            int bytes = size;
+            defer_thread_cancel(sub () { r.release(bytes); });
+        }
+    }
+
+    #! Returns the time to wait for the next part in milliseconds
+    int getWait() {
+        return bound.getWait();
+    }
+
+    #! Adds a part and returns the number of bytes that are missing
+    /** @throw HTTP-REQUEST-BODY-TIMEOUT the body arrives too slowly
+        @throw SOCKET-RECV-ERROR the memory for the body could not be allocated
+    */
+    int add(binary part) {
+        int old = body.size();
+        if (old) {
+            body += part;
+        } else {
+            # the first part is taken as it is, without a copy
+            body = part;
+        }
+        if (body.size() != old + part.size()) {
+            throw "SOCKET-RECV-ERROR", sprintf("the memory for an HTTP message body of %d bytes could not be allocated",
+                old + part.size());
+        }
+        bound.add(part.size());
+        return size - body.size();
+    }
+
+    #! Returns the part of the body that has arrived, which this object then no longer holds
+    binary take() {
+        binary rv = body;
+        body = binary();
+        return rv;
+    }
+
+    #! Called when the request is dispatched: the clock of the body stands until getBound()
+    dispatch() {
+        bound.pause();
+    }
+
+    #! Returns the time limits for the rest of the body, whose clock goes on now
+    /** The client is not charged for the time that the request waited for a thread and for its login
+
+        @param limits the limits of the request, whose login is known now
+    */
+    RequestBodyBound getBound(hash<auto> limits) {
+        bound.resume();
+        bound.setTotal(limits.total);
+        return bound;
+    }
+}
 
 #! The body of an HTTP/2 or HTTP/3 request that is collected before a thread handles the request
 /** The request is dispatched once, by the call that returns True: when the body is complete or has ended with an error,
@@ -8223,12 +8500,24 @@ public class StreamResponseProducer {
     #! Spawns the producer on a background thread
     /** The producer begins reading from the @c InputStream and pushing
         frames immediately after this call returns.
+
+        @param at_end called on the producer's thread when it has finished, whatever its result; not called if this
+        method raises an exception (since %HttpServerUtil 1.25)
+
+        @throw THREAD-CREATION-FAILURE no thread can be started; the response's stream is reset, as its headers were
+        submitted already (since %HttpServerUtil 1.25)
     */
-    start() {
+    start(*code<nothing()> at_end) {
         # Capture `self` in a closure reference so the object stays alive
         # for the duration of the background task.
         StreamResponseProducer me = self;
-        background sub () { me.run(); }();
+        on_error abandon();
+        background sub () {
+            on_exit if (at_end) {
+                at_end();
+            }
+            me.run();
+        }();
     }
 
     #! Blocks the caller until the producer has finished; returns any error
@@ -8266,12 +8555,19 @@ public class StreamResponseProducer {
             }
         } catch (hash<ExceptionInfo> ex) {
             error_info = ex;
+            abandon();
+        }
+    }
+
+    #! Resets the stream of a response that cannot be completed, also in a canceled thread; raises no exception
+    private abandon() {
+        defer_thread_cancel(sub () {
             try {
                 resetStream();
-            } catch (hash<ExceptionInfo> reset_ex) {
+            } catch (hash<ExceptionInfo> ex) {
                 # stream likely already closed; swallow
             }
-        }
+        });
     }
 
     #! Sends a chunk, waiting for the peer within the bound of the stream
@@ -9479,9 +9775,11 @@ public class AbstractHttpRequestHandler {
           (the listener's \c max_request_body_size, or the server's if the listener sets none); \c 0 means no
           limit, also when none is set (the default limit,
           @ref HttpServer::DefaultMaxRequestBodySize "DefaultMaxRequestBodySize", applies only to the bodies that
-          the server reads into memory).  The server does not limit the total size of a body read as a stream; the
-          handler must stop reading and reject the request (for example with HTTP 413 Content Too Large) when the
-          total exceeds this value.  The key is also set for requests with a buffered body
+          the server reads into memory).  The server does not limit the total size of a body that the handler itself
+          reads as a stream (a body that an @ref HttpServer::AbstractStreamRequest "AbstractStreamRequest" reads is
+          limited, except for an interactive stream); the handler must stop reading and reject the request (for
+          example with HTTP 413 Content Too Large) when the total exceeds this value.  The key is also set for
+          requests with a buffered body
 
         @par Complete Streaming Handler Example
         @code{.py}
@@ -9521,17 +9819,14 @@ public class AbstractHttpRequestHandler {
                             return makeResponse(413, "request body too large");
                         }
                     }
-                } else {
-                    # HTTP/2: register a Queue via the header_info closure; the
+                } else if (*code<Queue(*int)> open_body_queue = cx."header-info".open_body_queue) {
+                    # HTTP/2: obtain the server-owned Queue via open_body_queue; the
                     # I/O thread pushes binary DATA chunks and a NOTHING sentinel
                     # at END_STREAM, or a hash with "err" and "desc" keys instead
                     # of the sentinel if the body exceeds the maximum size
                     # (HTTP-BODY-TOO-LARGE) or ends before END_STREAM
                     # (HTTP-BODY-INCOMPLETE).
-                    code<nothing(Queue)> register_body_queue
-                        = cx."header-info".register_body_queue;
-                    Queue body_queue(-1);
-                    register_body_queue(body_queue);
+                    Queue body_queue = open_body_queue();
                     while (True) {
                         auto chunk;
                         try {
@@ -9632,11 +9927,11 @@ public class AbstractHttpRequestHandler {
         and by the server when a persistent connection ends.
     */
     clearPersistentThread() {
-        {
+        defer_thread_cancel(sub () {
             _persistent_mutex.lock();
             on_exit _persistent_mutex.unlock();
             remove _persistent_threads{string(gettid())};
-        }
+        });
         unregisterPersistentThread();
     }
 
@@ -10305,11 +10600,11 @@ logDebug("args: %s", getMaskedArgsLogString(cx, args));
         # only the callback that this handler registered is called, never one that another handler registered on the
         # same thread (issue #6847)
         *code c;
-        {
+        defer_thread_cancel(sub () {
             _persistent_mutex.lock();
             on_exit _persistent_mutex.unlock();
             c = remove _persistent_notifications{string(gettid())};
-        }
+        });
         if (c) {
             try {
                 c();
@@ -12666,7 +12961,8 @@ public class AbstractHttpSocketHandlerInterface {
         if (!checkServerStartCaller()) {
             return;
         }
-        AutoLock al(grant_lock);
+        Mutex grant_lock_pin = grant_lock;
+        AutoLock al(grant_lock_pin);
         server_grants{sprintf("%d", gettid())} = {"sock": sock, "handle": handle, "cx": cx};
     }
 
@@ -12679,7 +12975,8 @@ public class AbstractHttpSocketHandlerInterface {
         if (!checkServerStartCaller()) {
             return;
         }
-        AutoLock al(grant_lock);
+        Mutex grant_lock_pin = grant_lock;
+        AutoLock al(grant_lock_pin);
         remove server_grants{sprintf("%d", gettid())};
     }
 
@@ -12695,7 +12992,8 @@ public class AbstractHttpSocketHandlerInterface {
         @since HttpServerUtil 1.7
     */
     private final *hash<auto> takeServerStart(Socket sock) {
-        AutoLock al(grant_lock);
+        Mutex grant_lock_pin = grant_lock;
+        AutoLock al(grant_lock_pin);
         *hash<auto> grant = remove server_grants{sprintf("%d", gettid())};
         # == compares objects by identity: only the socket of the granted start matches
         return (grant && grant.sock == sock) ? grant : NOTHING;
@@ -12799,8 +13097,9 @@ public class AbstractHttpSocketHandlerInterface {
     */
     bool start(softstring lid, hash<auto> cx, hash<auto> hdr, Socket s) {
         {
-            m.lock();
-            on_exit m.unlock();
+            Mutex m_pin = m;
+            m_pin.lock();
+            on_exit m_pin.unlock();
             ++lh{lid};
         }
         bool externally_managed = False;
@@ -12854,8 +13153,9 @@ public class AbstractHttpSocketHandlerInterface {
     */
     stop(softstring lid) {
         {
-            m.lock();
-            on_exit m.unlock();
+            Mutex m_pin = m;
+            m_pin.lock();
+            on_exit m_pin.unlock();
             # Publish the listener-stop flag unconditionally, even when no connection has
             # incremented lh{lid} yet.  A dedicated connection can be in the window between
             # registerDedicatedSocket() (which increments the listener's dThreads WaitGroup)
@@ -12922,8 +13222,9 @@ public class AbstractHttpSocketHandlerInterface {
     private handlerStopped(softstring lid) {
         # a cancelled thread gets no lock: without the deferral the handler would be counted for good (qore#10106)
         defer_thread_cancel(sub () {
-            m.lock();
-            on_exit m.unlock();
+            Mutex m_pin = m;
+            m_pin.lock();
+            on_exit m_pin.unlock();
             if (!--lh{lid}) {
                 delete lh{lid};
                 delete lsh{lid};

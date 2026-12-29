@@ -905,6 +905,18 @@ build_component() {
 }
 
 run_main() {
+    if [ "$coordinator_scheduled" = 1 ] && [ "$planned_stale" != 1 ] \
+            && [ -n "${QORE_QCC_PLAN_TOOL:-}" ] && [ -n "$batch_bootstrap_stamp" ] \
+            && [ -n "${QORE_QCC_GRAPH_SNAPSHOT:-}" ] \
+            && verdict=$("$QORE_QCC_PLAN_TOOL" --plan-current "$context_file" "$QORE_QCC_GRAPH_SNAPSHOT" \
+                "$batch_bootstrap_stamp" "${batch_bootstrap_stamp%/*}/.qcc-incremental-plan.stamp" \
+                "$source" "$output" 2>/dev/null) && [ "$verdict" = current ]; then
+        if [ "${QORE_QCC_PREREQUISITES_READY:-0}" != 1 ]; then
+            touch "$output.stamp"
+        fi
+        exit 0
+    fi
+
     resolve_component || true
 
     # The group coordinator has already performed one group-wide currency pass

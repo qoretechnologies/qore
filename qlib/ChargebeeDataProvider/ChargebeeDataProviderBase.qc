@@ -41,6 +41,7 @@ public class ChargebeeDataProviderBase inherits DataProvider::AbstractDataProvid
                 "short_desc": "Options for creating a ChargebeeRestClientIo",
                 "type": AbstractDataProviderType::get(AutoHashType),
                 "desc": "Options for creating a `ChargebeeRestClientIo` object if one is not provided directly",
+                "sensitive_entries": SensitiveOptionEntries::ClientOptionEntries,
             },
             "api_key": <DataProviderOptionInfo>{
                 "display_name": "API key",

@@ -1,0 +1,270 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-platform: macos - HTTP connections to a listener on 127.0.0.1, a FIFO and signals
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires RestClientIo
+%requires ./ExampleProcess.qm
+%try-module json
+%define NoJson
+%endtry
+
+%exec-class OpenApiServerExampleTest
+
+#! Runs the example program examples/openapi-server.qr, with its own calls and as a server
+class OpenApiServerExampleTest inherits QUnit::Test {
+    private {
+        string example = get_script_dir() + "/../../../../examples/openapi-server.qr";
+        string url;
+    }
+
+    constructor() : QUnit::Test("OpenApiServerExampleTest", "1.0", \ARGV) {
+        addTestCase("the program's own calls", \testCalls());
+        addTestCase("a call that fails", \testFailure());
+        addTestCase("the server", \testServer());
+        addTestCase("code and schema differ", \testMistakes());
+        set_return_value(main());
+    }
+
+    #! Skips the test case if the example cannot run
+    private check() {
+%ifdef NoJson
+        testSkip("the json module is not available");
+%endif
+        if (!is_file(example)) {
+            testSkip("the example program is not available");
+        }
+    }
+
+    #! Runs a program that ends by itself; returns its exit code and output
+    private list<auto> run(string program_file) {
+        TmpDir dir();
+        ExampleProcess program(get_script_path(), program_file, "", dir.path);
+        on_exit program.end();
+        *int rc = program.wait();
+        return (rc, program.output);
+    }
+
+    #! Returns the text with a replacement; the old text must be in it
+    private string replaceIn(string text, string old, string new_text) {
+        string rv = replace(text, old, new_text);
+        assertNeq(text, rv);
+        return rv;
+    }
+
+    #! An error that is not the refusal by the client ends the program, which does not say "not sent"
+    testFailure() {
+        check();
+        string text = File::readTextFile(example);
+        TmpDir dir();
+        string program_file = dir.path + "/openapi-server.qr";
+        foreach hash<auto> i in (
+            # an error response to a normal call
+            {"old": 'client, "GET", "/orders/1"', "new": 'client, "GET", "/orders/2"', "error": "REST-RESPONSE-ERROR"},
+            # no connection
+            {"old": 'call("the shop has it"', "new": "server.stop();\ncall(\"the shop has it\"", "error": "ERROR"},
+            {"old": '{"region": "Mars", "amount": 120});', "new": '{"region": "EU", "amount": 120});',
+                "stop": True, "error": "ERROR"},
+            # a request that the client sends, and a response that does not fit the schema
+            {"old": '{"region": "Mars", "amount": 120});', "new": '{"region": "EU", "amount": 120});',
+                "id": True, "error": "SCHEMA-VALIDATION-ERROR"},
+        ) {
+            string changed = replaceIn(text, i.old, i.new);
+            if (i.stop) {
+                changed = replaceIn(changed, "call(\"a region that", "server.stop();\ncall(\"a region that");
+            }
+            if (i.id) {
+                # the server gives the second order an ID that only the client's schema refuses
+                changed = replaceIn(changed, "OpenApi3Loader::fromString(schema)",
+                    "OpenApi3Loader::fromString(make_json(server_api))");
+                changed = replaceIn(changed, "RestHandler handler(", "hash<auto> server_api = make_schema();\n"
+                    "server_api.paths.\"/orders\".post.responses.\"201\".content.\"application/json\".schema =\n"
+                    "    {\"type\": \"object\"};\nRestHandler handler(");
+                changed = replaceIn(changed, "makeResponse(201, orders{id})",
+                    "makeResponse(201, orders{id} + (id == 2 ? {\"id\": \"two\"} : {}))");
+            }
+            File f();
+            f.open2(program_file, O_CREAT | O_WRONLY | O_TRUNC);
+            f.write(changed);
+            f.close();
+            list<auto> l = run(program_file);
+            assertTrue(l[0] > 0, l[1]);
+            assertRegex("(?s)unhandled QORE .*" + i.error, l[1]);
+            assertFalse(l[1] =~ /not sent/, l[1]);
+        }
+    }
+
+    testCalls() {
+        check();
+        list<auto> l = run(example);
+        string output = l[1];
+        assertEq(0, l[0], output);
+        list<string> parts = output.split("\n\n");
+        assertEq(6, parts.size(), output);
+        assertRegex("^the shop listens on http://127\\.0\\.0\\.1:[1-9][0-9]*$", parts[0]);
+
+        # a good order is stored
+        string order = '{"id":1,"region":"EU","amount":120}';
+        assertEq(('    POST /orders {"region":"EU","amount":120}', "    201 " + order), parts[1].split("\n")[1..]);
+        assertEq(("    GET /orders/1", "    200 " + order), parts[2].split("\n")[1..]);
+
+        assertEq(("    GET /orders", "    200 [" + order + "]"), parts[3].split("\n")[1..]);
+
+        # the client does not send what the schema does not allow
+        list<string> lines = parts[4].split("\n");
+        assertEq('    POST /orders {"region":"Mars","amount":120}', lines[1]);
+        assertRegex('^    not sent: SCHEMA-VALIDATION-ERROR: Parameter "region" .*\["EU", "US"\]', lines[2]);
+
+        # and the server refuses it
+        lines = parts[5].split("\n");
+        assertEq('    POST /orders {"region":"EU","amount":0}', lines[1]);
+        assertRegex('^    400 SCHEMA-VALIDATION-ERROR: Parameter "amount" .* too small', lines[2]);
+    }
+
+    #! Makes a request with a new connection; returns the status code and the body
+    private list<auto> call(string method, string path, *string body) {
+        HTTPClient client({"url": url, "timeout": 20s});
+        # error replies are returned like the others
+        client.setErrorPassthru(True);
+        hash<auto> h = client.send(body, method, path, {
+            "Accept": "application/json",
+            "Content-Type": "application/json",
+            "Connection": "close",
+        }, True);
+        return (h.status_code, h.body);
+    }
+
+    #! Starts a program as a server on a free port and gets its URL
+    private ExampleProcess start(string program_file, string dir) {
+        ExampleProcess program(get_script_path(), program_file, "0", dir);
+        on_error program.end();
+        *string line = program.waitFor("^the shop listens on http://127");
+        if (!line) {
+            fail(program.output);
+        }
+        url = (line =~ x/(http:\S+)/)[0];
+        return program;
+    }
+
+    #! Starts a copy of the example with a change
+    private ExampleProcess startChanged(string dir, string old, string new_text) {
+        string file = dir + "/openapi-server.qr";
+        File f();
+        f.open2(file, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(replaceIn(File::readTextFile(example), old, new_text));
+        f.close();
+        return start(file, dir);
+    }
+
+    #! What happens when code and schema differ
+    testMistakes() {
+        check();
+        string order = '{"region": "EU", "amount": 120}';
+        {
+            # the code returns a field that the schema does not have
+            TmpDir dir();
+            ExampleProcess program = startChanged(dir.path, "makeResponse(201, orders{id})",
+                "makeResponse(201, orders{id} + {\"currency\": \"EUR\"})");
+            on_exit program.end();
+            list<auto> l = call("POST", "/orders", order);
+            assertEq(500, l[0]);
+            assertRegex('Property \\?"currency\\?" is not valid', l[1]);
+            # the code has run: the order is stored
+            assertEq((200, '{"id":1,"region":"EU","amount":120}'), call("GET", "/orders/1"));
+        }
+
+        # both changes are made at the end of the class for one order
+        string end = "        return RestHandler::makeResponse(200, order);\n    }\n";
+        {
+            # a method that is only in the schema
+            TmpDir dir();
+            ExampleProcess program = startChanged(dir.path, end, end + "
+    /** @REST DELETE /orders/{id}
+        @SCHEMA
+        @summary Deletes an order
+        @params
+        - P id (int): the number of the order
+        @ENDSCHEMA
+    */
+");
+            on_exit program.end();
+            assertEq(201, call("POST", "/orders", order)[0]);
+            list<auto> l = call("DELETE", "/orders/1");
+            assertEq(405, l[0]);
+            assertRegex("OrderClass::del\\(\\)", l[1]);
+        }
+        {
+            # a method that is only in the code
+            TmpDir dir();
+            ExampleProcess program = startChanged(dir.path, end, end + "
+    hash<HttpHandlerResponseInfo> del(hash<auto> cx, *hash<auto> ah) {
+        printf(\"called\\n\");
+        return RestHandler::makeResponse(204);
+    }
+");
+            on_exit program.end();
+            assertEq(201, call("POST", "/orders", order)[0]);
+            assertEq(405, call("DELETE", "/orders/1")[0]);
+            # a client with the schema does not send it
+            RestClientIo client({"url": url, "openapi3": url + "/openapi.json", "timeout": 20s});
+            assertThrows("INVALID-METHOD", \client.restDoRequest(), ("DELETE", "/orders/1"));
+            program.end();
+            assertFalse(program.output =~ /called/, program.output);
+        }
+        {
+            # a path that is only in the code
+            TmpDir dir();
+            ExampleProcess program = startChanged(dir.path, "handler.addClass(new OrdersClass());",
+                "handler.addClass(new OrdersClass());\nhandler.addClass(new OrderClass({}));");
+            on_exit program.end();
+            assertEq(400, call("GET", "/order")[0]);
+        }
+    }
+
+    testServer() {
+        check();
+        TmpDir dir();
+        ExampleProcess program = start(example, dir.path);
+        on_exit program.end();
+
+        # the schema is generated from the comments, and has the limits that the program adds
+        hash<auto> schema = parse_json(call("GET", "/openapi.json")[1]);
+        assertEq("The shop", schema.info.title);
+        assertEq(("/orders", "/orders/{id}"), sort(keys schema.paths));
+        assertEq(("get", "post"), sort(keys schema.paths."/orders"));
+        assertEq(("get",), keys schema.paths."/orders/{id}");
+        hash<auto> properties =
+            schema.paths."/orders".post.requestBody.content."application/json".schema.properties;
+        assertEq(("EU", "US"), properties.region."enum");
+        assertEq(1, properties.amount.minimum);
+
+        string order = '{"id":1,"region":"US","amount":1}';
+        assertEq((404, '"404 Not Found: class \"orders\" has no subclass \"1\" for HTTP method \"GET\""'),
+            call("GET", "/orders/1"));
+        assertEq((201, order), call("POST", "/orders", '{"region": "US", "amount": 1}'));
+        assertEq((200, order), call("GET", "/orders/1"));
+
+        # what does not fit the schema, and what it is refused for
+        foreach hash<auto> i in (
+            {"body": '{"region": "Mars", "amount": 1}', "error": "enumerated values"},
+            {"body": '{"region": "EU", "amount": 0}', "error": "too small"},
+            {"body": '{"region": "EU", "amount": "1"}', "error": "invalid type"},
+            {"body": '{"region": "EU"}', "error": "missing required properties"},
+            {"body": '{"region": "EU", "amount": 1, "id": 7}', "error": "\"id\""},
+            {"body": '{', "error": "DESERIALIZATION-ERROR"},
+        ) {
+            list<auto> l = call("POST", "/orders", i.body);
+            assertEq(400, l[0], i.body);
+            assertRegex(i.error, l[1], i.body);
+        }
+        assertEq((200, "[" + order + "]"), call("GET", "/orders"));
+        # a method of a path, and a path, that the schema does not have
+        assertEq(405, call("PUT", "/orders", '{"region": "EU", "amount": 1}')[0]);
+        assertEq(405, call("DELETE", "/orders/1")[0]);
+        assertEq(400, call("GET", "/stats")[0]);
+        assertEq(404, call("GET", "/orders/2")[0], "a refused order is not stored");
+    }
+}

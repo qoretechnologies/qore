@@ -395,6 +395,14 @@
           "source": "Jina Embeddings V5 Text Small",
           "message": "Jina Embeddings V5 Text Small"
         },
+        "app.SmluYUFp.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.bW9kZWw.allowed-value.c3RyaW5nOmppbmEtZW1iZWRkaW5ncy12NS4xLW9tbmktc21hbGw.display_name": {
+          "source": "Jina Embeddings V5.1 Omni Small",
+          "message": "Jina Embeddings V5.1 Omni Small"
+        },
+        "app.SmluYUFp.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.bW9kZWw.allowed-value.c3RyaW5nOmppbmEtZW1iZWRkaW5ncy12NS4xLW9tbmktbmFubw.display_name": {
+          "source": "Jina Embeddings V5.1 Omni Nano",
+          "message": "Jina Embeddings V5.1 Omni Nano"
+        },
         "app.SmluYUFp.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.bW9kZWw.allowed-value.c3RyaW5nOmppbmEtZW1iZWRkaW5ncy12NS1vbW5pLXNtYWxs.display_name": {
           "source": "Jina Embeddings V5 Omni Small",
           "message": "Jina Embeddings V5 Omni Small"
@@ -470,6 +478,66 @@
         "app.SmluYUFp.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.aW5wdXQ.union.T3BlbkFwaTNVbmlvbkRhdGFUeXBlOnN0cmluZ3xUZXh0RG9jfGxpc3Q8c3RyaW5nfFRleHREb2M-I2NiMWRlOGEyNTU1M2JjYmIwZDZmMzAyYWIwNjUxYzYwYTA3ZGNkNzAwOTdkZTFkZTFiYTY0OTIwMjMwYWVhM2U.union.TGlzdERhdGFUeXBlOmxpc3Q8c3RyaW5nfFRleHREb2M-IzM5OWZmMzhiMzIzNzA2NTM2YWQzYTgzZTVmMjgwOGJhMzE4ODJiN2RjNGRlODU4OTVmMTkwNTQyYTcwOTRlY2Q.union.VGV4dERvYyM0MmRkN2E1Nzg5ZWZlNzdlYTYzYWIwZTQ2NWNmZWRhNzk1YTExZTc1MTY1YWZlNTRjMTZkYzNkNTBiODQ0NzBl.field.dGV4dA.desc": {
           "source": "Text content to process.",
           "message": "처리할 텍스트 콘텐츠."
+        },
+        "app.SmluYUFp.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.aW5wdXQ.union.T3BlbkFwaTNVbmlvbkRhdGFUeXBlOnN0cmluZ3xUZXh0RG9jfEltYWdlRG9jfFBERkRvY3xsaXN0PHN0cmluZ3xUZXh0RG9jfEltYWdlRG9jPiM1YmRmNjNlNzBiMTQyYWZlYTk2MWM0MGUzMmViMzg4NTdhMDIwMjQ3OTc2MjliZDVhNTk2OTkzMjUyMTg1ZGUw.union.VGV4dERvYyM0MmRkN2E1Nzg5ZWZlNzdlYTYzYWIwZTQ2NWNmZWRhNzk1YTExZTc1MTY1YWZlNTRjMTZkYzNkNTBiODQ0NzBl.field.dGV4dA.display_name": {
+          "source": "Text",
+          "message": "텍스트"
+        },
+        "app.SmluYUFp.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.aW5wdXQ.union.T3BlbkFwaTNVbmlvbkRhdGFUeXBlOnN0cmluZ3xUZXh0RG9jfEltYWdlRG9jfFBERkRvY3xsaXN0PHN0cmluZ3xUZXh0RG9jfEltYWdlRG9jPiM1YmRmNjNlNzBiMTQyYWZlYTk2MWM0MGUzMmViMzg4NTdhMDIwMjQ3OTc2MjliZDVhNTk2OTkzMjUyMTg1ZGUw.union.VGV4dERvYyM0MmRkN2E1Nzg5ZWZlNzdlYTYzYWIwZTQ2NWNmZWRhNzk1YTExZTc1MTY1YWZlNTRjMTZkYzNkNTBiODQ0NzBl.field.dGV4dA.short_desc": {
+          "source": "Text content to process",
+          "message": "처리할 텍스트 콘텐츠"
+        },
+        "app.SmluYUFp.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.aW5wdXQ.union.T3BlbkFwaTNVbmlvbkRhdGFUeXBlOnN0cmluZ3xUZXh0RG9jfEltYWdlRG9jfFBERkRvY3xsaXN0PHN0cmluZ3xUZXh0RG9jfEltYWdlRG9jPiM1YmRmNjNlNzBiMTQyYWZlYTk2MWM0MGUzMmViMzg4NTdhMDIwMjQ3OTc2MjliZDVhNTk2OTkzMjUyMTg1ZGUw.union.VGV4dERvYyM0MmRkN2E1Nzg5ZWZlNzdlYTYzYWIwZTQ2NWNmZWRhNzk1YTExZTc1MTY1YWZlNTRjMTZkYzNkNTBiODQ0NzBl.field.dGV4dA.desc": {
+          "source": "Text content to process.",
+          "message": "처리할 텍스트 콘텐츠."
+        },
+        "app.SmluYUFp.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.aW5wdXQ.union.T3BlbkFwaTNVbmlvbkRhdGFUeXBlOnN0cmluZ3xUZXh0RG9jfEltYWdlRG9jfFBERkRvY3xsaXN0PHN0cmluZ3xUZXh0RG9jfEltYWdlRG9jPiM1YmRmNjNlNzBiMTQyYWZlYTk2MWM0MGUzMmViMzg4NTdhMDIwMjQ3OTc2MjliZDVhNTk2OTkzMjUyMTg1ZGUw.union.SW1hZ2VEb2MjNjgyNmU3YzllZjBjMTBhMGZhZjIwM2VlNWNhMTlhOTE2MDMzODIzOTk0ZWY1MTU3ZGNlNGYwMTMwZjZjM2Y1Nw.field.aW1hZ2U.display_name": {
+          "source": "Image",
+          "message": "이미지"
+        },
+        "app.SmluYUFp.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.aW5wdXQ.union.T3BlbkFwaTNVbmlvbkRhdGFUeXBlOnN0cmluZ3xUZXh0RG9jfEltYWdlRG9jfFBERkRvY3xsaXN0PHN0cmluZ3xUZXh0RG9jfEltYWdlRG9jPiM1YmRmNjNlNzBiMTQyYWZlYTk2MWM0MGUzMmViMzg4NTdhMDIwMjQ3OTc2MjliZDVhNTk2OTkzMjUyMTg1ZGUw.union.SW1hZ2VEb2MjNjgyNmU3YzllZjBjMTBhMGZhZjIwM2VlNWNhMTlhOTE2MDMzODIzOTk0ZWY1MTU3ZGNlNGYwMTMwZjZjM2Y1Nw.field.aW1hZ2U.short_desc": {
+          "source": "Image as a URL or base64-encoded string",
+          "message": "URL 또는 base64 인코딩된 문자열로 표현된 이미지"
+        },
+        "app.SmluYUFp.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.aW5wdXQ.union.T3BlbkFwaTNVbmlvbkRhdGFUeXBlOnN0cmluZ3xUZXh0RG9jfEltYWdlRG9jfFBERkRvY3xsaXN0PHN0cmluZ3xUZXh0RG9jfEltYWdlRG9jPiM1YmRmNjNlNzBiMTQyYWZlYTk2MWM0MGUzMmViMzg4NTdhMDIwMjQ3OTc2MjliZDVhNTk2OTkzMjUyMTg1ZGUw.union.SW1hZ2VEb2MjNjgyNmU3YzllZjBjMTBhMGZhZjIwM2VlNWNhMTlhOTE2MDMzODIzOTk0ZWY1MTU3ZGNlNGYwMTMwZjZjM2Y1Nw.field.aW1hZ2U.desc": {
+          "source": "Image as a URL or base64-encoded string.",
+          "message": "URL 또는 base64 인코딩된 문자열로 표현된 이미지."
+        },
+        "app.SmluYUFp.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.aW5wdXQ.union.T3BlbkFwaTNVbmlvbkRhdGFUeXBlOnN0cmluZ3xUZXh0RG9jfEltYWdlRG9jfFBERkRvY3xsaXN0PHN0cmluZ3xUZXh0RG9jfEltYWdlRG9jPiM1YmRmNjNlNzBiMTQyYWZlYTk2MWM0MGUzMmViMzg4NTdhMDIwMjQ3OTc2MjliZDVhNTk2OTkzMjUyMTg1ZGUw.union.UERGRG9jIzUzODFiMTUxZjA2YThmMDdiY2I4ZTJkOTJjNjJmMGFhNzgwMjc4NjA5NzUwMDVhZTQzNDM0YjllZGQzNzRhNjg.field.cGRm.display_name": {
+          "source": "PDF",
+          "message": "PDF"
+        },
+        "app.SmluYUFp.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.aW5wdXQ.union.T3BlbkFwaTNVbmlvbkRhdGFUeXBlOnN0cmluZ3xUZXh0RG9jfEltYWdlRG9jfFBERkRvY3xsaXN0PHN0cmluZ3xUZXh0RG9jfEltYWdlRG9jPiM1YmRmNjNlNzBiMTQyYWZlYTk2MWM0MGUzMmViMzg4NTdhMDIwMjQ3OTc2MjliZDVhNTk2OTkzMjUyMTg1ZGUw.union.UERGRG9jIzUzODFiMTUxZjA2YThmMDdiY2I4ZTJkOTJjNjJmMGFhNzgwMjc4NjA5NzUwMDVhZTQzNDM0YjllZGQzNzRhNjg.field.cGRm.short_desc": {
+          "source": "PDF as a URL or base64-encoded string",
+          "message": "URL 또는 base64 인코딩된 문자열로 제공되는 PDF"
+        },
+        "app.SmluYUFp.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.aW5wdXQ.union.T3BlbkFwaTNVbmlvbkRhdGFUeXBlOnN0cmluZ3xUZXh0RG9jfEltYWdlRG9jfFBERkRvY3xsaXN0PHN0cmluZ3xUZXh0RG9jfEltYWdlRG9jPiM1YmRmNjNlNzBiMTQyYWZlYTk2MWM0MGUzMmViMzg4NTdhMDIwMjQ3OTc2MjliZDVhNTk2OTkzMjUyMTg1ZGUw.union.UERGRG9jIzUzODFiMTUxZjA2YThmMDdiY2I4ZTJkOTJjNjJmMGFhNzgwMjc4NjA5NzUwMDVhZTQzNDM0YjllZGQzNzRhNjg.field.cGRm.desc": {
+          "source": "PDF as a URL or base64-encoded string.",
+          "message": "URL 또는 base64 인코딩된 문자열로 제공되는 PDF."
+        },
+        "app.SmluYUFp.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.aW5wdXQ.union.T3BlbkFwaTNVbmlvbkRhdGFUeXBlOnN0cmluZ3xUZXh0RG9jfEltYWdlRG9jfFBERkRvY3xsaXN0PHN0cmluZ3xUZXh0RG9jfEltYWdlRG9jPiM1YmRmNjNlNzBiMTQyYWZlYTk2MWM0MGUzMmViMzg4NTdhMDIwMjQ3OTc2MjliZDVhNTk2OTkzMjUyMTg1ZGUw.union.TGlzdERhdGFUeXBlOmxpc3Q8c3RyaW5nfFRleHREb2N8SW1hZ2VEb2M-IzgxOTc5OTkxZDU3YWFlMzI1NDIyNmU0NWE1ZTEyMWU5OGNkMDY4N2RhYjJlMGEzMDg4MmQ5ZDkyMjg2NzNjNmQ.union.VGV4dERvYyM0MmRkN2E1Nzg5ZWZlNzdlYTYzYWIwZTQ2NWNmZWRhNzk1YTExZTc1MTY1YWZlNTRjMTZkYzNkNTBiODQ0NzBl.field.dGV4dA.display_name": {
+          "source": "Text",
+          "message": "텍스트"
+        },
+        "app.SmluYUFp.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.aW5wdXQ.union.T3BlbkFwaTNVbmlvbkRhdGFUeXBlOnN0cmluZ3xUZXh0RG9jfEltYWdlRG9jfFBERkRvY3xsaXN0PHN0cmluZ3xUZXh0RG9jfEltYWdlRG9jPiM1YmRmNjNlNzBiMTQyYWZlYTk2MWM0MGUzMmViMzg4NTdhMDIwMjQ3OTc2MjliZDVhNTk2OTkzMjUyMTg1ZGUw.union.TGlzdERhdGFUeXBlOmxpc3Q8c3RyaW5nfFRleHREb2N8SW1hZ2VEb2M-IzgxOTc5OTkxZDU3YWFlMzI1NDIyNmU0NWE1ZTEyMWU5OGNkMDY4N2RhYjJlMGEzMDg4MmQ5ZDkyMjg2NzNjNmQ.union.VGV4dERvYyM0MmRkN2E1Nzg5ZWZlNzdlYTYzYWIwZTQ2NWNmZWRhNzk1YTExZTc1MTY1YWZlNTRjMTZkYzNkNTBiODQ0NzBl.field.dGV4dA.short_desc": {
+          "source": "Text content to process",
+          "message": "처리할 텍스트 콘텐츠"
+        },
+        "app.SmluYUFp.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.aW5wdXQ.union.T3BlbkFwaTNVbmlvbkRhdGFUeXBlOnN0cmluZ3xUZXh0RG9jfEltYWdlRG9jfFBERkRvY3xsaXN0PHN0cmluZ3xUZXh0RG9jfEltYWdlRG9jPiM1YmRmNjNlNzBiMTQyYWZlYTk2MWM0MGUzMmViMzg4NTdhMDIwMjQ3OTc2MjliZDVhNTk2OTkzMjUyMTg1ZGUw.union.TGlzdERhdGFUeXBlOmxpc3Q8c3RyaW5nfFRleHREb2N8SW1hZ2VEb2M-IzgxOTc5OTkxZDU3YWFlMzI1NDIyNmU0NWE1ZTEyMWU5OGNkMDY4N2RhYjJlMGEzMDg4MmQ5ZDkyMjg2NzNjNmQ.union.VGV4dERvYyM0MmRkN2E1Nzg5ZWZlNzdlYTYzYWIwZTQ2NWNmZWRhNzk1YTExZTc1MTY1YWZlNTRjMTZkYzNkNTBiODQ0NzBl.field.dGV4dA.desc": {
+          "source": "Text content to process.",
+          "message": "처리할 텍스트 콘텐츠."
+        },
+        "app.SmluYUFp.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.aW5wdXQ.union.T3BlbkFwaTNVbmlvbkRhdGFUeXBlOnN0cmluZ3xUZXh0RG9jfEltYWdlRG9jfFBERkRvY3xsaXN0PHN0cmluZ3xUZXh0RG9jfEltYWdlRG9jPiM1YmRmNjNlNzBiMTQyYWZlYTk2MWM0MGUzMmViMzg4NTdhMDIwMjQ3OTc2MjliZDVhNTk2OTkzMjUyMTg1ZGUw.union.TGlzdERhdGFUeXBlOmxpc3Q8c3RyaW5nfFRleHREb2N8SW1hZ2VEb2M-IzgxOTc5OTkxZDU3YWFlMzI1NDIyNmU0NWE1ZTEyMWU5OGNkMDY4N2RhYjJlMGEzMDg4MmQ5ZDkyMjg2NzNjNmQ.union.SW1hZ2VEb2MjNjgyNmU3YzllZjBjMTBhMGZhZjIwM2VlNWNhMTlhOTE2MDMzODIzOTk0ZWY1MTU3ZGNlNGYwMTMwZjZjM2Y1Nw.field.aW1hZ2U.display_name": {
+          "source": "Image",
+          "message": "이미지"
+        },
+        "app.SmluYUFp.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.aW5wdXQ.union.T3BlbkFwaTNVbmlvbkRhdGFUeXBlOnN0cmluZ3xUZXh0RG9jfEltYWdlRG9jfFBERkRvY3xsaXN0PHN0cmluZ3xUZXh0RG9jfEltYWdlRG9jPiM1YmRmNjNlNzBiMTQyYWZlYTk2MWM0MGUzMmViMzg4NTdhMDIwMjQ3OTc2MjliZDVhNTk2OTkzMjUyMTg1ZGUw.union.TGlzdERhdGFUeXBlOmxpc3Q8c3RyaW5nfFRleHREb2N8SW1hZ2VEb2M-IzgxOTc5OTkxZDU3YWFlMzI1NDIyNmU0NWE1ZTEyMWU5OGNkMDY4N2RhYjJlMGEzMDg4MmQ5ZDkyMjg2NzNjNmQ.union.SW1hZ2VEb2MjNjgyNmU3YzllZjBjMTBhMGZhZjIwM2VlNWNhMTlhOTE2MDMzODIzOTk0ZWY1MTU3ZGNlNGYwMTMwZjZjM2Y1Nw.field.aW1hZ2U.short_desc": {
+          "source": "Image as a URL or base64-encoded string",
+          "message": "URL 또는 base64 인코딩된 문자열로 표현된 이미지"
+        },
+        "app.SmluYUFp.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.aW5wdXQ.union.T3BlbkFwaTNVbmlvbkRhdGFUeXBlOnN0cmluZ3xUZXh0RG9jfEltYWdlRG9jfFBERkRvY3xsaXN0PHN0cmluZ3xUZXh0RG9jfEltYWdlRG9jPiM1YmRmNjNlNzBiMTQyYWZlYTk2MWM0MGUzMmViMzg4NTdhMDIwMjQ3OTc2MjliZDVhNTk2OTkzMjUyMTg1ZGUw.union.TGlzdERhdGFUeXBlOmxpc3Q8c3RyaW5nfFRleHREb2N8SW1hZ2VEb2M-IzgxOTc5OTkxZDU3YWFlMzI1NDIyNmU0NWE1ZTEyMWU5OGNkMDY4N2RhYjJlMGEzMDg4MmQ5ZDkyMjg2NzNjNmQ.union.SW1hZ2VEb2MjNjgyNmU3YzllZjBjMTBhMGZhZjIwM2VlNWNhMTlhOTE2MDMzODIzOTk0ZWY1MTU3ZGNlNGYwMTMwZjZjM2Y1Nw.field.aW1hZ2U.desc": {
+          "source": "Image as a URL or base64-encoded string.",
+          "message": "URL 또는 base64 인코딩된 문자열로 표현된 이미지."
         },
         "app.SmluYUFp.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.aW5wdXQ.union.T3BlbkFwaTNVbmlvbkRhdGFUeXBlOnN0cmluZ3xUZXh0RG9jfEltYWdlRG9jfFZpZGVvRG9jfEF1ZGlvRG9jfFBERkRvY3xsaXN0PHN0cmluZ3xUZXh0RG9jfEltYWdlRG9jfFZpZGVvRG9jfEF1ZGlvRG9jfE1lcmdlZENvbnRlbnRHcm91cD4jNDUxNDUyMWU0ZDkwOTA3MmZkYTdmNTk5MThiYjkzYWE4OWY3YWEwODQyY2MxYTE3MDExZGJiYTA1NjI4ODgxZA.union.VGV4dERvYyM0MmRkN2E1Nzg5ZWZlNzdlYTYzYWIwZTQ2NWNmZWRhNzk1YTExZTc1MTY1YWZlNTRjMTZkYzNkNTBiODQ0NzBl.field.dGV4dA.display_name": {
           "source": "Text",
@@ -638,66 +706,6 @@
         "app.SmluYUFp.type.YWN0aW9uOlkzSmxZWFJsTFdWdFltVmtaR2x1WjNNOkF1ZGlvRG9jI2Y5Y2M0MjRjNTM1ZGVkMGQzZDlhMWU2ODFkODEyMjBlYjU1NDlmYzcyZjAxZjQwMWQ2MTI0OGJkMjJjNjRmOTA.field.YXVkaW8.desc": {
           "source": "Audio as a URL or base64-encoded string.",
           "message": "URL 또는 base64 인코딩된 문자열로 된 오디오."
-        },
-        "app.SmluYUFp.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.aW5wdXQ.union.T3BlbkFwaTNVbmlvbkRhdGFUeXBlOnN0cmluZ3xUZXh0RG9jfEltYWdlRG9jfFBERkRvY3xsaXN0PHN0cmluZ3xUZXh0RG9jfEltYWdlRG9jPiM1YmRmNjNlNzBiMTQyYWZlYTk2MWM0MGUzMmViMzg4NTdhMDIwMjQ3OTc2MjliZDVhNTk2OTkzMjUyMTg1ZGUw.union.VGV4dERvYyM0MmRkN2E1Nzg5ZWZlNzdlYTYzYWIwZTQ2NWNmZWRhNzk1YTExZTc1MTY1YWZlNTRjMTZkYzNkNTBiODQ0NzBl.field.dGV4dA.display_name": {
-          "source": "Text",
-          "message": "텍스트"
-        },
-        "app.SmluYUFp.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.aW5wdXQ.union.T3BlbkFwaTNVbmlvbkRhdGFUeXBlOnN0cmluZ3xUZXh0RG9jfEltYWdlRG9jfFBERkRvY3xsaXN0PHN0cmluZ3xUZXh0RG9jfEltYWdlRG9jPiM1YmRmNjNlNzBiMTQyYWZlYTk2MWM0MGUzMmViMzg4NTdhMDIwMjQ3OTc2MjliZDVhNTk2OTkzMjUyMTg1ZGUw.union.VGV4dERvYyM0MmRkN2E1Nzg5ZWZlNzdlYTYzYWIwZTQ2NWNmZWRhNzk1YTExZTc1MTY1YWZlNTRjMTZkYzNkNTBiODQ0NzBl.field.dGV4dA.short_desc": {
-          "source": "Text content to process",
-          "message": "처리할 텍스트 콘텐츠"
-        },
-        "app.SmluYUFp.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.aW5wdXQ.union.T3BlbkFwaTNVbmlvbkRhdGFUeXBlOnN0cmluZ3xUZXh0RG9jfEltYWdlRG9jfFBERkRvY3xsaXN0PHN0cmluZ3xUZXh0RG9jfEltYWdlRG9jPiM1YmRmNjNlNzBiMTQyYWZlYTk2MWM0MGUzMmViMzg4NTdhMDIwMjQ3OTc2MjliZDVhNTk2OTkzMjUyMTg1ZGUw.union.VGV4dERvYyM0MmRkN2E1Nzg5ZWZlNzdlYTYzYWIwZTQ2NWNmZWRhNzk1YTExZTc1MTY1YWZlNTRjMTZkYzNkNTBiODQ0NzBl.field.dGV4dA.desc": {
-          "source": "Text content to process.",
-          "message": "처리할 텍스트 콘텐츠."
-        },
-        "app.SmluYUFp.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.aW5wdXQ.union.T3BlbkFwaTNVbmlvbkRhdGFUeXBlOnN0cmluZ3xUZXh0RG9jfEltYWdlRG9jfFBERkRvY3xsaXN0PHN0cmluZ3xUZXh0RG9jfEltYWdlRG9jPiM1YmRmNjNlNzBiMTQyYWZlYTk2MWM0MGUzMmViMzg4NTdhMDIwMjQ3OTc2MjliZDVhNTk2OTkzMjUyMTg1ZGUw.union.SW1hZ2VEb2MjNjgyNmU3YzllZjBjMTBhMGZhZjIwM2VlNWNhMTlhOTE2MDMzODIzOTk0ZWY1MTU3ZGNlNGYwMTMwZjZjM2Y1Nw.field.aW1hZ2U.display_name": {
-          "source": "Image",
-          "message": "이미지"
-        },
-        "app.SmluYUFp.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.aW5wdXQ.union.T3BlbkFwaTNVbmlvbkRhdGFUeXBlOnN0cmluZ3xUZXh0RG9jfEltYWdlRG9jfFBERkRvY3xsaXN0PHN0cmluZ3xUZXh0RG9jfEltYWdlRG9jPiM1YmRmNjNlNzBiMTQyYWZlYTk2MWM0MGUzMmViMzg4NTdhMDIwMjQ3OTc2MjliZDVhNTk2OTkzMjUyMTg1ZGUw.union.SW1hZ2VEb2MjNjgyNmU3YzllZjBjMTBhMGZhZjIwM2VlNWNhMTlhOTE2MDMzODIzOTk0ZWY1MTU3ZGNlNGYwMTMwZjZjM2Y1Nw.field.aW1hZ2U.short_desc": {
-          "source": "Image as a URL or base64-encoded string",
-          "message": "URL 또는 base64 인코딩된 문자열로 표현된 이미지"
-        },
-        "app.SmluYUFp.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.aW5wdXQ.union.T3BlbkFwaTNVbmlvbkRhdGFUeXBlOnN0cmluZ3xUZXh0RG9jfEltYWdlRG9jfFBERkRvY3xsaXN0PHN0cmluZ3xUZXh0RG9jfEltYWdlRG9jPiM1YmRmNjNlNzBiMTQyYWZlYTk2MWM0MGUzMmViMzg4NTdhMDIwMjQ3OTc2MjliZDVhNTk2OTkzMjUyMTg1ZGUw.union.SW1hZ2VEb2MjNjgyNmU3YzllZjBjMTBhMGZhZjIwM2VlNWNhMTlhOTE2MDMzODIzOTk0ZWY1MTU3ZGNlNGYwMTMwZjZjM2Y1Nw.field.aW1hZ2U.desc": {
-          "source": "Image as a URL or base64-encoded string.",
-          "message": "URL 또는 base64 인코딩된 문자열로 표현된 이미지."
-        },
-        "app.SmluYUFp.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.aW5wdXQ.union.T3BlbkFwaTNVbmlvbkRhdGFUeXBlOnN0cmluZ3xUZXh0RG9jfEltYWdlRG9jfFBERkRvY3xsaXN0PHN0cmluZ3xUZXh0RG9jfEltYWdlRG9jPiM1YmRmNjNlNzBiMTQyYWZlYTk2MWM0MGUzMmViMzg4NTdhMDIwMjQ3OTc2MjliZDVhNTk2OTkzMjUyMTg1ZGUw.union.UERGRG9jIzUzODFiMTUxZjA2YThmMDdiY2I4ZTJkOTJjNjJmMGFhNzgwMjc4NjA5NzUwMDVhZTQzNDM0YjllZGQzNzRhNjg.field.cGRm.display_name": {
-          "source": "PDF",
-          "message": "PDF"
-        },
-        "app.SmluYUFp.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.aW5wdXQ.union.T3BlbkFwaTNVbmlvbkRhdGFUeXBlOnN0cmluZ3xUZXh0RG9jfEltYWdlRG9jfFBERkRvY3xsaXN0PHN0cmluZ3xUZXh0RG9jfEltYWdlRG9jPiM1YmRmNjNlNzBiMTQyYWZlYTk2MWM0MGUzMmViMzg4NTdhMDIwMjQ3OTc2MjliZDVhNTk2OTkzMjUyMTg1ZGUw.union.UERGRG9jIzUzODFiMTUxZjA2YThmMDdiY2I4ZTJkOTJjNjJmMGFhNzgwMjc4NjA5NzUwMDVhZTQzNDM0YjllZGQzNzRhNjg.field.cGRm.short_desc": {
-          "source": "PDF as a URL or base64-encoded string",
-          "message": "URL 또는 base64 인코딩된 문자열로 제공되는 PDF"
-        },
-        "app.SmluYUFp.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.aW5wdXQ.union.T3BlbkFwaTNVbmlvbkRhdGFUeXBlOnN0cmluZ3xUZXh0RG9jfEltYWdlRG9jfFBERkRvY3xsaXN0PHN0cmluZ3xUZXh0RG9jfEltYWdlRG9jPiM1YmRmNjNlNzBiMTQyYWZlYTk2MWM0MGUzMmViMzg4NTdhMDIwMjQ3OTc2MjliZDVhNTk2OTkzMjUyMTg1ZGUw.union.UERGRG9jIzUzODFiMTUxZjA2YThmMDdiY2I4ZTJkOTJjNjJmMGFhNzgwMjc4NjA5NzUwMDVhZTQzNDM0YjllZGQzNzRhNjg.field.cGRm.desc": {
-          "source": "PDF as a URL or base64-encoded string.",
-          "message": "URL 또는 base64 인코딩된 문자열로 제공되는 PDF."
-        },
-        "app.SmluYUFp.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.aW5wdXQ.union.T3BlbkFwaTNVbmlvbkRhdGFUeXBlOnN0cmluZ3xUZXh0RG9jfEltYWdlRG9jfFBERkRvY3xsaXN0PHN0cmluZ3xUZXh0RG9jfEltYWdlRG9jPiM1YmRmNjNlNzBiMTQyYWZlYTk2MWM0MGUzMmViMzg4NTdhMDIwMjQ3OTc2MjliZDVhNTk2OTkzMjUyMTg1ZGUw.union.TGlzdERhdGFUeXBlOmxpc3Q8c3RyaW5nfFRleHREb2N8SW1hZ2VEb2M-IzgxOTc5OTkxZDU3YWFlMzI1NDIyNmU0NWE1ZTEyMWU5OGNkMDY4N2RhYjJlMGEzMDg4MmQ5ZDkyMjg2NzNjNmQ.union.VGV4dERvYyM0MmRkN2E1Nzg5ZWZlNzdlYTYzYWIwZTQ2NWNmZWRhNzk1YTExZTc1MTY1YWZlNTRjMTZkYzNkNTBiODQ0NzBl.field.dGV4dA.display_name": {
-          "source": "Text",
-          "message": "텍스트"
-        },
-        "app.SmluYUFp.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.aW5wdXQ.union.T3BlbkFwaTNVbmlvbkRhdGFUeXBlOnN0cmluZ3xUZXh0RG9jfEltYWdlRG9jfFBERkRvY3xsaXN0PHN0cmluZ3xUZXh0RG9jfEltYWdlRG9jPiM1YmRmNjNlNzBiMTQyYWZlYTk2MWM0MGUzMmViMzg4NTdhMDIwMjQ3OTc2MjliZDVhNTk2OTkzMjUyMTg1ZGUw.union.TGlzdERhdGFUeXBlOmxpc3Q8c3RyaW5nfFRleHREb2N8SW1hZ2VEb2M-IzgxOTc5OTkxZDU3YWFlMzI1NDIyNmU0NWE1ZTEyMWU5OGNkMDY4N2RhYjJlMGEzMDg4MmQ5ZDkyMjg2NzNjNmQ.union.VGV4dERvYyM0MmRkN2E1Nzg5ZWZlNzdlYTYzYWIwZTQ2NWNmZWRhNzk1YTExZTc1MTY1YWZlNTRjMTZkYzNkNTBiODQ0NzBl.field.dGV4dA.short_desc": {
-          "source": "Text content to process",
-          "message": "처리할 텍스트 콘텐츠"
-        },
-        "app.SmluYUFp.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.aW5wdXQ.union.T3BlbkFwaTNVbmlvbkRhdGFUeXBlOnN0cmluZ3xUZXh0RG9jfEltYWdlRG9jfFBERkRvY3xsaXN0PHN0cmluZ3xUZXh0RG9jfEltYWdlRG9jPiM1YmRmNjNlNzBiMTQyYWZlYTk2MWM0MGUzMmViMzg4NTdhMDIwMjQ3OTc2MjliZDVhNTk2OTkzMjUyMTg1ZGUw.union.TGlzdERhdGFUeXBlOmxpc3Q8c3RyaW5nfFRleHREb2N8SW1hZ2VEb2M-IzgxOTc5OTkxZDU3YWFlMzI1NDIyNmU0NWE1ZTEyMWU5OGNkMDY4N2RhYjJlMGEzMDg4MmQ5ZDkyMjg2NzNjNmQ.union.VGV4dERvYyM0MmRkN2E1Nzg5ZWZlNzdlYTYzYWIwZTQ2NWNmZWRhNzk1YTExZTc1MTY1YWZlNTRjMTZkYzNkNTBiODQ0NzBl.field.dGV4dA.desc": {
-          "source": "Text content to process.",
-          "message": "처리할 텍스트 콘텐츠."
-        },
-        "app.SmluYUFp.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.aW5wdXQ.union.T3BlbkFwaTNVbmlvbkRhdGFUeXBlOnN0cmluZ3xUZXh0RG9jfEltYWdlRG9jfFBERkRvY3xsaXN0PHN0cmluZ3xUZXh0RG9jfEltYWdlRG9jPiM1YmRmNjNlNzBiMTQyYWZlYTk2MWM0MGUzMmViMzg4NTdhMDIwMjQ3OTc2MjliZDVhNTk2OTkzMjUyMTg1ZGUw.union.TGlzdERhdGFUeXBlOmxpc3Q8c3RyaW5nfFRleHREb2N8SW1hZ2VEb2M-IzgxOTc5OTkxZDU3YWFlMzI1NDIyNmU0NWE1ZTEyMWU5OGNkMDY4N2RhYjJlMGEzMDg4MmQ5ZDkyMjg2NzNjNmQ.union.SW1hZ2VEb2MjNjgyNmU3YzllZjBjMTBhMGZhZjIwM2VlNWNhMTlhOTE2MDMzODIzOTk0ZWY1MTU3ZGNlNGYwMTMwZjZjM2Y1Nw.field.aW1hZ2U.display_name": {
-          "source": "Image",
-          "message": "이미지"
-        },
-        "app.SmluYUFp.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.aW5wdXQ.union.T3BlbkFwaTNVbmlvbkRhdGFUeXBlOnN0cmluZ3xUZXh0RG9jfEltYWdlRG9jfFBERkRvY3xsaXN0PHN0cmluZ3xUZXh0RG9jfEltYWdlRG9jPiM1YmRmNjNlNzBiMTQyYWZlYTk2MWM0MGUzMmViMzg4NTdhMDIwMjQ3OTc2MjliZDVhNTk2OTkzMjUyMTg1ZGUw.union.TGlzdERhdGFUeXBlOmxpc3Q8c3RyaW5nfFRleHREb2N8SW1hZ2VEb2M-IzgxOTc5OTkxZDU3YWFlMzI1NDIyNmU0NWE1ZTEyMWU5OGNkMDY4N2RhYjJlMGEzMDg4MmQ5ZDkyMjg2NzNjNmQ.union.SW1hZ2VEb2MjNjgyNmU3YzllZjBjMTBhMGZhZjIwM2VlNWNhMTlhOTE2MDMzODIzOTk0ZWY1MTU3ZGNlNGYwMTMwZjZjM2Y1Nw.field.aW1hZ2U.short_desc": {
-          "source": "Image as a URL or base64-encoded string",
-          "message": "URL 또는 base64 인코딩된 문자열로 표현된 이미지"
-        },
-        "app.SmluYUFp.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.aW5wdXQ.union.T3BlbkFwaTNVbmlvbkRhdGFUeXBlOnN0cmluZ3xUZXh0RG9jfEltYWdlRG9jfFBERkRvY3xsaXN0PHN0cmluZ3xUZXh0RG9jfEltYWdlRG9jPiM1YmRmNjNlNzBiMTQyYWZlYTk2MWM0MGUzMmViMzg4NTdhMDIwMjQ3OTc2MjliZDVhNTk2OTkzMjUyMTg1ZGUw.union.TGlzdERhdGFUeXBlOmxpc3Q8c3RyaW5nfFRleHREb2N8SW1hZ2VEb2M-IzgxOTc5OTkxZDU3YWFlMzI1NDIyNmU0NWE1ZTEyMWU5OGNkMDY4N2RhYjJlMGEzMDg4MmQ5ZDkyMjg2NzNjNmQ.union.SW1hZ2VEb2MjNjgyNmU3YzllZjBjMTBhMGZhZjIwM2VlNWNhMTlhOTE2MDMzODIzOTk0ZWY1MTU3ZGNlNGYwMTMwZjZjM2Y1Nw.field.aW1hZ2U.desc": {
-          "source": "Image as a URL or base64-encoded string.",
-          "message": "URL 또는 base64 인코딩된 문자열로 표현된 이미지."
         },
         "app.SmluYUFp.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.dGFzaw.display_name": {
           "source": "Task",

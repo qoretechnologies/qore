@@ -44,8 +44,7 @@ public class GitLabDataProvider inherits RestSchemaActions::RestSchemaActionSetD
         const TablesChildName = "tables";
 
         #! The action ID of the hand-written commit-creation action
-        /** Hand-written because GitLab's own description declares this operation with a placeholder
-            request body; see @ref GitLabDataProvider::GitLabSchema "GitLabSchema".
+        /** See @ref GitLabDataProvider::GitLabCreateCommitDataProvider "GitLabCreateCommitDataProvider".
         */
         const CreateCommitAction = "postApiV4ProjectsIdRepositoryCommits";
 
@@ -82,6 +81,7 @@ public class GitLabDataProvider inherits RestSchemaActions::RestSchemaActionSetD
                 "type": AbstractDataProviderType::get(AutoHashType),
                 "desc": "Options for the `GitLabRestClientIo` constructor; only used when a client is "
                     "created for a call",
+                "sensitive_entries": SensitiveOptionEntries::ClientOptionEntries,
             },
             "token": <DataProviderOptionInfo>{
                 "display_name": "Access token",

@@ -86,6 +86,12 @@ public:
         return acquireConnectionRefForSinkImpl(b, scheme, host, port, streaming_send, event_sink, xsink);
     }
 
+    //! Returns true if the connection manager has been shut down / retired (qore#9674)
+    DLLLOCAL bool isShutdown() const {
+        std::shared_lock<std::shared_mutex> rl(b->pool_lock_);
+        return b->shutdown_;
+    }
+
     //! Raises \c PERSISTENCE-ERROR for a client whose pinned connection is gone (qore#9677)
     DLLLOCAL static void raisePinnedClosed(ExceptionSink* xsink);
 

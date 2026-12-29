@@ -152,6 +152,11 @@ protected:
 
     DLLLOCAL QoreValue mapIterator(AbstractIteratorHelper& h, ExceptionSink* xsink) const;
 
+    //! The iterator counts the elements or leaves it to its source; see FunctionalOperator::countsElements()
+    DLLLOCAL virtual bool countsElements() const override {
+        return true;
+    }
+
     DLLLOCAL virtual FunctionalOperatorInterface* getFunctionalIteratorImpl(FunctionalValueType& value_type,
             ExceptionSink* xsink) const override;
 
@@ -267,7 +272,8 @@ protected:
 
 class QoreFunctionalMapOperator : public FunctionalOperatorInterface {
 public:
-    DLLLOCAL QoreFunctionalMapOperator(const QoreMapOperatorNode* m, FunctionalOperatorInterface* n_f) : map(m), f(n_f) {
+    DLLLOCAL QoreFunctionalMapOperator(const QoreMapOperatorNode* m, FunctionalOperatorInterface* n_f) : map(m), f(n_f),
+            counts(FunctionalOperator::mustCount(m->iterator_func)) {
     }
 
     DLLLOCAL ~QoreFunctionalMapOperator() {
@@ -284,6 +290,9 @@ protected:
     const QoreMapOperatorNode* map;
     FunctionalOperatorInterface* f;
     size_t index = 0;
+    //! counts the elements if the source does not
+    QoreElementCancelCheck cancel;
+    const bool counts;
 };
 
 #endif

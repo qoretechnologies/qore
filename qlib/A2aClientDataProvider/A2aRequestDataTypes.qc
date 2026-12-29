@@ -56,11 +56,11 @@ public class A2aMessageSendRequestDataType inherits HashDataType {
                 "display_name": "Parts",
                 "short_desc": "Message parts",
                 "desc": "List of message parts (text, file, or data).\n\n"
-                    "Each part is a hash with a `type` key:\n"
-                    "- `text`: `{\"type\": \"text\", \"text\": \"Hello\"}`\n"
-                    "- `file`: `{\"type\": \"file\", \"file\": {\"name\": \"doc.pdf\", \"uri\": \"...\"}}`\n"
-                    "- `data`: `{\"type\": \"data\", \"data\": {\"key\": \"value\"}}`",
-                "example_value": ({"type": "text", "text": "Hello, agent!"},),
+                    "Each part is a hash with a `kind` key:\n"
+                    "- `text`: `{\"kind\": \"text\", \"text\": \"Hello\"}`\n"
+                    "- `file`: `{\"kind\": \"file\", \"file\": {\"name\": \"doc.pdf\", \"uri\": \"...\"}}`\n"
+                    "- `data`: `{\"kind\": \"data\", \"data\": {\"key\": \"value\"}}`",
+                "example_value": ({"kind": "text", "text": "Hello, agent!"},),
             },
             "messageId": {
                 "type": StringOrNothingType,
@@ -247,6 +247,66 @@ public class A2aTaskResultDataType inherits HashDataType {
     }
 }
 
+#! The answer of an agent to a message: a task, or a message from an agent that answers without a task
+public class A2aMessageSendResultDataType inherits HashDataType {
+    public {
+        #! Field descriptions
+        const Fields = {
+            "kind": {
+                "type": StringType,
+                "display_name": "Kind",
+                "short_desc": "Kind of the answer",
+                "desc": "The kind of the answer: `task` or `message`",
+                "allowed_values": (
+                    <AllowedValueInfo>{
+                        "display_name": "Task",
+                        "short_desc": "The agent made a task",
+                        "desc": "The agent made a task for the message; the answer has its ID and status",
+                        "value": "task",
+                    },
+                    <AllowedValueInfo>{
+                        "display_name": "Message",
+                        "short_desc": "The agent answered with a message",
+                        "desc": "The agent answered with a message and made no task",
+                        "value": "message",
+                    },
+                ),
+            },
+            "id": A2aTaskResultDataType::Fields.id + {
+                "type": StringOrNothingType,
+                "desc": "The unique identifier of the task, if the answer is a task",
+            },
+            "status": A2aTaskResultDataType::Fields.status + {
+                "type": AutoHashOrNothingType,
+                "desc": "The current status of the task including `state` and `timestamp`, if the answer is a task",
+            },
+            "role": {
+                "type": StringOrNothingType,
+                "display_name": "Role",
+                "short_desc": "Sender of the message",
+                "desc": "The sender of the message (`agent`), if the answer is a message",
+            },
+            "parts": {
+                "type": AutoListOrNothingType,
+                "display_name": "Parts",
+                "short_desc": "Parts of the message",
+                "desc": "The parts of the message (text, files, or data), if the answer is a message",
+            },
+            "messageId": {
+                "type": StringOrNothingType,
+                "display_name": "Message ID",
+                "short_desc": "Message identifier",
+                "desc": "The unique identifier of the message, if the answer is a message",
+            },
+        } + A2aTaskResultDataType::Fields{"contextId", "history", "artifacts", "metadata"};
+    }
+
+    constructor() {
+        addQoreFields(Fields);
+        setDefaultOtherFieldType(AbstractDataProviderTypeMap."any");
+    }
+}
+
 #! A2A message send request data type constant
 public const A2aMessageSendRequestDataType = new A2aMessageSendRequestDataType();
 
@@ -258,6 +318,9 @@ public const A2aTaskCancelRequestDataType = new A2aTaskCancelRequestDataType();
 
 #! A2A agent card result data type constant
 public const A2aAgentCardResultDataType = new A2aAgentCardResultDataType();
+
+#! A2A message send result data type constant
+public const A2aMessageSendResultDataType = new A2aMessageSendResultDataType();
 
 #! A2A task result data type constant
 public const A2aTaskResultDataType = new A2aTaskResultDataType();

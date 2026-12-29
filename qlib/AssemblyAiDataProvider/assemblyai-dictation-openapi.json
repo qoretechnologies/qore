@@ -27,8 +27,8 @@
   "paths": {
     "/v1/transcribe/live": {
       "post": {
-        "summary": "Transcribe dictated audio",
-        "description": "Send a spoken utterance and receive text ready to send, together with\nthe verbatim transcript. Audio must be at most 120 seconds.\n\nCleanup runs by default. With no configuration, filler comes out,\nself-corrections resolve to what the speaker landed on, and punctuation\nand capitalization are applied. Set `llm_instruction` to ask for a\ndifferent shape instead, such as a bulleted task list or a clinical\nnote. The verbatim transcript is always returned in `text` alongside\nthe cleaned-up text in `llm_response`.\n\nThe body is `multipart/form-data` with two parts, and the `config` part\nmust arrive **before** the `audio` part. The server begins transcribing\nthe audio as it arrives and cannot start without the config, so a body\nwhose audio comes first, or that has no config part at all, is rejected\nwith `400`. Send `{}` when you have no options to set.\n\nBecause the server reads the body as it arrives, you can open the\nrequest while the user is still speaking and upload the audio as it is\ncaptured. What the user then waits for after they stop speaking is the\nlast stretch of audio rather than the whole clip. See\n[Uploading while recording](/dictation/uploading-while-recording).\n\nThis endpoint is also served at `/v1/transcribe/stream`, the path it\nshipped under. There is no unversioned alias.\n\n<Note>Dictation is a separate service from Sync, Pre-recorded, and\nStreaming STT, with its own hostname (`dictation.assemblyai.com`) and\nits own request shape. The Python SDK wraps it as `DictationTranscriber`\nin every other language, call it over HTTP. See the\n[Dictation quickstart](/dictation) for full guidance.</Note>\n",
+        "summary": "Transcribe while recording",
+        "description": "Send a spoken utterance and receive text ready to send, together with\nthe verbatim transcript. Audio must be at most 120 seconds. For a\nfinished recording of up to 20 minutes, or compressed audio, use\n[`/v1/transcribe`](https://www.assemblyai.com/docs/api-reference/dictation-api/transcribe).\n\nCleanup runs by default. With no configuration, filler comes out,\npunctuation and capitalization are applied, and self-corrections can be\nresolved to what the speaker landed on. Set `llm_instruction` to ask for a\ndifferent shape instead, such as a bulleted task list or a clinical\nnote. The verbatim transcript is always returned in `text` alongside\nthe cleaned-up text in `llm_response`.\n\nThe body is `multipart/form-data` with two parts, and the `config` part\nmust arrive **before** the `audio` part. The server begins transcribing\nthe audio as it arrives and cannot start without the config, so a body\nwhose audio comes first, or that has no config part at all, is rejected\nwith `400`. Send `{}` when you have no options to set.\n\nBecause the server reads the body as it arrives, you can open the\nrequest while the user is still speaking and upload the audio as it is\ncaptured, so the upload overlaps the recording instead of following\nit. See\n[Achieve lowest latency](https://www.assemblyai.com/docs/dictation/uploading-while-recording).\n\nThis endpoint is also served at `/v1/transcribe/stream`, the path it\nshipped under. There is no unversioned alias.\n\n<Note>Dictation is a separate service from Sync, Pre-recorded, and\nStreaming STT, with its own hostname (`dictation.assemblyai.com`) and\nits own request shape. The Python SDK wraps it as `DictationTranscriber`\nand the JavaScript SDK as `client.dictation`; in every other language,\ncall it over HTTP. See the\n[Dictation quickstart](https://www.assemblyai.com/docs/dictation) for full guidance.</Note>\n",
         "operationId": "transcribeDictation",
         "requestBody": {
           "required": true,
@@ -56,9 +56,6 @@
                       },
                       "language_codes": {
                         "type": "array",
-                        "default": [
-                          "en"
-                        ],
                         "items": {
                           "type": "string",
                           "enum": [
@@ -96,7 +93,7 @@
                             "nn"
                           ]
                         },
-                        "description": "Language or languages of the audio, as ISO language codes. A code outside this set is rejected with a `400`. Defaults to `[\"en\"]`."
+                        "description": "Language or languages of the audio, as ISO language codes. A code outside this set is rejected with a `400`. When omitted, no language steering is applied."
                       },
                       "stt_prompt": {
                         "type": "string",
@@ -113,9 +110,20 @@
                       },
                       "llm_instruction": {
                         "type": "string",
-                        "maxLength": 2048,
                         "nullable": true,
-                        "description": "Plain-English description of the shape you want the text in, which replaces the default cleanup task. Describe only the transformation: rules about output format, refusing to answer the text, and handling clean input are enforced automatically. Omitting the field, or setting it to `null`, keeps the default cleanup task, which removes filler, resolves self-corrections, and applies punctuation and capitalization."
+                        "description": "Plain-English description of the shape you want the text in, which replaces the default cleanup task. Describe only the transformation: rules about output format, refusing to answer the text, and handling clean input are enforced automatically. Omitting the field, or setting it to `null`, keeps the default cleanup task, which removes filler, applies punctuation and capitalization, and can resolve self-corrections."
+                      },
+                      "rewrite_mode": {
+                        "type": "string",
+                        "enum": [
+                          "fast",
+                          "smart"
+                        ],
+                        "default": "smart",
+                        "description": "Model tier that runs the rewrite. `smart`, the default, resolves self-corrections consistently and follows `llm_instruction` more reliably. `fast` gives a lighter cleanup at the lowest latency. Any other value is rejected with `400`."
+                      },
+                      "llm": {
+                        "$ref": "#/components/schemas/DictationLlmRequest"
                       }
                     }
                   },
@@ -196,7 +204,7 @@
             }
           },
           "400": {
-            "description": "A malformed request body uses the `error`/`error_code` shape: a missing or empty `audio` part, a missing `config` part or one sent after `audio`, or `config` that is not valid JSON. A well-formed `config` that fails validation uses the `status`/`title`/`detail` shape instead.",
+            "description": "A malformed request body, or a Dictation-specific `config` field that fails validation, uses the `error`/`error_code` shape: a missing or empty `audio` part, a missing `config` part or one sent after `audio`, or `config` that is not valid JSON. A transcription `config` field that fails validation, including an unknown field, uses the `status`/`title`/`detail` shape instead.",
             "content": {
               "application/json": {
                 "schema": {
@@ -228,11 +236,11 @@
             }
           },
           "413": {
-            "description": "The audio exceeded the size cap. On a chunked upload this can arrive mid-request rather than at the end.",
+            "description": "The audio passed 120 seconds or the size cap (`error_code: \"audio_too_large\"`). On a chunked upload this arrives mid-request, as soon as the cap is passed.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/DetailErrorResponse"
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -258,31 +266,31 @@
             }
           },
           "502": {
-            "description": "Transcription upstream unavailable. Retry once, then surface an error.",
+            "description": "Transcription upstream unavailable (`error_code: \"upstream_error\"`). Retry once, then surface an error.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/DetailErrorResponse"
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
           },
           "503": {
-            "description": "Server at capacity. Back off and retry.",
+            "description": "Server at capacity (`error_code: \"capacity_exceeded\"`). Back off and retry; no `Retry-After` header is sent.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/DetailErrorResponse"
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
           },
           "504": {
-            "description": "Transcription upstream timed out. Retry once, then surface an error.",
+            "description": "Transcription upstream timed out, the upload went silent for too long, or the request ran past its overall limit (`error_code: \"upstream_timeout\"`). Retry once, then surface an error.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/DetailErrorResponse"
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -329,9 +337,16 @@
             "nullable": true,
             "enum": [
               "timeout",
-              "error"
+              "error",
+              "truncated",
+              "prompt_not_found",
+              "context_exceeded",
+              "unsupported_param",
+              "rate_limited",
+              "invalid_request",
+              "upstream_error"
             ],
-            "description": "Set when the rewrite failed. `timeout` means the rewrite passed its 5-second internal deadline. `null` on success."
+            "description": "Set when the rewrite failed, and `null` on success. The transcription is still returned in `text`. `timeout`: the rewrite ran past its deadline. `error`: the model returned nothing usable, or an unexpected failure. `truncated`: the output hit `max_tokens` before finishing. `prompt_not_found`: your account has no saved prompt with the name in `llm.aai_prompt`. `context_exceeded`: the input is too long for the model's context window. `unsupported_param`: the model doesn't support a parameter that was sent. `rate_limited`: LLM Gateway returned `429`. `invalid_request`: LLM Gateway rejected the request with any other `4xx`. `upstream_error`: LLM Gateway returned a `5xx` or another non-`2xx` error."
           },
           "audio_duration_ms": {
             "type": "number",
@@ -356,6 +371,78 @@
             "type": "number",
             "format": "float",
             "description": "The transcription portion of `request_time_ms`, in milliseconds."
+          }
+        }
+      },
+      "DictationLlmRequest": {
+        "type": "object",
+        "description": "Your own LLM Gateway [chat completions request](https://www.assemblyai.com/docs/llm-gateway/chat-completions) for the rewrite, used instead of `llm_instruction`. Send `llm` or `llm_instruction`, not both, or the request is rejected with `400`. Put the transcript in the request in one of two ways: write `prompt` or `messages` with `{{turn}}` where the transcript goes, or set `aai_prompt` to a [saved prompt](https://www.assemblyai.com/docs/llm-gateway/saved-prompts) that contains `{{ text }}`. The model gets exactly the prompt you send, without the guardrails that apply to `llm_instruction`. Only the fields below are accepted. Field names are case-sensitive, and any other field, such as `fallbacks`, `tools`, `stream` or `transcript_id`, is rejected with `400`. If LLM Gateway rejects or fails the request, the response is still `200` and `llm_error` says why. See [Sending your own LLM request](https://www.assemblyai.com/docs/dictation/transcript-rewriting#sending-your-own-llm-request).",
+        "properties": {
+          "model": {
+            "type": "string",
+            "enum": [
+              "qwen3.5-4b-32k-fast",
+              "gemma-4-31b",
+              "gemini-3.5-flash-lite"
+            ],
+            "description": "Model that runs the rewrite. In the EU region, use `qwen3.5-4b-32k-fast` or `gemini-3.5-flash-lite`. Any other model is rejected with `400`. Without `model`, `rewrite_mode` picks one."
+          },
+          "messages": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            },
+            "description": "Chat messages, as in an LLM Gateway chat completions request. Dictation renders each message as a Jinja2 template and fills `{{turn}}` with the transcript."
+          },
+          "prompt": {
+            "type": "string",
+            "description": "A single prompt, as in an LLM Gateway chat completions request. Dictation renders it as a Jinja2 template and fills `{{turn}}` with the transcript."
+          },
+          "temperature": {
+            "type": "number",
+            "default": 0,
+            "description": "Sampling temperature. `0` unless you set it."
+          },
+          "top_p": {
+            "type": "number",
+            "description": "Nucleus sampling, as in LLM Gateway."
+          },
+          "top_k": {
+            "type": "integer",
+            "description": "Top-k sampling, as in LLM Gateway."
+          },
+          "max_tokens": {
+            "type": "integer",
+            "maximum": 8192,
+            "description": "Maximum output tokens, at most 8192. If you leave it out, Dictation sizes it from the transcript, so a prompt that expands the text may need a larger value. A rewrite that runs out of tokens returns `llm_error: \"truncated\"`."
+          },
+          "max_completion_tokens": {
+            "type": "integer",
+            "maximum": 8192,
+            "description": "Maximum completion tokens, at most 8192."
+          },
+          "response_format": {
+            "type": "object",
+            "description": "Response format, as in LLM Gateway."
+          },
+          "reasoning_effort": {
+            "type": "string",
+            "description": "Reasoning effort, as in LLM Gateway."
+          },
+          "zero_data_retention": {
+            "type": "boolean",
+            "description": "Dictation sets this to `true` on every LLM Gateway request, including ones that use `aai_prompt`, and you can't turn it off."
+          },
+          "aai_prompt": {
+            "type": "string",
+            "description": "Name of a [saved prompt](https://www.assemblyai.com/docs/llm-gateway/saved-prompts) in your account. Dictation passes the transcript as the `text` replacement, so put `{{ text }}` in the saved prompt. The model, `max_tokens` and every other setting come from the saved prompt, and the model and output limits above don't apply. Only `prompt_replacements` may accompany `aai_prompt`. Any other `llm` field, or `rewrite_mode`, is rejected with `400`."
+          },
+          "prompt_replacements": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Values for your own `{{ tag }}` placeholders in the saved prompt. Requires `aai_prompt`. Setting `text` or `transcript` is rejected with `400`: Dictation fills `text`, and LLM Gateway reserves `transcript`."
           }
         }
       },
@@ -384,13 +471,13 @@
           },
           "error_code": {
             "type": "string",
-            "description": "Machine-readable error code. This shape is only produced by the errors Dictation raises while parsing the request, so `bad_request` is the value seen in practice."
+            "description": "Machine-readable error code, such as `bad_request`, `audio_too_large`, `capacity_exceeded`, `upstream_error`, or `upstream_timeout`."
           }
         }
       },
       "DetailErrorResponse": {
         "type": "object",
-        "description": "The shape used by most errors, including auth failures (`401`), config validation failures (`400`), and unsupported audio formats (`415`).",
+        "description": "The shape used by auth failures (`401`), rate limiting (`429`), and errors from the transcription step, including transcription `config` validation failures (`400`) and unsupported audio formats (`415`).",
         "properties": {
           "status": {
             "type": "integer"

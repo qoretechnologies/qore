@@ -4,203 +4,12 @@
       "name": "Together V1",
       "source": "https://docs.together.ai/openapi.yaml",
       "output": "together-v1-openapi.json",
-      "server_url": "https://api.together.ai/v1",
+      "server_url": "https://api.together.ai",
       "json": true,
       "normalize": [
         {
-          "reason": "Together publishes string defaults for numeric and boolean fields, and contradictory scalar types for the documented boolean-or-auto train_on_inputs union. Preserve the declared numeric values and oneOf alternatives; omit invalid null string defaults. Source: https://docs.together.ai/openapi.yaml",
+          "reason": "Together publishes null defaults for strings, and contradictory scalar types for the documented boolean-or-auto train_on_inputs union. Omit the null defaults and preserve the declared oneOf alternatives. Source: https://docs.together.ai/openapi.yaml",
           "replace_values": [
-            {
-              "pointer": "#/paths/~1fine-tunes/post/requestBody/content/application~1json/schema/properties/train_on_inputs",
-              "expected": {
-                "oneOf": [
-                  {
-                    "type": "boolean"
-                  },
-                  {
-                    "type": "string",
-                    "enum": [
-                      "auto"
-                    ]
-                  }
-                ],
-                "type": "boolean",
-                "default": "auto",
-                "description": "Whether to mask user messages in conversational data or prompts in instruction data.",
-                "deprecated": true
-              },
-              "replacement": {
-                "oneOf": [
-                  {
-                    "type": "boolean"
-                  },
-                  {
-                    "type": "string",
-                    "enum": [
-                      "auto"
-                    ]
-                  }
-                ],
-                "default": "auto",
-                "description": "Whether to mask user messages in conversational data or prompts in instruction data.",
-                "deprecated": true
-              }
-            },
-            {
-              "pointer": "#/paths/~1rl~1model-resources/get/parameters/1/schema/default",
-              "expected": "20",
-              "replacement": 20
-            },
-            {
-              "pointer": "#/paths/~1rl~1training-sessions/get/parameters/1/schema/default",
-              "expected": "20",
-              "replacement": 20
-            },
-            {
-              "pointer": "#/components/schemas/RL.SampleBody/properties/num_samples/default",
-              "expected": "1",
-              "replacement": 1
-            },
-            {
-              "pointer": "#/components/schemas/RL.SampleBody/properties/prompt_logprobs/default",
-              "expected": "false",
-              "replacement": false
-            },
-            {
-              "pointer": "#/components/schemas/RL.SampleBody/properties/topk_prompt_logprobs/default",
-              "expected": "0",
-              "replacement": 0
-            },
-            {
-              "pointer": "#/components/schemas/RL.SampleBody/properties/return_routed_experts/default",
-              "expected": "false",
-              "replacement": false
-            },
-            {
-              "pointer": "#/components/schemas/RL.SampleBody/properties/return_routed_experts_object_uri/default",
-              "expected": "false",
-              "replacement": false
-            },
-            {
-              "pointer": "#/components/schemas/RL.SamplingParams/properties/max_tokens/default",
-              "expected": "512",
-              "replacement": 512
-            },
-            {
-              "pointer": "#/components/schemas/RL.SamplingParams/properties/temperature/default",
-              "expected": "1.0",
-              "replacement": 1.0
-            },
-            {
-              "pointer": "#/components/schemas/RL.SamplingParams/properties/top_p/default",
-              "expected": "1.0",
-              "replacement": 1.0
-            },
-            {
-              "pointer": "#/components/schemas/RL.SamplingParams/properties/top_k/default",
-              "expected": "-1",
-              "replacement": -1
-            },
-            {
-              "pointer": "#/components/schemas/RL.ComputeConfigCreateRequest/properties/num_generator_replicas/default",
-              "expected": "1",
-              "replacement": 1
-            },
-            {
-              "pointer": "#/components/schemas/RL.GRPOLossParams/properties/clip_low_threshold/default",
-              "expected": "0.8",
-              "replacement": 0.8
-            },
-            {
-              "pointer": "#/components/schemas/RL.GRPOLossParams/properties/clip_high_threshold/default",
-              "expected": "1.2",
-              "replacement": 1.2
-            },
-            {
-              "pointer": "#/components/schemas/RL.GRPOLossParams/properties/beta/default",
-              "expected": "0.0",
-              "replacement": 0.0
-            },
-            {
-              "pointer": "#/components/schemas/RL.PPOLossParams/properties/clip_low_threshold/default",
-              "expected": "0.8",
-              "replacement": 0.8
-            },
-            {
-              "pointer": "#/components/schemas/RL.PPOLossParams/properties/clip_high_threshold/default",
-              "expected": "1.2",
-              "replacement": 1.2
-            },
-            {
-              "pointer": "#/components/schemas/RL.CISPOLossParams/properties/clip_low_threshold/default",
-              "expected": "0.0",
-              "replacement": 0.0
-            },
-            {
-              "pointer": "#/components/schemas/RL.CISPOLossParams/properties/clip_high_threshold/default",
-              "expected": "4.0",
-              "replacement": 4.0
-            },
-            {
-              "pointer": "#/components/schemas/RL.LoraConfig/properties/rank/default",
-              "expected": "32",
-              "replacement": 32
-            },
-            {
-              "pointer": "#/components/schemas/RL.LoraConfig/properties/alpha/default",
-              "expected": "64",
-              "replacement": 64
-            },
-            {
-              "pointer": "#/components/schemas/RL.LoraConfig/properties/dropout/default",
-              "expected": "0.0",
-              "replacement": 0.0
-            },
-            {
-              "pointer": "#/components/schemas/RL.AdamParams/properties/beta1/default",
-              "expected": "0.9",
-              "replacement": 0.9
-            },
-            {
-              "pointer": "#/components/schemas/RL.AdamParams/properties/beta2/default",
-              "expected": "0.95",
-              "replacement": 0.95
-            },
-            {
-              "pointer": "#/components/schemas/RL.AdamParams/properties/eps/default",
-              "expected": "1e-8",
-              "replacement": 1e-08
-            },
-            {
-              "pointer": "#/components/schemas/RL.AdamParams/properties/weight_decay/default",
-              "expected": "0",
-              "replacement": 0.0
-            },
-            {
-              "pointer": "#/components/schemas/RL.AdamParams/properties/grad_clip_norm/default",
-              "expected": "1.0",
-              "replacement": 1.0
-            },
-            {
-              "pointer": "#/components/schemas/RL.MuonParams/properties/momentum/default",
-              "expected": "0.95",
-              "replacement": 0.95
-            },
-            {
-              "pointer": "#/components/schemas/RL.MuonParams/properties/newton_schulz_steps/default",
-              "expected": "5",
-              "replacement": 5
-            },
-            {
-              "pointer": "#/components/schemas/RL.MuonParams/properties/weight_decay/default",
-              "expected": "0.0",
-              "replacement": 0.0
-            },
-            {
-              "pointer": "#/components/schemas/RL.MuonParams/properties/grad_clip_norm/default",
-              "expected": "1.0",
-              "replacement": 1.0
-            },
             {
               "pointer": "#/components/schemas/ErrorData/properties/error/properties/param",
               "expected": {
@@ -257,42 +66,6 @@
                 ],
                 "default": "auto",
                 "description": "Whether to mask user messages in conversational data or prompts in instruction data."
-              }
-            }
-          ]
-        },
-        {
-          "reason": "Evaluation classify and score parameter objects also satisfy the compare object because it only requires judge and input_data_file_path and permits additional properties. Use anyOf for these overlapping valid shapes; the sibling type field selects the evaluation mode. Source: https://docs.together.ai/openapi.yaml",
-          "replace_values": [
-            {
-              "pointer": "#/components/schemas/EvaluationTypedRequest/properties/parameters",
-              "expected": {
-                "oneOf": [
-                  {
-                    "$ref": "#/components/schemas/EvaluationClassifyParameters"
-                  },
-                  {
-                    "$ref": "#/components/schemas/EvaluationScoreParameters"
-                  },
-                  {
-                    "$ref": "#/components/schemas/EvaluationCompareParameters"
-                  }
-                ],
-                "description": "Type-specific parameters for the evaluation"
-              },
-              "replacement": {
-                "anyOf": [
-                  {
-                    "$ref": "#/components/schemas/EvaluationClassifyParameters"
-                  },
-                  {
-                    "$ref": "#/components/schemas/EvaluationScoreParameters"
-                  },
-                  {
-                    "$ref": "#/components/schemas/EvaluationCompareParameters"
-                  }
-                ],
-                "description": "Type-specific parameters for the evaluation"
               }
             }
           ]
@@ -340,6 +113,48 @@
               }
             }
           ]
+        },
+        {
+          "reason": "The description names a server of its own for chat completions, https://api-inference.together.ai. The credentials of a connection are only sent to the server of the connection, so the action uses the server of the other operations, which Together AI documents for OpenAI-compatible clients (https://api.together.ai/v1). Source: https://docs.together.ai/docs/sdk-v3-migration-guide.md",
+          "replace_values": [
+            {
+              "pointer": "#/paths/~1v1~1chat~1completions/post/servers",
+              "expected": [
+                {
+                  "url": "https://api-inference.together.ai"
+                }
+              ],
+              "replacement": [
+                {
+                  "url": "https://api.together.ai"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "reason": "Together AI does not publish these operations in its description any more. It documents that running version 1 endpoints stay supported and are managed with the version 1 REST API (https://docs.together.ai/docs/dedicated-endpoints/migrate-from-v1.md), and it has not said that the others are gone, so their actions keep the descriptions imported on 2026-09-08. Creating a version 1 endpoint, evaluations and the code interpreter are gone according to Together AI, and so are their actions.",
+          "retain_operations": {
+            "source": "together-retained-openapi.json",
+            "operations": [
+              "GET /v1/models",
+              "POST /v1/models",
+              "GET /v1/jobs/{jobId}",
+              "GET /v1/jobs",
+              "GET /v1/clusters/availability-zones",
+              "GET /v1/endpoints",
+              "GET /v1/endpoints/{endpointId}",
+              "PATCH /v1/endpoints/{endpointId}",
+              "DELETE /v1/endpoints/{endpointId}",
+              "POST /v1/endpoints/{endpointId}/adapters",
+              "GET /v1/endpoints/{endpointId}/adapters",
+              "DELETE /v1/endpoints/{endpointId}/adapters",
+              "GET /v1/hardware",
+              "POST /v1/rl/training-sessions/{session_id}/operations/forward",
+              "GET /v1/rl/training-sessions/{session_id}/operations/forward/{operation_id}",
+              "GET /v1/whoami"
+            ]
+          }
         }
       ],
       "manifest": "TogetherDataProvider:TogetherManifest::Manifest",
@@ -349,203 +164,12 @@
       "name": "Together V2",
       "source": "https://docs.together.ai/openapi.yaml",
       "output": "together-v2-openapi.json",
-      "server_url": "https://api.together.ai/v2",
+      "server_url": "https://api.together.ai",
       "json": true,
       "normalize": [
         {
-          "reason": "Together publishes string defaults for numeric and boolean fields, and contradictory scalar types for the documented boolean-or-auto train_on_inputs union. Preserve the declared numeric values and oneOf alternatives; omit invalid null string defaults. Source: https://docs.together.ai/openapi.yaml",
+          "reason": "Together publishes null defaults for strings, and contradictory scalar types for the documented boolean-or-auto train_on_inputs union. Omit the null defaults and preserve the declared oneOf alternatives. Source: https://docs.together.ai/openapi.yaml",
           "replace_values": [
-            {
-              "pointer": "#/paths/~1fine-tunes/post/requestBody/content/application~1json/schema/properties/train_on_inputs",
-              "expected": {
-                "oneOf": [
-                  {
-                    "type": "boolean"
-                  },
-                  {
-                    "type": "string",
-                    "enum": [
-                      "auto"
-                    ]
-                  }
-                ],
-                "type": "boolean",
-                "default": "auto",
-                "description": "Whether to mask user messages in conversational data or prompts in instruction data.",
-                "deprecated": true
-              },
-              "replacement": {
-                "oneOf": [
-                  {
-                    "type": "boolean"
-                  },
-                  {
-                    "type": "string",
-                    "enum": [
-                      "auto"
-                    ]
-                  }
-                ],
-                "default": "auto",
-                "description": "Whether to mask user messages in conversational data or prompts in instruction data.",
-                "deprecated": true
-              }
-            },
-            {
-              "pointer": "#/paths/~1rl~1model-resources/get/parameters/1/schema/default",
-              "expected": "20",
-              "replacement": 20
-            },
-            {
-              "pointer": "#/paths/~1rl~1training-sessions/get/parameters/1/schema/default",
-              "expected": "20",
-              "replacement": 20
-            },
-            {
-              "pointer": "#/components/schemas/RL.SampleBody/properties/num_samples/default",
-              "expected": "1",
-              "replacement": 1
-            },
-            {
-              "pointer": "#/components/schemas/RL.SampleBody/properties/prompt_logprobs/default",
-              "expected": "false",
-              "replacement": false
-            },
-            {
-              "pointer": "#/components/schemas/RL.SampleBody/properties/topk_prompt_logprobs/default",
-              "expected": "0",
-              "replacement": 0
-            },
-            {
-              "pointer": "#/components/schemas/RL.SampleBody/properties/return_routed_experts/default",
-              "expected": "false",
-              "replacement": false
-            },
-            {
-              "pointer": "#/components/schemas/RL.SampleBody/properties/return_routed_experts_object_uri/default",
-              "expected": "false",
-              "replacement": false
-            },
-            {
-              "pointer": "#/components/schemas/RL.SamplingParams/properties/max_tokens/default",
-              "expected": "512",
-              "replacement": 512
-            },
-            {
-              "pointer": "#/components/schemas/RL.SamplingParams/properties/temperature/default",
-              "expected": "1.0",
-              "replacement": 1.0
-            },
-            {
-              "pointer": "#/components/schemas/RL.SamplingParams/properties/top_p/default",
-              "expected": "1.0",
-              "replacement": 1.0
-            },
-            {
-              "pointer": "#/components/schemas/RL.SamplingParams/properties/top_k/default",
-              "expected": "-1",
-              "replacement": -1
-            },
-            {
-              "pointer": "#/components/schemas/RL.ComputeConfigCreateRequest/properties/num_generator_replicas/default",
-              "expected": "1",
-              "replacement": 1
-            },
-            {
-              "pointer": "#/components/schemas/RL.GRPOLossParams/properties/clip_low_threshold/default",
-              "expected": "0.8",
-              "replacement": 0.8
-            },
-            {
-              "pointer": "#/components/schemas/RL.GRPOLossParams/properties/clip_high_threshold/default",
-              "expected": "1.2",
-              "replacement": 1.2
-            },
-            {
-              "pointer": "#/components/schemas/RL.GRPOLossParams/properties/beta/default",
-              "expected": "0.0",
-              "replacement": 0.0
-            },
-            {
-              "pointer": "#/components/schemas/RL.PPOLossParams/properties/clip_low_threshold/default",
-              "expected": "0.8",
-              "replacement": 0.8
-            },
-            {
-              "pointer": "#/components/schemas/RL.PPOLossParams/properties/clip_high_threshold/default",
-              "expected": "1.2",
-              "replacement": 1.2
-            },
-            {
-              "pointer": "#/components/schemas/RL.CISPOLossParams/properties/clip_low_threshold/default",
-              "expected": "0.0",
-              "replacement": 0.0
-            },
-            {
-              "pointer": "#/components/schemas/RL.CISPOLossParams/properties/clip_high_threshold/default",
-              "expected": "4.0",
-              "replacement": 4.0
-            },
-            {
-              "pointer": "#/components/schemas/RL.LoraConfig/properties/rank/default",
-              "expected": "32",
-              "replacement": 32
-            },
-            {
-              "pointer": "#/components/schemas/RL.LoraConfig/properties/alpha/default",
-              "expected": "64",
-              "replacement": 64
-            },
-            {
-              "pointer": "#/components/schemas/RL.LoraConfig/properties/dropout/default",
-              "expected": "0.0",
-              "replacement": 0.0
-            },
-            {
-              "pointer": "#/components/schemas/RL.AdamParams/properties/beta1/default",
-              "expected": "0.9",
-              "replacement": 0.9
-            },
-            {
-              "pointer": "#/components/schemas/RL.AdamParams/properties/beta2/default",
-              "expected": "0.95",
-              "replacement": 0.95
-            },
-            {
-              "pointer": "#/components/schemas/RL.AdamParams/properties/eps/default",
-              "expected": "1e-8",
-              "replacement": 1e-08
-            },
-            {
-              "pointer": "#/components/schemas/RL.AdamParams/properties/weight_decay/default",
-              "expected": "0",
-              "replacement": 0.0
-            },
-            {
-              "pointer": "#/components/schemas/RL.AdamParams/properties/grad_clip_norm/default",
-              "expected": "1.0",
-              "replacement": 1.0
-            },
-            {
-              "pointer": "#/components/schemas/RL.MuonParams/properties/momentum/default",
-              "expected": "0.95",
-              "replacement": 0.95
-            },
-            {
-              "pointer": "#/components/schemas/RL.MuonParams/properties/newton_schulz_steps/default",
-              "expected": "5",
-              "replacement": 5
-            },
-            {
-              "pointer": "#/components/schemas/RL.MuonParams/properties/weight_decay/default",
-              "expected": "0.0",
-              "replacement": 0.0
-            },
-            {
-              "pointer": "#/components/schemas/RL.MuonParams/properties/grad_clip_norm/default",
-              "expected": "1.0",
-              "replacement": 1.0
-            },
             {
               "pointer": "#/components/schemas/ErrorData/properties/error/properties/param",
               "expected": {
@@ -602,42 +226,6 @@
                 ],
                 "default": "auto",
                 "description": "Whether to mask user messages in conversational data or prompts in instruction data."
-              }
-            }
-          ]
-        },
-        {
-          "reason": "Evaluation classify and score parameter objects also satisfy the compare object because it only requires judge and input_data_file_path and permits additional properties. Use anyOf for these overlapping valid shapes; the sibling type field selects the evaluation mode. Source: https://docs.together.ai/openapi.yaml",
-          "replace_values": [
-            {
-              "pointer": "#/components/schemas/EvaluationTypedRequest/properties/parameters",
-              "expected": {
-                "oneOf": [
-                  {
-                    "$ref": "#/components/schemas/EvaluationClassifyParameters"
-                  },
-                  {
-                    "$ref": "#/components/schemas/EvaluationScoreParameters"
-                  },
-                  {
-                    "$ref": "#/components/schemas/EvaluationCompareParameters"
-                  }
-                ],
-                "description": "Type-specific parameters for the evaluation"
-              },
-              "replacement": {
-                "anyOf": [
-                  {
-                    "$ref": "#/components/schemas/EvaluationClassifyParameters"
-                  },
-                  {
-                    "$ref": "#/components/schemas/EvaluationScoreParameters"
-                  },
-                  {
-                    "$ref": "#/components/schemas/EvaluationCompareParameters"
-                  }
-                ],
-                "description": "Type-specific parameters for the evaluation"
               }
             }
           ]

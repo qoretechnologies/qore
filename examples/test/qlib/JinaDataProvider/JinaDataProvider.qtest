@@ -234,8 +234,14 @@ public class JinaDataProviderTest inherits QUnit::Test {
         hash<JinaSchemaProvenanceInfo> info = JinaSchema::Provenance;
         assertRegex("^[0-9a-f]{64}$", info.source_sha256);
         assertEq("https://api.jina.ai/openapi.json", info.source_url);
-        assertTrue(info.source_size > 100000);
-        assertEq(19, info.source_operations);
+        assertTrue(info.source_size > 90000);
+        # the vendor's document; the import keeps four operations that it does not have any more
+        assertEq(12, info.source_operations);
+        hash<auto> document = parse_json(File::readTextFile(get_module_hash().JinaDataProvider.filename =~ /\.qmod$/
+            ? get_script_dir() + "../../../../qlib/JinaDataProvider/jina-openapi.json"
+            : dirname(get_module_hash().JinaDataProvider.filename) + "/jina-openapi.json"));
+        assertEq(("POST /v1/classify", "POST /v1/train", "GET /v1/classifiers", "DELETE /v1/classifiers/{classifier_id}"),
+            document."x-qore-normalized"[0].retain_operations.operations);
         assertEq((), RestSchemaDrift::compare(JinaSchema::getActionSet(), JinaSchema::getSchema()));
         assertEq(12, JinaSchema::getActionSet().getActionNames().size());
         assertTrue(JinaSchema::getSchema() == JinaSchema::getSchema(), "schema cache reuses its immutable instance");
@@ -274,6 +280,11 @@ public class JinaDataProviderTest inherits QUnit::Test {
         p.doRequest({"model": "jina-embeddings-v3", "input": ("delivery",), "encoding_format": "base64"});
         assertEq("base64", last().body.embedding_type);
         assertNothing(last().body.encoding_format);
+        p.doRequest({"model": "jina-embeddings-v5.1-omni-nano", "input": ({"image": "https://example.com/i.png"},)});
+        assertEq("jina-embeddings-v5.1-omni-nano", last().body.model);
+        # a model that the vendor's document does not have any more
+        p.doRequest({"model": "elser-v2", "input": ("delivery",)});
+        assertEq({"model": "elser-v2", "input": ("delivery",)}, last().body);
     }
 
     private inferenceTest() {

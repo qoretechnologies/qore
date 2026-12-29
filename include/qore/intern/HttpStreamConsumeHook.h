@@ -35,6 +35,13 @@
 #include <mutex>
 #include <string>
 #include <unordered_map>
+#include <utility>
+#include <vector>
+
+#ifdef DEBUG
+// see ql_debug.h
+DLLLOCAL void qore_dbg_ws_advance_budget_waited();
+#endif
 
 //! Returns the size of the response body data that a value delivered for a client stream carries
 /** The values are the hashes that the client's poll operations deliver (a partial response with a \c body key, or
@@ -80,19 +87,167 @@ private:
     std::shared_ptr<std::atomic<bool>> room;
 };
 
-//! Grants the stream credit of the response data that the application of an HTTP/2 or HTTP/3 client consumes
-/** Installed on the Channel or Queue that delivers a streaming response (issue #5820).  It holds a weak reference to
-    the session, so a Channel that outlives its session reports nothing; it wakes the controller by the socket's hash
-    instead of a reference to the socket.  See QoreConsumeHook for the lock order.
+//! Defers the wake-ups that stream credit asks for while a session's lock is held on this thread
+/** A grant of stream credit wakes the I/O thread of the socket (qore_http_stream_wake_socket()), which takes the
+    controller's locks; that must not happen with a session's lock held.  An HTTP/3 server feeds the WebSocket frame
+    state of a stream with its lock held, so the grants that the feed makes are deferred: while a deferral is active
+    on the thread, a wake-up is recorded instead.  When the I/O thread itself feeds the data of a socket, it sends what
+    the socket's sessions have to send after the packet is read, so the wake-ups of that socket are dropped; the others
+    (of another connection whose queue a value released here belongs to, for example) are made when the deferral ends,
+    which must be after the session's locks are released.  Deferrals nest; only the outermost one wakes, and its socket
+    is the one whose wake-ups are dropped.
+*/
+class HttpStreamWakeDeferral {
+public:
+    //! @param own_hash the I/O identity hash of the socket whose poll cycle runs on this thread, which sends what its
+    //! sessions have to send when the cycle returns, so that it needs no wake-up; nullptr if there is none; it must
+    //! outlive the deferral (nothing is allocated here: a deferral is made in callbacks that must not throw)
+    //! @param in_callback true for a deferral made in a callback of the transport, with the session's lock held: if it
+    //! is the outermost one, it cannot wake when it ends, and the wake-ups of other sockets are dropped as well (inside
+    //! a poll cycle, the cycle's deferral is the outer one, and wakes them after its locks)
+    DLLLOCAL explicit HttpStreamWakeDeferral(const std::string* own_hash = nullptr, bool in_callback = false);
+    //! Wakes the recorded sockets, if this is the outermost deferral; never throws
+    DLLLOCAL ~HttpStreamWakeDeferral();
+
+    //! Records a wake-up if a deferral is active on the thread
+    /** @return True if it was recorded (or dropped), False if the caller must wake the socket itself
+    */
+    DLLLOCAL static bool defer(const std::string& sock_hash);
+
+private:
+    bool outer;
+};
+
+//! Bounds the credit that the WebSocket streams of one server connection advance for messages in progress
+/** A message can be larger than its stream's flow-control window, so the data of a message in progress is credited
+    before the handler takes the message (QoreConsumeHook::progress()).  Each stream of a connection can have such a
+    message, so the advance is bounded for the connection as a whole: a message advances only while the sum of the
+    advances still to be repaid is below the budget (twice the largest message limit of the connection's streams), but
+    the oldest message in progress of the connection always advances, up to its message limit, also above the
+    budget, so it can always be completed.  The others wait; when the oldest one is complete, or its stream ends, the
+    next oldest takes its place, and the waiting messages are asked again.
+
+    The budget has a leaf mutex: a client calls it with no lock of its own held, and it calls its clients only after
+    releasing its mutex.
+
+    Nothing allocates memory after a client was added (addClient(), when its hook is made): request(), endMessage(),
+    release() and endClient() are called from code that must not throw (the hook's consumed(), closeItem(),
+    endStream() and destructor), so the list of messages in progress has room for every client that was added, and
+    the waiting clients are asked again one at a time, only if any wait.
+*/
+class HttpStreamAdvanceBudget {
+public:
+    //! A message in progress that can wait for the budget
+    class Client {
+    public:
+        virtual ~Client() = default;
+        //! The budget may have room now: the client asks again for the advance it is waiting for; never throws
+        virtual void retryAdvance() = 0;
+    };
+
+    //! @param limit the message limit that the budget is twice of, until a larger one is given
+    DLLLOCAL explicit HttpStreamAdvanceBudget(size_t limit) : budget(limit * 2) {
+    }
+
+    //! Raises the budget for a stream whose message limit is larger
+    DLLLOCAL void noteLimit(size_t limit);
+
+    //! Makes room for a client's message in progress; called when the client is made, before any other call for it
+    /** @throw std::bad_alloc
+    */
+    DLLLOCAL void addClient();
+
+    //! Asks for an advance for the message in progress of a client
+    /** The client's first request makes it a message in progress of the connection, in the order of the requests.
+        @return True if the advance is granted, False if the client must wait (it is then called with
+        retryAdvance() when there may be room)
+    */
+    DLLLOCAL bool request(const std::shared_ptr<Client>& client, size_t bytes);
+
+    //! The message of a client is complete: the next oldest message, if any, may advance above the budget
+    DLLLOCAL void endMessage(const Client* client);
+
+    //! Advance repaid by consumed data, or released with a message whose stream ended
+    DLLLOCAL void release(size_t bytes);
+
+    //! Releases what a client still holds and ends its message, if any; called when its stream ends
+    DLLLOCAL void endClient(const Client* client, size_t bytes);
+
+    //! The client is destroyed: what it still holds is released (endClient()), and its room may be used by another
+    DLLLOCAL void removeClient(const Client* client, size_t bytes);
+
+    //! Returns the advance still to be repaid
+    DLLLOCAL size_t getAdvanced() const {
+        std::lock_guard<std::mutex> lg(m);
+        return advanced;
+    }
+
+private:
+    //! a message in progress
+    struct Entry {
+        //! the address of its client, by which it is found also when the weak reference has expired
+        const Client* client;
+        //! the client, which is asked again when there may be room
+        std::weak_ptr<Client> ref;
+        //! set while the client waits for the budget
+        bool waiting = false;
+        //! set when the waiting client is to be asked again (retry())
+        bool ask = false;
+
+        DLLLOCAL Entry(const Client* client, std::weak_ptr<Client> ref) : client(client), ref(std::move(ref)) {
+        }
+    };
+
+    mutable std::mutex m;
+    size_t budget;
+    size_t advanced = 0;
+    //! messages in progress, oldest first; it has room for every client added (addClient())
+    std::vector<Entry> in_progress;
+    //! the clients added and not yet removed
+    size_t clients = 0;
+    //! the messages in progress that wait for the budget
+    size_t waiting = 0;
+
+    //! Marks the waiting clients to be asked again; returns true if there are any; called with the lock held
+    DLLLOCAL bool markWaitingLocked();
+    //! Removes a client from the list; called with the lock held
+    DLLLOCAL bool removeLocked(const Client* client);
+    //! Asks the marked clients again, one at a time; called without the lock; never throws
+    DLLLOCAL void retry();
+};
+
+//! Grants the stream credit of the data that the application consumes from an HTTP/2 or HTTP/3 stream
+/** Installed on the Channel or Queue that delivers a streaming response (issue #5820), and on the WebSocket frame
+    state of a server stream, whose messages the handler takes from a Queue (the transport takes a stream's data only
+    as fast as the handler takes its messages).  It holds a weak reference to the session, so a Channel that outlives
+    its session reports nothing; it wakes the controller by the socket's hash instead of a reference to the socket.
+    See QoreConsumeHook for the lock order.
+
+    The hook of a server stream has the advance budget of its connection (HttpStreamAdvanceBudget), which bounds the
+    credit that the connection's streams advance for messages in progress; the budget is taken after the hook's own
+    mutex and calls the hook (retryAdvance()) with no lock held.
 
     @tparam Session Http2Session or QuicSession, with a creditConsumedStreamData(stream_id, bytes) method that returns
     the number of bytes credited
 */
 template <class Session, typename StreamId>
-class HttpStreamConsumeHook : public QoreConsumeHook {
+class HttpStreamConsumeHook : public QoreConsumeHook, public HttpStreamAdvanceBudget::Client,
+        public std::enable_shared_from_this<HttpStreamConsumeHook<Session, StreamId>> {
 public:
-    DLLLOCAL HttpStreamConsumeHook(std::weak_ptr<Session> session, StreamId stream_id, std::string sock_hash)
-            : session(std::move(session)), stream_id(stream_id), sock_hash(std::move(sock_hash)) {
+    DLLLOCAL HttpStreamConsumeHook(std::weak_ptr<Session> session, StreamId stream_id, std::string sock_hash,
+            std::shared_ptr<HttpStreamAdvanceBudget> budget = nullptr)
+            : session(std::move(session)), stream_id(stream_id), sock_hash(std::move(sock_hash)),
+            budget(std::move(budget)) {
+        if (this->budget) {
+            this->budget->addClient();
+        }
+    }
+
+    //! Gives back the advance that is still to be repaid
+    DLLLOCAL ~HttpStreamConsumeHook() override {
+        if (budget) {
+            budget->removeClient(this, closed_advance + open_advance);
+        }
     }
 
     DLLLOCAL size_t measure(const QoreValue& v) const override {
@@ -101,52 +256,93 @@ public:
 
     //! Never throws: it is called from destructors and after locks are released
     /** The data consumed first repays the credit advanced for items that are complete (see progress()); when they are
-        repaid, the data of the item in progress is credited in advance.
+        repaid, the data of the item in progress is credited in advance, if the budget of the connection allows it.
     */
     DLLLOCAL void consumed(size_t bytes) override {
         size_t credit;
+        size_t repay;
         {
             std::lock_guard<std::mutex> lg(m);
-            size_t repay = std::min(bytes, closed_advance);
+            repay = std::min(bytes, closed_advance);
             closed_advance -= repay;
             credit = bytes - repay;
             if (!closed_advance && open_pending) {
-                credit += open_pending;
-                open_advance += open_pending;
-                open_pending = 0;
+                // asks the budget again also if it waited for it: retryAdvance() does nothing while an advance is
+                // still to be repaid
+                budget_wait = false;
+                credit += advanceLocked(open_pending);
             }
+        }
+        if (repay && budget) {
+            budget->release(repay);
         }
         grant(credit);
     }
 
     //! The data of the item in progress is credited at once while no credit advanced for a complete item is still
-    //! to be repaid, and otherwise when it is
+    //! to be repaid and the budget of the connection allows it, and otherwise when both do
     /** The advance is repaid by the data consumed next (that of any item, or data that makes no item), not
-        necessarily by the item it was granted for.  So the data that the client holds without granting its credit is
-        bounded by the stream's window plus about one advanced item (which is bounded by the maximum event or message
-        size), and an item larger than the window does not stall its stream.
+        necessarily by the item it was granted for.  So the data that the application holds without granting its
+        credit is bounded by the stream's window plus about one advanced item (which is bounded by the maximum event
+        or message size), and an item larger than the window does not stall its stream.  On a server connection, the
+        advances of all of its streams are bounded by its budget, except that of its oldest message in progress.
     */
     DLLLOCAL void progress(size_t bytes) override {
         size_t credit = 0;
         {
             std::lock_guard<std::mutex> lg(m);
-            if (closed_advance) {
+            if (closed_advance || budget_wait) {
                 open_pending += bytes;
             } else {
-                open_advance += bytes;
-                credit = bytes;
+                open_pending += bytes;
+                credit = advanceLocked(open_pending);
             }
         }
         grant(credit);
     }
 
     DLLLOCAL void closeItem() override {
-        std::lock_guard<std::mutex> lg(m);
-        // the data of the item is reported again when it is consumed; what was not credited in advance is credited
-        // then, and what was is taken back
-        closed_advance += open_advance;
-        open_advance = 0;
-        open_pending = 0;
+        {
+            std::lock_guard<std::mutex> lg(m);
+            // the data of the item is reported again when it is consumed; what was not credited in advance is credited
+            // then, and what was is taken back
+            closed_advance += open_advance;
+            open_advance = 0;
+            open_pending = 0;
+            budget_wait = false;
+        }
+        if (budget) {
+            budget->endMessage(this);
+        }
+    }
+
+    //! The stream has ended: the item in progress is never completed, so its advance is given back to the budget
+    DLLLOCAL void endStream() override {
+        size_t bytes;
+        {
+            std::lock_guard<std::mutex> lg(m);
+            bytes = open_advance;
+            open_advance = 0;
+            open_pending = 0;
+            budget_wait = false;
+        }
+        if (budget) {
+            budget->endClient(this, bytes);
+        }
+    }
+
+    //! Never throws
+    DLLLOCAL void retryAdvance() override {
+        size_t credit = 0;
+        {
+            std::lock_guard<std::mutex> lg(m);
+            if (!budget_wait || closed_advance || !open_pending) {
+                return;
+            }
+            budget_wait = false;
+            credit = advanceLocked(open_pending);
+        }
+        grant(credit);
     }
 
 private:
@@ -154,10 +350,31 @@ private:
     size_t closed_advance = 0;
     //! credit advanced for the item in progress
     size_t open_advance = 0;
-    //! data of the item in progress waiting for the credit advanced before it to be repaid
+    //! data of the item in progress waiting for the credit advanced before it to be repaid, or for the budget
     size_t open_pending = 0;
-    //! a leaf mutex: no lock is taken under it
+    //! set while the item in progress waits for the budget of the connection
+    bool budget_wait = false;
+    //! a mutex that only the budget's is taken under
     std::mutex m;
+
+    //! Advances the data of the item in progress if the budget allows it; returns the credit to grant
+    /** Called with the mutex held; the budget's mutex is a leaf, and the budget calls no client in request().
+    */
+    DLLLOCAL size_t advanceLocked(size_t& pending) {
+        if (budget && !budget->request(this->shared_from_this(), pending)) {
+#ifdef DEBUG
+            if (!budget_wait) {
+                qore_dbg_ws_advance_budget_waited();
+            }
+#endif
+            budget_wait = true;
+            return 0;
+        }
+        size_t rv = pending;
+        open_advance += pending;
+        pending = 0;
+        return rv;
+    }
 
     //! Never throws
     DLLLOCAL void grant(size_t bytes) {
@@ -172,8 +389,9 @@ private:
 #endif
                 return;
             }
-            if (s->creditConsumedStreamData(stream_id, bytes)) {
-                // the I/O thread sends the WINDOW_UPDATE / MAX_STREAM_DATA
+            // the I/O thread sends the WINDOW_UPDATE / MAX_STREAM_DATA; it is woken unless a session's lock is held
+            // on this thread (HttpStreamWakeDeferral)
+            if (s->creditConsumedStreamData(stream_id, bytes) && !HttpStreamWakeDeferral::defer(sock_hash)) {
                 qore_http_stream_wake_socket(sock_hash);
             }
         } catch (...) {
@@ -185,6 +403,7 @@ private:
     std::weak_ptr<Session> session;
     StreamId stream_id;
     std::string sock_hash;
+    std::shared_ptr<HttpStreamAdvanceBudget> budget;
 };
 
 //! Reports the response data that the events or messages taken from a Queue were parsed from (issue #5820)

@@ -1,0 +1,317 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+# test-platform: macos - pings of the async I/O controller's timer and callback threads for a sandboxed Program
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
+%requires QUnit
+%requires ConnectionProvider
+
+%exec-class PollingConnectionMonitorRestrictedCallerTest
+
+#! The code of the Program that uses the monitor; it gets the module's classes from the Program that parses it
+const MonitorCode = "
+%new-style
+%require-types
+%strict-args
+
+#! An operation whose first step ends it with its goal reached, so that the monitor handles the result in the task
+#! that starts the ping
+class DoneOperation inherits Qore::AbstractPollOperation {
+    private {
+        bool done = False;
+    }
+
+    string getGoal() {
+        return \"probe\";
+    }
+
+    string getState() {
+        return done ? \"done\" : \"probing\";
+    }
+
+    bool goalReached() {
+        return done;
+    }
+
+    *hash<SocketPollInfo> continuePoll() {
+        done = True;
+    }
+}
+
+#! A connection whose handling of a successful ping throws; its pings can end in their first step
+class FailingConnection inherits ConnectionProvider::HttpConnection {
+    private {
+        bool sync_ops;
+    }
+
+    constructor(string name, string url, bool sync_ops)
+            : HttpConnection(name, \"test\", url, {}, {\"ping_method\": \"GET\", \"ping_path\": \"/ping\"}) {
+        self.sync_ops = sync_ops;
+    }
+
+    Qore::AbstractPollOperation startPollConnect(*Logger::LoggerInterface logger) {
+        return sync_ops ? new DoneOperation() : HttpConnection::startPollConnect(logger);
+    }
+
+    handlePingSuccess(date delta) {
+        throw \"TEST-HANDLER-ERROR\", name;
+    }
+}
+
+#! Pushes the messages of the monitor that report a ping that ended without a result
+class EndedAppender inherits Logger::LoggerAppenderWithLayout {
+    private {
+        Queue events;
+    }
+
+    constructor(Queue events) : LoggerAppenderWithLayout(\"ended\", new LoggerLayoutPattern(\"%m\")) {
+        self.events = events;
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG && string(params) =~ /ended without a result/) {
+            events.push(string(params));
+        }
+    }
+}
+
+class SubMonitor inherits ConnectionProvider::PollingConnectionMonitor {
+    constructor(*Logger::LoggerInterface logger) : PollingConnectionMonitor(logger) {
+    }
+}
+
+object sub make_monitor(bool sub_class, *Queue events) {
+    *Logger::Logger logger;
+    if (events) {
+        logger = new Logger::Logger(\"monitor\", Logger::LoggerLevel::getLevelInfo());
+        logger.addAppender(new EndedAppender(events));
+    }
+    return sub_class ? new SubMonitor(logger) : new ConnectionProvider::PollingConnectionMonitor(logger);
+}
+
+ConnectionProvider::AbstractConnection sub make_connection(string name, string url) {
+    return new ConnectionProvider::HttpConnection(name, \"test\", url, {},
+        {\"ping_method\": \"GET\", \"ping_path\": \"/ping\"});
+}
+
+ConnectionProvider::AbstractConnection sub make_failing_connection(string name, string url, bool sync_ops) {
+    return new FailingConnection(name, url, sync_ops);
+}
+
+sub add(object monitor, ConnectionProvider::AbstractConnection conn) {
+    monitor.add(conn);
+}
+
+sub add_or_update(object monitor, ConnectionProvider::AbstractConnection conn) {
+    monitor.addOrUpdate(conn);
+}
+
+hash<auto> sub get_info(object monitor) {
+    return monitor.getInfo();
+}
+
+sub stop(object monitor) {
+    monitor.stop();
+}
+";
+
+#! A monitor with a lock of a class of the Program; not for a sandboxed one, which cannot declare such a monitor
+/** The class with the check of lock() is CancelCheck or RightsCheck */
+const OwnLockCode = "
+#! A lock whose lock() reports what the first thread of a ping that calls it may do
+class OwnLock inherits Qore::Thread::Mutex, LockCheck {
+    private {
+        Queue events;
+        int creator = gettid();
+        bool reported = False;
+    }
+
+    constructor(Queue events) {
+        self.events = events;
+    }
+
+    nothing lock() {
+        if (gettid() != creator && !reported) {
+            reported = True;
+            on_error events.push($1.err);
+            check();
+            events.push(\"no error\");
+        }
+        Mutex::lock();
+    }
+}
+
+class OwnLockMonitor inherits ConnectionProvider::PollingConnectionMonitor {
+    constructor(Queue events) {
+        m = new OwnLock(events);
+    }
+}
+
+object sub make_own_lock_monitor(Queue events) {
+    return new OwnLockMonitor(events);
+}
+";
+
+#! Raises an exception if the wait for the lock can be cancelled
+const CancelCheck = "
+class LockCheck {
+    private check() {
+        CancellationScope scope(1ms);
+        on_exit scope.release();
+        usleep(100ms);
+    }
+}
+";
+
+#! Raises an exception if the code may not control threads; by name, as the parser refuses the call otherwise
+const RightsCheck = "
+class LockCheck {
+    private check() {
+        call_function(\"defer_thread_cancel\", sub () {});
+    }
+}
+";
+
+class PollingConnectionMonitorRestrictedCallerTest inherits QUnit::Test {
+    private {
+        const EventWait = 30s;
+        const Name = "restricted-caller";
+        const Ok = "HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+
+        #! the kinds of Program that use the monitor
+        const Kinds = ("trusted", "no-thread-control", "sandboxed");
+    }
+
+    constructor() : Test("PollingConnectionMonitorRestrictedCaller", "1.0", \ARGV) {
+        foreach string kind in (Kinds) {
+            foreach bool sub_class in ((False, True)) {
+                string what = sprintf("%s program, %s", kind, sub_class ? "subclass" : "module class");
+                addTestCase(what + ": pings", \testPing(), (kind, sub_class));
+                addTestCase(what + ": addOrUpdate() replaces the entry", \testReplace(), (kind, sub_class));
+                addTestCase(what + ": a failed handling of a completed ping schedules the next one",
+                    \testHandlerError(), (kind, sub_class, True));
+                addTestCase(what + ": a failed handling of a polled ping result schedules the next one",
+                    \testHandlerError(), (kind, sub_class, False));
+            }
+        }
+        addTestCase("a lock of a subclass's own class can be cancelled", \testOwnLock(),
+            ("trusted", CancelCheck, "THREAD-CANCELLED"));
+        addTestCase("a lock of a subclass's own class has the rights of its program", \testOwnLock(),
+            ("no-thread-control", RightsCheck, "INVALID-FUNCTION-ACCESS"));
+        set_return_value(main());
+    }
+
+    #! Returns the Program that uses the monitor
+    private Program program(string kind, string source = "") {
+        Program p;
+        switch (kind) {
+            case "trusted":
+                p = new Program(PO_NO_CHILD_PO_RESTRICTIONS);
+                break;
+            case "no-thread-control":
+                p = new Program(PO_NO_THREAD_CONTROL | PO_NO_CHILD_PO_RESTRICTIONS);
+                break;
+            case "sandboxed": {
+                p = new Program(PO_NO_THREAD_CONTROL | PO_NO_CHILD_PO_RESTRICTIONS);
+                SandboxManager sm();
+                # the pings connect to the test's listeners
+                sm.setNetworkDefaultPolicy(True);
+                p.setSandboxManager(sm);
+                break;
+            }
+        }
+        p.parse(MonitorCode + source, "monitor-" + kind);
+        return p;
+    }
+
+    private Socket listen() {
+        Socket listener();
+        listener.bind("127.0.0.1:0");
+        listener.listen();
+        return listener;
+    }
+
+    private string url(Socket listener) {
+        return sprintf("http://127.0.0.1:%d/", listener.getSocketInfo().port);
+    }
+
+    #! Accepts the next ping on the given listener and answers it
+    private answerPing(Socket listener) {
+        Socket client = TestConnectionCount::acceptOwn(listener, EventWait);
+        on_exit client.close();
+        hash<auto> hdr = client.readHTTPHeader(EventWait);
+        assertEq("GET", hdr.method);
+        assertEq("/ping", hdr.path);
+        client.send(Ok);
+    }
+
+    testPing(string kind, bool sub_class) {
+        Socket listener = listen();
+        on_exit listener.close();
+        Program p = program(kind);
+        object monitor = p.callFunction("make_monitor", sub_class);
+        on_exit p.callFunction("stop", monitor);
+
+        p.callFunction("add", monitor, p.callFunction("make_connection", Name, url(listener)));
+        answerPing(listener);
+        assertEq(True, p.callFunction("get_info", monitor).active);
+    }
+
+    testReplace(string kind, bool sub_class) {
+        Socket first = listen();
+        on_exit first.close();
+        Socket second = listen();
+        on_exit second.close();
+        Program p = program(kind);
+        object monitor = p.callFunction("make_monitor", sub_class);
+        on_exit p.callFunction("stop", monitor);
+
+        p.callFunction("add", monitor, p.callFunction("make_connection", Name, url(first)));
+        answerPing(first);
+        # the replacement is pinged at its own URL
+        p.callFunction("add_or_update", monitor, p.callFunction("make_connection", Name, url(second)));
+        answerPing(second);
+        assertEq((Name,), keys p.callFunction("get_info", monitor).connections);
+    }
+
+    #! The handling of a successful result throws: the ping ends without a result, and the next one is scheduled
+    /** @param sync_ops the ping's operation ends in its first step, so that the monitor handles the result in the
+        task that starts the ping; otherwise the async I/O controller delivers the result of an HTTP ping
+    */
+    testHandlerError(string kind, bool sub_class, bool sync_ops) {
+        Socket listener = listen();
+        on_exit listener.close();
+        Program p = program(kind);
+        Queue events();
+        object monitor = p.callFunction("make_monitor", sub_class, events);
+        on_exit p.callFunction("stop", monitor);
+
+        p.callFunction("add", monitor, p.callFunction("make_failing_connection", Name, url(listener), sync_ops));
+        if (!sync_ops) {
+            answerPing(listener);
+        }
+        *string msg = events.get(EventWait);
+        assertRegex("TEST-HANDLER-ERROR", msg ?? "");
+        # the next ping is due after the ping repeat interval of the monitor
+        assertEq("timer", p.callFunction("get_info", monitor).connections{Name});
+    }
+
+    #! The monitor waits for its lock on the threads of its pings: the code of such a lock runs as its program's
+    testOwnLock(string kind, string check, string err) {
+        Socket listener = listen();
+        on_exit listener.close();
+        Program p = program(kind, OwnLockCode + check);
+        Queue events();
+        object monitor = p.callFunction("make_own_lock_monitor", events);
+        on_exit p.callFunction("stop", monitor);
+
+        p.callFunction("add", monitor, p.callFunction("make_connection", Name, url(listener)));
+        assertEq(err, events.get(EventWait));
+        # the ping ended without a result; monitoring goes on
+        assertEq(True, p.callFunction("get_info", monitor).active);
+    }
+}

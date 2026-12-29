@@ -161,8 +161,9 @@ own setup runs (so code that the start calls, such as `getConnectionImpl()` or `
 reuse; a subclass that takes it earlier, in an override of `start()`, only makes its own connection unverified).  The
 connection is the server's only if its socket and handle are the grant's objects and its context equals the grant's
 with `===` (a deep comparison with exact types, in which the closures and objects, such as the stream queue, the
-callbacks that receive the stream processor (`register_stream_listener`) and the end of the connection (`ws_submit`),
-compare by identity, so a changed id, peer, user or callback fails it); that result goes explicitly to the handle's
+callbacks that receive the stream processor (`register_stream_listener`), the processing of its messages
+(`ws_submit_messages`) and the end of the connection (`ws_submit`), compare by identity, so a changed id, peer, user or
+callback fails it); that result goes explicitly to the handle's
 `setConnection()` (counted only from server-module code, and only for a handle that a server module created), to the
 stream processor (a class that the module does not export, kept in a `private:internal` member of the connection) and
 to the end of the connection.  The stream processor reads the frames of HTTP/2 and HTTP/3 from the stream context
@@ -230,7 +231,8 @@ source in qlib:
 - a string that names `ServerFrameMarker` fails (a dynamic reference, as `call_static_method()` takes); in the server
   modules' sources a dynamic call of a static method (`call_static_method()`, `call_static_method_args()`,
   `Program::callStaticMethod()`) and a class lookup by a name that is not a string literal (`Class::forName()`) fail
-  too, as a name built at run time is not visible to the check
+  too, as a name built at run time is not visible to the check; only `SandboxManager::createTrustedBuildCall()` and
+  `SandboxManager::createSystemThreadCall()` can be called with their names as string literals
 - comments, string contents and regular expression literals are skipped; a closure's header may contain hash
   literals (parameter defaults)
 

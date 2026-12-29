@@ -225,6 +225,32 @@ QoreBufferDeviceKind deviceKindFromName(const std::string& name) {
     return QoreBufferDeviceKind::Unknown;
 }
 
+//! Returns the name that ONNX Runtime's generic call to append a provider takes for a canonical provider name
+/** Before version 1.22, the call knows only these short names and refuses the canonical names, which
+    GetAvailableProviders() gives, with "Unknown provider name"; later versions take both.
+*/
+const char* genericProviderName(const std::string& canonical) {
+    static constexpr std::pair<const char*, const char*> names[] = {
+        {"AzureExecutionProvider", "AZURE"},
+        {"CoreMLExecutionProvider", "CoreML"},
+        {"DmlExecutionProvider", "DML"},
+        {"JsExecutionProvider", "JS"},
+        {"OpenVINOExecutionProvider", "OpenVINO"},
+        {"QNNExecutionProvider", "QNN"},
+        {"SNPEExecutionProvider", "SNPE"},
+        {"VitisAIExecutionProvider", "VitisAI"},
+        {"WebGpuExecutionProvider", "WebGPU"},
+        {"WebNNExecutionProvider", "WEBNN"},
+        {"XnnpackExecutionProvider", "XNNPACK"},
+    };
+    for (const auto& name : names) {
+        if (canonical == name.first) {
+            return name.second;
+        }
+    }
+    return canonical.c_str();
+}
+
 //! Returns true if the named ONNX Runtime provider exposes raw device memory
 //! that ORT can bind outputs to (CUDA, TensorRT, ROCm).  Returns false for
 //! CPU and EP-acceleration providers whose memory is opaque to user code
@@ -686,6 +712,12 @@ QoreHashNode* getOnnxProviderOptionsMetadata(ExceptionSink* xsink) {
             {"device_id", "ROCm device ordinal to use"},
             {"gpu_mem_limit", "maximum GPU memory in bytes"},
         }, available, xsink), xsink);
+    rv->setKeyValue("DnnlExecutionProvider", makeProviderOptionInfo("DnnlExecutionProvider",
+        {"DNNL", "DnnlExecutionProvider"}, {
+            {"use_arena", "whether to use the CPU memory arena (1 or 0)"},
+        }, available, xsink), xsink);
+    rv->setKeyValue("WebGpuExecutionProvider", makeProviderOptionInfo("WebGpuExecutionProvider",
+        {"WebGPU", "WebGpuExecutionProvider"}, {}, available, xsink), xsink);
 
     return rv.release();
 }
@@ -968,6 +1000,7 @@ static const QoreNeverDestroyed<std::unordered_map<std::string, std::unordered_s
     {"OpenVINOExecutionProvider", {"device_type", "precision"}},
     {"DmlExecutionProvider", {"device_id"}},
     {"ROCMExecutionProvider", {"device_id", "gpu_mem_limit"}},
+    {"DnnlExecutionProvider", {"use_arena"}},
 });
 static const std::unordered_map<std::string, std::unordered_set<std::string>>& onnx_sandbox_provider_options =
     onnx_sandbox_provider_options_storage.value;
@@ -1706,6 +1739,21 @@ std::string QoreOnnxModel::normalizeProviderName(const std::string& name) {
     if (lname == "rocm" || lname == "rocmexecutionprovider") {
         return "ROCMExecutionProvider";
     }
+    if (lname == "webgpu" || lname == "webgpuexecutionprovider") {
+        return "WebGpuExecutionProvider";
+    }
+    if (lname == "dnnl" || lname == "dnnlexecutionprovider") {
+        return "DnnlExecutionProvider";
+    }
+    // any other provider of the runtime, such as "XNNPACK" for "XnnpackExecutionProvider"
+    for (const auto& provider : getAvailableOnnxProviders()) {
+        std::string lprovider = provider;
+        std::transform(lprovider.begin(), lprovider.end(), lprovider.begin(),
+            [](unsigned char c) { return qore_tolower(c); });
+        if (lname == lprovider || lname + "executionprovider" == lprovider) {
+            return provider;
+        }
+    }
     return name;
 }
 
@@ -2432,9 +2480,30 @@ void QoreOnnxModel::appendProvider(Ort::SessionOptions& opts, const std::string&
             if (active_provider.empty() || active_provider == "CPUExecutionProvider") {
                 active_provider = "TensorrtExecutionProvider";
             }
+        } else if (normalized == "DnnlExecutionProvider") {
+            // the generic call does not know oneDNN, which has a call of its own
+            const OrtApi& api = Ort::GetApi();
+            OrtDnnlProviderOptions* dnnl_opts = nullptr;
+            Ort::ThrowOnError(api.CreateDnnlProviderOptions(&dnnl_opts));
+            std::unique_ptr<OrtDnnlProviderOptions, decltype(api.ReleaseDnnlProviderOptions)>
+                dnnl_guard(dnnl_opts, api.ReleaseDnnlProviderOptions);
+
+            if (!provider_opts.empty()) {
+                std::vector<const char*> keys;
+                std::vector<const char*> values;
+                for (const auto& kv : provider_opts) {
+                    keys.push_back(kv.first.c_str());
+                    values.push_back(kv.second.c_str());
+                }
+                Ort::ThrowOnError(api.UpdateDnnlProviderOptions(dnnl_opts, keys.data(), values.data(), keys.size()));
+            }
+            Ort::ThrowOnError(api.SessionOptionsAppendExecutionProvider_Dnnl(opts, dnnl_opts));
+            if (active_provider.empty() || active_provider == "CPUExecutionProvider") {
+                active_provider = normalized;
+            }
         } else {
             // Generic API for all other providers
-            opts.AppendExecutionProvider(normalized, provider_opts);
+            opts.AppendExecutionProvider(genericProviderName(normalized), provider_opts);
             if (active_provider.empty() || active_provider == "CPUExecutionProvider") {
                 active_provider = normalized;
             }

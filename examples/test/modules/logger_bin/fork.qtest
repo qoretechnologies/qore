@@ -3,7 +3,8 @@
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 # A child process created with fork() while another thread holds a process-wide lock of the logger_bin module (the
-# event start time lock or the event id sequence) can use it: the module registers fork handlers for both.  Without
+# event start time lock, the event id sequence or the lock of the parent chains) can use it: the module registers fork
+# handlers for them.  Without
 # them, the child got the lock held by a thread that does not exist in it and waited forever for it (the test
 # runner's time limit is only a guard).
 
@@ -20,6 +21,7 @@ class LoggerBinForkTest inherits QUnit::Test {
     constructor() : QUnit::Test("logger_bin fork", "1.0", \ARGV) {
         addTestCase("fork() while another thread holds the event start time lock", \testStartTimeLock());
         addTestCase("fork() while another thread holds the event id sequence", \testSequence());
+        addTestCase("fork() while another thread holds the lock of the parent chains", \testChainLock());
         set_return_value(main());
     }
 
@@ -43,6 +45,21 @@ class LoggerBinForkTest inherits QUnit::Test {
         hash<auto> r = call_function("dbg_fork_while_handler_held", "logger_event_sequence");
         assertTrue(r.waited, "fork() waited for the thread holding the sequence");
         assertEq(0, r.status, "the child took the sequence's lock");
+    }
+
+    testChainLock() {
+        if (skip()) {
+            return;
+        }
+        # the child changes the parent of a logger, which takes the lock
+        hash<auto> r = call_function("dbg_fork_while_handler_held", "logger_chain", int sub () {
+            Logger::Logger a("a");
+            Logger::Logger b("b");
+            b.setParent(a);
+            return b.getParent() ? 0 : 1;
+        });
+        assertTrue(r.waited, "fork() waited for the thread holding the lock");
+        assertEq(0, r.status, "the child changed the parent of a logger");
     }
 
     private bool skip() {

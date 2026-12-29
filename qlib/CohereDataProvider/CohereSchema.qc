@@ -81,13 +81,13 @@ public class CohereSchema {
     public {
         #! Where the vendored schema came from
         const Provenance = <CohereSchemaProvenanceInfo>{
-            "source_url": "https://raw.githubusercontent.com/cohere-ai/cohere-developer-experience/f19a6485639746f919d2b7fc2b63b476e2f39490/cohere-openapi.yaml",
-            "source_sha256": "6f64ec87c66df5857f14283d43c816da5d6a729ca98edd25f23807cd4989a599",
-            "source_size": 1134611,
-            "imported": 2026-09-17,
+            "source_url": "https://raw.githubusercontent.com/cohere-ai/cohere-developer-experience/986577d33f1f4d58bbaf5a7c6ee5121db13dc0cd/cohere-openapi.yaml",
+            "source_sha256": "0f61b2775ea6233bcef93bd6e5ea8ed4262283d46a963b850c81478424e9e4fd",
+            "source_size": 1145901,
+            "imported": 2026-12-27,
             "source_paths": 32,
             "source_operations": 42,
-            "source_schemas": 189,
+            "source_schemas": 191,
             "source_webhooks": 0,
             "api_version": "2.0.0",
         };

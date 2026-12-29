@@ -309,6 +309,11 @@ DLLLOCAL QoreSandboxMemoryAccount* qore_sb_find_over_limit();
 DLLLOCAL void qore_sb_raise_memory_limit(const QoreSandboxMemoryAccount* account, ExceptionSink* xsink,
         const char* operation);
 
+//! Returns the bytes left to the current thread within its memory limits; SIZE_MAX if no limit applies
+/** For code that can do with less memory, or get along another way, if a request does not fit
+*/
+DLLLOCAL size_t qore_sb_available();
+
 //! Checks a request for \a n more bytes against the current thread's memory limits before it is allocated
 /** @return 0 if the request fits (or no limit applies), -1 if it does not (\c SANDBOX-MEMORY-LIMIT is raised)
 */

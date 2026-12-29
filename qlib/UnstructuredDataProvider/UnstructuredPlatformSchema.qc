@@ -62,6 +62,9 @@ public hashdecl UnstructuredPlatformSchemaProvenanceInfo {
     #! The number of component schemas the upstream document declares
     int source_schemas;
 
+    #! The number of webhooks the upstream document declares
+    int source_webhooks;
+
     #! The Platform API version the upstream document describes
     /** Recorded because the document is served by the API itself, so the two move together and a
         version change is the signal to re-import.
@@ -82,12 +85,13 @@ public class UnstructuredPlatformSchema {
         #! Where the vendored schema came from
         const Provenance = <UnstructuredPlatformSchemaProvenanceInfo>{
             "source_url": "https://platform-api.transform.unstructured.io/openapi.json",
-            "source_sha256": "9b28b84bb2178a284fece364fd5dda6d833fd46e3436757709e4b93eda3b36cc",
-            "source_size": 138309,
-            "imported": 2026-09-06,
-            "source_paths": 27,
-            "source_operations": 45,
-            "source_schemas": 137,
+            "source_sha256": "453e769725c2ea5a44cb2bdba664e8b200398dffcbecc34c29624c6c65c5d3a4",
+            "source_size": 195262,
+            "imported": 2026-12-27,
+            "source_paths": 31,
+            "source_operations": 49,
+            "source_schemas": 155,
+            "source_webhooks": 0,
             "api_version": "3.1.1",
         };
 

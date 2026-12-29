@@ -36,13 +36,27 @@
 #include "qore/intern/WeakReferenceNode.h"
 #include "qore/intern/WeakListReferenceNode.h"
 #include "qore/intern/QoreHashNodeIntern.h"
+#ifdef DEBUG
+#include "qore/intern/ql_debug.h"
+
+std::atomic<qore_dbg_weak_hash_read_hook_t> qore_dbg_weak_hash_read_hook{nullptr};
+#endif
 
 // never destroyed: code run at exit can use it (qore#8458)
 static QoreNeverDestroyed<QoreString> WeakHashReferenceNode_nstr_storage("weak hash reference");
 QoreString& WeakHashReferenceNode::nstr = WeakHashReferenceNode_nstr_storage.value;
 
 QoreHashNode* WeakHashReferenceNode::lock() const {
+#ifdef DEBUG
+    QoreHashNode* rv = qore_hash_private::lockWeak(*h);
+    // see dbg_hold_weak_hash_read()
+    if (qore_dbg_weak_hash_read_hook_t hook = qore_dbg_weak_hash_read_hook.load()) [[unlikely]] {
+        hook("hash");
+    }
+    return rv;
+#else
     return qore_hash_private::lockWeak(*h);
+#endif
 }
 
 bool WeakHashReferenceNode::getAsBoolImpl() const {

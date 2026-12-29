@@ -56,7 +56,8 @@ public class QoreRateOfChangeProcessor inherits AbstractAnalyticsProcessor {
         bool smoothing = True;
 
         #! Per-field previous rate of change for acceleration
-        hash<string, float> prev_rates;
+        hash<string, float> prev_rates = {};
+        hash<string, float> flushed_prev_rates = {};
     }
 
     private:internal {
@@ -192,6 +193,14 @@ public class QoreRateOfChangeProcessor inherits AbstractAnalyticsProcessor {
     #! Returns the output type for analytics events
     AbstractDataProviderType getAnalyticsOutputType() {
         return new HashDeclDataType(TypedHash::forName("DataProvider::RateOfChangeEventInfo"));
+    }
+
+    private saveRunningStateImpl() {
+        flushed_prev_rates = prev_rates;
+    }
+
+    private restoreRunningStateImpl() {
+        prev_rates = flushed_prev_rates;
     }
 }
 }

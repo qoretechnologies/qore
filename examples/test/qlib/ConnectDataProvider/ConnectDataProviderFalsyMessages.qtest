@@ -40,6 +40,8 @@ class ConnectDataProviderFalsyMessagesTest inherits QUnit::Test {
         *HttpServer m_http;
         int port;
         string url;
+        *int h3_port;
+        *string h3_url;
 
         const HashPatterns = {
             "empty_first": ({}, {"a": 1}),
@@ -117,6 +119,8 @@ l50Xb2GWQesIt9k5jF5IOw==
             \testEventBidiStreaming());
         addTestCase("ConnectStreamEventDataProvider rejects non-hash messages with CONNECT-EVENT-ERROR",
             \testEventNonHashRejection());
+        addTestCase("ConnectDatagramEventDataProvider skips null datagram and delivers following hash",
+            \testDatagramEventNullSkipped());
 
         set_return_value(main());
     }
@@ -141,6 +145,13 @@ l50Xb2GWQesIt9k5jF5IOw==
                     stream.write(msg);
                 }
             });
+        handler.registerDatagramBidi("FalsySvc", "DatagramNull",
+            sub (Connect::ConnectServerDatagramStream stream, hash<auto> metadata) {
+                if (exists (*auto msg = stream.read(10s))) {
+                    stream.send(NOTHING);
+                    stream.send({"after": 1});
+                }
+            });
 
         m_http.setHandler("connect", "", NOTHING, handler);
         m_http.setDefaultHandler("connect", handler);
@@ -154,6 +165,18 @@ l50Xb2GWQesIt9k5jF5IOw==
         });
         port = info.port;
         url = sprintf("https://127.0.0.1:%d", port);
+
+        if (Option::HAVE_HTTP3) {
+            hash<auto> h3_info = m_http.addListener(<HttpListenerOptionInfo>{
+                "node": "127.0.0.1",
+                "service": 0,
+                "cert": new SSLCertificate(CertPem),
+                "key": new SSLPrivateKey(KeyPem),
+                "enable_h3": True,
+            });
+            h3_port = h3_info.port;
+            h3_url = sprintf("https://127.0.0.1:%d", h3_port);
+        }
     }
 
     globalTearDown() {
@@ -296,5 +319,43 @@ l50Xb2GWQesIt9k5jF5IOw==
             assertEq("CONNECT-EVENT-ERROR", events[1].data.err);
             assertEq(sprintf("the message has type %y; events need a hash", tc.type), events[1].data.desc);
         }
+    }
+
+    testDatagramEventNullSkipped() {
+        if (!h3_port) {
+            testSkip("HTTP/3 not available");
+        }
+        ConnectDataProvider provider(<ConnectDataProviderOptions>{
+            "url": h3_url,
+            "protocol": "h3",
+            "accept_all_certs": True,
+        });
+        ConnectDatagramEventDataProvider event_dp = cast<ConnectDatagramEventDataProvider>(
+            provider.getChildProvider("FalsySvc").getChildProvider("DatagramNull").getChildProvider("datagram-events"));
+        list<hash<auto>> events = ();
+        Counter done(1);
+        TestConnectObserver observer(sub (string event_id, hash<auto> data_) {
+            events += {"event_id": event_id, "data": data_};
+            if (event_id == EVENT_CONNECT_DATAGRAM_MESSAGE || event_id == EVENT_CONNECT_DATAGRAM_ERROR) {
+                done.dec();
+            }
+        });
+        event_dp.registerObserver(observer);
+        event_dp.observersReady();
+        on_exit {
+            if (event_dp.isActive()) {
+                event_dp.stopEvents();
+                event_dp.waitForInactive(30s);
+            }
+        }
+        assertTrue(event_dp.waitForReady(30s), "datagram event provider ready");
+
+        event_dp.sendMessage(MESSAGE_CONNECT_DATAGRAM_SEND, {"go": 1});
+        assertEq(0, done.waitForZero(30s), "datagram event received after null datagram");
+        event_dp.stopEvents();
+        assertTrue(event_dp.waitForInactive(30s), "datagram event provider inactive");
+
+        assertEq(EVENT_CONNECT_DATAGRAM_MESSAGE, events[0].event_id, "first event is hash message, not error");
+        assertEq({"after": 1}, events[0].data, "hash datagram after null delivered to observer");
     }
 }

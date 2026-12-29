@@ -129,6 +129,10 @@ public class HttpClientConnection inherits HttpClientConnectionBase {
     }
 
     private:internal {
+        #! The test hook that a request calls right after it was submitted on its connection (see
+        #! dbgSetAfterSubmitHook(); qore#10254): not readable by subclasses
+        static *code<nothing(HttpClientConnection)> dbg_after_submit_hook;
+
         #! Static lock for connection ID counter
         static Mutex connection_id_lock();
 
@@ -371,9 +375,11 @@ public class HttpClientConnection inherits HttpClientConnectionBase {
         @param headers request headers (optional)
         @param body request body (optional)
         @param promise Promise to resolve with the response (pure C++ dispatch)
+        @param sent if given, to be set to @ref True as soon as the request can have reached the server, also when the
+        method then raises an exception (qore#10254)
     */
     abstract int submitRequestImpl(string method, string path, *hash<auto> headers,
-        *data body, Promise promise);
+        *data body, Promise promise, *reference<bool> sent);
 
     #! Submits a request using CompositeAction (Promise + EventNotifier) — protocol-specific
     /** @param method HTTP method
@@ -382,9 +388,10 @@ public class HttpClientConnection inherits HttpClientConnectionBase {
         @param body request body (optional)
         @param promise Promise to resolve with the response
         @param notifier EventNotifier to signal after the Promise is resolved
+        @param sent as for @ref submitRequestImpl()
     */
     abstract int submitRequestWithNotifierImpl(string method, string path, *hash<auto> headers,
-        *data body, Promise promise, EventNotifier notifier);
+        *data body, Promise promise, EventNotifier notifier, *reference<bool> sent);
 
     #! Cancels a request (protocol-specific)
     abstract cancelRequestImpl(int stream_id);
@@ -809,6 +816,31 @@ public class HttpClientConnection inherits HttpClientConnectionBase {
         return close_reason;
     }
 
+    #! Returns @ref True if the connection is made with TLS to the server of the request
+    /** An \c http request that is sent through a proxy with TLS has no TLS connection to its server
+
+        @since HttpClientIo 1.41
+    */
+    bool usesTls() {
+        return url_info.protocol == "https";
+    }
+
+    #! Checks that the connection has TLS exactly if the URL of a request asks for it
+    /** @param required @ref True for an \c https URL
+
+        @throw HTTPCLIENT-TLS-MISMATCH the connection has TLS and the URL has the scheme \c http, or the other way
+        round
+
+        @since HttpClientIo 1.41
+    */
+    checkTls(bool required) {
+        if (usesTls() != required) {
+            throw "HTTPCLIENT-TLS-MISMATCH", sprintf("the URL of the request asks for a connection %s TLS, but this "
+                "one was made %s TLS; the request was not sent", required ? "with" : "without",
+                required ? "without" : "with");
+        }
+    }
+
     #! Returns connection info
     hash<HttpClientConnectionInfo> getConnectionInfo() {
         *string reason = getCloseReason();
@@ -822,7 +854,7 @@ public class HttpClientConnection inherits HttpClientConnectionBase {
             "max_concurrent_streams": max_concurrent_streams,
             "connection_id": connection_id,
             "protocol": getProtocol(),
-            "ssl": url_info.protocol == "https",
+            "ssl": usesTls(),
         };
     }
 
@@ -837,6 +869,8 @@ public class HttpClientConnection inherits HttpClientConnectionBase {
         @param body request body (optional)
         @param suppress_wake if True, suppresses the I/O controller wake after
         submitting the request.
+        @param sent if given, set to @ref True as soon as the request can have reached the server, also when this call
+        then fails: such a request counts as sent (qore#10254)
 
         @return a hash with "stream_id" (int) and "future" (Future) keys
 
@@ -848,7 +882,8 @@ public class HttpClientConnection inherits HttpClientConnectionBase {
         @ref tryReserveStream()) releases it after this call returns, on success or failure (qore#7309)
     */
     hash<auto> submitRequest(string method, string path, *hash<auto> headers, *data body,
-            bool suppress_wake = False) {
+            bool suppress_wake = False, *reference<bool> sent) {
+        sent = False;
         checkRequestBody(method, headers, body);
         *AsyncSocketIoController ctl;
         bool ready;
@@ -868,7 +903,7 @@ public class HttpClientConnection inherits HttpClientConnectionBase {
         Future f = p.getFuture();
         int stream_id;
         try {
-            stream_id = submitRequestImpl(method, path, headers, body, p);
+            stream_id = submitRequestImpl(method, path, headers, body, p, \sent);
         } catch (hash<ExceptionInfo> ex) {
             # Mark connection Closed only for connection-fatal errors so the
             # pool evicts it immediately; transient errors leave it Ready
@@ -876,12 +911,14 @@ public class HttpClientConnection inherits HttpClientConnectionBase {
             rethrow;
         }
         @assert(stream_id >= 0);
+        sent = True;
         # see dropSubmittedRequest()
         on_error defer_thread_cancel(\dropSubmittedRequest(), stream_id);
 
         # the active stream of the request was counted by submitRequestImpl(); the caller releases its reservation
         # after this call, whatever its result (qore#7309)
 
+        callAfterSubmitHookIfSet();
         if (!suppress_wake && ctl) {
             ctl.wakeSocket(sock: HttpClientIoSocketAccess::socketOf(getPollOperation()));
         }
@@ -906,6 +943,8 @@ public class HttpClientConnection inherits HttpClientConnectionBase {
         @param headers request headers (optional)
         @param body request body (optional)
         @param notifier EventNotifier to signal on response completion
+        @param sent if given, set to @ref True as soon as the request can have reached the server, also when this call
+        then fails: such a request counts as sent (qore#10254)
 
         @return a hash with "stream_id" (int), "future" (Future), and "promise" (Promise)
         @throw HTTPCLIENT-REQUEST-BODY-ERROR a GET request specifies a body or enables request-body streaming
@@ -914,7 +953,8 @@ public class HttpClientConnection inherits HttpClientConnectionBase {
         @note No stream reservation is released, as by @ref submitRequest() (qore#7309)
     */
     hash<auto> submitRequestWithNotifier(string method, string path, *hash<auto> headers,
-            *data body, EventNotifier notifier) {
+            *data body, EventNotifier notifier, *reference<bool> sent) {
+        sent = False;
         checkRequestBody(method, headers, body);
         *AsyncSocketIoController ctl;
         bool ready;
@@ -934,15 +974,17 @@ public class HttpClientConnection inherits HttpClientConnectionBase {
         Future f = p.getFuture();
         int stream_id;
         try {
-            stream_id = submitRequestWithNotifierImpl(method, path, headers, body, p, notifier);
+            stream_id = submitRequestWithNotifierImpl(method, path, headers, body, p, notifier, \sent);
         } catch (hash<ExceptionInfo> ex) {
             submitFailed(ex);
             rethrow;
         }
         @assert(stream_id >= 0);
+        sent = True;
         # see dropSubmittedRequest()
         on_error defer_thread_cancel(\dropSubmittedRequest(), stream_id);
 
+        callAfterSubmitHookIfSet();
         if (ctl) {
             ctl.wakeSocket(sock: HttpClientIoSocketAccess::socketOf(getPollOperation()));
         }
@@ -952,6 +994,38 @@ public class HttpClientConnection inherits HttpClientConnectionBase {
             "future": f,
             "promise": p,
         };
+    }
+
+%ifdef QoreDebug
+    #! Sets the test hook that a request calls right after it was submitted on its connection
+    /** For tests (qore#10254): the hook is process-wide (it is called by every submit of an HTTP client connection), so
+        only trusted code with process control can set it, and the method exists only in a debug build of the library
+
+        @param hook the hook, called with the connection in the requesting thread, after the request was given to the
+        protocol and before the I/O thread is woken for it, or @ref nothing to remove it; an exception that it raises
+        leaves the submit, as an error of the wake does
+
+        @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it; code that a sandbox governs
+        registers only values that record no sandbox provenance and run no code of a sandboxed Program (create them in
+        Qore::SandboxManager::callDetached())
+        @throw PERMISSION-DENIED the caller is restricted from process control by a sandbox; a caller restricted with
+        @ref Qore::PO_NO_PROCESS_CONTROL cannot call the method (its functional domain)
+    */
+    static dbgSetAfterSubmitHook(*code<nothing(HttpClientConnection)> hook) [dom=PROCESS_CONTROL] {
+        SandboxManager::checkProcessWideRegistrationOf("set the after-submit hook of HTTP client connections", hook);
+        if (SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+            throw "PERMISSION-DENIED", "cannot set the after-submit hook of HTTP client connections from a context "
+                "with restricted process control";
+        }
+        dbg_after_submit_hook = hook;
+    }
+%endif
+
+    #! Calls the after-submit test hook if one is set (see dbgSetAfterSubmitHook())
+    private final callAfterSubmitHookIfSet() {
+        if (Option::HAVE_LIBRARY_DEBUGGING && dbg_after_submit_hook) {
+            dbg_after_submit_hook(self);
+        }
     }
 
     #! Cancels a pending request
@@ -1138,9 +1212,8 @@ public class HttpClientConnection inherits HttpClientConnectionBase {
         return leased;
     }
 
-    #! Returns the pool key ("host:port", with the suffix "|verified" for a connection that verifies the server
-    #! whatever the opt-out of its manager; see @ref HttpClientConnectionManager::getPoolKey()) this connection is
-    #! stored under, or @ref nothing
+    #! Returns the pool key that this connection is stored under (see @ref HttpClientConnectionManager::getPoolKey()),
+    #! or @ref nothing
     *string getPoolKey() {
         return pool_key;
     }
@@ -1404,45 +1477,56 @@ public class HttpClientConnectionView {
     does not own the manager gets no handle on the connection that it could close or lease while a request of another
     caller uses it.
 
+    If the caller waits for connections that its sandbox cannot decide on yet (see \c max_connections_per_host in
+    @ref HttpClientConnectionManagerOptions), the status is that of the wait: it is not ready while all of them are
+    still being made, and it never fails, as a connection of other code that fails is no failed attempt of the caller.
+
     Not constructible by other code (the constructor takes the token of this module).
 */
 public class HttpClientConnectionStatus {
     private:internal {
-        #! the connection
-        HttpClientConnection conn;
+        #! the connection, if the caller waits for one that it can use
+        *HttpClientConnection conn;
+        #! the wait for connections that the caller's sandbox cannot decide on yet (qore#10221)
+        *HttpClientUndecidedWait undecided;
     }
 
     #! Creates the status; reserved for the code of this module (HttpClientConnectionManager::acquireConnectionStatusAsync())
-    constructor(object access, HttpClientConnection conn) {
+    constructor(object access, *HttpClientConnection conn, *HttpClientUndecidedWait undecided) {
         HttpClientIoSocketAccess::check(access);
+        @assert(exists conn || exists undecided);
         self.conn = conn;
+        self.undecided = undecided;
     }
 
     #! Returns the protocol identifier: \c "h1", \c "h2" or \c "h3"
     string getProtocol() {
-        return conn.getProtocol();
+        return conn ? conn.getProtocol() : undecided.getProtocol();
     }
 
     #! Returns @ref True if the connection is ready for requests
+    /** For the wait for connections that the caller's sandbox cannot decide on yet, @ref True means only that the wait
+        has ended: one of them is made or has failed, and the caller acquires a connection again
+    */
     bool isReady() {
-        return conn.isReady();
+        return conn ? conn.isReady() : !undecided.isPending();
     }
 
     #! Returns @ref True if the connection is closed
     bool isClosed() {
-        return conn.isClosed();
+        return conn ? conn.isClosed() : False;
     }
 
     #! Returns @ref True if the connection failed: it is closed, or its poll operation recorded an error
     /** The poll operation's error is recorded before the connection is marked closed
     */
     bool failed() {
-        return conn.isClosed() || conn.getPollOperation().hasError();
+        return conn ? (conn.isClosed() || conn.getPollOperation().hasError()) : False;
     }
 
     #! Returns the error that the connection's poll operation recorded, if any
     *hash<auto> getError() {
-        return conn.getPollOperation().getError();
+        return conn ? conn.getPollOperation().getError() : NOTHING;
     }
 
     #! Returns the error of the TCP candidate that failed before the connection won their happy-eyeballs race, if any
@@ -1451,15 +1535,18 @@ public class HttpClientConnectionStatus {
         @since HttpClientIo 1.28
     */
     *hash<auto> getFailedLegError() {
-        return conn.getFailedLegError();
+        return conn ? conn.getFailedLegError() : NOTHING;
     }
 
     #! Returns @ref True if the connection is a candidate of a happy-eyeballs race of the given manager that is still unresolved
-    /** @param mgr the connection manager that gave the status; see
+    /** Also @ref True while the caller waits for connections that its sandbox cannot decide on yet: the notifier of
+        the acquisition is signaled when that ends
+
+        @param mgr the connection manager that gave the status; see
         @ref HttpClientConnectionManager::isUnresolvedRaceLeg()
     */
     bool isUnresolvedRaceLeg(HttpClientConnectionManager mgr) {
-        return mgr.isUnresolvedRaceLeg(conn);
+        return conn ? mgr.isUnresolvedRaceLeg(conn) : undecided.isPending();
     }
 
     #! Returns @ref True if the connection was a candidate of an async happy-eyeballs race that ended without it
@@ -1468,7 +1555,7 @@ public class HttpClientConnectionStatus {
         @since HttpClientIo 1.0
     */
     bool lostRace() {
-        return conn.lostRace();
+        return conn ? conn.lostRace() : False;
     }
 
     #! Returns the error of the async happy-eyeballs race of which the connection was a candidate, if the race failed
@@ -1477,7 +1564,7 @@ public class HttpClientConnectionStatus {
         @since HttpClientIo 1.0
     */
     *hash<ExceptionInfo> getRaceError() {
-        return conn.getRaceError();
+        return conn ? conn.getRaceError() : NOTHING;
     }
 }
 

@@ -31,7 +31,7 @@
 # enable all warnings
 
 # supports using the DataProvider module
-%requires(reexport) DataProvider >= 3.46
+%requires(reexport) DataProvider >= 3.68
 
 # supports using the SqlUtil module
 %requires(reexport) SqlUtil >= 3.30
@@ -46,7 +46,7 @@
 module DbDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "DATABASE,PROCESS_CONTROL";
-    version = "2.18";
+    version = "2.22";
     desc = "User module providing a data provider API for databases";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -549,6 +549,29 @@ mv.doRequest({"concurrent": True});
     - @ref DbDataProvider::DbViewsDataProvider "DbViewsDataProvider"
 
     @section dbdataprovider_relnotes Release Notes
+
+    @subsection dbdataprovider_v2_22 DbDataProvider v2.22
+    - malformed condition operators are refused with \c WHERE-ERROR in searches, updates and deletes, also in the
+      subqueries of \c SqlUtil conditions (see @ref dataprovider_v3_68 "DataProvider 3.68";
+      <a href="https://github.com/qoretechnologies/qore/issues/10161">issue 10161</a>)
+
+    @subsection dbdataprovider_v2_21 DbDataProvider v2.21
+    - table and view searches now accept generic DPQL functions that the database does not implement when
+      \c allow_client_side_filter is set, and list them with \c supports_pushdown set to \c False
+      (<a href="https://github.com/qoretechnologies/qore/issues/10401">issue 10401</a>)
+    - Record type queries for the \c sql search option leave the SQL unexecuted. Drivers that require an
+      executed result raise \c SQLSTATEMENT-DESCRIBE-ERROR until the first read on the record or bulk iterator.
+
+    @subsection dbdataprovider_v2_20 DbDataProvider v2.20
+    - bulk upserts of record lists with differing field sets now execute all neighbouring same-field-set groups
+      atomically inside a single transaction, so a failure in a later group rolls back earlier groups without
+      overwriting omitted fields with \c NULL
+      (<a href="https://github.com/qoretechnologies/qore/issues/10403">issue 10403</a>)
+
+    @subsection dbdataprovider_v2_19 DbDataProvider v2.19
+    - a search that evaluates a part of its condition itself does not take a field of the items of a list for the column
+      with the same name: a number that is compared with such a field was refused with \c FIELD-VALUE-ERROR if it did
+      not fit a numeric column
 
     @subsection dbdataprovider_v2_18 DbDataProvider v2.18
     - an update or a delete in a table refuses the options that select rows in a search before anything is changed:

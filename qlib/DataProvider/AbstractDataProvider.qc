@@ -86,12 +86,52 @@ public class AbstractSimulationRecorder {
     abstract list<hash<auto>> recorded(*string app, *string action);
 }
 
+#! Declares which entries of an option's hash value are sensitive
+/** For an option whose value holds some entries with credentials among harmless ones, such as the headers of a
+    connection, where \c sensitive would hide all of them.  @ref SensitiveOptionEntries judges the entries of a value
+    with it.
+
+    @par Example:
+    @code{.py}
+"headers": <ConnectionOptionInfo>{
+    "type": "hash",
+    "desc": "optional headers",
+    "sensitive_entries": SensitiveOptionEntries::HttpHeaderEntries,
+},
+    @endcode
+
+    @see @ref dataprovider_sensitive_entries
+
+    @since %DataProvider 3.67
+*/
+public hashdecl SensitiveEntriesInfo {
+    #! How the entries are judged: one of @ref SensitiveOptionEntries::Rules
+    /** A value whose rule is not known (from a module that is newer than this one) is sensitive as a whole
+    */
+    string rule;
+
+    #! The names of further entries that are always sensitive, compared without regard to case
+    *list<string> names;
+
+    #! The name of the option of the same declarations whose value lists the names of further sensitive entries
+    *string names_option;
+}
+
 #! Base option info with common fields shared by DataProviderOptionInfo, ActionOptionInfo, and ConnectionOptionInfo
 /** @since %DataProvider 3.1
 */
 public hashdecl BaseOptionInfo inherits DisplayDescInfo {
     #! Is the option value sensitive?
     bool sensitive = False;
+
+    #! Which entries of the option's hash value are sensitive, if the option is not sensitive as a whole
+    /** @ref sensitive "sensitive" declares the whole value sensitive, also if this member is set
+
+        @see @ref dataprovider_sensitive_entries
+
+        @since %DataProvider 3.67
+    */
+    *hash<SensitiveEntriesInfo> sensitive_entries;
 
     #! List of allowed values (enum)
     *softlist<hash<Util::AllowedValueInfo>> allowed_values;
@@ -2452,7 +2492,7 @@ public class AbstractDataProvider inherits Logger::LoggerWrapper, Qore::Serializ
         #! Generic record search options; see details below
         /** Each record-based data provider should support the following search options:
             - \c columns: a list of one or more field names; allows a subset of fields to be output in searches
-            - \c limit: the maximum number of records to return
+            - \c limit: the maximum number of records to return; zero returns no records without sending a query
             - \c max_records: the maximum number of records to return or to affect; if more records are returned
               or affected, the operation results in an error; for data provider supporting transactions; this will
               normally result in a transaction rollback if a transaction is in progress
@@ -2539,6 +2579,13 @@ public class AbstractDataProvider inherits Logger::LoggerWrapper, Qore::Serializ
     private:internal {
         #! flag if callbacks are locked
         static bool callbacks_locked = False;
+
+        #! reads the member with the REST client of a provider that the host lent to restricted code
+        /** A capability that the module creates when it is loaded, or @ref nothing if it was loaded by code that may
+            not create it; see getGenericApiCallMember() (qore#9939)
+        */
+        static *code<*object(AbstractDataProvider, string)> read_host_member
+            = AbstractDataProvider::initHostMemberReader();
 
         #! static callback the returns a bool if the value needs dynamic resolution
         static code cb_value_needs_resolution;
@@ -3077,9 +3124,10 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
 
     #! Upserts the given records in the data provider
     /** @param recs a list of hashes representing input records, where the keys are field names and values are field
-        values; the records may have different fields: they are aligned, so that a field that a record does not have
-        is @ref nothing in its row; a record with no fields is upserted as upsertRecord() upserts it, also by a data
-        provider that supports bulk upserts (see @ref dataprovider_bulk_empty_records)
+        values; records with different fields are split into neighbouring groups with the same set of fields in order,
+        so that a field omitted from a record is not written as @ref nothing (which would overwrite stored data); a
+        record with no fields is upserted as upsertRecord() upserts it, also by a data provider that supports bulk
+        upserts (see @ref dataprovider_bulk_empty_records)
         @param upsert_options the upsert options; will be processed by validateUpsertOptions()
 
         @return an array of upsert results corresponding to each record in order; see UpsertResultInserted and related constants
@@ -3099,8 +3147,8 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
                     rec.fullType());
             }
         }
-        # an empty list is no records, not a single record with no value; records with different fields are aligned
-        # as a RowRecords list is on every other path (qore#7980)
+        # an empty list is no records, not a single record with no value; records with different fields are split into
+        # neighbouring groups with the same field set so omitted fields are not written as NULL (qore#10403)
         return upsertRecordsShape(recs, DataProviderShape::RowRecords, upsert_options);
     }
 
@@ -3112,6 +3160,9 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
         for possible values
 
         @throw INVALID-OPERATION the data provider does not support upsert operations
+
+        @note For transactional providers, any per-call transaction covers one block of records from \a stream, not the
+        blocks of the whole stream.
 
         @since DataProvider 3.3
     */
@@ -3192,7 +3243,8 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
     *hash<auto> searchFirstRecord(hash<DataProviderExpression> where_cond, *hash<auto> search_options) {
         checkRead();
         search_options = validateSearchOptions(search_options);
-        *hash<auto> rv = searchFirstRecordImpl(processSearchParameters(where_cond, search_options), search_options);
+        *hash<auto> rv = search_options.limit === 0 ? NOTHING
+            : searchFirstRecordImpl(processSearchParameters(where_cond, search_options), search_options);
         if (!rv && search_options.requires_result) {
             error("NO-DATA", "No record found for search: %y", where_cond);
         }
@@ -3209,7 +3261,8 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
     *hash<auto> searchFirstRecord(hash<auto> where_cond, *hash<auto> search_options) {
         checkRead();
         search_options = validateSearchOptions(search_options);
-        *hash<auto> rv = searchFirstRecordImpl(getSearchExpression(where_cond, search_options), search_options);
+        *hash<auto> rv = search_options.limit === 0 ? NOTHING
+            : searchFirstRecordImpl(getSearchExpression(where_cond, search_options), search_options);
         if (!rv && search_options.requires_result) {
             error("NO-DATA", "No record found for search: %y", where_cond);
         }
@@ -3256,7 +3309,8 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
     *hash<auto> searchSingleRecord(hash<DataProviderExpression> where_cond, *hash<auto> search_options) {
         checkRead();
         search_options = validateSearchOptions(search_options);
-        *hash<auto> rv = searchSingleRecordImpl(processSearchParameters(where_cond, search_options), search_options);
+        *hash<auto> rv = search_options.limit === 0 ? NOTHING
+            : searchSingleRecordImpl(processSearchParameters(where_cond, search_options), search_options);
         if (!rv && search_options.requires_result) {
             error("NO-DATA", "No record found for search: %y", where_cond);
         }
@@ -3274,7 +3328,8 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
     *hash<auto> searchSingleRecord(*hash<auto> where_cond, *hash<auto> search_options) {
         checkRead();
         search_options = validateSearchOptions(search_options);
-        *hash<auto> rv = searchSingleRecordImpl(getSearchExpression(where_cond, search_options), search_options);
+        *hash<auto> rv = search_options.limit === 0 ? NOTHING
+            : searchSingleRecordImpl(getSearchExpression(where_cond, search_options), search_options);
         if (!rv && search_options.requires_result) {
             error("NO-DATA", "No record found for search: %y", where_cond);
         }
@@ -3358,6 +3413,10 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
                 block_size);
         }
         search_options = validateSearchOptions(search_options);
+        if (search_options.limit === 0) {
+            return new DefaultBulkRecordInterface(block_size, emptySearch(search_options),
+                search_options.requires_result, search_options.max_records, 0);
+        }
         # a call without a condition comes here; the provider's getSearchExpression() can add a condition of its own
         return searchRecordsBulkImpl(block_size, processSearchParameters(where_cond, search_options)
             ?? getSearchExpression(NOTHING, search_options), search_options);
@@ -3381,6 +3440,10 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
                 block_size);
         }
         search_options = validateSearchOptions(search_options);
+        if (search_options.limit === 0) {
+            return new DefaultBulkRecordInterface(block_size, emptySearch(search_options),
+                search_options.requires_result, search_options.max_records, 0);
+        }
         return searchRecordsBulkImpl(block_size, getSearchExpression(where_cond, search_options), search_options);
     }
 
@@ -3420,6 +3483,9 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
             *hash<auto> search_options) {
         checkRead();
         search_options = validateSearchOptions(search_options);
+        if (search_options.limit === 0) {
+            return emptySearch(search_options);
+        }
         # a call without a condition comes here; the provider's getSearchExpression() can add a condition of its own
         return searchRecordsImpl(processSearchParameters(where_cond, search_options)
             ?? getSearchExpression(NOTHING, search_options), search_options);
@@ -3430,10 +3496,15 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
         @param search_options the search options; will be processed by validateSearchOptions()
 
         @throw INVALID-OPERATION the data provider does not support reading
+        @throw WHERE-ERROR the condition has an operator without an \c "arg" key, an unknown operator, or an invalid
+        \c "not" argument
     */
     AbstractDataProviderRecordIterator searchRecords(*hash<auto> where_cond, *hash<auto> search_options) {
         checkRead();
         search_options = validateSearchOptions(search_options);
+        if (search_options.limit === 0) {
+            return emptySearch(search_options);
+        }
         return searchRecordsImpl(getSearchExpression(where_cond, search_options), search_options);
     }
 
@@ -3481,6 +3552,8 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
 
         @throw INVALID-OPERATION the data provider does not support record updating
         @throw UPDATE-RECORDS-ERROR error updating records
+        @throw WHERE-ERROR the condition has an operator without an \c "arg" key, an unknown operator, an invalid
+        \c "not" argument, or an empty \c "regex" pattern
         (a sandbox or security policy denial, as in @ref DataProvider::DpqlSandboxDenialErrorCodes
         "DpqlSandboxDenialErrorCodes", is raised with its own code)
         @throw UPDATE-SINGLE-RECORD-ERROR more than one record matched the update
@@ -3508,6 +3581,8 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
 
         @throw INVALID-OPERATION the data provider does not support record updating
         @throw UPDATE-RECORDS-ERROR error updating records
+        @throw WHERE-ERROR the condition has an operator without an \c "arg" key, an unknown operator, an invalid
+        \c "not" argument, or an empty \c "regex" pattern
         (a sandbox or security policy denial, as in @ref DataProvider::DpqlSandboxDenialErrorCodes
         "DpqlSandboxDenialErrorCodes", is raised with its own code)
 
@@ -3540,13 +3615,15 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
         also if the database could convert it.  A field with a union type that has a text alternative, and a field
         that takes any value, such as a database column whose native type has no type mapping, take empty text.  The
         values of comparison operators (\c "==", \c "!=", \c "<", \c "<=", \c ">", \c ">=", \c "between",
-        \c "inRange", \c "in" and \c "notIn", also in a \c "not" operator) are refused in the same way.  The arguments of
-        operators for patterns and of those that look for elements in a list field are not checked.  An empty
-        pattern matches every text, so a condition with an empty pattern can select all records; check a pattern that
-        comes from outside before an update or delete.
+        \c "inRange", \c "in" and \c "notIn", also in a \c "not" operator) are refused in the same way, and an empty
+        \c "regex" pattern is refused in update and delete conditions (both hash conditions and expressions, including
+        inside \c "not", \c "and" and \c "or").  The arguments of other pattern operators and of those that look for
+        elements in a list field are not checked.
 
         @throw INVALID-OPERATION the data provider does not support record updating
         @throw UPDATE-RECORDS-ERROR error updating records
+        @throw WHERE-ERROR the condition has an operator without an \c "arg" key, an unknown operator, an invalid
+        \c "not" argument, or an empty \c "regex" pattern
         (a sandbox or security policy denial, as in @ref DataProvider::DpqlSandboxDenialErrorCodes
         "DpqlSandboxDenialErrorCodes", is raised with its own code)
         @throw UPDATE-SINGLE-RECORD-ERROR more than one record matched the update
@@ -3572,6 +3649,8 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
 
         @throw INVALID-OPERATION the data provider does not support record updating
         @throw UPDATE-RECORDS-ERROR error updating records
+        @throw WHERE-ERROR the condition has an operator without an \c "arg" key, an unknown operator, an invalid
+        \c "not" argument, or an empty \c "regex" pattern
         (a sandbox or security policy denial, as in @ref DataProvider::DpqlSandboxDenialErrorCodes
         "DpqlSandboxDenialErrorCodes", is raised with its own code)
         @throw MAX-RECORDS-EXCEEDED more than c max_records records were affected
@@ -3599,6 +3678,8 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
 
         @throw INVALID-OPERATION the data provider does not support record updating
         @throw UPDATE-RECORDS-ERROR error updating records
+        @throw WHERE-ERROR the condition has an operator without an \c "arg" key, an unknown operator, an invalid
+        \c "not" argument, or an empty \c "regex" pattern
         (a sandbox or security policy denial, as in @ref DataProvider::DpqlSandboxDenialErrorCodes
         "DpqlSandboxDenialErrorCodes", is raised with its own code)
 
@@ -3627,6 +3708,8 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
 
         @throw INVALID-OPERATION the data provider does not support record updating
         @throw UPDATE-RECORDS-ERROR error updating records
+        @throw WHERE-ERROR the condition has an operator without an \c "arg" key, an unknown operator, an invalid
+        \c "not" argument, or an empty \c "regex" pattern
         (a sandbox or security policy denial, as in @ref DataProvider::DpqlSandboxDenialErrorCodes
         "DpqlSandboxDenialErrorCodes", is raised with its own code)
 
@@ -3666,13 +3749,15 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
         also if the database could convert it.  A field with a union type that has a text alternative, and a field
         that takes any value, such as a database column whose native type has no type mapping, take empty text.  The
         values of comparison operators (\c "==", \c "!=", \c "<", \c "<=", \c ">", \c ">=", \c "between",
-        \c "inRange", \c "in" and \c "notIn", also in a \c "not" operator) are refused in the same way.  The arguments of
-        operators for patterns and of those that look for elements in a list field are not checked.  An empty
-        pattern matches every text, so a condition with an empty pattern can select all records; check a pattern that
-        comes from outside before an update or delete.
+        \c "inRange", \c "in" and \c "notIn", also in a \c "not" operator) are refused in the same way, and an empty
+        \c "regex" pattern is refused in update and delete conditions (both hash conditions and expressions, including
+        inside \c "not", \c "and" and \c "or").  The arguments of other pattern operators and of those that look for
+        elements in a list field are not checked.
 
         @throw INVALID-OPERATION the data provider does not support record updating
         @throw UPDATE-RECORDS-ERROR error updating records
+        @throw WHERE-ERROR the condition has an operator without an \c "arg" key, an unknown operator, an invalid
+        \c "not" argument, or an empty \c "regex" pattern
         (a sandbox or security policy denial, as in @ref DataProvider::DpqlSandboxDenialErrorCodes
         "DpqlSandboxDenialErrorCodes", is raised with its own code)
         @throw MAX-RECORDS-EXCEEDED more than c max_records records were affected
@@ -3702,6 +3787,8 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
 
         @throw INVALID-OPERATION the data provider does not support record deletion
         @throw DELETE-RECORDS-ERROR error deleting records
+        @throw WHERE-ERROR the condition has an operator without an \c "arg" key, an unknown operator, an invalid
+        \c "not" argument, or an empty \c "regex" pattern
         (a sandbox or security policy denial, as in @ref DataProvider::DpqlSandboxDenialErrorCodes
         "DpqlSandboxDenialErrorCodes", is raised with its own code)
         @throw MAX-RECORDS-EXCEEDED more than c max_records records were affected
@@ -3729,6 +3816,8 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
 
         @throw INVALID-OPERATION the data provider does not support record deletion
         @throw DELETE-RECORDS-ERROR error deleting records
+        @throw WHERE-ERROR the condition has an operator without an \c "arg" key, an unknown operator, an invalid
+        \c "not" argument, or an empty \c "regex" pattern
         (a sandbox or security policy denial, as in @ref DataProvider::DpqlSandboxDenialErrorCodes
         "DpqlSandboxDenialErrorCodes", is raised with its own code)
 
@@ -3757,6 +3846,8 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
 
         @throw INVALID-OPERATION the data provider does not support record deletion
         @throw DELETE-RECORDS-ERROR error deleting records
+        @throw WHERE-ERROR the condition has an operator without an \c "arg" key, an unknown operator, an invalid
+        \c "not" argument, or an empty \c "regex" pattern
         (a sandbox or security policy denial, as in @ref DataProvider::DpqlSandboxDenialErrorCodes
         "DpqlSandboxDenialErrorCodes", is raised with its own code)
 
@@ -3795,13 +3886,15 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
         also if the database could convert it.  A field with a union type that has a text alternative, and a field
         that takes any value, such as a database column whose native type has no type mapping, take empty text.  The
         values of comparison operators (\c "==", \c "!=", \c "<", \c "<=", \c ">", \c ">=", \c "between",
-        \c "inRange", \c "in" and \c "notIn", also in a \c "not" operator) are refused in the same way.  The arguments of
-        operators for patterns and of those that look for elements in a list field are not checked.  An empty
-        pattern matches every text, so a condition with an empty pattern can select all records; check a pattern that
-        comes from outside before an update or delete.
+        \c "inRange", \c "in" and \c "notIn", also in a \c "not" operator) are refused in the same way, and an empty
+        \c "regex" pattern is refused in update and delete conditions (both hash conditions and expressions, including
+        inside \c "not", \c "and" and \c "or").  The arguments of other pattern operators and of those that look for
+        elements in a list field are not checked.
 
         @throw INVALID-OPERATION the data provider does not support record deletion
         @throw DELETE-RECORDS-ERROR error deleting records
+        @throw WHERE-ERROR the condition has an operator without an \c "arg" key, an unknown operator, an invalid
+        \c "not" argument, or an empty \c "regex" pattern
         (a sandbox or security policy denial, as in @ref DataProvider::DpqlSandboxDenialErrorCodes
         "DpqlSandboxDenialErrorCodes", is raised with its own code)
         @throw MAX-RECORDS-EXCEEDED more than c max_records records were affected
@@ -3903,8 +3996,10 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
         failure category. Exception codes, descriptions, arguments and stacks can contain secrets.
 
         A field's \c attr.sensitive or its type's \c sensitive tag replaces its whole value with
-        @ref DataProviderRedactedValue and clears \c complete. The same rules apply to nested fields and container
-        elements. An opaque value or unresolved metadata clears \c complete and omits that side of the observation.
+        @ref DataProviderRedactedValue and clears \c complete; a field with \c attr.sensitive_entries (see
+        @ref dataprovider_sensitive_entries) has each entry that is not known to be harmless, or holds the value of a
+        sensitive field beside it, replaced. The same rules apply to nested fields and container elements. An opaque
+        value or unresolved metadata clears \c complete and omits that side of the observation.
         Consumers requiring faithful receipts must check all three booleans. Never repeat a dispatched request.
 
         @throw REQUEST-OBSERVATION-UNSUPPORTED the active provider dispatch does not implement observation. This error
@@ -4007,6 +4102,146 @@ if (provider.supportsRequestObservation()) {
         return doRequestImpl(req, opts);
     }
 
+    #! Returns what is sensitive in the value of a field that declares sensitive entries
+    /** The values of the sensitive fields beside it, and those of the sensitive fields nested in it or in the fields
+        beside it, are searched for in its entries, as those of sensitive options are
+
+        @param value the hash with the field
+        @param type the type of the hash
+        @param name the name of the field
+        @param entries the declaration of the field
+    */
+    private:internal static *hash<SensitiveValueInfo> getFieldEntries(hash<auto> value, AbstractDataProviderType type,
+            string name, hash<auto> entries) {
+        # hash<auto!>: the declarations have values of different types
+        hash<auto!> options = {name: {"sensitive_entries": entries}};
+        if (entries.names_option) {
+            options{entries.names_option} = {"desc": ""};
+        }
+        list<auto> nested = ();
+        foreach string key in (keys value) {
+            *AbstractDataField field = type.getField(key);
+            if (key != name && field && AbstractDataProvider::isSensitiveField(field)) {
+                options{key} = {"sensitive": True};
+                continue;
+            }
+            AbstractDataProvider::addSensitiveFieldValues(\nested, value{key},
+                SensitiveOptionEntries::getMemberType(type, key), 0);
+        }
+        hash<auto!> values = value{keys options};
+        if (nested) {
+            # a name that is not the one of a field
+            string key = " nested";
+            while (value.hasKey(key)) {
+                key += " ";
+            }
+            options{key} = {"sensitive": True};
+            values{key} = nested;
+        }
+        return SensitiveOptionEntries::get(options, values){name};
+    }
+
+    #! Returns True if a field or its type is sensitive as a whole
+    private:internal static bool isSensitiveField(AbstractDataField field) {
+        return field.getAttributes().sensitive || field.getType().getTag("sensitive") ? True : False;
+    }
+
+    #! Adds the values of the sensitive fields in a value to a list
+    /** @param values the list to add to
+        @param value the value
+        @param type the type of the value
+        @param depth the number of values that hold this one; the snapshot refuses a value with more than 64 levels
+    */
+    private:internal static addSensitiveFieldValues(reference<list<auto>> values, auto value,
+            *AbstractDataProviderType type, int depth) {
+        if (!type || depth > 64) {
+            return;
+        }
+        if (type.getTag("sensitive")) {
+            push values, value;
+            return;
+        }
+        switch (value.typeCode()) {
+            case NT_HASH:
+                foreach hash<auto> i in (value.pairIterator()) {
+                    *AbstractDataField field = type.getField(i.key);
+                    if (field && AbstractDataProvider::isSensitiveField(field)) {
+                        push values, i.value;
+                    } else {
+                        AbstractDataProvider::addSensitiveFieldValues(\values, i.value,
+                            SensitiveOptionEntries::getMemberType(type, i.key), depth + 1);
+                    }
+                }
+                break;
+            case NT_LIST: {
+                *AbstractDataProviderType element = type.getElementType();
+                foreach auto item in (value) {
+                    AbstractDataProvider::addSensitiveFieldValues(\values, item, element, depth + 1);
+                }
+                break;
+            }
+        }
+    }
+
+    #! Returns the value of a field with its sensitive entries replaced, and what the types of the others make sensitive
+    /** @param value the value of the field
+        @param type the type of the field
+        @param info the sensitive entries of the value, if any; the value is not sensitive as a whole
+        @param intact set to False if anything is replaced
+        @param depth the number of values that hold the hash with the field
+
+        @return the value itself if nothing is replaced
+    */
+    private:internal static auto maskFieldEntries(hash<auto> value, AbstractDataProviderType type,
+            *hash<SensitiveValueInfo> info, reference<bool> intact, int depth) {
+        # the entries that are replaced can have values that no snapshot can be made of
+        hash<auto> rest = {};
+        foreach hash<auto> i in (value.pairIterator()) {
+            if (inlist(i.key, info.names ?? ()) && !info.nested{i.key}) {
+                continue;
+            }
+            *AbstractDataField field = type.getField(i.key);
+            *AbstractDataProviderType member_type = SensitiveOptionEntries::getMemberType(type, i.key);
+            if (i.value.typeCode() != NT_HASH || (field && AbstractDataProvider::isSensitiveField(field))
+                    || (member_type && (member_type.getTag("sensitive")
+                        # the alternatives of a union can describe the entries
+                        || member_type instanceof QoreUnionDataType))) {
+                rest{i.key} = i.value;
+                continue;
+            }
+            # the rules name every hash but headers, whose entries were judged one by one: those that the type does not
+            # describe stay as they are
+            hash<auto> described = {};
+            foreach hash<auto> h in (i.value.pairIterator()) {
+                if (member_type && SensitiveOptionEntries::getMemberType(member_type, h.key)
+                        && !inlist(h.key, info.nested{i.key} ?? ())) {
+                    described{h.key} = h.value;
+                }
+            }
+            if (described) {
+                rest{i.key} = described;
+            }
+        }
+        bool types_intact = True;
+        auto shown = snapshotRequestValue(rest, type, \types_intact, depth + 1);
+        if (!info && types_intact) {
+            return value;
+        }
+        intact = False;
+        hash<auto> rv = info ? SensitiveOptionEntries::maskValue(value, info, DataProviderRedactedValue) : value;
+        if (types_intact) {
+            return rv;
+        }
+        foreach hash<auto> i in (shown.pairIterator()) {
+            if (i.value.typeCode() == NT_HASH) {
+                rv{i.key} += i.value;
+            } else {
+                rv{i.key} = i.value;
+            }
+        }
+        return rv;
+    }
+
     private:internal static auto snapshotRequestValue(auto value, *AbstractDataProviderType type,
             reference<bool> complete, int depth) {
         if (type && type.getTag("sensitive")) {
@@ -4031,20 +4266,29 @@ if (provider.supportsRequestObservation()) {
                 bool intact = True;
                 foreach string key in (keys value) {
                     *AbstractDataField field = type.getField(key);
-                    if (field && field.getAttributes().sensitive) {
+                    if (field && AbstractDataProvider::isSensitiveField(field)) {
                         snapshot{key} = DataProviderRedactedValue;
                         intact = False;
                         continue;
                     }
-                    *AbstractDataProviderType member_type;
-                    if (field) {
-                        member_type = field.getType();
-                    } else if (type instanceof HashDataType) {
-                        member_type = cast<HashDataType>(type).getDefaultOtherFieldType();
-                    } else {
-                        member_type = type.getFieldType(key) ?? type.getElementType();
+                    if (field && exists value{key}
+                            && (*hash<auto> entries = field.getAttributes().sensitive_entries)) {
+                        # the receipt can be stored: every entry that is not known to be harmless is redacted
+                        *hash<SensitiveValueInfo> info = AbstractDataProvider::getFieldEntries(value, type, key,
+                            entries);
+                        if (info.whole) {
+                            snapshot{key} = DataProviderRedactedValue;
+                            intact = False;
+                            continue;
+                        }
+                        if (value{key}.typeCode() == NT_HASH) {
+                            snapshot{key} = AbstractDataProvider::maskFieldEntries(value{key}, field.getType(), info,
+                                \intact, depth);
+                            continue;
+                        }
                     }
-                    snapshot{key} = snapshotRequestValue(value{key}, member_type, \intact, depth + 1);
+                    snapshot{key} = snapshotRequestValue(value{key}, SensitiveOptionEntries::getMemberType(type, key),
+                        \intact, depth + 1);
                 }
                 if (intact) {
                     return value;
@@ -5366,6 +5610,55 @@ if (provider.supportsRequestObservation()) {
         return provider;
     }
 
+    #! Synchronizes the logger of a lazily-created client with this provider's logger (or a fallback client's logger)
+    /** Publish-before-sync pattern for lazily-created clients (qore#10282):
+        - The lazy getter assigns the newly-created client to its member first, then calls this method with the
+          primary client as \a fallback_client (so when this provider has no logger of its own, the lazy client
+          inherits the primary client's logger).
+        - After @ref Logger::LoggerWrapper::setLoggerAndGiveTo() completes in \c setLogger(), the setter re-reads
+          the lazy client member; if a client appeared that was not in the snapshot passed to
+          @ref Logger::LoggerWrapper::setLoggerAndGiveTo(), it calls this method with no \a fallback_client so the
+          newly-created client receives this provider's present logger (including @ref nothing when clearing).
+
+        No lock is held across any call into a logger or client.  All-or-nothing rollback of
+        @ref Logger::LoggerWrapper::setLoggerAndGiveTo() stays intact for the clients that were in its list.  When
+        \a skip_disallowed is @ref True "True" (used by lazy getters so reading data never fails because of a logger
+        on a host-owned or foreign client), clients for which
+        @ref Logger::LoggerWrapper::mayGiveLoggerTo() "LoggerWrapper::mayGiveLoggerTo()" returns @ref False "False"
+        are skipped and keep their logger.  When \a skip_disallowed is @ref False "False" (the default, used by the
+        post-step in \c setLogger()), if giving the logger to a newly-created lazy client is refused (for example,
+        \c SANDBOX-OBJECT-ACCESS-ERROR or a client error), the exception is raised directly rather than silently
+        leaving a stale logger on the client; in that case this provider and the clients that were in the initial
+        list already have the new logger while the newly-created lazy client keeps its prior logger.
+
+        @param client the lazily-created client; nothing is done if @ref nothing or identical to \a fallback_client
+        @param fallback_client optional primary client whose logger is used when this provider has no logger of its
+        own; pass @ref nothing to synchronize strictly to this provider's own logger
+        @param skip_disallowed if @ref True "True", skip calling
+        @ref Logger::LoggerWrapper::setLoggerOf() "LoggerWrapper::setLoggerOf()" when
+        @ref Logger::LoggerWrapper::mayGiveLoggerTo() "LoggerWrapper::mayGiveLoggerTo()" returns @ref False "False"
+    */
+    private syncLazyClientLogger(*object client, *object fallback_client, bool skip_disallowed = False) {
+        if (!client || client === fallback_client) {
+            return;
+        }
+        *LoggerInterface l = logger ?? (fallback_client ? fallback_client.getLogger() : NOTHING);
+        if (l !== client.getLogger()
+                && (!skip_disallowed || Logger::LoggerWrapper::mayGiveLoggerTo(client, l, self))) {
+            Logger::LoggerWrapper::setLoggerOf(client, l, self);
+        }
+        while (True) {
+            *LoggerInterface l2 = logger ?? (fallback_client ? fallback_client.getLogger() : NOTHING);
+            if (l2 === l) {
+                break;
+            }
+            l = l2;
+            if (!skip_disallowed || Logger::LoggerWrapper::mayGiveLoggerTo(client, l, self)) {
+                Logger::LoggerWrapper::setLoggerOf(client, l, self);
+            }
+        }
+    }
+
     #! Resolves a child provider, handling the reserved generic API call child name framework-side
     /** @ref GenericApiCallChildName "__call__" is reserved framework-wide, so it is always resolved here
         and never passed to @ref getChildProviderImpl(); providers that resolve children dynamically would
@@ -5424,11 +5717,16 @@ if (provider.supportsRequestObservation()) {
         the generic API call child builder registered via @ref setGenericApiCallChildBuilder().
 
         @return the REST client object that backs the generic API call action, or @ref NOTHING if this
-        provider is not REST-based
+        provider is not REST-based, or if a sandbox (see @ref Qore::SandboxManager "SandboxManager") governs the
+        caller and did not create this provider: such code gets the generic API call child of the provider and makes its
+        calls with it, but not the client itself; parse options alone do not restrict the caller in this sense
 
         @since DataProvider 3.5
     */
     *object getRestClientForGenericCall() {
+        if (!SandboxManager::isObjectOwnedByCaller(self)) {
+            return;
+        }
         return getRestClientForGenericCallImpl();
     }
 
@@ -5441,7 +5739,10 @@ if (provider.supportsRequestObservation()) {
           direct construction are treated as roots
         - a generic API call child builder has been registered via @ref setGenericApiCallChildBuilder()
         - the provider has not opted out via @ref hasGenericApiCallChildImpl()
-        - @ref getRestClientForGenericCall() returns a non-NOTHING value
+        - the provider has a REST client (see @ref getRestClientForGenericCallImpl())
+
+        This is also so for a provider that the host lent to restricted code: the code gets the child, whose calls
+        are made with the host's client under the network policy and the limits of the code.
 
         @return @ref True if this provider exposes the framework-injected generic API call child;
         @ref False otherwise
@@ -5452,7 +5753,7 @@ if (provider.supportsRequestObservation()) {
         return !generic_api_call_suppressed
             && cb_build_generic_api_call_child
             && hasGenericApiCallChildImpl()
-            && exists getRestClientForGenericCall();
+            && exists getRestClientForGenericCallImpl();
     }
 
     #! Sets the static builder used to construct the framework-injected generic API call child provider
@@ -5540,7 +5841,7 @@ if (provider.supportsRequestObservation()) {
         if (!cb_build_generic_api_call_child) {
             return;
         }
-        *object rest = getRestClientForGenericCall();
+        *object rest = getRestClientForGenericCallImpl();
         if (!rest) {
             return;
         }
@@ -6306,18 +6607,51 @@ if (provider.supportsRequestObservation()) {
             if (!recs) {
                 return ();
             }
-            # records with no fields have no hash-of-lists form: each is upserted as upsertRecord() upserts it, also
-            # by a provider that supports bulk upserts (qore#7980)
-            if (AbstractDataProcessor::hasOnlyEmptyRecords(recs)) {
-                return map upsertRecordImpl($1, upsert_options), recs;
+            # Split into neighbouring groups of records with the same field set, in order, so omitted fields are
+            # never padded with NOTHING / NULL (qore#10403).  When all records share the same non-empty field set,
+            # this takes the exact same single bulk-upsert path as before.
+            list<auto> groups = AbstractDataProcessor::groupRecordsByFieldSet(recs);
+            if (groups.size() == 1) {
+                if (groups[0].typeCode() == NT_LIST) {
+                    if (groups[0].size() == 1) {
+                        return (upsertRecordImpl({}, upsert_options),);
+                    }
+                    return upsertRecordsGroupsImpl(groups, upsert_options);
+                }
+                return upsertRecordsBulkIntern(groups[0], upsert_options);
             }
-            return upsertRecordsBulkIntern(shapedRecordsToHashOfLists(recs, shape), upsert_options);
+            return upsertRecordsGroupsImpl(groups, upsert_options);
         }
         AbstractDataProcessor::validateShapeRecordCount(recs, shape);
         if (shape != DataProviderShape::HashOfLists && supportsBulkUpsertShape(shape)) {
             return upsertRecordsShapeImpl(recs, shape, upsert_options);
         }
         return upsertRecordsBulkIntern(shapedRecordsToHashOfLists(recs, shape), upsert_options);
+    }
+
+    #! Upserts neighbouring groups of records with the same field set, in order
+    /** Subclasses that manage per-call transactions (such as @ref DbDataProvider::DbTableDataProvider) override this
+        method to execute all groups inside a single transaction so that a failure in a later group rolls back
+        earlier groups.
+
+        @param groups list of groups: each element is either a hash-of-lists block (for non-empty records) or a list
+        of empty hashes (for empty records)
+        @param upsert_options validated upsert options
+
+        @return an array of upsert results corresponding to each record in order
+
+        @since DataProvider 3.64
+    */
+    private *list<string> upsertRecordsGroupsImpl(list<auto> groups, *hash<auto> upsert_options) {
+        list<string> rv = ();
+        foreach auto group in (groups) {
+            if (group.typeCode() == NT_LIST) {
+                rv += map upsertRecordImpl($1, upsert_options), group;
+            } else {
+                rv += upsertRecordsBulkIntern(group, upsert_options);
+            }
+        }
+        return rv;
     }
 
     #! Upserts the given records in hash-of-lists compatibility bulk format
@@ -6646,6 +6980,68 @@ if (provider.supportsRequestObservation()) {
         return value.typeCode() == NT_HASH && value.op.typeCode() == NT_STRING && value.hasKey("arg");
     }
 
+    #! Returns @ref True if @a op is a known search operator name or alias
+    /** Checks generic operators (@ref DefaultGenericSearchOpMap), aliases (@ref OperatorAliasMap), and optional
+        provider-specific @a expressions (including aliases mapped through @ref OperatorAliasMap).
+    */
+    static bool isKnownOperator(string op, *hash<string, hash<DataProviderExpressionInfo>> expressions) {
+        if (AbstractDataProvider::isEncodingInvalid(op)) {
+            return False;
+        }
+        if (DefaultGenericSearchOpMap{op} ?? DefaultGenericSearchOpMap{OperatorAliasMap{op}}) {
+            return True;
+        }
+        if (expressions) {
+            if (expressions{op}) {
+                return True;
+            }
+            *string mapped = OperatorAliasMap{op};
+            if (mapped && expressions{mapped}) {
+                return True;
+            }
+        }
+        return False;
+    }
+
+    #! Validates an operator hash in a where condition; refuses known operators without "arg" and unknown operators
+    static private checkOperatorHashValue(string field_name, auto value,
+            *hash<string, hash<DataProviderExpressionInfo>> expressions, bool require_operator = False,
+            bool field_has_op = False) {
+        if (value.typeCode() != NT_HASH || value instanceof hash<DataProviderExpression>
+                || value instanceof hash<DataProviderFieldReference>
+                || value instanceof hash<DataProviderTemplateReference>) {
+            return;
+        }
+        if (!value.hasKey("op") || value.op.typeCode() != NT_STRING) {
+            return;
+        }
+        bool known = AbstractDataProvider::isKnownOperator(value.op, expressions);
+        if (!value.hasKey("arg")) {
+            if (field_has_op && !require_operator) {
+                return;
+            }
+            if (known || require_operator) {
+                throw "WHERE-ERROR", sprintf("field %y: operator %y has no argument", field_name, value.op);
+            }
+            return;
+        }
+        if (!known) {
+            if (require_operator) {
+                # Do not echo the unknown operator name: user-supplied condition values must not appear in error
+                # messages (checked by ConditionRows.qm checkMarker())
+                throw "WHERE-ERROR", sprintf("field %y: unknown operator", field_name);
+            }
+            return;
+        }
+        if (AbstractDataProvider::getOperatorName(value.op) == DP_SEARCH_OP_NOT) {
+            if (value.arg.typeCode() != NT_HASH || !value.arg.hasKey("op") || value.arg.op.typeCode() != NT_STRING) {
+                throw "WHERE-ERROR", sprintf("field %y: the argument of operator %y must be another operator; got "
+                    "type %y", field_name, value.op, value.arg.type());
+            }
+            AbstractDataProvider::checkOperatorHashValue(field_name, value.arg, expressions, True);
+        }
+    }
+
     #! Returns the expression for an operator hash applied to a field in a where hash
     /** The number of arguments that the operator takes after the field is the \c op_args key of the operator hash,
         when it has one, as a @ref DataProvider::SearchOperatorInfo "SearchOperatorInfo" hash does: with more than one,
@@ -6697,6 +7093,18 @@ if (provider.supportsRequestObservation()) {
             hash<DataProviderExpressionInfo> expinfo, string key, auto value) {
         # remove any unique suffix from key to get field name
         key =~ s/:.*//g;
+        bool field_has_op = False;
+        if (value.typeCode() == NT_HASH && !(value instanceof hash<DataProviderExpression>)
+                && !(value instanceof hash<DataProviderFieldReference>)
+                && !(value instanceof hash<DataProviderTemplateReference>)
+                && value.hasKey("op") && !value.hasKey("arg") && info.has_record) {
+            *hash<string, AbstractDataField> rec = getRecordTypeImpl();
+            *AbstractDataField f = rec{key};
+            if (f && f.getType().getFields(){"op"}) {
+                field_has_op = True;
+            }
+        }
+        AbstractDataProvider::checkOperatorHashValue(key, value, info.expressions, False, field_has_op);
         hash<DataProviderExpression> rv;
         if (AbstractDataProvider::isOperatorHash(value)) {
             rv = getOperatorExpressionIntern(role, info, key, value);
@@ -7832,7 +8240,8 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
         @param expected_type the type the expression should be compatible with
         @param exp the expression to process
         @param fields the fields of the record that the expression is evaluated on, if known, to verify the types of
-        field references
+        field references; the fields in an argument that is evaluated for each item of a list
+        (see @ref DpqlParser::isItemScopedArg()) are those of the item, and their types are not verified
 
         @throw DATA-PROVIDER-EXPRESSION-ERROR the expression has an error; argument mismatch, type error, more than
         @ref DpqlMaxExpressionLevels levels, etc
@@ -7872,15 +8281,17 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
         foreach auto arg in (exp.args) {
             *AbstractDataProviderType arg_type;
             string arg_desc;
+            # the fields of an argument that is evaluated for each item of a list are not those of the record
+            *hash<string, AbstractDataField> arg_fields = DpqlParser::isItemScopedArg(exp, $#) ? NOTHING : fields;
             if (arg instanceof hash<DataProviderExpression>) {
                 hash<DataProviderExpression> nested = cast<hash<DataProviderExpression>>(arg);
                 {
                     on_error rethrow $1.err, sprintf("%s (in an argument of expression %y)", $1.desc, exp.exp);
                     if (!AbstractDataProvider::isEncodingInvalid(nested.exp)
                         && (expmap{nested.exp} || expmap{OperatorAliasMap{nested.exp}})) {
-                        AbstractDataProvider::verifyExpressionTree(role, expmap, caps, nested, fields);
+                        AbstractDataProvider::verifyExpressionTree(role, expmap, caps, nested, arg_fields);
                     } else {
-                        AbstractDataProvider::verifyGenericExpressionTree(nested, fields);
+                        AbstractDataProvider::verifyGenericExpressionTree(nested, arg_fields);
                     }
                 }
                 arg_desc = sprintf("expression %y", nested.exp);
@@ -7888,7 +8299,7 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
                 arg_desc = AbstractDataProvider::describeExpressionArg(arg);
             }
             # the type of the argument by the expression type rules, the same as in DPQL validation
-            arg_type = CheckedExpressionTypes::getType(arg, fields, expmap);
+            arg_type = CheckedExpressionTypes::getType(arg, arg_fields, expmap);
             if (arg_type) {
                 AbstractDataProvider::checkArgType(expinfo, $#, arg_type, arg_desc);
             }
@@ -8067,7 +8478,8 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
 
         @param exp the expression to verify
         @param fields the fields of the record that the expression is evaluated on, if known, to verify the types of
-        field references
+        field references; the fields in an argument that is evaluated for each item of a list
+        (see @ref DpqlParser::isItemScopedArg()) are those of the item, and their types are not verified
 
         An argument that the expression requires to be written as a literal must be one: the format string of
         @ref DataProvider::DP_FUNC_FORMAT "format", with as many values as it takes, and the type name of
@@ -8092,18 +8504,20 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
         foreach auto arg in (exp.args) {
             *AbstractDataProviderType arg_type;
             string arg_desc;
+            # the fields of an argument that is evaluated for each item of a list are not those of the record
+            *hash<string, AbstractDataField> arg_fields = DpqlParser::isItemScopedArg(exp, $#) ? NOTHING : fields;
             if (arg instanceof hash<DataProviderExpression>) {
                 {
                     on_error rethrow $1.err, sprintf("%s (in an argument of expression %y)", $1.desc, exp.exp);
                     AbstractDataProvider::verifyGenericExpressionTree(cast<hash<DataProviderExpression>>(arg),
-                        fields);
+                        arg_fields);
                 }
                 arg_desc = sprintf("expression %y", arg.exp);
             } else {
                 arg_desc = AbstractDataProvider::describeExpressionArg(arg);
             }
             # the type of the argument by the expression type rules, the same as in DPQL validation
-            arg_type = CheckedExpressionTypes::getType(arg, fields);
+            arg_type = CheckedExpressionTypes::getType(arg, arg_fields);
             # an expression without an argument signature is not checked
             if (arg_type && info.args) {
                 AbstractDataProvider::checkArgType(info, $#, arg_type, arg_desc);
@@ -8283,6 +8697,11 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
     */
     private *hash<auto> validateSearchOptions(*hash<auto> search_options) {
         return checkOptions("SEARCH-OPTION-ERROR", getSearchOptions(), search_options);
+    }
+
+    # A provider may treat zero as unlimited. Keep the empty result and requires_result handling local (#10203).
+    private:internal AbstractDataProviderRecordIterator emptySearch(hash<auto> search_options) {
+        return new DefaultRecordIterator<hash<auto>>(new ListIterator<hash<auto>>(()), NOTHING, search_options);
     }
 
     #! validates request options
@@ -8481,6 +8900,32 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
         return name.isEncodingValid() ? sprintf("%y", name) : "a name that is not valid in its encoding";
     }
 
+    #! Returns the sensitive options, and the sensitive entries of options, in the option values of a data provider
+    /** For a caller that stores, logs or shows option values of a data provider or an action.  The judgement is that
+        of @ref SensitiveOptionEntries::get().
+
+        @param options the declarations of the options: name -> declaration
+        (@ref DataProvider::DataProviderOptionInfo "DataProviderOptionInfo",
+        @ref DataProvider::ActionOptionInfo "ActionOptionInfo" or their forms from the data provider index)
+        @param values the values of the options
+        @param for_display if @ref True, only the entries that the rules take for credentials are named, for a caller
+        that shows the others; if not, every entry is named that is not known to be harmless
+        @param url the parsed URL of a connection used with the options, if any (see @ref Qore::parse_url()): its user
+        name and password are searched for in the entries like the values of the sensitive options
+        @param other_values other hashes with values of the same options, if any, such as the ones that the options
+        had before: those of the sensitive options are searched for in the entries too
+
+        @return a hash with an entry for each option with a sensitive value; @ref nothing if there are none
+
+        @see @ref dataprovider_sensitive_entries
+
+        @since %DataProvider 3.67
+    */
+    static *hash<string, hash<SensitiveValueInfo>> getSensitiveEntries(*hash<auto> options, *hash<auto> values,
+            *bool for_display, *hash<auto> url, *list<*hash<auto>> other_values) {
+        return SensitiveOptionEntries::get(options, values, for_display, url, other_values);
+    }
+
     #! Returns a list of names as written in an error message
     /** @param names the names
 
@@ -8593,7 +9038,10 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
                         # named instead
                         string detail = "";
                         if (!i.value.sensitive) {
-                            if (AbstractDataProvider::mayHoldCredentials(type, options{i.key})) {
+                            if (i.value.sensitive_entries
+                                    || AbstractDataProvider::mayHoldCredentials(type, options{i.key})
+                                    # also another type of the option than the one that refused the value
+                                    || SensitiveOptionEntries::hasSensitiveType(i.value)) {
                                 *list<string> path = AbstractDataProvider::getRefusedFieldPath(type, options{i.key});
                                 if (path) {
                                     detail = sprintf(": field %y refused its value", path.join("."));
@@ -8638,7 +9086,9 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
                 if (!allowed) {
                     # the value of a sensitive option, or a value that can hold credentials, is never given
                     error("OPTION-VALUE-ERROR", "option %y does not accept %s; possible values: %y",
-                        i.key, (i.value.sensitive || AbstractDataProvider::mayHoldCredentials(NOTHING, options{i.key}))
+                        i.key, (i.value.sensitive || i.value.sensitive_entries
+                                || AbstractDataProvider::mayHoldCredentials(NOTHING, options{i.key})
+                                || SensitiveOptionEntries::hasSensitiveType(i.value))
                             ? "the value given"
                             : AbstractDataProvider::getErrorValueDesc("value", options{i.key}),
                         (map $1.value, i.value.allowed_values));
@@ -8654,9 +9104,13 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
                         }
                     }
                     if (!allowed) {
-                        # the value of a sensitive option is never given
+                        # the value of a sensitive option, or a value that can hold credentials, is never given; a
+                        # value that cannot be written as text is described without anything of it
                         error("OPTION-VALUE-ERROR", "Option %y does not accept %s; possible element values: %y",
-                            i.key, i.value.sensitive
+                            i.key, (i.value.sensitive || i.value.sensitive_entries
+                                    || (AbstractDataProvider::mayHoldCredentials(NOTHING, opt)
+                                        && exists AbstractDataProvider::getValueText(opt))
+                                    || SensitiveOptionEntries::hasSensitiveType(i.value))
                                 ? "an element value given"
                                 : AbstractDataProvider::getErrorValueDesc("element value", opt),
                             (map $1.value, i.value.element_allowed_values));
@@ -8838,13 +9292,9 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
         @throw FIELD-VALUE-ERROR a field that does not take text is compared with an empty or blank string
     */
     private checkMutationExpression(hash<DataProviderExpression> exp, *hash<auto> search_options) {
-        # a provider without a record type does not have to describe one
-        if (!getInfo().has_record) {
-            return;
-        }
-        if (*hash<string, AbstractDataField> rec = getRecordTypeImpl(search_options)) {
-            AbstractDataProvider::checkMutationExpressionValues(rec, exp);
-        }
+        # check empty regex patterns even when the provider describes no record type (qore#10161)
+        *hash<string, AbstractDataField> rec = getInfo().has_record ? getRecordTypeImpl(search_options) : NOTHING;
+        AbstractDataProvider::checkMutationExpressionValues(rec ?? {}, exp);
     }
 
     #! Checks the comparisons in an expression and in its arguments
@@ -8878,6 +9328,15 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
         }
         if (check_exp) {
             check_exp(exp);
+        }
+        if ((exp.exp == DP_SEARCH_OP_REGEX || exp.exp == DP_OP_REGEX_MATCH || exp.exp == DP_OP_REGEX_NMATCH)
+                && args.size() >= 2) {
+            auto pat = args[1];
+            if (pat.typeCode() == NT_STRING && !pat.val()) {
+                string fname = args[0] instanceof hash<DataProviderFieldReference> ? args[0].field : "<expression>";
+                throw "WHERE-ERROR", sprintf("field %y: operator %y needs a pattern that is not empty", fname,
+                    exp.exp);
+            }
         }
         if (!args || !AbstractDataProvider::isComparisonOperator(exp.exp)) {
             return;
@@ -8998,27 +9457,25 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
         @throw FIELD-VALUE-ERROR an empty or blank string is given for a field that does not take text
     */
     private checkMutationCondition(hash<auto> where_cond, *hash<auto> search_options) {
-        # a provider may not describe its records
-        if (*hash<string, AbstractDataField> rec = getRecordTypeImpl(search_options)) {
-            AbstractDataProvider::checkMutationConditionIntern(rec, where_cond);
-        }
+        # Read the record type unconditionally (even if has_record is False, a provider may describe its fields),
+        # and still run operator and empty-regex checks when no record type is described (qore#10161)
+        *hash<string, AbstractDataField> rec = getRecordTypeImpl(search_options);
+        AbstractDataProvider::checkMutationConditionIntern(rec ?? {}, where_cond);
     }
 
     #! Checks a hash condition or a hash condition in an operator
     private static checkMutationConditionIntern(hash<string, AbstractDataField> rec, hash<auto> where_cond) {
         foreach hash<auto> i in (where_cond.pairIterator()) {
             *AbstractDataField field = rec{i.key};
-            if (!field) {
+            if (!field && rec) {
                 # a key can be the path of a nested field, with a unique prefix or suffix (ex: "1:a", "a.b:1")
                 string path = i.key;
                 path =~ s/^[0-9]+://;
                 path =~ s/:.*//;
                 field = AbstractDataProvider::findConditionField(rec, {"field": path});
             }
-            if (field) {
-                AbstractDataProvider::checkMutationConditionValue(i.key, field,
-                    AbstractDataProvider::getConditionArg(i.value));
-            }
+            AbstractDataProvider::checkMutationConditionValue(i.key, field,
+                AbstractDataProvider::getConditionArg(i.value));
             # the arguments of an operator can be conditions or expressions with fields of their own
             AbstractDataProvider::checkMutationExpressionArg(rec, i.value);
         }
@@ -9068,11 +9525,38 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
         like a list.  Other operators, such as those for patterns and those that compare columns, and other hash values
         are not checked
     */
-    static checkMutationConditionValue(string field_name, AbstractDataField field, auto value) {
+    static checkMutationConditionValue(string field_name, *AbstractDataField field, auto value) {
         if (value.typeCode() == NT_HASH) {
             # a typed hash without the member cannot be read with the "." operator
-            if (!value.hasKey("op") || !AbstractDataProvider::isOperatorHash(value)) {
+            if (!value.hasKey("op") || value.op.typeCode() != NT_STRING) {
                 return;
+            }
+            if (!value.hasKey("arg")) {
+                if (AbstractDataProvider::isKnownOperator(value.op)
+                        && !(field && field.getType().getFields(){"op"})) {
+                    throw "WHERE-ERROR", sprintf("field %y: operator %y has no argument", field_name, value.op);
+                }
+                return;
+            }
+            string canon_op = AbstractDataProvider::getOperatorName(value.op);
+            if (canon_op == DP_SEARCH_OP_REGEX || canon_op == DP_OP_REGEX_MATCH || canon_op == DP_OP_REGEX_NMATCH) {
+                auto pat = value.arg.typeCode() == NT_LIST ? value.arg[0] : value.arg;
+                if (pat.typeCode() == NT_STRING && !pat.val()) {
+                    throw "WHERE-ERROR", sprintf("field %y: operator %y needs a pattern that is not empty",
+                        field_name, value.op);
+                }
+                return;
+            }
+            if (canon_op == DP_SEARCH_OP_NOT) {
+                if (value.arg.typeCode() != NT_HASH || !value.arg.hasKey("op")
+                        || value.arg.op.typeCode() != NT_STRING
+                        || AbstractDataProviderRecordIterator::isTemplateReferenceValue(value.arg)) {
+                    throw "WHERE-ERROR", sprintf("field %y: the argument of operator %y must be another operator; "
+                        "got type %y", field_name, value.op, value.arg.type());
+                }
+                if (!value.arg.hasKey("arg")) {
+                    throw "WHERE-ERROR", sprintf("field %y: operator %y has no argument", field_name, value.arg.op);
+                }
             }
             # an operator whose argument is an operator is applied to the result of that one, which is given the field
             # (see getOperatorExpressionIntern())
@@ -9081,6 +9565,9 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
                 AbstractDataProvider::checkMutationConditionValue(field_name, field,
                     AbstractDataProvider::getConditionArg(value.arg));
             }
+            return;
+        }
+        if (!field) {
             return;
         }
         AbstractDataProviderType type = field.getType();
@@ -9723,28 +10210,20 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
         @return the underlying REST client object, or @ref NOTHING if no compatible REST client can be
         discovered on this provider
 
-        @note Reflection failures are swallowed and treated as "no rest client" — providers that genuinely
-        lack a REST client (DB, file, queue, etc.) get @ref NOTHING with no error.
+        @note
+        - Reflection failures are swallowed and treated as "no rest client" — providers that genuinely
+          lack a REST client (DB, file, queue, etc.) get @ref NOTHING with no error.
+        - This method is also called for restricted code that the host lent the provider to; the value that it returns
+          is used for the generic API call child only and is not given to that code
 
         @since DataProvider 3.5
     */
     private *object getRestClientForGenericCallImpl() {
-        Reflection::Class cls;
-        try {
-            cls = Reflection::Class::getClass(self);
-        } catch (hash<ExceptionInfo> ex) {
-            return NOTHING;
-        }
-
         # 1. Try the direct REST client member (qore qlib convention)
         try {
-            *Reflection::AbstractClassMember m = cls.getMember(GenericApiCallRestMemberName);
-            if (m) {
-                auto val = m.getValue(self);
-                if (val.typeCode() == NT_OBJECT
-                    && cast<object>(val).hasCallableMethod("restDoRequest")) {
-                    return val;
-                }
+            *object val = getGenericApiCallMember(GenericApiCallRestMemberName);
+            if (val && val.hasCallableMethod("restDoRequest")) {
+                return val;
             }
         } catch (hash<ExceptionInfo> ex) {
             # ignore; fall through to the connection-member fallback
@@ -9756,28 +10235,24 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
         # to inspect the type; the async client is preferred, and the sync client is only used by
         # connections without one
         try {
-            *Reflection::AbstractClassMember m = cls.getMember(GenericApiCallConnectionMemberName);
-            if (m) {
-                auto val = m.getValue(self);
-                if (val.typeCode() == NT_OBJECT) {
-                    object conn = cast<object>(val);
-                    if (conn.hasCallableMethod("getAsync")) {
-                        try {
-                            object client = conn.getAsync(False);
-                            if (client.hasCallableMethod("restDoRequest")) {
-                                return client;
-                            }
-                        } catch (hash<ExceptionInfo> ex) {
-                            if (ex.err != "CONNECTION-ASYNC-UNSUPPORTED") {
-                                rethrow;
-                            }
-                        }
-                    }
-                    if (conn.hasCallableMethod("get")) {
-                        object client = conn.get(False);
-                        if (exists client && client.hasCallableMethod("restDoRequest")) {
+            *object conn = getGenericApiCallMember(GenericApiCallConnectionMemberName);
+            if (conn) {
+                if (conn.hasCallableMethod("getAsync")) {
+                    try {
+                        object client = conn.getAsync(False);
+                        if (client.hasCallableMethod("restDoRequest")) {
                             return client;
                         }
+                    } catch (hash<ExceptionInfo> ex) {
+                        if (ex.err != "CONNECTION-ASYNC-UNSUPPORTED") {
+                            rethrow;
+                        }
+                    }
+                }
+                if (conn.hasCallableMethod("get")) {
+                    object client = conn.get(False);
+                    if (exists client && client.hasCallableMethod("restDoRequest")) {
+                        return client;
                     }
                 }
             }
@@ -9785,6 +10260,63 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
             # silent fall-through; reflection or connection issues just mean "no rest client discovered"
         }
         return NOTHING;
+    }
+
+    #! Returns the object in the given member of this provider, or @ref nothing if there is none
+    /** Code that owns this provider reads the member by reflection.  Restricted code that the host lent the provider to
+        may not do that, also not trusted code that acts for it, so the member of an object of the host is read with a
+        capability that only reads the two members that hold a REST client or a connection.  Everything that is done
+        with the value is done for the caller, under its sandbox.
+
+        @param name @ref GenericApiCallRestMemberName or @ref GenericApiCallConnectionMemberName
+
+        @return the object in the member; its caller does not give it to restricted code
+
+        @since DataProvider 3.60
+    */
+    private:internal *object getGenericApiCallMember(string name) {
+        if (SandboxManager::isObjectOwnedByCaller(self)) {
+            return AbstractDataProvider::readGenericApiCallMember(self, name);
+        }
+        # not for an object that a sandbox made, or whose class is a tenant's: only the host lends its objects.  The
+        # last check is a second barrier: reflection already refuses the class of a sandboxed Program to the capability
+        if (!read_host_member || SandboxManager::isGovernedObject(self)
+            || SandboxManager::isFromSandboxedProgram(self)) {
+            return;
+        }
+        return read_host_member(self, name);
+    }
+
+    #! Reads the object in the given member of the given provider by reflection
+    private:internal static *object readGenericApiCallMember(AbstractDataProvider dp, string name) {
+        if (name != GenericApiCallRestMemberName && name != GenericApiCallConnectionMemberName) {
+            throw "DATA-PROVIDER-MEMBER-ERROR", sprintf("member %y does not hold a REST client", name);
+        }
+        *AbstractClassMember m = Class::getClass(dp).getMember(name);
+        if (!m) {
+            return;
+        }
+        auto val = m.getValue(dp);
+        return val.typeCode() == NT_OBJECT ? val : NOTHING;
+    }
+
+    #! Creates the capability that reads a member of a provider of the host
+    /** The method is called by name, so that the module can be loaded by any %Program, as for the capability of the
+        catalog worker (see DataProviderActionCatalog).
+
+        @return the capability, or @ref nothing if the module is loaded by code that may not create it; restricted code
+        then does not get the generic API call child of a provider that is lent to it
+    */
+    private:internal static *code<*object(AbstractDataProvider, string)> initHostMemberReader() {
+        try {
+            return call_static_method("SandboxManager", "createTrustedBuildCall",
+                \AbstractDataProvider::readGenericApiCallMember());
+        } catch (hash<ExceptionInfo> ex) {
+            # only the rights of the loading code are a reason to go on without the capability
+            if (ex.err != "SANDBOX-CAPABILITY-ERROR" && ex.err != "INVALID-FUNCTION-ACCESS") {
+                rethrow;
+            }
+        }
     }
 
     #! Returns @ref True if this provider may expose the framework-injected generic API call child
@@ -10758,9 +11290,16 @@ auto response = provider.doRequest(request);
 list<hash<DataProviderDebugInfo>> info = collector.getAll();
         @endcode
 
+        The collector gets the information about the operations of every user of the provider, so code that is
+        sandboxed, or that acts for sandboxed code, sets it only for a provider that its sandbox created.
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR the caller is sandboxed and its sandbox did not create the provider; a
+        provider that a factory makes for sandboxed code is created by library code
+
         @since DataProvider 3.3
     */
     setDebugCollector(*AbstractDebugInfoCollector collector) {
+        SandboxManager::checkObjectOwnedByCaller(self, "change the debug collector of");
         debug_collector = collector;
     }
 

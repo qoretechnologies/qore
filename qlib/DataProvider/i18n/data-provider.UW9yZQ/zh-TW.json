@@ -3472,8 +3472,8 @@
           "message": "加密資料"
         },
         "app.UW9yZQ.expression.ZW5jcnlwdA.desc": {
-          "source": "Returns encrypted data as a hex string",
-          "message": "返回加密的資料作為十六進位制字串"
+          "source": "Returns encrypted data as a hex string; with an authenticated algorithm such as aes256 (recommended), a tag is added at the end and, if no initialization vector is given, a random nonce at the start",
+          "message": "以十六進位字串傳回加密後的資料；使用 aes256（建議）等具驗證功能的演算法時，結尾會加上標籤，若未提供初始化向量，開頭還會加上隨機 nonce"
         },
         "app.UW9yZQ.expression.ZW5jcnlwdA.arg.0.display_name": {
           "source": "Value",
@@ -3532,8 +3532,8 @@
           "message": "解密資料"
         },
         "app.UW9yZQ.expression.ZGVjcnlwdA.desc": {
-          "source": "Returns decrypted binary data",
-          "message": "返回解密的二進位制資料"
+          "source": "Returns decrypted binary data; with an authenticated algorithm such as aes256, the value must hold the tag and, if no initialization vector is given, the nonce that the encryption added",
+          "message": "傳回解密後的二進位資料；使用 aes256 等具驗證功能的演算法時，值必須包含加密時加上的標籤，若未提供初始化向量，還必須包含 nonce"
         },
         "app.UW9yZQ.expression.ZGVjcnlwdA.arg.0.display_name": {
           "source": "Value",

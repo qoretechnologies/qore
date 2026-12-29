@@ -544,7 +544,7 @@ class Test inherits QUnit::Test {
         la.setQueue(laq);
         la.open();
         assertTrue(la.isOpen());
-        assertThrows("LOGGER-ERROR", "Appender is opened", \la.setQueue(), (laq,));
+        assertThrows("LOGGER-ERROR", "Appender is opened or being closed", \la.setQueue(), (laq,));
         la.post(lle);
         laq.process();
         assertEq("ABCDEF", sos.getData());

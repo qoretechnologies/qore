@@ -196,6 +196,23 @@
               }
             }
           ]
+        },
+        {
+          "reason": "The vendor's list of speech model versions marks universal-3-5-pro as deprecated, still working as before, with a tentative retirement date of March 1, 2027; the description lists only its replacement. Existing workflows keep their model until then. https://www.assemblyai.com/docs/getting-started/model-versions-and-deprecations",
+          "replace_values": [
+            {
+              "pointer": "#/components/schemas/SpeechModel/enum",
+              "expected": [
+                "assemblyai-stt-3-7",
+                "universal-2"
+              ],
+              "replacement": [
+                "assemblyai-stt-3-7",
+                "universal-3-5-pro",
+                "universal-2"
+              ]
+            }
+          ]
         }
       ],
       "manifest": "AssemblyAiDataProvider:AssemblyAiTranscriptsManifest::Manifest"

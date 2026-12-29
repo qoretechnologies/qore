@@ -65,6 +65,7 @@ extern QoreHashNode* ENV;
 // Forward declaration to avoid circular includes
 class QoreSandboxManager;
 class ConstantReleaseList;
+class CaseNode;
 
 // Update the process-wide fast path for prelinked AOT calls when a Program gains or loses its debugger.
 DLLLOCAL void qore_aot_debug_program_change(bool attached);
@@ -688,6 +689,7 @@ struct pgmloc_vec_t : public std::vector<QoreProgramLocation*> {
     }
 };
 
+class SwitchStatement;
 class qore_program_private;
 
 #ifdef DEBUG
@@ -733,6 +735,18 @@ DLLLOCAL int qore_program_check_code_creation(const QoreProgram* pgm, const char
 DLLLOCAL bool qore_module_programs_closed_current();
 //! Records a module-entry refusal on the current thread and raises PROGRAM-ERROR on \a xsink if non-null (qore#8252)
 DLLLOCAL void qore_raise_module_programs_closed_current(ExceptionSink* xsink);
+//! Raises the PROGRAM-ERROR that refuses code whose Program is being deleted or has been deleted
+/** For the Program of a module, in a thread that the module cleanup has closed the Programs of the modules to, this is
+    the refusal of qore_raise_module_programs_closed_current(), as for an entry into the Program before it is deleted;
+    the Program of a module is told by its ID, which the code keeps when the Program has released it.  The deletion of
+    any other Program is an error of the caller also then.
+
+    @param id the ID of the Program, or 0 if it is not known
+    @param xsink for the exception, which is always raised
+
+    The caller must not hold any Program's plock
+*/
+DLLLOCAL void qore_raise_program_deleted(qore_program_id_t id, ExceptionSink* xsink);
 //! Returns the description of the module-programs-closed PROGRAM-ERROR (qore#8252)
 DLLLOCAL const char* qore_module_programs_closed_desc();
 
@@ -742,6 +756,8 @@ DLLLOCAL const char* qore_module_programs_closed_desc();
 DLLLOCAL int64 qore_dbg_program_constant_only_rounds();
 DLLLOCAL void qore_dbg_program_plock_enter();
 DLLLOCAL void qore_dbg_program_plock_leave();
+//! returns true if the thread is in a section with a Program's lock held that a QoreDbgProgramPlockGuard marks
+DLLLOCAL bool qore_dbg_program_plock_held();
 
 struct QoreDbgProgramPlockGuard {
     DLLLOCAL QoreDbgProgramPlockGuard() { qore_dbg_program_plock_enter(); }
@@ -1046,6 +1062,18 @@ public:
     // entries above them, which the failed parse added (issue #6354); protected by runtime_metadata_lock
     size_t str_vec_hwm = 0;
     size_t pgmloc_hwm = 0;
+
+    //! The high water marks before and while the parser runs other code; see qore_program_private::holdParse()
+    struct ParseMarks {
+        //! the marks of the running parse
+        size_t str_vec_hwm;
+        size_t pgmloc_hwm;
+        //! the marks set for the code that the parser runs
+        size_t held_str_vec_hwm;
+        size_t held_pgmloc_hwm;
+        //! the commits of the Program so far (commit_serial)
+        uint64_t commit_serial;
+    };
 
     // to ensure unique strings in parsing; cleared when code is committed or rolled back, but not when an expression
     // has been parsed, so that the expressions of a Program share their strings and locations (qore#10015)
@@ -1568,6 +1596,28 @@ public:
         restores it when it ends.  Written under plock and read under it by incThreadCount().
     */
     std::atomic<bool> commit_entry_restricted{false};
+    //! true while a commit initializes the pending code, before it counts as committed
+    /** Code that the commit runs then cannot parse, commit or roll back code in the Program.  Read and written by the
+        thread that holds the parse lock, which the commit keeps
+    */
+    bool commit_initializing = false;
+    //! true while pending code is rolled back, also by a commit that fails
+    /** Code that the rollback runs then cannot parse, commit or roll back code in the Program.  Read and written as
+        \ref commit_initializing
+    */
+    bool rollback_in_progress = false;
+
+    //! the switch cases of the pending code whose values the commit has computed and a rollback must release
+    /** Set while \ref commit_initializing is set; cleared when the code is committed.  A rollback releases the values
+        (releasePendingCaseValues()) before it deletes the code
+    */
+    std::vector<CaseNode*> pending_case_values;
+
+    //! the exception hashes of modules that %try-module did not load, which the pending top-level statements assign
+    /** Each is referenced here too.  A rollback frees their members (releasePendingModuleErrors()) before it deletes
+        the code; no code can reach the hashes before the statements run
+    */
+    std::vector<QoreHashNode*> pending_module_errors;
 
     //! Set once the program cleanup callbacks have been run for this Program
     /** There are two teardown entry points - waitForTerminationAndClear() and clearNamespaceData()
@@ -1957,7 +2007,8 @@ public:
 
     int tclear = 0;   // clearing thread-local variables in progress? if so, this is the TID
 
-    int exceptions_raised = 0,
+    //! the parse errors that were not reported because of only_first_except
+    int exceptions_skipped = 0,
         ptid = 0;      // TID of thread destroying the program's private data
 
     //! every functional domain that code parsed into this Program uses, whether or not its parse options allow it
@@ -4022,6 +4073,11 @@ public:
     //! Drops the sandbox of the pending code; called with the parse lock held when the pending code is rolled back
     DLLLOCAL void dropPendingCreatorSandbox();
 
+    //! Returns the pending sandbox, its flag and its mark in \a pcs, for pendCreatorSandbox(); see resumeParse()
+    /** Called with the parse lock held
+    */
+    DLLLOCAL void keepPendingCreatorSandbox(QoreParseCreatorSandbox& pcs) const;
+
     //! Releases every sandbox manager of the Program; when it is cleared, and when it is destroyed without being so
     /** @param keep_creator keeps the references to the managers of the code that created the Program (\c
         retired_creator_sandbox and \c retired_creator_policy) for qore_program_get_creator_sandbox() until
@@ -5537,7 +5593,30 @@ public:
         return QoreProgramCreationHold::Held;
     }
 
-    //! Releases a hold taken with tryHoldForCompile() or tryHoldForCreation()
+    //! Keeps the Program's teardown from releasing its declarations while the types of a signature are read
+    //! (QoreSignatureTypeAccess)
+    /** A hold as tryHoldForCompile() takes it.  Unlike the others, it is taken also when the module cleanup has closed
+        the Programs of modules to the thread: a thread that is still in such a Program calls its functions without
+        entering it again, so their types must be found as well, and the teardown, which waits for the hold, has not
+        marked the Program yet.
+
+        @return \c Held if the hold was taken (released with releaseCompileHold()), \c NotNeeded if the thread tears
+        the Program down or the teardown waits for it, or \c Deleted if a call could not enter the Program any more
+    */
+    DLLLOCAL QoreProgramCreationHold tryHoldForSignature() {
+        int tid = q_gettid();
+        AutoLocker al(plock);
+        if (!canEnterIntern(tid)) {
+            return QoreProgramCreationHold::Deleted;
+        }
+        if (ptid) {
+            return QoreProgramCreationHold::NotNeeded;
+        }
+        ++compile_holds;
+        return QoreProgramCreationHold::Held;
+    }
+
+    //! Releases a hold taken with tryHoldForCompile(), tryHoldForCreation() or tryHoldForSignature()
     DLLLOCAL void releaseCompileHold() {
         AutoLocker al(plock);
         assert(compile_holds);
@@ -5710,15 +5789,15 @@ public:
         // the source location is stored twice, however
         QoreParseLocationHelper qplh(sname, src, offset);
 
-        // endParsing() is called by yyparse() below
-        beginParsing(sname, nullptr, src, offset);
-
         // no need to save buffer, because it's deleted automatically in lexer
         //printd(5, "qore_program_private::internParsePending() parsing tag: %s (%p): '%s'\n", label, label, code);
 
-        yyscan_t lexer;
         QoreParseState state(*xsink);
-        yylex_init_extra(&state, &lexer);
+        // releases the scanner and the parse location also if a C++ exception leaves the parser (qore#9202)
+        QoreScannerScope scanner(state);
+        yyscan_t lexer = scanner.get();
+        // endParsing() is called by yyparse() below
+        scanner.begin(sname, src, offset);
 
         // the rules of the parse directives end with a newline, which a directive on the last line of the code
         // without one would not match: such code gets one at its end; other code is not changed, so that an error
@@ -5766,9 +5845,6 @@ public:
             }
         }
 
-        printd(5, "qore_program_private::internParsePending() about to call yylex_destroy()\n");
-        yylex_destroy(lexer);
-        printd(5, "qore_program_private::internParsePending() returned from yylex_destroy()\n");
         return rc;
     }
 
@@ -5883,6 +5959,76 @@ public:
             return -1;
         }
         return 0;
+    }
+
+    //! Records a case of the pending code whose value has been computed, if a rollback must release the value
+    DLLLOCAL void addPendingCaseValue(CaseNode* c);
+
+    //! Forgets a case that is deleted
+    DLLLOCAL void removePendingCaseValue(const CaseNode* c);
+
+    //! Forgets the cases, whose code is committed
+    DLLLOCAL void commitPendingCaseValues();
+
+    //! Releases the values of the cases, which match nothing then
+    DLLLOCAL void releasePendingCaseValues(ExceptionSink* xsink);
+
+    //! Records the exception hash \a h, which a pending top-level statement holds; it is referenced for the record
+    DLLLOCAL void addPendingModuleError(QoreHashNode* h);
+
+    //! Forgets the hashes: their code is committed, or is deleted with the Program
+    DLLLOCAL void forgetPendingModuleErrors(ExceptionSink* xsink);
+
+    //! Frees the members of the hashes, which are empty then, and forgets them
+    DLLLOCAL void releasePendingModuleErrors(ExceptionSink* xsink);
+
+    //! Sets rollback_in_progress until the scope ends
+    class RollbackInProgressHelper {
+    public:
+        DLLLOCAL explicit RollbackInProgressHelper(qore_program_private& pp) : pp(pp), old(pp.rollback_in_progress) {
+            pp.rollback_in_progress = true;
+        }
+
+        DLLLOCAL ~RollbackInProgressHelper() {
+            pp.rollback_in_progress = old;
+        }
+
+    private:
+        qore_program_private& pp;
+        const bool old;
+
+        RollbackInProgressHelper(const RollbackInProgressHelper&) = delete;
+        RollbackInProgressHelper& operator=(const RollbackInProgressHelper&) = delete;
+    };
+
+    //! Raises an exception if a commit in this thread initializes the pending code or a rollback removes it
+    /** The parse lock must be held
+    */
+    DLLLOCAL int checkPendingCodeInUse(ExceptionSink* xsink) const {
+        if (rollback_in_progress) {
+            xsink->raiseException("PARSE-ERROR", "code called while the pending code of the Program is being rolled "
+                "back, such as a destructor, cannot parse, commit or roll back code in the same Program");
+            return -1;
+        }
+        if (!commit_initializing) {
+            return 0;
+        }
+        xsink->raiseException("PARSE-ERROR", "code called by an initializer that is needed while the code of the "
+            "Program is being committed cannot parse, commit or roll back code in the same Program");
+        return -1;
+    }
+
+    //! Raises an exception if code of the Program is pending: a child Program would copy its declarations
+    /** A pending declaration can still be removed, and may not be initialized.  The same is refused in EvalCopyHolder
+        for ProgramControl::createEvalProgram()
+    */
+    DLLLOCAL static int checkNewChildProgram(QoreProgram& parent, ExceptionSink* xsink) {
+        if (!get(parent)->code_pending) {
+            return 0;
+        }
+        xsink->raiseException("PROGRAM-ERROR", "cannot create a child Program while the code of its parent has not "
+            "been committed; its code cannot be inherited");
+        return -1;
     }
 
     //! Raises an exception if the Program cannot be parsed now, without starting a parse
@@ -6058,8 +6204,23 @@ public:
         parse of its own.  The code that is parsed from now on is pending again, so the Program is marked as being
         parsed again and no thread can enter it (parsing_in_progress, see incThreadCount()), and the strings and
         locations that the Program holds now are not part of it, so that a rollback removes that code only.
+
+        If the code that ran has committed nothing and has left no strings or locations of its own, the strings and
+        locations of the code parsed before it belong to the running parse again.
+
+        @param creator the sandbox of the code that parses, as returned by keepPendingCreatorSandbox() before the other
+        code ran
+        @param marks the marks as returned by holdParse() before the other code ran
     */
-    DLLLOCAL void resumeParse();
+    DLLLOCAL void resumeParse(QoreParseCreatorSandbox& creator, const ParseMarks& marks);
+
+    //! Called before the parser runs other code (see QoreParseResumeHelper)
+    /** The strings and locations that the Program holds now are in use by the running parse: a rollback of code that is
+        parsed until resumeParse() is called does not delete them.
+
+        @return the marks for resumeParse()
+    */
+    DLLLOCAL ParseMarks holdParse();
 
     //! Validates the IR/JIT/tiered execution mode requirements at parse completion
     /** These modes only support code accepted by qore_parse_options_support_ir() (\%modern); an explicitly requested
@@ -6191,6 +6352,9 @@ public:
         if (*xsink) {
             return -1;
         }
+        if (checkPendingCodeInUse(xsink)) {
+            return -1;
+        }
 
         // back out all pending changes
         internParseRollback(xsink);
@@ -6221,7 +6385,6 @@ public:
         // push back read character
         ungetc(c, fp);
 
-        yyscan_t lexer;
         QoreParseState state(*xsink);
         // the number of exceptions not shown, reported when the parse lock has been released
         int skipped = 0;
@@ -6255,6 +6418,8 @@ public:
                 return;
             }
 
+            // read with the parse lock held
+            const int skipped_before = exceptions_skipped;
             startParsing(xsink, wS, wm);
             sink_scope.arm();
 
@@ -6268,8 +6433,11 @@ public:
             // the source location is stored twice, however
             QoreParseLocationHelper qplh(sname);
 
+            // releases the scanner and the parse location also if a C++ exception leaves the parser (qore#9202)
+            QoreScannerScope scanner(state);
+            yyscan_t lexer = scanner.get();
             // endParsing() is called by yyparse() below
-			beginParsing(sname);
+            scanner.begin(sname);
 
             // a Program without PO_ALLOW_REPARSE is marked here (see beginParse())
             if (!parsing_in_progress) {
@@ -6280,7 +6448,6 @@ public:
 
             psg.handOver();
             //printd(5, "QoreProgram::parse(): about to call yyparse()\n");
-            yylex_init_extra(&state, &lexer);
             yyset_in(fp, lexer);
             // yyparse() will call endParsing() and restore old pgm position
             {
@@ -6308,11 +6475,10 @@ public:
             parseSink = nullptr;
             warnSink = nullptr;
             // read with the parse lock held, which is released below
-            skipped = only_first_except && exceptions_raised > 1 ? exceptions_raised : 0;
+            skipped = exceptions_skipped - skipped_before;
             // release program-level parse lock
         }
 
-        yylex_destroy(lexer);
         if (skipped)
             fprintf(stderr, "\n%d exception(s) skipped\n\n", skipped);
     }
@@ -6597,10 +6763,11 @@ public:
         if (!internParsePending(xsink, exp_code, label, orig_src, offset, false)) {
             internParseCommit(false);   // finalize parsing, back out or commit all changes
         } else {
-            // the Program had no code pending: what its namespaces have pending was added by the failed expression,
-            // such as a declaration after the expression in its code, which is a parse error (issue #6524); it is
-            // rolled back, so that a later parse does not find it and a later commit does not commit it
-            qore_root_ns_private::get(*RootNS)->parseRollback(xsink, true);
+            // the Program had no code pending: what is pending now was added by the failed expression, such as the
+            // variables of refused declarations, which are in no namespace (issue #6524); it is rolled back, so that a
+            // later parse does not find it and a later commit does not commit it
+            RollbackInProgressHelper riph(*this);
+            qore_root_ns_private::get(*RootNS)->parseRollback(xsink);
             parsing_in_progress = false;
         }
         addExceptionDiagnostics(xsink);
@@ -6673,7 +6840,6 @@ public:
         // code that restricted code on the call stack would parse with fewer restrictions than its own (qore#7860):
         // checked before the file is read
         if (checkCallerParseRestrictions(xsink)) {
-            exceptions_raised++;
             return;
         }
 
@@ -6685,7 +6851,6 @@ public:
             if (!open_path && q_source_read_policy_applies()) {
                 fp = q_open_policy_checked_source(filename, xsink);
                 if (!fp && *xsink) {
-                    exceptions_raised++;
                     return;
                 }
             } else {
@@ -6693,13 +6858,12 @@ public:
             }
         }
         if (!fp) {
-            if ((first_except_only && !exceptions_raised) || !first_except_only) {
+            if (!first_except_only || !xsink->isException()) {
                 int err = errno;
                 // a module file is named in the form for the code that loads the module (qore#7507)
                 xsink->raiseErrnoException("PARSE-EXCEPTION", err, "cannot open qore script '%s'",
                     qore_msg_path(filename).c_str());
             }
-            exceptions_raised++;
             return;
         }
         ON_BLOCK_EXIT(fclose, fp);
@@ -7575,14 +7739,17 @@ public:
                 pendingParseSink = new ExceptionSink;
                 sink = pendingParseSink;
             }
-            if ((only_first_except && !exceptions_raised) || !only_first_except) {
+            // an error is skipped only if the sink that decides on the commit of this parse has an exception already;
+            // an error of an earlier parse does not count (see internParseCommit())
+            if (only_first_except && sink->isException()) {
+                ++exceptions_skipped;
+            } else {
                 QoreException *ne = new ParseException(loc, err, d.release());
                 if (collect_diagnostics) {
                     markDiagnostic(*ne);
                 }
                 qore_exception_sink_ops(sink).raiseException(ne);
             }
-            exceptions_raised++;
         }
     }
 
@@ -10309,6 +10476,34 @@ public:
 
     DLLLOCAL int initDeferredCode();
 
+    //! Returns true if a switch case that needs evaluation is evaluated when the parse is committed
+    /** An expression and a closure that is initialized after the commit have no commit of their own
+    */
+    DLLLOCAL bool defersCaseValues() const {
+        return code_pending && !expression_mode && !QoreDeferredCodeInitHelper::isCommitted(this);
+    }
+
+    //! adds a switch statement with case values that the commit of the pending code computes; returns its key
+    DLLLOCAL std::pair<uint64_t, uint64_t> deferSwitch(SwitchStatement* s) {
+        std::lock_guard<std::mutex> lg(dset_lock);
+        // fork() waits for the change (see recordLock())
+        std::lock_guard<std::mutex> rl(threadContainerLock());
+        std::pair<uint64_t, uint64_t> key(commit_serial, deferred_switch_count++);
+        deferred_switches.emplace(key, s);
+        return key;
+    }
+
+    //! removes a switch statement that is deleted before the commit
+    DLLLOCAL void removeDeferredSwitch(const std::pair<uint64_t, uint64_t>& key) {
+        std::lock_guard<std::mutex> lg(dset_lock);
+        // fork() waits for the change (see recordLock())
+        std::lock_guard<std::mutex> rl(threadContainerLock());
+        deferred_switches.erase(key);
+    }
+
+    //! computes the case values of the switch statements that were added with the given commit serial
+    DLLLOCAL void commitDeferredSwitches(uint64_t serial);
+
     //! Makes the missing return check of the variant wait for the end of the initialization of the code of the
     //! parse, if the parse is initializing it; returns true if the check waits (issue #5940)
     DLLLOCAL bool deferMissingReturnCheck(const UserVariantBase* uvb) {
@@ -10402,7 +10597,13 @@ private:
     // for deferred code initialization while parsing constants
     typedef std::set<DeferredCodeObject*> dset_t;
     dset_t dset;
-    //! the lock of dset
+    //! the switch statements with case values that the commit computes, by the commit serial of their parse and in the
+    //! order of their parse initialization
+    typedef std::map<std::pair<uint64_t, uint64_t>, SwitchStatement*> deferred_switch_map_t;
+    deferred_switch_map_t deferred_switches;
+    //! the second part of the next key of deferred_switches
+    uint64_t deferred_switch_count = 0;
+    //! the lock of dset and deferred_switches
     std::mutex dset_lock;
 
     //! the missing return checks of the code that the parse is initializing (issue #5940)
@@ -10488,9 +10689,8 @@ DLLLOCAL QORE_INTERN_ALWAYS_INLINE bool qore_program_is_module_inline(const Qore
 }
 
 //! sets the runtime parse options override for a call of a user variant
-/** - a variant that runs in a Program other than the one that defined it (user code whose Program has released it,
-      which runs in its caller's Program) runs with the executing Program's options forced into its runtime parse
-      options;
+/** - a variant that runs in a Program other than the one that defined it runs with the executing Program's options
+      forced into its runtime parse options;
     - the code of a user module (a function or a method of the module, which runs in the module's Program) runs with
       the module's options and, for a sandboxed caller only, also with the restrictions of its caller, except for the
       options of get_module_own_access_parse_options(), which are those of the module's Program (see
@@ -10616,6 +10816,9 @@ private:
 typedef std::map<QoreProgram*, qore_program_private*> qore_program_map_t;
 class QoreDebugProgram;
 
+//! Returns true if a call on \a obj would be refused with OBJECT-ALREADY-DELETED (qore#10126)
+DLLLOCAL bool qore_object_refuses_call(const QoreObject& obj);
+
 class qore_debug_program_private {
 private:
     //! Holds the callback object reference across a debugger callback and releases the debugger call
@@ -10641,9 +10844,19 @@ private:
                 qo->tRef();
                 qo->ref();
                 qo->tDeref();
+                // If the last external reference was already dropped (in_destructor) or qo is already
+                // OS_DELETED before our ref() ran, qo->evalMethod() would fail with OBJECT-ALREADY-DELETED
+                // and print an unhandled exception from the callback's local ExceptionSink (qore#10126).
+                if (qore_object_refuses_call(*qo)) {
+                    active = false;
+                }
             } else {
                 dpgm->refForCallback();
             }
+        }
+
+        DLLLOCAL bool isActive() const {
+            return active;
         }
 
         DLLLOCAL ~CallbackGuard() {
@@ -10673,6 +10886,7 @@ private:
         QoreDebugProgram* dpgm;
         AutoQoreCounterDec& dpgm_ad;
         ExceptionSink* xsink;
+        bool active = true;
     };
 
 public:
@@ -10858,6 +11072,10 @@ public:
     DLLLOCAL void onAttach(QoreProgram* pgm, DebugRunStateEnum& rs, const AbstractStatement*& rts,
             ExceptionSink* xsink, AutoQoreCounterDec& dpgm_ad) {
         CallbackGuard cg(this, dpgm_ad, xsink);
+        if (!cg.isActive()) {
+            rs = DBG_RS_DETACH;
+            return;
+        }
         // the debugger's code is not a part of a lent call running on the thread (qore#8782)
         QoreLentCallMaskHelper lcm;
         dpgm->onAttach(pgm, rs, rts, xsink);
@@ -10866,6 +11084,10 @@ public:
     DLLLOCAL void onDetach(QoreProgram* pgm, DebugRunStateEnum& rs, const AbstractStatement*& rts,
             ExceptionSink* xsink, AutoQoreCounterDec& dpgm_ad) {
         CallbackGuard cg(this, dpgm_ad, xsink);
+        if (!cg.isActive()) {
+            rs = DBG_RS_DETACH;
+            return;
+        }
         // the debugger's code is not a part of a lent call running on the thread (qore#8782)
         QoreLentCallMaskHelper lcm;
         dpgm->onDetach(pgm, rs, rts, xsink);
@@ -10882,6 +11104,10 @@ public:
             unsigned bkptId, int& flow, DebugRunStateEnum& rs, const AbstractStatement*& rts, ExceptionSink* xsink,
             AutoQoreCounterDec& dpgm_ad) {
         CallbackGuard cg(this, dpgm_ad, xsink);
+        if (!cg.isActive()) {
+            rs = DBG_RS_DETACH;
+            return;
+        }
         // the debugger's code is not a part of a lent call running on the thread (qore#8782)
         QoreLentCallMaskHelper lcm;
         dpgm->onStep(pgm, blockStatement, statement, bkptId, flow, rs, rts, xsink);
@@ -10890,6 +11116,10 @@ public:
     DLLLOCAL void onFunctionEnter(QoreProgram* pgm, const StatementBlock* statement, DebugRunStateEnum& rs,
             const AbstractStatement*& rts, ExceptionSink* xsink, AutoQoreCounterDec& dpgm_ad) {
         CallbackGuard cg(this, dpgm_ad, xsink);
+        if (!cg.isActive()) {
+            rs = DBG_RS_DETACH;
+            return;
+        }
         // the debugger's code is not a part of a lent call running on the thread (qore#8782)
         QoreLentCallMaskHelper lcm;
         dpgm->onFunctionEnter(pgm, statement, rs, rts, xsink);
@@ -10901,6 +11131,10 @@ public:
     DLLLOCAL void onFunctionExit(QoreProgram* pgm, const StatementBlock* statement, QoreValue& returnValue,
             DebugRunStateEnum& rs, const AbstractStatement*& rts, ExceptionSink* xsink, AutoQoreCounterDec& dpgm_ad) {
         CallbackGuard cg(this, dpgm_ad, xsink);
+        if (!cg.isActive()) {
+            rs = DBG_RS_DETACH;
+            return;
+        }
         // the debugger's code is not a part of a lent call running on the thread (qore#8782)
         QoreLentCallMaskHelper lcm;
         dpgm->onFunctionExit(pgm, statement, returnValue, rs, rts, xsink);
@@ -10911,6 +11145,10 @@ public:
     DLLLOCAL void onException(QoreProgram* pgm, const AbstractStatement* statement, DebugRunStateEnum& rs,
             const AbstractStatement*& rts, ExceptionSink* xsink, AutoQoreCounterDec& dpgm_ad) {
         CallbackGuard cg(this, dpgm_ad, xsink);
+        if (!cg.isActive()) {
+            rs = DBG_RS_DETACH;
+            return;
+        }
         // the debugger's code is not a part of a lent call running on the thread (qore#8782)
         QoreLentCallMaskHelper lcm;
         dpgm->onException(pgm, statement, rs, rts, xsink);
@@ -10921,24 +11159,38 @@ public:
     DLLLOCAL void onExit(QoreProgram* pgm, const StatementBlock* statement, QoreValue& returnValue,
             DebugRunStateEnum& rs, const AbstractStatement*& rts, ExceptionSink* xsink, AutoQoreCounterDec& dpgm_ad) {
         CallbackGuard cg(this, dpgm_ad, xsink);
+        if (!cg.isActive()) {
+            rs = DBG_RS_DETACH;
+            return;
+        }
         // the debugger's code is not a part of a lent call running on the thread (qore#8782)
         QoreLentCallMaskHelper lcm;
         dpgm->onExit(pgm, statement, returnValue, rs, rts, xsink);
     }
 
     //! gives the debugger a warning about the Program (qore#7789)
-    DLLLOCAL void onWarning(QoreProgram* pgm, const char* err, const char* desc, const QoreHashNode* info,
+    /** @return true if the warning was passed to the debugger, false if the debugger object was already being deleted
+    */
+    DLLLOCAL bool onWarning(QoreProgram* pgm, const char* err, const char* desc, const QoreHashNode* info,
             ExceptionSink* xsink, AutoQoreCounterDec& dpgm_ad) {
         CallbackGuard cg(this, dpgm_ad, xsink);
+        if (!cg.isActive()) {
+            return false;
+        }
         // the debugger's code is not a part of a lent call running on the thread (qore#8782)
         QoreLentCallMaskHelper lcm;
         dpgm->onWarning(pgm, err, desc, info, xsink);
+        return true;
     }
 
     //! stops the thread for data breakpoints whose watched values changed (qore#5565)
     DLLLOCAL void onDataBreakpoint(QoreProgram* pgm, const AbstractStatement* statement, const QoreListNode* hits,
             DebugRunStateEnum& rs, const AbstractStatement*& rts, ExceptionSink* xsink, AutoQoreCounterDec& dpgm_ad) {
         CallbackGuard cg(this, dpgm_ad, xsink);
+        if (!cg.isActive()) {
+            rs = DBG_RS_DETACH;
+            return;
+        }
         // the debugger's code is not a part of a lent call running on the thread (qore#8782)
         QoreLentCallMaskHelper lcm;
         dpgm->onDataBreakpoint(pgm, statement, hits, rs, rts, xsink);
@@ -10949,6 +11201,9 @@ public:
     DLLLOCAL void onDataBreakpointExpired(QoreProgram* pgm, const QoreListNode* ids, ExceptionSink* xsink,
             AutoQoreCounterDec& dpgm_ad) {
         CallbackGuard cg(this, dpgm_ad, xsink);
+        if (!cg.isActive()) {
+            return;
+        }
         // the debugger's code is not a part of a lent call running on the thread (qore#8782)
         QoreLentCallMaskHelper lcm;
         dpgm->onDataBreakpointExpired(pgm, ids, xsink);
@@ -10959,6 +11214,9 @@ public:
     DLLLOCAL void onDataBreakpointForeignChange(QoreProgram* pgm, const AbstractStatement* statement,
             const QoreListNode* hits, ExceptionSink* xsink, AutoQoreCounterDec& dpgm_ad) {
         CallbackGuard cg(this, dpgm_ad, xsink);
+        if (!cg.isActive()) {
+            return;
+        }
         // the debugger's code is not a part of a lent call running on the thread (qore#8782)
         QoreLentCallMaskHelper lcm;
         dpgm->onDataBreakpointForeignChange(pgm, statement, hits, xsink);
@@ -11317,10 +11575,13 @@ DLLLOCAL int qore_dbg_parse_start_gate(const QoreProgram* pgm, ExceptionSink* xs
 class QoreParseResumeHelper {
 public:
     DLLLOCAL explicit QoreParseResumeHelper(QoreProgram* pgm) : pgm(pgm) {
+        qore_program_private* pp = qore_program_private::get(*pgm);
+        pp->keepPendingCreatorSandbox(creator);
+        marks = pp->holdParse();
     }
 
     DLLLOCAL ~QoreParseResumeHelper() {
-        qore_program_private::get(*pgm)->resumeParse();
+        qore_program_private::get(*pgm)->resumeParse(creator, marks);
     }
 
     QoreParseResumeHelper(const QoreParseResumeHelper&) = delete;
@@ -11328,6 +11589,9 @@ public:
 
 private:
     QoreProgram* pgm;
+    //! the sandbox of the code that parses
+    QoreParseCreatorSandbox creator;
+    qore_program_private::ParseMarks marks;
 };
 
 //! Starts a callback in a new thread of a Program that no sandbox governs; see SandboxManager::createSystemThreadCall()

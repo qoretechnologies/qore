@@ -520,19 +520,6 @@
     "request": {}
   },
   {
-    "action": "create-dedicated-endpoint",
-    "method": "POST",
-    "path": "/v1/endpoints",
-    "request": {
-      "model": "deepseek-ai/DeepSeek-R1",
-      "hardware": "1x_nvidia_a100_80gb_sxm",
-      "autoscaling": {
-        "min_replicas": 1,
-        "max_replicas": 1
-      }
-    }
-  },
-  {
     "action": "get-endpoint",
     "method": "GET",
     "path": "/v1/endpoints/{endpointId}",
@@ -589,21 +576,6 @@
     "request": {}
   },
   {
-    "action": "execute-code",
-    "method": "POST",
-    "path": "/v1/tci/execute",
-    "request": {
-      "code": "print('Hello, world!')",
-      "language": "python"
-    }
-  },
-  {
-    "action": "list-active-sessions",
-    "method": "GET",
-    "path": "/v1/tci/sessions",
-    "request": {}
-  },
-  {
     "action": "list-batches",
     "method": "GET",
     "path": "/v1/batches",
@@ -632,57 +604,6 @@
     "path": "/v1/batches/{id}/cancel",
     "request": {
       "id": "batch_job_abc123def456"
-    }
-  },
-  {
-    "action": "create-evaluation",
-    "method": "POST",
-    "path": "/v1/evaluation",
-    "request": {
-      "type": "classify",
-      "parameters": {
-        "judge": {
-          "model": "Qwen/Qwen3.5-9B",
-          "system_template": "Imagine you are a helpful assistant",
-          "model_source": "serverless"
-        },
-        "labels": [
-          "sample",
-          "sample"
-        ],
-        "pass_labels": [
-          "sample"
-        ],
-        "input_data_file_path": "file-1234-aefd"
-      }
-    }
-  },
-  {
-    "action": "list-evaluations",
-    "method": "GET",
-    "path": "/v1/evaluation",
-    "request": {}
-  },
-  {
-    "action": "list-evaluation-models",
-    "method": "GET",
-    "path": "/v1/evaluation/model-list",
-    "request": {}
-  },
-  {
-    "action": "get-evaluation",
-    "method": "GET",
-    "path": "/v1/evaluation/{id}",
-    "request": {
-      "id": "00000000-0000-4000-8000-000000000001"
-    }
-  },
-  {
-    "action": "get-evaluation-results",
-    "method": "GET",
-    "path": "/v1/evaluation/{id}/status",
-    "request": {
-      "id": "00000000-0000-4000-8000-000000000001"
     }
   },
   {
@@ -870,7 +791,8 @@
       "loss": {
         "type": "LOSS_TYPE_UNSPECIFIED"
       },
-      "session_id": "sample"
+      "session_id": "sample",
+      "Idempotency-Key": "key-1"
     }
   },
   {
@@ -901,7 +823,8 @@
           ]
         }
       ],
-      "session_id": "sample"
+      "session_id": "sample",
+      "Idempotency-Key": "key-1"
     }
   },
   {
@@ -951,7 +874,8 @@
     "method": "POST",
     "path": "/v1/rl/training-sessions/{session_id}/operations/optim-step",
     "request": {
-      "session_id": "sample"
+      "session_id": "sample",
+      "Idempotency-Key": "key-1"
     }
   },
   {
@@ -960,7 +884,8 @@
     "path": "/v1/rl/training-sessions/{session_id}/operations/weights-sync",
     "request": {
       "weight_sync_type": "WEIGHT_SYNC_TYPE_SYNCHRONOUS",
-      "session_id": "sample"
+      "session_id": "sample",
+      "Idempotency-Key": "key-1"
     }
   },
   {
@@ -981,7 +906,8 @@
           ]
         }
       ],
-      "session_id": "sample"
+      "session_id": "sample",
+      "Idempotency-Key": "key-1"
     }
   },
   {
@@ -989,7 +915,8 @@
     "method": "POST",
     "path": "/v1/rl/training-sessions/{session_id}/operations/inference-checkpoint",
     "request": {
-      "session_id": "sample"
+      "session_id": "sample",
+      "Idempotency-Key": "key-1"
     }
   },
   {
@@ -1006,7 +933,8 @@
     "method": "POST",
     "path": "/v1/rl/training-sessions/{session_id}/operations/training-checkpoint",
     "request": {
-      "session_id": "sample"
+      "session_id": "sample",
+      "Idempotency-Key": "key-1"
     }
   },
   {

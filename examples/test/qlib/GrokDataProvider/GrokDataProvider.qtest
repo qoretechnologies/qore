@@ -9,9 +9,12 @@
 %requires ConnectionProvider
 %requires QUnit
 %requires ../../LiveProviderTest.qm
+%requires ../../TestConnectionCount.qm
 %requires Logger
 %requires DataProvider
 %requires GrokDataProvider
+%requires HttpServerUtil
+%requires HttpServer
 
 %requires json
 
@@ -95,6 +98,29 @@ class TestGrokConversationStore inherits GrokConversationContextStore {
     }
 }
 
+#! A local server that answers each request with a stream of a completed response
+class FakeGrokStreamHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! the bodies of the requests received
+        list<hash<auto>> requests = ();
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
+        requests += parse_json(body.toString());
+        return <HttpResponseInfo>{
+            "code": 200,
+            "hdr": {"Content-Type": "text/event-stream"},
+            "body": "data: " + make_json({
+                "type": "response.completed",
+                "response": {"id": "resp_stream", "conversation_id": "conv_1"},
+            }) + "\n\ndata: [DONE]\n\n",
+        };
+    }
+}
+
 class StreamObserver inherits Observer {
     public {
         list<hash<auto>> events = ();
@@ -148,6 +174,7 @@ public class GrokDataProviderTest inherits QUnit::Test {
         addTestCase("delete response", \deleteResponseTest());
         addTestCase("deferred completion", \deferredCompletionTest());
         addTestCase("conversation context", \conversationContextTest());
+        addTestCase("stream context save with metadata", \streamContextMetadataTest());
         addTestCase("example event data", \exampleEventDataTest());
         addTestCase("data types", \dataTypesTest());
         addTestCase("live test", \liveTest());
@@ -542,6 +569,48 @@ public class GrokDataProviderTest inherits QUnit::Test {
         # Verify previous_response_id was loaded from context
         assertEq("resp_test", rest.last_request.previous_response_id);
         assertEq("resp_test_2", store.last_saved.previous_response_id);
+    }
+
+    #! The context saved from a stream has the IDs, strings, and the metadata, a hash (qore#10172)
+    streamContextMetadataTest() {
+        checkModule();
+        HttpServer http(<HttpServerOptionInfo>{
+            "logger": new Logger("server", LoggerLevel::getLevelError()),
+        });
+        on_exit http.stop();
+        int port = http.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        FakeGrokStreamHandler handler();
+        http.setDefaultHandler("grok", handler);
+
+        GrokResponseStreamDataProvider prov(new GrokRestClient::GrokRestClientIo({
+            "url": "http://127.0.0.1:" + port,
+            "token": "x",
+        }), {"id": "grok-3"});
+        TestGrokConversationStore store();
+        prov.setConversationContextStore(store);
+        StreamObserver observer();
+        prov.registerObserver(observer);
+        prov.observersReady();
+        prov.doRequest({
+            "model": "grok-3",
+            "input": ({"text": "Hello"},),
+            "context_key": "stream-1",
+            "metadata": {"tenant": "t1"},
+        });
+        # the completed response, then the end of the stream or an error
+        observer.wait(2);
+        prov.stopEvents();
+
+        assertEq((), (map $1.error.err + ": " + $1.error.desc, observer.events, $1.type == "error"),
+            "no error event");
+        assertEq(("response.completed", "done"), (map $1.type, observer.events));
+        assertEq({"tenant": "t1"}, handler.requests[0].metadata);
+        assertEq("stream-1", store.last_save_key);
+        assertEq({
+            "previous_response_id": "resp_stream",
+            "conversation_id": "conv_1",
+            "metadata": {"tenant": "t1"},
+        }, store.last_saved);
     }
 
     exampleEventDataTest() {

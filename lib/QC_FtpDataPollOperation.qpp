@@ -36,6 +36,7 @@
 #include "qore/intern/QC_FtpDataPollOperation.h"
 #include "qore/intern/QC_SocketPollOperation.h"
 #include "qore/intern/QC_Socket.h"
+#include "qore/intern/QC_SSLTrustStore.h"
 #include "qore/intern/AsyncIoControllerPriv.h"
 
 /** @cond INTERNAL */
@@ -283,6 +284,7 @@ const char* FtpDataPollOperationPriv::getStateImpl() const {
         case FtpDataState::SSL_UPGRADE: return "data-ssl-upgrade";
         case FtpDataState::RECEIVING: return "data-receiving";
         case FtpDataState::SENDING: return "data-sending";
+        case FtpDataState::FINISHING: return "data-finishing";
         case FtpDataState::DONE: return "data-done";
         case FtpDataState::CLOSED: return "data-closed";
     }
@@ -405,9 +407,7 @@ int FtpDataPollOperationPriv::startSendData(ExceptionSink* xsink) {
 
     if (!*send_data || send_offset >= (*send_data)->size()) {
         // Nothing left to send
-        data_sock->closeIo(xsink);
-        data_state = FtpDataState::DONE;
-        return 0;
+        return startFinish(xsink);
     }
     // Create a binary node for the remaining data
     size_t remaining = (*send_data)->size() - send_offset;
@@ -425,6 +425,27 @@ int FtpDataPollOperationPriv::startSendData(ExceptionSink* xsink) {
     return 0;
 }
 
+int FtpDataPollOperationPriv::startFinish(ExceptionSink* xsink) {
+    assert(!current_op);
+    if (!data_sock->isSecure()) {
+        // the server gets the end of the data with the close
+        data_sock->closeIo(xsink);
+        data_state = FtpDataState::DONE;
+        return 0;
+    }
+    // with TLS 1.3, the server sends session tickets after the handshake, which are not read here: a close with unread
+    // data resets the connection, and the server then loses the data that it has not read yet
+    data_sock->ref();  // ref for inner op
+    current_op = new SocketLingeringClosePollOperation(xsink, data_sock, 0);
+    if (*xsink) {
+        closeAndSetClosed(xsink);
+        return -1;
+    }
+    current_op->setSelf(*self);
+    data_state = FtpDataState::FINISHING;
+    return 0;
+}
+
 // --- State handlers ---
 
 QoreHashNode* FtpDataPollOperationPriv::continuePoll(ExceptionSink* xsink) {
@@ -437,6 +458,8 @@ QoreHashNode* FtpDataPollOperationPriv::continuePoll(ExceptionSink* xsink) {
             return handleReceiving(xsink);
         case FtpDataState::SENDING:
             return handleSending(xsink);
+        case FtpDataState::FINISHING:
+            return handleFinishing(xsink);
         case FtpDataState::DONE:
         case FtpDataState::CLOSED:
             return nullptr;
@@ -489,10 +512,8 @@ QoreHashNode* FtpDataPollOperationPriv::handleConnecting(ExceptionSink* xsink) {
         if (startSendData(xsink)) {
             return nullptr;
         }
-        if (data_state == FtpDataState::DONE) {
-            return nullptr;
-        }
-        return handleSending(xsink);
+        // there may be nothing to send: the operation is done or finishing then
+        return continuePoll(xsink);
     }
 }
 
@@ -528,10 +549,8 @@ QoreHashNode* FtpDataPollOperationPriv::handleSslUpgrade(ExceptionSink* xsink) {
         if (startSendData(xsink)) {
             return nullptr;
         }
-        if (data_state == FtpDataState::DONE) {
-            return nullptr;
-        }
-        return handleSending(xsink);
+        // there may be nothing to send: the operation is done or finishing then
+        return continuePoll(xsink);
     }
 }
 
@@ -622,8 +641,27 @@ QoreHashNode* FtpDataPollOperationPriv::handleSending(ExceptionSink* xsink) {
         return nullptr;
     }
     releaseCurrentOp(xsink);
-    // All data sent — close data socket to signal EOF to server
-    data_sock->closeIo(xsink);
+    // All data sent — end the data connection to signal EOF to server
+    if (startFinish(xsink)) {
+        return nullptr;
+    }
+    return continuePoll(xsink);
+}
+
+QoreHashNode* FtpDataPollOperationPriv::handleFinishing(ExceptionSink* xsink) {
+    assert(current_op);
+    ExceptionSink poll_xsink;
+    QoreHashNode* poll_info = current_op->continuePoll(&poll_xsink);
+    if (poll_xsink) {
+        xsink->assimilate(poll_xsink);
+        closeAndSetClosed(xsink);
+        return nullptr;
+    }
+    if (poll_info) {
+        return poll_info;
+    }
+    // the operation has closed the socket
+    releaseCurrentOp(xsink);
     data_state = FtpDataState::DONE;
     return nullptr;
 }
@@ -693,11 +731,14 @@ qclass FtpDataPollOperation [
     verification mode applies (see set_global_tls_verify_mode()), which verifies the server by default
     @param ssl_verify_host the host name that the certificate of the server is verified for, normally the host of the
     control connection, as the data connection goes to the address given by the server; if not given, \a host
+    @param ssl_trust_store the trust store that the server is verified against, in place of the CA certificates of the
+    process; it does not change the verification setting (<a
+    href="https://github.com/qoretechnologies/qore/issues/10227">issue 10227</a>)
 
     @throw SOCKET-CONNECT-ERROR the hostname or \a ssl_verify_host contains a NUL character
 */
 FtpDataPollOperation::constructor(string host, int port, bool secure_data = False, *bool ssl_verify_cert,
-        *string ssl_verify_host) [flags=NAMED_ARGS] {
+        *string ssl_verify_host, *SSLTrustStore[QoreSSLTrustStore] ssl_trust_store) [flags=NAMED_ARGS] {
     // the hostname is passed to the resolver as a C string, which would be cut at a NUL character
     if (q_check_host_service(host, nullptr, "SOCKET-CONNECT-ERROR", xsink)
         || (ssl_verify_host && q_check_host_service(ssl_verify_host, nullptr, "SOCKET-CONNECT-ERROR", xsink))) {
@@ -712,6 +753,10 @@ FtpDataPollOperation::constructor(string host, int port, bool secure_data = Fals
         get_param_value(args, 3).isNothing() ? QORE_SSL_VERIFY_MODE_UNSET
             : (ssl_verify_cert ? SSL_VERIFY_PEER : SSL_VERIFY_NONE),
         ssl_verify_host && !ssl_verify_host->empty() ? ssl_verify_host->c_str() : nullptr);
+    // the trust store of the caller; the socket, which is not yet in use, takes a reference of its own (qore#10227)
+    if (ssl_trust_store) {
+        qore_socket_private::get(*my_socket_priv::getPriv(*sock_priv)->socket)->setSslTrustStore(*ssl_trust_store);
+    }
     QoreObject* sock_obj = new QoreObject(QC_SOCKET, getProgram(), sock_priv);
     qore_poll_op_set_member(self, "sock", sock_obj, xsink);
     if (*xsink) {
@@ -753,11 +798,15 @@ FtpDataPollOperation::constructor(string host, int port, bool secure_data = Fals
     verification mode applies (see set_global_tls_verify_mode()), which verifies the server by default
     @param ssl_verify_host the host name that the certificate of the server is verified for, normally the host of the
     control connection, as the data connection goes to the address given by the server; if not given, \a host
+    @param ssl_trust_store the trust store that the server is verified against, in place of the CA certificates of the
+    process; it does not change the verification setting (<a
+    href="https://github.com/qoretechnologies/qore/issues/10227">issue 10227</a>)
 
     @throw SOCKET-CONNECT-ERROR the hostname or \a ssl_verify_host contains a NUL character
 */
 FtpDataPollOperation::constructor(string host, int port, binary data, bool secure_data = False,
-        *bool ssl_verify_cert, *string ssl_verify_host) [flags=NAMED_ARGS] {
+        *bool ssl_verify_cert, *string ssl_verify_host,
+        *SSLTrustStore[QoreSSLTrustStore] ssl_trust_store) [flags=NAMED_ARGS] {
     // the hostname is passed to the resolver as a C string, which would be cut at a NUL character
     if (q_check_host_service(host, nullptr, "SOCKET-CONNECT-ERROR", xsink)
         || (ssl_verify_host && q_check_host_service(ssl_verify_host, nullptr, "SOCKET-CONNECT-ERROR", xsink))) {
@@ -772,6 +821,10 @@ FtpDataPollOperation::constructor(string host, int port, binary data, bool secur
         get_param_value(args, 4).isNothing() ? QORE_SSL_VERIFY_MODE_UNSET
             : (ssl_verify_cert ? SSL_VERIFY_PEER : SSL_VERIFY_NONE),
         ssl_verify_host && !ssl_verify_host->empty() ? ssl_verify_host->c_str() : nullptr);
+    // the trust store of the caller; the socket, which is not yet in use, takes a reference of its own (qore#10227)
+    if (ssl_trust_store) {
+        qore_socket_private::get(*my_socket_priv::getPriv(*sock_priv)->socket)->setSslTrustStore(*ssl_trust_store);
+    }
     QoreObject* sock_obj = new QoreObject(QC_SOCKET, getProgram(), sock_priv);
     qore_poll_op_set_member(self, "sock", sock_obj, xsink);
     if (*xsink) {

@@ -1,0 +1,394 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires DataProvider
+
+%requires QUnit
+
+%exec-class DataProviderCipherExpressionsTest
+
+#! Evaluates an expression with its arguments
+auto sub eval_expr(string name, list<auto> args) {
+    return AbstractDataProvider::evalGenericExpression({},
+        <DataProvider::DataProviderExpression>{"exp": name, "args": args});
+}
+
+#! Evaluates a DPQL expression on a record
+auto sub eval_dpql(string dpql, hash<auto> rec) {
+    return AbstractDataProvider::evalGenericExpressionValue(rec, DataProvider::parseDpqlExpression(dpql));
+}
+
+#! Returns the value with one byte changed; a negative offset counts from the end
+binary sub change_byte(binary b, int offset) {
+    if (offset < 0) {
+        offset += b.size();
+    }
+    return b.substr(0, offset) + binary(chr(b[offset] ^ 1, "ISO-8859-1")) + b.substr(offset + 1);
+}
+
+public class DataProviderCipherExpressionsTest inherits QUnit::Test {
+    private {
+        const Text = "a text to encrypt";
+        const Key = "0123456789abcdef0123456789abcdef";
+        const Iv12 = "nonce-123456";
+        const Iv16 = "fedcba9876543210";
+
+        # values made by the expression "encrypt" with ciphers without authentication before it handled tags
+        const Unchanged = (
+            {"cipher": "blowfish", "text": "unchanged value", "hex": "fcc39deea25bcd1f2ced741084e9d1bd"},
+            {"cipher": "blowfish", "text": "unchanged value", "iv": Iv16, "hex": "cf83df856cbeb014e80eb97b44977415"},
+            {"cipher": "blowfish", "text": "Grün €", "encoding": "UTF-16LE",
+                "hex": "99da1bbd17b8234244c61267e6fa77b4"},
+            {"cipher": "blowfish", "text": "Grün €", "encoding": "UTF-16LE", "iv": Iv16,
+                "hex": "3e5bc2d9cd18b1596965c726f8ffad36"},
+            {"cipher": "blowfish", "text": "Grün", "encoding": "ISO-8859-1", "hex": "222a937abab7fc41"},
+            {"cipher": "blowfish", "text": "Grün", "encoding": "ISO-8859-1", "iv": Iv16, "hex": "fb8b9c408b37b33e"},
+            {"cipher": "aes-256-cbc", "text": "unchanged value", "iv": Iv16,
+                "hex": "30a732a9bf99d2843c07cb61a0505fb6"},
+            {"cipher": "aes-256-cbc", "text": "Grün €", "encoding": "UTF-16LE", "iv": Iv16,
+                "hex": "8522c7d59c4568f43cee1c0ec95fd2df"},
+            {"cipher": "aes-256-cbc", "text": "Grün", "encoding": "ISO-8859-1", "iv": Iv16,
+                "hex": "a0db35e052d8a3b49908ca23e82c2fc1"},
+        );
+
+        # the authenticated ciphers that can be used, and those for TLS records only
+        hash<string, hash<auto>> ciphers;
+        list<string> tls_ciphers;
+    }
+
+    constructor() : Test("DataProviderCipherExpressions", "1.0") {
+        hash<auto> all = get_crypto_info();
+        foreach string cipher in (keys all) {
+            if (!all{cipher}.aead) {
+                continue;
+            }
+            if (cipher =~ /hmac/) {
+                push tls_ciphers, cipher;
+            } else {
+                ciphers{cipher} = all{cipher};
+            }
+        }
+
+        addTestCase("ciphers", \cipherTest());
+        addTestCase("with an initialization vector", \ivTest());
+        addTestCase("without an initialization vector", \nonceTest());
+        addTestCase("sizes of the initialization vector", \ivSizeTest());
+        addTestCase("changed values", \changedTest());
+        addTestCase("short values", \shortTest());
+        addTestCase("errors", \errorTest());
+        addTestCase("ciphers without authentication", \unchangedTest());
+        addTestCase("strings and binary data", \dataTest());
+        addTestCase("call stack of errors", \callStackTest());
+        addTestCase("dpql", \dpqlTest());
+        addTestCase("missing arguments", \missingTest());
+        addTestCase("descriptions", \descriptionTest());
+        set_return_value(main());
+    }
+
+    #! The loops of the other tests cover each kind of authenticated cipher
+    private cipherTest() {
+        hash<string, bool> types = map {$1.type: True}, ciphers.iterator();
+        foreach string type in ("GCM", "CCM", "SIV") {
+            assertTrue(types{type} ?? False, type);
+        }
+        assertTrue(exists ciphers."chacha20-poly1305", "chacha20-poly1305");
+        assertEq("GCM", get_cipher_info("aes256").type);
+
+        foreach string cipher in (tls_ciphers) {
+            binary key = get_random_bytes(get_cipher_info(cipher).key_len);
+            assertThrows("ENCRYPT-ERROR", "^encrypt: .*TLS records", \eval_expr(), ("encrypt", (Text, cipher, key)),
+                cipher);
+            assertThrows("DECRYPT-ERROR", "^decrypt: .*TLS records", \eval_expr(),
+                ("decrypt", (get_random_bytes(64), cipher, key)), cipher + " decrypted");
+        }
+    }
+
+    private ivTest() {
+        foreach string cipher in (keys ciphers) {
+            binary key = get_random_bytes(ciphers{cipher}.key_len);
+            foreach data value in ("", Text, get_random_bytes(5000)) {
+                string label = sprintf("%s: %d bytes", cipher, value.size());
+                string hex = eval_expr("encrypt", (value, cipher, key, Iv12));
+                binary encrypted = parse_hex_string(hex);
+
+                # the form of the value: encrypted data, tag
+                binary tag;
+                binary expected = ciphers{cipher}.type == "SIV"
+                    ? encrypt(cipher, value, key, NOTHING, \tag, 16, Iv12)
+                    : encrypt(cipher, value, key, Iv12, \tag, 16);
+                assertEq(16, tag.size(), label + " tag");
+                assertEq((expected + tag).toHex(), hex, label + " form");
+                assertEq(value.size() + 16, encrypted.size(), label + " size");
+
+                assertEq(binary(value), eval_expr("decrypt", (encrypted, cipher, key, Iv12)), label + " decrypted");
+                assertEq(encrypted, dp_encrypt(cipher, value, key, Iv12), label + " function");
+                assertEq(binary(value), dp_decrypt(cipher, encrypted, key, Iv12), label + " function decrypted");
+            }
+        }
+    }
+
+    private nonceTest() {
+        foreach string cipher in (keys ciphers) {
+            binary key = get_random_bytes(ciphers{cipher}.key_len);
+            bool siv = ciphers{cipher}.type == "SIV";
+            int nonce_size = siv ? 16 : 12;
+            foreach data value in ("", Text, get_random_bytes(5000)) {
+                string label = sprintf("%s: %d bytes", cipher, value.size());
+                binary encrypted = parse_hex_string(eval_expr("encrypt", (value, cipher, key)));
+                assertEq(nonce_size + value.size() + 16, encrypted.size(), label + " size");
+                assertEq(binary(value), eval_expr("decrypt", (encrypted, cipher, key)), label + " decrypted");
+
+                # the form of the value: nonce, encrypted data, tag
+                binary nonce = encrypted.substr(0, nonce_size);
+                binary rest = encrypted.substr(nonce_size);
+                assertEq(rest, dp_encrypt(cipher, value, key, nonce), label + " form");
+                assertEq(binary(value), dp_decrypt(cipher, rest, key, nonce), label + " nonce as argument");
+
+                # each call takes another nonce
+                binary other = dp_encrypt(cipher, value, key);
+                assertNeq(nonce, other.substr(0, nonce_size), label + " another nonce");
+                assertNeq(rest, other.substr(nonce_size), label + " another result");
+                assertEq(binary(value), dp_decrypt(cipher, other, key), label + " other decrypted");
+            }
+        }
+    }
+
+    private ivSizeTest() {
+        foreach string cipher in (keys ciphers) {
+            binary key = get_random_bytes(ciphers{cipher}.key_len);
+            list<int> valid;
+            list<int> invalid;
+            switch (ciphers{cipher}.type) {
+                case "GCM": valid = (1, 8, 12, 16, 128); invalid = (129,); break;
+                case "CCM": valid = (7, 8, 9, 10, 11, 12, 13); invalid = (6, 14); break;
+                case "OCB": valid = (1, 12, 15); invalid = (16,); break;
+                case "SIV": valid = (1, 12, 16, 200); break;
+                default: valid = (12,); invalid = (11, 13); break;
+            }
+            foreach int size in (valid) {
+                binary iv = get_random_bytes(size);
+                string label = sprintf("%s: %d", cipher, size);
+                binary encrypted = parse_hex_string(eval_expr("encrypt", (Text, cipher, key, iv)));
+                assertEq(Text.size() + 16, encrypted.size(), label);
+                assertEq(binary(Text), eval_expr("decrypt", (encrypted, cipher, key, iv)), label + " decrypted");
+            }
+            foreach int size in (invalid) {
+                binary iv = get_random_bytes(size);
+                string label = sprintf("%s: %d refused", cipher, size);
+                assertThrows("ENCRYPT-ERROR", "^encrypt: .*nonce", \eval_expr(), ("encrypt", (Text, cipher, key, iv)),
+                    label);
+                assertThrows("DECRYPT-ERROR", "^decrypt: .*nonce", \eval_expr(),
+                    ("decrypt", (get_random_bytes(40), cipher, key, iv)), label + " to decrypt");
+            }
+            # an empty initialization vector is not a missing one
+            foreach data iv in ("", binary()) {
+                assertThrows("ENCRYPT-ERROR", "^encrypt: the initialization vector .* is empty", \eval_expr(),
+                    ("encrypt", (Text, cipher, key, iv)), sprintf("%s: empty %s refused", cipher, iv.type()));
+                assertThrows("DECRYPT-ERROR", "^decrypt: the initialization vector .* is empty", \eval_expr(),
+                    ("decrypt", (get_random_bytes(40), cipher, key, iv)),
+                    sprintf("%s: empty %s refused to decrypt", cipher, iv.type()));
+            }
+        }
+    }
+
+    private changedTest() {
+        foreach string cipher in (keys ciphers) {
+            binary key = get_random_bytes(ciphers{cipher}.key_len);
+            int nonce_size = ciphers{cipher}.type == "SIV" ? 16 : 12;
+            binary with_iv = dp_encrypt(cipher, Text, key, Iv12);
+            binary without_iv = dp_encrypt(cipher, Text, key);
+
+            checkRefused(cipher + " data", change_byte(with_iv, 0), cipher, key, Iv12);
+            checkRefused(cipher + " tag, first byte", change_byte(with_iv, -16), cipher, key, Iv12);
+            checkRefused(cipher + " tag, last byte", change_byte(with_iv, -1), cipher, key, Iv12);
+            checkRefused(cipher + " key", with_iv, cipher, change_byte(key, 3), Iv12);
+            checkRefused(cipher + " iv", with_iv, cipher, key, "nonce-123457");
+            checkRefused(cipher + " missing iv", with_iv + get_random_bytes(16), cipher, key);
+            checkRefused(cipher + " end cut off", with_iv.substr(0, with_iv.size() - 1), cipher, key, Iv12);
+            checkRefused(cipher + " byte added", with_iv + get_random_bytes(1), cipher, key, Iv12);
+
+            checkRefused(cipher + " random nonce, first byte", change_byte(without_iv, 0), cipher, key);
+            checkRefused(cipher + " random nonce, last byte", change_byte(without_iv, nonce_size - 1), cipher, key);
+            checkRefused(cipher + " data after the nonce", change_byte(without_iv, nonce_size), cipher, key);
+            checkRefused(cipher + " tag after the nonce", change_byte(without_iv, -1), cipher, key);
+            checkRefused(cipher + " key with the nonce", without_iv, cipher, change_byte(key, 3));
+            checkRefused(cipher + " iv instead of the nonce", without_iv, cipher, key, Iv12);
+        }
+    }
+
+    private shortTest() {
+        foreach string cipher in (keys ciphers) {
+            binary key = get_random_bytes(ciphers{cipher}.key_len);
+            int min = ciphers{cipher}.type == "SIV" ? 32 : 28;
+            foreach int size in (0, 1, 15, 16, 27, min - 1) {
+                string error = getError("decrypt", (get_random_bytes(size), cipher, key));
+                assertRegex(sprintf("^DECRYPT-ERROR: decrypt: the value has %d bytes?, .* at least %d bytes", size,
+                    min), error, sprintf("%s: %d", cipher, size));
+            }
+            foreach int size in (0, 1, 15) {
+                string error = getError("decrypt", (get_random_bytes(size), cipher, key, Iv12));
+                assertRegex(sprintf("^DECRYPT-ERROR: decrypt: the value has %d bytes?, .* at least 16 bytes", size),
+                    error, sprintf("%s: %d with iv", cipher, size));
+            }
+            # long enough, but not authentic
+            checkRefused(cipher + " 16 bytes", get_random_bytes(16), cipher, key, Iv12);
+            checkRefused(cipher + " smallest", get_random_bytes(min), cipher, key);
+        }
+    }
+
+    #! The errors have neither the key nor the data
+    private errorTest() {
+        string key = "SECRET-KEY-abcdefghijklmnopqrstu";
+        string value = "SECRET-DATA-abcdefghijklmnopqrstuvwxyz";
+        list<string> errors = (
+            getError("encrypt", (value, "aes256", key.substr(0, 20))),
+            getError("encrypt", (value, "aes256", key, "")),
+            getError("encrypt", (value, "aes-256-ccm", key, "SECRET-IV-too-long")),
+            getError("encrypt", (value, "no-cipher", key)),
+            getError("decrypt", (value.substr(0, 20), "aes256", key)),
+            getError("decrypt", (value, "aes256", key.substr(0, 20))),
+            getError("decrypt", (value, "aes256", key)),
+            getError("decrypt", (value, "aes256", key, "SECRET-IV")),
+            getError("decrypt", (value, "no-cipher", key)),
+        );
+        foreach string error in (errors) {
+            assertRegex("^(EN|DE)CRYPT-ERROR: ", error, "error " + $#);
+            assertNRegex("SECRET|" + binary("SECRET").toHex() + "|" + binary("SECRET").toBase64(), error,
+                "text " + $#);
+        }
+        # a problem of the arguments is told as such
+        assertRegex("^ENCRYPT-ERROR: encrypt: .*key length of 32 bytes; got 20", errors[0], "key size");
+        assertRegex("^DECRYPT-ERROR: decrypt: .*key length of 32 bytes; got 20", errors[5], "key size to decrypt");
+    }
+
+    private unchangedTest() {
+        foreach hash<auto> h in (Unchanged) {
+            assertFalse(get_cipher_info(h.cipher).aead ?? False, h.cipher);
+            string text = h.encoding ? convert_encoding(h.text, h.encoding) : h.text;
+            string label = sprintf("%s %s %s", h.cipher, h.encoding ?? "UTF-8", h.iv ? "iv" : "no iv");
+            # the value as a string and as binary data
+            foreach data value in (text, binary(text)) {
+                list<auto!> args = (value, h.cipher, Key);
+                if (h.iv) {
+                    push args, h.iv;
+                }
+                assertEq(h.hex, eval_expr("encrypt", args), label + " " + value.type());
+                args[0] = parse_hex_string(h.hex);
+                assertEq(binary(text), eval_expr("decrypt", args), label + " decrypted " + value.type());
+            }
+        }
+        # "AES256" is another cipher than "aes256": a name of OpenSSL for the CBC mode
+        assertEq(dp_encrypt("aes-256-cbc", Text, Key, Iv16), dp_encrypt("AES256", Text, Key, Iv16));
+        # the errors are those of the library functions
+        assertThrows("ENCRYPT-ERROR", "^cannot create .* size 8; 16 bytes are required", \eval_expr(),
+            ("encrypt", (Text, "aes-256-cbc", Key)));
+        assertThrows("DECRYPT-ERROR", "^error decrypting final", \eval_expr(),
+            ("decrypt", (binary("123456789"), "aes-256-cbc", Key, Iv16)));
+    }
+
+    #! The bytes of a string in its encoding are encrypted
+    private dataTest() {
+        foreach string encoding in ("UTF-8", "UTF-16LE", "ISO-8859-1") {
+            string text = convert_encoding("Grün", encoding);
+            foreach string cipher in ("aes256", "chacha20-poly1305") {
+                binary encrypted = dp_encrypt(cipher, text, Key, Iv12);
+                assertEq(dp_encrypt(cipher, binary(text), Key, Iv12), encrypted, cipher + " " + encoding);
+                assertEq(binary(text), dp_decrypt(cipher, encrypted, Key, Iv12), cipher + " " + encoding);
+                # key and initialization vector as binary data
+                assertEq(encrypted, dp_encrypt(cipher, text, binary(Key), binary(Iv12)), cipher + " binary key");
+            }
+        }
+        # an encrypted value that is given as a string
+        string latin1 = binary_to_string(dp_encrypt("aes256", Text, Key), "ISO-8859-1");
+        assertEq(binary(Text), eval_expr("decrypt", (latin1, "aes256", Key)));
+    }
+
+    #! An error of the library keeps its call stack
+    private callStackTest() {
+        foreach hash<auto> h in (
+            {"call": \dp_encrypt(), "function": "encrypt", "args": (Text, "short key")},
+            {"call": \dp_decrypt(), "function": "decrypt_to_binary", "args": (get_random_bytes(40), Key)},
+        ) {
+            hash<ExceptionInfo> ex;
+            try {
+                call_function(h."call", "aes256", h.args[0], h.args[1]);
+            } catch (hash<ExceptionInfo> ex0) {
+                ex = ex0;
+            }
+            assertRegex("^(en|de)crypt: ", ex.desc, h.function);
+            list<string> functions = map $1.function, ex.callstack, $1.function.val();
+            assertTrue(inlist(h.function, functions), sprintf("%s() is in the call stack: %y", h.function, functions));
+        }
+    }
+
+    private dpqlTest() {
+        hash<auto> rec = {"s": Text, "k": Key, "iv": Iv12, "b": Iv16};
+        foreach string cipher in ("aes256", "aes-256-ccm", "chacha20-poly1305") {
+            rec.e = eval_dpql(sprintf("encrypt(@s, \"%s\", @k)", cipher), rec);
+            assertEq((12 + Text.size() + 16) * 2, rec.e.size(), cipher);
+            assertNeq(rec.e, eval_dpql(sprintf("encrypt(@s, \"%s\", @k)", cipher), rec), cipher);
+            assertEq(binary(Text), eval_dpql(sprintf("decrypt(parse_hex(@e), \"%s\", @k)", cipher), rec), cipher);
+
+            rec.e = eval_dpql(sprintf("encrypt(@s, \"%s\", @k, @iv)", cipher), rec);
+            assertEq(dp_encrypt(cipher, Text, Key, Iv12).toHex(), rec.e, cipher + " iv");
+            assertEq(binary(Text), eval_dpql(sprintf("decrypt(parse_hex(@e), \"%s\", @k, @iv)", cipher), rec),
+                cipher + " iv");
+            assertThrows("DECRYPT-ERROR", "^decrypt: ", \eval_dpql(),
+                (sprintf("decrypt(parse_hex(@e), \"%s\", @k)", cipher), rec));
+        }
+        rec.s = "unchanged value";
+        assertEq("fcc39deea25bcd1f2ced741084e9d1bd", eval_dpql("encrypt(@s, \"blowfish\", @k)", rec));
+        rec.e = eval_dpql("encrypt(@s, \"aes-256-cbc\", @k, @b)", rec);
+        assertEq("30a732a9bf99d2843c07cb61a0505fb6", rec.e);
+        assertEq(binary("unchanged value"), eval_dpql("decrypt(parse_hex(@e), \"aes-256-cbc\", @k, @b)", rec));
+    }
+
+    private missingTest() {
+        foreach string name in ("encrypt", "decrypt") {
+            foreach string cipher in ("blowfish", "aes256") {
+                foreach auto none in (NOTHING, NULL) {
+                    string label = sprintf("%s %s %y", name, cipher, none);
+                    assertRegex("^RUNTIME-TYPE-ERROR: ", getError(name, (none, cipher, Key)), label + " value");
+                    assertRegex("^RUNTIME-TYPE-ERROR: ", getError(name, (Text, none, Key)), label + " cipher");
+                    assertRegex("^RUNTIME-TYPE-ERROR: ", getError(name, (Text, cipher, none)), label + " key");
+                }
+            }
+        }
+        # an initialization vector without a value is none
+        foreach auto none in (NOTHING, NULL) {
+            assertEq("fcc39deea25bcd1f2ced741084e9d1bd",
+                eval_expr("encrypt", ("unchanged value", "blowfish", Key, none)));
+            binary encrypted = parse_hex_string(eval_expr("encrypt", (Text, "aes256", Key, none)));
+            assertEq(12 + Text.size() + 16, encrypted.size());
+            assertEq(binary(Text), eval_expr("decrypt", (encrypted, "aes256", Key, none)));
+        }
+    }
+
+    private descriptionTest() {
+        hash<string, hash<DataProviderExpressionInfo>> info = dp_get_all_expression_info();
+        foreach string name in ("encrypt", "decrypt") {
+            assertRegex("authenticated algorithm such as aes256.* tag .* nonce", info{name}.desc, name);
+        }
+    }
+
+    #! Returns the code and the text of the error of an expression; fails if there is none
+    private string getError(string name, list<auto> args) {
+        try {
+            eval_expr(name, args);
+        } catch (hash<ExceptionInfo> ex) {
+            return sprintf("%s: %s", ex.err, ex.desc);
+        }
+        return "no error";
+    }
+
+    #! Checks that a value is refused as not authentic
+    private checkRefused(string label, data value, string cipher, data key, *data iv) {
+        list<auto!> args = (value, cipher, key);
+        if (exists iv) {
+            push args, iv;
+        }
+        assertRegex("^DECRYPT-ERROR: decrypt: .* is not the one of the encryption", getError("decrypt", args), label);
+    }
+}

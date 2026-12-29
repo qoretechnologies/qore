@@ -69,29 +69,58 @@ public hashdecl BedrockSchemaProvenanceInfo {
 public class BedrockSchema {
     public {
         #! Botocore revision used by both source models
-        const BotocoreRevision = "04d4c189b371a8973af54dc1d2ff2446f93efee8";
+        const BotocoreRevision = "90ffd2092716bd2792a7eceb0dedfb59af833496";
+
+        #! Control operations outside the supported areas, passed individually to the converter with --exclude
+        const ExcludedControlOperations = {
+            "ArchiveProject": "Projects",
+            "CreateProject": "Projects",
+            "DeleteAccountDataRetentionStorage": "Retention Storage",
+            "DeleteOrganizationDataRetentionStorage": "Retention Storage",
+            "DeleteProjectDataRetentionStorage": "Retention Storage",
+            "GetAccountDataRetentionStorage": "Retention Storage",
+            "GetOrganizationDataRetentionStorage": "Retention Storage",
+            "GetProject": "Projects",
+            "GetProjectDataRetentionStorage": "Retention Storage",
+            "GetTrustedAccessProgram": "Trusted Access Programs",
+            "GetTrustedAccessProgramAccountEnrollment": "Trusted Access Programs",
+            "GetTrustedAccessProgramOrganizationEnrollment": "Trusted Access Programs",
+            "GetTrustedAccessProgramProjectEnrollment": "Trusted Access Programs",
+            "ListProjects": "Projects",
+            "ListTrustedAccessPrograms": "Trusted Access Programs",
+            "PutAccountDataRetentionStorage": "Retention Storage",
+            "PutOrganizationDataRetentionStorage": "Retention Storage",
+            "PutProjectDataRetentionStorage": "Retention Storage",
+            "PutTrustedAccessProgramAccountEnrollment": "Trusted Access Programs",
+            "PutTrustedAccessProgramOrganizationEnrollment": "Trusted Access Programs",
+            "PutTrustedAccessProgramProjectEnrollment": "Trusted Access Programs",
+            "StartTrustedAccessProgramAccountApplication": "Trusted Access Programs",
+            "StartTrustedAccessProgramOrganizationApplication": "Trusted Access Programs",
+            "StartTrustedAccessProgramProjectApplication": "Trusted Access Programs",
+            "UpdateProject": "Projects",
+        };
 
         #! Control-plane model provenance
         const ControlProvenance = <BedrockSchemaProvenanceInfo>{
-            "source_url": "https://raw.githubusercontent.com/boto/botocore/04d4c189b371a8973af54dc1d2ff2446f93efee8/botocore/data/bedrock/2023-04-20/service-2.json",
-            "source_sha256": "91f94306b7fbb600ac6d46d64954564e2815a2c7c6da191e35af36db1946f5f0",
-            "source_size": 650374,
-            "imported": 2026-09-17,
+            "source_url": "https://raw.githubusercontent.com/boto/botocore/90ffd2092716bd2792a7eceb0dedfb59af833496/botocore/data/bedrock/2023-04-20/service-2.json",
+            "source_sha256": "a4767094f544d40b18520b28ec4be6da11d1a2382e9c8dbc9dc1b99e430b30e8",
+            "source_size": 748087,
+            "imported": 2026-12-27,
             "api_version": "2023-04-20",
-            "source_operations": 108,
-            "source_shapes": 907,
+            "source_operations": 133,
+            "source_shapes": 988,
             "excluded_streaming_operations": (),
         };
 
         #! Runtime model provenance
         const RuntimeProvenance = <BedrockSchemaProvenanceInfo>{
-            "source_url": "https://raw.githubusercontent.com/boto/botocore/04d4c189b371a8973af54dc1d2ff2446f93efee8/botocore/data/bedrock-runtime/2023-09-30/service-2.json",
-            "source_sha256": "618bf3a6f4cb6e4987a01bd8ea2ce1f070e854991c750c67babf03520315dead",
-            "source_size": 220823,
-            "imported": 2026-09-17,
+            "source_url": "https://raw.githubusercontent.com/boto/botocore/90ffd2092716bd2792a7eceb0dedfb59af833496/botocore/data/bedrock-runtime/2023-09-30/service-2.json",
+            "source_sha256": "e1ba19360248bf7f114fd60989b9482f4da1085f7ef2c1c548e90e26ca17e273",
+            "source_size": 224319,
+            "imported": 2026-12-27,
             "api_version": "2023-09-30",
             "source_operations": 11,
-            "source_shapes": 393,
+            "source_shapes": 394,
             "excluded_streaming_operations": (
                 "ConverseStream",
                 "InvokeModelWithBidirectionalStream",

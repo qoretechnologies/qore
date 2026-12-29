@@ -135,6 +135,15 @@ class FakeHaltianHandler inherits AbstractHttpRequestHandler {
         if (hdr.path == "v1/token") {
             ++refreshes;
             if (args.refresh_token != valid_refresh_token) {
+                if ((select requests, $1.path == "v1/token"
+                        && $1.args.refresh_token != valid_refresh_token).size() > 2) {
+                    # another error ends the requests of a client that goes on after a rejected refresh token
+                    return <HttpResponseInfo>{
+                        "code": 500,
+                        "hdr": {"Content-Type": MimeTypeJson},
+                        "body": make_json({"error": "too many token requests"}),
+                    };
+                }
                 return <HttpResponseInfo>{
                     "code": 401,
                     "hdr": {"Content-Type": MimeTypeJson} + RejectionHeaders,
@@ -153,6 +162,13 @@ class FakeHaltianHandler inherits AbstractHttpRequestHandler {
                 "code": 200,
                 "hdr": {"Content-Type": MimeTypeJson},
                 "body": make_json({"time": 1}),
+            };
+        }
+        if (hdr.path == "v1/broken") {
+            return <HttpResponseInfo>{
+                "code": 500,
+                "hdr": {"Content-Type": MimeTypeJson},
+                "body": make_json({"error": "broken"}),
             };
         }
         if (hdr.authorization != "Bearer " + valid_token) {
@@ -241,9 +257,12 @@ public class Main inherits QUnit::Test {
         addTestCase("poll tests", \pollTest());
         addTestCase("live poll tests", \livePollTest());
         addTestCase("login tests", \loginTest());
+        addTestCase("sync client login tests", \syncLoginTest());
+        addTestCase("sync client rejected token tests", \syncRejectedTokenTest());
         addTestCase("refresh token tests", \refreshTokenTest());
         addTestCase("concurrent token tests", \concurrentTokenTest());
         addTestCase("delayed token rejection tests", \delayedTokenRejectionTest());
+        addTestCase("own authorization header tests", \ownHeaderTest());
         addTestCase("local connection tests", \localConnectionTest());
         addTestCase("sync client conversion tests", \syncClientConversionTest());
         addTestCase("login debug log redaction tests", \loginLogRedactionTest());
@@ -537,6 +556,35 @@ public class Main inherits QUnit::Test {
         }
     }
 
+    #! A request with an authorization header of its own is rejected
+    ownHeaderTest() {
+        HttpServer server;
+        int port;
+        FakeHaltianHandler handler = startServer(\server, \port);
+        on_exit server.stop();
+        const hash<auto> Own = {"Authorization": "Bearer caller"};
+        const list<auto> Orgs = ({"id": 239, "name": "Test Org"},);
+
+        # the token of the client is not accepted either
+        EmpathicBuildingRestClientIo rest({
+            "url": "http://127.0.0.1:" + port,
+            "username": "user@example.com",
+            "password": "pass",
+            "token": "old",
+            "skip_login": True,
+        });
+        assertEq("old", rest.getToken());
+        assertEq(Orgs, rest.restGet("v1/organizations", Own).body);
+        assertEq(1, handler.logins);
+        assertEq(("Bearer caller", "Bearer token-1"), (map $1.authorization, handler.getRequests("v1/organizations")));
+
+        # the token of the client was acquired just before: it is used without another login
+        assertEq(Orgs, rest.restGet("v1/organizations", Own).body);
+        assertEq(1, handler.logins);
+        assertEq(("Bearer caller", "Bearer token-1", "Bearer caller", "Bearer token-1"),
+            (map $1.authorization, handler.getRequests("v1/organizations")));
+    }
+
     private runConcurrentTokenTest(bool delay_rejections, string mode = "standard") {
         on_error printf("concurrent request mode: %s, delayed rejections: %y\n", mode, delay_rejections);
         HttpServer server;
@@ -640,6 +688,113 @@ public class Main inherits QUnit::Test {
         assertTrue(async_rest instanceof EmpathicBuildingRestClientIo);
         # no login is made when not connecting
         assertEq(2, handler.logins);
+    }
+
+    #! The synchronous client logs in before its first request
+    syncLoginTest() {
+        HttpServer server;
+        int port;
+        FakeHaltianHandler handler = startServer(\server, \port);
+        on_exit server.stop();
+
+        EmpathicBuildingRestClient rest({
+            "url": "http://127.0.0.1:" + port,
+            "username": "user@example.com",
+            "password": "pass",
+        }, True);
+        hash<auto> updates = {};
+        rest.setUpdateOptionsCode(sub (hash<auto> opts) { updates += opts; });
+        # the answer to the login has no token type
+        assertEq(({"id": 239, "name": "Test Org"},), rest.get("v1/organizations").body);
+        assertEq(1, handler.logins);
+        assertEq({"email": "user@example.com", "password": "pass"}, handler.getRequests("v1/login")[0].args);
+        assertEq("Bearer token-1", handler.getRequests("v1/organizations")[0].authorization);
+        # the options have the names of the connection's options
+        assertEq({"token_type": "Bearer", "token": "token-1", "refresh_token": "refresh-2"}, updates);
+
+        # a token that is rejected right after the login is not replaced
+        handler.expireToken();
+        assertRejected(rest, "v1/organizations", 401);
+        assertEq(1, handler.logins);
+        assertEq(2, handler.getRequests("v1/organizations").size());
+    }
+
+    #! The synchronous client acquires a new token when a request is rejected with HTTP status code 401
+    syncRejectedTokenTest() {
+        HttpServer server;
+        int port;
+        FakeHaltianHandler handler = startServer(\server, \port);
+        on_exit server.stop();
+        hash<auto> opts = {
+            "url": "http://127.0.0.1:" + port,
+            "token": "rejected",
+        };
+        hash<auto> login = {"username": "user@example.com", "password": "pass"};
+
+        # with a login; the refresh API is not used when a username and password are set
+        foreach hash<auto> h in (login, login + {"refresh_token": "refresh-1"}) {
+            handler.requests = ();
+            int logins = handler.logins;
+            EmpathicBuildingRestClient rest(opts + h, True);
+            hash<auto> updates = {};
+            rest.setUpdateOptionsCode(sub (hash<auto> new_opts) { updates += new_opts; });
+            assertEq(({"id": 239, "name": "Test Org"},), rest.get("v1/organizations").body);
+            assertEq(logins + 1, handler.logins);
+            assertEq(0, handler.refreshes);
+            string token = "token-" + (logins + 1);
+            assertEq(("v1/organizations", "v1/login", "v1/organizations"), (map $1.path, handler.requests));
+            assertEq(("Bearer rejected", "Bearer " + token),
+                (map $1.authorization, handler.getRequests("v1/organizations")));
+            assertEq({"token": token, "refresh_token": "refresh-" + (logins + 2)}, updates);
+            assertEq(token, rest.getToken());
+        }
+
+        # with a refresh token
+        {
+            handler.requests = ();
+            EmpathicBuildingRestClient rest(opts + {"refresh_token": "refresh-1"}, True);
+            assertEq(({"id": 239, "name": "Test Org"},), rest.get("v1/organizations").body);
+            assertEq(1, handler.refreshes);
+            assertEq(("v1/organizations", "v1/token", "v1/organizations"), (map $1.path, handler.requests));
+        }
+
+        # a refresh token that is rejected with 401 too: the error is raised after one request
+        {
+            handler.requests = ();
+            EmpathicBuildingRestClient rest(opts + {"refresh_token": "rejected"}, True);
+            int refreshes = handler.refreshes;
+            assertRejected(rest, "v1/organizations", 401);
+            assertEq(refreshes + 1, handler.refreshes, "one token request");
+            assertEq(("v1/organizations", "v1/token"), (map $1.path, handler.requests));
+        }
+
+        # without a login
+        {
+            handler.requests = ();
+            EmpathicBuildingRestClient rest(opts, True);
+            assertRejected(rest, "v1/organizations", 401);
+            assertEq(("v1/organizations",), (map $1.path, handler.requests));
+        }
+
+        # any other error is raised, and the request is not sent again
+        {
+            handler.requests = ();
+            EmpathicBuildingRestClient rest(opts + login, True);
+            assertRejected(rest, "v1/broken", 500);
+            assertEq(("v1/broken",), (map $1.path, handler.requests));
+        }
+    }
+
+    #! A POST request of the synchronous client fails with the given status code
+    private assertRejected(EmpathicBuildingRestClient rest, string path, int code) {
+        hash<auto> info;
+        try {
+            rest.post(path, {"a": 1}, \info);
+            fail("no exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("HTTP-CLIENT-RECEIVE-ERROR", ex.err);
+            assertEq(code, ex.arg.status_code);
+        }
     }
 
     #! Synchronous clients passed to the data provider are converted

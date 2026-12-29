@@ -105,6 +105,11 @@ public class Http3StreamContext inherits AbstractStreamContext {
         return uses_frame_state;
     }
 
+    #! Returns True if decoded WebSocket frames wait in the frame queue for the handler to read them
+    bool hasUnreadFrames() {
+        return uses_frame_state && data_queue && data_queue.size() > 0;
+    }
+
     #! Drains one pre-decoded WebSocket frame hash from the frame queue (non-blocking)
     /** Only valid when @ref usesFrameState() is True.  The returned hash has
         the shape @c {type: string, data: binary, [code: int, reason: string]}
@@ -219,6 +224,33 @@ public class Http3StreamContext inherits AbstractStreamContext {
                 rethrow;
             }
             return -1;
+        }
+    }
+
+    #! Returns if the stream had no data to read for a time; see @ref AbstractStreamContext::isIdle()
+    /** @param since_us a time of the monotonic clock in microseconds from which the caller knows of no data
+        @param idle_us the idle time in microseconds
+
+        @return @ref True if the stream was idle for that time or has ended, or if the handler closed the socket of its
+        request; @ref False if it was not; @ref nothing if this is not known yet
+
+        @throw SOCKET-SYNC-ON-IO-THREAD-ERROR called on the async I/O controller's I/O thread
+
+        @since AsyncSocketIo 3.10
+    */
+    *bool isIdle(int since_us, int idle_us) {
+        if (!uses_frame_state) {
+            # the time of the last data is not known
+            return True;
+        }
+        try {
+            return sock.isQuicStreamIdle(session_id, stream_id, since_us, idle_us);
+        } catch (hash<ExceptionInfo> ex) {
+            # the handler closed the socket of its request: nothing more is known of the stream
+            if (ex.err == "SOCKET-SYNC-ON-IO-THREAD-ERROR" || ex.err == "THREAD-CANCELLED") {
+                rethrow;
+            }
+            return True;
         }
     }
 
@@ -587,6 +619,23 @@ public class Http3StreamContext inherits AbstractStreamContext {
                     && !AbstractStreamContext::isStreamEndError(ex)) {
                 rethrow;
             }
+        }
+    }
+
+    #! Returns the number of bytes of the stream's data that the peer has not acknowledged; 0 if the stream has ended
+    /** @throw SOCKET-SYNC-ON-IO-THREAD-ERROR called on the async I/O controller's I/O thread
+
+        @since AsyncSocketIo 3.6
+    */
+    int getBufferedBytes() {
+        try {
+            return max(sock.getQuicStreamBufferedBytes(session_id, stream_id), 0);
+        } catch (hash<ExceptionInfo> ex) {
+            # the handler closed the socket of its request
+            if (ex.err != "HTTP3-HANDLER-SOCKET-ERROR") {
+                rethrow;
+            }
+            return 0;
         }
     }
 

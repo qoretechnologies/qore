@@ -33,6 +33,50 @@
 #include "qore/intern/ThreadClosureVariableStack.h"
 #include "qore/intern/LocalVar.h"
 
+void ThreadClosureVariableStack::uninstantiateBelowTop(const char* id, ExceptionSink* xsink) {
+    Block* b = curr;
+    int p = b->pos;
+    while (true) {
+        while (!p) {
+            b = b->prev;
+            if (!b) {
+                assert(false);
+                return;
+            }
+            p = b->pos;
+        }
+        --p;
+        const ClosureVarValue* cvv = b->var[p].cvv;
+        if (!cvv) {
+            // the boundary of the frame
+            assert(false);
+            return;
+        }
+        if (cvv->id == id) {
+            break;
+        }
+    }
+
+    // released when the stack is complete again; see releaseEntry()
+    const ClosureStackEntry entry = b->var[p];
+    while (true) {
+        Block* next_block = b;
+        int next = p + 1;
+        if (next == QORE_THREAD_STACK_BLOCK && b != curr) {
+            next_block = b->next;
+            next = 0;
+        }
+        if (next_block == curr && next >= curr->pos) {
+            break;
+        }
+        b->var[p] = next_block->var[next];
+        b = next_block;
+        p = next;
+    }
+    uninstantiateIntern();
+    releaseEntry(entry, xsink);
+}
+
 int ThreadClosureVariableStack::getFrame(int frame, Block*& w, int& p) {
     assert(frame >= 0);
 

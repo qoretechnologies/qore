@@ -61,7 +61,7 @@ module DataProvider {
     # of lazy registrations and the restore of a pending one, the second copy of a failure that a stop ended, and the
     # removal of a thread's frame of a lazy value or an app
     domains = "DATABASE,PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
-    version = "3.52";
+    version = "3.68";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -797,9 +797,10 @@ $env:QORE_DATA_PROVIDERS="MyDataProvider;OtherDataProvider"
       "DataProvider::getFactoryObject()", @ref DataProvider::DataProvider::getFactoryEx() "DataProvider::getFactoryEx()"
       or creating it); reading its info is not refused
     - every connection method that does I/O (\c ConnectionProvider::AbstractConnection::get(), \c getAsync(),
-      \c ping(), \c getFileLocationHandler() and \c getFileLocationRedirect()) refuses a connection whose class
-      belongs to such a module, also when trusted code created the connection; a refused ping does not change the
-      connection's status for its other users
+      \c getPollImpl(), \c ping(), \c getFileLocationHandler() and \c getFileLocationRedirect(), and
+      the polling methods of the connection classes, such as \c startPollConnect()), and \c getDataProvider(), refuses
+      a connection whose class belongs to such a module, also when trusted code created the connection; a refused
+      call of \c ping() does not change the connection's status for its other users
 
     These checks use @ref DataProvider::DataProviderSandboxCheck "DataProviderSandboxCheck", which a module's own
     objects that do I/O for their callers can use too.  The declarations of a deferred app
@@ -886,6 +887,74 @@ DataProviderRetryUtil::setTransportRetryDelayUnit(1ms);
     Pipeline data can be any data type except a list, as list values are interpreted as multiple output values in
     @ref DataProvider::AbstractDataProcessor "pipeline processor objects".
 
+    @section dataprovider_sensitive_entries Options With Sensitive Entries
+
+    An option whose value is a credential is declared \c sensitive, and a program that shows, stores or logs options
+    hides its value.  Some options have a hash value that holds credentials among harmless entries, such as the headers
+    of a request.  They declare how to find the sensitive entries with
+    @ref DataProvider::BaseOptionInfo::sensitive_entries "sensitive_entries" (a
+    @ref DataProvider::SensitiveEntriesInfo "SensitiveEntriesInfo" hash):
+    @code{.py}
+"headers": <DataProviderOptionInfo>{
+    "type": AbstractDataProviderTypeMap."*hash",
+    "desc": "headers to send with each request",
+    "sensitive_entries": SensitiveOptionEntries::HttpHeaderEntries,
+},
+    @endcode
+
+    The rules:
+    |!Rule|!Sensitive entries
+    |\c http-headers|headers with the names of credential headers (see @ref Qore::HTTPClient::isCredentialHeader() "HTTPClient::isCredentialHeader()")
+    |\c client-options|entries whose names say that they hold a credential (see @ref DataProvider::SensitiveOptionAudit "SensitiveOptionAudit"), the credential headers in \c headers and \c ping_headers, or these as a whole if they are not a hash, and every other hash, list, object and binary value
+
+    \c names adds more names, and \c names_option names an option of the same declarations whose value is a list of more
+    names; names given as text are read too, one name, names with commas, semicolons or white space between them, or the
+    literal of a list, and if the names cannot be read, all the entries are sensitive, also those of the other
+    options with \c sensitive_entries (a name is made of ASCII letters, digits, \c "-", \c "_" and \c ".").
+    With each rule, an entry is also sensitive, whatever its name is, if its value holds a credential by its text (see
+    @ref DataProvider::SensitiveOptionEntries::holdsCredential() "SensitiveOptionEntries::holdsCredential()"),
+    or holds the value of another sensitive option, also base64, hexadecimal or percent-encoded.
+
+    An option without a declaration of its own whose type has fields is judged by them, at any depth: the fields declare
+    \c sensitive and \c sensitive_entries in their \c attr hash like options do.  If an option has several types, or a
+    type is a union, what one of them declares sensitive is sensitive; a text that has no entries to judge is not
+    sensitive if one of these alternatives takes a text.  An entry with a sensitive field in it
+    is sensitive as a whole, except that for a field with headers only the sensitive ones are named; a list with a
+    sensitive field in one of its elements is sensitive as a whole.  The types that the OpenApi3 module makes from a
+    schema have the declarations of the schema (see the \c sensitive_schemas option there).  An entry that the type does
+    not declare, and has no type for, is not judged.
+
+    A program that has option values and the declarations of the options finds what is sensitive with
+    @ref DataProvider::AbstractDataProvider::getSensitiveEntries() "AbstractDataProvider::getSensitiveEntries()", or
+    with \c ConnectionSchemeCache::getSensitiveEntries() in the ConnectionProvider module for the options of a
+    connection; no data provider and no connection is needed:
+    - by default, for a program that stores or logs the values, every entry is named that is not known to be harmless:
+      for headers all but \c Accept, \c Accept-Encoding, \c Accept-Language, \c Cache-Control, \c Content-Type and
+      \c User-Agent with plain values, and for the options of a client all but boolean values, numbers and dates; a
+      text value is sensitive as a whole
+    - with \c for_display, for a program that shows the values, only the entries that the rules above find are named; a
+      text value is parsed as a literal, without reading files or evaluating expressions
+    - options that are declared \c sensitive are in the result too, and options with values that hold a credential by
+      their text
+    - an option that the declarations do not have is sensitive if its value is a hash, a list, an object or binary data
+      or if its name says that it holds a credential, and by default also with every text: only a declaration makes
+      the text of an option visible to a program that stores or logs it
+    - what cannot be judged is sensitive as a whole, such as an option with a rule of a newer version of this module
+
+    @note
+    - a credential in the path of a URL, one that is the user name of a URL without a password, or one with a name that
+      says nothing about it cannot be recognized for display.  By default it is named in headers, in the options of a
+      client and in an option that the declarations do not have, but not in an option that is declared without
+      \c sensitive and \c sensitive_entries, so declare every option that can hold one
+    - the credentials in the options of a client are searched for in the other options with \c sensitive_entries too;
+      those in headers, also in the headers of these options, are not
+    - a credential in a field of the type of an option that has no declaration of its own is not searched for in the
+      other options
+    - in a list or hash that is the value of a sensitive option, each value is taken for a credential, and each
+      key that is not a plain name (ASCII letters, \c "_", \c "-" and \c ".")
+    - a number, date or yes/no value of an option that the declarations do not have is not named, unless the name of the
+      option says that it holds a credential
+
     @section dataprovider_pipeline_threads Data Provider Pipeline Threads
 
     Each queue of a @ref DataProvider::DataProviderPipeline "DataProviderPipeline" processes its records in a thread
@@ -901,6 +970,31 @@ DataProviderRetryUtil::setTransportRetryDelayUnit(1ms);
       can be called by the threads of different queues at the same time
     - the processors of one queue process its records one at a time in the queue's thread, in the order of the
       records, and are flushed in that thread
+
+    The threads belong to the code that created the pipeline, and not to the code whose submission starts them.  If
+    code that a @ref Qore::SandboxManager "sandbox" governs submits a record to a pipeline that other code created:
+    - the processors and the @ref DataProvider::PipelineOptionInfo::output_callback "output callback" process the
+      record under this sandbox, in every queue that the record reaches, and also under the sandbox of the creator, if
+      there is one: an output callback of the host is therefore restricted by the submitter's sandbox during the call
+      for its record
+    - the records that other code submits are processed without this sandbox
+    - an interrupt or a limit of this sandbox that stops the processing of the record ends only this record: it is
+      counted in @ref DataProvider::PipelineInfo::stopped_record_count "PipelineInfo::stopped_record_count" and
+      reported to the pipeline's error log, and the pipeline goes on with the other records.  If the pipeline has
+      several branches, some of them can have processed the record already.  Any other error of a processor aborts the
+      pipeline, whoever submitted the record, as does an interrupt or a limit of the sandbox whose own code created the
+      pipeline while it processes a record of its own; one that comes while it processes a record of other sandboxed
+      code is counted as if it were the submitter's
+    - the @ref DataProvider::PipelineOptionInfo::thread_callback "thread callback" and the flush of the processors run
+      without it
+
+    A processor that keeps records until it is flushed therefore passes them on without the sandbox of their
+    submitters: also the output callback and the processors that follow get these records without it, and an interrupt
+    or a limit of a submitter does not reach them any more.  A processor that must act for the submitter only under
+    its sandbox does so when it gets the record.
+
+    A pipeline without threads of its own processes and flushes its records in the calling thread, and so under the
+    caller's sandbox.
 
     @section dataprovider_pipeline_bulk_processing Data Provider Pipeline Bulk Processing
 
@@ -927,18 +1021,29 @@ DataProviderRetryUtil::setTransportRetryDelayUnit(1ms);
     @subsection dataprovider_bulk_empty_records Bulk Blocks of Records With No Fields or With Different Fields
 
     The bulk APIs give and take the same records as the per-record APIs:
-    - <b>Records with different fields are aligned</b>: a hash-of-lists block built from records that do not all
-      have the same fields has a column for each field of any of its records, with one value for each record; a field
-      that a record does not have is @ref nothing in its row.  This applies to the blocks of
+    - <b>Records with different fields are aligned for creates and reads</b>: a hash-of-lists block built from records
+      that do not all have the same fields has a column for each field of any of its records, with one value for each
+      record; a field that a record does not have is @ref nothing in its row.  This applies to the blocks of
       @ref DataProvider::DefaultBulkRecordInterface "DefaultBulkRecordInterface", to lists of records given to
       @ref DataProvider::AbstractDataProvider::createRecordsBulk() "createRecordsBulk()",
-      @ref DataProvider::AbstractDataProvider::upsertRecordsBulk() "upsertRecordsBulk()",
-      @ref DataProvider::AbstractDataProvider::createRecordsShape() "createRecordsShape()",
-      @ref DataProvider::AbstractDataProvider::upsertRecordsShape() "upsertRecordsShape()" and
-      @ref DataProvider::AbstractDataProviderBulkOperation::queueData() "AbstractDataProviderBulkOperation::queueData()",
+      @ref DataProvider::AbstractDataProvider::createRecordsShape() "createRecordsShape()" and
+      @ref DataProvider::DefaultBulkInserter "DefaultBulkInserter",
       to lists of records submitted to a pipeline and to the results of bulk creates; see
       @ref DataProvider::AbstractDataProcessor::alignedRecordsToHashList() "AbstractDataProcessor::alignedRecordsToHashList()".
       A value that is not a hash is refused.
+    - <b>Records with different fields are grouped for bulk upserts</b>: lists of records given to
+      @ref DataProvider::AbstractDataProvider::upsertRecordsBulk() "upsertRecordsBulk()",
+      @ref DataProvider::AbstractDataProvider::upsertRecordsShape() "upsertRecordsShape()" (with
+      @ref DataProvider::DataProviderShape::RowRecords "RowRecords") and
+      @ref DataProvider::DefaultBulkUpserter "DefaultBulkUpserter" are split into neighbouring groups of records with
+      the same set of fields, in order, and each group is upserted with only its own fields; a field omitted from a
+      record is never padded with @ref nothing (which would overwrite stored data with SQL \c NULL), while an explicit
+      @ref nothing or @ref null value is still written as \c NULL.  For database providers, the transaction covers one
+      block of records, not the blocks of a whole stream.  Columnar blocks
+      (@ref DataProvider::DataProviderShape::HashOfLists "HashOfLists",
+      @ref DataProvider::DataProviderShape::BufferColumns "BufferColumns", and
+      @ref DataProvider::DataProviderShape::DataFrameBlock "DataFrameBlock") already have a fixed column schema and
+      are upserted as given.
     - <b>No record is lost</b>: a hash of lists with no columns cannot give the number of its records, so a bulk
       read block whose records all have no fields is a @ref DataProvider::DataProviderShape::RowRecords "RowRecords"
       list of empty hashes, such as <tt>({}, {})</tt>
@@ -1850,7 +1955,7 @@ fetch
     payloads, so ordering and collapse decisions are made before anything expensive is retrieved.
 
     @ref DataProvider::AbstractTimestampWatchDataProvider "AbstractTimestampWatchDataProvider"
-    implements the common "records changed since <i>t</i>" cursor on top of it: a timestamp plus the
+    implements the common "records changed since t" cursor on top of it: a timestamp plus the
     IDs already delivered at exactly that timestamp, which is what makes the cursor safe at its own
     boundary.
 
@@ -2164,6 +2269,7 @@ qdp '@Csv/read-data' ai         # an action: its kind and its options with their
     |\c required, \c required_groups, \c exclusive_with|an option that must be given; groups of options of which one must be given; options that cannot be given together
     |\c validation_regex, \c validation_regex_desc|a pattern that a string value must match, and the same in plain words for the person or the model that gives the value
     |\c sensitive|a secret, such as a password or a key: it tells the program that shows, stores or logs the value to treat it as one (see @ref dataprovider_apps_option_checks)
+    |\c sensitive_entries|the entries of a hash value that are secrets, such as the headers with credentials, for an option that is not a secret as a whole (see @ref dataprovider_sensitive_entries)
     |\c loc|where the action's data provider takes the option: \c constructor, when the provider is created (see @ref dataprovider_apps_running); for a record action, \c where (a condition of the search), \c options (the options of the call, such as a limit) or \c set (a value that an update sets); without \c loc, an option is part of the request
     |\c supports_custom_values, \c supports_templates, \c supports_expressions|whether a program that configures the action may give the option a value written by the user, a template that it fills in at run time, or an expression that it evaluates; \c default_view (@ref DataProvider::UiOptionView "UiOptionView": template or expression) is the one that its form shows first, and \c server_expression_handling says that the program's server evaluates the option's expressions
     |\c input_field_names|for an option of a pipeline element: its values are the field names of the records that come into the element, which the program building the pipeline offers
@@ -2281,6 +2387,52 @@ auto rv = prov.doRequest({"to": "ops@example.com", "subject": "Nightly import", 
     @endcode
     A path segment in curly brackets, such as <tt>{table}</tt>, is a path variable (\c path_vars): it is replaced with
     the value of the option of that name.
+
+    @subsection dataprovider_event_action_options Options of an Event Action
+
+    An event action (\c DPAT_EVENT) of an app with a scheme names only the path of its event.  A program that starts the
+    event puts the values of the action's options into the data context of the thread
+    (@ref DataProvider::DataProviderDataContextHelper "DataProviderDataContextHelper") and then gets the provider at the
+    path; the parent of the event takes them from there when it creates the provider:
+    @code{.py}
+hash<DataProviderActionInfo> action = DataProviderActionCatalog::getAppActionEx("Gitlab", "new_issue");
+AbstractDataProvider prov = get_connection("my-gitlab").getDataProvider(action.subtype);
+{
+    DataProviderDataContextHelper dch({"project": "my-group/my-project", "poll_interval": 60});
+    map prov = prov.getChildProviderEx($1), action.path.split("/"), $1.val();
+}
+    @endcode
+
+    The provider of the event is the one place where its options are declared, in \c constructor_options of its
+    \c ProviderInfo constant.  The app gives them to the action with
+    @ref DataProvider::DataProviderActionCatalog::getEventActionOptions()
+    "DataProviderActionCatalog::getEventActionOptions()", and the parent creates the provider with
+    @ref DataProvider::DataProviderActionCatalog::createEventProvider()
+    "DataProviderActionCatalog::createEventProvider()":
+    @code{.py}
+# when the app registers its actions
+"options": DataProviderActionCatalog::getEventActionOptions(cls, ConnectionOptions),
+
+# in the parent of the events
+private *AbstractDataProvider getChildProviderImpl(string name) {
+    *Class cls = EventMap{name};
+    return cls ? DataProviderActionCatalog::createEventProvider(cls, rest, ConnectionOptions) : NOTHING;
+}
+    @endcode
+
+    - The app names the options that belong to its connection, such as the client or a URL (\c ConnectionOptions in the
+      example).  They are not offered on the action, and a value for one of them in the data context is never handed to
+      the event.
+    - A value in the data context for an option that the event does not declare is ignored.
+    - A value is converted to the type that the event declares for its option, such as the text \c "60" to a number for
+      an option of type \c softint.  A value that this type does not accept is given to the event as it is.
+    - An option without a value in the data context keeps the value of the connection, if the parent gives one, or the
+      default of the provider.
+    - A parent whose events have a constructor with other arguments gets the values alone from
+      @ref DataProvider::DataProviderActionCatalog::getEventOptionValues()
+      "DataProviderActionCatalog::getEventOptionValues()".
+    - The parent also creates the provider to list and to describe the events, when no value is set.  Its constructor
+      must therefore accept that a required option is missing; the event raises the error when it is started.
 
     @section dataprovider_apps_writing Writing an App
 
@@ -2407,6 +2559,248 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 */
 /** @page dataprovider_relnotes Release Notes
 
+
+    @section dataprovider_v3_68 DataProvider v3.68
+    - malformed condition operators are now refused with \c WHERE-ERROR (before records are read or changed on
+      search-expression providers, on @ref DataProvider::DefaultRecordIterator "DefaultRecordIterator", and on
+      providers that call @ref DataProvider::AbstractDataProviderRecordIterator::checkGenericWhere()
+      "checkGenericWhere()" before mutating): a known operator hash without an \c "arg" key (except for a field whose
+      own type has an \c "op" member), an unknown operator (including inside \c "not"; behaviour change: for providers
+      without search expressions, a hash value with \c "op" and \c "arg" where \c "op" is not a known operator now
+      raises \c WHERE-ERROR instead of matching as plain hash data), a \c "not" operator whose argument is not another
+      operator (including a template reference), and an empty \c "regex" pattern in update and delete conditions (both
+      hash and expression forms, even when the provider describes no record type; searches remain unchanged)
+      (<a href="https://github.com/qoretechnologies/qore/issues/10161">issue 10161</a>)
+    - @ref DataProvider::DataProviderActionCatalog::createEventProvider()
+      "DataProviderActionCatalog::createEventProvider()" converts the values that are set on an event action to the types
+      that the event declares for its options, and
+      @ref DataProvider::DataProviderActionCatalog::getEventOptionValues()
+      "DataProviderActionCatalog::getEventOptionValues()" was added, which returns these values for a data provider whose
+      constructor takes other arguments, too; see @ref dataprovider_event_action_options
+      (<a href="https://github.com/qoretechnologies/qore/issues/10313">issue 10313</a>)
+    - @ref DataProvider::DataProviderPipeline::waitDone() "DataProviderPipeline::waitDone()" also returns after a run on
+      the caller's thread in which no data was submitted, because the source had none or raised an exception; it waited
+      without end
+    - the \c record-limit processor cuts a list of records that crosses the limit; the whole list was passed through
+    - options without a declaration of their own are judged by the fields of their types, also in lists and unions: the
+      values of fields that are declared \c sensitive or with \c sensitive_entries are sensitive (see
+      @ref dataprovider_sensitive_entries)
+    - @ref DataProvider::SensitiveOptionAudit "SensitiveOptionAudit" judges a type of plain values, a hash or a list by
+      what it is, not by its name, which can be the one of the schema that describes it
+
+    @section dataprovider_v3_67 DataProvider v3.67
+    - the options that give a client its options (\c restclient_options and the like) and the headers of the HTTP data
+      providers declare which of their entries are sensitive, and the \c proxy options are sensitive (see
+      @ref dataprovider_sensitive_entries)
+    - @ref DataProvider::SensitiveOptionAudit "SensitiveOptionAudit" reports an option with \c header or \c cookie in
+      its name that takes a hash and does not declare its sensitive entries with the rule for headers (see
+      @ref DataProvider::SensitiveOptionAudit::isHeaderOption() "isHeaderOption()")
+    - an option can declare which entries of its hash value are sensitive, such as the headers with credentials, with
+      @ref DataProvider::BaseOptionInfo::sensitive_entries "sensitive_entries"; a program that shows, stores or logs
+      option values finds the sensitive options and entries with
+      @ref DataProvider::AbstractDataProvider::getSensitiveEntries() "AbstractDataProvider::getSensitiveEntries()" (see
+      @ref dataprovider_sensitive_entries)
+    - @ref DataProvider::SensitiveOptionAudit "SensitiveOptionAudit" also takes a name with digits at its end for that
+      of a credential, such as \c password2
+    - added @ref DataProvider::DataProviderActionCatalog::getEventActionOptions()
+      "DataProviderActionCatalog::getEventActionOptions()", which gives an event action the options that the data
+      provider of the event declares, and @ref DataProvider::DataProviderActionCatalog::createEventProvider()
+      "DataProviderActionCatalog::createEventProvider()", which creates that provider with the values set on the action;
+      see @ref dataprovider_event_action_options
+      (<a href="https://github.com/qoretechnologies/qore/issues/10313">issue 10313</a>)
+    - after a failed or aborted @ref DataProvider::DataProviderPipeline "pipeline" run, the built-in processors
+      discard pending groups and windows and restore running statistics and record limits to their last completed
+      flush. See @ref DataProvider::AbstractDataProcessor::discardPending() "discardPending()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/10321">issue 10321</a>)
+    - @ref DataProvider::DataProviderWebhook::createWebhook() "DataProviderWebhook::createWebhook()" takes the headers
+      that a callback needs to verify a signed delivery, as \c signature_headers; the callback then gets these headers and
+      the body as it was sent. The triggers of Stripe, Paddle, GitHub and EasyPost need a server that supports this
+    - the internal cleanup that takes a lock also completes in a thread that is canceled
+      (<a href="https://github.com/qoretechnologies/qore/issues/10170">issue 10170</a>)
+    - the types of a data provider are described also if one of them is above the limit of
+      @ref DataProvider::AbstractDataProviderType::getInfo() "AbstractDataProviderType::getInfo()", and a
+      @ref DataProvider::DpqlActionSession "DpqlActionSession" shortens the description of such a type
+
+    @section dataprovider_v3_66 DataProvider v3.66
+    - behaviour change: the expression operator \c "like" compares the whole text, as in SQL: \c "%" and \c "_" also
+      match a line end, text with a line end after the end of the pattern does not fit it, and \c "*" is an ordinary character
+      (<a href="https://github.com/qoretechnologies/qore/issues/10169">issue 10169</a>)
+    - the condition of an update or a delete can have the operators that only expressions had: \c "notIn", \c "isNull",
+      \c "isNotNull", \c "like", \c "startsWith", \c "endsWith" and \c "contains"
+      (<a href="https://github.com/qoretechnologies/qore/issues/10169">issue 10169</a>)
+    - a @ref mapperintro "Mapper" converts a value for a type whose option converts it, however the option was set: the
+      string options \c string.encoding and \c string.empty_to_nothing had no effect there if they were set after the
+      type was created, and the integer options \c number.min and \c number.max had none at all
+      (<a href="https://github.com/qoretechnologies/qore/issues/10352">issue 10352</a>)
+    - the option \c date.output_timezone of a date type applies to every date that is written to the type; a
+      @ref mapperintro "Mapper" and the date columns of \c SqlUtil kept the time zone of the date, so
+      that a \c TableMapper with a time zone for the output did not use it (see @ref porting_3_0); a duration (a
+      relative date) has no time zone and is not changed, where the type made a date in 1970 of it
+      (<a href="https://github.com/qoretechnologies/qore/issues/10352">issue 10352</a>)
+    - the date types keep the fraction of a second of a \c float or \c number value, to the microsecond; it was dropped
+      (<a href="https://github.com/qoretechnologies/qore/issues/10352">issue 10352</a>)
+    - added @ref DataProvider::AbstractDataProviderType::getValueTypeCodes()
+      "AbstractDataProviderType::getValueTypeCodes()", the types of the values that a type has, also if its options
+      convert them; a search condition on a string field with the option \c string.encoding is no longer refused, and a
+      union with such a type has the right base type
+      (<a href="https://github.com/qoretechnologies/qore/issues/10352">issue 10352</a>)
+    - a change of the options of a shared type that is refused also restores which values the type takes
+      (<a href="https://github.com/qoretechnologies/qore/issues/10352">issue 10352</a>)
+    - fixed bulk upserts (@ref DataProvider::AbstractDataProvider::upsertRecordsBulk() "upsertRecordsBulk()",
+      @ref DataProvider::AbstractDataProvider::upsertRecordsShape() "upsertRecordsShape()" with
+      @ref DataProvider::DataProviderShape::RowRecords "RowRecords", and
+      @ref DataProvider::DefaultBulkUpserter "DefaultBulkUpserter") not to pad omitted fields with @ref nothing / SQL
+      \c NULL when records have different field sets; neighbouring records with the same field set are now grouped in
+      order and each group is upserted with only its own fields (columnar blocks stay as given; see
+      @ref dataprovider_bulk_empty_records)
+      (<a href="https://github.com/qoretechnologies/qore/issues/10403">issue 10403</a>)
+
+    @section dataprovider_v3_65 DataProvider v3.65
+    - the exceptions of @ref DataProvider::dp_encrypt() "dp_encrypt()" and @ref DataProvider::dp_decrypt() "dp_decrypt()"
+      keep the location and the argument of the original exception; the descriptions of the expressions \c encrypt and
+      \c decrypt name the cipher \c "aes256" as it must be given
+    - a search with the option \c limit set to 0 returns no records and sends no query with every provider; providers
+      that take 0 as no limit returned all records
+      (<a href="https://github.com/qoretechnologies/qore/issues/10203">issue 10203</a>)
+    - the expressions \c in and \c notIn are faster with long lists of numbers: they convert the compared value once
+      (<a href="https://github.com/qoretechnologies/qore/issues/10228">issue 10228</a>)
+
+    @section dataprovider_v3_64 DataProvider v3.64
+    - added @ref DataProvider::dp_encrypt() "dp_encrypt()" and @ref DataProvider::dp_decrypt() "dp_decrypt()", which the
+      expressions \c encrypt and \c decrypt use: with an authenticated cipher such as \c "aes256", the value ends with a
+      16-byte tag that is checked when it is decrypted, and starts with a random nonce if no initialization vector is
+      given
+    - the @ref DataProvider::AbstractDataProviderType::getSoftType() "soft type" of a string, binary, date, number,
+      boolean or byte type made optional with
+      @ref DataProvider::AbstractDataProviderType::getOrNothingType() "AbstractDataProviderType::getOrNothingType()"
+      is optional as well and accepts @ref nothing; it refused it, so an optional field of a record was required in the
+      record's soft type; a @ref mapperintro "Mapper" mapping with an output data provider that sets \c mand to
+      @ref True for such a field is refused now, as for any other optional field, and one that sets it to @ref False is
+      accepted (<a href="https://github.com/qoretechnologies/qore/issues/10331">issue 10331</a>)
+    - the type option \c qore.no_null is kept by all conversions of a type: an optional type made from a type with the
+      option refused @ref null only if the option was given when the type was created, and the soft types of optional
+      records and optional records restored from their description lost it; the optional and soft forms of the byte
+      types keep their options and have the names of optional types
+      (<a href="https://github.com/qoretechnologies/qore/issues/10330">issue 10330</a>)
+    - @ref DataProvider::AbstractDataProviderType::getOrNothingType() "AbstractDataProviderType::getOrNothingType()"
+      of an optional UNIX timestamp type in milliseconds returns the type itself; it returned the type for seconds, so
+      a date gave a value in seconds (<a href="https://github.com/qoretechnologies/qore/issues/10331">issue 10331</a>)
+    - the completion of expressions reads the texts of a field from the field, and no longer describes the whole type of
+      the field for them
+    - @ref DataProvider::AbstractDataProviderType::getInfo() "AbstractDataProviderType::getInfo()" and
+      @ref DataProvider::AbstractDataProviderType::getInputInfo() "AbstractDataProviderType::getInputInfo()" make at
+      most 10000 type descriptions for one description, and raise \c DATA-TYPE-INFO-ERROR for a type that needs more,
+      such as a record of a large REST schema whose records refer to each other in many ways: before, such a call used
+      up the memory of the process;
+      @ref DataProvider::AbstractDataProviderType::getInfoGraph() "AbstractDataProviderType::getInfoGraph()" describes
+      each type once and has no such limit
+    - a @ref DataProvider::DpqlActionSession "DpqlActionSession" keeps its context when \c dpql-set-context ends with an
+      error, and the error of a field that cannot be described names the field: before, the session could answer from the
+      context that was refused; setting the context again does not delete a provider that its factory keeps
+    - the option \c qore.no_null also takes effect if it is set or removed after an optional string type was created, and
+      if it is removed before another type is made optional; the soft type of a record that is optional by the default
+      values of its fields gives these values if there is no value, as the record does
+      (<a href="https://github.com/qoretechnologies/qore/issues/10335">issue 10335</a>)
+    - types of hashdecls that refer to themselves, directly, through lists or through other hashdecls, can be described:
+      @ref DataProvider::AbstractDataProviderType::getInfo() "AbstractDataProviderType::getInfo()",
+      @ref DataProvider::AbstractDataProviderType::getInputInfo() "AbstractDataProviderType::getInputInfo()" and
+      @ref DataProvider::AbstractDataProviderType::getExampleValue() "AbstractDataProviderType::getExampleValue()"
+      ended with \c STACK-LIMIT-EXCEEDED, and
+      @ref DataProvider::AbstractDataProviderType::getInfoGraph() "AbstractDataProviderType::getInfoGraph()" did not
+      end; a hashdecl that more than one member refers to is described once in a type table
+      (<a href="https://github.com/qoretechnologies/qore/issues/10286">issue 10286</a>)
+    - the soft types of such types,
+      @ref DataProvider::AbstractDataProviderType::getFieldNamesAsAllowedValues() "AbstractDataProviderType::getFieldNamesAsAllowedValues()"
+      and the extraction of the messages of actions with such types end as well
+      (<a href="https://github.com/qoretechnologies/qore/issues/10286">issue 10286</a>)
+    - the fields of the types of hashdecls include the members of the hashdecls that they inherit, also in descriptions
+      and in the types that are made from them
+      (<a href="https://github.com/qoretechnologies/qore/issues/10288">issue 10288</a>)
+    - the soft and mandatory types of the types of hashdecls keep optional members optional, and the "or nothing" type
+      accepts @ref nothing; all of them keep the tags, the default value and the constraints
+      (<a href="https://github.com/qoretechnologies/qore/issues/10288">issue 10288</a>)
+    - a discovery does not report the applications and actions that a module registered for later as missing
+      if its initialization failed; see
+      @ref DataProvider::DataProviderActionCatalog::beginDiscovery() "DataProviderActionCatalog::beginDiscovery()"
+
+    @section dataprovider_v3_63 DataProvider v3.63
+    - the removal of an application, by the rollback of a failed module load or with
+      @ref DataProvider::DataProviderActionCatalog::deregisterDynamicApp() "deregisterDynamicApp()", keeps the actions
+      of other applications with the same connection scheme in
+      @ref DataProvider::DataProviderActionCatalog::getActionsForScheme() "getActionsForScheme()"
+    - the applications and actions that a module registered for later are dropped if its initialization fails; see
+      @ref DataProvider::DataProviderActionCatalog::registerPendingApp() "registerPendingApp()" and
+      @ref DataProvider::DataProviderActionCatalog::registerPendingAppAction() "registerPendingAppAction()"
+    - a @ref DataProvider::DataProviderPipeline "DataProviderPipeline" that is deleted before its run has ended discards
+      what its processors still hold, so a bulk mapper that is used again does not write these records
+      (<a href="https://github.com/qoretechnologies/qore/issues/10321">issue 10321</a>)
+
+    @section dataprovider_v3_62 DataProvider v3.62
+    - a @ref DataProvider::DataProviderPipeline "DataProviderPipeline" that fails or is aborted no longer flushes its
+      processors: what a processor still holds is discarded with the new method
+      @ref DataProvider::AbstractDataProcessor::discardPending() "AbstractDataProcessor::discardPending()", which calls
+      @ref DataProvider::AbstractDataProcessor::discardPendingImpl() "discardPendingImpl()". The pipeline cannot take
+      back blocks already sent by a writer. Those writes stand unless their transaction is rolled back.
+      The abort of a pipeline
+      that processes its data synchronously returns; it waited without end if a processor needed a flush
+      (<a href="https://github.com/qoretechnologies/qore/issues/10321">issue 10321</a>)
+    - the rollback of a failed module load removes what the module registered for an application and its actions, and
+      keeps the application and the actions that another module registered as well; see
+      @ref DataProvider::DataProviderActionCatalog::registerApp() "DataProviderActionCatalog::registerApp()"
+
+    @section dataprovider_v3_61 DataProvider v3.61
+    - the threads of a @ref DataProvider::DataProviderPipeline "DataProviderPipeline" belong to the code that created
+      the pipeline, and each record is processed under the sandbox of the code that submitted it; before, the first
+      submission decided for the records of all callers.  The threads count against the thread limit of the creator's
+      sandbox, and no longer of the first submitter's.  An interrupt or a limit of the sandbox of another submitter
+      ends only its own record, which @ref DataProvider::PipelineInfo::stopped_record_count
+      "PipelineInfo::stopped_record_count" counts, and no longer the run.  See @ref dataprovider_pipeline_threads
+      (qore#7002)
+
+    @section dataprovider_v3_60 DataProvider v3.60
+    - @ref DataProvider::DataProvider::getIndexedInfo() "DataProvider::getIndexedInfo()" can describe each type once, in
+      a type table, which makes the descriptions of types that refer to each other smaller
+
+    @section dataprovider_v3_59 DataProvider v3.59
+    - a field in an argument that is evaluated for each item of a list, such as the condition of \c any, is not taken
+      for a field of the record with the same name when the types of the arguments are checked: such an expression was
+      refused with \c DATA-PROVIDER-EXPRESSION-ERROR, and DPQL validation gave a warning for it, if the field of the
+      record had another type.  The types of the fields of the items are not checked; see
+      @ref DataProvider::DpqlParser::isItemScopedArg() "DpqlParser::isItemScopedArg()"
+
+    @section dataprovider_v3_58 DataProvider v3.58
+    - sandboxed code sets the debug collector
+      (@ref DataProvider::AbstractDataProvider::setDebugCollector() "AbstractDataProvider::setDebugCollector()") and the
+      checkpoint persistence
+      (@ref DataProvider::AbstractWatchDataProviderBase::setCheckpointPersistence()
+      "AbstractWatchDataProviderBase::setCheckpointPersistence()") only of a provider that its sandbox created, as they
+      run for every user of the provider
+    - sandboxed code sets the handler of blocked items of a watch
+      (@ref DataProvider::AbstractOrderedWatchDataProvider::setWatchItemBlockedHandler()
+      "AbstractOrderedWatchDataProvider::setWatchItemBlockedHandler()") only if its sandbox created the watch
+
+    @section dataprovider_v3_54 DataProvider v3.54
+    - the check of a value against a string type takes fewer steps when the value is a string
+
+    @section dataprovider_v3_53 DataProvider v3.53
+    - restricted code gets the generic API call child
+      (@ref DataProvider::AbstractDataProvider::GenericApiCallChildName "__call__") of a provider that is lent to
+      it; its calls are made under the network policy and the limits of that code
+      (<a href="https://github.com/qoretechnologies/qore/issues/9939">issue 9939</a>)
+    - @ref DataProvider::AbstractDataProvider::getRestClientForGenericCall() "getRestClientForGenericCall()" returns
+      @ref nothing to restricted code for every provider that it did not create, as it did already for the providers
+      whose client is found by reflection
+      (<a href="https://github.com/qoretechnologies/qore/issues/9939">issue 9939</a>)
+    - columnar filters, the group-by processor and processors that work on blocks give a DataFrame also for a DataFrame
+      that is lent to a sandboxed Program that cannot use reflection, instead of \c REFLECTION-ACCESS-ERROR
+      (<a href="https://github.com/qoretechnologies/qore/issues/9939">issue 9939</a>)
+    - what trusted code registered (deferred registrations, \c get_dynamic_options callbacks and deferred output types)
+      runs with its own rights also when a sandboxed or restricted reader reaches it from inside another registration
+      or callback that the catalog runs for a reader
+      (<a href="https://github.com/qoretechnologies/qore/issues/8407">issue 8407</a>,
+      <a href="https://github.com/qoretechnologies/qore/issues/8970">issue 8970</a>)
+    - such a reader gets \c DATA-PROVIDER-LAZY-INIT-ERROR if no thread can be started for the registration, which stays
+      pending for the next reader
 
     @section dataprovider_v3_52 DataProvider v3.52
     - bound @ref DataProvider::DataProviderDataContextHelper "DataProviderDataContextHelper",
@@ -2972,8 +3366,8 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
     - a DPQL list or hash literal holds only literal values: an item that is a field reference (\c \@a) or a function
       call is a parse error that says so, where it was read as the text of its characters
       (<a href="https://github.com/qoretechnologies/qore/issues/9468">issue 9468</a>)
-    - the strings of a DPQL list or hash literal take the same escapes as other DPQL strings (\c \\\\, \c \\n, \c \\",
-      \c \\' and the others), so that a value in a list that
+    - the strings of a DPQL list or hash literal take the same escapes as other DPQL strings (\c \\\\, \c \\n,
+      <tt>\\&quot;</tt>, \c \\' and the others), so that a value in a list that
       @ref DataProvider::serializeDpqlExpression() "serializeDpqlExpression()" wrote is read back unchanged and a
       quote can be written in it; a backslash in such a string was doubled on every round trip
       (<a href="https://github.com/qoretechnologies/qore/issues/9466">issue 9466</a>)
@@ -3996,7 +4390,7 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       hook — with typed @ref DataProvider::WatchItemInfo "WatchItemInfo" item and cursor contracts; see
       @ref dataprovider_watch
     - added @ref DataProvider::AbstractTimestampWatchDataProvider "AbstractTimestampWatchDataProvider", which
-      implements the common "records changed since <i>t</i>" cursor on top of the shared template, using a
+      implements the common "records changed since t" cursor on top of the shared template, using a
       durable timestamp plus the record IDs delivered at that timestamp so the cursor is safe at its own
       boundary
     - a watch cycle <b>stops at the first dispatch failure</b>, so that the monotonic cursor never advances past

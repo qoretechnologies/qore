@@ -117,7 +117,7 @@ qclass StreamPipe [arg=StreamPipe* pipe; ns=Qore; flags=final,noQoreValues; inte
     @param buffer_size the size of the internal buffer
  */
 StreamPipe::constructor(bool sync_close = True, timeout timeout_ms = -1, int buffer_size = 4096) [flags=NAMED_ARGS] {
-    SimpleRefHolder<StreamPipe> pipe(new StreamPipe(sync_close, timeout_ms, buffer_size, xsink));
+    SimpleRefHolder<StreamPipe> pipe(new StreamPipe(sync_close, timeout_ms, buffer_size));
     qore_object_private* o = qore_object_private::get(*self);
     const qore_class_private* cls = qore_class_private::get(*QC_STREAMPIPE);
     pipe->ref();

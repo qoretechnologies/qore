@@ -1,0 +1,26 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires Util
+%requires reflection
+%requires ConnectionProvider
+%requires DataProvider
+%requires RestClientIo
+
+%include ProviderChildrenWithoutReflection.qc
+
+%exec-class ProviderChildrenWithoutReflectionPart2
+
+#! runs part 2 of 8 of the cases of ProviderChildrenWithoutReflectionBase
+class ProviderChildrenWithoutReflectionPart2 inherits ProviderChildrenWithoutReflectionBase {
+    constructor() : ProviderChildrenWithoutReflectionBase("ProviderChildrenWithoutReflectionPart2", 2) {
+    }
+}

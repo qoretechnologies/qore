@@ -1,0 +1,72 @@
+round 0
+  nested: ["integer:8", "integer:8", "integer:8", "float:1.75", "float:1.75=float:1.75", "integer:8=integer:8", "integer:-9223372036854775808=integer:-9223372036854775808", "integer:20", "integer:16=integer:16", "integer:5", "float:5.5"]
+  try: ["integer:8=float:2.0=float:2.0", "integer:12"]
+  catch: ["integer:8=float:2.0=float:2.0", "TEST=integer:10", "integer:11=integer:11", "TEST-2=float:5.0"]
+  on_exit: ["integer:8=integer:5=integer:5", "float:3.0"]
+  loop: ["integer:3=integer:4", "integer:5=string:\"s1\"", "integer:7=integer:8", "integer:9=string:\"s1\""]
+  changed elsewhere: ["integer:9", "integer:10=integer:10", "integer:4=integer:4"]
+  auto list: True [1, "x", 0, 1, 2]
+  integer:1
+  string:"a"
+  any list, value used: True [1, "x", 0, 1, 2] 12
+  integer:1
+  string:"a"
+  any hash: True {a: 1, b: "x", k0: 0, k1: 1, k2: 2}
+  integer:1
+  string:"a"
+  try: True [1, "x", 0, 1, 2, "exit", "TEST"]
+  integer:1
+  string:"a"
+  string: "a" "abbb"
+  binary: !!binary AQI= !!binary AQID
+  shared list: [1, "x"] [1, "x", 2]
+  integer:2
+  string:"a1"
+round 1
+  nested: ["integer:8", "integer:8", "integer:8", "float:1.75", "float:1.75=float:1.75", "integer:8=integer:8", "integer:-9223372036854775808=integer:-9223372036854775808", "integer:20", "integer:16=integer:16", "integer:5", "float:5.5"]
+  try: ["integer:8=float:2.0=float:2.0", "integer:12"]
+  catch: ["integer:8=float:2.0=float:2.0", "TEST=integer:10", "integer:11=integer:11", "TEST-2=float:5.0"]
+  on_exit: ["integer:8=integer:5=integer:5", "float:3.0"]
+  loop: ["integer:3=integer:4", "integer:5=string:\"s1\"", "integer:7=integer:8", "integer:9=string:\"s1\""]
+  changed elsewhere: ["integer:9", "integer:10=integer:10", "integer:4=integer:4"]
+  auto list: True [1, "x", 0, 1, 2]
+  integer:1
+  string:"a"
+  any list, value used: True [1, "x", 0, 1, 2] 12
+  integer:1
+  string:"a"
+  any hash: True {a: 1, b: "x", k0: 0, k1: 1, k2: 2}
+  integer:1
+  string:"a"
+  try: True [1, "x", 0, 1, 2, "exit", "TEST"]
+  integer:1
+  string:"a"
+  string: "a" "abbb"
+  binary: !!binary AQI= !!binary AQID
+  shared list: [1, "x"] [1, "x", 2]
+  integer:2
+  string:"a1"
+round 2
+  nested: ["integer:8", "integer:8", "integer:8", "float:1.75", "float:1.75=float:1.75", "integer:8=integer:8", "integer:-9223372036854775808=integer:-9223372036854775808", "integer:20", "integer:16=integer:16", "integer:5", "float:5.5"]
+  try: ["integer:8=float:2.0=float:2.0", "integer:12"]
+  catch: ["integer:8=float:2.0=float:2.0", "TEST=integer:10", "integer:11=integer:11", "TEST-2=float:5.0"]
+  on_exit: ["integer:8=integer:5=integer:5", "float:3.0"]
+  loop: ["integer:3=integer:4", "integer:5=string:\"s1\"", "integer:7=integer:8", "integer:9=string:\"s1\""]
+  changed elsewhere: ["integer:9", "integer:10=integer:10", "integer:4=integer:4"]
+  auto list: True [1, "x", 0, 1, 2]
+  integer:1
+  string:"a"
+  any list, value used: True [1, "x", 0, 1, 2] 12
+  integer:1
+  string:"a"
+  any hash: True {a: 1, b: "x", k0: 0, k1: 1, k2: 2}
+  integer:1
+  string:"a"
+  try: True [1, "x", 0, 1, 2, "exit", "TEST"]
+  integer:1
+  string:"a"
+  string: "a" "abbb"
+  binary: !!binary AQI= !!binary AQID
+  shared list: [1, "x"] [1, "x", 2]
+  integer:2
+  string:"a1"

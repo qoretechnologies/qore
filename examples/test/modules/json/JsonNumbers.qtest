@@ -82,7 +82,22 @@ class JsonNumbersTest inherits QUnit::Test {
         addTestCase("parse_toon() keeps the value of a large integer as parse_json() does", \toonTest());
         addTestCase("JsonStreamWriter writes numbers that the parsers read back", \writerTest());
         addTestCase("exact decimal numbers with long runs of 0 or 9 digits keep their digits", \exactDecimalRunsTest());
+        addTestCase("floats use short round-trip text", \shortFloatTest());
         set_return_value(main());
+    }
+
+    shortFloatTest() {
+        # Shortest round trips, including values that the old rounding heuristic changed (#10327)
+        foreach list<auto> row in (
+            (0.016296387, "0.016296387"), (123456.789, "123456.789"), (1.0 / 3.0, "0.3333333333333333"),
+            (1e-7, "1e-07"), (0.1, "0.1"), (0.1 + 0.2, "0.30000000000000004"),
+            (-1.0000000000000002, "-1.0000000000000002"), (1e6, "1000000"), (1e21, "1000000000000000000000"),
+        ) {
+            string text = make_json(row[0]);
+            assertEq(row[1], text);
+            assertTrue(row[0] == parse_json(text), text);
+            assertEq("[" + text + "]", make_json((row[0],)));
+        }
     }
 
     invalidParseTest() {

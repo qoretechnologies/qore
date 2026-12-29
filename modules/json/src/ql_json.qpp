@@ -674,6 +674,9 @@ namespace Qore::Json;
 
     By default the string produced will be in UTF-8 encoding, but this can be overridden by the \a encoding argument
 
+    A finite float is written with the shortest decimal representation that reads back as the same float.
+    Whole values of magnitude below 1e25 keep their integer spelling. NaN and infinities are written as \c null.
+
     @param data the data to serialize to a JSON string
     @param format optional formatting flags; see @ref json_generation_constants for more information
     @param encoding an optional output encoding for the resulting JSON string; if this argument is not passed, then UTF-8 encoding is used by default

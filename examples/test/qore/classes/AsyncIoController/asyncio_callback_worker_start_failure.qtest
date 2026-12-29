@@ -87,6 +87,32 @@ string sub logged(Queue log_q, string msg) {
     }
 }
 
+# a socket connection with onComplete(), whose steps are C++ steps in the async I/O thread
+class CompleteOp inherits SocketPollOperation {
+    constructor(Socket sock, string path) : SocketPollOperation(sock, \"connect\", {\"url\": path}) {
+    }
+    onComplete(hash<SocketPollResultInfo> result) {
+        print(\"onComplete() ran\\n\");
+    }
+}
+
+# an operation fails in the async I/O thread while no callback worker can be started: its onComplete(), which holds the
+# exception of the step, waits when the controller is stopped (qore#9181)
+sub held_exception(Queue log_q, string path) {
+    # the exception is kept for onComplete() only once a Program has had a restriction
+    Program restricted(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO);
+    fail_starts(1000);
+    Socket sock();
+    CompleteOp op(sock, path);
+    AsyncIoController::submit(<SocketPollOperationInfo>{\"sock\": sock, \"spop\": op, \"key\": \"held\",
+        \"owner\": \"held\"});
+    while (log_q.get(60s).find(\"(type=onComplete \") < 0) {
+    }
+    print(\"onComplete() waits\\n\");
+    Option::HAVE_LIBRARY_DEBUGGING ? call_function(\"dbg_async_io_stop\") : NOTHING;
+    print(\"stopped\\n\");
+}
+
 sub main() {
     string mode = ARGV[0];
     bool logger = (mode !~ /^stderr/);
@@ -95,7 +121,9 @@ sub main() {
         AsyncIoController::setLogger(new CapturingLogger(log_q));
     }
     Queue q();
-    if (mode == \"busy\") {
+    if (mode == \"held-exception\") {
+        held_exception(log_q, ARGV[1]);
+    } else if (mode == \"busy\") {
         # a worker runs a callback, and a second one cannot be started for the next callback: the first start
         # succeeds and every later one fails, so the worker that runs the first callback is the only one (a release
         # item queued meanwhile cannot start another, which would take the second callback without a start)
@@ -194,6 +222,8 @@ main();
         addTestCase("a worker runs: the callback is queued for it and runs; the failed start is logged", \testBusy());
         addTestCase("the callback that waits when the controller stops is released by the stop", \testShutdown());
         addTestCase("the callback that waits when its Program ends is released in the Program", \testShutdownDestructor());
+        addTestCase("the exception kept for an onComplete() that waits is released when the controller stops",
+            \testHeldException());
         set_return_value(main());
     }
 
@@ -204,10 +234,10 @@ main();
     }
 
     #! Runs the child script in the given mode; returns its standard output and error output
-    private hash<auto> run(string mode) {
+    private hash<auto> run(string mode, string arg = "") {
         string err_file = sprintf("%s/%s.err", tmp.path, mode);
         int rc;
-        string out = backquote(sprintf("%s %s %s 2>%s", qore_bin, script, mode, err_file), \rc);
+        string out = backquote(sprintf("%s %s %s %s 2>%s", qore_bin, script, mode, arg, err_file), \rc);
         # the lines of a tool that runs the child (valgrind with --trace-children) are not the child's
         string err = ReadOnlyFile::readTextFile(err_file);
         err = (foldl $1 + $2, (select err.split("\n", True), $1 !~ /^==[0-9]+==/)) ?? "";
@@ -277,5 +307,13 @@ main();
         hash<auto> rv = run("shutdown-destructor");
         assertEq(waited("ending\n") + "released\n", rv.out);
         assertEq(-1, rv.err.find("PROGRAM-ERROR"), sprintf("no PROGRAM-ERROR: %y", rv.err));
+    }
+
+    #! the item of an onComplete() call holds a copy of the exception of the operation's step: the stop releases it with
+    #! the item's other references (an assertion of a debug build ends the process if it does not; qore#9181)
+    testHeldException() {
+        # there is no such socket
+        hash<auto> rv = run("held-exception", tmp.path + "/no.sock");
+        assertEq("onComplete() waits\nstopped\ndone\n", rv.out);
     }
 }

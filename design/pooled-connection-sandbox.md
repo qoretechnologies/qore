@@ -67,6 +67,14 @@ connection only for code under the same policy manager (or without a sandbox), a
 sandbox.  A connection that takes over the socket of another one, such as the HTTP/1.1 or HTTP/2 connection that an
 ALPN negotiation hands over to, inherits the opener (`inheritOpener()`), because it can be created on another thread.
 
+In the `HttpClientIo` pool, a request under another sandbox that can open no further connection waits for such
+connections (`reserveAtLimitLocked()` gives them to its caller): `HttpClientUndecidedWait` registers one notifier with
+all of them, and when one is made or has failed, the request scans the pool again (qore#10221).  A synchronous request
+blocks in `waitForUndecidedConnections()`, without a lock, a claim of a creation or a place of the limit; an async
+caller gets the notifier, and never a connection.  A connection records its destinations before it reports that it is
+ready, and the pool reads the state before it asks the sandbox, so the refusal of a connection that was ready is final.
+With a `connect_timeout` of 0 there is no wait, and the request is refused at once.  The C++ pool does not wait either.
+
 ## The pools
 
 | pool | checkout points |
@@ -79,9 +87,9 @@ The Qore pool calls `HttpClientConnectionBase::sandboxAllowsUse()` (skip a conne
 
 A request whose sandbox does not allow the pooled connections makes its own connection, which its sandbox decides on:
 the result is the same as without a pool.  When no further connection can be opened (`max_connections_per_host`),
-the request fails with the sandbox's denial of a pooled connection instead of a capacity error.  The pinned
-connection of a persistent session cannot be replaced, so a request that the sandbox does not allow on it fails with
-`NETWORK-ACCESS-DENIED`.
+the request fails with the sandbox's denial of a pooled connection instead of a capacity error, after the wait for
+connections still being made that is described above.  The pinned connection of a persistent session cannot be replaced,
+so a request that the sandbox does not allow on it fails with `NETWORK-ACCESS-DENIED`.
 
 A connection leased for a persistent session is skipped by every scan of the Qore pool, also the scan under the write
 lock and the pick at the connection limit, which previously handed it to unrelated requests.

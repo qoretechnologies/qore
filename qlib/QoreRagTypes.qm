@@ -32,7 +32,7 @@
 %requires QoreLlmTypes >= 1.5
 
 module QoreRagTypes {
-    version = "1.4.0";
+    version = "1.4.1";
     desc = "user module providing the provider-neutral hashdecls and abstract "
         "provider classes shared by QoreRagUtils and RAG provider modules";
     author = "Qore Technologies, s.r.o.";
@@ -93,6 +93,9 @@ module QoreRagTypes {
       with FactoryMap lazy-load by config \c type / \c backend
 
     @section qoreragtypesrelnotes Release Notes
+
+    @subsection qoreragtypes_1_4_1 QoreRagTypes 1.4.1
+    - sandboxed code sets the token counter of an embedder or a chunker only if its sandbox created the object
 
     @subsection qoreragtypes_1_4 QoreRagTypes 1.4
     - an observer that sandboxed code gives with its call to an embedder or reranker which it did not create gets no
@@ -1559,8 +1562,12 @@ public class AbstractEmbedder {
     #! Sets the token counter used for chunk sizing
     /** @param tc the token counter (an object with <tt>int countTokens(string)</tt>),
         or @ref NOTHING to clear it
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR the caller is sandboxed and its sandbox did not create this object: the
+        counter gets the texts of all of its users
     */
     setTokenCounter(*object tc) {
+        SandboxManager::checkObjectOwnedByCaller(self, "change the token counter of");
         token_counter = tc;
     }
 
@@ -1867,8 +1874,12 @@ public class AbstractChunker {
 
         @param tc the token counter (an object with <tt>int countTokens(string)</tt>),
         or @ref NOTHING to clear it
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR the caller is sandboxed and its sandbox did not create this object: the
+        counter gets the texts of all of its users
     */
     setTokenCounter(*object tc) {
+        SandboxManager::checkObjectOwnedByCaller(self, "change the token counter of");
         token_counter = tc;
     }
 
