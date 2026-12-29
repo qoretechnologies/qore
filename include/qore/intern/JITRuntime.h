@@ -240,6 +240,11 @@ void qore_rt_release_replaced_return(uint64_t* slot, uint64_t expected, uint64_t
 //! cannot be observed (QoreStatementTempScope::isObservable()); an observable value stays a temporary of the
 //! statement, as the AST interpreter keeps it in the statement's temp scope (qore#8702)
 void qore_rt_release_unobservable_reference_read(uint64_t* slot, uint64_t val);
+//! Releases the value of a read of the variable of a foreach loop that the slot of its read site still holds, if the
+//! variable, whose value is \a cached, holds a weak reference to a list or a hash; \a empty is the value of a slot
+//! that holds none (qore#10134)
+void qore_rt_release_weak_container_read(uint64_t* slot, uint64_t val, uint64_t cached, uint64_t empty,
+        ExceptionSink* xsink);
 //! Releases the reference that a read through a reference took, kept in the slot of its read site, if the slot holds
 //! the value (a call that took the value as an argument returns); the slot holds another value if the local held no
 //! reference at the read, whose value is the cached value of the local
@@ -2488,7 +2493,7 @@ void qore_rt_pop_closure_var(LocalVar* var, ExceptionSink* xsink);
 uint64_t qore_rt_load_local_weak(LocalVar* var, int8_t* owned_out, ExceptionSink* xsink);
 
 //! Loads a weak-assigned local that is the receiver of a method call, keeping the object of a weak reference
-/** \a owned_out is set to 2 when the object of a weak reference was given a reference, which
+/** \a owned_out is set to 2 when the object, the hash or the list of a weak reference was given a reference, which
     qore_rt_end_weak_receiver_call() releases when the call returns, and to 1 as qore_rt_load_local_weak() sets it
 */
 uint64_t qore_rt_load_local_weak_receiver(LocalVar* var, int8_t* owned_out, ExceptionSink* xsink);

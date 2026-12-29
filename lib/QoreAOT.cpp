@@ -3416,7 +3416,7 @@ static int tryLowerFunction(UserVariantBase* uvb, const char* name, QoreProgram*
     // (recordAOTNativeLocals())
     ir_func->reflective_frame = !private_locals;
     // a read of a plain local that the statement writes later is released after its last use (qore#5712)
-    ir_func->releasePlainLocalReadsBeforeWrites();
+    ir_func->releasePlainLocalReadsBeforeWrites(false, true);
     if (sig) {
         for (unsigned i = 0; i < sig->numParams(); ++i) {
             ir_func->param_local_vars[static_cast<int>(i)] = sig->lv[i];
@@ -28749,7 +28749,7 @@ bool QoreAOT::compile(QoreProgram* pgm,
                     // A read of a top-level container/string/binary that the statement then changes in place
                     // (e.g. splice l, l.size(), 0, x) is released after its last use, as in StatementBlock.cpp
                     // and AOT function lowering, so that the in-place change does not copy it (qore#8695, qore#9644)
-                    body.releasePlainLocalReadsBeforeWrites(true);
+                    body.releasePlainLocalReadsBeforeWrites(true, true);
                 };
                 prepare_top_level(*ir_func);
                 if (separate_native) {

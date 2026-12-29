@@ -2684,7 +2684,15 @@ if (x || y)
     \c sort() with a callback.  When the variable gets a copy so, the weak references made from it before stay with
     the container that the other holder keeps, and are empty once it releases it.  An iterator of a designated hash or
     list (ex: <tt>l.iterator()</tt>, <tt>h.keyIterator()</tt>) therefore shows the changes made through a later weak
-    reference to it as well.  A copy of a hash, a list or an object that holds it (ex: <tt>h2 = h; w2 := h2.l</tt>,
+    reference to it as well.  A change made through the variable in the statement that also reads the weak reference,
+    after the read, is such a change too: after <tt>w := h; int n = w.a + (h.a = 5);</tt> both show the new value, when
+    \c w is a local variable (also one of the code that encloses a closure), a parameter or the variable of a
+    @ref foreach "foreach" loop.  A read through a
+    @ref lvalue_references "reference", of a global variable, or of an element that is a weak reference
+    (<tt>l[0].a</tt>), and a weak reference that is itself an operand of the operator that makes the change
+    (<tt>w + {"b": (h.a = 5)}</tt>), hold the hash or the list to the end of the statement: the change then gives the
+    variable a copy, and the weak reference is empty after the statement.  Make the change in a statement of its own in
+    these cases.  A copy of a hash, a list or an object that holds it (ex: <tt>h2 = h; w2 := h2.l</tt>,
     \c copy(), <tt>+</tt>, \c sort(), \c reverse(), a change of a hash or a list that two variables share) shares it
     with the copy, which is another owner of it: a weak assignment from either of them then gives that variable a copy
     of its own while the other one shares it, as for any shared value.  Once the last weak reference

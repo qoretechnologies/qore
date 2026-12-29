@@ -4737,6 +4737,10 @@ private:
     void consumeValueUse(uint32_t value_id, llvm::Module& module,
             bool release_weak_load = true);
 
+    // Releases the reads of weak-assigned locals that an instruction in a try block, which is not a call, uses last, before
+    // its terminator; returns true if any was released (qore#10134)
+    bool releaseConsumedWeakReads(const QoreIRInstruction* inst, llvm::Module& module);
+
     // Releases the temporary arguments of a call that the call consumes - their last use, in the block that
     // defines them - last argument first, as the AST interpreter releases the parameters that took them over when
     // the call returns; \a use_pending

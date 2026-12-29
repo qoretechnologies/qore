@@ -23521,15 +23521,84 @@ private:
 };
 }
 
+//! returns true for an access to an element of a list, a hash or an object, or to a slice of one, whose result has a
+//! reference of its own: the operation keeps nothing of its operands
+/** Not the reads that give an element borrowed from its container (ListGetValueNoRef, ListGetValueNoRefUnchecked)
+*/
+static bool qore_ir_opcode_reads_element(QoreIROpcode op) {
+    switch (op) {
+        case QoreIROpcode::HashKeyAccess:
+        case QoreIROpcode::HashKeyAccessInt:
+        case QoreIROpcode::HashKeyAccessHash:
+        case QoreIROpcode::HashKeyAccessHashGuarded:
+        case QoreIROpcode::HashDerefDynamic:
+        case QoreIROpcode::ListIndexAccess:
+        case QoreIROpcode::ListIndexDynamic:
+            return true;
+        default:
+            return false;
+    }
+}
+
+//! returns true for keys and for a slice of a range of indices, whose result is a new value that keeps nothing of the
+//! operands
+/** The AST interpreter iterates the container of such an operator as the source of a functional operator, and holds it
+    meanwhile, so only the read of the container of a weak reference is released after them (qore#10134)
+*/
+static bool qore_ir_opcode_builds_from_container(QoreIROpcode op) {
+    switch (op) {
+        case QoreIROpcode::KeysAny:
+        case QoreIROpcode::KeysList:
+        case QoreIROpcode::KeysHash:
+        case QoreIROpcode::RangeSliceAny:
+        case QoreIROpcode::RangeSliceInt:
+        case QoreIROpcode::RangeSliceFloat:
+            return true;
+        default:
+            return false;
+    }
+}
+
 // documented in QoreIR.h
-void QoreIRFunction::releasePlainLocalReadsBeforeWrites(bool top_level) {
-    if (detectCreatesReference()) {
+void QoreIRFunction::releasePlainLocalReadsBeforeWrites(bool top_level, bool aot) {
+    // The variables that can hold a weak reference to a list or a hash: assigned with :=, or the variable of a foreach
+    // loop over elements that can be weak references.  A read of such a variable has a reference of its own to the
+    // container, while the variable has none: held to the end of the statement, it would make each later change of the
+    // container in the statement, also by code that the statement calls, copy it, and leave the weak reference without
+    // its target.  So each read of them is released after its last use if it gave the container of a weak reference; a
+    // value that the variable holds itself is released only as that of any other variable (qore#10134).  Not needed in a
+    // program compiled with qcc, whose code releases such a read at its last use
+    std::unordered_set<const LocalVar*> weak_locals;
+    auto may_hold_container = [](const LocalVar* local) -> bool {
+        const QoreTypeInfo* ti = local->getTypeInfo();
+        return !QoreTypeInfo::hasType(ti) || QoreTypeInfo::parseAcceptsReturns(ti, NT_HASH)
+            || QoreTypeInfo::parseAcceptsReturns(ti, NT_LIST);
+    };
+    if (!aot) {
+        for (const auto& block : blocks) {
+            for (const auto& inst : block->instructions) {
+                if (inst->opcode == QoreIROpcode::StoreLocal) {
+                    const auto* store = static_cast<const QoreIRLocalInstruction*>(inst.get());
+                    if (store->local && store->mode == AssignmentMode::Element && may_hold_container(store->local)) {
+                        weak_locals.insert(store->local);
+                    }
+                } else if (inst->opcode == QoreIROpcode::LoadLocal || inst->opcode == QoreIROpcode::LoadClosure) {
+                    const auto* load = static_cast<const QoreIRLocalInstruction*>(inst.get());
+                    if (load->local && load->local->isWeakAssigned() && may_hold_container(load->local)) {
+                        weak_locals.insert(load->local);
+                    }
+                }
+            }
+        }
+    }
+    const bool creates_reference = detectCreatesReference();
+    if (creates_reference && weak_locals.empty()) {
         return;
     }
     // the release of a map-select's predicate that is a plain read of a local, which the statement does not write
     // after the read, cannot be observed (see elidable_predicate_reads, qore#8093); not made for top-level code, whose
     // reads are released only before a change in place (see the declaration)
-    if (!top_level && !elidable_predicate_reads.empty()) {
+    if (!creates_reference && !top_level && !elidable_predicate_reads.empty()) {
         std::unordered_set<uint32_t> elided;
         QoreIRStatementWriteFinder finder;
         for (const auto& block : blocks) {
@@ -23573,12 +23642,16 @@ void QoreIRFunction::releasePlainLocalReadsBeforeWrites(bool top_level) {
         }
     }
     auto takes_value = [](const QoreIRInstruction* use) -> bool {
+        // an element access: the element has a reference of its own, so the container is released after it, as the AST
+        // interpreter, which borrows it from the variable, releases it at the write (qore#10130)
+        if (qore_ir_opcode_reads_element(use->opcode)) {
+            return true;
+        }
         switch (use->opcode) {
             case QoreIROpcode::ToBool:
             case QoreIROpcode::MakeList:
             case QoreIROpcode::MakeHash:
             case QoreIROpcode::MakeHashConstKeys:
-            case QoreIROpcode::HashKeyAccess:
             case QoreIROpcode::AddAny:
             // hash - key and a list or hash cast take the values of their operand as well (qore#5801)
             case QoreIROpcode::SubAny:
@@ -23619,13 +23692,17 @@ void QoreIRFunction::releasePlainLocalReadsBeforeWrites(bool top_level) {
     };
     // the block that the statement continues in after a method call made as an Invoke (in a try block, the call ends
     // its block) whose receiver the value is and nothing else, or nullptr; the read is released at its start
-    // an operator that keeps no reference to its operands, made as an Invoke, is such a last use as well, with the
-    // value as any of its operands (exists o, o === x in a try block; qore#8998)
-    auto invoke_continuation = [](const QoreIRInstruction* use, QoreIRValue value,
+    // an operator that keeps no reference to its operands and an element access, made as an Invoke, are such last uses
+    // as well, with the value as any of their operands (exists o, o === x, l[0] in a try block; qore#8998, qore#10130)
+    // true while a read is handled that releases only the container of a weak reference, also after keys and a slice
+    bool weak_uses = false;
+    auto invoke_continuation = [&weak_uses](const QoreIRInstruction* use, QoreIRValue value,
             size_t occurrences) -> QoreIRBasicBlock* {
         if (use->opcode == QoreIROpcode::Invoke) {
             const auto* invoke = static_cast<const QoreIRInvokeInstruction*>(use);
-            if (qore_ir_operator_keeps_no_operand(invoke->invoke_opcode)) {
+            if (qore_ir_operator_keeps_no_operand(invoke->invoke_opcode)
+                    || qore_ir_opcode_reads_element(invoke->invoke_opcode)
+                    || (weak_uses && qore_ir_opcode_builds_from_container(invoke->invoke_opcode))) {
                 return invoke->normal_target;
             }
         }
@@ -24497,7 +24574,10 @@ void QoreIRFunction::releasePlainLocalReadsBeforeWrites(bool top_level) {
         for (size_t i = 0; i < insts.size(); ++i) {
             qore_ir_release_reads_step();
             QoreIRInstruction* inst = insts[i].get();
-            if (inst->opcode != QoreIROpcode::LoadLocal || !inst->result.isValid()) {
+            // the read of a variable that a closure uses, by its variable, is only taken for a weak reference below
+            const bool closure_load = inst->opcode == QoreIROpcode::LoadClosure && inst->operands.empty()
+                && !weak_locals.empty();
+            if ((inst->opcode != QoreIROpcode::LoadLocal && !closure_load) || !inst->result.isValid()) {
                 continue;
             }
             auto* load = static_cast<QoreIRLocalInstruction*>(inst);
@@ -24508,8 +24588,14 @@ void QoreIRFunction::releasePlainLocalReadsBeforeWrites(bool top_level) {
             // interpreter keeps it in the statement's temp scope (QoreStatementTempScope::holdRead(), qore#5638); a
             // string or a binary read through a reference is released, so that a change in place does not copy it
             // (qore#8702)
-            if (!load->local || load->is_closure || load->local->closureUse()
-                    || QoreTypeInfo::isReference(load->local->getTypeInfo())) {
+            if (!load->local || QoreTypeInfo::isReference(load->local->getTypeInfo())) {
+                continue;
+            }
+            const bool weak_read = !weak_locals.empty() && weak_locals.count(load->local);
+            // true if only the container of a weak reference is released (see weak_locals): the value of a local that
+            // other code can change is kept to the end of the statement
+            bool weak_only = creates_reference || closure_load || load->is_closure || load->local->closureUse();
+            if (weak_only && !weak_read) {
                 continue;
             }
             // a read whose release cannot be observed, of a local that can hold a string or a binary, is released
@@ -24519,16 +24605,22 @@ void QoreIRFunction::releasePlainLocalReadsBeforeWrites(bool top_level) {
             // a read is released before any write of the local below)
             const QoreTypeInfo* ti = load->local->getTypeInfo();
             bool in_place_read = false;
-            if (!qore_ir_value_may_be_observable(*this, load->result, ti)
+            if (weak_only) {
+                // decided
+            } else if (!qore_ir_value_may_be_observable(*this, load->result, ti)
                     || (top_level && (ti == stringOrNothingTypeInfo || ti == softStringOrNothingTypeInfo
                         || ti == binaryOrNothingTypeInfo || ti == softBinaryTypeInfo
                         || ti == softBinaryOrNothingTypeInfo || ti == dataTypeInfo
                         || ti == dataOrNothingTypeInfo))) {
                 if (!QoreTypeInfo::parseAcceptsReturns(ti, NT_STRING)
                         && !QoreTypeInfo::parseAcceptsReturns(ti, NT_BINARY)) {
-                    continue;
+                    if (!weak_read) {
+                        continue;
+                    }
+                    weak_only = true;
+                } else {
+                    in_place_read = true;
                 }
-                in_place_read = true;
             } else if ((top_level || load->local->isTopLevel()) && qore_ir_list_release_unobservable(ti)) {
                 // a top-level list whose elements hold no other values (list<int>, list<string>, ...): the release of
                 // a read of it cannot run a destructor either, and it is released before a change of the list in
@@ -24541,7 +24633,7 @@ void QoreIRFunction::releasePlainLocalReadsBeforeWrites(bool top_level) {
                 continue;
             }
             bool size_read = false;
-            if (!in_place_read && (top_level || load->local->isTopLevel())) {
+            if (!weak_only && !in_place_read && (top_level || load->local->isTopLevel())) {
                 // A top-level list can hold objects with destructors. Only drop the extra read when its sole
                 // use is the adjacent size query: the local owns the list throughout. For an untyped receiver
                 // size() can also be a method that replaces the local. As for a plain local, release the
@@ -24549,10 +24641,14 @@ void QoreIRFunction::releasePlainLocalReadsBeforeWrites(bool top_level) {
                 if (uses_it->second.size() != 1 || i + 1 >= insts.size() || insts[i + 1].get() != uses_it->second[0]
                         || !qore_ir_is_list_size_read(*insts[i + 1])
                         || !QoreTypeInfo::parseAcceptsReturns(ti, NT_LIST)) {
-                    continue;
+                    if (!weak_read) {
+                        continue;
+                    }
+                    weak_only = true;
+                } else {
+                    size_read = true;
+                    in_place_read = true;
                 }
-                size_read = true;
-                in_place_read = true;
             }
             size_t last_use = 0;
             bool eligible = true;
@@ -24578,6 +24674,18 @@ void QoreIRFunction::releasePlainLocalReadsBeforeWrites(bool top_level) {
                 ++use_counts[use];
             }
             read_uses.clear();
+            // keys and a slice are last uses of the container of a weak reference only
+            weak_uses = false;
+            if (weak_read) {
+                for (const QoreIRInstruction* use : uses_it->second) {
+                    if (qore_ir_opcode_builds_from_container(use->opcode == QoreIROpcode::Invoke
+                            ? static_cast<const QoreIRInvokeInstruction*>(use)->invoke_opcode : use->opcode)) {
+                        weak_uses = true;
+                        weak_only = true;
+                        break;
+                    }
+                }
+            }
             // all uses are later instructions of the read's block
             bool in_block = true;
             for (const QoreIRInstruction* use : uses_it->second) {
@@ -24618,6 +24726,7 @@ void QoreIRFunction::releasePlainLocalReadsBeforeWrites(bool top_level) {
                 } else if (checks_target(use, load->result)) {
                     receiver_target = true;
                 } else if (!takes_value(use) && !receives(use, load->result, occurrences)
+                        && !(weak_uses && qore_ir_opcode_builds_from_container(use->opcode))
                         && !invoke_continuation(use, load->result, occurrences)) {
                     eligible = false;
                     break;
@@ -24640,8 +24749,11 @@ void QoreIRFunction::releasePlainLocalReadsBeforeWrites(bool top_level) {
                     || ((forward_phi || forward_cast) && (!in_block || receiver_target))) {
                 continue;
             }
-            if (!in_block && !finder.writesAfter(block.get(), i, load->local, scope, in_place_read)) {
-                continue;
+            if (!in_block && !weak_only && !finder.writesAfter(block.get(), i, load->local, scope, in_place_read)) {
+                if (!weak_read) {
+                    continue;
+                }
+                weak_only = true;
             }
             if (forward_cast) {
                 cast_release_at = cast_release(block.get(), forward_cast);
@@ -24735,7 +24847,14 @@ void QoreIRFunction::releasePlainLocalReadsBeforeWrites(bool top_level) {
             if (earlier_releases.count(EarlierRelease(release_block, release_pos, first_released))) {
                 continue;
             }
-            if (in_block && !finder.writesAfter(block.get(), i, load->local, scope, in_place_read)) {
+            if (in_block && !weak_only && !finder.writesAfter(block.get(), i, load->local, scope, in_place_read)) {
+                if (!weak_read) {
+                    continue;
+                }
+                weak_only = true;
+            }
+            if (weak_only && (forward_phi || forward_cast)) {
+                // the value is passed on: held to the end of the statement
                 continue;
             }
             // the sole use of a size read is the size query that follows it: neither a Phi nor a cast, so the read
@@ -24754,8 +24873,9 @@ void QoreIRFunction::releasePlainLocalReadsBeforeWrites(bool top_level) {
             };
             auto& releases = inserts[release_block][release_pos];
             if (release_read) {
-                releases.push_back(make_release(load->is_ref
+                releases.push_back(make_release(load->is_ref || weak_only
                     ? QoreIROpcode::ReleasePlainLocalRead : QoreIROpcode::ReleaseOwnedTemp, load->result));
+                releases.back()->weak_container_release = weak_only;
             }
             // the cast owns a reference of its own to the object, which the AST interpreter's cast gives to the
             // operator that uses it, which releases it when it returns
