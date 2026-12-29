@@ -365,6 +365,26 @@ public class PgsqlColumnCaseResolutionTest inherits QUnit::Test {
         assertThrows("IDENTIFIER-ERROR", sub () {
             t.getColumnSqlName("Fee\0bad");
         });
+
+        # Trailing newline in catalog column name must be quoted (\z, not $; qore#10444)
+        execDdl("create table adv_nl_tbl (id int primary key, fee int, \"fee\n\" int)");
+        on_exit execDdl("drop table if exists adv_nl_tbl");
+        AbstractTable tnl = db.getTable("adv_nl_tbl");
+        tnl.describe();
+        assertEq("fee", tnl.getColumnSqlName("fee"));
+        assertEq("\"fee\n\"", tnl.getColumnSqlName("fee\n"));
+        {
+            on_exit ds.rollback();
+            tnl.insert({"id": 2, "fee\n": 2});
+            hash<auto> r = tnl.selectRow({"where": {"id": 2}});
+            assertEq(NULL, r.fee);
+            assertEq(2, r."fee\n");
+
+            tnl.insert({"id": 3, "fee": 10, "fee\n": 20});
+            hash<auto> r2 = tnl.selectRow({"where": {"id": 3}});
+            assertEq(10, r2.fee);
+            assertEq(20, r2."fee\n");
+        }
     }
 
     ddlAndForeignKeysTest() {

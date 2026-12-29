@@ -1467,7 +1467,7 @@ string sub pgsql_unquote_identifier(string id) {
 # returns an identifier for SQL as PostgreSQL's quote_ident() does: as given if it is lower case letters, digits and
 # underscores not starting with a digit and not a reserved word, otherwise in double quotes with each quote doubled
 string sub pgsql_quote_identifier(string id) {
-    if (id =~ /^[a-z_][a-z0-9_]*$/ && !PgsqlDatabase::PgsqlReservedWords{id}) {
+    if (id =~ /\A[a-z_][a-z0-9_]*\z/ && !PgsqlDatabase::PgsqlReservedWords{id}) {
         return id;
     }
     return "\"" + replace(id, "\"", "\"\"") + "\"";
