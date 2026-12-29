@@ -75,6 +75,7 @@ class PagingHandler inherits AbstractHttpRequestHandler {
         int pages_before;
         int pages_after;
         #! the number of all requests
+        string last_path;
         int request_count;
         #! the position of a page that cannot be read
         *int bad_page;
@@ -109,6 +110,7 @@ class PagingHandler inherits AbstractHttpRequestHandler {
             *data body) {
         ++request_count;
         string path = decode_url(cx.raw_path);
+        last_path = path;
         if (*list<*string> m = (path =~ x/accounts\(([-0-9a-f]+)\)$/)) {
             return handleRecord(hdr.method, m[0], body);
         }
@@ -414,6 +416,15 @@ class ODataMutationPagesTest inherits QUnit::Test {
         assertEq((getId(1), getId(2)), (map $1.id, p.searchRecords(Open, {"limit": 2})));
         assertEq(1, handler.request_count);
         assertEq(3, (map $1, p.searchRecords(Open)).size());
+        handler.reset(1);
+        map $1, p.searchRecords(NOTHING, {"groupby": ("name", "state"), "orderby": ("name", "state"),
+            "orderby_desc": True});
+        assertTrue(handler.last_path.find("$apply=groupby((name,state))") >= 0);
+        assertTrue(handler.last_path.find("$orderby=name desc,state desc") >= 0);
+        map $1, p.searchRecords(Open, {"groupby": ("name",)});
+        assertTrue(handler.last_path.find("$apply=filter(") >= 0);
+        assertTrue(handler.last_path.find(")/groupby((name))") >= 0);
+        assertEq(-1, handler.last_path.find("$filter="));
     }
 %endif
 }
