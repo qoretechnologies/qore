@@ -533,8 +533,9 @@ private:
     std::vector<QoreTypeOwner*> cached;
 
     DLLLOCAL void cache(QoreTypeOwner& o, const void* tomb) {
-        o.type_owner_tombstone = tomb;
+        // recorded first: if that fails, the declaration has no pointer that would not be cleared
         cached.push_back(&o);
+        o.type_owner_tombstone = tomb;
     }
 
     // A fingerprint is made in a walk that writes each declaration once, where it is first reached, and then names it.
