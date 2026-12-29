@@ -33,8 +33,11 @@ public namespace StripeDataProvider {
     A Stripe webhook endpoint is a URL anyone can post to.  Without verification it would accept a
     fabricated \c charge.succeeded - enough to make an integration ship goods that were never paid for -
     or a fabricated \c invoice.payment_failed, enough to suspend a paying customer's account.  So a
-    delivery whose signature cannot be verified is <b>dropped</b>, and one that arrives before the endpoint
-    has been created is dropped too; there is no configuration that turns this off.
+    delivery whose signature cannot be verified is <b>dropped</b>; there is no configuration that turns this off.
+
+    Stripe gives the secret in its answer to the registration.  A delivery that arrives before this answer is refused
+    with an error, so that Stripe sends it again.  This ends with the registration: if it fails, a delivery is only
+    dropped.
 
     Stripe sends a \c Stripe-Signature header holding the time it signed at and one or more HMAC-SHA256
     signatures over \c "{timestamp}.{body}", with more than one present while a secret is being rotated.
@@ -214,6 +217,8 @@ public class StripeBaseEventDataProvider inherits AbstractDataProvider, DataProv
     #! Handles an incoming webhook delivery
     /** @param request the argument of the callback of the webhook
         @param secret the secret that Stripe signs the deliveries of the webhook with, if it is known already
+
+        @throw STRIPE-WEBHOOK-ERROR the secret is not known yet
     */
     private handleWebhookEvent(auto request, *string secret) {
         *hash<auto> event = verifyAndParse(request, secret);
@@ -234,9 +239,11 @@ public class StripeBaseEventDataProvider inherits AbstractDataProvider, DataProv
     #! Verifies a delivery's signature and returns the parsed event, or nothing if it must be dropped
     private *hash<auto> verifyAndParse(auto request, *string secret) {
         if (!secret.val()) {
-            log(LoggerLevel::ERROR, "%s: dropping a delivery received before the webhook endpoint was "
-                "registered; it cannot be verified", self.className());
-            return;
+            # an error, so that Stripe sends it again; if the registration fails, no delivery comes here any more
+            log(LoggerLevel::WARN, "%s: refusing a delivery that came before the signing secret of the webhook "
+                "endpoint", self.className());
+            throw "STRIPE-WEBHOOK-ERROR", "the delivery came before the answer of Stripe with the signing secret, so "
+                "it cannot be verified yet; it can be sent again";
         }
 
         # the signature covers the exact bytes Stripe sent, so a body that has already been parsed cannot

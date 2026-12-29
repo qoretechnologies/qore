@@ -179,6 +179,8 @@ module PaddleDataProvider {
       nothing
     - a trigger does not start if the answer to the registration has no ID that can be used; the error has the reason
       that Paddle gives, without the address of the webhook and the login
+    - a delivery that comes before Paddle's answer with the signing secret is refused with an error, so that Paddle
+      sends it again; before, it was dropped, and its event was lost
 
     @section paddledataproviderv1_7 PaddleDataProvider v1.7
     - a delivery whose signed time is not a number of seconds is refused with a line in the log; before, a number that

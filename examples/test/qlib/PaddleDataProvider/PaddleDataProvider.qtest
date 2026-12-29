@@ -873,7 +873,9 @@ public class PaddleDataProviderTest inherits QUnit::Test {
 
         # nothing is accepted before the destination has been registered and a secret is known
         TestPaddleEventProvider unregistered();
-        assertNothing(unregistered.deliver(body, "ts=1;h1=deadbeef", ts));
+        assertThrows("PADDLE-WEBHOOK-ERROR", "before the answer", \unregistered.deliver(),
+            (body, "ts=1;h1=deadbeef", ts));
+        assertEq((), unregistered.notified);
 
         # a signed delivery of some other event type is not reported by this provider
         string other = "{\"event_id\":\"evt_2\",\"event_type\":\"transaction.created\"}";

@@ -655,7 +655,9 @@ public class StripeDataProviderTest inherits QUnit::Test {
 
         # nothing is accepted before the endpoint has been registered and a secret is known
         TestStripeEventProvider unregistered();
-        assertNothing(unregistered.deliver(body, "t=1,v1=deadbeef", ts));
+        assertThrows("STRIPE-WEBHOOK-ERROR", "before the answer", \unregistered.deliver(),
+            (body, "t=1,v1=deadbeef", ts));
+        assertEq((), unregistered.notified);
 
         # a signed delivery of some other event type is not reported by this provider
         string other = "{\"id\":\"evt_2\",\"type\":\"charge.refunded\"}";

@@ -422,6 +422,8 @@ module StripeDataProvider {
       nothing
     - a trigger does not start if the answer to the registration has no ID that can be used; the error has the reason
       that Stripe gives, without the address of the webhook and the login
+    - a delivery that comes before Stripe's answer with the signing secret is refused with an error, so that Stripe
+      sends it again; before, it was dropped, and its event was lost
 
     @subsection stripedataproviderv1_6 StripeDataProvider v1.6
     - a delivery whose signed time is not a number of seconds is refused with a line in the log; before, a number that

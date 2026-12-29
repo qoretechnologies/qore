@@ -512,15 +512,15 @@ public class MailgunWebhookTokens {
     #! Checks a token and takes it if it is new
     /** @param token the token of a delivery whose signature is right
         @param digest what tells its event from another
+        @param now the time at which the delivery came
 
         @return @ref New, @ref Known, @ref Busy or @ref Other
     */
-    synchronized int take(string token, string digest) {
+    synchronized int take(string token, string digest, date now = now_us()) {
         *hash<auto> known = tokens{token};
         if (known) {
             return known.digest != digest ? Other : (known.confirmed ? Known : Busy);
         }
-        date now = now_us();
         date oldest = now - lifetime;
         while (tokens && (tokens.size() >= max || tokens.firstValue().time < oldest)) {
             remove tokens{tokens.firstKey()};

@@ -52,6 +52,17 @@ class LogAppender inherits LoggerAppenderWithLayout {
     }
 }
 
+#! Counts the events of a trigger
+class EventObserver inherits Observer {
+    public {
+        int count = 0;
+    }
+
+    update(string event_id, hash<auto> data_) {
+        ++count;
+    }
+}
+
 #! Cancels the thread that logs the registration of a webhook
 class CancellingAppender inherits LoggerAppenderWithLayout {
     public {
@@ -550,7 +561,7 @@ class WebhookRegistrationIdTest inherits QUnit::Test {
         }
     }
 
-    #! A delivery that comes before the answer to the registration cannot be verified
+    #! A delivery that comes before the answer with the secret is refused with an error, so that it is sent again
     earlyDeliveryTest(string service) {
         LogAppender appender();
         Logger logger("test", LoggerLevel::getLevelInfo());
@@ -558,18 +569,60 @@ class WebhookRegistrationIdTest inherits QUnit::Test {
         api.id = 82;
         object trigger = makeTrigger(service);
         cast<AbstractDataProvider>(trigger).setLogger(logger);
-        api.on_register = sub () {
-            callback({"hdr": {service.lwr() + "-signature": "t=1,v1=00"}, "body": "{}"});
+        EventObserver observer();
+        cast<Observable>(trigger).registerObserver(observer);
+        hash<auto> request = signDelivery(service);
+        *hash<ExceptionInfo> error;
+        code early = sub () {
+            try {
+                callback(request);
+            } catch (hash<ExceptionInfo> ex) {
+                error = ex;
+            }
         };
+        api.on_register = early;
         trigger.observersReady();
         assertNothing(api.on_register);
-        assertRegex("dropping a delivery received before the", appender.text);
-        # the same delivery is refused for its signature now
+        assertEq(service.upr() + "-WEBHOOK-ERROR", error.err);
+        assertRegex("before the answer of " + service + " with the signing secret", error.desc);
+        assertRegex("refusing a delivery that came before the signing secret", appender.text);
+        assertEq(0, observer.count);
+        # the service sends it again
+        callback(request);
+        assertEq(1, observer.count);
+        # a delivery with a wrong signature is dropped, as another try would not make it right
         appender.text = "";
         callback({"hdr": {service.lwr() + "-signature": "t=1,v1=00"}, "body": "{}"});
         assertRegex("dropping a delivery whose", appender.text);
+        assertEq(1, observer.count);
         trigger.stopEvents();
         assertEq(0, webhooks);
+
+        # a registration that fails: an error only until the answer is there
+        api.refuse = True;
+        on_exit api.refuse = False;
+        remove error;
+        api.on_register = early;
+        assertThrows("REST-RESPONSE-ERROR", \trigger.observersReady());
+        assertEq(service.upr() + "-WEBHOOK-ERROR", error.err);
+        appender.text = "";
+        callback(request);
+        assertRegex("dropping a delivery: .*its start failed", appender.text);
+        assertEq(1, observer.count);
+        assertEq(0, webhooks);
+    }
+
+    #! Returns a delivery with the event of the trigger as the service signs it
+    private static hash<auto> signDelivery(string service) {
+        int now = get_epoch_seconds(now_us());
+        if (service == "Stripe") {
+            string body = make_json({"id": "evt_1", "type": "charge.succeeded"});
+            return {"body": body, "hdr": {"stripe-signature": sprintf("t=%d,v1=%s", now,
+                WebhookSignature::sign("whsec_invented", sprintf("%d.%s", now, body)))}};
+        }
+        string body = make_json({"event_id": "evt_1", "event_type": "transaction.completed"});
+        return {"body": body, "hdr": {"paddle-signature": sprintf("ts=%d;h1=%s", now,
+            WebhookSignature::sign("pdl_invented", sprintf("%d:%s", now, body)))}};
     }
 
     #! EasyPost can have made the webhook, so the request is not made again, and the error says that it may be left

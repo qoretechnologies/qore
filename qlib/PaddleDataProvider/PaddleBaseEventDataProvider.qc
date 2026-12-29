@@ -40,8 +40,11 @@ public namespace PaddleDataProvider {
     A webhook destination is a URL anyone can post to.  Without verification it would accept a fabricated
     \c transaction.completed - enough to make an integration provision a paid plan nobody paid for - or a
     fabricated \c subscription.canceled, enough to cut off a paying customer.  So a delivery whose signature
-    cannot be verified is <b>dropped</b>, and one that arrives before the destination has been created is
-    dropped too; there is no configuration that turns this off.
+    cannot be verified is <b>dropped</b>; there is no configuration that turns this off.
+
+    Paddle gives the secret in its answer to the registration.  A delivery that arrives before this answer is refused
+    with an error, so that Paddle sends it again.  This ends with the registration: if it fails, a delivery is only
+    dropped.
 
     Paddle sends a \c Paddle-Signature header holding the time it signed at and an HMAC-SHA256 signature
     over \c "{timestamp}:{body}", as \c "ts=1671552777;h1=eb4d0d…" - semicolon-separated, where Stripe uses
@@ -227,6 +230,8 @@ public class PaddleBaseEventDataProvider inherits AbstractDataProvider, DataProv
     #! Handles an incoming webhook delivery
     /** @param request the argument of the callback of the webhook
         @param secret the secret that Paddle signs the deliveries of the webhook with, if it is known already
+
+        @throw PADDLE-WEBHOOK-ERROR the secret is not known yet
     */
     private handleWebhookEvent(auto request, *string secret) {
         *hash<auto> event = verifyAndParse(request, secret);
@@ -248,9 +253,11 @@ public class PaddleBaseEventDataProvider inherits AbstractDataProvider, DataProv
     #! Verifies a delivery's signature and returns the parsed event, or nothing if it must be dropped
     private *hash<auto> verifyAndParse(auto request, *string secret) {
         if (!secret.val()) {
-            log(LoggerLevel::ERROR, "%s: dropping a delivery received before the notification destination "
-                "was registered; it cannot be verified", self.className());
-            return;
+            # an error, so that Paddle sends it again; if the registration fails, no delivery comes here any more
+            log(LoggerLevel::WARN, "%s: refusing a delivery that came before the signing secret of the destination",
+                self.className());
+            throw "PADDLE-WEBHOOK-ERROR", "the delivery came before the answer of Paddle with the signing secret, so "
+                "it cannot be verified yet; it can be sent again";
         }
 
         # the signature covers the exact bytes Paddle sent, so a body that has already been parsed cannot

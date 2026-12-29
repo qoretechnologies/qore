@@ -918,7 +918,9 @@ observersReady() {
         if (*code accept = config.delivery_queue.accept) {
             config.delivery_queue = config.delivery_queue + {
                 "accept": *string sub (auto request) {
-                    return state.isCurrent(start_number) ? accept(request) : "the trigger was stopped";
+                    return state.isCurrent(start_number)
+                        ? accept(request)
+                        : "the trigger was stopped, or its start failed";
                 },
             };
         }
@@ -928,7 +930,8 @@ observersReady() {
                 "callback": auto sub (auto request) {
                     if (!state.isCurrent(start_number)) {
                         if (logger) {
-                            logger.info("%s: dropping a delivery: the trigger was stopped", name ?? "webhook");
+                            logger.info("%s: dropping a delivery: the trigger was stopped, or its start failed",
+                                name ?? "webhook");
                         }
                         return;
                     }

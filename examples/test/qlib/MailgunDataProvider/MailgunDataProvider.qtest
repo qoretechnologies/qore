@@ -231,6 +231,7 @@ public class MailgunDataProviderTest inherits QUnit::Test {
         addTestCase("the time and the form of a signature", \signatureFormTest());
         addTestCase("the queue of an infrastructure", \deliveryQueueTest());
         addTestCase("the number of the tokens", \tokensTest());
+        addTestCase("how long a token is known", \tokenLifetimeTest());
         addTestCase("two triggers for one event", \twoTriggersTest());
         addTestCase("a running trigger and a changed connection", \changedConnectionTests());
         addTestCase("a trigger stops after a change of the connection", \stopAfterChangeTests());
@@ -1797,6 +1798,45 @@ public class MailgunDataProviderTest inherits QUnit::Test {
         cast<DelayedObservable>(source).stopEvents();
     }
 
+    #! A signature whose time is 9 hours ahead is right for 18 hours, so its token is known as long
+    tokenLifetimeTest() {
+        checkJson();
+        registerWebhooks();
+        FakeMailgunHandler handler();
+        int port;
+        HttpServer server = startEventServer(handler, \port);
+        on_exit server.stop();
+        TestObserver observer();
+        ClickedTrigger trigger(new MailgunRestClient::MailgunRestClientIo({
+            "apikey": "test-api-key",
+            "url": "http://127.0.0.1:" + port,
+            "webhook_signing_key": "test-signing-key",
+        }), "mg.example.com");
+        trigger.registerObserver(observer);
+        webhooks = ();
+        trigger.observersReady();
+        on_exit trigger.stopEvents();
+        code callback = webhooks[0].callback;
+
+        date now = now_us();
+        hash<auto> signed = signEvent({"event": "clicked", "id": "1"}, "test-signing-key", NOTHING,
+            get_epoch_seconds(now + 9h - 1m).toString());
+        callback(signed);
+        assertEq(1, observer.events.size());
+        # each new token removes those that are too old at its time
+        foreach date later in (9h + 1m, 18h - 1m) {
+            assertEq(MailgunDataProvider::MailgunWebhookTokens::New,
+                trigger.getTokens().take("later-" + $#, "1", now + later));
+            callback(signed);
+            assertEq(1, observer.events.size(), later.toString());
+        }
+        # nothing is kept for ever
+        assertEq(MailgunDataProvider::MailgunWebhookTokens::New,
+            trigger.getTokens().take("last", "1", now + 18h + 1m));
+        assertEq(MailgunDataProvider::MailgunWebhookTokens::New,
+            trigger.getTokens().take(signed.signature.token, "1"));
+    }
+
     #! The oldest tokens make room for new ones
     tokensTest() {
         MailgunDataProvider::MailgunWebhookTokens tokens(3, 1h);
@@ -2448,6 +2488,17 @@ class CapturingAppender inherits LoggerAppenderWithLayout {
         if (type == LoggerAppender::EVENT_LOG) {
             push messages, params.toString();
         }
+    }
+}
+
+#! A trigger for clicks that gives its tokens to the test
+class ClickedTrigger inherits MailgunDataProvider::MailgunClickedEventDataProvider {
+    constructor(MailgunRestClient::MailgunRestClientIo rest, string domain)
+            : MailgunClickedEventDataProvider(rest, domain) {
+    }
+
+    MailgunDataProvider::MailgunWebhookTokens getTokens() {
+        return tokens;
     }
 }
 
