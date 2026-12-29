@@ -4825,6 +4825,11 @@ private:
     //! the default arguments that read a top-level local, which are read again when the top-level locals exist
     std::vector<PendingNativeExprDefault> pending_top_level_ned;
     std::vector<PendingFunctionDefault> pending_fd;
+    //! the plain functions created by deserializeFunctions() with their namespaces, whose signatures
+    //! resolveLoadedFunctionSignatures() resolves
+    std::vector<std::pair<QoreFunction*, qore_ns_private*>> loaded_functions;
+    //! the hashdecls created by the binary, which initializeLoadedHashDecls() initializes
+    std::vector<TypedHashDecl*> loaded_hashdecls;
 
     //! Legacy owned copies used only for deterministic borrowed-blob A/B tests.
     //! The pointed-to vector buffers remain stable when the outer vector grows.
@@ -4894,6 +4899,15 @@ private:
     bool resolveNativeExprDefaults(std::string& error);
     //! resolves deferred no-arg function-call param defaults; see PendingFunctionDefault
     bool resolveFunctionCallDefaults(std::string& error);
+public:
+    //! resolves the types of the signatures of the plain functions of the binary (see
+    //! QoreFunction::resolveLoadedTypes()), once the functions of all binaries of the load are read and indexed
+    bool resolveLoadedFunctionTypes(std::string& error);
+private:
+    //! resolves the signatures of the plain functions of the binary (see QoreFunction::resolveLoadedSignatures())
+    bool resolveLoadedFunctionSignatures(std::string& error);
+    //! initializes the hashdecls of the binary as the parse of their source does (typed_hash_decl_private::parseInit())
+    bool initializeLoadedHashDecls(std::string& error);
     bool deserializeHashDecls(std::string& error);
     bool deserializeEnums(std::string& error);
     //! Registers a deserialized enum's members in its member-access namespace, creating the namespace if the
@@ -5693,6 +5707,11 @@ public:
             if (!sessions.empty()) {
                 rebuildRootIndexesOnce();
             }
+            // the types of the functions of all binaries, before any expression that can read them is read
+            if (!runSessionPhase("AOT function type resolution",
+                    [&error](QoreAOTBinaryDeserializer& sess) {
+                        return sess.resolveLoadedFunctionTypes(error);
+                    })) return false;
             if (!runSessionPhase("AOT static member resolution",
                     [&error](QoreAOTBinaryDeserializer& sess) {
                         return sess.resolveStaticMembersPhase(error);
@@ -5900,6 +5919,14 @@ public:
         }
         if (!sessions.empty()) {
             rebuildRootIndexesOnce();
+        }
+        // the types of the functions of all binaries, before the source is committed and before any expression that
+        // can read them is read
+        if (!runSessionPhase("AOT function type resolution",
+                [&error](QoreAOTBinaryDeserializer& sess) {
+                    return sess.resolveLoadedFunctionTypes(error);
+                })) {
+            return false;
         }
         if (!runSessionPhase("AOT static member resolution",
                 [&error](QoreAOTBinaryDeserializer& sess) {
