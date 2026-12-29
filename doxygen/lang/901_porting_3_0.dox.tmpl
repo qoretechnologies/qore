@@ -1228,6 +1228,12 @@
     data frame is skipped; the connection stays open, where WebSocketClient 2.3 closed it with code 1011
     (@ref wsc_v2_5 "WebSocketClient 2.5"; issue #8735).
 
+    @par Sandboxed Code Disconnects Only WebSocket Clients of Its Own
+    @ref WebSocketClient::WebSocketClient::disconnect() "WebSocketClient::disconnect()" raises \c PERMISSION-DENIED for
+    sandboxed code that was lent the client, as do sending a close frame and getting its poll operation; a client that
+    the code makes or gets from a connection for itself is its own (@ref wsc_v2_25 "WebSocketClient 2.25"; issue
+    #10065).
+
     @par The WebSocketClient Raw Callback's Return Value Is Ignored for a Ping, a Pong or a Close Frame
     The return value of the \c raw_callback of @ref websocketclientintro "WebSocketClient" for a ping, a pong or a
     close frame is ignored on every protocol, so @ref WebSocketClient::WSC_Continue "WSC_Continue" no longer skips the
