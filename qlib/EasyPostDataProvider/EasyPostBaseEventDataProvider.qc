@@ -9,6 +9,12 @@ public class EasyPostBaseEventDataProvider inherits EasyPostDataProviderBase, Da
     public {
         #! Local options - none by default; subclasses may add some
         const LocalOptions = {};
+
+        #! The header carrying the HMAC-SHA256 signature
+        const SignatureHeader = "x-hmac-signature";
+
+        #! What EasyPost writes before the digest in the signature header
+        const SignaturePrefix = "hmac-sha256-hex=";
     }
 
     private {
@@ -18,7 +24,7 @@ public class EasyPostBaseEventDataProvider inherits EasyPostDataProviderBase, Da
         #! EasyPost webhook ID (returned when subscribing)
         *string webhook_id;
 
-        #! Optional shared secret for HMAC signature verification
+        #! The secret that the webhook was created with; EasyPost signs each delivery with it
         *string webhook_secret;
     }
 
@@ -46,6 +52,7 @@ public class EasyPostBaseEventDataProvider inherits EasyPostDataProviderBase, Da
         webhook_info = DataProvider::DataProviderWebhook::createWebhook({
             "method": "POST",
             "callback": \handleWebhookEvent(),
+            "signature_headers": (SignatureHeader,),
         });
 
         try {
@@ -149,14 +156,14 @@ public class EasyPostBaseEventDataProvider inherits EasyPostDataProviderBase, Da
     }
 
     #! Verifies the HMAC-SHA-256 signature on a webhook payload
-    /** NOTE: the arguments to SHA256_hmac() are (data, key), and this passed them the other way round, so
-        the digest computed was HMAC(key = body, data = secret) and every genuine delivery was rejected.
-        Verification is done through DataProvider's shared helper now, which also compares the digests
-        without leaking where they first differ.
+    /** @param body the body of the delivery as EasyPost sent it
+        @param sig the value of the signature header; EasyPost writes the algorithm and the encoding before the digest
+
+        @return @ref True if the digest is right
     */
-    private bool verifyHmacSignature(string body, *string sig) {
-        if (!webhook_secret.val() || !sig.val()) {
-            return False;
+    private bool verifyHmacSignature(data body, string sig) {
+        if (sig.find(SignaturePrefix) == 0) {
+            sig = sig.substr(SignaturePrefix.size());
         }
         return DataProvider::WebhookSignature::verify(<DataProvider::WebhookSignatureInfo>{
             "secret": webhook_secret,
@@ -165,54 +172,78 @@ public class EasyPostBaseEventDataProvider inherits EasyPostDataProviderBase, Da
         });
     }
 
+    #! Returns the raw body bytes of a delivery, if available
+    private *data getRawBody(hash<auto> request) {
+        # the webhook infrastructure may present the unparsed body under either name; a body that arrives already parsed
+        # is not accepted, as its signature cannot be checked
+        foreach string key in (("body_raw", "body-raw", "raw_body", "body")) {
+            auto value = request{key};
+            switch (value.typeCode()) {
+                case NT_STRING:
+                case NT_BINARY:
+                    return value;
+            }
+        }
+    }
+
+    #! Returns the signature header of a delivery, if present
+    private *string getSignatureHeader(hash<auto> request) {
+        *hash<auto> hdr = request.hdr ?? request.headers;
+        foreach hash<auto> i in (hdr.pairIterator()) {
+            if (i.key.lwr() == SignatureHeader) {
+                return i.value.toString();
+            }
+        }
+    }
+
     #! Handles an incoming webhook event
     private handleWebhookEvent(hash<auto> request) {
         string event_type = getEventType();
-        string body_str;
-        try {
-            body_str = exists request.body ? string(request.body) : "";
-        } catch (hash<ExceptionInfo> ex) {
-            body_str = "";
+        if (!webhook_secret.val()) {
+            log(LoggerLevel::ERROR, "EasyPostBaseEventDataProvider: dropping a delivery for %s received before the "
+                "webhook was registered; it cannot be verified", event_type);
+            return;
         }
 
-        # HMAC signature verification (enforced when a webhook secret is configured)
-        *string sig = request.hdr."x-hmac-signature" ?? request.hdr."X-Hmac-Signature";
-        if (webhook_secret.val()) {
-            if (!sig.val()) {
-                log(LoggerLevel::ERROR, "EasyPostBaseEventDataProvider: missing HMAC signature header for %s; "
-                    "ignoring event", event_type);
-                return;
-            }
-            if (!verifyHmacSignature(body_str, sig)) {
-                log(LoggerLevel::ERROR, "EasyPostBaseEventDataProvider: HMAC signature mismatch for %s; ignoring event",
-                    event_type);
-                return;
-            }
+        *data body = getRawBody(request);
+        if (!exists body) {
+            log(LoggerLevel::ERROR, "EasyPostBaseEventDataProvider: dropping a delivery for %s whose raw body is not "
+                "available; the signature covers the bytes as sent and cannot be checked against a re-serialized body",
+                event_type);
+            return;
+        }
+
+        *string sig = getSignatureHeader(request);
+        if (!sig.val()) {
+            log(LoggerLevel::ERROR, "EasyPostBaseEventDataProvider: missing HMAC signature header for %s; "
+                "ignoring event", event_type);
+            return;
+        }
+        if (!verifyHmacSignature(body, sig)) {
+            log(LoggerLevel::ERROR, "EasyPostBaseEventDataProvider: HMAC signature mismatch for %s; ignoring event",
+                event_type);
+            return;
         }
 
         # The webhook body is itself an Event object
         hash<auto> payload;
-        if (request.body.typeCode() == NT_HASH) {
-            payload = request.body;
-        } else {
-            try {
-                auto parsed = parse_json(body_str, json_peer_parse_options());
-                if (parsed.typeCode() == NT_HASH) {
-                    payload = parsed;
-                }
-            } catch (hash<ExceptionInfo> ex) {
-                # only a body that is not valid is dropped: a cancelled thread, for example, stops here
-                if (ex.err !~ /^(JSON-PARSE-ERROR|INVALID-ENCODING)$/) {
-                    rethrow;
-                }
-                log(LoggerLevel::ERROR, "EasyPostBaseEventDataProvider: cannot parse webhook body: %s",
-                    log_get_masked_exception_desc(ex));
-                return;
+        try {
+            auto parsed = parse_json(body.toString(), json_peer_parse_options());
+            if (parsed.typeCode() == NT_HASH) {
+                payload = parsed;
             }
-            if (!payload) {
-                log(LoggerLevel::ERROR, "EasyPostBaseEventDataProvider: cannot parse webhook body");
-                return;
+        } catch (hash<ExceptionInfo> ex) {
+            # only a body that is not valid is dropped: a cancelled thread, for example, stops here
+            if (ex.err !~ /^(JSON-PARSE-ERROR|INVALID-ENCODING)$/) {
+                rethrow;
             }
+            log(LoggerLevel::ERROR, "EasyPostBaseEventDataProvider: cannot parse webhook body: %s",
+                log_get_masked_exception_desc(ex));
+            return;
+        }
+        if (!payload) {
+            log(LoggerLevel::ERROR, "EasyPostBaseEventDataProvider: cannot parse webhook body");
+            return;
         }
 
         # Filter on description matching this provider's webhook type

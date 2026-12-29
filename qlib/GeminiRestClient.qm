@@ -39,7 +39,7 @@
 %requires GeminiBodyShape >= 1.5
 
 module GeminiRestClient {
-    version = "1.5";
+    version = "1.6";
     desc = "user module for calling Google Gemini REST API services";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -91,7 +91,7 @@ printf("%Y\n", ans.body);
     @par Streaming Example:
     @code{.py}
 GeminiRestClientIo rest({"apikey": api_key});
-GeminiResponseSseStreamIo stream = rest.openStreamingConnection("gemini-2.5-flash", {
+GeminiResponseSseStreamIo stream = rest.openStreamingConnection("gemini-3.5-flash-lite", {
     "contents": (
         {"role": "user", "parts": ({"text": "Stream a response"},)},
     ),
@@ -122,6 +122,18 @@ stream.close();
     certificates and a pinned certificate.
 
     @section GeminiRestClientRelnotes Release Notes
+
+    @subsection GeminiRestClientv1_6 GeminiRestClient v1.6
+    - the default chat model is \c "gemini-3.5-flash-lite", also of the \c chat-model connection option; Google ended
+      the former default, \c "gemini-2.5-flash", on 1 December 2026 and answers requests for it with this model:
+      - existing connections move to the new model by themselves: a connection to Google's own server that was saved
+        with \c "gemini-2.5-flash" uses the new default model instead.  One with another model that has ended uses the
+        replacement that Google names: \c "gemini-3.8-flash" for \c "gemini-2.5-pro", which Google answers with it
+        already, \c "gemini-3.6-flash" for \c "gemini-2.0-flash", and \c "gemini-3.1-flash-lite" for
+        \c "gemini-2.0-flash-lite".  Any other model of a connection is used as before, and so is a model that a
+        request names
+      - the new default model thinks at the level \c MINIMAL unless the request says otherwise.  A reasoning token
+        budget of zero selects the level \c LOW for it, and the LLM provider sends no temperature to it
 
     @subsection GeminiRestClientv1_5 GeminiRestClient v1.5
     - the method \c createRestClient() of \c GeminiLlmProvider is private, as in its base class
@@ -167,7 +179,21 @@ public class GeminiRestClientBase {
         const DefaultApiVersion = "v1beta";
 
         #! Default Gemini chat model
-        const DefaultChatModel = "gemini-2.5-flash";
+        const DefaultChatModel = "gemini-3.5-flash-lite";
+
+        #! Chat models that a saved connection can name and that Google has ended, with their replacements
+        /** From https://aistudio.google.com/docs/deprecations, read on 2026-12-28
+
+            @since GeminiRestClient 1.6
+        */
+        const EndedChatModels = {
+            "gemini-2.5-flash": DefaultChatModel,
+            "gemini-2.5-pro": "gemini-3.8-flash",
+            "gemini-2.0-flash": "gemini-3.6-flash",
+            "gemini-2.0-flash-001": "gemini-3.6-flash",
+            "gemini-2.0-flash-lite": "gemini-3.1-flash-lite",
+            "gemini-2.0-flash-lite-001": "gemini-3.1-flash-lite",
+        };
 
         #! Default data serialization
         const DefaultData = "json";
@@ -239,7 +265,7 @@ GeminiRestClient rest({"apikey": api_key});
     }
 
     #! Opens a Server-Sent Events stream for streaming content generation
-    /** @param model the model name (e.g., "gemini-2.5-flash")
+    /** @param model the model name (e.g., "gemini-3.5-flash-lite")
         @param req the request body
         @param hdr optional additional request headers
         @param to optional timeout for SSE event reading
@@ -262,7 +288,7 @@ GeminiRestClient rest({"apikey": api_key});
 public class GeminiResponseSseStream inherits RestClientIo::RestClientSyncSseStream {
     #! Opens the stream
     /** @param rest the client; its default headers and connection path are used
-        @param model the model name (e.g., "gemini-2.5-flash")
+        @param model the model name (e.g., "gemini-3.5-flash-lite")
         @param body an optional request body; a string is sent as-is, and any other value is serialized as JSON
         @param hdr optional additional request headers
         @param to an optional timeout of an event wait; the default is 15 seconds
@@ -297,7 +323,7 @@ public class GeminiRestClientIo inherits RestClientIo::RestClientIo, GeminiRestC
     /** Uses HttpClientIo and SseStreamReader for incremental SSE event delivery
         across HTTP/1.x, HTTP/2, and HTTP/3.
 
-        @param model the model name (e.g., "gemini-2.5-flash")
+        @param model the model name (e.g., "gemini-3.5-flash-lite")
         @param req the request body (will be serialized to JSON)
         @param hdr optional additional request headers
         @param to optional timeout for SSE event reading
@@ -307,7 +333,7 @@ public class GeminiRestClientIo inherits RestClientIo::RestClientIo, GeminiRestC
         @par Example:
         @code{.py}
 GeminiRestClientIo rest({"apikey": api_key});
-GeminiResponseSseStreamIo stream = rest.openStreamingConnection("gemini-2.5-flash", {
+GeminiResponseSseStreamIo stream = rest.openStreamingConnection("gemini-3.5-flash-lite", {
     "contents": ({"role": "user", "parts": ({"text": "Hello!"},)},),
 });
 while (*hash<SseMessageInfo> evt = stream.readEvent()) {
@@ -340,7 +366,7 @@ public class GeminiResponseSseStreamIo {
 
     #! Creates the SSE stream connection
     /** @param rest the GeminiRestClientIo instance
-        @param model the model name (e.g., "gemini-2.5-flash")
+        @param model the model name (e.g., "gemini-3.5-flash-lite")
         @param body the request body (serialized to JSON)
         @param hdr optional additional request headers
         @param to optional timeout for SSE event reading
@@ -443,7 +469,7 @@ public class GeminiRestConnection inherits RestClient::RestConnection {
                         "selected for chat.\n\n"
                         "Chat models are a separate family from embedding models and cannot "
                         "be used interchangeably."
-                        "\n\nExample values: `gemini-2.5-flash` (the default), `gemini-2.5-pro`",
+                        "\n\nExample values: `gemini-3.5-flash-lite` (the default), `gemini-3.8-flash`",
                     "type": "string",
                     "default_value": GeminiRestClientBase::DefaultChatModel,
                 },
@@ -537,6 +563,28 @@ public class GeminiRestConnection inherits RestClient::RestConnection {
     #! Sets child data provider capabilities
     private setChildCapabilities() {
         children_can_support_apis = True;
+    }
+
+    #! Checks the options and replaces a chat model that Google has ended
+    /** Connections are saved with the default values of their options, so a saved connection names a model also if
+        nobody chose it.  See @ref GeminiRestClientBase::EndedChatModels for the models and their replacements.
+
+        Only connections to Google's own servers are changed; another server can have a model with such a name.
+
+        @param options the options of the connection
+        @param check_required whether options that are required must be there
+
+        @return the options to use, which are also the ones to save
+
+        @since GeminiRestClient 1.6
+    */
+    private hash<auto> validateOptions(hash<auto> options, bool check_required = True) {
+        hash<auto> rv = RestConnection::validateOptions(options, check_required);
+        *string model = GeminiRestClientBase::EndedChatModels{rv."chat-model" ?? ""};
+        if (model && urlh.host =~ /^generativelanguage\.googleapis\.com$/i) {
+            rv."chat-model" = model;
+        }
+        return rv;
     }
 
     #! Sets the update options code for the connection

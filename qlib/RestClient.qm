@@ -36,7 +36,7 @@
 
 %requires Util >= 3.13
 %requires Mime >= 1.7
-%requires DataProvider >= 3.14
+%requires DataProvider >= 3.67
 %requires HttpServerUtil >= 1.16
 %requires HttpUtil >= 1.3
 %requires(reexport) ConnectionProvider >= 3.26
@@ -56,7 +56,7 @@
 %requires json
 
 module RestClient {
-    version = "2.48";
+    version = "2.49";
     desc = "user module for calling REST services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -393,6 +393,10 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
     See @subpage restclientrelnotes "Release Notes" for the changes in each version.
 */
 /** @page restclientrelnotes Release Notes
+
+    @section restclientv2_49 RestClient v2.49
+    - the \c headers and \c ping_headers options declare which of their entries are sensitive, so that a program that
+      shows or stores the options of a connection finds them (see @ref dataprovider_sensitive_entries)
 
     @section restclientv2_48 RestClient v2.48
     - the values that are masked in the error of a failed request are found faster in a large binary body: the decision
@@ -13351,6 +13355,7 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
                     "type": "hash",
                     "desc": "Sets an optional hash of headers to send with every request, these can also be "
                         "overridden in request method calls",
+                    "sensitive_entries": SensitiveOptionEntries::NamedHttpHeaderEntries,
                 },
                 "oauth2_alt_token_url": <ConnectionOptionInfo>{
                     "display_name": "OAuth2 alternate token URL",
@@ -13598,6 +13603,7 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
                     "type": "hash",
                     "desc": "Any HTTP headers to send when performing an advanced ping operation; ignored if either "
                         "one of `ping_method` and `ping_path` are not set",
+                    "sensitive_entries": SensitiveOptionEntries::NamedHttpHeaderEntries,
                 },
                 "ping_body": <ConnectionOptionInfo>{
                     "display_name": "Ping body",
@@ -14068,9 +14074,17 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
     #! Returns an unconnected object for a non-blocking poll operation
     /** @return an unconnected object for a non-blocking poll operation
 
+        @throw APP-SANDBOX-ACCESS-DENIED the caller is sandboxed, and the connection's module registers an app with
+        I/O that the sandbox does not control; see
+        @ref ConnectionProvider::AbstractConnection::checkSandboxAccess() "AbstractConnection::checkSandboxAccess()"
+
         @since %RestClient 1.9.1
     */
     object getPollImpl() {
+        # the common path is one call: only a sandboxed caller is checked
+        if (SandboxManager::isRestricted()) {
+            checkSandboxAccess(True);
+        }
         # the synchronous client is not given to code restricted from NETWORK (qore#7262; see
         # HttpBasedConnection::checkLentClientTarget())
         if (SandboxManager::isLentToRestricted(DOM_NETWORK)) {
@@ -14283,10 +14297,17 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
         @throw PERMISSION-DENIED without \c ping_method, the calling code is restricted from the \c NETWORK domain and
         the connection is not a lent connection whose target the client's is (see
         @ref ConnectionProvider::AbstractConnection::checkLentNetworkTarget() "checkLentNetworkTarget()")
+        @throw APP-SANDBOX-ACCESS-DENIED the caller is sandboxed, and the connection's module registers an app with
+        I/O that the sandbox does not control; see
+        @ref ConnectionProvider::AbstractConnection::checkSandboxAccess() "AbstractConnection::checkSandboxAccess()"
 
         @see supportsPollingApi()
     */
     Qore::AbstractPollOperation startPollConnect(*Logger::LoggerInterface logger) {
+        # the common path is one call: only a sandboxed caller is checked
+        if (SandboxManager::isRestricted()) {
+            checkSandboxAccess(True);
+        }
         # issue #7236: as for a synchronous ping, a connection whose configuration cannot work fails the ping with the
         # configuration's error (a monitor handles it as a ping that could not be started, which marks it down)
         checkConfiguration(getConnectionOptions());

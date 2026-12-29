@@ -63,6 +63,7 @@ public class MewsRestDataProvider inherits MewsRestDataProviderBase {
                 "type": AbstractDataProviderTypeMap."*hash",
                 "desc": "Options to the `MewsRestClientIo` constructor; only used if a `MewsRestClientIo` "
                     "object is created for a call to the Mews server",
+                "sensitive_entries": SensitiveOptionEntries::ClientOptionEntries,
             },
         };
     }

@@ -124,8 +124,11 @@ string sub try_thread() {
     }
 
     plainTest(string protocol) {
-        assertRegex("plain$", request(protocol, "/plain", "plain"));
-        assertTrue(sent.get(HangGuard), "the after_send callback is called with the result");
+        # the connection stays open until the callback has run: over HTTP/3, the response counts as sent when the client
+        # has acknowledged it, and a client that closes the connection first does not confirm it
+        assertRegex("plain$", request(protocol, "/plain", "plain", sub () {
+            assertTrue(sent.get(HangGuard), "the after_send callback is called with the result");
+        }));
         assertTrue(sent.empty(), "the callback is called once");
     }
 
@@ -162,7 +165,9 @@ string sub try_thread() {
     }
 
     #! returns the data of the response of a request, up to the given end
-    private string request(string protocol, string path, string end) {
+    /** @param before_close called when the data has been read, while the connection is open
+    */
+    private string request(string protocol, string path, string end, *code<nothing()> before_close) {
         skipWithoutHttp3(protocol);
         HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
             "protocol": protocol,
@@ -191,6 +196,9 @@ string sub try_thread() {
             }
         }
         assertEq(200, stream.getResponse().status_code);
+        if (before_close) {
+            before_close();
+        }
         return rv.toString("UTF-8");
     }
 

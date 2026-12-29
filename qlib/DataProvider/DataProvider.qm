@@ -61,7 +61,7 @@ module DataProvider {
     # of lazy registrations and the restore of a pending one, the second copy of a failure that a stop ended, and the
     # removal of a thread's frame of a lazy value or an app
     domains = "DATABASE,PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
-    version = "3.66";
+    version = "3.67";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -797,9 +797,10 @@ $env:QORE_DATA_PROVIDERS="MyDataProvider;OtherDataProvider"
       "DataProvider::getFactoryObject()", @ref DataProvider::DataProvider::getFactoryEx() "DataProvider::getFactoryEx()"
       or creating it); reading its info is not refused
     - every connection method that does I/O (\c ConnectionProvider::AbstractConnection::get(), \c getAsync(),
-      \c ping(), \c getFileLocationHandler() and \c getFileLocationRedirect()) refuses a connection whose class
-      belongs to such a module, also when trusted code created the connection; a refused ping does not change the
-      connection's status for its other users
+      \c getPollImpl(), \c ping(), \c getFileLocationHandler() and \c getFileLocationRedirect(), and
+      the polling methods of the connection classes, such as \c startPollConnect()), and \c getDataProvider(), refuses
+      a connection whose class belongs to such a module, also when trusted code created the connection; a refused
+      call of \c ping() does not change the connection's status for its other users
 
     These checks use @ref DataProvider::DataProviderSandboxCheck "DataProviderSandboxCheck", which a module's own
     objects that do I/O for their callers can use too.  The declarations of a deferred app
@@ -885,6 +886,63 @@ DataProviderRetryUtil::setTransportRetryDelayUnit(1ms);
 
     Pipeline data can be any data type except a list, as list values are interpreted as multiple output values in
     @ref DataProvider::AbstractDataProcessor "pipeline processor objects".
+
+    @section dataprovider_sensitive_entries Options With Sensitive Entries
+
+    An option whose value is a credential is declared \c sensitive, and a program that shows, stores or logs options
+    hides its value.  Some options have a hash value that holds credentials among harmless entries, such as the headers
+    of a request.  They declare how to find the sensitive entries with
+    @ref DataProvider::BaseOptionInfo::sensitive_entries "sensitive_entries" (a
+    @ref DataProvider::SensitiveEntriesInfo "SensitiveEntriesInfo" hash):
+    @code{.py}
+"headers": <DataProviderOptionInfo>{
+    "type": AbstractDataProviderTypeMap."*hash",
+    "desc": "headers to send with each request",
+    "sensitive_entries": SensitiveOptionEntries::HttpHeaderEntries,
+},
+    @endcode
+
+    The rules:
+    |!Rule|!Sensitive entries
+    |\c http-headers|headers with the names of credential headers (see @ref Qore::HTTPClient::isCredentialHeader() "HTTPClient::isCredentialHeader()")
+    |\c client-options|entries whose names say that they hold a credential (see @ref DataProvider::SensitiveOptionAudit "SensitiveOptionAudit"), the credential headers in \c headers and \c ping_headers, or these as a whole if they are not a hash, and every other hash, list, object and binary value
+
+    \c names adds more names, and \c names_option names an option of the same declarations whose value is a list of more
+    names; names given as text are read too, one name, names with commas, semicolons or white space between them, or the
+    literal of a list, and if the names cannot be read, all the entries are sensitive, also those of the other
+    options with \c sensitive_entries (a name is made of ASCII letters, digits, \c "-", \c "_" and \c ".").
+    With each rule, an entry is also sensitive, whatever its name is, if its value holds a credential by its text (see
+    @ref DataProvider::SensitiveOptionEntries::holdsCredential() "SensitiveOptionEntries::holdsCredential()"),
+    or holds the value of another sensitive option, also base64, hexadecimal or percent-encoded.
+
+    A program that has option values and the declarations of the options finds what is sensitive with
+    @ref DataProvider::AbstractDataProvider::getSensitiveEntries() "AbstractDataProvider::getSensitiveEntries()", or
+    with \c ConnectionSchemeCache::getSensitiveEntries() in the ConnectionProvider module for the options of a
+    connection; no data provider and no connection is needed:
+    - by default, for a program that stores or logs the values, every entry is named that is not known to be harmless:
+      for headers all but \c Accept, \c Accept-Encoding, \c Accept-Language, \c Cache-Control, \c Content-Type and
+      \c User-Agent with plain values, and for the options of a client all but boolean values, numbers and dates; a
+      text value is sensitive as a whole
+    - with \c for_display, for a program that shows the values, only the entries that the rules above find are named; a
+      text value is parsed as a literal, without reading files or evaluating expressions
+    - options that are declared \c sensitive are in the result too, and options with values that hold a credential by
+      their text
+    - an option that the declarations do not have is sensitive if its value is a hash, a list, an object or binary data
+      or if its name says that it holds a credential, and by default also with every text: only a declaration makes
+      the text of an option visible to a program that stores or logs it
+    - what cannot be judged is sensitive as a whole, such as an option with a rule of a newer version of this module
+
+    @note
+    - a credential in the path of a URL, one that is the user name of a URL without a password, or one with a name that
+      says nothing about it cannot be recognized for display.  By default it is named in headers, in the options of a
+      client and in an option that the declarations do not have, but not in an option that is declared without
+      \c sensitive and \c sensitive_entries, so declare every option that can hold one
+    - the credentials in the options of a client are searched for in the other options with \c sensitive_entries too;
+      those in headers, also in the headers of these options, are not
+    - in a list or hash that is the value of a sensitive option, each value is taken for a credential, and each
+      key that is not a plain name (ASCII letters, \c "_", \c "-" and \c ".")
+    - a number, date or yes/no value of an option that the declarations do not have is not named, unless the name of the
+      option says that it holds a credential
 
     @section dataprovider_pipeline_threads Data Provider Pipeline Threads
 
@@ -2200,6 +2258,7 @@ qdp '@Csv/read-data' ai         # an action: its kind and its options with their
     |\c required, \c required_groups, \c exclusive_with|an option that must be given; groups of options of which one must be given; options that cannot be given together
     |\c validation_regex, \c validation_regex_desc|a pattern that a string value must match, and the same in plain words for the person or the model that gives the value
     |\c sensitive|a secret, such as a password or a key: it tells the program that shows, stores or logs the value to treat it as one (see @ref dataprovider_apps_option_checks)
+    |\c sensitive_entries|the entries of a hash value that are secrets, such as the headers with credentials, for an option that is not a secret as a whole (see @ref dataprovider_sensitive_entries)
     |\c loc|where the action's data provider takes the option: \c constructor, when the provider is created (see @ref dataprovider_apps_running); for a record action, \c where (a condition of the search), \c options (the options of the call, such as a limit) or \c set (a value that an update sets); without \c loc, an option is part of the request
     |\c supports_custom_values, \c supports_templates, \c supports_expressions|whether a program that configures the action may give the option a value written by the user, a template that it fills in at run time, or an expression that it evaluates; \c default_view (@ref DataProvider::UiOptionView "UiOptionView": template or expression) is the one that its form shows first, and \c server_expression_handling says that the program's server evaluates the option's expressions
     |\c input_field_names|for an option of a pipeline element: its values are the field names of the records that come into the element, which the program building the pipeline offers
@@ -2317,6 +2376,47 @@ auto rv = prov.doRequest({"to": "ops@example.com", "subject": "Nightly import", 
     @endcode
     A path segment in curly brackets, such as <tt>{table}</tt>, is a path variable (\c path_vars): it is replaced with
     the value of the option of that name.
+
+    @subsection dataprovider_event_action_options Options of an Event Action
+
+    An event action (\c DPAT_EVENT) of an app with a scheme names only the path of its event.  A program that starts the
+    event puts the values of the action's options into the data context of the thread
+    (@ref DataProvider::DataProviderDataContextHelper "DataProviderDataContextHelper") and then gets the provider at the
+    path; the parent of the event takes them from there when it creates the provider:
+    @code{.py}
+hash<DataProviderActionInfo> action = DataProviderActionCatalog::getAppActionEx("Gitlab", "new_issue");
+AbstractDataProvider prov = get_connection("my-gitlab").getDataProvider(action.subtype);
+{
+    DataProviderDataContextHelper dch({"project": "my-group/my-project", "poll_interval": 60});
+    map prov = prov.getChildProviderEx($1), action.path.split("/"), $1.val();
+}
+    @endcode
+
+    The provider of the event is the one place where its options are declared, in \c constructor_options of its
+    \c ProviderInfo constant.  The app gives them to the action with
+    @ref DataProvider::DataProviderActionCatalog::getEventActionOptions()
+    "DataProviderActionCatalog::getEventActionOptions()", and the parent creates the provider with
+    @ref DataProvider::DataProviderActionCatalog::createEventProvider()
+    "DataProviderActionCatalog::createEventProvider()":
+    @code{.py}
+# when the app registers its actions
+"options": DataProviderActionCatalog::getEventActionOptions(cls, ConnectionOptions),
+
+# in the parent of the events
+private *AbstractDataProvider getChildProviderImpl(string name) {
+    *Class cls = EventMap{name};
+    return cls ? DataProviderActionCatalog::createEventProvider(cls, rest, ConnectionOptions) : NOTHING;
+}
+    @endcode
+
+    - The app names the options that belong to its connection, such as the client or a URL (\c ConnectionOptions in the
+      example).  They are not offered on the action, and a value for one of them in the data context is never handed to
+      the event.
+    - A value in the data context for an option that the event does not declare is ignored.
+    - An option without a value in the data context keeps the value of the connection, if the parent gives one, or the
+      default of the provider.
+    - The parent also creates the provider to list and to describe the events, when no value is set.  Its constructor
+      must therefore accept that a required option is missing; the event raises the error when it is started.
 
     @section dataprovider_apps_writing Writing an App
 
@@ -2444,6 +2544,39 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 /** @page dataprovider_relnotes Release Notes
 
 
+    @section dataprovider_v3_67 DataProvider v3.67
+    - the options that give a client its options (\c restclient_options and the like) and the headers of the HTTP data
+      providers declare which of their entries are sensitive, and the \c proxy options are sensitive (see
+      @ref dataprovider_sensitive_entries)
+    - @ref DataProvider::SensitiveOptionAudit "SensitiveOptionAudit" reports an option with \c header or \c cookie in
+      its name that takes a hash and does not declare its sensitive entries with the rule for headers (see
+      @ref DataProvider::SensitiveOptionAudit::isHeaderOption() "isHeaderOption()")
+    - an option can declare which entries of its hash value are sensitive, such as the headers with credentials, with
+      @ref DataProvider::BaseOptionInfo::sensitive_entries "sensitive_entries"; a program that shows, stores or logs
+      option values finds the sensitive options and entries with
+      @ref DataProvider::AbstractDataProvider::getSensitiveEntries() "AbstractDataProvider::getSensitiveEntries()" (see
+      @ref dataprovider_sensitive_entries)
+    - @ref DataProvider::SensitiveOptionAudit "SensitiveOptionAudit" also takes a name with digits at its end for that
+      of a credential, such as \c password2
+    - added @ref DataProvider::DataProviderActionCatalog::getEventActionOptions()
+      "DataProviderActionCatalog::getEventActionOptions()", which gives an event action the options that the data
+      provider of the event declares, and @ref DataProvider::DataProviderActionCatalog::createEventProvider()
+      "DataProviderActionCatalog::createEventProvider()", which creates that provider with the values set on the action;
+      see @ref dataprovider_event_action_options
+      (<a href="https://github.com/qoretechnologies/qore/issues/10313">issue 10313</a>)
+    - after a failed or aborted @ref DataProvider::DataProviderPipeline "pipeline" run, the built-in processors
+      discard pending groups and windows and restore running statistics and record limits to their last completed
+      flush. See @ref DataProvider::AbstractDataProcessor::discardPending() "discardPending()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/10321">issue 10321</a>)
+    - @ref DataProvider::DataProviderWebhook::createWebhook() "DataProviderWebhook::createWebhook()" takes the headers
+      that a callback needs to verify a signed delivery, as \c signature_headers; the callback then gets these headers and
+      the body as it was sent. The triggers of Stripe, Paddle, GitHub and EasyPost need a server that supports this
+    - the internal cleanup that takes a lock also completes in a thread that is canceled
+      (<a href="https://github.com/qoretechnologies/qore/issues/10170">issue 10170</a>)
+    - the types of a data provider are described also if one of them is above the limit of
+      @ref DataProvider::AbstractDataProviderType::getInfo() "AbstractDataProviderType::getInfo()", and a
+      @ref DataProvider::DpqlActionSession "DpqlActionSession" shortens the description of such a type
+
     @section dataprovider_v3_66 DataProvider v3.66
     - behaviour change: the expression operator \c "like" compares the whole text, as in SQL: \c "%" and \c "_" also
       match a line end, text with a line end after the end of the pattern does not fit it, and \c "*" is an ordinary character
@@ -2562,7 +2695,9 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
     - a @ref DataProvider::DataProviderPipeline "DataProviderPipeline" that fails or is aborted no longer flushes its
       processors: what a processor still holds is discarded with the new method
       @ref DataProvider::AbstractDataProcessor::discardPending() "AbstractDataProcessor::discardPending()", which calls
-      @ref DataProvider::AbstractDataProcessor::discardPendingImpl() "discardPendingImpl()".  The abort of a pipeline
+      @ref DataProvider::AbstractDataProcessor::discardPendingImpl() "discardPendingImpl()". The pipeline cannot take
+      back blocks already sent by a writer. Those writes stand unless their transaction is rolled back.
+      The abort of a pipeline
       that processes its data synchronously returns; it waited without end if a processor needed a flush
       (<a href="https://github.com/qoretechnologies/qore/issues/10321">issue 10321</a>)
     - the rollback of a failed module load removes what the module registered for an application and its actions, and

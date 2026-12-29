@@ -1,0 +1,378 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires Logger
+%requires ./UpdateScopeBaseFixture.qm
+
+%exec-class SandboxUpdateScopeInheritedTest
+
+#! code of the tenant that DerivedRotate and DerivedScope run in the update scope, before the code of the base class
+our *code tenant_code;
+#! what that code returned
+our *string tenant_result;
+
+#! runs the restricted code to run in a scope once, as it can call the code that runs it
+sub run_tenant_code() {
+    if (*code c = remove tenant_code) {
+        tenant_result = c();
+    }
+}
+
+#! an appender of the host derived from each rotating appender of the Logger module
+class DerivedRotate inherits LoggerAppenderFileRotate {
+    constructor(LoggerLayout layout, string path) : LoggerAppenderFileRotate("rotate", layout, path, 3) {
+    }
+
+    processEventImpl(int type, auto params) {
+        run_tenant_code();
+        LoggerAppenderFileRotate::processEventImpl(type, params);
+    }
+}
+
+class DerivedRing inherits LoggerAppenderFileRing {
+    constructor(LoggerLayout layout, string path) : LoggerAppenderFileRing("ring", layout, path, 3) {
+    }
+}
+
+class DerivedArchive inherits LoggerAppenderFileArchive {
+    constructor(LoggerLayout layout, string path) : LoggerAppenderFileArchive("archive", layout, path) {
+    }
+}
+
+#! a class of the host whose base class is declared in a module
+class DerivedScope inherits UpdateScopeBase {
+    #! calls \a c, code of the host, in an update scope for the object
+    private inScope(code c) {
+        SandboxManager::updateSharedObject(self, sub () {
+            run_tenant_code();
+            c();
+        });
+    }
+
+    #! the module's class calls it in its own update scope
+    changeDerived() {
+        run_tenant_code();
+        ++changes;
+    }
+
+    scopeInherited() {
+        inScope(sub () { change(); });
+    }
+
+    scopeInheritedClosure() {
+        inScope(sub () { changeInClosure(); });
+    }
+
+    scopeInheritedChecked() {
+        inScope(sub () { changeChecked(); });
+    }
+
+    scopeInheritedOther(DerivedScope other) {
+        inScope(sub () { changeOther(other); });
+    }
+
+    #! another object's method changes this one
+    scopeOtherObject(DerivedScope other) {
+        inScope(sub () { other.changeOther(self); });
+    }
+
+    #! another object's method changes that object
+    scopeOtherChanges(DerivedScope other) {
+        inScope(sub () { other.change(); });
+    }
+
+    scopeStatic() {
+        inScope(sub () { UpdateScopeBase::changeStatic(self); });
+    }
+
+    scopeHelper() {
+        inScope(sub () { (new UpdateScopeHelper()).change(self); });
+    }
+
+    scopeFunction() {
+        inScope(sub () { update_scope_change(self); });
+    }
+
+    scopeThread() {
+        string err;
+        inScope(sub () {
+            Counter c(1);
+            background sub () {
+                on_exit c.dec();
+                try {
+                    change();
+                } catch (hash<ExceptionInfo> ex) {
+                    err = ex.err;
+                }
+            }();
+            c.waitForZero();
+        });
+        if (err) {
+            throw err;
+        }
+    }
+}
+
+#! The code of a class that an object inherits from another Program changes the object in its update scope (qore#9880)
+class SandboxUpdateScopeInheritedTest inherits QUnit::Test {
+    public {
+        const SharedError = "SHARED-OBJECT-ERROR";
+
+        const TenantSource = "
+%modern
+%requires UpdateScopeBaseFixture
+string sub attempt(code c) {
+    try {
+        c();
+        return 'OK';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+string sub log(object l) { return attempt(sub () { l.info('tenant'); }); }
+string sub log_in_thread(object l) {
+    string rv;
+    Counter c(1);
+    background sub () {
+        on_exit c.dec();
+        rv = log(l);
+    }();
+    c.waitForZero();
+    return rv;
+}
+string sub event(object a, int type) { return attempt(sub () { a.processEvent(type, 'forged\n'); }); }
+string sub event_impl(object a, int type) { return attempt(sub () { a.processEventImpl(type, 'forged\n'); }); }
+string sub rotate(object a) { return attempt(sub () { a.rotate(); }); }
+string sub reopen(object a) { return attempt(sub () { a.reopen(); }); }
+string sub close(object a) { return attempt(sub () { a.close(); }); }
+string sub call(object o, string method) { return attempt(sub () { call_object_method(o, method); }); }
+string sub call_with(object o, string method, object other) {
+    return attempt(sub () { call_object_method(o, method, other); });
+}
+code sub get_event(object a, int type) { return string sub () { return event(a, type); }; }
+code sub get_event_impl(object a, int type) { return string sub () { return event_impl(a, type); }; }
+code sub get_call(object o, string method) { return string sub () { return call(o, method); }; }
+class TenantScope inherits UpdateScopeBase {
+    scope() {
+        SandboxManager::updateSharedObject(self, sub () { change(); });
+    }
+}
+object sub new_scope() { return new TenantScope(); }
+";
+    }
+
+    constructor() : QUnit::Test("SandboxUpdateScopeInheritedTest", "1.0", \ARGV) {
+        addTestCase("a derived rotating appender writes the lines of restricted code", \appenderTest());
+        addTestCase("restricted code cannot process the events of a derived appender", \appenderRefusalTest());
+        addTestCase("restricted code that runs in the scope before the inherited code", \enteredTest());
+        addTestCase("inherited code changes the object only in its scope", \scopeTest());
+        addTestCase("a class of restricted code that inherits a module's class", \tenantClassTest());
+        set_return_value(main());
+    }
+
+    globalTearDown() {
+        set_async_io_logger();
+    }
+
+    private appenderTest() {
+        TmpDir td("sandbox-update-scope-inherited-");
+        Program p = tenant();
+        Program dp = tenant(sprintf("q9880-%d", getpid()));
+        foreach string kind in (("rotate", "ring", "archive")) {
+            foreach bool queued in ((False, True)) {
+                string msg = sprintf("%s queue: %y", kind, queued);
+                string path = sprintf("%s%s%s%d.log", td.path, DirSep, kind, queued.toInt());
+                LoggerAppenderFile app = newAppender(kind, path);
+                *LoggerAppenderQueue queue;
+                if (queued) {
+                    queue = new LoggerAppenderQueue();
+                    app.setQueue(queue);
+                }
+                app.open();
+                on_exit app.close();
+                Logger logger = publish(app);
+                on_exit set_async_io_logger();
+                logger.info("host");
+                assertEq("OK", p.callFunction("log", logger), msg);
+                assertEq("OK", p.callFunction("log_in_thread", logger), msg);
+                assertEq("OK", dp.callFunction("log", logger), msg);
+                if (queue) {
+                    queue.process();
+                }
+                assertEq("host\ntenant\ntenant\ntenant\n", ReadOnlyFile::readTextFile(path), msg);
+                # the host rotates the file as before
+                if (kind == "rotate" && !queued) {
+                    cast<DerivedRotate>(app).rotate();
+                    assertEq("OK", p.callFunction("log", logger), msg);
+                    assertEq("tenant\n", ReadOnlyFile::readTextFile(path), msg);
+                    assertEq("host\ntenant\ntenant\ntenant\n", ReadOnlyFile::readTextFile(path + ".1"), msg);
+                }
+            }
+        }
+    }
+
+    private appenderRefusalTest() {
+        TmpDir td("sandbox-update-scope-inherited-");
+        Program p = tenant();
+        foreach string kind in (("rotate", "ring", "archive")) {
+            string path = td.path + DirSep + kind + ".log";
+            LoggerAppenderFile app = newAppender(kind, path);
+            app.open();
+            on_exit app.close();
+            Logger logger = publish(app);
+            on_exit set_async_io_logger();
+            logger.info("host");
+            foreach int type in ((LoggerAppender::EVENT_LOG, LoggerAppender::EVENT_OPEN, LoggerAppender::EVENT_CLOSE,
+                    AbstractLoggerAppenderFileRotate::EVENT_ROTATE)) {
+                assertEq(SharedError, p.callFunction("event", app, type), kind);
+                assertEq(SharedError, p.callFunction("event_impl", app, type), kind);
+            }
+            assertEq(SharedError, p.callFunction("close", app), kind);
+            if (kind == "rotate") {
+                assertEq(SharedError, p.callFunction("rotate", app), kind);
+                assertEq(SharedError, p.callFunction("reopen", app), kind);
+            }
+            assertEq("host\n", ReadOnlyFile::readTextFile(path), kind);
+            assertEq("OK", p.callFunction("log", logger), kind);
+        }
+    }
+
+    #! restricted code that the host calls in a scope changes nothing there; the host's code goes on after it
+    private enteredTest() {
+        TmpDir td("sandbox-update-scope-inherited-");
+        Program p = tenant();
+        on_exit tenant_code = NOTHING;
+        string path = td.path + DirSep + "entered.log";
+        LoggerAppenderFile app = newAppender("rotate", path);
+        app.open();
+        on_exit app.close();
+        Logger logger = publish(app);
+        on_exit set_async_io_logger();
+        string expected;
+        foreach int type in ((LoggerAppender::EVENT_LOG, AbstractLoggerAppenderFileRotate::EVENT_ROTATE)) {
+            foreach string func in (("get_event", "get_event_impl")) {
+                string msg = sprintf("%s %d", func, type);
+                tenant_code = p.callFunction(func, app, type);
+                delete tenant_result;
+                assertEq("OK", p.callFunction("log", logger), msg);
+                assertEq(SharedError, tenant_result, msg);
+                expected += "tenant\n";
+                assertEq(expected, ReadOnlyFile::readTextFile(path), msg);
+                assertFalse(is_file(path + ".1"), msg);
+            }
+        }
+
+        DerivedScope obj();
+        SandboxManager::shareObject(obj);
+        int changes = 0;
+        foreach string method in (("change", "changeInClosure", "changeChecked")) {
+            foreach string scope in (("scopeInherited", "scopeInheritedClosure", "scopeInheritedChecked")) {
+                string msg = method + " in " + scope;
+                tenant_code = p.callFunction("get_call", obj, method);
+                delete tenant_result;
+                assertEq("OK", p.callFunction("call", obj, scope), msg);
+                assertEq(SharedError, tenant_result, msg);
+                # only the change of the host's code
+                assertEq(++changes, obj.changes, msg);
+            }
+        }
+    }
+
+    private scopeTest() {
+        Program p = tenant();
+        DerivedScope obj();
+        DerivedScope other();
+        SandboxManager::shareObject(obj);
+        SandboxManager::shareObject(other);
+
+        # with no scope
+        foreach string method in (("change", "changeInClosure", "changeChecked")) {
+            assertEq(SharedError, p.callFunction("call", obj, method), method);
+        }
+        assertEq(0, obj.changes);
+        # the code of the class that the object inherits, for the object itself
+        foreach string method in (("scopeInherited", "scopeInheritedClosure", "scopeInheritedChecked")) {
+            assertEq("OK", p.callFunction("call", obj, method), method);
+        }
+        assertEq(3, obj.changes);
+        # other code of the module, and a thread that the scope starts
+        foreach string method in (("scopeStatic", "scopeHelper", "scopeFunction", "scopeThread")) {
+            assertEq(SharedError, p.callFunction("call", obj, method), method);
+        }
+        # another object, in either direction
+        foreach string method in (("scopeInheritedOther", "scopeOtherObject", "scopeOtherChanges")) {
+            assertEq(SharedError, p.callFunction("call_with", obj, method, other), method);
+        }
+        assertEq(3, obj.changes);
+        assertEq(0, other.changes);
+        # the host changes the object in every way
+        foreach string method in (("change", "scopeInherited", "scopeStatic", "scopeHelper", "scopeFunction",
+                "scopeThread")) {
+            call_object_method(obj, method);
+        }
+        assertEq(9, obj.changes);
+
+        # the other direction: the module's code opens the scope and calls the host's derived class in it
+        assertEq(SharedError, p.callFunction("call", obj, "changeDerived"));
+        assertEq("OK", p.callFunction("call", obj, "scopeDerived"));
+        assertEq(10, obj.changes);
+        on_exit tenant_code = NOTHING;
+        tenant_code = p.callFunction("get_call", obj, "changeDerived");
+        delete tenant_result;
+        assertEq("OK", p.callFunction("call", obj, "scopeDerived"));
+        assertEq(SharedError, tenant_result);
+        assertEq(11, obj.changes);
+    }
+
+    private tenantClassTest() {
+        Program p = tenant();
+        object obj = p.callFunction("new_scope");
+        # its own object, which is not shared, is changed freely, and no update scope opens for it
+        assertEq("OK", p.callFunction("call", obj, "change"));
+        assertEq(SharedError, p.callFunction("call", obj, "scope"));
+        # the code of the restricted class cannot open one for the shared object either
+        SandboxManager::shareObject(obj);
+        assertEq(SharedError, p.callFunction("call", obj, "scope"));
+        assertEq(SharedError, p.callFunction("call", obj, "change"));
+        assertEq(1, obj.changes);
+    }
+
+    private static Logger publish(LoggerAppender app) {
+        Logger logger("derived", LoggerLevel::getLevelInfo());
+        logger.addAppender(app);
+        set_async_io_logger(logger);
+        return logger;
+    }
+
+    private static LoggerAppenderFile newAppender(string kind, string path) {
+        LoggerLayoutPattern layout("%m%n");
+        switch (kind) {
+            case "rotate": return new DerivedRotate(layout, path);
+            case "ring": return new DerivedRing(layout, path);
+            case "archive": return new DerivedArchive(layout, path);
+        }
+        throw "TEST-ERROR", kind;
+    }
+
+    #! returns a Program with a restricting manager, and with \a domain an isolation domain
+    private static Program tenant(*string domain) {
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(False);
+        sm.setNetworkDefaultPolicy(False);
+        if (domain) {
+            sm.setIsolationDomain(domain);
+        }
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(sm);
+        p.loadModule("Logger");
+        p.parse(TenantSource, "tenant");
+        return p;
+    }
+}

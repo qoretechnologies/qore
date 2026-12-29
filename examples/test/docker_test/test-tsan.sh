@@ -143,13 +143,13 @@ cmake -S "${QORE_SRC_DIR}" -B "${BUILD_DIR}" -DCMAKE_BUILD_TYPE=debug \
 # installed one crashes with a TSan libqore), modern-option-consistency the qore-aot-reseal next to it and
 # fork-before-init the qore-fork-before-init-test next to it (it skips without it); the binary modules that the tests
 # load (json, reflection and yaml for QUnit and the test modules; logger_bin, i18n and linenoise for the debugger and
-# sandbox tests of qore/debug and qore/threads; dbitest, the mock DBI driver of Datasource/fork, which run_tests.sh
-# finds in the build's modules/ directory; cppapitest and cppapiuser, the module C++ API test modules, for the
+# sandbox tests of qore/debug and qore/threads; astparser for the QLS module in qlib-on-exit-cancelled-cleanup-extra;
+# dbitest, the mock DBI driver of Datasource/fork, which run_tests.sh finds in the build's modules/ directory; cppapitest and cppapiuser, the module C++ API test modules, for the
 # std-descriptor children of qore/threads (cppapiuser uses cppapitest's API at run time; #8692))
 # libqore first, at most TSAN_LIBQORE_JOBS units at a time (see TSAN_SCU_CHUNKS above), then the rest
 ${NO_ASLR} cmake --build "${BUILD_DIR}" -j${TSAN_LIBQORE_JOBS} --target libqore
 ${NO_ASLR} cmake --build "${BUILD_DIR}" -j${MAKE_JOBS} --target qore qcc qore-aot-reseal qore-fork-before-init-test \
-    json reflection yaml logger_bin i18n linenoise dbitest cppapitest cppapiuser
+    json reflection yaml logger_bin i18n linenoise astparser dbitest cppapitest cppapiuser
 BUILD_END=$(date +%s)
 echo "=== TSan build end: $(date -u '+%Y-%m-%dT%H:%M:%SZ') ($((BUILD_END - BUILD_START)) s) ==="
 

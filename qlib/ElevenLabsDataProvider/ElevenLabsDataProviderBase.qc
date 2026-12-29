@@ -52,6 +52,7 @@ public class ElevenLabsDataProviderBase inherits DataProvider::AbstractDataProvi
                 }),
                 "desc": "Options to the ElevenLabsRestClientIo constructor; only used if a REST client object is "
                     "created for a call",
+                "sensitive_entries": SensitiveOptionEntries::ClientOptionEntries,
             },
             "region": <DataProviderOptionInfo>{
                 "display_name": "Region",

@@ -464,6 +464,9 @@ public class GoogleCloudStorageRestConnection inherits RestClient::RestConnectio
         client
     */
     DataProvider::AbstractDataProvider getDataProvider(*hash<auto> constructor_options) {
+        # for restricted code that was lent the connection: its creator's file path options, and no data provider
+        # options that name files (qore#7327); it makes the access check, so it is called first
+        AbstractConnection src = getLentDataProviderSource(constructor_options);
         load_module("GoogleCloudStorageDataProvider");
         # only the options the provider declares may be passed: a connection carries the whole REST
         # option set (url, timeouts, oauth2_*, logger, ...) and the provider rejects everything it does
@@ -471,9 +474,6 @@ public class GoogleCloudStorageRestConnection inherits RestClient::RestConnectio
         # read from the provider rather than listed here, so an option added there keeps working
         hash<auto> supported = Class::forName("GoogleCloudStorageDataProvider::GoogleCloudStorageDataProviderBase")
             .getConstant("ConstructorOptions").getValue();
-        # for restricted code that was lent the connection: its creator's file path options, and no data provider
-        # options that name files (qore#7327)
-        AbstractConnection src = getLentDataProviderSource(constructor_options);
         return create_object("GoogleCloudStorageDataProvider",
             (constructor_options ?? {}) + src.getConnectionOptions(){keys supported});
     }
@@ -481,8 +481,16 @@ public class GoogleCloudStorageRestConnection inherits RestClient::RestConnectio
     #! Returns a GCP access token for this connection's credential and access level
     /** An externally-minted \c gcp_access_token, when set, is used verbatim and no credential
         exchange happens.
+
+        @throw APP-SANDBOX-ACCESS-DENIED the caller is sandboxed, and the connection's module registers an app with
+        I/O that the sandbox does not control; see
+        @ref ConnectionProvider::AbstractConnection::checkSandboxAccess() "AbstractConnection::checkSandboxAccess()"
     */
     string getAccessToken() {
+        # the common path is one call: only a sandboxed caller is checked
+        if (SandboxManager::isRestricted()) {
+            checkSandboxAccess(True);
+        }
         # the credential file is read from the connection's options: for restricted code that was lent the
         # connection, from its creator's (qore#7327)
         AbstractConnection src = getLentTargetSource();

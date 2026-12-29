@@ -28,6 +28,7 @@ public namespace DataProviderML {
 /** Accumulates records in windows and uses the ML::KNN algorithm in classification
     mode to predict class labels for each record based on its nearest neighbors.
 
+    A failed run can update an existing model. For exact replay, create a new processor or reload the model.
 */
 public class QoreKNNClassificationProcessor inherits AbstractDataProviderMLProcessor {
     public {
@@ -164,12 +165,24 @@ public class QoreKNNClassificationProcessor inherits AbstractDataProviderMLProce
 
         #! Retained KNN model instance
         *ML::KNN model;
+        bool model_at_flush = False;
 
         #! Accumulated records
         list<hash<auto>> buffer;
 
         #! Whether configured
         bool configured = False;
+    }
+
+    private saveProcessorStateImpl() {
+        model_at_flush = exists model;
+    }
+
+    private discardWindowImpl() {
+        buffer = ();
+        if (!model_at_flush) {
+            remove model;
+        }
     }
 
     #! Creates the object with no options (for data provider navigation)

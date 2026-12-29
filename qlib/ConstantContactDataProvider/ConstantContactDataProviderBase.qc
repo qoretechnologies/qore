@@ -43,6 +43,7 @@ public class ConstantContactDataProviderBase inherits DataProvider::AbstractData
                 "type": AbstractDataProviderType::get(AutoHashType),
                 "desc": "Options for creating a ConstantContactRestClient object if one is not "
                     "provided directly",
+                "sensitive_entries": SensitiveOptionEntries::ClientOptionEntries,
             },
         };
     }

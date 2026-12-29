@@ -91,12 +91,18 @@ class ServedDir inherits Dir {
         }
     }
 
-    #! Returns the path of a file or subdirectory; a name that would lead out of the directory is refused
+    #! Returns the path of a file or subdirectory
+    /** A name that would lead out of the directory is refused, and also a symbolic link, as it can lead anywhere.
+    */
     string entryPath(string name) {
         if (name == "" || name == "." || name == ".." || name =~ /[\/\0]/) {
             throw "NAME-ERROR", sprintf("%y is not the name of a file or directory", name);
         }
-        return path() + "/" + name;
+        string rv = path() + "/" + name;
+        if (is_link(rv)) {
+            throw "NAME-ERROR", sprintf("%y is a symbolic link", name);
+        }
+        return rv;
     }
 }
 
@@ -257,7 +263,7 @@ class DirsClass inherits AbstractEntriesClass {
             int mode = number_arg(cx.body, "mode", EntryClass::MaxMode, 0755);
             dir.mkdir(basename(dir.entryPath(cx.body.name)), mode);
         } catch (hash<ExceptionInfo> ex) {
-            return RestHandler::make400("mkdir %y: %s: %s", cx.body, ex.err, ex.desc);
+            return RestHandler::make400("mkdir %y: %s: %s", cx.body.name, ex.err, ex.desc);
         }
         return RestHandler::makeResponse(200, "OK");
     }
@@ -361,7 +367,7 @@ class RestServer {
         }
 
         printf("%s: shutting down now\n", stop.get());
-        # waits for the requests that are still being answered
+        # requests that are still being answered have 5 seconds to end; the option drain_timeout changes this
         server.stop();
     }
 }

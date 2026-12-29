@@ -354,6 +354,10 @@ public class QoreRegistryModelProcessor inherits AbstractDataProviderMLProcessor
         bool configured = False;
     }
 
+    private discardWindowImpl() {
+        buffer = ();
+    }
+
     #! Creates an unconfigured processor for navigation
     constructor() {
     }

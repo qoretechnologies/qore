@@ -55,6 +55,7 @@ public class DeelDataProviderBase inherits DataProvider::AbstractDataProvider {
                     "(the CA certificates, a trust store, a pinned certificate and a client certificate); an option "
                     "that turns the verification of the server's TLS certificate off (`ssl_verify_cert` false, "
                     "`accept_all_certs` true, an `ssl_verify_mode` without `SSL_VERIFY_PEER`) is refused",
+                "sensitive_entries": SensitiveOptionEntries::ClientOptionEntries,
             },
         };
     }

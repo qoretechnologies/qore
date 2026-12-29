@@ -64,6 +64,7 @@ public class PaddleDataProvider inherits RestSchemaActions::RestSchemaActionSetD
                 "type": AbstractDataProviderType::get(AutoHashType),
                 "desc": "Options for the `PaddleRestClientIo` constructor; only used when a client is "
                     "created for a call",
+                "sensitive_entries": SensitiveOptionEntries::ClientOptionEntries,
             },
             "token": <DataProviderOptionInfo>{
                 "display_name": "API key",

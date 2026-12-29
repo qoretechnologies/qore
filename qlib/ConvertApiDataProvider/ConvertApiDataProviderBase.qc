@@ -49,6 +49,7 @@ public class ConvertApiDataProviderBase inherits DataProvider::AbstractDataProvi
                 "type": AbstractDataProviderType::get(AutoHashType),
                 "desc": "Options for creating a `ConvertApiRestClientIo` object if one is not provided "
                     "directly",
+                "sensitive_entries": SensitiveOptionEntries::ClientOptionEntries,
             },
         };
     }

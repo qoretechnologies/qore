@@ -28,6 +28,7 @@ public namespace DataProviderML {
 /** Accumulates records in windows and uses the ML::LinearRegression algorithm to
     fit a model and predict target values for each record.
 
+    A failed run can update an existing model. For exact replay, create a new processor or reload the model.
 */
 public class QoreLinearRegressionProcessor inherits AbstractDataProviderMLProcessor {
     public {
@@ -127,12 +128,36 @@ public class QoreLinearRegressionProcessor inherits AbstractDataProviderMLProces
 
         #! Retained LinearRegression instance for online learning
         *ML::LinearRegression model;
+        *ML::LinearRegression model_at_flush;
 
         #! Accumulated records
         list<hash<auto>> buffer;
 
         #! Whether configured
         bool configured = False;
+    }
+
+    #! Keep the previous model until its replacement has successfully fitted
+    private fitOrUpdate(list<list<float>> matrix, list<float> targets) {
+        if (model && online) {
+            model.updateMatrix(matrix, targets, 0.01);
+        } else {
+            auto candidate = new ML::LinearRegression({
+                "fit_intercept": fit_intercept,
+                "normalize": do_normalize,
+            });
+            candidate.fitMatrix(matrix, targets);
+            model = candidate;
+        }
+    }
+
+    private saveProcessorStateImpl() {
+        model_at_flush = model;
+    }
+
+    private discardWindowImpl() {
+        buffer = ();
+        model = model_at_flush;
     }
 
     #! Creates the object with no options (for data provider navigation)
@@ -230,22 +255,7 @@ public class QoreLinearRegressionProcessor inherits AbstractDataProviderMLProces
             push targets, DataProvider::AbstractDataProvider::getFieldValue(rec, target_field).toFloat();
         }
 
-        # fit or update the model
-        if (!model) {
-            model = new ML::LinearRegression({
-                "fit_intercept": fit_intercept,
-                "normalize": do_normalize,
-            });
-            model.fitMatrix(matrix, targets);
-        } else if (online) {
-            model.updateMatrix(matrix, targets, 0.01);
-        } else {
-            model = new ML::LinearRegression({
-                "fit_intercept": fit_intercept,
-                "normalize": do_normalize,
-            });
-            model.fitMatrix(matrix, targets);
-        }
+        fitOrUpdate(matrix, targets);
 
         # predict all records
         list<hash<ML::LinearRegressionResult>> predictions = model.predictMatrix(matrix);
@@ -320,21 +330,7 @@ public class QoreLinearRegressionProcessor inherits AbstractDataProviderMLProces
             push targets, field_values{target_field}[row].toFloat();
         }
 
-        if (!model) {
-            model = new ML::LinearRegression({
-                "fit_intercept": fit_intercept,
-                "normalize": do_normalize,
-            });
-            model.fitMatrix(matrix, targets);
-        } else if (online) {
-            model.updateMatrix(matrix, targets, 0.01);
-        } else {
-            model = new ML::LinearRegression({
-                "fit_intercept": fit_intercept,
-                "normalize": do_normalize,
-            });
-            model.fitMatrix(matrix, targets);
-        }
+        fitOrUpdate(matrix, targets);
 
         list<hash<ML::LinearRegressionResult>> predictions = model.predictMatrix(matrix);
 

@@ -360,8 +360,8 @@
           "message": "Gemini 게시자 모델 이름"
         },
         "app.VmVydGV4QUk.action.Z2VuZXJhdGUtY29udGVudA.option.bW9kZWw.desc": {
-          "source": "The Gemini publisher model name (e.g. `gemini-2.0-flash`, `gemini-2.5-pro`, `gemini-1.5-pro-002`); becomes the `{model}` segment in the Vertex URL path",
-          "message": "Gemini 게시자 모델 이름(예: `gemini-2.0-flash`, `gemini-2.5-pro`, `gemini-1.5-pro-002`)으로, Vertex URL 경로의 `{model}` 세그먼트가 됩니다."
+          "source": "The Gemini publisher model name (e.g. `gemini-3.5-flash-lite`, `gemini-3.8-flash`); becomes the `{model}` segment in the Vertex URL path",
+          "message": "Gemini 게시자 모델 이름(예: `gemini-3.5-flash-lite`, `gemini-3.8-flash`)으로, Vertex URL 경로의 `{model}` 세그먼트가 됩니다."
         },
         "app.VmVydGV4QUk.action.Z2VuZXJhdGUtY29udGVudA.option.Y29udGVudHM.display_name": {
           "source": "Contents",

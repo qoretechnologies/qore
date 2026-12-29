@@ -2560,8 +2560,8 @@
           "message": "新しいフォーム送信を受信したときにトリガー"
         },
         "app.VGFsbHk.action.Zm9ybS1zdWJtaXNzaW9u.desc": {
-          "source": "Fires when a new form submission is received for the specified form",
-          "message": "指定したフォームで新しいフォーム送信を受信したときにトリガーされます"
+          "source": "Fires when a new form submission is received for the specified form. Submissions from before the first start of the trigger are not reported; submissions that arrive while it is stopped are reported when it is started again. A partial submission is reported when it is completed.",
+          "message": "指定したフォームで新しいフォーム送信を受信したときにトリガーされます。トリガーを最初に開始する前の送信は通知されません。停止中に届いた送信は、再び開始したときに通知されます。部分的な送信は、完了したときに通知されます。"
         },
         "app.VGFsbHk.action.Zm9ybS1zdWJtaXNzaW9u.option.Zm9ybV9pZA.display_name": {
           "source": "Form ID",
@@ -2574,6 +2574,18 @@
         "app.VGFsbHk.action.Zm9ybS1zdWJtaXNzaW9u.option.Zm9ybV9pZA.desc": {
           "source": "The ID of the form to watch for new submissions",
           "message": "新しい送信を監視するフォームのID"
+        },
+        "app.VGFsbHk.action.Zm9ybS1zdWJtaXNzaW9u.option.aW5jbHVkZV9wYXJ0aWFs.display_name": {
+          "source": "Include partial submissions",
+          "message": "部分的な送信を含める"
+        },
+        "app.VGFsbHk.action.Zm9ybS1zdWJtaXNzaW9u.option.aW5jbHVkZV9wYXJ0aWFs.short_desc": {
+          "source": "Also fire for submissions that are not completed",
+          "message": "完了していない送信でもトリガーする"
+        },
+        "app.VGFsbHk.action.Zm9ybS1zdWJtaXNzaW9u.option.aW5jbHVkZV9wYXJ0aWFs.desc": {
+          "source": "If `True`, the trigger also fires when a partial submission is first seen, and again when it is completed. Tally saves partial submissions only for forms where this is turned on.",
+          "message": "`True` の場合、部分的な送信が最初に確認されたときにもトリガーされ、完了したときに再度トリガーされます。Tally が部分的な送信を保存するのは、この機能が有効なフォームだけです。"
         },
         "app.VGFsbHk.action.Zm9ybS1zdWJtaXNzaW9u.option.cG9sbF9pbnRlcnZhbA.display_name": {
           "source": "Poll interval",

@@ -11,6 +11,13 @@
 %requires json
 %exec-class RestSchemaOverlayChoicesTest
 
+#! Gives access to the fields of alternatives
+class UnionFields inherits RestSchemaActionOperation {
+    static *hash<string, AbstractDataField> get(AbstractDataProviderType type) {
+        return getUnionBodyFields(type);
+    }
+}
+
 #! The choices an overlay offers are values the schema accepts, in every alternative the overlay applies to
 class RestSchemaOverlayChoicesTest inherits QUnit::Test {
     public {
@@ -49,6 +56,8 @@ class RestSchemaOverlayChoicesTest inherits QUnit::Test {
         addTestCase("element choices are values of the schema's elements", \elementTest());
         addTestCase("a choice applies to every alternative of a union that declares the field", \unionTest());
         addTestCase("a type override's choices are values of the type it gives", \typeOverrideTest());
+        addTestCase("an overlay declares the sensitive entries of a field", \sensitiveEntriesTest());
+        addTestCase("sensitive entries of alternatives", \unionEntriesTest());
         set_return_value(main());
     }
 
@@ -141,6 +150,40 @@ class RestSchemaOverlayChoicesTest inherits QUnit::Test {
             },
         }).getRequestFields();
         assertEq(("pending",), map $1.value, fields.status.getAllowedValues());
+    }
+
+    sensitiveEntriesTest() {
+        AbstractDataField field = operation({
+            "code": <RestSchemaFieldOverlayInfo>{
+                "type": AbstractDataProviderTypeMap."*hash",
+                "sensitive_entries": SensitiveOptionEntries::HttpHeaderEntries,
+            },
+        }).getRequestFields().code;
+        assertEq(SensitiveOptionEntries::HttpHeaderEntries, field.getAttributes().sensitive_entries);
+        # the option of a record table has it too, with its type
+        hash<DataProviderOptionInfo> option = RestSchemaTableDataProvider::fieldToOption(field, False);
+        assertEq(SensitiveOptionEntries::HttpHeaderEntries, option.sensitive_entries);
+        assertFalse(option.sensitive);
+    }
+
+    unionEntriesTest() {
+        code get = hash<auto> sub (*hash<auto> a, *hash<auto> b) {
+            HashDataType x("x");
+            x.addQoreFields({"h": {"type": AbstractDataProviderTypeMap."*hash"} + a});
+            HashDataType y("y");
+            y.addQoreFields({"h": {"type": AbstractDataProviderTypeMap."*hash"} + b});
+            return UnionFields::get(new QoreUnionDataType((x, y))).h.getAttributes();
+        };
+        hash<auto> http = {"sensitive_entries": SensitiveOptionEntries::HttpHeaderEntries};
+        hash<auto> client = {"sensitive_entries": SensitiveOptionEntries::ClientOptionEntries};
+        foreach list<*hash<auto>> l in (((http, http), (http, NOTHING), (NOTHING, http))) {
+            hash<auto> attr = get(l[0], l[1]);
+            assertEq(SensitiveOptionEntries::HttpHeaderEntries, attr.sensitive_entries);
+            assertFalse(attr.sensitive ?? False);
+        }
+        # declared in different ways: sensitive as a whole
+        assertTrue(get(http, client).sensitive);
+        assertFalse(get(NOTHING, NOTHING).hasKey("sensitive_entries"));
     }
 
     #! Returns the operation that creates a widget, with the given field overlays

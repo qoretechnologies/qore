@@ -60,6 +60,7 @@ public class DeepgramDataProviderCommon inherits DataProvider::AbstractDataProvi
                     DTT_ClientOnly: True,
                 }),
                 "desc": "Options to the RestClientIo constructor.",
+                "sensitive_entries": SensitiveOptionEntries::ClientOptionEntries,
             },
         };
 

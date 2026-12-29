@@ -2151,9 +2151,15 @@ decides, so an action hash cannot name an allowed app with another app's class),
 `createWithTemplate()`, `getProviderFromExample()`, `getExampleProviderRecordOutput()`) refuses a factory whose class
 belongs to a module that registers such an app, however the factory was obtained (`DataProvider::getFactoryObject()`,
 `getFactory()`, `getFactoryEx()`, or creating it); reading its info is not refused. Every `AbstractConnection` method
-that does I/O (`get()`, `getAsync()`, `ping()`, `getFileLocationHandler()`, `getFileLocationRedirect()`) refuses a
-connection whose class belongs to such a module, also when trusted code created it, and a refused ping does not
-change the connection's status. Factories and connections decide with `DataProviderSandboxCheck` by their class
+that does I/O or gives out a client (`get()`, `getAsync()`, `getPollImpl()`, `ping()`, `getFileLocationHandler()`,
+`getFileLocationRedirect()`, and the methods of its subclasses that start a poll operation or give out a client or a
+token, such as `startPollConnect()`, `startPollRequest()`, `SmtpConnection::startPollSend()`,
+`Pop3Connection::startPollFetch()` and `UnstructuredRestConnection::getPlatformClient()`), and `getDataProvider()`,
+which makes the check with `get()`, `getAsync()` or `getLentDataProviderSource()` before a client is created
+(`examples/test/runner/test_connection_data_provider_access.py` reads every connection class in `qlib`), refuses a
+connection whose class belongs to such a module, also when trusted code created it, and a refused call of `ping()`
+does not change the connection's status (a refused start of a `PollingConnectionMonitor`'s own ping does: it is a failed
+ping). Factories and connections decide with `DataProviderSandboxCheck` by their class
 hierarchy, so a subclass defined elsewhere is refused too; a module's deferred app (`registerPendingApp()`) is
 initialized for a sandboxed caller before the decision, and a sandboxed caller is refused if it cannot be
 initialized. The flag is per app: a factory or connection of a module without such an app is not refused, and an

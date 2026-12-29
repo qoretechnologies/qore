@@ -64,6 +64,7 @@ public class StripeDataProvider inherits RestSchemaActions::RestSchemaActionSetD
                 "type": AbstractDataProviderType::get(AutoHashType),
                 "desc": "Options for the `StripeRestClientIo` constructor; only used when a client is "
                     "created for a call",
+                "sensitive_entries": SensitiveOptionEntries::ClientOptionEntries,
             },
             "api_key": <DataProviderOptionInfo>{
                 "display_name": "API key",

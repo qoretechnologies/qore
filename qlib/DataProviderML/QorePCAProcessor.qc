@@ -144,6 +144,10 @@ public class QorePCAProcessor inherits AbstractDataProviderMLProcessor {
         bool configured = False;
     }
 
+    private discardWindowImpl() {
+        buffer = ();
+    }
+
     #! Creates the object with no options (for data provider navigation)
     constructor() {
     }

@@ -3128,8 +3128,21 @@ if (errors) {
     #! Converts an info hash with objects to a hash with string descriptions instead of the objects
     /** @param info0 the raw info with objects describing the types
         @param with_type_info if @ref True then more type information will be returned in the response
+
+        With \a with_type_info, each type is described completely, as
+        @ref DataProvider::AbstractDataProviderType::getInfo() "AbstractDataProviderType::getInfo()" gives it, except a
+        type that needs too many type descriptions: it has a shortened description, with
+        @ref DataProvider::DataTypeInfo::shortened "shortened" set, and the other types are described all the same.
+        getInfo() for that type alone raises \c DATA-TYPE-INFO-ERROR if the type needs more than getInfo() can make.
+
+        At most 20000 type descriptions are made for one answer, also counting those made for a type whose description
+        is then shortened, and one more for each type.  A type can have half of those that are left, so large types
+        can be shortened, and which ones depends on their size and order.  A type that refers to no other type is
+        always complete.
     */
     static hash<auto> getInfoAsData(hash<auto> info0, *bool with_type_info) {
+        # the number of type descriptions that can still be made for this answer
+        int left = Priv::MaxAnswerTypes;
         # strip types
         hash info = info0;
         foreach hash<auto> i0 in (info.pairIterator()) {
@@ -3141,9 +3154,12 @@ if (errors) {
                         i0.value.pairIterator(),
                         $1.value.type;
                     if (with_type_info) {
-                        map info{i0.key}{$1.key}.type_info = (map $1.getInfo(), $1.value.type),
-                            i0.value.pairIterator(),
-                            $1.value.type;
+                        foreach hash<auto> i1 in (i0.value.pairIterator()) {
+                            if (i1.value.type) {
+                                info{i0.key}{i1.key}.type_info
+                                    = DataProvider::getAnswerTypeInfo(i1.value.type, \left);
+                            }
+                        }
                     }
                 } else if (i0.key == "expressions") {
                     foreach hash<auto> i1 in (i0.value.pairIterator()) {
@@ -3153,17 +3169,40 @@ if (errors) {
                         ), i1.value.args;
                         info{i0.key}{i1.key}.return_type = i1.value.return_type.getName();
                         if (with_type_info) {
-                            info{i0.key}{i1.key}.arg_type_info = map (
-                                "type_code": SignatureTypeCodeMap{$1.type_code},
-                                "type": $1.type.getInfo(),
-                            ), i1.value.args;
-                            info{i0.key}{i1.key}.return_type_info = i1.value.return_type.getInfo();
+                            *list<hash<auto>> arg_info;
+                            if (exists i1.value.args) {
+                                arg_info = ();
+                                foreach hash<auto> arg in (i1.value.args) {
+                                    push arg_info, {
+                                        "type_code": SignatureTypeCodeMap{arg.type_code},
+                                        "type": Priv::get_answer_type_info(arg.type, \left),
+                                    };
+                                }
+                            }
+                            info{i0.key}{i1.key}.arg_type_info = arg_info;
+                            info{i0.key}{i1.key}.return_type_info
+                                = Priv::get_answer_type_info(i1.value.return_type, \left);
                         }
                     }
                 }
             }
         }
         return info;
+    }
+
+    #! Returns the description of the type of an option, event or message, or a list for a list of types
+    /** @param types the type or a list of types
+        @param left the number of type descriptions that can still be made for the answer
+    */
+    private:internal static auto getAnswerTypeInfo(auto types, reference<int> left) {
+        if (types.typeCode() != NT_LIST) {
+            return Priv::get_answer_type_info(types, \left);
+        }
+        list<hash<DataTypeInfo>> rv = ();
+        foreach AbstractDataProviderType type in (types) {
+            push rv, Priv::get_answer_type_info(type, \left);
+        }
+        return rv;
     }
 
     #! Returns data provider info with its types described by plain data

@@ -82,6 +82,7 @@ public class ElasticSearchDataProvider inherits ElasticSearchDataProviderBase {
                 "type": AbstractDataProviderTypeMap."*hash",
                 "desc": "Options to the `RestClientIo` constructor; only used if a `RestClientIo` object is created "
                     "for a call to the ElasticSearch server",
+                "sensitive_entries": SensitiveOptionEntries::ClientOptionEntries,
             },
         };
     }

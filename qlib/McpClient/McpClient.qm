@@ -38,7 +38,7 @@
 %modern
 
 module McpClient {
-    version = "1.10";
+    version = "1.11";
     desc = "McpClient module for connecting to MCP servers as a client";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -195,6 +195,12 @@ module McpClient {
     @endcode
 
     @section McpClient_relnotes McpClient Release Notes
+
+    @subsection McpClient_1_11 McpClient v1.11
+    - propagated \c HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE directly from streamable HTTP requests when
+      \c max_response_body_size is exceeded on JSON or buffered event-stream responses (note: on the legacy HTTP+SSE
+      transport, replies arrive as events on the GET SSE stream and are not bounded by \c max_response_body_size)
+      (<a href="https://github.com/qoretechnologies/qore/issues/10294">issue 10294</a>)
 
     @subsection McpClient_1_10 McpClient v1.10
     - connections return the MCP data provider, so that the actions of the MCP application can be used with them

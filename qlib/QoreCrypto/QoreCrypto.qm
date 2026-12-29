@@ -27,13 +27,14 @@
 %modern
 
 module QoreCrypto {
-    version = "1.1.0";
+    version = "1.1.1";
     desc = "user module providing generic envelope encryption helpers";
     author = "Qore Technologies, s.r.o.";
     url = "http://qore.org";
     license = "MIT";
-    # the module's own code waits between retries with usleep() (ResilientKeyProvider)
-    domains = "PROCESS_CONTROL";
+    # the module's own code waits between retries with usleep() and defers thread cancellation while its cleanup holds a
+    # lock (defer_thread_cancel()) (ResilientKeyProvider)
+    domains = "PROCESS_CONTROL,THREAD_CONTROL";
 }
 
 /** @mainpage QoreCrypto Module
@@ -194,6 +195,10 @@ string plaintext = cipher.decryptToString(
     management systems must be assessed individually.
 
     @section qorecrypto_relnotes QoreCrypto Module Release Notes
+
+    @subsection qorecrypto_1_1_1 QoreCrypto Module Version 1.1.1
+    - the internal cleanup that takes a lock also completes in a thread that is canceled
+      (<a href="https://github.com/qoretechnologies/qore/issues/10170">issue 10170</a>)
 
     @subsection qorecrypto_1_1 QoreCrypto Module Version 1.1.0
     - initial release

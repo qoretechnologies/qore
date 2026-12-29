@@ -221,7 +221,7 @@ public class VertexAiDataProviderCommon inherits DataProvider::AbstractDataProvi
 
     #! Returns the Vertex AI path for the given publisher model + action suffix
     /** @param publisher e.g. \c "google", \c "anthropic", \c "meta"
-        @param model the model name (e.g. \c "gemini-2.0-flash",
+        @param model the model name (e.g. \c "gemini-3.5-flash-lite",
             \c "text-embedding-005")
         @param suffix the action suffix (e.g. \c "generateContent",
             \c "predict")

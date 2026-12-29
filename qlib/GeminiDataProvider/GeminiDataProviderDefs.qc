@@ -440,10 +440,10 @@ public class GeminiGenerateContentRequestDataType inherits HashDataType {
             "model": {
                 "display_name": "Model",
                 "short_desc": "The model to use for generation",
-                "desc": "The model name to use for generation (e.g., `gemini-2.5-flash`)",
+                "desc": "The model name to use for generation (e.g., `gemini-3.5-flash-lite`)",
                 "type": AbstractDataProviderTypeMap."string",
                 "required": True,
-                "example_value": "gemini-2.5-flash",
+                "example_value": "gemini-3.5-flash-lite",
                 "attr": {
                     "ref_data": "models",
                 },
@@ -562,10 +562,10 @@ public class GeminiSimpleChatRequestDataType inherits HashDataType {
             "model": {
                 "display_name": "Model",
                 "short_desc": "The model to use for generation",
-                "desc": "The model name to use for generation (e.g., `gemini-2.5-flash`)",
+                "desc": "The model name to use for generation (e.g., `gemini-3.5-flash-lite`)",
                 "type": AbstractDataProviderTypeMap."string",
                 "required": True,
-                "example_value": "gemini-2.5-flash",
+                "example_value": "gemini-3.5-flash-lite",
                 "attr": {
                     "ref_data": "models",
                 },
@@ -897,7 +897,7 @@ public class GeminiModelInfoDataType inherits HashDataType {
             "name": {
                 "display_name": "Name",
                 "short_desc": "The resource name of the model",
-                "desc": "The resource name of the model (e.g., `models/gemini-2.5-flash`)",
+                "desc": "The resource name of the model (e.g., `models/gemini-3.5-flash-lite`)",
                 "type": AbstractDataProviderTypeMap."string",
             },
             "displayName": {
@@ -1118,7 +1118,7 @@ public class GeminiCachedContentCreateRequestDataType inherits HashDataType {
             "model": {
                 "display_name": "Model",
                 "short_desc": "The model to use",
-                "desc": "The name of the model to use for cached content (e.g., `gemini-2.5-flash`)",
+                "desc": "The name of the model to use for cached content (e.g., `gemini-3.5-flash-lite`)",
                 "type": AbstractDataProviderTypeMap."string",
                 "required": True,
                 "attr": {

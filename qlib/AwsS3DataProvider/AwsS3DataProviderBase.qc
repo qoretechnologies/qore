@@ -91,6 +91,7 @@ public class AwsS3DataProviderBase inherits DataProvider::AbstractDataProvider {
                 }),
                 "desc": "Options to the `AwsRestClientIo` constructor; only used if a REST client object is "
                     "created for a call",
+                "sensitive_entries": SensitiveOptionEntries::ClientOptionEntries,
             },
         };
 

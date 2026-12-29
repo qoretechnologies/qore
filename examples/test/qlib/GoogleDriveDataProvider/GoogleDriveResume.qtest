@@ -1,0 +1,258 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - loopback HTTP connections and cancellation of an upload retry wait
+#
+# Copyright 2026 Qore Technologies, s.r.o.
+#
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires Mime
+%requires json
+%requires HttpServerUtil
+%requires HttpServer
+%requires DataProvider
+%requires RestClientIo
+%requires GoogleRestClient
+%requires FileLocationHandler
+%requires GoogleDriveDataProvider
+
+%exec-class DriveResumeTest
+
+# Lose a real completion reply after the server has stored the final bytes.
+class DriveReplyClient inherits GoogleRestClientIo {
+    public {
+        bool lose_reply;
+        Queue received();
+        bool signal_error;
+    }
+
+    constructor(hash<auto> opts) : GoogleRestClientIo(opts) {}
+
+    hash<RestClient::RestResponseInfo> restDoRawRequestWithOptions(string method, string path, *data body,
+            *hash<auto> hdr, *hash<auto> call_opts) {
+        try {
+            auto resp = RestClientIo::RestClientIo::restDoRawRequestWithOptions(method, path, body, hdr, call_opts);
+            if (lose_reply && resp.status_code == 201) {
+                lose_reply = False;
+                throw "SOCKET-CLOSED", "lost reply";
+            }
+            return resp;
+        } catch (hash<ExceptionInfo> ex) {
+            if (signal_error) {
+                received.push(True);
+            }
+            rethrow;
+        }
+    }
+}
+
+class DriveResumeHandler inherits AbstractHttpRequestHandler {
+    public {
+        string scenario;
+        binary stored;
+        list<string> ranges;
+        int failures;
+        int failed_at;
+        int probe_at;
+        bool valid;
+    }
+
+    private bool failChunk(int start, bool last) {
+        switch (scenario) {
+            case "lost":
+            case "lost201":
+                return False;
+            case "always":
+                return True;
+            case "progress":
+                return last && failures < 4;
+            case "middle":
+            case "behind":
+                return !failures && start == ResumableChunkSize;
+            case "partial":
+                return !failures && last;
+        }
+        return !failures;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        hash<auto> headers = {"Content-Type": MimeTypeJson};
+        int status = 200;
+        if (hdr.method == "POST") {
+            headers.Location = sprintf("http://127.0.0.1:%d/session", cx."socket-info".port);
+            stored = binary();
+            ranges = ();
+            failures = 0;
+            valid = True;
+        } else {
+            string range = hdr."content-range" ?? "";
+            push ranges, range;
+            valid = valid && hdr.method == "PUT" && hdr.path == "session";
+            binary data_received = binary(body ?? binary());
+            if (range =~ /^bytes \*\//) {
+                probe_at = clock_get_monotonic_us();
+                valid = valid && !data_received.size() && hdr."content-length".toInt() == 0;
+                status = scenario == "lost201" ? 201 : scenario == "lost" ? 200 : 308;
+                if (scenario == "expired" || scenario == "gone") {
+                    status = scenario == "expired" ? 404 : 410;
+                }
+                if (scenario == "probe" && failures == 1) {
+                    status = 502;
+                    ++failures;
+                }
+            } else {
+                bool last = !(range =~ /\/\*$/);
+                int start = stored.size();
+                valid = valid && range == sprintf("bytes %d-%d/%s", start, start + data_received.size() - 1,
+                    last ? (start + data_received.size()).toString() : "*");
+                if (failChunk(start, last)) {
+                    ++failures;
+                    failed_at = clock_get_monotonic_us();
+                    status = scenario == "wait" ? 429 : scenario == "fatal" ? 403 : 503;
+                    if (scenario == "middle") {
+                        stored += data_received;
+                    } else if (scenario == "progress") {
+                        stored += data_received.substr(0, 1);
+                    } else if (scenario == "partial") {
+                        stored += data_received.substr(0, 3);
+                    }
+                } else {
+                    stored += data_received;
+                    status = last ? 201 : 308;
+                }
+            }
+            if (status == 308 && stored.size() && !(scenario == "behind" && failures)) {
+                headers.Range = sprintf("bytes=0-%d", stored.size() - 1);
+            }
+            if (status >= 400) {
+                hash<string, string> delays = {
+                    "cancel": "60",
+                    "wait": "1",
+                    "excessive": "999999999999",
+                    "overflow": "9999999999999999999999999999999999",
+                    "future": "Thu, 01 Jan 2099 00:00:00 GMT",
+                };
+                headers."Retry-After" = delays{scenario} ?? "0";
+            }
+        }
+        return <HttpResponseInfo>{"code": status, "hdr": headers, "body": make_json({"id": "ok"})};
+    }
+}
+
+public class DriveResumeTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        DriveResumeHandler handler();
+        DriveReplyClient rest;
+    }
+
+    constructor() : Test("DriveResumeTest", "1.0") {
+        foreach string scenario in (("first", "middle", "partial", "lost", "probe", "wait", "behind",
+                "expired", "gone", "excessive", "overflow", "future",
+                "always", "fatal", "lost201", "suppressed", "progress", "cancel")) {
+            addTestCase(scenario, \resumeTest(), (scenario,));
+        }
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = new HttpServer(<HttpServerOptionInfo>{
+            "logger": new Logger("server", LoggerLevel::getLevelError()),
+        });
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        server.setHandler("drive", "", NOTHING, handler);
+        server.setDefaultHandler("drive", handler);
+        rest = new DriveReplyClient({
+            "url": "http://127.0.0.1:" + port,
+            "oauth2_client_id": "test-id",
+            "oauth2_client_secret": "test-secret",
+            "oauth2_redirect_url": "https://redirect.example.invalid/oauth2-callback",
+            "token": "test-token",
+            "token_type": "Bearer",
+            "api_profile": "drive",
+        });
+    }
+
+    globalTearDown() {
+        server.stop();
+    }
+
+    resumeTest(string scenario) {
+        handler.scenario = scenario;
+        rest.lose_reply = inlist(scenario, ("lost", "lost201"));
+        rest.signal_error = scenario == "cancel";
+        GoogleDriveFileTransferProvider transfer(rest);
+        binary source = binary(strmul("a", ResumableChunkSize));
+        if (scenario == "middle") {
+            source += binary(strmul("b", ResumableChunkSize));
+        }
+        source += binary("abcdefghi");
+        code upload = sub () {
+            transfer.putStream("file.bin", NOTHING, new BinaryInputStream(source), MimeTypeOctetStream);
+        };
+        switch (scenario) {
+            case "excessive":
+            case "overflow":
+            case "future":
+                assertThrows("GOOGLE-DRIVE-ERROR", "Retry-After", upload);
+                assertEq(1, handler.ranges.size());
+                break;
+            case "gone":
+            case "expired":
+                assertThrows("GOOGLE-DRIVE-ERROR", "expired", upload);
+                break;
+            case "behind":
+                assertThrows("GOOGLE-DRIVE-ERROR", "holds", upload);
+                break;
+            case "always":
+                assertThrows("GOOGLE-DRIVE-ERROR", "503", upload);
+                assertEq(3, handler.failures);
+                break;
+            case "suppressed":
+                assertThrows("GOOGLE-DRIVE-ERROR", sub () { DataProviderRetryUtil::runWithoutRetries(upload); });
+                assertEq(1, handler.ranges.size());
+                break;
+            case "fatal":
+                assertThrows("GOOGLE-DRIVE-ERROR", upload);
+                assertEq(1, handler.ranges.size());
+                break;
+            case "cancel": {
+                Queue result();
+                int tid = background sub () {
+                    try {
+                        upload();
+                        result.push("success");
+                    } catch (hash<ExceptionInfo> ex) {
+                        clear_thread_cancel();
+                        result.push(ex.err);
+                    }
+                }();
+                rest.received.get(20s);
+                usleep(100ms);
+                cancel_thread(tid);
+                assertEq("THREAD-CANCELLED", result.get(10s));
+                assertEq(1, handler.ranges.size());
+                break;
+            }
+            default:
+                upload();
+                assertTrue(source == handler.stored, "Drive stored exactly the source bytes");
+                int probe = inlist(scenario, ("partial", "middle", "lost", "lost201", "progress")) ? 2 : 1;
+                bool final_chunk = inlist(scenario, ("partial", "lost", "lost201", "progress"));
+                assertEq("bytes */" + (final_chunk ? source.size().toString() : "*"), handler.ranges[probe]);
+                if (scenario == "progress") {
+                    assertEq(4, handler.failures);
+                } else if (scenario == "probe") {
+                    assertEq("bytes */*", handler.ranges[2]);
+                } else if (scenario == "wait") {
+                    assertTrue(handler.probe_at - handler.failed_at >= 1000000);
+                } else if (inlist(scenario, ("lost", "lost201"))) {
+                    assertEq(3, handler.ranges.size());
+                }
+        }
+        assertTrue(handler.valid, "exact offsets and empty probes");
+    }
+}

@@ -2560,8 +2560,8 @@
           "message": "Déclencher lorsqu'une nouvelle soumission de formulaire est reçue"
         },
         "app.VGFsbHk.action.Zm9ybS1zdWJtaXNzaW9u.desc": {
-          "source": "Fires when a new form submission is received for the specified form",
-          "message": "Se déclenche lorsqu'une nouvelle soumission de formulaire est reçue pour le formulaire spécifié"
+          "source": "Fires when a new form submission is received for the specified form. Submissions from before the first start of the trigger are not reported; submissions that arrive while it is stopped are reported when it is started again. A partial submission is reported when it is completed.",
+          "message": "Se déclenche lorsqu'une nouvelle soumission de formulaire est reçue pour le formulaire spécifié. Les soumissions antérieures au premier démarrage du déclencheur ne sont pas signalées ; celles qui arrivent pendant qu'il est arrêté sont signalées lorsqu'il est redémarré. Une soumission partielle est signalée lorsqu'elle est terminée."
         },
         "app.VGFsbHk.action.Zm9ybS1zdWJtaXNzaW9u.option.Zm9ybV9pZA.display_name": {
           "source": "Form ID",
@@ -2574,6 +2574,18 @@
         "app.VGFsbHk.action.Zm9ybS1zdWJtaXNzaW9u.option.Zm9ybV9pZA.desc": {
           "source": "The ID of the form to watch for new submissions",
           "message": "L'ID du formulaire à surveiller pour de nouvelles soumissions"
+        },
+        "app.VGFsbHk.action.Zm9ybS1zdWJtaXNzaW9u.option.aW5jbHVkZV9wYXJ0aWFs.display_name": {
+          "source": "Include partial submissions",
+          "message": "Inclure les soumissions partielles"
+        },
+        "app.VGFsbHk.action.Zm9ybS1zdWJtaXNzaW9u.option.aW5jbHVkZV9wYXJ0aWFs.short_desc": {
+          "source": "Also fire for submissions that are not completed",
+          "message": "Se déclencher aussi pour les soumissions non terminées"
+        },
+        "app.VGFsbHk.action.Zm9ybS1zdWJtaXNzaW9u.option.aW5jbHVkZV9wYXJ0aWFs.desc": {
+          "source": "If `True`, the trigger also fires when a partial submission is first seen, and again when it is completed. Tally saves partial submissions only for forms where this is turned on.",
+          "message": "Si la valeur est `True`, le déclencheur se déclenche aussi lorsqu'une soumission partielle apparaît pour la première fois, puis à nouveau lorsqu'elle est terminée. Tally n'enregistre les soumissions partielles que pour les formulaires où cette option est activée."
         },
         "app.VGFsbHk.action.Zm9ybS1zdWJtaXNzaW9u.option.cG9sbF9pbnRlcnZhbA.display_name": {
           "source": "Poll interval",

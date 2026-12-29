@@ -394,6 +394,7 @@ public class SwaggerTest inherits QUnit::Test {
         addTestCase("Test getTypeForReference/replaceTypeForReference", \testTypeForReference());
         addTestCase("Test typed array query parameters", \testArrayQueryParamElementTypes());
         addTestCase("Test Accept media ranges", \testAcceptMediaRange());
+        addTestCase("Test raw message bodies", \testRawMessageBodies());
 
         # Return for compatibility with test harness that checks return value.
         set_return_value(main());
@@ -458,6 +459,127 @@ public class SwaggerTest inherits QUnit::Test {
             });
     }
 
+
+    #! Binary data and text are sent as they are if the operation names no type that the module can write
+    testRawMessageBodies() {
+        code schema = SwaggerSchema sub (list<string> consumes, *string format, string type = "string") {
+            return new SwaggerSchema("", {
+                "swagger": "2.0",
+                "info": {"title": "test", "version": "1.0"},
+                "basePath": "/v2",
+                "paths": {
+                    "/file": {
+                        "put": {
+                            "consumes": consumes,
+                            "parameters": (
+                                {
+                                    "name": "content",
+                                    "in": "body",
+                                    "required": True,
+                                    "schema": {"type": type} + (format ? {"format": format} : {}),
+                                },
+                            ),
+                            "responses": {"200": {"description": "done"}},
+                        },
+                    },
+                },
+            });
+        };
+        # both ways of sending: the request of a REST client, and the body for a data provider
+        code send = hash<auto> sub (SwaggerSchema so, auto body, *softlist<string> types, *hash<auto> headers) {
+            hash<RestRequestClientInfo> info = so.processRequest("put", "/file", body, headers, types);
+            hash<auto> rv = {"body": info.body, "content": info.content};
+            if (!types && !headers) {
+                PathItemObject pio = so.paths.match("/file", "put");
+                hash<auto> hdr = {};
+                *data direct = pio.getOperation("put", "/file").getRequestBody(pio, body, \hdr);
+                assertEq(rv, {"body": direct, "content": hdr."Content-Type"}, "both ways");
+            }
+            return rv;
+        };
+        binary pdf = <255044462d00ff>;
+
+        SwaggerSchema so = schema((MimeTypePdf,), "binary");
+        assertEq({"body": pdf, "content": MimeTypePdf}, send(so, pdf));
+        assertEq({"body": binary(), "content": MimeTypePdf}, send(so, binary()), "empty data");
+        assertEq({"body": pdf, "content": MimeTypePdf}, send(so, pdf, MimeTypePdf), "requested type");
+        # the type of the request is used first
+        assertEq({"body": pdf, "content": "application/x-other"},
+            send(so, pdf, NOTHING, {"Content-Type": "application/x-other"}));
+        # a type that the operation does not have; an empty body is not sent then
+        assertThrows("SERIALIZATION-ERROR", "image/png", \so.processRequest(), ("put", "/file", pdf, NOTHING,
+            "image/png"));
+        assertEq({"body": NOTHING, "content": NOTHING}, send(so, binary(), "image/png"));
+
+        # a server gets the data as it was sent
+        hash<auto> hdr = {"content-type": MimeTypePdf};
+        assertEq(pdf, so.parseRequest("put", "/v2/file", pdf, \hdr).body);
+
+        # the first one of several types
+        assertEq({"body": pdf, "content": "image/png"}, send(schema(("image/png", "image/jpeg"), "binary"), pdf));
+        assertEq({"body": pdf, "content": "image/jpeg"}, send(schema(("image/*", "image/jpeg"), "binary"), pdf));
+
+        # the type of the request, if the operation has it; there is only one header in the end
+        so = schema(("image/png", "image/jpeg"), "binary");
+        foreach hash<auto> i in (
+            {"given": {"Content-Type": "image/jpeg"}, "sent": {"Content-Type": "image/jpeg"}},
+            {"given": {"content-type": "Image/JPEG; a=b"}, "sent": {"content-type": "Image/JPEG; a=b"}},
+            {"given": {"content-type": "image/gif"}, "sent": {"Content-Type": "image/png"}},
+            {"given": {"Accept": "text/plain"}, "sent": {"Accept": "text/plain", "Content-Type": "image/png"}},
+        ) {
+            PathItemObject pio = so.paths.match("/file", "put");
+            hash<auto> headers = i.given;
+            assertEq(pdf, pio.getOperation("put", "/file").getRequestBody(pio, pdf, \headers));
+            assertEq(i.sent, headers, sprintf("%y", i.given));
+        }
+        # text is not sent with a type for binary data
+        so = schema(("image/png", "text/csv"));
+        {
+            PathItemObject pio = so.paths.match("/file", "put");
+            hash<auto> headers = {"Content-Type": "image/png"};
+            assertEq("a", pio.getOperation("put", "/file").getRequestBody(pio, "a", \headers));
+            assertEq({"Content-Type": "text/csv"}, headers);
+        }
+
+        # text
+        so = schema(("text/plain",));
+        assertEq({"body": "a", "content": "text/plain"}, send(so, "a"));
+        assertEq({"body": "", "content": "text/plain"}, send(so, ""));
+        assertEq({"body": "", "content": "text/plain"}, send(so, "", (MimeTypeJson, "text/plain")));
+        assertEq({"body": NOTHING, "content": NOTHING}, send(so, "", MimeTypeJson));
+        assertThrows("SERIALIZATION-ERROR", "json", \so.processRequest(), ("put", "/file", "a", NOTHING, MimeTypeJson));
+        assertEq({"body": "a", "content": "text/csv"}, send(schema((MimeTypePdf, "text/csv")), "a"));
+
+        # a type that the module can write is used first, as before
+        foreach list<string> types in ((MimeTypeJson, "text/plain"), ("text/plain", MimeTypeJson)) {
+            assertEq({"body": "\"a\"", "content": MimeTypeJson}, send(schema(types), "a"));
+        }
+        foreach list<string> types in ((MimeTypeJson, MimeTypePdf), (MimeTypePdf, MimeTypeJson)) {
+            so = schema(types, NOTHING, "object");
+            assertEq({"body": "{\"a\":1}", "content": MimeTypeJson}, send(so, {"a": 1}));
+            assertEq({"body": NOTHING, "content": NOTHING}, {
+                "body": so.processRequest("put", "/file", {}).body,
+                "content": so.processRequest("put", "/file", {}).content,
+            }, "an empty hash is not sent by processRequest()");
+        }
+
+        # other data for a type that the module cannot write
+        foreach hash<auto> i in (
+            {"type": "object", "body": {"a": 1}},
+            {"type": "integer", "body": 1},
+            {"type": "string", "body": "a"},
+        ) {
+            so = schema((MimeTypePdf,), NOTHING, i.type);
+            assertThrows("SERIALIZATION-ERROR", "application/pdf", \so.processRequest(), ("put", "/file", i.body));
+            PathItemObject pio = so.paths.match("/file", "put");
+            assertThrows("SERIALIZATION-ERROR", "application/pdf", sub () {
+                hash<auto> headers = {};
+                pio.getOperation("put", "/file").getRequestBody(pio, i.body, \headers);
+            });
+        }
+        so = schema(("image/*",), "binary");
+        assertThrows("SERIALIZATION-ERROR", "image", \so.processRequest(), ("put", "/file", pdf));
+    }
 
     #! qore#6603: a media range of the Accept header is matched as a media range (RFC 9110 section 12.5.1), never
     #! as a regular expression

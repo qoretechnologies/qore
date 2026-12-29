@@ -5809,6 +5809,10 @@ DLLLOCAL void qore_set_last_exception_host_origin(ExceptionSink& xsink, bool hos
 //! a store that raises it again in another thread scrubs it there, for the code that receives it (qore#9181)
 DLLLOCAL QoreHashNode* qore_exception_take_raw_info(ExceptionSink& xsink);
 
+//! raises an exception whose code and description can have any type, as raiseExceptionArg() raises one with text; takes
+//! over the references of the values (qore#9945)
+DLLLOCAL void qore_raise_exception_values(ExceptionSink& xsink, QoreValue err, QoreValue desc, QoreValue arg);
+
 //! Returns true and sets \a pgm_id if an exception in \a xsink was raised by code that is sandboxed or acts for
 //! sandboxed code: the ID of the sandboxed Program of the first such exception, or 0 (qore#7139)
 DLLLOCAL bool qore_exception_sandboxed_origin(const ExceptionSink& xsink, qore_program_id_t& pgm_id);
@@ -8683,6 +8687,16 @@ public:
             takeModuleThreadCount(rv);
         }
         return rv;
+    }
+
+    //! Hands the thread count that set() took over to the caller as takeThreadCount() does, but takes none
+    /** If set() entered a Program with module lifetime without its thread count, no count is taken: such a Program is
+        deleted only by the module cleanup, not by code (qore#9890)
+
+        @return the Program entered, with no Program if set() took no thread count
+    */
+    DLLLOCAL QoreReferenceProgramEntry takeCountedEntry() {
+        return thread_count_incremented ? takeThreadCount() : QoreReferenceProgramEntry();
     }
 
     //! Returns true if set() raised an exception: the thread did not enter the Program, or its entry or thread

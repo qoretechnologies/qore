@@ -55,7 +55,6 @@ public class Pop3ClientDataProviderBase inherits AbstractDataProvider {
                 "short_desc": "Use the STLS command after connecting with insecure connections",
                 "type": AbstractDataProviderTypeMap."bool",
                 "desc": "Use the `STLS` command after connecting with insecure connections",
-                "sensitive": True,
             },
             "token": <DataProviderOptionInfo>{
                 "display_name": "Authorization token",

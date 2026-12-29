@@ -35,6 +35,42 @@
           "source": "The Redis database number to select",
           "message": "選択する Redis データベース番号"
         },
+        "connection.UmVkaXNEYXRhUHJvdmlkZXI.scheme.UmVkaXNDb25uZWN0aW9u.option.bWF4X2FycmF5X2RlcHRo.desc": {
+          "source": "Maximum nesting depth for RESP arrays in server responses; 0 disables the limit",
+          "message": "サーバー応答に含まれる RESP 配列の最大の入れ子の深さ。0 で制限を無効にします"
+        },
+        "connection.UmVkaXNEYXRhUHJvdmlkZXI.scheme.UmVkaXNDb25uZWN0aW9u.option.bWF4X2FycmF5X2RlcHRo.display_name": {
+          "source": "Maximum array depth",
+          "message": "配列の最大の深さ"
+        },
+        "connection.UmVkaXNEYXRhUHJvdmlkZXI.scheme.UmVkaXNDb25uZWN0aW9u.option.bWF4X2FycmF5X2RlcHRo.short_desc": {
+          "source": "Maximum nesting depth for RESP arrays (0 = no limit)",
+          "message": "RESP 配列の最大の入れ子の深さ（0 = 制限なし）"
+        },
+        "connection.UmVkaXNEYXRhUHJvdmlkZXI.scheme.UmVkaXNDb25uZWN0aW9u.option.bWF4X2FycmF5X2VsZW1lbnRz.desc": {
+          "source": "Maximum total elements decoded in a RESP array response (with pipeline(), counts all answers of the pipeline together); 0 disables the limit",
+          "message": "RESP 配列応答でデコードされる要素の最大総数。pipeline() ではすべての応答が合算されます。0 で制限を無効にします"
+        },
+        "connection.UmVkaXNEYXRhUHJvdmlkZXI.scheme.UmVkaXNDb25uZWN0aW9u.option.bWF4X2FycmF5X2VsZW1lbnRz.display_name": {
+          "source": "Maximum array elements",
+          "message": "配列の最大要素数"
+        },
+        "connection.UmVkaXNEYXRhUHJvdmlkZXI.scheme.UmVkaXNDb25uZWN0aW9u.option.bWF4X2FycmF5X2VsZW1lbnRz.short_desc": {
+          "source": "Maximum total elements in a RESP array response (0 = no limit)",
+          "message": "RESP 配列応答の要素の最大総数（0 = 制限なし）"
+        },
+        "connection.UmVkaXNEYXRhUHJvdmlkZXI.scheme.UmVkaXNDb25uZWN0aW9u.option.bWF4X3Jlc3BvbnNlX3NpemU.desc": {
+          "source": "Maximum size in bytes of a Redis response (checked before reading stated bulk lengths and while reading lines; with pipeline(), counts all answers of the pipeline together); 0 disables the limit",
+          "message": "Redis 応答の最大サイズ（バイト単位）。長さが示されたデータを読み取る前と行の読み取り中に確認されます。pipeline() ではすべての応答が合算されます。0 で制限を無効にします"
+        },
+        "connection.UmVkaXNEYXRhUHJvdmlkZXI.scheme.UmVkaXNDb25uZWN0aW9u.option.bWF4X3Jlc3BvbnNlX3NpemU.display_name": {
+          "source": "Maximum response size",
+          "message": "最大応答サイズ"
+        },
+        "connection.UmVkaXNEYXRhUHJvdmlkZXI.scheme.UmVkaXNDb25uZWN0aW9u.option.bWF4X3Jlc3BvbnNlX3NpemU.short_desc": {
+          "source": "Maximum response size in bytes (0 = no limit)",
+          "message": "応答の最大サイズ（バイト単位、0 = 制限なし）"
+        },
         "connection.UmVkaXNEYXRhUHJvdmlkZXI.scheme.UmVkaXNDb25uZWN0aW9u.option.cGFzc3dvcmQ.desc": {
           "source": "The password for authentication; only used if no password is set in the URL",
           "message": "認証用のパスワード；URL にパスワードが設定されていない場合にのみ使用"

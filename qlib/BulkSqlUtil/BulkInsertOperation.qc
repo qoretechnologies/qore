@@ -244,7 +244,7 @@ inserter.setRowCode(rowcode);
                     stmt.execArgs(t.transformBulkBindArgs(hbuf + cval + static_ret_expr));
                     rh = stmt.getOutput();
                 } else {
-                    softlist args = (hbuf + cval + static_ret_expr).values();
+                    list<auto> args = t.getRowBindArgs(hbuf + cval + static_ret_expr);
                     int size = 0;
                     foreach auto arg in (args) {
                         if (arg.typeCode() == NT_LIST) {

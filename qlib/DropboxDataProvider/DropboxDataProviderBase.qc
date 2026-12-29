@@ -63,6 +63,7 @@ public class DropboxDataProviderBase inherits DataProvider::AbstractDataProvider
                 }),
                 "desc": "Options to the `DropboxRestClientIo` constructor; only used if a REST client object is "
                     "created for a call",
+                "sensitive_entries": SensitiveOptionEntries::ClientOptionEntries,
             },
         };
 

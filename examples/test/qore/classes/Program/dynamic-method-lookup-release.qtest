@@ -240,6 +240,15 @@ public class DynamicMethodLookupReleaseTest inherits QUnit::Test {
 
     adoptedCallLastReferenceTest() {
 %ifdef QoreDebug
+        # A miss must also complete with the first lookup's entry (qore#10162).
+        {
+            Program p = target();
+            object o = p.callFunction("mk_target");
+            hash<auto> rv = callDeletingAtLookup(p, auto sub (object obj) { return obj.className(); }, o);
+            assertEq(NOTHING, rv.err, "first pseudo-method call");
+            assertEq("Target", rv.value);
+            checkDeleted(rv, p, o, "pseudo-method");
+        }
         # a call that adopts the lookup entry runs the method in the Program, whose deletion is completed when the call
         # leaves it; the dispatch entry releases the last reference to the Program after the call
         list<list<auto>> cases = (

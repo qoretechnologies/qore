@@ -50,6 +50,7 @@ public class BaseLinkerDataProviderBase inherits DataProvider::AbstractDataProvi
                 "type": AbstractDataProviderType::get(AutoHashType),
                 "desc": "Options for creating a `BaseLinkerRestClientIo` object when one is not "
                     "supplied directly (must include `apikey`).",
+                "sensitive_entries": SensitiveOptionEntries::ClientOptionEntries,
             },
         };
     }

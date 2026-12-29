@@ -223,7 +223,7 @@ public class GrokReasoningConfigDataType inherits HashDataType {
                 "display_name": "Effort",
                 "short_desc": "How much reasoning effort the model should use",
                 "desc": "Controls how much time the model spends thinking. Only supported by reasoning-capable "
-                    "models (e.g., `grok-3-mini`)",
+                    "models (e.g., `grok-4.3`)",
                 "type": AbstractDataProviderTypeMap."*string",
                 "allowed_values": (
                     <AllowedValueInfo>{
@@ -784,7 +784,7 @@ public class GrokResponseCreateRequestType inherits HashDataType {
             "model": {
                 "display_name": "Model ID",
                 "short_desc": "Model to use for the response",
-                "desc": "Model to use for the response (e.g., `grok-3`, `grok-4`)",
+                "desc": "Model to use for the response (e.g., `grok-4.3`, `grok-4.7`)",
                 "type": AbstractDataProviderTypeMap."string",
                 "attr": {
                     "ref_data": "models",
@@ -840,7 +840,7 @@ public class GrokResponseCreateRequestType inherits HashDataType {
                 "display_name": "Reasoning",
                 "short_desc": "Reasoning configuration",
                 "desc": "Reasoning configuration with effort level and summary type. Only supported by "
-                    "reasoning-capable models (e.g., `grok-3-mini`)",
+                    "reasoning-capable models (e.g., `grok-4.3`)",
                 "type": new GrokReasoningConfigDataType(AutoHashOrNothingType),
             },
             "stream": {

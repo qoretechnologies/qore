@@ -31,7 +31,7 @@
 # enable all warnings
 
 %requires(reexport) ConnectionProvider >= 3.1
-%requires(reexport) DataProvider >= 3.27
+%requires(reexport) DataProvider >= 3.67
 %requires Logger >= 1.7
 %requires(reexport) RestClientIo
 

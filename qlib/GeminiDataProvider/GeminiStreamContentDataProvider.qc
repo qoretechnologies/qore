@@ -106,7 +106,7 @@ public class GeminiStreamContentDataProvider inherits GeminiDataProviderBase, Da
             # the example data is requested once, without retries
             hash<auto> resp = DataProviderRetryUtil::runWithoutRetries(hash<auto> sub () {
                 return doRestCommand("POST",
-                    GeminiDataProviderBase::buildModelPath("gemini-2.5-flash", "generateContent"), req).body;
+                    GeminiDataProviderBase::buildModelPath("gemini-3.5-flash-lite", "generateContent"), req).body;
             });
             if (resp.candidates) {
                 return resp;
@@ -133,7 +133,7 @@ public class GeminiStreamContentDataProvider inherits GeminiDataProviderBase, Da
                 "candidatesTokenCount": 10,
                 "totalTokenCount": 15,
             },
-            "modelVersion": "gemini-2.5-flash",
+            "modelVersion": "gemini-3.5-flash-lite",
         };
     }
 

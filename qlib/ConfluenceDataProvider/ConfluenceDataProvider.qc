@@ -69,6 +69,7 @@ public class ConfluenceDataProvider inherits RestSchemaActions::RestSchemaAction
                 "type": AbstractDataProviderType::get(AutoHashType),
                 "desc": "Options for the `ConfluenceRestClientIo` constructor; only used when a client is "
                     "created for a call",
+                "sensitive_entries": SensitiveOptionEntries::ClientOptionEntries,
             },
             "token": <DataProviderOptionInfo>{
                 "display_name": "Access token",

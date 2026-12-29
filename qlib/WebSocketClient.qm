@@ -35,7 +35,7 @@
 %requires(reexport) WebSocketUtil >= 1.6
 %requires Util >= 1.0
 %requires(reexport) ConnectionProvider >= 3.26
-%requires(reexport) DataProvider >= 3.27
+%requires(reexport) DataProvider >= 3.67
 %requires(reexport) Logger >= 1.12
 %requires AsyncSocketIo
 %requires ProducerClose
@@ -50,7 +50,7 @@
 module WebSocketClient {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
-    version = "2.20";
+    version = "2.21";
     desc = "user module for providing client support for the WebSocket protocol";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -455,6 +455,13 @@ foreach hash<DataProviderDebugInfo> debug in (info) {
 */
 /** @page websocketclient_relnotes WebSocketClient Module Release History
 
+
+    @section wsc_v2_21 v2.21
+    - the \c headers option of the data provider declares which of its entries are sensitive (see
+      @ref dataprovider_sensitive_entries), and the \c proxy option is sensitive, as the URL can have a password
+    - exposed \c max_message_size as a connection option on
+      @ref WebSocketClient::WebSocketConnectionObject "WebSocketConnectionObject"
+      (<a href="https://github.com/qoretechnologies/qore/issues/10301">issue 10301</a>)
 
     @section wsc_v2_20 v2.20
     - JSON messages are read with at most 224 nesting levels, as \c json_peer_parse_options() of the json module
@@ -8965,6 +8972,15 @@ public class WebSocketConnectionObject inherits ConnectionProvider::AbstractConn
                         "AsyncSocketIoController, and False is ignored",
                     "default_value": True,
                 },
+                "max_message_size": <ConnectionOptionInfo>{
+                    "display_name": "Maximum message size",
+                    "short_desc": "Maximum incoming WebSocket message size in bytes",
+                    "type": "int",
+                    "desc": "Maximum incoming WebSocket message size in bytes on HTTP/1.1, HTTP/2, and HTTP/3, also "
+                        "applied to the decompressed payload with `permessage-deflate`; `0` (default) uses the "
+                        "built-in 16 MiB frame limit and the extension's decompression limit",
+                    "default_value": 0,
+                },
             },
         });
     }
@@ -8984,6 +9000,7 @@ public class WebSocketConnectionObject inherits ConnectionProvider::AbstractConn
             : AbstractConnectionWithInfo(name, description, url, attributes, options) {
         # a CA file that holds a private key or no PEM certificate is refused here (qore#9124)
         AbstractConnection::checkCaFileOption(opts.ssl_ca_file);
+        checkMaxMessageSizeOption();
     }
 
     #! creates the WebSocketConnectionObject connection object
@@ -9007,6 +9024,15 @@ public class WebSocketConnectionObject inherits ConnectionProvider::AbstractConn
     constructor(hash<auto> config, *hash<auto> attr) : AbstractConnectionWithInfo(config, attr) {
         # a CA file that holds a private key or no PEM certificate is refused here (qore#9124)
         AbstractConnection::checkCaFileOption(opts.ssl_ca_file);
+        checkMaxMessageSizeOption();
+    }
+
+    #! Validates the \c max_message_size connection option
+    private checkMaxMessageSizeOption() {
+        if (exists opts.max_message_size && opts.max_message_size < 0) {
+            throw "CONNECTION-OPTION-ERROR", sprintf("connection %y: max_message_size option must not be negative; "
+                "got %d", name, opts.max_message_size);
+        }
     }
 
     #! returns \c "ws"
@@ -9045,11 +9071,19 @@ public class WebSocketConnectionObject inherits ConnectionProvider::AbstractConn
 
         @return a socket poll operation object that will allow the connection goal to be reached with polling
 
+        @throw APP-SANDBOX-ACCESS-DENIED the caller is sandboxed, and the connection's module registers an app with
+        I/O that the sandbox does not control; see
+        @ref ConnectionProvider::AbstractConnection::checkSandboxAccess() "AbstractConnection::checkSandboxAccess()"
+
         @see supportsPollingApi()
 
         @since WebSocketClient 2.4
     */
     Qore::AbstractPollOperation startPollConnect(*Logger::LoggerInterface logger) {
+        # the common path is one call: only a sandboxed caller is checked
+        if (SandboxManager::isRestricted()) {
+            checkSandboxAccess(True);
+        }
         # the ping is made from the connection's members, which restricted code that was lent the connection can
         # change: for such code, from a private copy with its creator's target (qore#7327)
         WebSocketConnectionObject src = cast<WebSocketConnectionObject>(getLentTargetSource());
@@ -9314,6 +9348,7 @@ public class WebSocketClientDataProviderBase inherits DataProvider::AbstractData
                 "short_desc": "HTTP headers to send in the request",
                 "type": AbstractDataProviderTypeMap."hash",
                 "desc": "HTTP headers to add in the initial connection request",
+                "sensitive_entries": SensitiveOptionEntries::HttpHeaderEntries,
             },
             "http_version": <DataProviderOptionInfo>{
                 "display_name": "HTTP version",
@@ -9371,6 +9406,7 @@ public class WebSocketClientDataProviderBase inherits DataProvider::AbstractData
                 "short_desc": "The HTTP proxy to use",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "The proxy URL to use",
+                "sensitive": True,
             },
             "reconnect": <DataProviderOptionInfo>{
                 "display_name": "Reconnect?",

@@ -38,7 +38,7 @@
 module WebSocketHandler {
     # the module arms heartbeat and idle timers for its own streams (see design/user-functional-domains.md)
     domains = "THREAD_CONTROL";
-    version = "2.23";
+    version = "2.24";
     desc = "User module for providing WebSocket server services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -138,6 +138,10 @@ printf("HTTP/3 WebSocket server listening on port 8443\n");
     See @subpage websockethandler_relnotes "WebSocketHandler Release History" for the changes in each version.
 */
 /** @page websockethandler_relnotes WebSocketHandler Release History
+
+    @section websockethandler_v2_24 Version 2.24
+    - the internal cleanup that takes a lock also completes in a thread that is canceled
+      (<a href="https://github.com/qoretechnologies/qore/issues/10170">issue 10170</a>)
 
     @section websockethandler_v2_23 Version 2.23
     - while the code of a connection is busy, the server receives only a bounded amount from the client, whose sending
@@ -3379,12 +3383,12 @@ class WebSocketStreamProcessor {
                 return;
             }
         }
-        on_exit {
+        on_exit defer_thread_cancel(sub () {
             AutoLock al(notify_lock);
             processing = False;
             left = pending_cleanup_work;
             pending_cleanup_work = ();
-        }
+        });
         markClosedOnce();
     }
 
@@ -6136,11 +6140,11 @@ handler.setCloseTimeout(2s);
             # Safety net: clean up any pending extension data for this connection
             remove pending_extensions{cid};
         }
-        on_exit {
+        on_exit defer_thread_cancel(sub () {
             rwl_pin.writeLock();
             on_exit rwl_pin.writeUnlock();
             remove ending{cid};
-        }
+        });
         try {
             # a connection that the application has deleted has no hooks
             if (!WebSocketConnection::isDeleted(wsc)) {
@@ -6616,19 +6620,21 @@ WebSocketHandler handler(NOTHING, {"max_queue_bytes": 16 * 1024 * 1024});
 
     #! Removes a broadcast that no longer waits for the client of the connection
     private:internal removeWaitingBroadcast(string key, int id) {
-        Mutex broadcast_lock_pin = broadcast_lock;
-        AutoLock al(broadcast_lock_pin);
-        *list<int> ids = waiting_broadcasts{key};
-        if (!ids) {
-            return;
-        }
-        ids = select ids, $1 != id;
-        if (ids) {
-            waiting_broadcasts{key} = ids;
-        } else {
-            remove waiting_broadcasts{key};
-        }
-        broadcast_cond.broadcast();
+        defer_thread_cancel(sub () {
+            Mutex broadcast_lock_pin = broadcast_lock;
+            AutoLock al(broadcast_lock_pin);
+            *list<int> ids = waiting_broadcasts{key};
+            if (!ids) {
+                return;
+            }
+            ids = select ids, $1 != id;
+            if (ids) {
+                waiting_broadcasts{key} = ids;
+            } else {
+                remove waiting_broadcasts{key};
+            }
+            broadcast_cond.broadcast();
+        });
     }
 
     #! Removes what a broadcast that ended early left behind

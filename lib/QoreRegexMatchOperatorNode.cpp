@@ -72,7 +72,7 @@ int QoreRegexMatchOperatorNode::parseInitIntern(const char *name, QoreValue& val
 
     // see if the left-hand arguments is a constant, then eval immediately and substitute this node with the result
     if (!err && exp.isValue()) {
-        SimpleRefHolder<QoreRegexMatchOperatorNode> del(this);
+        ParseNodeReplaceHolder del(this, val);
         ParseExceptionSink xsink;
         ValueEvalOptimizedRefHolder v(this, *xsink);
         QoreValue result = v.takeReferencedValue();

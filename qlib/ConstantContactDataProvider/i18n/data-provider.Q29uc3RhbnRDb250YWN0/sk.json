@@ -840,8 +840,8 @@
           "message": "Aktualizovať existujúci kontakt"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.desc": {
-          "source": "Update an existing contact in Constant Contact.\n\n**Important**: This uses PUT semantics (full replace). Any fields not included in the request will be cleared to their default values. Include all fields you want to preserve",
-          "message": "Aktualizovať existujúci kontakt v službe Constant Contact.\n\n**Dôležité**: Používa sémantiku PUT (úplné nahradenie). Všetky polia nezahrnuté v požiadavke budú obnovené na predvolené hodnoty. Zahrňte všetky polia, ktoré chcete zachovať"
+          "source": "Update an existing contact in Constant Contact.\n\nFields that are left out keep their values, and a field that is filled in as empty is emptied. The contact is read first and then sent back with the changes, so a change that is made to it between the two requests can be lost",
+          "message": "Aktualizovať existujúci kontakt v službe Constant Contact.\n\nPolia, ktoré nevyplníte, si ponechajú svoje hodnoty, a pole vyplnené ako prázdne sa vyprázdni. Kontakt sa najprv načíta a potom sa odošle späť so zmenami, takže zmena vykonaná medzi oboma požiadavkami sa môže stratiť"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.Y29udGFjdF9pZA.display_name": {
           "source": "Contact ID",
@@ -1024,8 +1024,8 @@
           "message": "Zdroj aktualizácie kontaktu"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.dXBkYXRlX3NvdXJjZQ.desc": {
-          "source": "The source of the contact update",
-          "message": "Zdroj aktualizácie kontaktu"
+          "source": "The source of the contact update; `Account` if it is left out",
+          "message": "Zdroj aktualizácie kontaktu; ak nie je vyplnený, použije sa `Account`"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.dXBkYXRlX3NvdXJjZQ.allowed-value.c3RyaW5nOkFjY291bnQ.display_name": {
           "source": "Account",
@@ -1076,8 +1076,8 @@
           "message": "Mesiac narodenia (1-12)"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.YmlydGhkYXlfbW9udGg.desc": {
-          "source": "The birthday month of the contact (`1`-`12`)",
-          "message": "Mesiac narodenia kontaktu (`1`-`12`)"
+          "source": "The birthday month of the contact (`1`-`12`); `0` empties the birthday",
+          "message": "Mesiac narodenia kontaktu (`1`-`12`); `0` narodeniny vyprázdni"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.YmlydGhkYXlfZGF5.display_name": {
           "source": "Birthday day",
@@ -1088,8 +1088,8 @@
           "message": "Deň narodenia (1-31)"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.YmlydGhkYXlfZGF5.desc": {
-          "source": "The birthday day of the contact (`1`-`31`)",
-          "message": "Deň narodenia kontaktu (`1`-`31`)"
+          "source": "The birthday day of the contact (`1`-`31`); `0` empties the birthday",
+          "message": "Deň narodenia kontaktu (`1`-`31`); `0` narodeniny vyprázdni"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.YW5uaXZlcnNhcnk.display_name": {
           "source": "Anniversary",

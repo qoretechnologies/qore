@@ -41,6 +41,7 @@ public class GoogleApiParentDataProvider inherits GoogleDataProviderBase {
                 "type": AbstractDataProviderTypeMap."*hash",
                 "desc": "Options to the `GoogleRestClientIo` constructor; only used if a `GoogleRestClientIo` object "
                     "is created for a call",
+                "sensitive_entries": SensitiveOptionEntries::ClientOptionEntries,
             },
             "oauth2_client_id": <DataProviderOptionInfo>{
                 "display_name": "OAuth2 client ID",

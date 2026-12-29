@@ -39,6 +39,7 @@
 #include "qore/intern/WeakHashReferenceNode.h"
 #include "qore/intern/WeakListReferenceNode.h"
 
+#include <exception>
 #include <type_traits>
 #include <typeinfo>
 
@@ -52,6 +53,44 @@ struct QoreParseContext;
 */
 DLLLOCAL extern thread_local constinit const AbstractQoreNode* qore_parse_init_entry;
 #endif
+
+class ParseNode;
+
+//! Releases an expression that parse initialization replaces with another node or value
+/** The function that replaces the expression takes over the reference that the value holds.  If a C++ exception leaves
+    the function before the value was replaced (such as std::bad_alloc in the evaluation of a constant expression), the
+    value still holds the expression and its reference: it is not released here then (qore#9202).
+*/
+class ParseNodeReplaceHolder {
+public:
+    //! for a function whose caller stores the replacement: the expression is kept if an exception leaves the function
+    DLLLOCAL explicit ParseNodeReplaceHolder(AbstractQoreNode* node) : node(node) {
+    }
+
+    //! \a val holds \a node until it is replaced
+    DLLLOCAL ParseNodeReplaceHolder(AbstractQoreNode* node, const QoreValue& val) : node(node), val(&val) {
+    }
+
+    DLLLOCAL ~ParseNodeReplaceHolder() {
+        if (node && (std::uncaught_exceptions() == exceptions || (val && val->getInternalNode() != node))) {
+            node->deref(nullptr);
+        }
+    }
+
+    ParseNodeReplaceHolder(const ParseNodeReplaceHolder&) = delete;
+    ParseNodeReplaceHolder& operator=(const ParseNodeReplaceHolder&) = delete;
+
+    //! the value keeps the expression
+    DLLLOCAL void release() {
+        node = nullptr;
+    }
+
+private:
+    AbstractQoreNode* node;
+    const QoreValue* val = nullptr;
+    //! the exceptions in flight when the holder was made
+    int exceptions = std::uncaught_exceptions();
+};
 
 class ParseNode : public SimpleQoreNode {
 public:

@@ -414,6 +414,9 @@ def unchecked_connections(scanned):
 # the functions whose code may name a private key label or call SSLPrivateKey::hasPemPrivateKey(): {path: {function:
 # reason}}
 PRIVATE_KEY_CODE_ALLOWED = {
+    "DataProvider/SensitiveOptionEntries.qc": {
+        "sensitive_text_has_private_key": "hides an option value with a private key block, also one that is cut off",
+    },
     "HttpClientIo/HttpClientIo.qm": {
         "http_client_ca_data_has_private_key": "the one rule of every CA certificate option (qore#9124)",
     },

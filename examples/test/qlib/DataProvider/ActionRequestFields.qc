@@ -367,9 +367,6 @@ class ActionRequestFieldsBase inherits QUnit::Test {
                 "watch-datasources": ("poll_interval",),
                 "watch-projects": ("poll_interval",),
             },
-            "Tally": {
-                "form-submission": ("poll_interval",),
-            },
             "UnstructuredIo": {
                 "job-finished": ("workflow_id", "poll_interval", "start_date"),
             },

@@ -58,7 +58,7 @@ module QoreRepl {
     # its caller only as the constructor declares the domain itself; never otherwise a Program, Expression or
     # ProgramControl that a caller gives (the proxy check of qore#9125 guards that)
     domains = "EMBEDDED_LOGIC";
-    version = "1.6";
+    version = "1.7";
     desc = "Qore REPL (Read-Eval-Print Loop) module";
     author = "Qore Technologies, s.r.o.";
     url = "https://qoretechnologies.com";
@@ -385,6 +385,10 @@ server.waitStop();
     @endcode
 
     @section qorerepl_relnotes Release Notes
+
+    @subsection qorerepl_v1_7 v1.7
+    - the internal cleanup that takes a lock also completes in a thread that is canceled
+      (<a href="https://github.com/qoretechnologies/qore/issues/10170">issue 10170</a>)
 
     @subsection qorerepl_v1_6 v1.6
     - JSON messages of a WebSocket client are read with at most 224 nesting levels, as \c json_peer_parse_options() of

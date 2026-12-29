@@ -43,6 +43,7 @@ public class SystemeIoDataProviderBase inherits DataProvider::AbstractDataProvid
                 "type": AbstractDataProviderType::get(AutoHashType),
                 "desc": "Options for creating a SystemeIoRestClientIo object if one is not "
                     "provided directly",
+                "sensitive_entries": SensitiveOptionEntries::ClientOptionEntries,
             },
         };
     }

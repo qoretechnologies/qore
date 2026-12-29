@@ -47,6 +47,7 @@ public class UnbounceDataProviderBase inherits DataProvider::AbstractDataProvide
                 }),
                 "desc": "Options for creating a RestClientIo object if one is not provided "
                     "directly",
+                "sensitive_entries": SensitiveOptionEntries::ClientOptionEntries,
             },
         };
     }

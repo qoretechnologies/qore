@@ -91,6 +91,10 @@ public class RedisDataProvider inherits RedisDataProviderBase {
     }
 
     #! Creates the object from constructor options
+    /** @note A provider created from a URL option uses the default (unlimited) response limits; pass a configured
+        @ref RedisClient or create the provider from a @ref RedisConnection to enforce \c max_response_size,
+        \c max_array_depth, or \c max_array_elements.
+    */
     constructor(*hash<auto> options) {
         *hash<auto> copts = checkOptions("CONSTRUCTOR-ERROR", ConstructorOptions, options);
         redis = RedisDataProvider::getRedisClient(copts);

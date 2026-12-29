@@ -39,7 +39,7 @@
 %requires json
 
 module VertexAiRestClient {
-    version = "1.5";
+    version = "1.6";
     desc = "REST client and LLM provider for Google Vertex AI — Gemini-on-Vertex "
         "via regional, multi-region, or global endpoints with service-account/ADC auth";
     author = "Qore Technologies, s.r.o.";
@@ -129,7 +129,7 @@ POST https://{region}-aiplatform.googleapis.com/v1/projects/{project}/locations/
     @ref VertexAiLlmProvider uses the following options:
 
     - \c model (required): the Gemini publisher model name
-      (e.g. \c "gemini-2.0-flash", \c "gemini-2.5-pro")
+      (e.g. \c "gemini-3.5-flash-lite", \c "gemini-3.8-flash")
     - \c provider_options.gcp_project_id (required)
     - \c provider_options.gcp_region (optional): default \c "us-central1"
     - \c provider_options.gcp_sa_json (optional): the text of the key file; \c gcp_sa_json_path is then ignored
@@ -147,10 +147,10 @@ POST https://{region}-aiplatform.googleapis.com/v1/projects/{project}/locations/
 %requires VertexAiRestClient
 
 VertexAiLlmProvider p(<LlmBackendConfig>{
-    "model": "gemini-2.0-flash",
+    "model": "gemini-3.5-flash-lite",
     "provider_options": {
         "gcp_project_id": "my-project",
-        "gcp_region": "us-central1",
+        "gcp_region": "us",
         "gcp_sa_json_path": "/etc/gcp/sa.json",
     },
 });
@@ -215,6 +215,21 @@ provider.deleteCachedContent(cache.name);
     opt-out, a pinned certificate or a client certificate (see @ref gcpauthintro "GcpAuth").
 
     @section vertexairestclientrelnotes Release Notes
+
+    @subsection vertexairestclient_v1_6 VertexAiRestClient v1.6
+    - the default chat model is \c "gemini-3.5-flash-lite", also of the \c chat-model connection option; Google has shut
+      down the former default, \c "gemini-2.0-flash", and names this one as the replacement:
+      - Google serves it only in the locations \c global, \c us, and \c eu.  The default region is still
+        \c "us-central1", because it decides where the data is processed: a connection has to name one of these
+        locations as its \c gcp_region for a chat with this model
+      - existing connections move to the new model by themselves: a connection to Google's own servers that was saved
+        with \c "gemini-2.0-flash", \c "gemini-2.0-flash-lite", \c "gemini-2.5-flash", or \c "gemini-2.5-flash-lite"
+        as its chat model uses the new default model instead, and one with \c "gemini-2.5-pro" uses
+        \c "gemini-3.8-flash"; Google has shut down all of these.  The region stays as it is, and a location that
+        \c gcp_model_locations names for the former model also holds for the new one.  Any other model of a
+        connection is used as before, and so is a model that a request names
+      - the new default model thinks at the level \c MINIMAL unless the request says otherwise.  A reasoning token
+        budget of zero selects the level \c LOW for it, and the LLM provider sends no temperature to it
 
     @subsection vertexairestclient_v1_5 VertexAiRestClient v1.5
     - a \c vertex-ai connection uses HTTPS
@@ -298,12 +313,12 @@ public *string sub getServiceAccountKey(*hash<auto> opts) {
 
     @par Example
     @code{.py}
-# a private endpoint in europe-west4, with one model pinned to that region
+# a private endpoint in the location "eu", with one model pinned to it
 hash<string, string> locations = VertexAiRestClient::checkLocationOptions({
-    "gcp_region": "europe-west4",
-    "gcp_endpoint_location": "europe-west4",
-    "gcp_model_locations": {"gemini-2.5-pro": "europe-west4"},
-}, "europe-west4");
+    "gcp_region": "eu",
+    "gcp_endpoint_location": "eu",
+    "gcp_model_locations": {"gemini-3.8-flash": "eu"},
+}, "eu");
     @endcode
 
     @since VertexAiRestClient 1.0
@@ -473,16 +488,20 @@ public class VertexAiRestConnection inherits RestClient::RestConnection {
                         "selected for chat.\n\n"
                         "Chat models are a separate family from embedding models and cannot "
                         "be used interchangeably."
-                        "\n\nExample values: `gemini-2.0-flash` (the default), `gemini-2.5-pro`",
+                        "\n\nExample values: `gemini-3.5-flash-lite` (the default), `gemini-3.8-flash`.\n\n"
+                        "Google serves these models only in the locations `global`, `us`, and `eu`: a chat fails "
+                        "unless the GCP region of the connection is one of them",
                     "type": "string",
-                    "default_value": "gemini-2.0-flash",
+                    "default_value": VertexAiLlmProvider::DefaultModel,
                 },
                 "gcp_region": <ConnectionOptionInfo>{
                     "display_name": "GCP region",
                     "short_desc": "Vertex AI region",
                     "type": "string",
-                    "desc": "Vertex AI region (e.g. us-central1, europe-west4), "
-                        "multi-region (us or eu), or global location",
+                    "desc": "The location where Vertex AI processes the data: a region, such as `us-central1` or "
+                        "`europe-west4`, a multi-region (`us` or `eu`), or `global`.\n\n"
+                        "Google serves its current Gemini chat models only in `global`, `us`, and `eu`: a chat with "
+                        "one of them fails in any other region, also in the default one, `us-central1`",
                     "default_value": DefaultRegion,
                 },
                 "gcp_sa_json": <ConnectionOptionInfo>{
@@ -542,7 +561,7 @@ public class VertexAiRestConnection inherits RestClient::RestConnection {
                         "configured for it; use one connection per location.\n\nThis is not checked for **Make an API "
                         "call**, where you give the address yourself: the location in that address applies.\n\nExample "
                         "value: "
-                        "`{\"gemini-2.5-pro\": \"europe-west4\"}`",
+                        "`{\"gemini-3.8-flash\": \"eu\"}`",
                 },
             },
         });
@@ -593,6 +612,36 @@ public class VertexAiRestConnection inherits RestClient::RestConnection {
         }
         return create_object("VertexAiDataProvider::VertexAiDataProvider", (constructor_options ?? {}) + opts
             + {"restclient": getAsync()});
+    }
+
+    #! Checks the options and replaces a chat model that Google has ended
+    /** Connections are saved with the default values of their options, so a saved connection names a model also if
+        nobody chose it.  See @ref VertexAiLlmProvider::EndedChatModels for the models and their replacements.
+
+        Only connections to Google's own servers are changed; another server can have a model with such a name.
+
+        A location that \c gcp_model_locations names for the former model is also named for the new one, unless it has
+        one of its own: the model may have been listed so that the data of its requests stays in that location.
+
+        @param options the options of the connection
+        @param check_required whether options that are required must be there
+
+        @return the options to use, which are also the ones to save
+
+        @since VertexAiRestClient 1.6
+    */
+    private hash<auto> validateOptions(hash<auto> options, bool check_required = True) {
+        hash<auto> rv = RestConnection::validateOptions(options, check_required);
+        *string model = VertexAiLlmProvider::EndedChatModels{rv."chat-model" ?? ""};
+        if (model && urlh.host =~ /^([a-z0-9-]+-)?aiplatform(\.(us|eu)\.rep)?\.googleapis\.com$/i) {
+            auto locations = rv.gcp_model_locations;
+            # a value that is no hash is refused by the constructor
+            if (locations.typeCode() == NT_HASH && locations.hasKey(rv."chat-model") && !locations.hasKey(model)) {
+                rv.gcp_model_locations = locations + {model: locations{rv."chat-model"}};
+            }
+            rv."chat-model" = model;
+        }
+        return rv;
     }
 
     private hash<ConnectionSchemeInfo> getConnectionSchemeInfoImpl() {
@@ -712,7 +761,20 @@ final class VertexCredential {
 */
 public class VertexAiLlmProvider inherits GeminiBodyShape::AbstractGeminiModelProvider {
     public {
-        const DefaultModel = "gemini-2.0-flash";
+        const DefaultModel = "gemini-3.5-flash-lite";
+
+        #! Chat models that a saved connection can name and that Google has ended, with their replacements
+        /** From https://docs.cloud.google.com/vertex-ai/generative-ai/docs/learn/model-versions, read on 2026-12-28
+
+            @since VertexAiRestClient 1.6
+        */
+        const EndedChatModels = {
+            "gemini-2.0-flash": DefaultModel,
+            "gemini-2.0-flash-lite": DefaultModel,
+            "gemini-2.5-flash": DefaultModel,
+            "gemini-2.5-flash-lite": DefaultModel,
+            "gemini-2.5-pro": "gemini-3.8-flash",
+        };
     }
 
     private {

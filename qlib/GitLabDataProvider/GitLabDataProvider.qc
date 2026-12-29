@@ -81,6 +81,7 @@ public class GitLabDataProvider inherits RestSchemaActions::RestSchemaActionSetD
                 "type": AbstractDataProviderType::get(AutoHashType),
                 "desc": "Options for the `GitLabRestClientIo` constructor; only used when a client is "
                     "created for a call",
+                "sensitive_entries": SensitiveOptionEntries::ClientOptionEntries,
             },
             "token": <DataProviderOptionInfo>{
                 "display_name": "Access token",

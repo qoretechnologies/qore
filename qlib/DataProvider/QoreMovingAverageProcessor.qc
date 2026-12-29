@@ -60,10 +60,12 @@ public class QoreMovingAverageProcessor inherits AbstractAnalyticsProcessor {
         float ema_alpha = 0.2;
 
         #! Per-field EMA running state
-        hash<string, float> ema_state;
+        hash<string, float> ema_state = {};
+        hash<string, float> flushed_ema_state = {};
 
         #! Per-field flag for EMA initialization
-        hash<string, bool> ema_initialized;
+        hash<string, bool> ema_initialized = {};
+        hash<string, bool> flushed_ema_initialized = {};
     }
 
     private:internal {
@@ -198,6 +200,16 @@ public class QoreMovingAverageProcessor inherits AbstractAnalyticsProcessor {
     #! Returns the output type for analytics events
     AbstractDataProviderType getAnalyticsOutputType() {
         return new HashDeclDataType(TypedHash::forName("DataProvider::MovingAverageEventInfo"));
+    }
+
+    private saveRunningStateImpl() {
+        flushed_ema_state = ema_state;
+        flushed_ema_initialized = ema_initialized;
+    }
+
+    private restoreRunningStateImpl() {
+        ema_state = flushed_ema_state;
+        ema_initialized = flushed_ema_initialized;
     }
 }
 }

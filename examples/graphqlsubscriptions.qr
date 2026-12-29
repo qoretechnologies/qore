@@ -39,11 +39,11 @@ const Resolvers = {
             GraphQLEventQueue events();
             # the producer runs independently of the consuming (stream) thread
             background sub () {
+                # ends the stream, also after an exception; the client receives a "complete" message
+                on_exit events.complete();
                 for (int i = 1; i <= NumTicks; ++i) {
                     events.post(i);
                 }
-                # end the stream; the client receives a "complete" message
-                events.complete();
             }();
             return events;
         },
@@ -55,29 +55,44 @@ GraphQLExecutor executor(new GraphQLSchema(SDL), Resolvers);
 GraphQLWsHandler wshandler(executor);
 HttpServer server(<HttpServerOptionInfo>{});
 server.setDefaultHandler("graphql-ws", wshandler);
-int port = server.addListener(<HttpListenerOptionInfo>{"service": 0}).port;
+int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
 on_exit server.stop();
-printf("graphql-transport-ws server listening on ws://localhost:%d/\n", port);
+printf("graphql-transport-ws server listening on ws://127.0.0.1:%d/\n", port);
 
 # --- connect a client and drive the protocol ---
 # received messages are pushed to a Queue so the main thread can read them with blocking gets
 Queue messages();
-WebSocketClient wsc(sub (*data msg) { if (exists msg) { messages.push(msg.toString()); } },
-    {"url": "ws://localhost:" + port});
+# when the connection ends, the callback is called without a message; the main thread must know this, too
+WebSocketClient wsc(sub (*data msg) { messages.push(exists msg ? parse_json(msg.toString()) : NOTHING); },
+    {"url": "ws://127.0.0.1:" + port});
 wsc.connect();
 on_exit wsc.disconnect();
 
+# returns the next message; an exception is thrown if there will be none
+hash<auto> sub receive(Queue messages) {
+    *hash<auto> message = messages.get();
+    if (!message) {
+        throw "CONNECTION-ENDED", "the server ended the connection";
+    }
+    return message;
+}
+
 # connection_init -> connection_ack
 wsc.send(make_json({"type": "connection_init"}));
-printf("server replied: %s\n", parse_json(messages.get()).type);
+printf("server replied: %s\n", receive(messages).type);
 
 # subscribe; read a "next" per event until "complete"
 wsc.send(make_json({"type": "subscribe", "id": "1", "payload": {"query": "subscription { ticks }"}}));
 while (True) {
-    hash<auto> m = parse_json(messages.get());
+    hash<auto> m = receive(messages);
     switch (m.type) {
         case "next":
-            printf("tick: %d\n", m.payload.data.ticks);
+            # an event that does not fit the schema has errors in place of its data
+            if (m.payload.errors) {
+                printf("error: %y\n", m.payload.errors);
+            } else {
+                printf("tick: %d\n", m.payload.data.ticks);
+            }
             break;
         case "complete":
             printf("subscription complete\n");

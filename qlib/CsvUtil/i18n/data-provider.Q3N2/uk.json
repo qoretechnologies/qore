@@ -36,8 +36,8 @@
           "message": "Розташування вхідного файлу"
         },
         "app.Q3N2.action.cmVhZA.option.cGF0aA.desc": {
-          "source": "The location of the CSV data; conflicts with `stream` and `data`; resolved with a call to [FileLocationHandler::getBinaryStreamFromLocation()](https://qoretechnologies.com/manual/qorus/current/qore/modules/FileLocationHandler/html/class_file_location_handler_1_1_file_location_handler.html#a29c2338efc901a6b8f24542505e2a094); for local `file://` locations, environment variables (`$VAR`, `${VAR}`, `$(VAR)`) are substituted with `Util::substitute_env_vars()`, where an undefined variable becomes an empty string and `$` has no escape syntax",
-          "message": "Розташування даних CSV; конфліктує з `stream` та `data`; визначається викликом [FileLocationHandler::getBinaryStreamFromLocation()](https://qoretechnologies.com/manual/qorus/current/qore/modules/FileLocationHandler/html/class_file_location_handler_1_1_file_location_handler.html#a29c2338efc901a6b8f24542505e2a094). У локальних шляхах `file://` функція `Util::substitute_env_vars()` підставляє значення змінних середовища (`$VAR`, `${VAR}`, `$(VAR)`). Невизначена змінна замінюється порожнім рядком. Синтаксису екранування для `$` немає."
+          "source": "The location of the CSV data; conflicts with `stream` and `data`; resolved with a call to [FileLocationHandler::getBinaryStreamFromLocation()](https://qoretechnologies.com/manual/qorus/current/qore/modules/FileLocationHandler/html/class_file_location_handler_1_1_file_location_handler.html#a29c2338efc901a6b8f24542505e2a094); for local `file://` locations, environment variables (`$VAR`, `${VAR}`, `$(VAR)`) are substituted with `Util::substitute_env_vars()`, where an undefined variable becomes an empty string and `$$` gives a literal dollar sign",
+          "message": "Розташування даних CSV; конфліктує з `stream` та `data`; визначається викликом [FileLocationHandler::getBinaryStreamFromLocation()](https://qoretechnologies.com/manual/qorus/current/qore/modules/FileLocationHandler/html/class_file_location_handler_1_1_file_location_handler.html#a29c2338efc901a6b8f24542505e2a094). У локальних шляхах `file://` функція `Util::substitute_env_vars()` підставляє значення змінних середовища (`$VAR`, `${VAR}`, `$(VAR)`). Невизначена змінна замінюється порожнім рядком. Для буквального символу `$` використовуйте `$$`."
         },
         "app.Q3N2.action.cmVhZA.option.aGVhZGVyX25hbWVz.display_name": {
           "source": "Automatically detect headers",
@@ -448,8 +448,8 @@
           "message": "Перевіряє вхідні дані, щоб переконатися, що вони мають очікувану структуру"
         },
         "app.Q3N2.action.cmVhZA.option.dmVyaWZ5X2NvbHVtbnM.desc": {
-          "source": "if `true` (default `false`), if a line is parsed with a different column or field count than other lines, a `CSVFILEITERATOR-DATA-ERROR` exception is raised\n\nNote that enabling this option will incurr a performance penalty",
-          "message": "якщо `true` (за замовчуванням `false`), якщо рядок розібрано з іншою кількістю стовпців чи полів, ніж інші рядки, генерується виняток `CSVFILEITERATOR-DATA-ERROR`\n\nЗверніть увагу, що ввімкнення цієї опції призведе до зниження продуктивності"
+          "source": "if `true` (default `false`), if a line is parsed with a different column or field count than other lines, an `ABSTRACTCSVITERATOR-ERROR` exception is raised; a header line that ends with a separator has a last column without a name, which each line must have\n\nNote that enabling this option will incur a performance penalty",
+          "message": "якщо `true` (за замовчуванням `false`), якщо рядок розібрано з іншою кількістю стовпців чи полів, ніж інші рядки, генерується виняток `ABSTRACTCSVITERATOR-ERROR`; рядок заголовка, що закінчується роздільником, має останній стовпець без назви, який повинен мати кожен рядок\n\nЗверніть увагу, що ввімкнення цієї опції призведе до зниження продуктивності"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.display_name": {
           "source": "Read CSV inline data",
@@ -884,8 +884,8 @@
           "message": "Перевіряє вхідні дані, щоб переконатися, що вони мають очікувану структуру"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.dmVyaWZ5X2NvbHVtbnM.desc": {
-          "source": "if `true` (default `false`), if a line is parsed with a different column or field count than other lines, a `CSVFILEITERATOR-DATA-ERROR` exception is raised\n\nNote that enabling this option will incurr a performance penalty",
-          "message": "якщо `true` (за замовчуванням `false`), якщо рядок розібрано з іншою кількістю стовпців чи полів, ніж інші рядки, генерується виняток `CSVFILEITERATOR-DATA-ERROR`\n\nЗверніть увагу, що ввімкнення цієї опції призведе до зниження продуктивності"
+          "source": "if `true` (default `false`), if a line is parsed with a different column or field count than other lines, an `ABSTRACTCSVITERATOR-ERROR` exception is raised; a header line that ends with a separator has a last column without a name, which each line must have\n\nNote that enabling this option will incur a performance penalty",
+          "message": "якщо `true` (за замовчуванням `false`), якщо рядок розібрано з іншою кількістю стовпців чи полів, ніж інші рядки, генерується виняток `ABSTRACTCSVITERATOR-ERROR`; рядок заголовка, що закінчується роздільником, має останній стовпець без назви, який повинен мати кожен рядок\n\nЗверніть увагу, що ввімкнення цієї опції призведе до зниження продуктивності"
         },
         "app.Q3N2.action.cHJvZmlsZQ.display_name": {
           "source": "Profile CSV data",
@@ -1028,8 +1028,8 @@
           "message": "Куди записувати вихідний файл CSV"
         },
         "app.Q3N2.action.d3JpdGU.option.cGF0aA.desc": {
-          "source": "The location for the output CSV data file; mutually exclusive with \"stream\"; the output location is handled by a call to [FileLocationHandler::getOutputStreamForLocation()](https://qoretechnologies.com/manual/qorus/current/qore/modules/FileLocationHandler/html/class_file_location_handler_1_1_file_location_handler.html#a9d1ca411ea23126280b9d2e4b4b3ede9); for local `file://` locations, environment variables (`$VAR`, `${VAR}`, `$(VAR)`) are substituted with `Util::substitute_env_vars()`, where an undefined variable becomes an empty string and `$` has no escape syntax",
-          "message": "Розташування для вихідного файлу даних CSV; взаємовиключне з \"stream\"; вихідне розташування обробляється викликом [FileLocationHandler::getOutputStreamForLocation()](https://qoretechnologies.com/manual/qorus/current/qore/modules/FileLocationHandler/html/class_file_location_handler_1_1_file_location_handler.html#a9d1ca411ea23126280b9d2e4b4b3ede9). У локальних шляхах `file://` функція `Util::substitute_env_vars()` підставляє значення змінних середовища (`$VAR`, `${VAR}`, `$(VAR)`). Невизначена змінна замінюється порожнім рядком. Синтаксису екранування для `$` немає."
+          "source": "The location for the output CSV data file; mutually exclusive with \"stream\"; the output location is handled by a call to [FileLocationHandler::getOutputStreamForLocation()](https://qoretechnologies.com/manual/qorus/current/qore/modules/FileLocationHandler/html/class_file_location_handler_1_1_file_location_handler.html#a9d1ca411ea23126280b9d2e4b4b3ede9); for local `file://` locations, environment variables (`$VAR`, `${VAR}`, `$(VAR)`) are substituted with `Util::substitute_env_vars()`, where an undefined variable becomes an empty string and `$$` gives a literal dollar sign",
+          "message": "Розташування для вихідного файлу даних CSV; взаємовиключне з \"stream\"; вихідне розташування обробляється викликом [FileLocationHandler::getOutputStreamForLocation()](https://qoretechnologies.com/manual/qorus/current/qore/modules/FileLocationHandler/html/class_file_location_handler_1_1_file_location_handler.html#a9d1ca411ea23126280b9d2e4b4b3ede9). У локальних шляхах `file://` функція `Util::substitute_env_vars()` підставляє значення змінних середовища (`$VAR`, `${VAR}`, `$(VAR)`). Невизначена змінна замінюється порожнім рядком. Для буквального символу `$` використовуйте `$$`."
         },
         "app.Q3N2.action.d3JpdGU.option.c3RyZWFt.display_name": {
           "source": "Output stream",
@@ -1216,8 +1216,8 @@
           "message": "Перевіряє вхідні дані, щоб переконатися, що вони мають очікувану структуру"
         },
         "app.Q3N2.action.d3JpdGU.option.dmVyaWZ5X2NvbHVtbnM.desc": {
-          "source": "If `true` (the default is `false`) then if a line is parsed with a different column count than other lines, a `CSVFILEWRITER-DATA-ERROR` exception is thrown.\n\nNote that enabling this option will incurr a performance penalty",
-          "message": "Якщо `true` (за замовчуванням `false`), то якщо рядок розібрано з іншою кількістю стовпців, ніж інші рядки, генерується виняток `CSVFILEWRITER-DATA-ERROR`.\n\nЗверніть увагу, що ввімкнення цього параметра призведе до зниження продуктивності"
+          "source": "If `true` (the default is `false`) then if a line is parsed with a different column count than other lines, a `CSVFILEWRITER-ERROR` / `CSVSTREAMWRITER-ERROR` exception is thrown.\n\nNote that enabling this option will incurr a performance penalty",
+          "message": "Якщо `true` (за замовчуванням `false`), то якщо рядок розібрано з іншою кількістю стовпців, ніж інші рядки, генерується виняток `CSVFILEWRITER-ERROR` / `CSVSTREAMWRITER-ERROR`.\n\nЗверніть увагу, що ввімкнення цього параметра призведе до зниження продуктивності"
         },
         "app.Q3N2.action.d3JpdGU.option.d3JpdGVfaGVhZGVycw.display_name": {
           "source": "Output headers",
@@ -1416,8 +1416,8 @@
           "message": "Перевіряє вхідні дані, щоб переконатися, що вони мають очікувану структуру"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.dmVyaWZ5X2NvbHVtbnM.desc": {
-          "source": "If `true` (the default is `false`) then if a line is parsed with a different column count than other lines, a `CSVFILEWRITER-DATA-ERROR` exception is thrown.\n\nNote that enabling this option will incurr a performance penalty",
-          "message": "Якщо `true` (за замовчуванням `false`), то якщо рядок розібрано з іншою кількістю стовпців, ніж інші рядки, генерується виняток `CSVFILEWRITER-DATA-ERROR`.\n\nЗверніть увагу, що ввімкнення цього параметра призведе до зниження продуктивності"
+          "source": "If `true` (the default is `false`) then if a line is parsed with a different column count than other lines, a `CSVFILEWRITER-ERROR` / `CSVSTREAMWRITER-ERROR` exception is thrown.\n\nNote that enabling this option will incurr a performance penalty",
+          "message": "Якщо `true` (за замовчуванням `false`), то якщо рядок розібрано з іншою кількістю стовпців, ніж інші рядки, генерується виняток `CSVFILEWRITER-ERROR` / `CSVSTREAMWRITER-ERROR`.\n\nЗверніть увагу, що ввімкнення цього параметра призведе до зниження продуктивності"
         },
         "app.Q3N2.action.d3JpdGUtZGF0YQ.option.d3JpdGVfaGVhZGVycw.display_name": {
           "source": "Output headers",

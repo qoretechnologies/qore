@@ -59,6 +59,8 @@ class RestServerExampleTest inherits QUnit::Test {
             "Connection": "close",
         }, True);
         return (h.status_code, h.body ? parse_json(h.body) : NOTHING);
+%else
+        return ();
 %endif
     }
 
@@ -152,7 +154,7 @@ class RestServerExampleTest inherits QUnit::Test {
         }
         l = call("POST", "/dirs", {"name": "sub"});
         assertEq(400, l[0]);
-        assertRegex("DIR-MKDIR-FAILURE", l[1]);
+        assertRegex("^mkdir \"sub\": DIR-MKDIR-FAILURE", l[1]);
 
         # files are renamed, created and removed in the directory that is served
         assertEq((200, "OK"), call("PUT", "/files/temp.txt", {"action": "rename", "newPath": "temp1.txt"}));
@@ -193,6 +195,22 @@ class RestServerExampleTest inherits QUnit::Test {
         }
         assertTrue(is_file(tmp.path + "/secret.txt"));
         assertEq((200, ("empty.txt", "newfile.txt")), callNames("/files"));
+
+        # and neither can a symbolic link, also one that leads to nothing
+        foreach string target in ("secret.txt", "none.txt") {
+            string name = "to-" + target;
+            symlink(tmp.path + "/" + target, data + "/" + name);
+            assertEq(400, call("POST", "/files", {"name": name, "contents": "x"})[0], name);
+            assertEq(400, call("PUT", "/files/newfile.txt", {"action": "rename", "newPath": name})[0], name);
+            foreach string method in ("GET", "DELETE") {
+                l = call(method, "/files/" + name);
+                assertEq((409, "NAME-ERROR"), (l[0], l[1].err), method + " " + name);
+            }
+            assertTrue(is_link(data + "/" + name));
+            unlink(data + "/" + name);
+        }
+        assertFalse(is_file(tmp.path + "/none.txt"));
+        assertNeq("x", File::readTextFile(tmp.path + "/secret.txt"));
 
         # a method that a class does not have
         assertEq(405, call("DELETE", "/files")[0]);

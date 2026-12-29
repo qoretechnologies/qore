@@ -102,6 +102,9 @@ public class QoreDataField inherits AbstractDataField {
         if (h.sensitive) {
             attr.sensitive = True;
         }
+        if (h.sensitive_entries) {
+            attr.sensitive_entries = h.sensitive_entries;
+        }
     }
 
     #! creates the field from the argument

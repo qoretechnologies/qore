@@ -36,7 +36,7 @@
 %requires Util >= 3.10
 
 module HttpClientIo {
-    version = "1.42";
+    version = "1.43";
     desc = "Unified HTTP/1.1, HTTP/2, and HTTP/3 client I/O";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -246,13 +246,13 @@ manager.closeAll();
 %requires HttpClientIo
 
 # Force HTTP/1.1
-auto mgr_h1 = new HttpClientConnectionManager({"protocol": "h1"});
+auto mgr_h1 = new HttpClientConnectionManager(<HttpClientConnectionManagerOptions>{"protocol": "h1"});
 
 # Force HTTP/2 only
-auto mgr_h2 = new HttpClientConnectionManager({"protocol": "h2"});
+auto mgr_h2 = new HttpClientConnectionManager(<HttpClientConnectionManagerOptions>{"protocol": "h2"});
 
 # Force HTTP/3 only (HTTPS required)
-auto mgr_h3 = new HttpClientConnectionManager({"protocol": "h3"});
+auto mgr_h3 = new HttpClientConnectionManager(<HttpClientConnectionManagerOptions>{"protocol": "h3"});
     @endcode
 
     @par UNIX Domain Sockets
@@ -275,7 +275,7 @@ manager.closeAll();
     @code{.py}
 %requires HttpClientIo
 
-HttpClientConnectionManager manager({"protocol": "h3"});
+HttpClientConnectionManager manager(<HttpClientConnectionManagerOptions>{"protocol": "h3"});
 manager.request("https://example.com", "GET", "/api/resource");
 # ... the network changes
 int migrated = manager.migrateAll();
@@ -336,6 +336,10 @@ if (state == HttpClientConnectionState::Draining) {
     attempt of its own.
 
     @section httpclientio_relnotes Release Notes
+
+    @subsection httpclientio_v1_43 Version 1.43
+    - an asynchronous request that fails with an exception whose error code or description is not a string raises it
+      with the same values (<a href="https://github.com/qoretechnologies/qore/issues/9945">issue 9945</a>)
 
     @subsection httpclientio_v1_42 Version 1.42
     - sandboxed code whose request finds \c max_connections_per_host reached by a connection that is still being made
@@ -410,14 +414,6 @@ if (state == HttpClientConnectionState::Draining) {
       using a retry (raising \c HTTPCLIENT-NOT-READY if called from a poll operation's \c continuePoll()), and a fixed
       \c "h2" protocol is no longer retried after a definitive ALPN refusal
       (<a href="https://github.com/qoretechnologies/qore/issues/10094">issue 10094</a>)
-    - if an object that is lent to sandboxed code cannot make what it keeps for its requests, the sandboxed code gets
-      the error code, but not the text and the argument of the exception, which can name a file or a server of the owner
-      (see @ref HttpClientIo::AbstractOwnedObjects::makeForOwner() "AbstractOwnedObjects::makeForOwner()";
-      <a href="https://github.com/qoretechnologies/qore/issues/10152">issue 10152</a>)
-    - @ref HttpClientIo::HttpClientStreamHandle::setTrailers() "HttpClientStreamHandle::setTrailers()" over HTTP/1.1
-      raises \c HTTPCLIENT-STATE-ERROR after the end of the request body, as
-      @ref HttpClientIo::HttpClientStreamHandle::sendData() "HttpClientStreamHandle::sendData()" does; the trailers
-      were dropped before
 
     @subsection httpclientio_v1_31 Version 1.31
     - added @ref HttpClientIo::HttpClientStreamHandle::getLastDataUs() "HttpClientStreamHandle::getLastDataUs()",

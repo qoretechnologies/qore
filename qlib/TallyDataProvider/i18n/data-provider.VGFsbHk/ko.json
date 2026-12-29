@@ -2560,8 +2560,8 @@
           "message": "새 양식 제출이 수신될 때 트리거"
         },
         "app.VGFsbHk.action.Zm9ybS1zdWJtaXNzaW9u.desc": {
-          "source": "Fires when a new form submission is received for the specified form",
-          "message": "지정된 양식에 새 양식 제출이 수신되면 실행됩니다"
+          "source": "Fires when a new form submission is received for the specified form. Submissions from before the first start of the trigger are not reported; submissions that arrive while it is stopped are reported when it is started again. A partial submission is reported when it is completed.",
+          "message": "지정된 양식에 새 양식 제출이 수신되면 실행됩니다. 트리거를 처음 시작하기 전의 제출은 보고되지 않으며, 중지된 동안 도착한 제출은 다시 시작할 때 보고됩니다. 부분 제출은 완료되면 보고됩니다."
         },
         "app.VGFsbHk.action.Zm9ybS1zdWJtaXNzaW9u.option.Zm9ybV9pZA.display_name": {
           "source": "Form ID",
@@ -2574,6 +2574,18 @@
         "app.VGFsbHk.action.Zm9ybS1zdWJtaXNzaW9u.option.Zm9ybV9pZA.desc": {
           "source": "The ID of the form to watch for new submissions",
           "message": "새 제출을 감시할 양식의 ID"
+        },
+        "app.VGFsbHk.action.Zm9ybS1zdWJtaXNzaW9u.option.aW5jbHVkZV9wYXJ0aWFs.display_name": {
+          "source": "Include partial submissions",
+          "message": "부분 제출 포함"
+        },
+        "app.VGFsbHk.action.Zm9ybS1zdWJtaXNzaW9u.option.aW5jbHVkZV9wYXJ0aWFs.short_desc": {
+          "source": "Also fire for submissions that are not completed",
+          "message": "완료되지 않은 제출에도 실행"
+        },
+        "app.VGFsbHk.action.Zm9ybS1zdWJtaXNzaW9u.option.aW5jbHVkZV9wYXJ0aWFs.desc": {
+          "source": "If `True`, the trigger also fires when a partial submission is first seen, and again when it is completed. Tally saves partial submissions only for forms where this is turned on.",
+          "message": "`True`이면 부분 제출이 처음 확인될 때도 트리거가 실행되고, 완료되면 다시 실행됩니다. Tally는 이 기능이 켜져 있는 양식의 부분 제출만 저장합니다."
         },
         "app.VGFsbHk.action.Zm9ybS1zdWJtaXNzaW9u.option.cG9sbF9pbnRlcnZhbA.display_name": {
           "source": "Poll interval",

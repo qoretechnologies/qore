@@ -20,8 +20,8 @@
           "message": "Jak získat svůj klíč API pro Google Gemini"
         },
         "connection.R2VtaW5pUmVzdENsaWVudA.scheme.R2VtaW5pUmVzdENvbm5lY3Rpb24.option.Y2hhdC1tb2RlbA.desc": {
-          "source": "The Google Gemini chat model used by LLM clients when this connection is selected for chat.\n\nChat models are a separate family from embedding models and cannot be used interchangeably.\n\nExample values: `gemini-2.5-flash` (the default), `gemini-2.5-pro`",
-          "message": "Chatovací model Google Gemini používaný klienty LLM, když je toto připojení vybráno pro chat.\n\nChatovací modely tvoří samostatnou skupinu oproti modelům pro vektorizaci a nelze je navzájem zaměňovat.\n\nPříklady hodnot: `gemini-2.5-flash` (výchozí), `gemini-2.5-pro`"
+          "source": "The Google Gemini chat model used by LLM clients when this connection is selected for chat.\n\nChat models are a separate family from embedding models and cannot be used interchangeably.\n\nExample values: `gemini-3.5-flash-lite` (the default), `gemini-3.8-flash`",
+          "message": "Chatovací model Google Gemini používaný klienty LLM, když je toto připojení vybráno pro chat.\n\nChatovací modely tvoří samostatnou skupinu oproti modelům pro vektorizaci a nelze je navzájem zaměňovat.\n\nPříklady hodnot: `gemini-3.5-flash-lite` (výchozí), `gemini-3.8-flash`"
         },
         "connection.R2VtaW5pUmVzdENsaWVudA.scheme.R2VtaW5pUmVzdENvbm5lY3Rpb24.option.Y2hhdC1tb2RlbA.display_name": {
           "source": "Chat model",

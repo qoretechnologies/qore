@@ -52,6 +52,7 @@ public class GeminiDataProviderBase inherits DataProvider::AbstractDataProvider 
                 }),
                 "desc": "Options to the GeminiRestClientIo constructor; only used if a REST client object is "
                     "created for a call",
+                "sensitive_entries": SensitiveOptionEntries::ClientOptionEntries,
             },
         };
 
@@ -261,10 +262,10 @@ public class GeminiDataProviderBase inherits DataProvider::AbstractDataProvider 
     }
 
     #! Builds a model-qualified API path
-    /** @param model the model name (e.g., "gemini-2.5-flash")
+    /** @param model the model name (e.g., "gemini-3.5-flash-lite")
         @param action the action name (e.g., "generateContent")
 
-        @return the full path (e.g., "models/gemini-2.5-flash:generateContent")
+        @return the full path (e.g., "models/gemini-3.5-flash-lite:generateContent")
     */
     static string buildModelPath(string model, string action) {
         return "models/" + model + ":" + action;

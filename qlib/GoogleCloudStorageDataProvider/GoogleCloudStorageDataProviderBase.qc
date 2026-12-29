@@ -183,6 +183,7 @@ public class GoogleCloudStorageDataProviderBase inherits DataProvider::AbstractD
                 }),
                 "desc": "Options to the GoogleCloudStorageRestClientIo constructor; only used if a "
                     "client object is created for a call",
+                "sensitive_entries": SensitiveOptionEntries::ClientOptionEntries,
             },
         };
 

@@ -12,8 +12,8 @@
           "message": "Підключення до REST Tally"
         },
         "connection.VGFsbHlSZXN0Q2xpZW50.scheme.VGFsbHlSZXN0Q29ubmVjdGlvbg.message.c2V0dXAtMQ.content": {
-          "source": "To connect to Tally, you need an API key:\n\n1. Sign in to your [Tally account](https://tally.so/)\n2. Go to **Settings** → **API**\n3. Click **Create API key**\n4. Copy the key and paste it in the `apikey` field above\n\n**Note**: API access requires a Tally Pro or Business plan",
-          "message": "Щоб підключитися до Tally, вам потрібен ключ API:\n\n1. Увійдіть у свій [обліковий запис Tally](https://tally.so/)\n2. Перейдіть до **Налаштувань** → **API**\n3. Натисніть **Створити ключ API**\n4. Скопіюйте ключ і вставте його в поле `apikey` вище\n\n**Примітка**: доступ до API вимагає плану Tally Pro або Business"
+          "source": "To connect to Tally, you need an API key:\n\n1. Sign in to your [Tally account](https://tally.so/)\n2. Go to **Settings** → **API**\n3. Click **Create API key**\n4. Copy the key and paste it in the `apikey` field above\n\n**Note**: The API is available on all Tally plans",
+          "message": "Щоб підключитися до Tally, вам потрібен ключ API:\n\n1. Увійдіть у свій [обліковий запис Tally](https://tally.so/)\n2. Перейдіть до **Налаштувань** → **API**\n3. Натисніть **Створити ключ API**\n4. Скопіюйте ключ і вставте його в поле `apikey` вище\n\n**Примітка**: API доступний у всіх планах Tally"
         },
         "connection.VGFsbHlSZXN0Q2xpZW50.scheme.VGFsbHlSZXN0Q29ubmVjdGlvbg.message.c2V0dXAtMQ.title": {
           "source": "How to Get Your Tally API Key",

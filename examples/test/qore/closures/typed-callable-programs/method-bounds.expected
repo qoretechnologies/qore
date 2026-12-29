@@ -1,0 +1,13 @@
+bound class, Program exists: True False
+default class, Program exists: True False
+bound hash, Program exists: True False
+default enum, Program exists: True False
+bound class, type known: True False
+default class, type known: True False
+bound hash, type known: True False
+default enum, type known: True False
+bound class, type not known: True False
+default class, type not known: True False
+bound hash, type not known: True False
+default enum, type not known: True False
+object: 1

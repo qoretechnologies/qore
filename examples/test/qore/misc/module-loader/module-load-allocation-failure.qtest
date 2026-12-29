@@ -1,0 +1,226 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+/*  Tests a std::bad_alloc in the load of a module by a parse directive (issue #9202)
+
+    The error left the parser of the source with the directive as a C++ exception, so that its scanner, its parse
+    location and the values on its stack were lost; valgrind reports them.  It is an error of the parse now.  A
+    %try-module directive does not take the module for one that is not available.  An expression, a type or an argument
+    list that the parse was replacing when the error was raised is released once.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires FsUtil
+
+%exec-class ModuleLoadAllocationFailureTest
+
+public class ModuleLoadAllocationFailureTest inherits QUnit::Test {
+    private {
+        TmpDir dir();
+
+        #! a new name for each module, as a module that was loaded is not loaded again
+        int num = 0;
+
+        #! parses code with an allocation failing: runs as AST in every execution mode
+        /** the allocation is still armed when the parse returns: native code of the test could not raise its failure
+        */
+        Program armed(PO_NEW_STYLE);
+
+        const Head = " {\n    version = \"1.0\";\n    desc = \"d\";\n    author = \"a\";\n    url = \"u\";\n    "
+            "license = \"MIT\";\n}\n";
+    }
+
+    constructor() : Test("ModuleLoadAllocationFailure", "1.0", \ARGV) {
+%ifdef QoreDebug
+        armed.setExecMode(EM_AST);
+        armed.parse("%modern
+sub run(Program p, int n, string src, string label) {
+    try {
+        dbg_fail_allocation(n);
+        p.parse(src, label);
+        dbg_fail_allocation(0);
+    } catch (hash<ExceptionInfo> ex) {
+        dbg_fail_allocation(0);
+        rethrow;
+    }
+}
+", "armed");
+%endif
+        addTestCase("%requires", \requiresTest());
+        addTestCase("%requires in an expression", \inExpressionTest());
+        addTestCase("%try-module", \tryModuleTest());
+        addTestCase("%include", \includeTest());
+        addTestCase("module that is not available", \notAvailableTest());
+        set_return_value(main());
+    }
+
+    #! writes a module that needs another module and returns its path
+    /** the modules have constant expressions, declared types and calls, which the parse replaces with their values,
+        their types and their argument lists
+    */
+    private string writeModules() {
+        ++num;
+        string inner = sprintf("Q9202Inner%d", num);
+        string outer = sprintf("Q9202Outer%d", num);
+        write(inner + ".qm", "%modern\nmodule " + inner + Head + replace('
+public const ValuesNUM = (1, 2, "text");
+public const HashNUM = {"a": (1, "b"), "c": "x" + "y"};
+public const KeysNUM = keys HashNUM;
+public const TextNUM = ValuesNUM[2] + HashNUM.c;
+public const ChoiceNUM = TextNUM == "textxy" ? (1,) : (2,);
+public hashdecl InfoNUM {
+    string a = "x" + "z";
+    list<int> l = (1, 2);
+}
+public string sub innerNUM(string s = "a" + "b", *list<string> l) {
+    return "inner";
+}
+', "NUM", num.toString()));
+        return write(outer + ".qm", "%modern\n%requires " + dir.path + "/" + inner + ".qm\nmodule " + outer + Head
+            + replace('
+public class Q9202CNUM {
+    public {
+        hash<string, list<string>> h = {"a": ("b",)};
+
+        const Mapped = map $1 + "s", ValuesNUM;
+    }
+
+    constructor(string a = "q") {
+    }
+
+    string m(int i) {
+        return i ? "a" + "b" : sprintf("%d", i);
+    }
+}
+public string sub outerNUM() {
+    Q9202CNUM c("z" + "y");
+    list<string> l = ("a" + "b", "c");
+    return innerNUM(l[0], l);
+}
+', "NUM", num.toString()));
+    }
+
+    private string write(string name, string text) {
+        string path = dir.path + "/" + name;
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(text);
+        return path;
+    }
+
+    /** parses the code with an allocation of a string or a list failing, each of the first 20 and then every \a step th
+        one, until a parse needs fewer allocations, and returns the results: "ok: " with the value of test(), or the
+        error
+
+        @param step the distance of the failures tested after the first ones
+        @param get_code returns the code for a module's path
+    */
+    private hash<string, int> sweep(string label, int step, code<string(string)> get_code) {
+        hash<string, int> rv();
+        for (int n = 1; True; n += n < 20 ? 1 : step) {
+            string path = writeModules();
+            string src = get_code(path);
+            Program p(PO_NEW_STYLE);
+            bool failed;
+            string result;
+            try {
+                armed.callFunction("run", p, n, src, label);
+            } catch (hash<ExceptionInfo> ex) {
+                result = ex.err;
+                failed = True;
+            }
+            if (failed) {
+                # nothing is left of the failed load: the same code can be parsed in another Program
+                Program p2(PO_NEW_STYLE);
+                try {
+                    p2.parse(src, label);
+                    if (p2.callFunction("test") != "inner") {
+                        result += ", then a wrong result";
+                    }
+                } catch (hash<ExceptionInfo> ex) {
+                    result += ", then " + ex.err;
+                }
+            } else {
+                result = "ok: " + p.callFunction("test");
+            }
+            rv{result} = (rv{result} ?? 0) + 1;
+            if (n > 20 && !failed) {
+                # the failure was not reached
+                return rv;
+            }
+        }
+    }
+
+    private checkSweep(string label, hash<string, int> results) {
+        # a failure that a cache or a message handles does not fail the parse
+        assertEq(("MEMORY-ALLOCATION-ERROR", "ok: inner"), sort(keys results), label + sprintf(": %y", results));
+        # the failures of the whole load were tested, not only those of the directive
+        assertGt(20, results."MEMORY-ALLOCATION-ERROR", label);
+    }
+
+    requiresTest() {
+        if (!canFail()) {
+            return;
+        }
+        checkSweep("requires", sweep("requires", 4, string sub (string path) {
+            return sprintf("%%requires %s\nstring sub test() {\n    return outer%d();\n}\n", path, num);
+        }));
+    }
+
+    #! the values before the directive are on the parser's stack: valgrind shows if they are lost
+    inExpressionTest() {
+        if (!canFail()) {
+            return;
+        }
+        checkSweep("in an expression", sweep("in an expression", 25, string sub (string path) {
+            return sprintf("string sub test() {\n    return (\"a\", {\"b\": \"c\"},\n%%requires %s\n"
+                "        outer%d())[2];\n}\n", path, num);
+        }));
+    }
+
+    tryModuleTest() {
+        if (!canFail()) {
+            return;
+        }
+        # the fallback code is for a module that is not available
+        checkSweep("try-module", sweep("try-module", 25, string sub (string path) {
+            return sprintf("%%try-module %s\n%%define NoModule\n%%endtry\nstring sub test() {\n%%ifdef NoModule\n"
+                "    return \"fallback\";\n%%else\n    return outer%d();\n%%endif\n}\n", path, num);
+        }));
+    }
+
+    includeTest() {
+        if (!canFail()) {
+            return;
+        }
+        checkSweep("include", sweep("include", 25, string sub (string path) {
+            string inc = write(sprintf("inc%d.q", num), sprintf("%%requires %s\n", path));
+            return sprintf("%%include %s\nstring sub test() {\n    return outer%d();\n}\n", inc, num);
+        }));
+    }
+
+    #! an error of the module itself still gives the fallback code of %try-module
+    notAvailableTest() {
+        string path = write("Q9202Bad.qm", "%modern\nmodule Q9202Bad" + Head + "public string sub bad() {\n");
+        foreach string p in (path, dir.path + "/Q9202Missing.qm") {
+            Program pgm(PO_NEW_STYLE);
+            pgm.parse(sprintf("%%try-module %s\n%%define NoModule\n%%endtry\nstring sub test() {\n%%ifdef NoModule\n"
+                "    return \"fallback\";\n%%else\n    return \"module\";\n%%endif\n}\n", p), "not-available");
+            assertEq("fallback", pgm.callFunction("test"), basename(p));
+        }
+    }
+
+    #! returns False if the library has no failure injection
+    private bool canFail() {
+%ifdef QoreDebug
+        return True;
+%else
+        testSkip("dbg_fail_allocation() is only available in debug builds");
+        return False;
+%endif
+    }
+}

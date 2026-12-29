@@ -95,6 +95,7 @@ public class FreshBooksDataProviderBase inherits DataProvider::AbstractDataProvi
                 "type": AbstractDataProviderType::get(AutoHashType),
                 "desc": "Options for creating a `FreshBooksRestClientIo` object if one is not provided "
                     "directly",
+                "sensitive_entries": SensitiveOptionEntries::ClientOptionEntries,
             },
         };
     }

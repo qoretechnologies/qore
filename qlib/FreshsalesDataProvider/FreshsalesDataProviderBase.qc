@@ -43,6 +43,7 @@ public class FreshsalesDataProviderBase inherits DataProvider::AbstractDataProvi
                 "type": AbstractDataProviderType::get(AutoHashType),
                 "desc": "Options for creating a FreshsalesRestClientIo object if one is not "
                     "provided directly",
+                "sensitive_entries": SensitiveOptionEntries::ClientOptionEntries,
             },
         };
     }

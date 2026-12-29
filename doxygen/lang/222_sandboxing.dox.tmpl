@@ -2331,14 +2331,15 @@ tenant.callFunction("setLogger", new RestrictedLogger(logger));
     that its caller gives, and a record that undoes a change (such as the undo records of the type build of a REST
     schema) refuses to run outside the operation that recorded it, and more than once.
 
-    An update scope admits only the code that runs in it for the class that opened it: code that sandboxed code
-    supplied and that runs in the scope (a callback of the caller, a method of a class of a sandboxed %Program, the
-    destructor of an object of such a class), and any code that such code calls, also a method of the object's own
-    class, acts for sandboxed code: it cannot change the object, open another update scope or share objects.  So does
-    the code of a class that restricted code declared, also in a %Program whose sandbox has since been relaxed to
-    trust its code, and any code that it calls in the scope, however deep, and code that runs in the scope under the
-    context of a thread, task or operation of restricted code.  When that code returns, the scope's own code changes
-    the object again.
+    An update scope admits only the code that runs in it for the class that opened it, and that of the other classes of
+    the object, such as a class of a module that its class inherits, that runs for the object itself: code that
+    sandboxed code supplied and that runs in the scope (a callback of the caller, a method of a class of a sandboxed
+    %Program, the destructor of an object of such a class), and any code that such code calls, also a method of the
+    object's own class, acts for sandboxed code: it cannot change the object, open another update scope or share
+    objects.  So does the code of a class that restricted code declared, also in a %Program whose sandbox has since been
+    relaxed to trust its code, and any code that it calls in the scope, however deep, and code that runs in the scope
+    under the context of a thread, task or operation of restricted code.  When that code returns, the scope's own code
+    changes the object again.
 
     Only code that may share objects
     (@ref Qore::SandboxManager::canShareObjects() "SandboxManager::canShareObjects()") can mark an object with
@@ -2934,10 +2935,11 @@ tenant.callFunction("setLogger", new RestrictedLogger(logger));
     code cannot make; it is refused before an event is taken, and the queued events stay queued. Code of an isolation
     domain cannot process the events of a queue that a process-wide registration accepted either. A logger that only
     code that a sandbox governs set is published in full by the next set of other code, also by a server that restores
-    it. A refused publication marks nothing as shared. As for any publication, a lock of an object that the logger
-    reaches that another thread holds refuses the setter with \c SANDBOX-REGISTRATION-BUSY, and the previous logger
-    stays set: set a logger before other code uses it (a logger written in %Qore that holds its own lock while it logs
-    makes the setter fail so while it logs).
+    it. A refused publication marks nothing as shared. Unlike other publications, these setters wait for the locks of
+    the objects and variables that the logger reaches, so that a logger can be set while other threads log with it;
+    internal data of an object that another thread uses at that moment, such as a queue, still refuses the setter with
+    \c SANDBOX-REGISTRATION-BUSY, as does any such lock if code that a sandbox governs sets the logger: the previous
+    logger stays set then, and the call can be made again.
 
     The registries of \c DataProvider publish what they store: a factory that
     @ref DataProvider::DataProvider::registerFactory() "DataProvider::registerFactory()" registers, and every type

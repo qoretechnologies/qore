@@ -186,11 +186,11 @@ class LateShipmentAgent {
         try {
             switch (name) {
                 case "search_orders":
-                    result.records = search(orders, args.filter);
+                    result = search(orders, args.filter);
                     text = describe(result.records);
                     break;
                 case "search_shipments":
-                    result.records = search(shipments, args.filter);
+                    result = search(shipments, args.filter);
                     text = describe(result.records);
                     break;
                 case "read_contract":
@@ -219,11 +219,15 @@ class LateShipmentAgent {
     /** The same code searches the database and the CSV data: the filter is parsed into an expression, which each
         provider evaluates in its own way, in a database as SQL with the values bound as parameters.
     */
-    private list<hash<auto>> search(AbstractDataProvider provider, *string filter) {
+    private hash<auto> search(AbstractDataProvider provider, *string filter) {
         if (!filter) {
             throw "NO-FILTER", "a filter is required";
         }
-        return cast<list<hash<auto>>>(map $1, provider.searchRecords(filter, {"limit": 100}));
+        # the model must know if it does not see everything
+        list<hash<auto>> records = cast<list<hash<auto>>>(map $1, provider.searchRecords(filter, {"limit": 101}));
+        return records.size() > 100
+            ? {"records": records[0..99], "note": "there are more records; use a narrower filter"}
+            : {"records": records};
     }
 
     #! Returns a short text for the records found

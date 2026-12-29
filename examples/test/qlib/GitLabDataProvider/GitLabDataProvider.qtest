@@ -966,6 +966,26 @@ public class GitLabDataProviderTest inherits QUnit::Test {
         GitLabNewCommitCommentDataProvider comments(rest, {"project": "1"});
         assertThrows("GITLAB-EVENT-ERROR", "\"commit\" option is required",
             \comments.observersReady());
+
+        # the action of each event says what is required, and its values reach the event (qore#10313): each event is
+        # created as when its action is started, with one required option less than it needs
+        hash<string, hash<DataProviderActionInfo>> actions = map {$1.action: $1},
+            DataProviderActionCatalog::getActions("Gitlab");
+        foreach string name in (ExpectedEvents) {
+            hash<string, hash<ActionOptionInfo>> options = actions{name}.options;
+            list<string> required = name == "new_commit_comment" ? ("project", "commit") : ("project",);
+            assertEq(sort(required), sort(map $1.key, options.pairIterator(), $1.value.required), name);
+            assertEq(GitLabManifest::RefProject, options.project.ref_data, name);
+
+            hash<auto> values = {};
+            foreach string option in (required) {
+                DataProviderDataContextHelper dch(values);
+                AbstractDataProvider event = events.getChildProviderEx(name);
+                assertThrows("GITLAB-EVENT-ERROR", sprintf("\"%s\" option is required", option),
+                    \cast<DelayedObservable>(event).observersReady(), NOTHING, name);
+                values{option} = "1";
+            }
+        }
     }
 
     private eventPollingTest() {

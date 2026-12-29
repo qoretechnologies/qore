@@ -360,8 +360,8 @@
           "message": "Назва моделі видавця Gemini"
         },
         "app.VmVydGV4QUk.action.Z2VuZXJhdGUtY29udGVudA.option.bW9kZWw.desc": {
-          "source": "The Gemini publisher model name (e.g. `gemini-2.0-flash`, `gemini-2.5-pro`, `gemini-1.5-pro-002`); becomes the `{model}` segment in the Vertex URL path",
-          "message": "Назва моделі видавця Gemini (наприклад, `gemini-2.0-flash`, `gemini-2.5-pro`, `gemini-1.5-pro-002`); стає сегментом `{model}` у шляху URL-адреси Vertex"
+          "source": "The Gemini publisher model name (e.g. `gemini-3.5-flash-lite`, `gemini-3.8-flash`); becomes the `{model}` segment in the Vertex URL path",
+          "message": "Назва моделі видавця Gemini (наприклад, `gemini-3.5-flash-lite`, `gemini-3.8-flash`); стає сегментом `{model}` у шляху URL-адреси Vertex"
         },
         "app.VmVydGV4QUk.action.Z2VuZXJhdGUtY29udGVudA.option.Y29udGVudHM.display_name": {
           "source": "Contents",

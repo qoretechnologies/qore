@@ -177,7 +177,7 @@ int QoreLogicalGreaterThanOrEqualsOperatorNode::parseInitIntern(const char* name
 
     // see if both arguments are constants, then eval immediately and substitute this node with the result
     if (!err && left.isValue() && right.isValue()) {
-        SimpleRefHolder<QoreLogicalGreaterThanOrEqualsOperatorNode> del(this);
+        ParseNodeReplaceHolder del(this, val);
         ParseExceptionSink xsink;
         val = doGreaterThanOrEquals(left, right, *xsink);
         set_binary_analysis_ge(parse_context, left_analysis, right_analysis);

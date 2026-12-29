@@ -192,7 +192,7 @@ public class CsvReadDataProvider inherits DataProvider::AbstractDataProvider {
                     "class_file_location_handler_1_1_file_location_handler.html#a29c2338efc901a6b8f24542505e2a094); "
                     "for local `file://` locations, environment variables (`$VAR`, `${VAR}`, `$(VAR)`) are "
                     "substituted with `Util::substitute_env_vars()`, where an undefined variable becomes an empty "
-                    "string and `$` has no escape syntax",
+                    "string and `$$` gives a literal dollar sign",
             },
             "data": <DataProviderOptionInfo>{
                 "display_name": "Input data",
@@ -463,8 +463,9 @@ public class CsvReadDataProvider inherits DataProvider::AbstractDataProvider {
                 "short_desc": "Verifies input data to ensure it has the expected structure",
                 "type": AbstractDataProviderTypeMap."softbool",
                 "desc": "if `true` (default `false`), if a line is parsed with a different column or field count "
-                    "than other lines, a `CSVFILEITERATOR-DATA-ERROR` exception is raised\n\n"
-                    "Note that enabling this option will incurr a performance penalty",
+                    "than other lines, an `ABSTRACTCSVITERATOR-ERROR` exception is raised; a header line that ends "
+                    "with a separator has a last column without a name, which each line must have\n\n"
+                    "Note that enabling this option will incur a performance penalty",
                 "default_value": False,
             },
         };

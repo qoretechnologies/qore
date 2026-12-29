@@ -30,7 +30,7 @@
 
 %requires Logger >= 1.12
 %requires Mime >= 1.3
-%requires(reexport) DataProvider >= 3.31
+%requires(reexport) DataProvider >= 3.67
 %requires(reexport) RestSchemaActions >= 1.12
 %requires GitHubRestClient
 %requires RestClientIo
@@ -42,7 +42,7 @@
 module GitHubDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.4";
+    version = "1.5";
     desc = "user module providing a data provider API for GitHub";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -388,6 +388,16 @@ gh.getChildProviderEx("actions-create-or-update-repo-secret").doRequest(scope + 
 */
 /** @page githubdataproviderrelnotes Release Notes
 
+
+    @section githubdataproviderv1_5 GitHubDataProvider v1.5
+    - the triggers ask for the signature, the name of the event, and the body as GitHub sent it, so that they can verify
+      a delivery; before, a webhook infrastructure that hands over the parsed body alone had every delivery refused
+    - an automation with one of these triggers that is already deployed starts to run when the server supports this; it
+      does not get the events of the time before
+    - the triggers for issues, pull requests, reviews, releases, and commit comments also need a server that takes the
+      field \c action of a message as data (see RestHandler::RestHandler::usesActionArgument())
+    - the signature of a refused delivery is no longer in the log
+    - the log has the ID of each delivery, by which it can be found at GitHub
 
     @section githubdataproviderv1_4 GitHubDataProvider v1.4
     - an update or a delete in a record table compares each record found with the whole condition before anything is

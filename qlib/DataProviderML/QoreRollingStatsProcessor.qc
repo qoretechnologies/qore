@@ -122,7 +122,8 @@ public class QoreRollingStatsProcessor inherits AbstractDataProviderMLProcessor 
         list<string> statistics;
 
         #! Sliding numeric windows per configured field
-        hash<auto> field_buffers;
+        hash<auto> field_buffers = {};
+        hash<auto> flushed_buffers = {};
 
         #! Whether to emit each configured statistic
         bool emit_mean = False;
@@ -133,6 +134,14 @@ public class QoreRollingStatsProcessor inherits AbstractDataProviderMLProcessor 
 
         #! Whether configured
         bool configured = False;
+    }
+
+    private saveProcessorStateImpl() {
+        flushed_buffers = field_buffers;
+    }
+
+    private discardWindowImpl() {
+        field_buffers = flushed_buffers;
     }
 
     #! Creates the object with no options (for data provider navigation)
@@ -162,6 +171,7 @@ public class QoreRollingStatsProcessor inherits AbstractDataProviderMLProcessor 
         }
         configureStatisticFlags();
         initializeFieldBuffers();
+        flushed_buffers = field_buffers;
         configured = True;
     }
 

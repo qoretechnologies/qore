@@ -840,8 +840,8 @@
           "message": "更新現有聯絡人"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.desc": {
-          "source": "Update an existing contact in Constant Contact.\n\n**Important**: This uses PUT semantics (full replace). Any fields not included in the request will be cleared to their default values. Include all fields you want to preserve",
-          "message": "在 Constant Contact 中更新現有的聯絡人。\n\n**重要提示**：此操作使用 PUT 語意（完全取代）。請求中未包含的任何欄位都將被清除為其預設值。請包含所有您希望保留的欄位"
+          "source": "Update an existing contact in Constant Contact.\n\nFields that are left out keep their values, and a field that is filled in as empty is emptied. The contact is read first and then sent back with the changes, so a change that is made to it between the two requests can be lost",
+          "message": "在 Constant Contact 中更新現有的聯絡人。\n\n省略的欄位會保留其值，填入空值的欄位則會被清空。系統會先讀取聯絡人，再連同變更一併送回，因此在兩次請求之間所做的變更可能會遺失"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.Y29udGFjdF9pZA.display_name": {
           "source": "Contact ID",
@@ -1024,8 +1024,8 @@
           "message": "聯絡人更新的來源"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.dXBkYXRlX3NvdXJjZQ.desc": {
-          "source": "The source of the contact update",
-          "message": "聯絡人更新的來源"
+          "source": "The source of the contact update; `Account` if it is left out",
+          "message": "聯絡人更新的來源；省略時為 `Account`"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.dXBkYXRlX3NvdXJjZQ.allowed-value.c3RyaW5nOkFjY291bnQ.display_name": {
           "source": "Account",
@@ -1076,8 +1076,8 @@
           "message": "生日月份 (1-12)"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.YmlydGhkYXlfbW9udGg.desc": {
-          "source": "The birthday month of the contact (`1`-`12`)",
-          "message": "聯絡人的生日月份 (`1`-`12`)"
+          "source": "The birthday month of the contact (`1`-`12`); `0` empties the birthday",
+          "message": "聯絡人的生日月份 (`1`-`12`)；`0` 會清空生日"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.YmlydGhkYXlfZGF5.display_name": {
           "source": "Birthday day",
@@ -1088,8 +1088,8 @@
           "message": "生日日期 (1-31)"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.YmlydGhkYXlfZGF5.desc": {
-          "source": "The birthday day of the contact (`1`-`31`)",
-          "message": "聯絡人的生日日期 (`1`-`31`)"
+          "source": "The birthday day of the contact (`1`-`31`); `0` empties the birthday",
+          "message": "聯絡人的生日日期 (`1`-`31`)；`0` 會清空生日"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.YW5uaXZlcnNhcnk.display_name": {
           "source": "Anniversary",

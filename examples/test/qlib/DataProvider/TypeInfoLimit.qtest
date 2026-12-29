@@ -4,7 +4,7 @@
 #
 # getInfo() and getInputInfo() describe a type as a tree, in which a type is described again at each place that refers
 # to it.  The number of the type descriptions that are made for one description has a limit; getInfoGraph() describes
-# each type once and has none.
+# each type once and has none.  An answer with several types has a shortened description of a type above the limit.
 
 %modern
 %enable-all-warnings
@@ -61,8 +61,13 @@ public class TypeInfoLimitTest inherits QUnit::Test {
         addTestCase("a type that is used at many places counts once", \sharedTest());
         addTestCase("a record with more fields of one type than the limit", \oneTypeTest());
         addTestCase("the error names the type that is described", \errorTest());
+        addTestCase("the text of an error in a description", \errorTextTest());
         addTestCase("the alternatives of a union and the type of other fields count", \partsTest());
         addTestCase("a type is described after a refused description", \countTest());
+        addTestCase("an answer with a type above the limit has all others", \answerTest());
+        addTestCase("the types of expressions, events and messages in an answer", \answerMembersTest());
+        addTestCase("the types of one answer share a number of descriptions", \answerShareTest());
+        addTestCase("any other error ends an answer", \answerErrorTest());
         addTestCase("a type graph has no limit", \graphTest());
         addTestCase("a description can be cancelled at each alternative", \cancelTest());
 
@@ -157,8 +162,70 @@ public class TypeInfoLimitTest inherits QUnit::Test {
             fail("no error");
         } catch (hash<ExceptionInfo> ex) {
             assertEq("BAD-FIELD", ex.err);
-            assertRegex("while reading type bad", ex.desc);
+            assertRegex("while reading type \"bad\"", ex.desc);
         }
+    }
+
+    #! Returns the description of the error of a type whose field cannot be described
+    private auto getReadError(string type_name, string field_name, string err, auto desc) {
+        # with a display name, as none can be made from a name that is not valid in its encoding
+        HashDataType type(type_name, NOTHING, NOTHING, NOTHING, <NameDescInfo>{
+            "name": type_name,
+            "display_name": "Test",
+            "desc": "a record",
+        });
+        type.addField(new BadField(field_name, err, {"desc": desc}));
+        try {
+            type.getInfo();
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq(err, ex.err);
+            return ex.desc;
+        }
+        fail("no error");
+    }
+
+    errorTextTest() {
+        # a description that is no string keeps its content
+        auto desc = getReadError("record", "bad", "BAD-FIELD", {"code": 5});
+        string start = sprintf("%y (while reading field \"string\" \"bad\")", {"code": 5});
+        assertEq(start, desc.substr(0, start.length()), "a hash");
+        desc = getReadError("record", "bad", "BAD-FIELD", NOTHING);
+        start = "the field cannot be described (while reading field \"string\" \"bad\")";
+        assertEq(start, desc.substr(0, start.length()), "no description");
+
+        # names that are not valid in their encoding are not written
+        string invalid = binary_to_string(<61ff62>, "UTF-8");
+        desc = getReadError(invalid, invalid, "BAD-FIELD", "not described");
+        start = "not described (while reading field \"string\" a name that is not valid in its encoding)";
+        assertEq(start, desc.substr(0, start.length()), "the name of the field");
+        assertRegex("while reading type a name that is not valid in its encoding", desc, "the name of the type");
+        assertTrue(desc.isEncodingValid(), "the text is valid");
+
+        # the error of the limit, for a record whose name is not valid
+        HashDataType wide(binary_to_string(<610062>, "UTF-16LE"), NOTHING, NOTHING, NOTHING, <NameDescInfo>{
+            "name": "wide",
+            "display_name": "Test",
+            "desc": "a record",
+        });
+        for (int i = 0; i < MadeLimit; ++i) {
+            wide.addField(new QoreDataField("f" + i, "a field", new QoreDataType(StringType)));
+        }
+        try {
+            wide.getInfo();
+            fail("a record above the limit is not refused");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("DATA-TYPE-INFO-ERROR", ex.err, "a record above the limit");
+            assertRegex("^type a name that is not valid in its encoding needs more than ", ex.desc,
+                "the name of the record");
+        }
+
+        # a description that cannot be written as valid text is raised as it is
+        assertEq(invalid, getReadError("record", "bad", "BAD-FIELD", invalid), "an invalid description");
+
+        # the denial of a sandbox or policy is raised as it is; the test raises it itself, no sandbox is involved
+        assertEq("not allowed", getReadError("record", "bad", "PERMISSION-DENIED", "not allowed"), "a denial");
+        assertEq({"code": 5}, getReadError("record", "bad", "PERMISSION-DENIED", {"code": 5}),
+            "a denial whose description is a hash");
     }
 
     partsTest() {
@@ -177,6 +244,159 @@ public class TypeInfoLimitTest inherits QUnit::Test {
         QoreUnionDataType either((getWide("refused", MadeLimit), new QoreDataType(StringType)));
         checkRefused(either.getName(), MadeLimit, sub () { either.getInfo(); }, "a refused union");
         assertEq(MadeLimit / 2 + 1, half.getInfo().fields.size(), "after a refused description");
+    }
+
+    #! Returns the type information of an option of an answer
+    /** An option can have several types; those of the tests have one
+    */
+    private auto getOptionType(hash<auto> data, string name) {
+        auto info = data.constructor_options{name}.type_info;
+        return info.typeCode() == NT_LIST ? info[0] : info;
+    }
+
+    #! Checks that a description is the complete one of a record
+    /** The type of the record's values is made again for each description, so it has another key each time
+    */
+    private checkComplete(hash<auto> expected, auto info, string text) {
+        assertNothing(info.shortened, text + ": no mark");
+        # the key is left out below, so it must be there
+        foreach auto key in (expected.element_type.unique_key, info.element_type.unique_key) {
+            assertEq(NT_STRING, key.typeCode(), text + ": the values have a key");
+            assertGt(0, key.size(), text + ": the key of the values");
+        }
+        assertEq(expected.element_type - "unique_key", info.element_type - "unique_key", text + ": the values");
+        assertEq(expected - "element_type", info - "element_type", text);
+    }
+
+    #! Checks that a description is marked as shortened and does not say what the type is made of
+    private checkShortened(string name, auto info, string text) {
+        assertEq(NT_HASH, info.typeCode(), text + ": there is a description");
+        assertTrue(info.shortened, text + ": it is marked");
+        assertEq(name, info.name, text + ": the name");
+        assertEq("hash", info.base_type, text + ": the base type");
+        assertNothing(info.fields, text + ": no fields");
+    }
+
+    answerTest() {
+        hash<auto> tags = {"client_only": True};
+        HashDataType large("large", NOTHING, tags);
+        for (int i = 0; i < MadeLimit; ++i) {
+            large.addField(new QoreDataField("f" + i, "a field", new QoreDataType(StringType)));
+        }
+        checkRefused("large", MadeLimit, sub () { large.getInfo(); }, "the type alone");
+
+        HashDataType small = getWide("small", 5);
+        hash<DataTypeInfo> complete = small.getInfo();
+        assertNothing(complete.shortened, "a complete description has no mark");
+
+        # the same type before and after the one that is above the limit
+        hash<auto> options = {
+            "before": {"type": small, "desc": "an option"},
+            "large": {"type": large, "desc": "an option"},
+            "after": {"type": small, "desc": "an option"},
+        };
+        hash<auto> data = DataProvider::getInfoAsData({"constructor_options": options}, True);
+        assertEq(("before", "large", "after"), keys data.constructor_options, "all options are there");
+        foreach string name in ("before", "after") {
+            checkComplete(complete, getOptionType(data, name), name + ": the description is complete");
+        }
+        auto info = getOptionType(data, "large");
+        checkShortened("large", info, "the large type");
+        assertEq(tags, info.tags, "the large type: the tags");
+
+        # an option with several types has a description of each
+        data = DataProvider::getInfoAsData({
+            "constructor_options": {"both": {"type": (large, small), "desc": "an option"}},
+        }, True);
+        assertEq(2, data.constructor_options.both.type_info.size(), "several types");
+        checkShortened("large", data.constructor_options.both.type_info[0], "several types: the first");
+        checkComplete(complete, data.constructor_options.both.type_info[1], "several types: the second is complete");
+
+        # without type information there are only names, and nothing is described
+        data = DataProvider::getInfoAsData({"constructor_options": options});
+        foreach string name in (keys options) {
+            assertEq(name == "large" ? "large" : "small",
+                (data.constructor_options{name}.type.typeCode() == NT_LIST
+                    ? data.constructor_options{name}.type[0]
+                    : data.constructor_options{name}.type), name + ": the name of the type");
+            assertFalse(data.constructor_options{name}.hasKey("type_info"), name + ": no type information");
+        }
+    }
+
+    answerMembersTest() {
+        HashDataType large = getWide("large", MadeLimit);
+        AbstractDataProviderType str = AbstractDataProviderType::get("string");
+        foreach string member in ("events", "messages") {
+            hash<auto> info = {};
+            info{member} = {
+                "large": {"type": large, "desc": "a message"},
+                "string": {"type": str, "desc": "a message"},
+            };
+            hash<auto> data = DataProvider::getInfoAsData(info, True);
+            checkShortened("large", data{member}.large.type_info, member);
+            assertEq(str.getInfo(), data{member}."string".type_info, member + ": the other type is complete");
+        }
+
+        # both kinds of types of an expression
+        hash<auto> data = DataProvider::getInfoAsData({
+            "expressions": {
+                "test": {
+                    "args": (
+                        <DataProviderSignatureTypeInfo>{"type": large, "type_code": ST_Field},
+                        <DataProviderSignatureTypeInfo>{"type": str, "type_code": ST_Value},
+                    ),
+                    "return_type": str,
+                },
+                "large": {
+                    "args": (<DataProviderSignatureTypeInfo>{"type": str, "type_code": ST_Value},),
+                    "return_type": large,
+                },
+            },
+        }, True);
+        checkShortened("large", data.expressions.test.arg_type_info[0].type, "an argument");
+        assertEq(str.getInfo(), data.expressions.test.arg_type_info[1].type, "the other argument is complete");
+        assertEq(str.getInfo(), data.expressions.test.return_type_info, "the return type is complete");
+        checkShortened("large", data.expressions.large.return_type_info, "a return type");
+    }
+
+    answerShareTest() {
+        # a type can have half of the descriptions that are left: 10000 for the first one, and about 5500 for the
+        # second one after the first one has taken 9002
+        HashDataType first = getWide("first", 9000);
+        HashDataType second = getWide("second", 9000);
+        HashDataType third = getWide("third", 100);
+        hash<auto> data = DataProvider::getInfoAsData({
+            "constructor_options": {
+                "first": {"type": first, "desc": "an option"},
+                "second": {"type": second, "desc": "an option"},
+                "third": {"type": third, "desc": "an option"},
+            },
+        }, True);
+        assertEq(9000, getOptionType(data, "first").fields.size(), "the first type is complete");
+        checkShortened("second", getOptionType(data, "second"), "the second type");
+        assertEq(100, getOptionType(data, "third").fields.size(), "the third type is complete");
+        # alone, the second type is complete
+        assertEq(9000, second.getInfo().fields.size(), "getInfo()");
+        # each answer has a number of its own
+        data = DataProvider::getInfoAsData({
+            "constructor_options": {"second": {"type": second, "desc": "an option"}},
+        }, True);
+        assertEq(9000, getOptionType(data, "second").fields.size(), "the second type in an answer of its own");
+    }
+
+    answerErrorTest() {
+        # the test raises the errors itself, no sandbox is involved
+        foreach string err in ("BAD-FIELD", "PERMISSION-DENIED") {
+            HashDataType bad("bad");
+            bad.addField(new BadField("bad", err));
+            try {
+                DataProvider::getInfoAsData({"constructor_options": {"bad": {"type": bad, "desc": "an option"}}},
+                    True);
+                fail(err + ": not raised");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq(err, ex.err);
+            }
+        }
     }
 
     graphTest() {
@@ -206,10 +426,20 @@ public class TypeInfoLimitTest inherits QUnit::Test {
 
 #! A field that cannot be described
 class BadField inherits QoreDataField {
-    constructor() : QoreDataField("bad", "a field", StringType) {
+    private {
+        string err;
+        hash<auto> info;
+    }
+
+    #! The description is given in a hash, so that an error without one can be raised as well
+    constructor(string name = "bad", string err = "BAD-FIELD",
+            hash<auto> info = {"desc": "this field cannot be described"})
+            : QoreDataField(name, "a field", AbstractDataProviderType::get(StringType)) {
+        self.err = err;
+        self.info = info;
     }
 
     hash<DataFieldInfo> getLocalInfo() {
-        throw "BAD-FIELD", "this field cannot be described";
+        throw err, info.desc;
     }
 }

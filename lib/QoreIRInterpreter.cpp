@@ -9798,7 +9798,8 @@ static QORE_INTERN_ALWAYS_INLINE bool interpreterInlineObjectCallOwnerLive(const
 */
 template <bool GIVEN>
 static QORE_IR_COLD_NOINLINE bool irDotEvalResolvedMethod(QoreObject* self, const char* method_name,
-        const QoreMethod& method, QoreMethodDispatchEntry& entry, const qore_class_private* class_ctx, uint64_t* args,
+        const QoreMethod* method, const QoreMethod* pseudo, QoreMethodDispatchEntry& entry,
+        const qore_class_private* class_ctx, uint64_t* args,
         int nargs, QoreValue& result, ExceptionSink* xsink, bool* may_invalidate_external_caches,
         uint64_t** arg_cleanups) {
     // as the generic call
@@ -9807,10 +9808,10 @@ static QORE_IR_COLD_NOINLINE bool irDotEvalResolvedMethod(QoreObject* self, cons
     }
     if constexpr (GIVEN) {
         // the method takes the arguments given to the call over (issue #5958)
-        result = fromBits(dot_eval_resolved_method_with_args_consume(self, method_name, method, entry, class_ctx,
+        result = fromBits(dot_eval_resolved_method_with_args_consume(self, method_name, method, pseudo, entry, class_ctx,
             args, arg_cleanups, nargs, xsink));
     } else {
-        result = fromBits(dot_eval_resolved_method_with_args(self, method_name, method, entry, class_ctx, args,
+        result = fromBits(dot_eval_resolved_method_with_args(self, method_name, method, pseudo, entry, class_ctx, args,
             nargs, xsink));
     }
     return true;
@@ -9970,11 +9971,14 @@ static bool tryExecuteInterpreterInlineIRDotEvalMethod(DotEvalInst* inst, QoreVa
             return false;
         }
         if (!selected) {
-            // the class has no method of the name (a member holding code, methodGate(), a pseudo-method or the
-            // exception): the call is made by the generic path, whose call site records it (qore#8163); without this,
-            // every call of the site looked the name up here and again in the generic path
+            // Complete the miss with this lookup's Program entry, even if the Program was deleted
+            // during the lookup (qore#10162). Subsequent calls use the dispatch cache.
             inst->inline_ir_state.store(QORE_IR_INLINE_INELIGIBLE, std::memory_order_release);
-            return false;
+            if (!complete_resolved_call || inst->method) {
+                return false;
+            }
+            method = nullptr;
+            goto resolved_call;
         }
         method = selected;
         // a call by name that cannot run inline from here is made with the method found and the Program entry of its
@@ -10046,12 +10050,11 @@ resolved_call:
     }
     // the call can run any code, such as this call site again, which then resolves it if it is still unchecked
     claim.release();
-    // the method found is recorded in the call site's dispatch cache, as the generic call path records the method
-    // that its own lookup finds: the next calls of the class, by this interpreter or by the native code compiled for
-    // the function, call it without the lookup (qore#8163)
-    qore_rt_object_pseudo_site_record_found(inst->object_pseudo_cache, self, method_name, method, dispatch_epoch);
-    return irDotEvalResolvedMethod<GIVEN>(self, method_name, *method, *dispatch_entry, class_ctx, args, nargs,
-        result, xsink, may_invalidate_external_caches, arg_cleanups);
+    // Use the stable pseudo-method on the first call too, as the generic site does (qore#8163).
+    const QoreMethod* pseudo = qore_rt_object_pseudo_site_record_found(inst->object_pseudo_cache, self,
+        method_name, method, dispatch_epoch);
+    return irDotEvalResolvedMethod<GIVEN>(self, method_name, method, pseudo, *dispatch_entry, class_ctx, args,
+        nargs, result, xsink, may_invalidate_external_caches, arg_cleanups);
 }
 
 #ifdef DEBUG

@@ -643,19 +643,25 @@ DLLLOCAL inline int parse_check_stack(const QoreProgramLocation* loc);
 //! Raises the parse error QORE_PARSE_STACK_ERR for parse_check_stack() and returns -1
 DLLLOCAL int parse_raise_stack_error(const QoreProgramLocation* loc);
 
-//! Returns true if the exception sink holds an error that depends on the stack of the thread, not on the code
+//! The error code of the exception raised when memory could not be allocated (see qore_raise_allocation_failure())
+#define QORE_ALLOCATION_FAILURE_ERR "MEMORY-ALLOCATION-ERROR"
+
+//! Returns true if the exception sink holds an error that depends on the stack of the thread or on the memory that is
+//! left, not on the code
 /** The parse error QORE_PARSE_STACK_ERR, raised where the parse of the code or of a module that it loads ran short of
     the stack of the thread, always is.  \c STACK-LIMIT-EXCEEDED, raised where code that runs while a module is loaded
     or initialized (the initialization of its constants, for example) ran short of it, is only in a thread whose stack
     is smaller than the default thread stack size (q_thread_stack_smaller_than_default(), which compares the total
     stack size, not the stack that remains): with at least that much stack, a module that exceeds it is assumed to
-    have a bug, such as a recursion without end, and is handled as a module that cannot be loaded.  A module whose
-    load fails with an error that depends on the thread is not a module that is not available (see
+    have a bug, such as a recursion without end, and is handled as a module that cannot be loaded.  An allocation that
+    failed (QORE_ALLOCATION_FAILURE_ERR) says nothing about the module either (qore#9202).  A module whose
+    load fails with an error that depends on the thread or the memory is not a module that is not available (see
     QoreModuleManager::parseLoadModule())
 */
 DLLLOCAL bool qore_has_thread_stack_error(const ExceptionSink& xsink);
 
-//! Returns the first exception in the sink with an error that depends on the stack of the thread, or nullptr
+//! Returns the first exception in the sink with an error that depends on the stack of the thread or on the memory that
+//! is left, or nullptr
 /** See qore_has_thread_stack_error() */
 DLLLOCAL const QoreException* qore_find_thread_stack_error(const ExceptionSink& xsink);
 

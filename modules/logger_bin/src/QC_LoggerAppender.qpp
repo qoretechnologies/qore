@@ -104,6 +104,10 @@ LoggerAppender::setQueue(*LoggerAppenderQueue[QoreLoggerAppenderQueue] queue) {
 
     If another thread runs @ref close() for the appender, this method waits until that call has ended.  It does nothing
     if it is called by the code that opens or closes the appender in the same thread.
+
+    An event that another thread logs while the appender is opened is logged once it is open: that thread waits, so the
+    code that opens the appender must not wait for it.  An event that the code that opens the appender logs to it is
+    dropped, as the appender is not open yet.
 */
 LoggerAppender::open() {
     // a change of a shared appender, also one that SandboxManager::shareObject() shared (qore#8245), and a data

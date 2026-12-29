@@ -51,6 +51,7 @@ public class SquarespaceDataProviderBase inherits DataProvider::AbstractDataProv
                 "type": AbstractDataProviderType::get(AutoHashType),
                 "desc": "Options for creating a `SquarespaceRestClientIo` object if one is not provided "
                     "directly",
+                "sensitive_entries": SensitiveOptionEntries::ClientOptionEntries,
             },
         };
     }

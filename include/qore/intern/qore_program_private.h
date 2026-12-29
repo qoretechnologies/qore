@@ -756,6 +756,8 @@ DLLLOCAL const char* qore_module_programs_closed_desc();
 DLLLOCAL int64 qore_dbg_program_constant_only_rounds();
 DLLLOCAL void qore_dbg_program_plock_enter();
 DLLLOCAL void qore_dbg_program_plock_leave();
+//! returns true if the thread is in a section with a Program's lock held that a QoreDbgProgramPlockGuard marks
+DLLLOCAL bool qore_dbg_program_plock_held();
 
 struct QoreDbgProgramPlockGuard {
     DLLLOCAL QoreDbgProgramPlockGuard() { qore_dbg_program_plock_enter(); }
@@ -5591,7 +5593,30 @@ public:
         return QoreProgramCreationHold::Held;
     }
 
-    //! Releases a hold taken with tryHoldForCompile() or tryHoldForCreation()
+    //! Keeps the Program's teardown from releasing its declarations while the types of a signature are read
+    //! (QoreSignatureTypeAccess)
+    /** A hold as tryHoldForCompile() takes it.  Unlike the others, it is taken also when the module cleanup has closed
+        the Programs of modules to the thread: a thread that is still in such a Program calls its functions without
+        entering it again, so their types must be found as well, and the teardown, which waits for the hold, has not
+        marked the Program yet.
+
+        @return \c Held if the hold was taken (released with releaseCompileHold()), \c NotNeeded if the thread tears
+        the Program down or the teardown waits for it, or \c Deleted if a call could not enter the Program any more
+    */
+    DLLLOCAL QoreProgramCreationHold tryHoldForSignature() {
+        int tid = q_gettid();
+        AutoLocker al(plock);
+        if (!canEnterIntern(tid)) {
+            return QoreProgramCreationHold::Deleted;
+        }
+        if (ptid) {
+            return QoreProgramCreationHold::NotNeeded;
+        }
+        ++compile_holds;
+        return QoreProgramCreationHold::Held;
+    }
+
+    //! Releases a hold taken with tryHoldForCompile(), tryHoldForCreation() or tryHoldForSignature()
     DLLLOCAL void releaseCompileHold() {
         AutoLocker al(plock);
         assert(compile_holds);
@@ -5764,15 +5789,15 @@ public:
         // the source location is stored twice, however
         QoreParseLocationHelper qplh(sname, src, offset);
 
-        // endParsing() is called by yyparse() below
-        beginParsing(sname, nullptr, src, offset);
-
         // no need to save buffer, because it's deleted automatically in lexer
         //printd(5, "qore_program_private::internParsePending() parsing tag: %s (%p): '%s'\n", label, label, code);
 
-        yyscan_t lexer;
         QoreParseState state(*xsink);
-        yylex_init_extra(&state, &lexer);
+        // releases the scanner and the parse location also if a C++ exception leaves the parser (qore#9202)
+        QoreScannerScope scanner(state);
+        yyscan_t lexer = scanner.get();
+        // endParsing() is called by yyparse() below
+        scanner.begin(sname, src, offset);
 
         // the rules of the parse directives end with a newline, which a directive on the last line of the code
         // without one would not match: such code gets one at its end; other code is not changed, so that an error
@@ -5820,9 +5845,6 @@ public:
             }
         }
 
-        printd(5, "qore_program_private::internParsePending() about to call yylex_destroy()\n");
-        yylex_destroy(lexer);
-        printd(5, "qore_program_private::internParsePending() returned from yylex_destroy()\n");
         return rc;
     }
 
@@ -6363,7 +6385,6 @@ public:
         // push back read character
         ungetc(c, fp);
 
-        yyscan_t lexer;
         QoreParseState state(*xsink);
         // the number of exceptions not shown, reported when the parse lock has been released
         int skipped = 0;
@@ -6412,8 +6433,11 @@ public:
             // the source location is stored twice, however
             QoreParseLocationHelper qplh(sname);
 
+            // releases the scanner and the parse location also if a C++ exception leaves the parser (qore#9202)
+            QoreScannerScope scanner(state);
+            yyscan_t lexer = scanner.get();
             // endParsing() is called by yyparse() below
-			beginParsing(sname);
+            scanner.begin(sname);
 
             // a Program without PO_ALLOW_REPARSE is marked here (see beginParse())
             if (!parsing_in_progress) {
@@ -6424,7 +6448,6 @@ public:
 
             psg.handOver();
             //printd(5, "QoreProgram::parse(): about to call yyparse()\n");
-            yylex_init_extra(&state, &lexer);
             yyset_in(fp, lexer);
             // yyparse() will call endParsing() and restore old pgm position
             {
@@ -6456,7 +6479,6 @@ public:
             // release program-level parse lock
         }
 
-        yylex_destroy(lexer);
         if (skipped)
             fprintf(stderr, "\n%d exception(s) skipped\n\n", skipped);
     }

@@ -82,6 +82,7 @@ public class QoreCorrelationProcessor inherits AbstractDataProvider {
 
         #! Window counter
         int window_count = 0;
+        int flushed_window_count = 0;
 
         #! Preferred shape for pending flush output
         DataProviderShape pending_output_shape = DataProviderShape::RowRecords;
@@ -226,10 +227,18 @@ public class QoreCorrelationProcessor inherits AbstractDataProvider {
         return;
     }
 
+    #! Discard the partial window and forget complete windows from this run
+    private discardPendingImpl() {
+        buffer = ();
+        window_count = flushed_window_count;
+        clearPendingOutputShape();
+    }
+
     #! Flushes remaining buffered data as row records for direct callers
     private *list<auto> flushRecordsImpl() {
         *list<auto> results = buildFlushRows();
         clearPendingOutputShape();
+        flushed_window_count = window_count;
         return results;
     }
 
@@ -239,6 +248,7 @@ public class QoreCorrelationProcessor inherits AbstractDataProvider {
         DataProviderShape output_shape = pending_output_shape;
         clearPendingOutputShape();
         AbstractDataProcessor::emitRecordListShape(results, output_shape, enqueue);
+        flushed_window_count = window_count;
     }
 
     #! Computes correlation matrix from buffered records

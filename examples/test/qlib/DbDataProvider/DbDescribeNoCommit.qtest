@@ -45,7 +45,7 @@ class DbDescribeNoCommitTest inherits QUnit::Test {
         *Datasource ds;
         *DbDataProvider provider;
 
-        #! statements that return no rows; it depends on the driver and its version if it executes one to describe it
+        #! statements whose execution would change the table or schema
         const Changes = (
             "update t set value = value + 1",
             "delete from t",
@@ -72,6 +72,15 @@ class DbDescribeNoCommitTest inherits QUnit::Test {
     private describeTest() {
         need();
         foreach string sql in (Changes) {
+            # Check the state before rollback so it cannot hide execution.
+            {
+                on_exit ds.rollback();
+                SQLStatement stmt(ds);
+                on_exit stmt.close();
+                stmt.prepare(sql);
+                stmt.describe();
+                assertEq(({"id": 1, "value": 1}, ("t",)), state(), "described: " + sql);
+            }
             assertEq(({"id": 1, "value": 1}, ("t",)), state(), "before: " + sql);
 
             provider.getRecordType({"sql": sql});

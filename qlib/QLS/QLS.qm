@@ -40,7 +40,7 @@ module QLS {
     # EMBEDDED_LOGIC: the Program that the module creates to find the module path (find_std_modules()); never a
     # Program, Expression or ProgramControl that a caller gives (the proxy check of qore#9125 guards that)
     domains = "EMBEDDED_LOGIC";
-    version = "1.0.3";
+    version = "1.0.4";
     desc = "Qore Language Server (LSP) implementation";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -345,6 +345,10 @@ string text = now().format("YYYY-MM-DD") + ": " + hstat(path).size;
 */
 /** @page qlsrelnotes Release Notes
 
+
+    @section qls_v1_0_4 v1.0.4
+    - the internal cleanup that takes a lock also completes in a thread that is canceled
+      (<a href="https://github.com/qoretechnologies/qore/issues/10170">issue 10170</a>)
 
     @section qls_v1_0_3 v1.0.3
     - the symbol indexes that all servers of a process share are made only by unrestricted code: before, a server of

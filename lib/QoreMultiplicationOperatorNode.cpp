@@ -145,7 +145,7 @@ int QoreMultiplicationOperatorNode::parseInitImpl(QoreValue& val, QoreParseConte
 
     // see if both arguments are constants, then eval immediately and substitute this node with the result
     if (!err && right.isValue() && left.isValue()) {
-        SimpleRefHolder<QoreMultiplicationOperatorNode> del(this);
+        ParseNodeReplaceHolder del(this, val);
         ParseExceptionSink xsink;
         ValueEvalOptimizedRefHolder rv(this, *xsink);
         QoreValue result = rv.takeReferencedValue();

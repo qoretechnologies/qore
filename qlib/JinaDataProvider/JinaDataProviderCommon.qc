@@ -60,6 +60,7 @@ public class JinaDataProviderCommon inherits DataProvider::AbstractDataProvider 
                     DTT_ClientOnly: True,
                 }),
                 "desc": "Advanced transport options for the REST client.",
+                "sensitive_entries": SensitiveOptionEntries::ClientOptionEntries,
             },
             "api": <DataProviderOptionInfo>{
                 "display_name": "API version",

@@ -73,6 +73,7 @@ public class ZohoInvoiceDataProviderBase inherits DataProvider::AbstractDataProv
                 "short_desc": "Options for creating a ZohoInvoiceRestClientIo",
                 "type": AbstractDataProviderType::get(AutoHashType),
                 "desc": "Options for creating a `ZohoInvoiceRestClientIo` object if one is not provided directly",
+                "sensitive_entries": SensitiveOptionEntries::ClientOptionEntries,
             },
             "subdomain": <DataProviderOptionInfo>{
                 "display_name": "Sub domain",

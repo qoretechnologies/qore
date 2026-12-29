@@ -103,6 +103,7 @@ class QoreStatisticalProcessorsTest inherits QUnit::Test {
 
         # Seasonality Detection tests
         addTestCase("seasonality - periodic signal", \seasonalityPeriodic());
+        addTestCase("seasonality - one value has no lags", \seasonalityOne());
         addTestCase("seasonality - no seasonality", \seasonalityNone());
         addTestCase("seasonality - min_correlation filter", \seasonalityMinCorrelation());
         addTestCase("seasonality - capabilities", \seasonalityCapabilities());
@@ -708,6 +709,15 @@ class QoreStatisticalProcessorsTest inherits QUnit::Test {
         assertEq(True, result.has_seasonality);
         assertEq(7, result.dominant_period);
         assertEq(True, result.dominant_correlation > 0.5);
+    }
+
+    seasonalityOne() {
+        QoreSeasonalityDetectionProcessor proc({"fields": "val", "window_size": 1});
+        auto result = proc.processRecord({"val": 42.0});
+        assertEq(False, result.has_seasonality);
+        assertEq(0, result.dominant_period);
+        assertEq((), result.periods);
+        assertEq((), result.autocorrelation);
     }
 
     seasonalityNone() {

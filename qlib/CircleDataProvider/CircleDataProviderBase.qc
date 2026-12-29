@@ -43,6 +43,7 @@ public class CircleDataProviderBase inherits DataProvider::AbstractDataProvider 
                 "type": AbstractDataProviderType::get(AutoHashType),
                 "desc": "Options for creating a CircleRestClientIo object if one is not provided "
                     "directly",
+                "sensitive_entries": SensitiveOptionEntries::ClientOptionEntries,
             },
         };
     }

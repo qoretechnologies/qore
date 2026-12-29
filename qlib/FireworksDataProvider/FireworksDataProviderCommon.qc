@@ -61,6 +61,7 @@ public class FireworksDataProviderCommon inherits DataProvider::AbstractDataProv
                     DTT_ClientOnly: True,
                 }),
                 "desc": "Options to the RestClientIo constructor.",
+                "sensitive_entries": SensitiveOptionEntries::ClientOptionEntries,
             },
             "api": <DataProviderOptionInfo>{
                 "display_name": "API version",
