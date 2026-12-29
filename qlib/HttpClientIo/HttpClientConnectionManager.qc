@@ -1826,9 +1826,10 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         the caller; the options of the manager are read in the step.
 
         The connections, their submission, the pool and the watches of the races must be made here: requests of other
-        callers fail otherwise.  The other objects (the notifiers, the waiters for a slot, the authenticators, the
-        async races and their timers) are made here as a rule for all that the manager keeps, although no failure is
-        known if a caller makes them.
+        callers fail otherwise.  The timers of the races are added here, so only a step can cancel them for every caller
+        (see @ref cancelOwnTimer()).  The other objects (the notifiers, the waiters for a slot, the authenticators and
+        the async races) are made here as a rule for all that the manager keeps, although no failure is known if a
+        caller makes them.
 
         @param step the step; see @ref runOwnerStep()
         @param args the arguments of the step
@@ -1840,6 +1841,18 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
             return defer_thread_cancel(owner_call, self, step, args);
         }
         return runStep(step, args);
+    }
+
+    #! Cancels a timer of a race, if it has not fired
+    /** The timers are added in steps of @ref ownerStep(), so they belong to the owner of the manager: the controller
+        refuses their cancellation by the code of a sandboxed caller, and they are cancelled in such a step as well
+    */
+    private:internal cancelOwnTimer(int timer_id) {
+        try {
+            ownerStep("cancel-timer", timer_id);
+        } catch (hash<ExceptionInfo> ex) {
+            log(LoggerLevel::DEBUG, "cancelTimer error: %s", log_get_masked_exception_summary(ex));
+        }
     }
 
     #! Returns True if a step of @ref ownerStep() must run in @ref owner_call for the calling code
@@ -1925,6 +1938,8 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
                 return armAsyncRaceStaggerTimerIntern(args[0], args[1]);
             case "recheck-timer":
                 return armAsyncRaceRecheckTimerIntern(args[0]);
+            case "cancel-timer":
+                return controller.cancelTimer(args[0]);
             case "watch-async-race":
                 return heWatchAsyncRaceIntern(args[0]);
             case "watch-background-race":
@@ -4931,7 +4946,7 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
             }
             foreach hash<auto> race in (races) {
                 if (race.safety_timer) {
-                    controller.cancelTimer(race.safety_timer);
+                    cancelOwnTimer(race.safety_timer);
                 }
                 heCloseLegs(race.h3conn, race.h2conn, race.h1conn);
             }
@@ -5100,11 +5115,7 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
         # outside the lock, as in closeAllIntern(); closing a closed candidate does nothing
         foreach hash<auto> race in (races) {
             if (race.safety_timer) {
-                try {
-                    controller.cancelTimer(race.safety_timer);
-                } catch (hash<ExceptionInfo> ex) {
-                    log(LoggerLevel::DEBUG, "closeAll: cancelTimer error: %s", log_get_masked_exception_summary(ex));
-                }
+                cancelOwnTimer(race.safety_timer);
             }
             heCloseLegs(race.h3conn, race.h2conn, race.h1conn);
         }
@@ -8190,7 +8201,7 @@ printf("%d connection(s) migrated\n", migrated);
                 log(LoggerLevel::WARN, "happy eyeballs: the watch of the race for %s that went on in the background "
                     "did not complete in time; stepping the race", http_client_msg_key(key));
             } else if (safety_timer) {
-                controller.cancelTimer(safety_timer);
+                cancelOwnTimer(safety_timer);
             }
             race_notifier.acknowledge();
             while (True) {
@@ -9785,12 +9796,7 @@ printf("%d connection(s) migrated\n", migrated);
             log(LoggerLevel::WARN, "happy eyeballs (async): the watch of the race for %s did not complete in time; "
                 "stepping the race", http_client_msg_key(race.key));
         } else if (safety_timer) {
-            try {
-                controller.cancelTimer(safety_timer);
-            } catch (hash<ExceptionInfo> ex) {
-                log(LoggerLevel::DEBUG, "happy eyeballs (async): cancelTimer error: %s",
-                    log_get_masked_exception_summary(ex));
-            }
+            cancelOwnTimer(safety_timer);
         }
         # a race that ended (won, failed, abandoned or closed) has nothing left to step
         current = async_races{race.key} === race;
@@ -9941,12 +9947,7 @@ printf("%d connection(s) migrated\n", migrated);
     /** @note Caller holds async_race_lock. */
     private heAbandonTimers(AsyncRace race) {
         if (race.stagger_timer_id) {
-            try {
-                controller.cancelTimer(race.stagger_timer_id);
-            } catch (hash<ExceptionInfo> ex) {
-                log(LoggerLevel::DEBUG,
-                    "happy eyeballs (async): cancelTimer error: %s", log_get_masked_exception_summary(ex));
-            }
+            cancelOwnTimer(race.stagger_timer_id);
             remove race.stagger_timer_id;
         }
         heAbandonRaceRecheckTimer(race);
@@ -9956,12 +9957,7 @@ printf("%d connection(s) migrated\n", migrated);
     /** @note Caller holds async_race_lock. */
     private heAbandonRaceRecheckTimer(AsyncRace race) {
         if (race.race_recheck_timer_id) {
-            try {
-                controller.cancelTimer(race.race_recheck_timer_id);
-            } catch (hash<ExceptionInfo> ex) {
-                log(LoggerLevel::DEBUG,
-                    "happy eyeballs (async): cancelTimer error: %s", log_get_masked_exception_summary(ex));
-            }
+            cancelOwnTimer(race.race_recheck_timer_id);
             remove race.race_recheck_timer_id;
         }
     }
@@ -10426,12 +10422,7 @@ printf("%d connection(s) migrated\n", migrated);
         }
         heAbandonTimers(race);
         if (*int safety_timer = remove race.safety_timer) {
-            try {
-                controller.cancelTimer(safety_timer);
-            } catch (hash<ExceptionInfo> ex) {
-                log(LoggerLevel::DEBUG, "happy eyeballs (async): cancelTimer error: %s",
-                    log_get_masked_exception_summary(ex));
-            }
+            cancelOwnTimer(safety_timer);
         }
     }
 

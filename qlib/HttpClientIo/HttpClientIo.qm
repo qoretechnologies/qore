@@ -344,6 +344,8 @@ if (state == HttpClientConnectionState::Draining) {
       sandboxed code to which the object is lent makes the call or registered the listener that it replaces, unless
       that code made the connection manager itself
     - a connection race goes on without its safety timer if the sandbox of its manager has too many timers
+    - the timers of a connection race are canceled when it ends also for a request of sandboxed code; before, they kept
+      the connection manager until they fired
     - @ref HttpClientIo::Http3ClientStreamHandle::submitDatagramChannel() wakes a waiting reader when the
       server refuses an HTTP/3 datagram channel (qore#10309)
     - an answer that did not come over HTTPS no longer replaces, deletes or overlays a stored \c Secure cookie of the
