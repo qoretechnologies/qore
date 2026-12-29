@@ -45,6 +45,35 @@ class AsyncApiNotTest inherits QUnit::Test {
             ("other reference", {"not": {"$ref": "#/definitions/text"}}, (5, "a"), ()),
         );
 
+        #! Raw text frames: the message, its texts with the results, and headers
+        const FrameRows = (
+            ({"payload": {"type": "object", "not": {"required": ("a",)}}},
+                {"{\"b\": 1}": NotSchemaRows::Valid, "{\"a\": 1}": NotSchemaRows::Invalid}),
+            ({"payload": {"type": "object"} + NotSchemaRows::UndecidedNot}, {"{\"b\": 1}": NotSchemaRows::Undecided}),
+            ({"payload": {"type": "string", "not": {"enum": ("a",)}}},
+                {"b": NotSchemaRows::Valid, "a": NotSchemaRows::Invalid}),
+            ({"payload": NotSchemaRows::UndecidedNot, "contentType": "text/plain"}, {"a": NotSchemaRows::Undecided}),
+            # the headers can refuse a message whose payload is not decided
+            ({"payload": NotSchemaRows::UndecidedNot, "contentType": "text/plain", "headers": {"not": {}}},
+                {"a": NotSchemaRows::Invalid}, {"h": "x"}),
+            # without a type and a content type, the text of a number is a number or a text
+            ({"payload": {"not": {"type": "number"}}}, {"5": NotSchemaRows::Valid, "a": NotSchemaRows::Valid}),
+            ({"payload": {"not": {"enum": (5, "5")}}},
+                {"5": NotSchemaRows::Invalid, "6": NotSchemaRows::Valid, "a": NotSchemaRows::Valid}),
+            # a "not" that refuses every text, and those that allow some texts
+            ({"payload": {"not": {"type": "string", "title": "text"}}},
+                {"5": NotSchemaRows::Valid, "a": NotSchemaRows::Invalid, "\"a\"": NotSchemaRows::Invalid}),
+            ({"payload": {"not": {"type": "string", "minLength": 3}}},
+                {"5": NotSchemaRows::Valid, "ab": NotSchemaRows::Valid, "abc": NotSchemaRows::Invalid}),
+            ({"payload": {"not": {"type": "string", "if": {"const": "a"}, "then": {"maxLength": 0}}}},
+                {"5": NotSchemaRows::Valid, "a": NotSchemaRows::Valid, "b": NotSchemaRows::Invalid}),
+            # the number is not decided, and the text is accepted
+            ({"payload": {"not": {"type": "number", "multipleOf": 2}}}, {"1e31": NotSchemaRows::Valid}),
+            # the number is not decided, and the text is refused
+            ({"payload": {"not": {"multipleOf": 2}}}, {"1e31": NotSchemaRows::Undecided, "4": NotSchemaRows::Invalid,
+                "5": NotSchemaRows::Valid, "a": NotSchemaRows::Invalid}),
+        );
+
         #! Values that are refused, as AsyncAPI does not have the keyword
         const OtherVersion = ("dependentRequired: {a: 1} is valid",);
     }
@@ -58,6 +87,7 @@ class AsyncApiNotTest inherits QUnit::Test {
         addTestCase("alternatives with not", \alternativeTest());
         addTestCase("data of an older version", \olderDataTest());
         addTestCase("messages", \messageTest());
+        addTestCase("raw text frames", \frameTest());
         addTestCase("arrays of themselves", \listTest());
         addTestCase("properties without a value", \sentTest());
         addTestCase("ended checks", \endedTest());
@@ -241,6 +271,78 @@ class AsyncApiNotTest inherits QUnit::Test {
             assertEq(row.r, sent, sprintf("%y sent", row.v));
             assertEq(row.v, value, "the message is not changed");
         }
+    }
+
+    #! A raw text frame is judged for a client and a server, with each perspective of the document
+    private frameTest() {
+        list<string> wrong = ();
+        foreach list<auto> row in (FrameRows) {
+            foreach *string perspective in ((NOTHING, "client", "server")) {
+                foreach string action in ("send", "receive") {
+                    # the messages of the other action are all refused
+                    AsyncApi3Schema api = loadFrames(row[0], perspective, action);
+                    foreach hash<auto> text in (row[1].pairIterator()) {
+                        foreach hash<auto> result in (checkFrame(api, text.key, row[2] ?? {}).pairIterator()) {
+                            bool swapped = perspective == (result.key =~ /^client/ ? "server" : "client");
+                            string checked = (result.key =~ /incoming/) != swapped ? "receive" : "send";
+                            if (result.value != (checked == action ? text.value : NotSchemaRows::Invalid)) {
+                                push wrong, sprintf("%y, %y, perspective %y, %s, %s: %s", row[0], text.key, perspective,
+                                    action, result.key, result.value);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assertEq((), wrong);
+    }
+
+    #! Returns a document with a message for an action; the message of the other action is refused
+    private static AsyncApi3Schema loadFrames(hash<auto> message, *string perspective, string action) {
+        hash<auto> operations = map {$1: {"action": $1, "channel": {"$ref": "#/channels/c"},
+            "messages": ({"$ref": "#/channels/c/messages/" + ($1 == action ? "m" : "other")},)}}, ("send", "receive");
+        return AsyncApi3Loader::fromString(make_json({
+            "asyncapi": "3.0.0",
+            "info": {"title": "test", "version": "1"},
+            "channels": {"c": {"address": "c", "messages": {"m": message, "other": {"payload": {"not": {}}}}}},
+            "operations": operations,
+            "components": {"schemas": NotSchemaRows::Schemas},
+        } + (perspective ? {"x-qore-perspective": perspective} : {})), True);
+    }
+
+    #! Returns the results of a text for a client and a server
+    private hash<string, string> checkFrame(AsyncApi3Schema api, string text, hash<auto> headers) {
+        hash<string, code> checks = {
+            "client, incoming": sub (reference<auto> msg) {
+                api.validateClientIncomingMessage("c", \msg, headers, True);
+            },
+            "client, outgoing": sub (reference<auto> msg) {
+                hash<auto> h = headers;
+                api.validateClientOutgoingMessage("c", \msg, \h, True);
+            },
+            "server, incoming": sub (reference<auto> msg) {
+                api.validateServerIncomingMessage("c", \msg, headers, NOTHING, True);
+            },
+            "server, outgoing": sub (reference<auto> msg) {
+                hash<auto> h = headers;
+                api.validateServerOutgoingMessage("c", \msg, \h, NOTHING, True);
+            },
+        };
+        hash<string, string> rv = {};
+        foreach hash<auto> i in (checks.pairIterator()) {
+            auto msg = text;
+            code check = i.value;
+            try {
+                check(\msg);
+                rv{i.key} = NotSchemaRows::Valid;
+            } catch (hash<ExceptionInfo> ex) {
+                rv{i.key} = NotSchemaRows::getResult(ex);
+            }
+            if (msg !== text) {
+                rv{i.key} += ", text changed";
+            }
+        }
+        return rv;
     }
 
     #! A property without a value is sent as null
