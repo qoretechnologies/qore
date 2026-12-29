@@ -189,6 +189,8 @@ public class AbstractTimestampWatchDataProvider inherits AbstractOrderedWatchDat
         string id_field = getIdField();
         # both are read once for the log messages below; the values themselves come from the hooks
         list<hash<WatchItemInfo>> items = ();
+        # the times of the records by their IDs
+        hash<string, date> seen = {};
         foreach hash<auto> record in (fetchRecords(last_check)) {
             if (isStopping()) {
                 break;
@@ -204,6 +206,11 @@ public class AbstractTimestampWatchDataProvider inherits AbstractOrderedWatchDat
                     "cannot be delivered in order; ignored", id, ts_field);
                 continue;
             }
+            # a list that is read in pages has a record twice if another one is added between two requests
+            if (seen{id} == record_date) {
+                continue;
+            }
+            seen{id} = record_date;
             push items, <WatchItemInfo>{
                 "id": id,
                 "order_key": record_date,

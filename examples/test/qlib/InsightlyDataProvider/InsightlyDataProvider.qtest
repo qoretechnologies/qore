@@ -828,7 +828,9 @@ public class InsightlyDataProviderTest inherits QUnit::Test {
         # the sign of a POSIX time zone is reversed: ABC-2 is two hours east of UTC
         foreach hash<auto> i in (({"zone": "ABC-2", "epoch": -7200}, {"zone": "ABC5", "epoch": 18000})) {
             int rc;
-            string out = backquote(sprintf("TZ=%s %s=%d '%s' '%s/%s' 2>&1", i.zone, ZoneVariable, i.epoch,
+            # a selection of test cases for this process does not apply to the child
+            string out = backquote(sprintf("env -u QUNIT_INCLUDE -u QUNIT_EXCLUDE -u QUNIT_SHARD TZ=%s %s=%d "
+                "'%s' '%s/%s' 2>&1", i.zone, ZoneVariable, i.epoch,
                 TestInterpreter::qore_interpreter(), get_script_dir(), get_script_name()), \rc);
             assertEq(0, rc, sprintf("time zone %s: %s", i.zone, out));
             assertRegex("Ran 1 test case, 1 succeeded \\(", out, sprintf("time zone %s: only the local case", i.zone));

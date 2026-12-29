@@ -1740,12 +1740,24 @@
           "message": "Intervalo de sondeo"
         },
         "app.R29IaWdoTGV2ZWw.action.bmV3LWNvbnRhY3Q.option.cG9sbF9pbnRlcnZhbA.short_desc": {
-          "source": "Polling interval in seconds",
-          "message": "Intervalo de sondeo en segundos"
+          "source": "How often to poll for new records (seconds)",
+          "message": "Con qué frecuencia se buscan registros nuevos (segundos)"
         },
         "app.R29IaWdoTGV2ZWw.action.bmV3LWNvbnRhY3Q.option.cG9sbF9pbnRlcnZhbA.desc": {
-          "source": "How often to check for new records (minimum 30 seconds)",
-          "message": "Con qué frecuencia buscar nuevos registros (mínimo 30 segundos)"
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "Intervalo de sondeo en segundos (mínimo 30)"
+        },
+        "app.R29IaWdoTGV2ZWw.action.bmV3LWNvbnRhY3Q.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Fecha de inicio"
+        },
+        "app.R29IaWdoTGV2ZWw.action.bmV3LWNvbnRhY3Q.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "Detectar solo los registros creados después de esta fecha"
+        },
+        "app.R29IaWdoTGV2ZWw.action.bmV3LWNvbnRhY3Q.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "Detectar solo los registros creados después de esta fecha y hora"
         },
         "app.R29IaWdoTGV2ZWw.action.bmV3LWFwcG9pbnRtZW50.display_name": {
           "source": "New appointment",
@@ -1764,12 +1776,24 @@
           "message": "Intervalo de sondeo"
         },
         "app.R29IaWdoTGV2ZWw.action.bmV3LWFwcG9pbnRtZW50.option.cG9sbF9pbnRlcnZhbA.short_desc": {
-          "source": "Polling interval in seconds",
-          "message": "Intervalo de sondeo en segundos"
+          "source": "How often to poll for new records (seconds)",
+          "message": "Con qué frecuencia se buscan registros nuevos (segundos)"
         },
         "app.R29IaWdoTGV2ZWw.action.bmV3LWFwcG9pbnRtZW50.option.cG9sbF9pbnRlcnZhbA.desc": {
-          "source": "How often to check for new records (minimum 30 seconds)",
-          "message": "Con qué frecuencia buscar nuevos registros (mínimo 30 segundos)"
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "Intervalo de sondeo en segundos (mínimo 30)"
+        },
+        "app.R29IaWdoTGV2ZWw.action.bmV3LWFwcG9pbnRtZW50.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Fecha de inicio"
+        },
+        "app.R29IaWdoTGV2ZWw.action.bmV3LWFwcG9pbnRtZW50.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "Detectar solo los registros creados después de esta fecha"
+        },
+        "app.R29IaWdoTGV2ZWw.action.bmV3LWFwcG9pbnRtZW50.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "Detectar solo los registros creados después de esta fecha y hora"
         },
         "app.R29IaWdoTGV2ZWw.action.bmV3LW1lc3NhZ2U.display_name": {
           "source": "New message",
@@ -1788,12 +1812,24 @@
           "message": "Intervalo de sondeo"
         },
         "app.R29IaWdoTGV2ZWw.action.bmV3LW1lc3NhZ2U.option.cG9sbF9pbnRlcnZhbA.short_desc": {
-          "source": "Polling interval in seconds",
-          "message": "Intervalo de sondeo en segundos"
+          "source": "How often to poll for new records (seconds)",
+          "message": "Con qué frecuencia se buscan registros nuevos (segundos)"
         },
         "app.R29IaWdoTGV2ZWw.action.bmV3LW1lc3NhZ2U.option.cG9sbF9pbnRlcnZhbA.desc": {
-          "source": "How often to check for new records (minimum 30 seconds)",
-          "message": "Con qué frecuencia buscar nuevos registros (mínimo 30 segundos)"
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "Intervalo de sondeo en segundos (mínimo 30)"
+        },
+        "app.R29IaWdoTGV2ZWw.action.bmV3LW1lc3NhZ2U.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Fecha de inicio"
+        },
+        "app.R29IaWdoTGV2ZWw.action.bmV3LW1lc3NhZ2U.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "Detectar solo los registros creados después de esta fecha"
+        },
+        "app.R29IaWdoTGV2ZWw.action.bmV3LW1lc3NhZ2U.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "Detectar solo los registros creados después de esta fecha y hora"
         }
       }
     }

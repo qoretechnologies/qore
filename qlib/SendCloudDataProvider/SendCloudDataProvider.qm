@@ -35,7 +35,7 @@
 module SendCloudDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.4";
+    version = "1.5";
     desc = "User module providing a data provider API for SendCloud shipping automation";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -626,6 +626,9 @@ module SendCloudDataProvider {
                 "configurable; a minimum interval is enforced to respect SendCloud API limits.",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_PARCEL_STATUS_CHANGED,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                SendCloudEventsDataProvider::ChildMap{EVENT_PARCEL_STATUS_CHANGED},
+                SendCloudEventsDataProvider::ConnectionOptions),
             "data_provider_info": SendCloudWatchParcelStatusChangedDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return new SendCloudParcelDataType(); },
         };
@@ -642,6 +645,9 @@ module SendCloudDataProvider {
                 "is configurable; a minimum interval is enforced to respect SendCloud API limits.",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_RETURN_UPDATED,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                SendCloudEventsDataProvider::ChildMap{EVENT_RETURN_UPDATED},
+                SendCloudEventsDataProvider::ConnectionOptions),
             "data_provider_info": SendCloudWatchReturnUpdatedDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return new SendCloudReturnDataType(); },
         };
@@ -707,6 +713,11 @@ printf("Created parcel: %d\n", result.id);
     @endcode
 
     @section sendclouddataproviderrelnotes Release Notes
+
+    @subsection sendclouddataproviderv1_5 SendCloudDataProvider v1.5
+    - the event actions declare the options of their events, and the values that are set on an action reach its event
+      (<a href="https://github.com/qoretechnologies/qore/issues/10313">issue 10313</a>); before, the events always
+      started from the time of their start with the default poll interval
 
     @subsection sendclouddataproviderv1_4 SendCloudDataProvider v1.4
     - pagination URLs and paths in error messages are masked with @ref Util::mask_diagnostic_url()

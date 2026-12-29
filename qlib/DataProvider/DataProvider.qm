@@ -2569,6 +2569,9 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       "DataProviderActionCatalog::createEventProvider()", which creates that provider with the values set on the action;
       see @ref dataprovider_event_action_options
       (<a href="https://github.com/qoretechnologies/qore/issues/10313">issue 10313</a>)
+    - @ref DataProvider::AbstractTimestampWatchDataProvider "AbstractTimestampWatchDataProvider" reports a record once
+      if the list of one poll has it twice, as a list that is read in pages can
+      (<a href="https://github.com/qoretechnologies/qore/issues/10313">issue 10313</a>)
     - after a failed or aborted @ref DataProvider::DataProviderPipeline "pipeline" run, the built-in processors
       discard pending groups and windows and restore running statistics and record limits to their last completed
       flush. See @ref DataProvider::AbstractDataProcessor::discardPending() "discardPending()"

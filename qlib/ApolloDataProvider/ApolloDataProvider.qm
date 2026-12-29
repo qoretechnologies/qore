@@ -41,7 +41,7 @@
 module ApolloDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.4";
+    version = "1.5";
     desc = "User module providing a data provider API for Apollo B2B sales intelligence";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -849,6 +849,9 @@ module ApolloDataProvider {
             "desc": "Triggers when a new contact is created in Apollo",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_CONTACT_CREATED,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                ApolloEventsDataProvider::ChildMap{EVENT_CONTACT_CREATED},
+                ApolloEventsDataProvider::ConnectionOptions),
         };
 
         # Contact Updated
@@ -862,6 +865,9 @@ module ApolloDataProvider {
             "desc": "Triggers when a contact is updated in Apollo",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_CONTACT_UPDATED,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                ApolloEventsDataProvider::ChildMap{EVENT_CONTACT_UPDATED},
+                ApolloEventsDataProvider::ConnectionOptions),
         };
 
         # Account Created
@@ -875,6 +881,9 @@ module ApolloDataProvider {
             "desc": "Triggers when a new account is created in Apollo",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_ACCOUNT_CREATED,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                ApolloEventsDataProvider::ChildMap{EVENT_ACCOUNT_CREATED},
+                ApolloEventsDataProvider::ConnectionOptions),
         };
 
         # Deal Created
@@ -888,6 +897,9 @@ module ApolloDataProvider {
             "desc": "Triggers when a new deal is created in Apollo",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_DEAL_CREATED,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                ApolloEventsDataProvider::ChildMap{EVENT_DEAL_CREATED},
+                ApolloEventsDataProvider::ConnectionOptions),
         };
         DataProviderActionCatalog::registerActions(actions);
     };
@@ -913,6 +925,11 @@ module ApolloDataProvider {
       the data provider factory for Apollo
 
     @section apollodataproviderrelnotes Release Notes
+
+    @subsection apollodataproviderv1_5 ApolloDataProvider v1.5
+    - the event actions declare the options of their events, and the values that are set on an action reach its event
+      (<a href="https://github.com/qoretechnologies/qore/issues/10313">issue 10313</a>); before, the events always
+      started from the time of their start with the default poll interval
 
     @subsection apollodataproviderv1_4 ApolloDataProvider v1.4
     - paginated searches now apply \c limit and \c offset after local filtering, stop fetching pages once enough matching

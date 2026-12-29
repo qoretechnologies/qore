@@ -37,7 +37,7 @@
 module BigCommerceDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.5";
+    version = "1.6";
     desc = "User module providing a data provider API for BigCommerce e-commerce";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -851,15 +851,9 @@ module BigCommerceDataProvider {
                 "Uses polling to detect incomplete orders (status Incomplete).",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_CART_ABANDONED,
-            "options": {
-                "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll interval",
-                    "short_desc": "Polling interval in seconds",
-                    "type": AbstractDataProviderTypeMap."*int",
-                    "desc": "How often to check for new records (minimum 30 seconds)",
-                    "default_value": DefaultPollInterval,
-                },
-            },
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                BigCommerceEventsDataProvider::ChildMap{EVENT_CART_ABANDONED},
+                BigCommerceEventsDataProvider::ConnectionOptions),
         };
 
         # Watch New Cart
@@ -874,15 +868,9 @@ module BigCommerceDataProvider {
                 "Uses polling to detect new incomplete orders.",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_CART_CREATED,
-            "options": {
-                "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll interval",
-                    "short_desc": "Polling interval in seconds",
-                    "type": AbstractDataProviderTypeMap."*int",
-                    "desc": "How often to check for new records (minimum 30 seconds)",
-                    "default_value": DefaultPollInterval,
-                },
-            },
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                BigCommerceEventsDataProvider::ChildMap{EVENT_CART_CREATED},
+                BigCommerceEventsDataProvider::ConnectionOptions),
         };
 
         # Watch New Customer
@@ -897,15 +885,9 @@ module BigCommerceDataProvider {
                 "Uses polling to detect new records.",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_CUSTOMER_CREATED,
-            "options": {
-                "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll interval",
-                    "short_desc": "Polling interval in seconds",
-                    "type": AbstractDataProviderTypeMap."*int",
-                    "desc": "How often to check for new records (minimum 30 seconds)",
-                    "default_value": DefaultPollInterval,
-                },
-            },
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                BigCommerceEventsDataProvider::ChildMap{EVENT_CUSTOMER_CREATED},
+                BigCommerceEventsDataProvider::ConnectionOptions),
         };
 
         # Watch New Customer Address
@@ -920,15 +902,9 @@ module BigCommerceDataProvider {
                 "Uses polling to detect new records.",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_CUSTOMER_ADDRESS_CREATED,
-            "options": {
-                "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll interval",
-                    "short_desc": "Polling interval in seconds",
-                    "type": AbstractDataProviderTypeMap."*int",
-                    "desc": "How often to check for new records (minimum 30 seconds)",
-                    "default_value": DefaultPollInterval,
-                },
-            },
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                BigCommerceEventsDataProvider::ChildMap{EVENT_CUSTOMER_ADDRESS_CREATED},
+                BigCommerceEventsDataProvider::ConnectionOptions),
         };
 
         # Watch New Order
@@ -943,15 +919,9 @@ module BigCommerceDataProvider {
                 "Uses polling to detect new records (V2 Orders API).",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_ORDER_CREATED,
-            "options": {
-                "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll interval",
-                    "short_desc": "Polling interval in seconds",
-                    "type": AbstractDataProviderTypeMap."*int",
-                    "desc": "How often to check for new records (minimum 30 seconds)",
-                    "default_value": DefaultPollInterval,
-                },
-            },
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                BigCommerceEventsDataProvider::ChildMap{EVENT_ORDER_CREATED},
+                BigCommerceEventsDataProvider::ConnectionOptions),
         };
 
         # Watch New Product
@@ -966,15 +936,9 @@ module BigCommerceDataProvider {
                 "Uses polling to detect new records.",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_PRODUCT_CREATED,
-            "options": {
-                "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll interval",
-                    "short_desc": "Polling interval in seconds",
-                    "type": AbstractDataProviderTypeMap."*int",
-                    "desc": "How often to check for new records (minimum 30 seconds)",
-                    "default_value": DefaultPollInterval,
-                },
-            },
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                BigCommerceEventsDataProvider::ChildMap{EVENT_PRODUCT_CREATED},
+                BigCommerceEventsDataProvider::ConnectionOptions),
         };
 
         # Watch New Shipment
@@ -989,15 +953,9 @@ module BigCommerceDataProvider {
                 "Uses polling to detect new records (V2 Orders API).",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_SHIPMENT_CREATED,
-            "options": {
-                "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll interval",
-                    "short_desc": "Polling interval in seconds",
-                    "type": AbstractDataProviderTypeMap."*int",
-                    "desc": "How often to check for new records (minimum 30 seconds)",
-                    "default_value": DefaultPollInterval,
-                },
-            },
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                BigCommerceEventsDataProvider::ChildMap{EVENT_SHIPMENT_CREATED},
+                BigCommerceEventsDataProvider::ConnectionOptions),
         };
 
         # Watch Updated Customer
@@ -1012,15 +970,9 @@ module BigCommerceDataProvider {
                 "Uses polling to detect changes.",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_CUSTOMER_UPDATED,
-            "options": {
-                "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll interval",
-                    "short_desc": "Polling interval in seconds",
-                    "type": AbstractDataProviderTypeMap."*int",
-                    "desc": "How often to check for new records (minimum 30 seconds)",
-                    "default_value": DefaultPollInterval,
-                },
-            },
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                BigCommerceEventsDataProvider::ChildMap{EVENT_CUSTOMER_UPDATED},
+                BigCommerceEventsDataProvider::ConnectionOptions),
         };
 
         # Watch Updated Customer Address
@@ -1035,15 +987,9 @@ module BigCommerceDataProvider {
                 "Uses polling to detect changes.",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_CUSTOMER_ADDRESS_UPDATED,
-            "options": {
-                "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll interval",
-                    "short_desc": "Polling interval in seconds",
-                    "type": AbstractDataProviderTypeMap."*int",
-                    "desc": "How often to check for new records (minimum 30 seconds)",
-                    "default_value": DefaultPollInterval,
-                },
-            },
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                BigCommerceEventsDataProvider::ChildMap{EVENT_CUSTOMER_ADDRESS_UPDATED},
+                BigCommerceEventsDataProvider::ConnectionOptions),
         };
 
         # Watch Updated Order
@@ -1058,15 +1004,9 @@ module BigCommerceDataProvider {
                 "Uses polling to detect changes (V2 Orders API).",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_ORDER_UPDATED,
-            "options": {
-                "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll interval",
-                    "short_desc": "Polling interval in seconds",
-                    "type": AbstractDataProviderTypeMap."*int",
-                    "desc": "How often to check for new records (minimum 30 seconds)",
-                    "default_value": DefaultPollInterval,
-                },
-            },
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                BigCommerceEventsDataProvider::ChildMap{EVENT_ORDER_UPDATED},
+                BigCommerceEventsDataProvider::ConnectionOptions),
         };
 
         # Watch Updated Order Status
@@ -1081,15 +1021,9 @@ module BigCommerceDataProvider {
                 "Uses polling to detect status changes (V2 Orders API).",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_ORDER_STATUS_UPDATED,
-            "options": {
-                "poll_interval": <ActionOptionInfo>{
-                    "display_name": "Poll interval",
-                    "short_desc": "Polling interval in seconds",
-                    "type": AbstractDataProviderTypeMap."*int",
-                    "desc": "How often to check for new records (minimum 30 seconds)",
-                    "default_value": DefaultPollInterval,
-                },
-            },
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                BigCommerceEventsDataProvider::ChildMap{EVENT_ORDER_STATUS_UPDATED},
+                BigCommerceEventsDataProvider::ConnectionOptions),
         };
         DataProviderActionCatalog::registerActions(actions);
     };
@@ -1127,6 +1061,20 @@ module BigCommerceDataProvider {
     - 11 polling-based triggers for carts, customers, orders, products, and shipments
 
     @section bigcommercedataproviderrelnotes Release Notes
+
+    @subsection bigcommercedataproviderv1_6 BigCommerceDataProvider v1.6
+    - the event actions declare the options of their events, and the values that are set on an action reach its event
+      (<a href="https://github.com/qoretechnologies/qore/issues/10313">issue 10313</a>); before, the events always
+      started from the time of their start with the default poll interval, also if another one was set
+    - times are sent to the V2 API (orders, shipments, carts and blog posts) in UTC; before, the local time was sent as
+      UTC, so that events could miss records, and searches and requests used a wrong time, unless the times were given
+      in UTC
+      (<a href="https://github.com/qoretechnologies/qore/issues/10313">issue 10313</a>)
+    - the events read all pages of the new or changed records; before, they read only the 50 newest ones
+      (<a href="https://github.com/qoretechnologies/qore/issues/10313">issue 10313</a>)
+    - the event for new shipments repeats its poll if the shipments of an order cannot be read; before, it left them
+      out and did not report them later
+      (<a href="https://github.com/qoretechnologies/qore/issues/10313">issue 10313</a>)
 
     @subsection bigcommercedataproviderv1_5 BigCommerceDataProvider v1.5
     - paginated searches now apply \c limit and \c offset after local filtering, stop fetching pages once enough matching

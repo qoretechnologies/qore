@@ -6,8 +6,12 @@
 
 %requires AftershipDataProvider
 %requires AftershipRestClient
+%requires ApolloDataProvider
+%requires ApolloRestClient
 %requires BaseLinkerDataProvider
 %requires BaseLinkerRestClient
+%requires BigCommerceDataProvider
+%requires BigCommerceRestClient
 %requires BitbucketDataProvider
 %requires BitbucketRestClient
 %requires BitlyDataProvider
@@ -20,19 +24,27 @@
 %requires CircleRestClient
 %requires ClickFunnelsDataProvider
 %requires ClickFunnelsRestClient
+%requires CloseDataProvider
+%requires CloseRestClient
 %requires ConfluenceDataProvider
 %requires ConfluenceRestClient
+%requires ConstantContactDataProvider
+%requires ConstantContactRestClient
 %requires DataProvider
 %requires FreshsalesDataProvider
 %requires FreshsalesRestClient
 %requires GitLabDataProvider
 %requires GitLabRestClient
+%requires GoHighLevelDataProvider
+%requires GoHighLevelRestClient
 %requires GorgiasDataProvider
 %requires GorgiasRestClient
 %requires InsightlyDataProvider
 %requires InsightlyRestClient
 %requires IntercomDataProvider
 %requires IntercomRestClient
+%requires KatanaDataProvider
+%requires KatanaRestClient
 %requires KeapDataProvider
 %requires KeapRestClient
 %requires KitDataProvider
@@ -42,9 +54,17 @@
 %requires OneDriveDataProvider
 %requires OneDriveRestClient
 %requires QUnit
+%requires SendCloudDataProvider
+%requires SendCloudRestClient
 %requires SharePointDataProvider
+%requires ShippoDataProvider
+%requires ShippoRestClient
 %requires SmartSheetDataProvider
 %requires SmartSheetRestClient
+%requires SquarespaceDataProvider
+%requires SquarespaceRestClient
+%requires SystemeIoDataProvider
+%requires SystemeIoRestClient
 %requires UnbounceDataProvider
 %requires UnbounceRestClient
 %requires UnleashedDataProvider
@@ -657,6 +677,96 @@ public class EventActionOptionsTest inherits QUnit::Test {
                 "connection": keys KitDataProviderBase::BaseConstructorOptions,
                 "required": {},
             },
+            {
+                "app": ApolloDataProvider::AppName,
+                "parent": AbstractDataProvider sub () {
+                    return new ApolloEventsDataProvider(
+                        new ApolloRestClient::ApolloRestClientIo({"apikey": "x"}));
+                },
+                "connection": keys ApolloDataProviderBase::BaseConstructorOptions,
+                "required": {},
+            },
+            {
+                "app": BigCommerceDataProvider::AppName,
+                "parent": AbstractDataProvider sub () {
+                    return new BigCommerceEventsDataProvider(
+                        new BigCommerceRestClient::BigCommerceRestClientIo({"store_hash": "x", "token": "x"}));
+                },
+                "connection": keys BigCommerceDataProviderBase::BaseConstructorOptions,
+                "required": {},
+            },
+            {
+                "app": CloseDataProvider::AppName,
+                "parent": AbstractDataProvider sub () {
+                    return new CloseEventsDataProvider(
+                        new CloseRestClient::CloseRestClientIo({"apikey": "x"}));
+                },
+                "connection": keys CloseDataProviderBase::BaseConstructorOptions,
+                "required": {},
+            },
+            {
+                "app": ConstantContactDataProvider::AppName,
+                "parent": AbstractDataProvider sub () {
+                    return new ConstantContactEventsDataProvider(
+                        new ConstantContactRestClient::ConstantContactRestClientIo({"token": "x"}));
+                },
+                "connection": keys ConstantContactDataProviderBase::BaseConstructorOptions,
+                "required": {},
+            },
+            {
+                "app": GoHighLevelDataProvider::AppName,
+                "parent": AbstractDataProvider sub () {
+                    return new GoHighLevelEventsDataProvider(
+                        new GoHighLevelRestClient::GoHighLevelRestClientIo({"token": "x"}));
+                },
+                "connection": keys GoHighLevelDataProviderBase::BaseConstructorOptions,
+                "required": {},
+            },
+            {
+                "app": KatanaDataProvider::AppName,
+                "parent": AbstractDataProvider sub () {
+                    return new KatanaEventsDataProvider(
+                        new KatanaRestClient::KatanaRestClientIo({"apikey": "x"}));
+                },
+                "connection": keys KatanaDataProviderBase::BaseConstructorOptions,
+                "required": {},
+            },
+            {
+                "app": SendCloudDataProvider::AppName,
+                "parent": AbstractDataProvider sub () {
+                    return new SendCloudEventsDataProvider(
+                        new SendCloudRestClient::SendCloudRestClientIo({"public_key": "x", "secret_key": "x"}));
+                },
+                "connection": keys SendCloudDataProviderBase::BaseConstructorOptions,
+                "required": {},
+            },
+            {
+                "app": ShippoDataProvider::AppName,
+                "parent": AbstractDataProvider sub () {
+                    return new ShippoEventsDataProvider(
+                        new ShippoRestClient::ShippoRestClientIo({"apikey": "x"}));
+                },
+                "connection": keys ShippoDataProviderBase::BaseConstructorOptions,
+                "required": {},
+            },
+            {
+                "app": SquarespaceDataProvider::AppName,
+                "parent": AbstractDataProvider sub () {
+                    return new SquarespaceEventsDataProvider(
+                        new SquarespaceRestClient::SquarespaceRestClientIo({"apikey": "x"}));
+                },
+                "connection": keys SquarespaceDataProviderBase::BaseConstructorOptions,
+                "required": {},
+            },
+            {
+                "app": SystemeIoDataProvider::AppName,
+                "parent": AbstractDataProvider sub () {
+                    return new SystemeIoEventsDataProvider(
+                        new SystemeIoRestClient::SystemeIoRestClientIo({"apikey": "x"}));
+                },
+                "connection": keys SystemeIoDataProviderBase::BaseConstructorOptions,
+                "required": {},
+            },
         );
     }
 
@@ -780,6 +890,16 @@ public class EventActionOptionsTest inherits QUnit::Test {
             GorgiasDataProvider::AppName: {"option": "start_date", "key": "start_date"},
             InsightlyDataProvider::AppName: {"option": "start_date", "key": "start_date"},
             KitDataProvider::AppName: {"option": "start_date", "key": "start_date"},
+            ApolloDataProvider::AppName: {"option": "start_date", "key": "start_date"},
+            BigCommerceDataProvider::AppName: {"option": "start_date", "key": "start_date"},
+            CloseDataProvider::AppName: {"option": "start_date", "key": "start_date"},
+            ConstantContactDataProvider::AppName: {"option": "start_date", "key": "start_date"},
+            GoHighLevelDataProvider::AppName: {"option": "start_date", "key": "start_date"},
+            KatanaDataProvider::AppName: {"option": "start_date", "key": "start_date"},
+            SendCloudDataProvider::AppName: {"option": "start_date", "key": "start_date"},
+            ShippoDataProvider::AppName: {"option": "start_date", "key": "start_date"},
+            SquarespaceDataProvider::AppName: {"option": "start_date", "key": "start_date"},
+            SystemeIoDataProvider::AppName: {"option": "start_date", "key": "start_date"},
         };
         int count = 0;
         foreach hash<auto> app in (getApplications()) {

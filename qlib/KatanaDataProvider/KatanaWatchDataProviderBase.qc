@@ -29,10 +29,9 @@ public class KatanaWatchDataProviderBase inherits KatanaDataProviderBase,
             },
             "start_date": <DataProviderOptionInfo>{
                 "display_name": "Start date",
-                "short_desc": "Start watching from this date",
+                "short_desc": "Only report events from this date/time on",
                 "type": AbstractDataProviderType::get(SoftDateOrNothingType),
-                "desc": "Only emit events for records seen on or after this UTC timestamp "
-                    "(default: now at construction time)",
+                "desc": "Only report events from this date/time on. If not provided, starts from now.",
             },
         };
     }
@@ -82,11 +81,14 @@ public class KatanaWatchDataProviderBase inherits KatanaDataProviderBase,
     private auto getExampleEventDataImpl(string event_id) {
         try {
             # the example data is requested once, without retries
-            list<hash<auto>> records = DataProviderRetryUtil::runWithoutRetries(list<hash<auto>> sub () {
-                return fetchRecords(now_us() - 30D);
-            });
-            if (records) {
-                return records[0];
+            # all pages are read, so the longer time is asked for only if the last day has no record
+            foreach date period in ((1D, 30D)) {
+                list<hash<auto>> records = DataProviderRetryUtil::runWithoutRetries(list<hash<auto>> sub () {
+                    return fetchRecords(now_us() - period);
+                });
+                if (records) {
+                    return records[0];
+                }
             }
         } catch () {
         }
