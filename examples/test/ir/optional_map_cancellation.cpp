@@ -30,7 +30,7 @@ static QoreValue fromBits(uint64_t bits) {
 static void checkScannedTypeNotCancellationPoint() {
     // Exercise each IR/JIT/AOT helper directly so no language-level checkpoint
     // can consume the cancellation before the native scan.
-    for (int helper = 0; helper < 3; ++helper) {
+    for (int helper = 0; helper < 4; ++helper) {
         ExceptionSink xsink;
         ReferenceHolder<QoreListNode> input(new QoreListNode(autoTypeInfo), &xsink);
         for (int i = 0; i < 205; ++i) {
@@ -50,8 +50,12 @@ static void checkScannedTypeNotCancellationPoint() {
                 case 1:
                     qore_rt_list_set_scanned_type_by_type_path(bits, nullptr, 0, &xsink);
                     break;
-                default:
+                case 2:
                     qore_rt_list_set_scanned_type_from_source(bits, bits, &xsink);
+                    break;
+                default:
+                    // 1 = QoreIRListSourceFlag::Iterated (QoreIR.h does not compile as C++17)
+                    qore_rt_list_set_scanned_type_from_source_flags(bits, bits, 1, &xsink);
                     break;
             }
         };

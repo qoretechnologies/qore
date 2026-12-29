@@ -3357,6 +3357,7 @@ static int tryLowerFunction(UserVariantBase* uvb, const char* name, QoreProgram*
         ir_func = nullptr;
         return -1;
     }
+    qore_ir_classify_local_stores(*ir_func);
     // Ensure terminator for the current block (where the builder is pointing)
     // After lowering control flow constructs like try-catch, the builder may be pointing
     // to a merge block that needs an implicit return
@@ -7905,6 +7906,10 @@ static const type_vec_t* qore_aot_get_call_parsed_arg_types(const QoreValue& exp
         args = call->getArgs();
         return &call->getParsedArgTypeInfo();
     }
+    if (const auto* call = dynamic_cast<const CallReferenceCallNode*>(node)) {
+        parse_args = call->getParseArgs();
+        args = call->getArgs();
+    }
     return nullptr;
 }
 
@@ -8214,7 +8219,8 @@ static bool qore_aot_fast_entry_args_need_no_binding(
                     receiver_type_info
                         ? QoreTypeInfo::getPath(receiver_type_info) : "<none>");
             }
-            if (!arg_ti || !QoreTypeInfo::acceptsInputUnchecked(param_ti, arg_ti)) {
+            if (!arg_ti || qore_ir_fast_entry_arg_must_bind(parse_args, args, arg_start + i)
+                    || !QoreTypeInfo::acceptsInputUnchecked(param_ti, arg_ti)) {
                 return false;
             }
         }
@@ -8419,6 +8425,8 @@ static bool qore_aot_fast_entry_operands_need_no_binding(
         }
     }
 
+    // operand 0 of the call of a closure or a call reference is the callee; its arguments are numbered from 0
+    const bool call_ref = expr.hasNode() && dynamic_cast<const CallReferenceCallNode*>(expr.getInternalNode());
     bool relaxed_binding = false;
     bool relaxed_parsed_types = allow_relaxed_binding && arg_types;
     for (int i = 0; i < nargs; ++i) {
@@ -8444,7 +8452,9 @@ static bool qore_aot_fast_entry_operands_need_no_binding(
         }
         const QoreIRValueFacts* facts =
             func.getValueFacts(operands[arg_start + i]);
-        if (!facts || !facts->type_info) {
+        // the facts of an operand in the IR can rest on its parse-time type
+        if (!facts || !facts->type_info
+                || qore_ir_fast_entry_arg_must_bind(parse_args, args, call_ref ? i : parsed_arg_start + i)) {
             return false;
         }
         if (QoreTypeInfo::acceptsInputUnchecked(param_ti, facts->type_info)) {
@@ -9304,7 +9314,22 @@ static bool qore_aot_get_fixed_hash_remap(const QoreIRFunction& func,
             return false;
         }
     }
-    result.result_type_info = make_hash->typeInfo;
+    // the call gives the hash that the function makes, so the return has to leave it as it is.  The hash is made with
+    // the type of the literal, which converts or refuses the values; without one, its type is found from the values.
+    // The type is not compared where it is known only with the type arguments of the function
+    const QoreTypeInfo* literal_type = make_hash->typeInfo;
+    if (literal_type && qore_type_contains_type_parameter(literal_type)) {
+        return false;
+    }
+    QoreIRClassContextHelper class_ctx(func);
+    QoreIRValueFacts facts;
+    facts.type_info = literal_type ? literal_type : autoHashTypeInfo;
+    facts.assigned_state = QoreIRAssignedState::Assigned;
+    facts.never_nothing = true;
+    if (qore_ir_return_needs_coercion(func.specializeType(sig.getReturnTypeInfo()), &facts)) {
+        return false;
+    }
+    result.result_type_info = literal_type;
     return true;
 }
 
@@ -10410,6 +10435,80 @@ static bool qore_aot_get_collection_op(const QoreIRFunction& func,
     }
 }
 
+//! Returns true if a list or a hash of the type \a type can store a value without the value's complex type
+/** @param type the type of the list or hash, nullptr if there is none
+    @param value_type the type of its values, nullptr if there is none
+    @param value the type of the value, nullptr if it is not known
+*/
+static bool qore_aot_container_may_strip_value(const QoreTypeInfo* type, const QoreTypeInfo* value_type,
+        const QoreTypeInfo* value) {
+    return (type == hashTypeInfo || type == hashOrNothingTypeInfo || type == listTypeInfo
+            || type == listOrNothingTypeInfo || value_type == autoNoNarrowTypeInfo)
+        && (!value || QoreTypeInfo::parseAcceptsReturns(value, NT_LIST)
+            || QoreTypeInfo::parseAcceptsReturns(value, NT_HASH));
+}
+
+//! Returns true if a list or hash literal stores a value of the type \a type as it is
+/** @param literal_type the type of the literal, nullptr if it takes its type from its values
+    @param list true for a list, false for a hash
+    @param type the type of the value, nullptr if it is not known
+*/
+static bool qore_aot_literal_keeps_value(const QoreTypeInfo* literal_type, bool list, const QoreTypeInfo* type) {
+    const QoreTypeInfo* value_type = list ? QoreTypeInfo::getReturnComplexListOrNothing(literal_type)
+        : QoreTypeInfo::getReturnComplexHashOrNothing(literal_type);
+    if (qore_aot_container_may_strip_value(literal_type, value_type, type)) {
+        return false;
+    }
+    return !QoreTypeInfo::hasType(value_type)
+        || (QoreTypeInfo::hasType(type) && QoreTypeInfo::acceptsInputUnchecked(value_type, type));
+}
+
+//! Returns true if the return type \a return_type leaves a value of the type \a type in a list or a hash as it is
+/** A type that is neither a plain list or hash nor one with a value type, such as a hashdecl, a soft list or a union,
+    is taken as one that can convert the value.
+
+    @param return_type the declared return type, nullptr if there is none
+    @param list true for a list, false for a hash
+    @param type the type of the value, nullptr if it is not known
+*/
+static bool qore_aot_return_keeps_value(const QoreTypeInfo* return_type, bool list, const QoreTypeInfo* type) {
+    if (!QoreTypeInfo::hasType(return_type)
+            || return_type == (list ? listTypeInfo : hashTypeInfo)
+            || return_type == (list ? listOrNothingTypeInfo : hashOrNothingTypeInfo)) {
+        return !qore_aot_container_may_strip_value(return_type, nullptr, type);
+    }
+    return (list ? QoreTypeInfo::getReturnComplexListOrNothing(return_type)
+            : QoreTypeInfo::getReturnComplexHashOrNothing(return_type))
+        && qore_aot_literal_keeps_value(return_type, list, type);
+}
+
+//! Returns the type of a value of an aggregate-return summary, or nullptr if it is not known
+/** The type of a parameter is known only if every store of it checks the value; the functions with such a summary do
+    not assign their parameters.
+
+    @param kind the kind of the value
+    @param param the parameter that a value of the kind Parameter gives, nullptr for another kind
+*/
+static const QoreTypeInfo* qore_aot_get_aggregate_value_type(AOTAggregateReturnValueKind kind, const LocalVar* param) {
+    switch (kind) {
+        case AOTAggregateReturnValueKind::Parameter:
+            return param && param->hasKnownValueType() ? param->getTypeInfo() : nullptr;
+        case AOTAggregateReturnValueKind::IntConstant:
+        case AOTAggregateReturnValueKind::IntParamAddConstant:
+        case AOTAggregateReturnValueKind::IntParamMulConstant:
+        case AOTAggregateReturnValueKind::IntParamBinary:
+            return bigIntTypeInfo;
+        case AOTAggregateReturnValueKind::FloatConstant:
+        case AOTAggregateReturnValueKind::FloatParamAddConstant:
+            return floatTypeInfo;
+        case AOTAggregateReturnValueKind::BoolConstant:
+        case AOTAggregateReturnValueKind::BoolIntParamCompare:
+            return boolTypeInfo;
+        default:
+            return nullptr;
+    }
+}
+
 static bool qore_aot_get_conditional_aggregate_shape(
         const QoreIRFunction& func, const UserSignature& sig,
         AOTAggregateReturnInfo& result) {
@@ -10499,7 +10598,10 @@ static bool qore_aot_get_conditional_aggregate_shape(
         size_t size = 0;
         std::vector<std::string> keys;
         std::vector<AggregateValue> values;
+        // the types of the values, which the literal stores as they are; nullptr if not known
+        std::vector<const QoreTypeInfo*> value_types;
     };
+    const QoreTypeInfo* return_type = func.specializeType(sig.getReturnTypeInfo());
     std::unordered_map<uint32_t, Shape> shapes;
     std::unordered_map<uint32_t, AggregateValue> values;
     std::unordered_map<uint32_t, std::string> string_constants;
@@ -10632,6 +10734,23 @@ static bool qore_aot_get_conditional_aggregate_shape(
             return true;
         }
         return false;
+    };
+    // adds the value of a literal of the type given to its shape; returns false if the literal can convert or refuse
+    // the value, as the summary would then give another value than the literal
+    auto add_shape_value = [&](Shape& shape, const QoreTypeInfo* literal_type, QoreIRValue value) {
+        auto source = values.find(value.id);
+        AggregateValue shape_value = source == values.end() ? AggregateValue{} : source->second;
+        const QoreTypeInfo* type = string_constants.count(value.id) ? stringTypeInfo
+            : qore_aot_get_aggregate_value_type(shape_value.kind,
+                shape_value.kind == AOTAggregateReturnValueKind::Parameter
+                    ? param_locals[static_cast<size_t>(shape_value.param)] : nullptr);
+        if (!qore_aot_literal_keeps_value(func.specializeType(literal_type),
+                shape.kind == AOTAggregateReturnKind::FixedList, type)) {
+            return false;
+        }
+        shape.values.push_back(shape_value);
+        shape.value_types.push_back(type);
+        return true;
     };
     Shape common;
     bool have_common = false;
@@ -10769,9 +10888,10 @@ static bool qore_aot_get_conditional_aggregate_shape(
                     shape.size = inst->operands.size();
                     shape.values.reserve(shape.size);
                     for (QoreIRValue value : inst->operands) {
-                        auto source = values.find(value.id);
-                        shape.values.push_back(source == values.end()
-                            ? AggregateValue{} : source->second);
+                        if (!add_shape_value(shape,
+                                static_cast<const QoreIRMakeListInstruction*>(inst)->typeInfo, value)) {
+                            return false;
+                        }
                     }
                     shapes.emplace(inst->result.id, std::move(shape));
                     break;
@@ -10794,10 +10914,11 @@ static bool qore_aot_get_conditional_aggregate_shape(
                             return false;
                         }
                         shape.keys.push_back(key->second);
-                        auto source =
-                            values.find(inst->operands[i + 1].id);
-                        shape.values.push_back(source == values.end()
-                            ? AggregateValue{} : source->second);
+                        if (!add_shape_value(shape,
+                                static_cast<const QoreIRMakeHashInstruction*>(inst)->typeInfo,
+                                inst->operands[i + 1])) {
+                            return false;
+                        }
                     }
                     shapes.emplace(inst->result.id, std::move(shape));
                     break;
@@ -10818,9 +10939,9 @@ static bool qore_aot_get_conditional_aggregate_shape(
                     shape.keys = hash->keys;
                     shape.values.reserve(shape.size);
                     for (QoreIRValue value : inst->operands) {
-                        auto source = values.find(value.id);
-                        shape.values.push_back(source == values.end()
-                            ? AggregateValue{} : source->second);
+                        if (!add_shape_value(shape, hash->typeInfo, value)) {
+                            return false;
+                        }
                     }
                     shapes.emplace(inst->result.id, std::move(shape));
                     break;
@@ -10867,6 +10988,12 @@ static bool qore_aot_get_conditional_aggregate_shape(
                         ? shapes.find(ret->value.id) : shapes.end();
                     if (shape == shapes.end()) {
                         return false;
+                    }
+                    for (const QoreTypeInfo* type : shape->second.value_types) {
+                        if (!qore_aot_return_keeps_value(return_type,
+                                shape->second.kind == AOTAggregateReturnKind::FixedList, type)) {
+                            return false;
+                        }
                     }
                     if (!have_common) {
                         common = shape->second;
@@ -11105,6 +11232,8 @@ static bool qore_aot_get_aggregate_return(const QoreIRFunction& func,
         return false;
     }
 
+    std::unordered_set<uint32_t> known_values;
+    qore_ir_find_checked_values(func, known_values);
     std::unordered_map<const LocalVar*, int8_t> params;
     for (unsigned i = 0; i < sig.numParams(); ++i) {
         if (i && !(i % 100)
@@ -11403,7 +11532,7 @@ static bool qore_aot_get_aggregate_return(const QoreIRFunction& func,
                         func.specializeType(sig.getReturnTypeInfo()));
                 bool values_prechecked = aggregate && construct->hd
                     && qore_ir_hashdecl_literal_values_prechecked(
-                        func, aggregate, construct->hd, false);
+                        func, aggregate, construct->hd, false, &known_values);
                 bool layout_prechecked = aggregate && construct->hd
                     && qore_ir_hashdecl_literal_layout_prechecked(
                         aggregate, construct->hd);
@@ -11459,6 +11588,8 @@ static bool qore_aot_get_aggregate_return(const QoreIRFunction& func,
         aggregate_type =
             static_cast<const QoreIRMakeHashInstruction*>(aggregate)->typeInfo;
     }
+    const QoreTypeInfo* literal_type = func.specializeType(aggregate_type);
+    const QoreTypeInfo* return_type = func.specializeType(sig.getReturnTypeInfo());
     if (!aggregate_type) {
         aggregate_type = sig.getReturnTypeInfo();
     }
@@ -11553,6 +11684,16 @@ static bool qore_aot_get_aggregate_return(const QoreIRFunction& func,
                 || (source->second.kind
                         == AOTAggregateReturnValueKind::BoolConstant
                     && element_kind != BatchCalleeParamKind::NativeBool))) {
+            return false;
+        }
+        // the summary gives the value that the literal is made with, so neither the literal nor the return can
+        // convert it; the values of a hashdecl were compared with the types of its members above
+        const LocalVar* value_param = source->second.kind == AOTAggregateReturnValueKind::Parameter
+            ? func.param_local_vars.find(static_cast<unsigned>(source->second.param))->second : nullptr;
+        const QoreTypeInfo* value_type = qore_aot_get_aggregate_value_type(source->second.kind, value_param);
+        bool list = aggregate->opcode == QoreIROpcode::MakeList;
+        if (!qore_aot_literal_keeps_value(literal_type, list, value_type)
+                || (!hashdecl && !qore_aot_return_keeps_value(return_type, list, value_type))) {
             return false;
         }
         result.value_params.push_back(source->second.param);
@@ -12074,6 +12215,12 @@ static bool qore_aot_collect_composed_aggregate_return_summaries(
                             == AOTAggregateReturnValueKind::BoolConstant
                         && element_kind
                             != BatchCalleeParamKind::NativeBool)) {
+                return fail();
+            }
+            // the return of the wrapper can convert the value too
+            if (!qore_aot_return_keeps_value(func->specializeType(aggregate_type), fixed_list,
+                    qore_aot_get_aggregate_value_type(kind, kind == AOTAggregateReturnValueKind::Parameter
+                        ? param_locals[static_cast<size_t>(param)] : nullptr))) {
                 return fail();
             }
         }
@@ -13830,6 +13977,8 @@ static bool qore_aot_collect_int_expression_summaries(
     struct ExpressionParamInfo {
         int8_t index = -1;
         BoxedSourceParamKind boxed_kind = BoxedSourceParamKind::None;
+        //! the declared type of the parameter
+        const QoreTypeInfo* type = nullptr;
     };
 
     std::function<bool(const AbstractQoreFunctionVariant*, unsigned)> derive;
@@ -13914,6 +14063,7 @@ static bool qore_aot_collect_int_expression_summaries(
             const QoreTypeInfo* type = param->second->getTypeInfo();
             ExpressionParamInfo param_info;
             param_info.index = static_cast<int8_t>(i);
+            param_info.type = type;
             if (callee->second.param_kinds[i] == BatchCalleeParamKind::NativeInt) {
                 if (type != bigIntTypeInfo || !callee->second.param_rejects_nothing[i]) {
                     state = VisitState::Failed;
@@ -14304,20 +14454,38 @@ static bool qore_aot_collect_int_expression_summaries(
                     }
                     std::vector<int> args;
                     std::vector<int8_t> boxed_args;
+                    const AbstractFunctionSignature* nested_sig = call.variant->getSignature();
                     size_t nargs = inst->operands.size() - call.arg_offset;
                     args.reserve(nargs);
                     boxed_args.reserve(nargs);
                     for (size_t i = call.arg_offset;
                             i < inst->operands.size(); ++i) {
                         const QoreIRValue& operand = inst->operands[i];
+                        // the composed summary makes no call of the nested callee, whose parameter checks its argument:
+                        // an argument is given to it only if its type needs no check there
+                        const unsigned nested_param = static_cast<unsigned>(i - call.arg_offset);
+                        const QoreTypeInfo* nested_type = nested_sig && nested_param < nested_sig->numParams()
+                            ? nested_sig->getParamTypeInfo(nested_param) : nullptr;
                         auto arg = block_values.find(operand.id);
                         if (arg != block_values.end()) {
+                            // the nodes of an expression are ints and bools
+                            const bool is_bool = arg->second >= 0
+                                && static_cast<size_t>(arg->second) < expression.nodes.size()
+                                && is_bool_node(expression.nodes[static_cast<size_t>(arg->second)].kind);
+                            if (!nested_type || !QoreTypeInfo::acceptsInputUnchecked(nested_type,
+                                    is_bool ? boolTypeInfo : bigIntTypeInfo)) {
+                                return false;
+                            }
                             args.push_back(arg->second);
                             boxed_args.push_back(-1);
                             continue;
                         }
                         auto boxed_arg = boxed_values.find(operand.id);
                         if (boxed_arg == boxed_values.end()) {
+                            return false;
+                        }
+                        if (!nested_type || !boxed_arg->second.type
+                                || !QoreTypeInfo::acceptsInputUnchecked(nested_type, boxed_arg->second.type)) {
                             return false;
                         }
                         args.push_back(-1);
@@ -16431,6 +16599,10 @@ bool qore_ir_resolve_batch_function_summaries(
                     BatchCalleeBoxedReturnKind::Unknown;
                 bool saw_return = false;
                 bool valid = true;
+                // the kind tells the caller what the value is, so it is taken only from values whose type is known;
+                // the values that the call-site summaries accept too (qore_ir_function_returns_pass_through()) are not
+                std::unordered_set<uint32_t> known_values;
+                qore_ir_find_checked_values(*func, known_values);
                 for (QoreIRBasicBlock* block : qore_ir_code_blocks(*func)) {
                     for (const auto& inst_ptr : block->instructions) {
                         if (++check_count % 100 == 0
@@ -16451,6 +16623,7 @@ bool qore_ir_resolve_batch_function_summaries(
                         const auto* ret = static_cast<
                             const QoreIRReturnInstruction*>(inst_ptr.get());
                         const QoreIRValueFacts* facts = ret->has_value
+                                && known_values.count(ret->value.id)
                             ? func->getValueFacts(ret->value) : nullptr;
                         if (!facts
                                 || facts->assigned_state
@@ -24126,6 +24299,22 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                                     call->operands.size() - 1), true)) {
                         return false;
                     }
+                    // the call is removed: every argument whose parameter refuses NOTHING must have a value, not only
+                    // the one that is measured
+                    for (size_t i = 0; i < info->second.num_params; ++i) {
+                        if (i && !(i % 100) && qore_check_cancel(nullptr,
+                                "AOT object string measure argument validation")) {
+                            return false;
+                        }
+                        if (!info->second.param_rejects_nothing[i]) {
+                            continue;
+                        }
+                        const QoreIRValueFacts* facts = func.getValueFacts(call->operands[i + 1]);
+                        if (!facts || facts->assigned_state != QoreIRAssignedState::Assigned
+                                || !facts->never_nothing) {
+                            return false;
+                        }
+                    }
                     param = info->second.string_op.base_param;
                     return param >= 0
                         && static_cast<size_t>(param)
@@ -28494,6 +28683,7 @@ bool QoreAOT::compile(QoreProgram* pgm,
         const char* toplevel_failed_phase = nullptr;
         std::string toplevel_failed_reason;
         if (lowering.lowerStatementBlock(&sb, lower_error)) {
+            qore_ir_classify_local_stores(*ir_func);
             // Ensure terminator for the current block (where the builder is pointing)
             // After lowering control flow constructs like try-catch, the builder may be pointing
             // to a merge block that needs an implicit return
@@ -28528,6 +28718,7 @@ bool QoreAOT::compile(QoreProgram* pgm,
                         delete ir_func;
                         return false;
                     }
+                    qore_ir_classify_local_stores(*separate_native);
                     auto* tail = native_builder.getBlock();
                     if (tail && (tail->instructions.empty() || !isTerminator(tail->instructions.back()->opcode))) {
                         native_builder.createReturnNothing();

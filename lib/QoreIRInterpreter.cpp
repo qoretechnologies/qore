@@ -17845,7 +17845,11 @@ dispatch_folded_step_host:
             }
             case QoreIROpcode::ListSetScannedType: {
                 uint64_t list_bits = toBits(getIRValue(values, inst->operands[0]));
-                if (inst->operands.size() > 1) {
+                if (inst->operands.size() > 2) {
+                    qore_rt_list_set_scanned_type_from_source_flags(list_bits,
+                        toBits(getIRValue(values, inst->operands[1])),
+                        getIRValue(values, inst->operands[2]).getAsBigInt(), xsink);
+                } else if (inst->operands.size() > 1) {
                     qore_rt_list_set_scanned_type_from_source(list_bits,
                         toBits(getIRValue(values, inst->operands[1])), xsink);
                 } else {
@@ -20368,8 +20372,10 @@ load_local_done:
             case QoreIROpcode::MapHashKeyValue: {
                 const auto* mhk = static_cast<const QoreIRMapHashKeyInstruction*>(inst);
                 QoreValue list_val = getIRValue(values, mhk->operands[0]);
-                QoreValue out = fromBits(qore_rt_map_hash_key_value(
-                    toBits(list_val), mhk->key1.c_str(), xsink));
+                QoreValue out = fromBits(mhk->operands.size() > 1
+                    ? qore_rt_map_hash_key_value_checked(toBits(list_val), mhk->key1.c_str(),
+                        toBits(getIRValue(values, mhk->operands[1])), xsink)
+                    : qore_rt_map_hash_key_value(toBits(list_val), mhk->key1.c_str(), xsink));
                 if (*xsink) {
                     out.discard(xsink);
                     if (branchToExceptionTarget(inst)) {
@@ -22919,12 +22925,15 @@ load_local_done:
                     break;
                 }
                 QoreValue entry = list->retrieveEntry(index);
-                if (entry.isNothing()) {
-                    qore_rt_raise_typed_foreach_nothing(
+                // no value or a value of another type
+                if (entry.getType() != (inst->opcode == QoreIROpcode::TypedForeachNextFloat ? NT_FLOAT
+                        : inst->opcode == QoreIROpcode::TypedForeachNextBool ? NT_BOOLEAN
+                            : inst->opcode == QoreIROpcode::TypedForeachNextString ? NT_STRING : NT_INT)) {
+                    qore_rt_check_typed_foreach_element(
                         inst->opcode == QoreIROpcode::TypedForeachNextFloat ? 1
                             : inst->opcode == QoreIROpcode::TypedForeachNextBool ? 2
                                 : inst->opcode == QoreIROpcode::TypedForeachNextString ? 3 : 0,
-                        xsink);
+                        toBits(entry), xsink);
                     if (branchToExceptionTarget(inst)) {
                         break;
                     }
