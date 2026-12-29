@@ -40,7 +40,7 @@
 %requires reflection
 
 module RestHandler {
-    version = "1.27";
+    version = "1.28";
     desc = "user module for implementing REST services with the Qore HTTP server";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -362,6 +362,7 @@ REST DBG: no REST action: the return type of method MyRestClass::putReset() can 
     the arguments also when it has a declared name, with the value of the body where the query parameter of that
     name was withheld (an argument of the path of that name is not given then).  A schema validator of a restricted
     %Program is hosted code as the REST classes are: it parses the request without its credentials.
+    A body that is read late is checked with the same values as other bodies.
     The filter applies to the REST classes that the base class dispatches; a handler class of restricted code that
     overrides @ref RestHandler::RestHandler::handleRequest() "handleRequest()" gets what the HTTP server gives it.  The
     trusted code of a subclass of the REST handler gets the raw request with
@@ -568,6 +569,12 @@ Content-Length: 16
     @endcode
 */
 /** @page resthandler_relnotes RestHandler Release Notes
+
+    @section rh_1_28 RestHandler v1.28
+    - a request whose body is read after the dispatch is validated with its credentials if the REST class gets the
+      request without them (see @ref rest_request_credentials): a request with a required cookie parameter, for
+      example, was refused with status 400 (Bad Request).  The class still gets no credentials, and no answer about
+      the body quotes them
 
     @section rh_1_27 RestHandler v1.27
     - the header parameters of a request whose body is read after the dispatch, such as a chunked HTTP/1.1 body, are
@@ -883,7 +890,10 @@ thread_local *list<*hash<auto>> rest_stream_body_info;
     be filtered already or come from another request
 
     RestHandler::handleRequest() also records the header of the request as received (\c received_hdr) and with the
-    values of the schema validator (\c parsed_hdr), for RestHandler::processRequestBody()
+    values of the schema validator (\c parsed_hdr), and the path that it parsed (\c parsed_path) of the raw request
+    target (\c raw_path); RestHandler::getRestClassContext() adds the names of the header fields and of the query
+    parameters that it withheld from a REST class (\c withheld), and those of the header fields that it did not give
+    as they were (\c changed).  They are for RestHandler::processRequestBody()
 */
 thread_local *list<hash<auto>> rest_query_args;
 
@@ -3133,6 +3143,10 @@ public namespace RestHandler {
                     "names": RestHandler::getQueryNames(ah.params),
                     "received_hdr": received_hdr,
                     "parsed_hdr": hdr,
+                    "parsed_path": path,
+                    "raw_path": cx.raw_path,
+                    "withheld": {},
+                    "changed": {},
                 };
                 on_exit pop rest_query_args;
                 push rest_masked_args_cache, {"handler": self, "valid": False};
@@ -3324,6 +3338,7 @@ public namespace RestHandler {
         */
         final hash<auto> getRestClassContext(hash<auto> cx) {
             hash<HttpFilteredRequestInfo> filtered = filterRequestForHandler(cx, cx.hdr ?? {});
+            noteWithheld(filtered.withheld, RestHandler::getChangedFields(cx.hdr ?? {}, filtered.hdr));
             hash<auto> rcx = filtered.cx;
             # the handler's keys and the keys that the handler names: plain data only, never the server's objects or a
             # value that is or holds an object or code (qore#7303)
@@ -3554,11 +3569,8 @@ public namespace RestHandler {
             @since RestHandler 1.6.7
         */
         *hash<HttpHandlerResponseInfo> processRequestBody(reference<hash<auto>> cx, data body) {
-            hash<auto> hdr = getHeaderToParse(cx.hdr);
             try {
-                cx.body = runInValidatorView(hash<RestRequestServerInfo> sub () {
-                    return parseRequestWithValidator(cx, hdr.method, getRequestPath(cx), body, \hdr);
-                }).body;
+                cx.body = parseLateBody(cx, body);
             } catch (hash<ExceptionInfo> ex) {
                 if (isLogDebugEnabled()) {
                     logDebug("REST DBG: %s", maskData(get_exception_string(ex)));
@@ -3572,10 +3584,154 @@ public namespace RestHandler {
             cx."orig-request-body" = body;
         }
 
+        #! Returns the deserialized message body of a request whose body was read after the dispatch
+        /** If fields or query parameters of the request were withheld from the REST class, the request is parsed with
+            them, and refused if that parse fails.  The REST class can get the text of the error, so the request is
+            then parsed again as the class has it, only to compare the errors: if both are the same, the error is
+            given as it is, otherwise with a text that quotes nothing of the request.
+
+            private:internal, so that it cannot clash with a method of a subclass
+
+            @param cx the request context of the REST class
+            @param body the message body as received
+
+            @return the deserialized message body
+        */
+        private:internal auto parseLateBody(hash<auto> cx, data body) {
+            hash<auto> hdr = getHeaderToParse(cx.hdr);
+            string path = getRequestPath(cx);
+            *hash<auto> whole = getWholeRequest(cx, hdr, path);
+            if (!whole) {
+                return parseBodyWithHeader(cx, hdr, path, body);
+            }
+            string err = "";
+            string desc = "";
+            try {
+                return parseBodyWithHeader(whole.cx, whole.hdr, whole.path, body);
+            } catch (hash<ExceptionInfo> ex) {
+                if (isLogDebugEnabled()) {
+                    logDebug("REST DBG: %s", maskData(get_exception_string(ex)));
+                }
+                err = ex.err;
+                desc = ex.desc;
+            }
+            try {
+                parseBodyWithHeader(cx, hdr, path, body);
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err == err && ex.desc == desc) {
+                    rethrow;
+                }
+            }
+            throw err, "the message body is not valid for the request";
+        }
+
+        #! Parses a request with the schema validator and returns the deserialized message body
+        private:internal auto parseBodyWithHeader(hash<auto> cx, hash<auto> received, string path, data body) {
+            hash<auto> hdr = received;
+            return runInValidatorView(hash<RestRequestServerInfo> sub () {
+                return parseRequestWithValidator(cx, hdr.method, path, body, \hdr);
+            }).body;
+        }
+
+        #! Returns the entry of the request that this handler dispatches on the thread, if any
+        /** @return the entry; @ref nothing outside a dispatch and in an internal call (handleExternalRequest())
+        */
+        private:internal *hash<auto> getDispatchEntry() {
+            for (int i = rest_query_args.size() - 1; i >= 0; --i) {
+                if (rest_query_args[i].handler === self) {
+                    return rest_query_args[i].received_hdr ? rest_query_args[i] : NOTHING;
+                }
+            }
+        }
+
+        #! Notes what the request filter withheld from a REST class of the request dispatched on the thread
+        /** The names are added to those noted before, as a request that is filtered again has less to withhold
+
+            @param names the names as in @ref HttpServer::HttpFilteredRequestInfo::withheld
+            @param changed the names from getChangedFields()
+        */
+        private:internal noteWithheld(list<string> names, list<string> changed) {
+            for (int i = rest_query_args.size() - 1; i >= 0; --i) {
+                if (rest_query_args[i].handler === self) {
+                    if (rest_query_args[i].received_hdr) {
+                        foreach string name in (names) {
+                            rest_query_args[i].withheld{name} = True;
+                        }
+                        foreach string name in (changed) {
+                            rest_query_args[i].changed{name} = True;
+                        }
+                    }
+                    return;
+                }
+            }
+        }
+
+        #! Returns the names in lower case of the fields that a REST class does not get as they are, also those under
+        #! \c "headers"
+        /** @param hdr the header fields
+            @param given the fields that the class gets
+        */
+        private:internal static list<string> getChangedFields(hash<auto> hdr, hash<auto> given) {
+            list<string> rv = ();
+            foreach hash<auto> i in (hdr.pairIterator()) {
+                if (i.key == "headers" && i.value.typeCode() == NT_HASH && given.headers.typeCode() == NT_HASH) {
+                    rv += RestHandler::getChangedFields(i.value, given.headers);
+                } else if (!given.hasKey(i.key) || given{i.key} !== i.value) {
+                    rv += i.key.lwr();
+                }
+            }
+            return rv;
+        }
+
+        #! Returns the request with what was withheld from the REST class, for the schema validator only
+        /** Only if the context still has the method and the path that the REST class got, so that the validator
+            accepted the same fields for the same operation before the dispatch
+
+            @param cx the request context of the REST class
+            @param hdr the header to parse without the withheld fields
+            @param path the path of the context
+
+            @return the keys \c cx, \c hdr and \c path, or @ref nothing if nothing was withheld or if the context is
+            for another request
+        */
+        private:internal *hash<auto> getWholeRequest(hash<auto> cx, hash<auto> hdr, string path) {
+            *hash<auto> entry = getDispatchEntry();
+            if (!entry.withheld || hdr.method !== entry.received_hdr.method) {
+                return;
+            }
+            hash<auto> target = exists entry.raw_path ? {"raw_path": entry.raw_path} : {};
+            if (path != withholdQueryCredentials(target, entry.parsed_path)) {
+                return;
+            }
+            return {
+                "cx": cx + target,
+                "hdr": RestHandler::addWithheldFields(hdr, entry.received_hdr, entry.withheld),
+                "path": entry.parsed_path,
+            };
+        }
+
+        #! Returns header fields with the withheld ones as received, also under \c "headers"
+        /** A field that the REST class set is given as it is; the names are compared without regard to case
+        */
+        private:internal static hash<auto> addWithheldFields(hash<auto> current, hash<auto> received,
+                hash<auto> withheld) {
+            hash<string, bool> names = (map {$1.lwr(): True}, keys current) ?? {};
+            hash<auto!> rv = current;
+            foreach hash<auto> i in (received.pairIterator()) {
+                if (i.key == "headers" && i.value.typeCode() == NT_HASH && current.headers.typeCode() == NT_HASH) {
+                    rv.headers = RestHandler::addWithheldFields(current.headers, i.value, withheld);
+                } else if (withheld{i.key.lwr()} && !names{i.key.lwr()}) {
+                    rv{i.key} = i.value;
+                }
+            }
+            return rv;
+        }
+
         #! Returns the header of the request that is dispatched on the thread for the schema validator, which parses it
         #! a second time with a body that was read after the dispatch
         /** The fields that the first parse changed are given as received: a value cannot be parsed again.  A field that
-            other code changed after that is given as it is.
+            other code changed after that is given as it is, and so is each field that the REST class
+            did not get as it was.
 
             private:internal, so that it cannot clash with a method of a subclass
 
@@ -3584,17 +3740,10 @@ public namespace RestHandler {
             @return the header to parse
         */
         private:internal hash<auto> getHeaderToParse(hash<auto> hdr) {
-            for (int i = rest_query_args.size() - 1; i >= 0; --i) {
-                if (rest_query_args[i].handler === self) {
-                    # an internal call (handleExternalRequest()) has no received header
-                    if (!rest_query_args[i].received_hdr) {
-                        return hdr;
-                    }
-                    return RestHandler::restoreFields(hdr, rest_query_args[i].parsed_hdr,
-                        rest_query_args[i].received_hdr);
-                }
-            }
-            return hdr;
+            *hash<auto> entry = getDispatchEntry();
+            return entry
+                ? RestHandler::restoreFields(hdr, entry.parsed_hdr, entry.received_hdr, entry.changed)
+                : hdr;
         }
 
         #! Returns header fields with those as received that still have the value that the schema validator gave them
@@ -3603,15 +3752,18 @@ public namespace RestHandler {
             @param current the fields to return
             @param parsed the fields after the first parse
             @param received the fields before it
+            @param changed the names in lower case of the fields that are given as they are
 
             @return the fields of \a current with the received values
         */
-        private:internal static hash<auto> restoreFields(hash<auto> current, hash<auto> parsed, hash<auto> received) {
+        private:internal static hash<auto> restoreFields(hash<auto> current, hash<auto> parsed, hash<auto> received,
+                hash<auto> changed) {
             hash<auto!> rv = {};
             foreach hash<auto> i in (current.pairIterator()) {
                 if (i.key == "headers" && i.value.typeCode() == NT_HASH && parsed.headers.typeCode() == NT_HASH) {
-                    rv{i.key} = RestHandler::restoreFields(i.value, parsed.headers, received.headers ?? {});
-                } else if (!parsed.hasKey(i.key) || parsed{i.key} !== i.value) {
+                    rv{i.key} = RestHandler::restoreFields(i.value, parsed.headers, received.headers ?? {},
+                        changed);
+                } else if (changed{i.key.lwr()} || !parsed.hasKey(i.key) || parsed{i.key} !== i.value) {
                     rv{i.key} = i.value;
                 } else if (received.hasKey(i.key)) {
                     rv{i.key} = received{i.key};
