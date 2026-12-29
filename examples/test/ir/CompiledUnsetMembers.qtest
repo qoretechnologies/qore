@@ -41,6 +41,26 @@ class UnsetC {
     auto selfMemberPlusOne() { return x + 1; }
 }
 
+class OptScalarBase {
+    *int getInt() { return 3; }
+    *float getFloat() { return 1.5; }
+}
+
+class OptScalarStringOverride inherits OptScalarBase {
+    auto getInt() { return "abc"; }
+    auto getFloat() { return "abc"; }
+}
+
+class OptScalarNothingOverride inherits OptScalarBase {
+    auto getInt() { return NOTHING; }
+    auto getFloat() { return NOTHING; }
+}
+
+auto sub addOptInt(OptScalarBase o) { return o.getInt() + 1; }
+auto sub addOptIntLeft(OptScalarBase o) { return 1 + o.getInt(); }
+auto sub addOptFloat(OptScalarBase o) { return o.getFloat() + 2.5; }
+auto sub addOptFloatLeft(OptScalarBase o) { return 2.5 + o.getFloat(); }
+
 class InitDelC {
     public {
         int x = 1;
@@ -65,6 +85,8 @@ public class CompiledUnsetMembersTest inherits QUnit::Test {
             \unsetCollectionAndStringOpsTest());
         addTestCase("assigned members keep exact values and fast paths",
             \assignedMembersTest());
+        addTestCase("optional scalar return override with non-numeric value matches AST",
+            \optionalScalarOverrideTest());
         set_return_value(main());
     }
 
@@ -222,5 +244,97 @@ public class CompiledUnsetMembersTest inherits QUnit::Test {
         assertEq(5, a_set + u.x);
         *int a_unset;
         assertEq(NOTHING, a_unset + u.x);
+    }
+
+    optionalScalarOverrideTest() {
+        OptScalarBase base();
+        OptScalarStringOverride str_ov();
+        OptScalarNothingOverride nothing_ov();
+
+        auto r_int = addOptInt(str_ov);
+        assertEq("string", r_int.type());
+        assertEq("abc1", r_int);
+
+        auto r_int_l = addOptIntLeft(str_ov);
+        assertEq("string", r_int_l.type());
+        assertEq("1abc", r_int_l);
+
+        auto r_flt = addOptFloat(str_ov);
+        assertEq("string", r_flt.type());
+        assertEq("abc2.5", r_flt);
+
+        auto r_flt_l = addOptFloatLeft(str_ov);
+        assertEq("string", r_flt_l.type());
+        assertEq("2.5abc", r_flt_l);
+
+        auto r_int_n = addOptInt(nothing_ov);
+        assertEq("integer", r_int_n.type());
+        assertEq(1, r_int_n);
+
+        auto r_flt_n = addOptFloat(nothing_ov);
+        assertEq("float", r_flt_n.type());
+        assertEq(2.5, r_flt_n);
+
+        assertEq(4, addOptInt(base));
+        assertEq(4.0, addOptFloat(base));
+
+        # Unassigned int member with all nine integer operators
+        UnsetC u();
+        assertEq(5, u.x + 5);
+        assertEq(5, 5 + u.x);
+        assertEq(-5, u.x - 5);
+        assertEq(5, 5 - u.x);
+        assertEq(0, u.x * 5);
+        assertEq(0, 5 * u.x);
+        assertEq(0, u.x % 5);
+        assertEq(0, u.x & 5);
+        assertEq(0, 5 & u.x);
+        assertEq(5, u.x | 5);
+        assertEq(5, 5 | u.x);
+        assertEq(5, u.x ^ 5);
+        assertEq(5, 5 ^ u.x);
+        assertEq(0, u.x << 2);
+        assertEq(5, 5 << u.x);
+        assertEq(0, u.x >> 2);
+        assertEq(5, 5 >> u.x);
+
+        # Missing list<int> element with all nine integer operators
+        list<int> empty_li = ();
+        assertEq(5, empty_li[0] + 5);
+        assertEq(5, 5 + empty_li[0]);
+        assertEq(-5, empty_li[0] - 5);
+        assertEq(5, 5 - empty_li[0]);
+        assertEq(0, empty_li[0] * 5);
+        assertEq(0, 5 * empty_li[0]);
+        assertEq(0, empty_li[0] % 5);
+        assertEq(0, empty_li[0] & 5);
+        assertEq(0, 5 & empty_li[0]);
+        assertEq(5, empty_li[0] | 5);
+        assertEq(5, 5 | empty_li[0]);
+        assertEq(5, empty_li[0] ^ 5);
+        assertEq(5, 5 ^ empty_li[0]);
+        assertEq(0, empty_li[0] << 2);
+        assertEq(5, 5 << empty_li[0]);
+        assertEq(0, empty_li[0] >> 2);
+        assertEq(5, 5 >> empty_li[0]);
+        assertEq(NOTHING, empty_li[0] + empty_li[1]);
+        assertEq(NOTHING, empty_li[0] - empty_li[1]);
+        assertEq(NOTHING, empty_li[0] * empty_li[1]);
+
+        # int + *int and float + *float
+        int iv = 5;
+        *int opt_unset;
+        *int opt_set = 3;
+        assertEq(5, iv + opt_unset);
+        assertEq(5, opt_unset + iv);
+        assertEq(8, iv + opt_set);
+        assertEq(8, opt_set + iv);
+        float fv = 2.5;
+        *float fopt_unset;
+        *float fopt_set = 1.5;
+        assertEq(2.5, fv + fopt_unset);
+        assertEq(2.5, fopt_unset + fv);
+        assertEq(4.0, fv + fopt_set);
+        assertEq(4.0, fopt_set + fv);
     }
 }
