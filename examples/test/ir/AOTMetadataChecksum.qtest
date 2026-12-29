@@ -17,7 +17,8 @@
     with zlib and Zstandard, opens as written and with padding or other data after its checksum, as the data of a
     symbol of a Mach-O object file has, and the input that the reader keeps is the metadata and its checksum, which
     opens again without verification; a changed byte or checksum is refused, with and without padding, and so is
-    metadata cut before its checksum.
+    metadata cut before its checksum.  The class that %exec-class names is read from its section, and a section that
+    ends before the name is refused (qore#10439).
 */
 class AOTMetadataChecksumTest inherits QUnit::Test {
     constructor() : Test("AOT metadata checksum", "1.0", \ARGV) {
@@ -42,7 +43,7 @@ class AOTMetadataChecksumTest inherits QUnit::Test {
         int rc;
         string output = backquote(prefix + shellQuote(native) + " 2>&1", \rc);
         assertEq(0, rc, output);
-        assertEq("PASS: 42 AOT metadata checksum checks\n", output);
+        assertEq("PASS: 47 AOT metadata checksum checks\n", output);
     }
 
     private static string shellQuote(string value) {

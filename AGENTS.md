@@ -241,8 +241,8 @@
   and 3.26.0 (glibc).
 - The same applies to an executable that `qcc` built from a script: give it `-b` before the program's own arguments
   (`valgrind --fair-sched=yes ./prog -b --enable-debug <args>`; the AOT runtime reads its `-b`, `-d` and `--enable-debug` flags before
-  the first other argument, see `qore_aot_run_program()` in `lib/QoreAOTRuntime.cpp`).  An executable linked from
-  `.qo` objects (or from several sources) has a generated `main()` that reads no flags and runs with signal handling.
+  the first other argument, see `qore_aot_read_executable_options()` in `lib/QoreAOTRuntime.cpp`), also if it was built
+  from several sources or linked from `.qo` objects.
   `qcc` itself always runs without signal handling.
 - With glibc 2.42 or later on Linux 6.13 or later, valgrind (up to at least 3.26.0) can report an invalid access "on
   thread N's stack, in frame #0, created by F" at the first store into the frame of a function with a large frame,
