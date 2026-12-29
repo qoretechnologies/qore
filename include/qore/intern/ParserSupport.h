@@ -269,7 +269,12 @@ struct QoreParseState {
    //! for each file included with %include whose scan has not ended, the end of the last token of the including file
    //! (its last line and column), where the scan of the including file resumes: the location of a token starts at the
    //! end of the last one, so the scan of an included file starts at its first line and column (issue #6561)
-   std::vector<std::pair<int, int>> include_resume_loc;
+   struct IncludeResume {
+       int line;
+       int column;
+       int no_type_close_before;
+   };
+   std::vector<IncludeResume> include_resume_loc;
 };
 
 //! Returns zero for valid source, the first malformed line, or -1 if cancellation raised an exception.

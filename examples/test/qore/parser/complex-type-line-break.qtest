@@ -7,6 +7,7 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
 %requires reflection
+%requires FsUtil
 %exec-class TypeBreakTest
 
 typedef U = *union<hash<string, int>,
@@ -42,6 +43,8 @@ class TypeBreakTest inherits QUnit::Test {
         addTestCase("canonical type names", \names());
         addTestCase("locations and boundaries", \locations());
         addTestCase("comparisons across lines", \comparisons());
+        addTestCase("include boundaries", \includes());
+        addTestCase("casts with spaces and tabs", \casts());
         set_return_value(main());
     }
 
@@ -65,6 +68,44 @@ class TypeBreakTest inherits QUnit::Test {
             int>> >(r.values).size());
         assertNothing(cast<
             *list<int>>(NOTHING));
+    }
+
+    private static writeSource(string path, string source) {
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(source);
+    }
+
+    private includes() {
+        TmpDir dir("complex-type-");
+        string inner = dir.path + "/inner.q";
+        string outer = dir.path + "/outer.q";
+        string comparison = "our int e = 3;\nbool sub f(int date) { return date<e\n\n\n\n\n\n\n\n\n; }\n";
+        string decl = "hash<string,\n int> sub g() { return {'a': 1}; }\n";
+        writeSource(inner, decl);
+        writeSource(outer, comparison + "%include " + inner + "\n");
+        foreach string source in (comparison + "%include " + inner, "%include " + outer) {
+            Program p(PO_NEW_STYLE);
+            p.parse("%modern\n" + source + "\n", "include after comparison");
+            assertEq(1, p.callFunction("g").a);
+        }
+        # The included comparison's last line is beyond the line that resumes in its parent.
+        writeSource(inner, comparison);
+        writeSource(outer, "%include " + inner + "\n");
+        Program parent(PO_NEW_STYLE);
+        parent.parse("%modern\n%include " + outer + "\n" + decl, "comparison in nested include");
+        assertEq(1, parent.callFunction("g").a);
+    }
+
+    private casts() {
+        foreach string gap in (" ", "\t") {
+            Program p(PO_NEW_STYLE);
+            string t = "list<" + gap + "int" + gap + ">";
+            p.parse("int sub f() { auto y = new list<int>(); y += 42; return cast<" + t + ">(y)[0]; }\n"
+                + "bool sub g() { return !exists cast<*" + t + ">(NOTHING); }", "cast");
+            assertEq(42, p.callFunction("f"));
+            assertTrue(p.callFunction("g"));
+        }
     }
 
     private comparisons() {

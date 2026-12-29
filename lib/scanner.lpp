@@ -1539,6 +1539,15 @@ static size_t scan_complex_type(const char* text, std::string& type) {
     }
 }
 
+// The two single-line cast rules precede the multiline probe. Keep the original text for forms outside its grammar.
+static char* make_single_line_cast(const char* text, bool optional) {
+    std::string type;
+    if (strpbrk(text, " \t\r") && scan_complex_type(text, type) == strlen(text)) {
+        text = type.c_str();
+    }
+    return make_cast(text + optional);
+}
+
 //! Returns the number of '<' in the string less the number of '>'
 static int angle_depth(const char* p) {
     int depth = 0;
@@ -1929,8 +1938,9 @@ static size_t scan_deprecated_message(const char* text, size_t len, bool& modifi
         fclose(yyin); if (yybs) yy_switch_to_buffer(yybs, yyscanner); \
         /* the including file resumes at the end of its last token (issue #6561) */ \
         if (!yyextra->include_resume_loc.empty()) { \
-            yylloc->last_line = yyextra->include_resume_loc.back().first; \
-            yylloc->last_col = yyextra->include_resume_loc.back().second; \
+            yylloc->last_line = yyextra->include_resume_loc.back().line; \
+            yylloc->last_col = yyextra->include_resume_loc.back().column; \
+            yyextra->no_type_close_before = yyextra->include_resume_loc.back().no_type_close_before; \
             yyextra->include_resume_loc.pop_back(); \
         } \
         /* no token, literal or comment spans an include boundary: the including file resumes where it left */ \
@@ -2960,8 +2970,8 @@ RTIME           PT(-?[0-9]+(\.[0-9]+)?[YMWDHSu])+
                                                           // and record the file as a source of what is parsed, for
                                                           // the depfile of an AOT module
                                                           qore_program_private::get(*pgm)->addIncludedFile(fn);
-                                                          yyextra->include_resume_loc.emplace_back(yylloc->last_line,
-                                                             yylloc->last_col);
+                                                          yyextra->include_resume_loc.push_back({yylloc->last_line,
+                                                             yylloc->last_col, yyextra->no_type_close_before});
                                                           try {
                                                              beginParsing(str, (void*)YY_CURRENT_BUFFER);
                                                           } catch (...) {
@@ -2976,6 +2986,7 @@ RTIME           PT(-?[0-9]+(\.[0-9]+)?[YMWDHSu])+
                                                        // no exception after this: a failure of flex to allocate the
                                                        // buffer is fatal (YY_FATAL_ERROR)
                                                        yy_switch_to_buffer(yy_create_buffer(yyin, YY_BUF_SIZE, yyscanner), yyscanner);
+                                                       yyextra->no_type_close_before = 0;
                                                        yylloc->last_line = 1;
                                                        yylloc->last_col = 0;
                                                        BEGIN(INITIAL);
@@ -4059,8 +4070,8 @@ P{D2}:{D2}(:{D2}(\.{US})?)?             yylval->datetime = makeIso8601Duration(y
 (::{WORD})+                             yylval->string = strdup(yytext); return SCOPED_REF;
 ({WORD}::)+\${WORD}                     yylval->string = make_scoped_vref(yytext); return SCOPED_VREF;
 (::{WORD})?::\${WORD}                   yylval->string = make_scoped_vref(yytext); return SCOPED_VREF;
-cast<{WS}*(::)?({WORD}::)*{WORD}!?{WS}*(<[a-zA-Z<>:_0-9 \t,\*!=?]*>)?{WS}*> yylval->string = make_cast(yytext); return QORE_CAST;
-cast<\*{WS}*(::)?({WORD}::)*{WORD}!?{WS}*(<[a-zA-Z<>:_0-9 \t,\*!=?]*>)?{WS}*> yylval->string = make_cast(yytext + 1); return QORE_OR_NOTHING_CAST;
+cast<{WS}*(::)?({WORD}::)*{WORD}!?{WS}*(<[a-zA-Z<>:_0-9 \t,\*!=?]*>)?{WS}*> yylval->string = make_single_line_cast(yytext, false); return QORE_CAST;
+cast<\*{WS}*(::)?({WORD}::)*{WORD}!?{WS}*(<[a-zA-Z<>:_0-9 \t,\*!=?]*>)?{WS}*> yylval->string = make_single_line_cast(yytext, true); return QORE_OR_NOTHING_CAST;
 ({WORD}::)+\$\.{WORD}                   yylval->nscope = new NamedScope(strdup(yytext)); yylval->nscope->fixBCCall(); return BASE_CLASS_CALL;
 @[Nn][Aa][Nn]@                          {
 #ifdef NAN
