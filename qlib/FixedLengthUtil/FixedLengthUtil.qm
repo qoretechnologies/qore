@@ -144,9 +144,9 @@ module FixedLengthUtil {
 
 
     @section fixedlengthutil_v1_11 Version 1.11
-    - with a number format, a value of a numeric field with a separator in its exponent, or with a point and another
-      decimal separator, raises \c FIELD-VALUE-ERROR; only its start was read (\c "1e3,5" with the format \c ".,"
-      was 1000)
+    - with a number format, a value of a numeric field with a separator in its exponent, or with separators and a
+      point that is none of them (\c "1 234.5" with the format \c " ,"), raises \c FIELD-VALUE-ERROR: it was read
+      as 1234.5, and \c "1e3,5" with the format \c ".," as 1000
       (<a href="https://github.com/qoretechnologies/qore/issues/10419">issue 10419</a>)
     - the writers refuse dates, lists, hashes, objects and binary values in numeric fields with \c FIELD-INPUT-ERROR;
       all but dates raised \c RUNTIME-OVERLOAD-ERROR

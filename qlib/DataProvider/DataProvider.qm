@@ -2438,6 +2438,9 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       groups of three digits with \c TYPE-VALUE-ERROR: \c "1.5" with the format \c ".," was taken as 15.  The
       \c number_format options of @ref mapperintro "Mapper" and @ref tablemapperintro "TableMapper" use these types
       (<a href="https://github.com/qoretechnologies/qore/issues/10419">issue 10419</a>)
+    - the soft integer types with the \c number.format option read the exponent of a text: \c "1.234e2" with the format
+      \c ".," is 123400 and no longer 1234
+      (<a href="https://github.com/qoretechnologies/qore/issues/10419">issue 10419</a>)
     - added @ref DataProvider::DataProvider::isFormattedNumber() "DataProvider::isFormattedNumber()", which checks the
       separators of a number in a given format
       (<a href="https://github.com/qoretechnologies/qore/issues/10419">issue 10419</a>)

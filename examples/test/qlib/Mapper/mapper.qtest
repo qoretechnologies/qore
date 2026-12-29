@@ -995,9 +995,7 @@ public class MapperTest inherits QUnit::Test {
         }
     }
 
-    #! the empty strings and NULLs of bulk input are deleted from the list that maps them, also when the input is a
-    #! list<string> (qore#6435)
-    # the field and the global option refuse text whose separators are not where the format puts them (qore#10419)
+    #! the field and the global option refuse text whose separators are not where the format puts them (qore#10419)
     numberFormatTest() {
         foreach hash<auto> i in (({"field": {"number_format": ".,"}}, {"field": {"type": "number"},
             "opts": {"number_format": ".,"}})) {
@@ -1016,6 +1014,8 @@ public class MapperTest inherits QUnit::Test {
         }
     }
 
+    #! the empty strings and NULLs of bulk input are deleted from the list that maps them, also when the input is a
+    #! list<string> (qore#6435)
     emptyStringsInListTest() {
         Mapper m({"out": "in"}, {"empty_strings_to_nothing": True});
         hash<auto> h = m.mapBulk({"in": ("a", "", "b")});

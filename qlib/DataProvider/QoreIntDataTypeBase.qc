@@ -25,6 +25,10 @@
 #! contains all public definitions in the DataProvider module
 public namespace DataProvider {
 #! describes a data type based on int types with validation for parsing strings when used with soft types
+/** With the \c number.format option, a string can be any number in the format: an exponent counts, and what is left
+    after the decimal separator is cut off (ex: with the format \c ".,", \c "1.234e2" is 123400, and \c "1.234,5" is
+    1234)
+*/
 public class QoreIntDataTypeBase inherits QoreDataType {
     private {
         #! supported non-soft options
@@ -81,7 +85,10 @@ public class QoreIntDataTypeBase inherits QoreDataType {
             } else if (soft_type) {
                 if (options."number.format") {
                     DataProviderSoftText::checkFormattedNumber(value, options."number.format", getName());
-                    value = parse_int(value, options."number.format");
+                    # parse_int() would ignore the exponent
+                    value = value =~ /e/i
+                        ? int(parse_number(value, options."number.format"))
+                        : parse_int(value, options."number.format");
                 } else {
                     # check for valid integer values
                     if (value !~ /^([-+])?[0-9]+$/) {

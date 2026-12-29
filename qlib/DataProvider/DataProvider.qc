@@ -2155,6 +2155,10 @@ string text = DataProvider::getFloatText(123456789.12);
         digits and every other group one to three (ex: \c "1.234.567,89" with \c ".," and \c "12,34,567.89" with
         \c ",."); there can be none in the fraction or in the exponent
 
+        @note A point is refused if it is none of the separators (ex: \c "1.5" with the format \c " ,"), also by the
+        soft numeric types; the \c float and \c number fields of the readers in @ref csvutilintro "CsvUtil" and
+        @ref fixedlengthutilintro "FixedLengthUtil" take such a text as a number with a decimal point
+
         @par Example:
         @code{.py}
 bool ok = DataProvider::isFormattedNumber("1.234,5", ".,");
@@ -2172,7 +2176,8 @@ bool ok = DataProvider::isFormattedNumber("1.234,5", ".,");
         if (format.length()) {
             string thousands = format[0];
             if (thousands == " " || thousands == "\t") {
-                text = trim(text, thousands);
+                # any white space can be around the number; trim() would remove zero bytes, too
+                text =~ s/^\s+|\s+$//g;
             }
             text = replace(text, thousands, "\001");
         }

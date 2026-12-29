@@ -2081,6 +2081,15 @@
     with the format \c ".," was 15.  The readers raise \c FIELD-VALUE-ERROR, and the mappers \c TYPE-VALUE-ERROR; see
     @ref DataProvider::DataProvider::isFormattedNumber() "DataProvider::isFormattedNumber()" (issue #10419).
 
+    @par Integer Fields of Mapper with a Number Format Read Exponents
+    \c "1.234e2" with the format \c ".," in a field with an integer type is 123400; it was 1234, as the exponent was
+    ignored.  Decimals are still cut off (issue #10419).
+
+    @par CsvUtil and FixedLengthUtil Writers Refuse Dates in Numeric Fields
+    A date in an \c "int", \c "float" or \c "number" field is refused; it was written as a date or a number.
+    @ref fixedlengthutilintro "FixedLengthUtil" writes an empty string in a \c "float" or \c "number" field with a
+    number format as spaces, and no longer as zero (issue #10419).
+
     @par CsvUtil Writes Numbers with All Digits and Missing Values as Empty Fields
     Decimal numbers were written with 9 digits (99999999.99 as \c 100000000.0).  A missing \c "*bool" value, which was
     \c false, and \c NULL, which was \c null, are written as an empty field.  Infinite numbers and values that do not
