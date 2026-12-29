@@ -31,6 +31,9 @@ const HangGuard = 20s;
 #! The time that the server waits for the client's close frame: longer than the hang guard
 const CloseTimeout = 60s;
 
+#! The number of the connections whose threads are cancelled at any point
+const Connections = 25;
+
 #! The data that an exception's description has and that must not leave the handler
 const Secret = "secret-of-the-handler";
 
@@ -194,6 +197,124 @@ class RawClient {
     }
 }
 
+#! Cancels the calling thread, which only another thread can do
+sub cancel_this_thread() {
+    int tid = gettid();
+    Counter done(1);
+    background sub () {
+        on_exit done.dec();
+        cancel_thread(tid);
+    }();
+    # the thread that waits is cancelled when this returns
+    defer_thread_cancel(sub () { done.waitForZero(); });
+}
+
+#! A connection whose threads are cancelled
+class CancelledConnection inherits WebSocketConnection {
+    private {
+        CancelledHandler test_handler;
+    }
+
+    constructor(CancelledHandler handler) : WebSocketConnection(handler) {
+        test_handler = handler;
+    }
+
+    destructor() {
+        # also in a thread that was cancelled
+        defer_thread_cancel(sub () { test_handler.gone.push(True); });
+    }
+
+    registered() {
+        test_handler.registered.push(self);
+    }
+
+    gotMessage(string msg) {
+        switch (msg) {
+            case "wait":
+                test_handler.waiting.push(gettid());
+                test_handler.never.get(HangGuard);
+                break;
+
+            case "work":
+                test_handler.work();
+                send("done");
+                break;
+
+            default:
+                test_handler.messages.push(msg);
+                break;
+        }
+    }
+
+    connectionClosed() {
+        if (test_handler.cancel_in_end) {
+            cancel_this_thread();
+            # the cancellation is deferred while this method runs: it is there for what follows it
+        }
+    }
+}
+
+class CancelledHandler inherits WebSocketHandler {
+    public {
+        #! gets each connection when it is registered
+        Queue registered();
+        #! gets the ID of the thread that waits to be cancelled
+        Queue waiting();
+        #! gets nothing
+        Queue never();
+        #! gets each other message
+        Queue messages();
+        #! gets a value for each connection's object that is destroyed
+        Queue gone();
+        #! True if the thread that calls connectionClosed() is cancelled there
+        bool cancel_in_end = False;
+    }
+
+    private {
+        #! the threads that run work(), by their IDs
+        hash<string, bool> workers;
+        #! protects workers
+        Mutex lck();
+    }
+
+    constructor(Logger logger) : WebSocketHandler(NOTHING, {"logger": logger}) {
+    }
+
+    WebSocketConnection getConnectionImpl(hash<auto> cx, hash<auto> hdr, string cid) {
+        return new CancelledConnection(self);
+    }
+
+    #! takes and releases locks for some time: each is a point at which the thread can be cancelled
+    work() {
+        string tid = string(gettid());
+        {
+            AutoLock al(lck);
+            workers{tid} = True;
+        }
+        on_exit defer_thread_cancel(sub () {
+            AutoLock al(lck);
+            remove workers{tid};
+        });
+        Mutex m();
+        date end = now_us() + 5ms;
+        while (now_us() < end) {
+            AutoLock al(m);
+        }
+    }
+
+    #! cancels a thread that runs work(), if there is one: never one that does something else
+    bool cancelOne() {
+        AutoLock al(lck);
+        *string tid = workers.firstKey();
+        if (!tid) {
+            return False;
+        }
+        remove workers{tid};
+        cancel_thread(tid.toInt());
+        return True;
+    }
+}
+
 #! Keeps the text of what is logged
 class KeepAppender inherits LoggerAppenderWithLayout {
     private {
@@ -264,6 +385,15 @@ class WebSocketMessageExceptionTest inherits QUnit::Test {
                     ver[0]), \testSilent(), ver);
             }
         }
+        foreach string ver in ("1.1", "2.0", "3.0") {
+            string http = "HTTP/" + (ver == "1.1" ? ver : ver[0]) + ": ";
+            addTestCase(http + "the thread is cancelled when a message and the client's close wait", \testCancelled(),
+                ver);
+            addTestCase(http + "threads are cancelled at any point of a message", \testCancelledAnywhere(), ver);
+            addTestCase(http + "the thread is cancelled in connectionClosed()", \testCancelledInEnd(), ver);
+        }
+        addTestCase("HTTP/1.1: the thread is cancelled when the client has left without a close frame",
+            \testCancelledLeft());
         set_return_value(main());
     }
 
@@ -655,5 +785,109 @@ WebSocketHandler sub get(LoggerInterface logger, Queue started, *hash<auto> opts
         data = s.readData(HangGuard);
         assertEq(True, exists data && data.end_stream, "the server ends the stream");
         sm.clearInterrupt();
+    }
+
+    #! checks that the server has no connection any more, and that its stop does not wait for one (qore#9824)
+    private checkGone(HttpServer hs, CancelledHandler ws, int count = 1) {
+        map assertTrue(ws.gone.get(HangGuard), "the connection's object is gone"), xrange(count);
+        date start = now_us();
+        hs.stop();
+        # a stop gives each connection 15 seconds to end
+        assertLt(10s, now_us() - start, "the server stops at once");
+    }
+
+    testCancelled(string ver) {
+        CancelledHandler ws(test_logger);
+        (HttpServer hs, int srv_port) = startServer(ws);
+        on_exit delete hs;
+        if (ver == "1.1") {
+            RawClient client(srv_port);
+            on_exit client.close();
+            # the server reads them together
+            client.send(("wait", "next"), WSCC_GoingAway);
+            cancel_thread(ws.waiting.get(HangGuard));
+            assertEq({"op": 8, "payload": <03f3> + binary("a message could not be processed")}, client.read());
+        } else {
+            Queue msgs();
+            WebSocketClient client = connect(ver, msgs, srv_port);
+            client.send("wait");
+            int tid = ws.waiting.get(HangGuard);
+            client.send("next");
+            Counter closing(1);
+            background sub () {
+                on_exit closing.dec();
+                client.disconnect();
+            }();
+            {
+                AsyncSocketIo::AbstractStreamContext ctx = ws.registered.get(HangGuard).getStreamContext();
+                date end = now_us() + HangGuard;
+                while (!ctx.hasUnreadFrames() && now_us() < end) {
+                    usleep(1ms);
+                }
+                assertTrue(ctx.hasUnreadFrames(), "a message waits");
+            }
+            cancel_thread(tid);
+            assertEq(0, closing.waitForZero(HangGuard), "the client's close returned");
+        }
+        ws.registered.clear();
+        checkGone(hs, ws);
+        assertTrue(ws.messages.empty(), "no other message was processed");
+    }
+
+    testCancelledLeft() {
+        CancelledHandler ws(test_logger);
+        (HttpServer hs, int srv_port) = startServer(ws);
+        on_exit delete hs;
+        RawClient client(srv_port);
+        client.send(("wait", "next"));
+        int tid = ws.waiting.get(HangGuard);
+        client.close();
+        cancel_thread(tid);
+        ws.registered.clear();
+        checkGone(hs, ws);
+        assertTrue(ws.messages.empty(), "no other message was processed");
+    }
+
+    testCancelledAnywhere(string ver) {
+        CancelledHandler ws(test_logger);
+        (HttpServer hs, int srv_port) = startServer(ws);
+        on_exit delete hs;
+        Queue msgs();
+        list<WebSocketClient> clients = map connect(ver, msgs, srv_port), xrange(Connections);
+        map $1.send("work"), clients;
+        map $1.send("work"), clients;
+        int cancelled = 0;
+        date end = now_us() + HangGuard;
+        while (cancelled < Connections / 2 && now_us() < end) {
+            if (ws.cancelOne()) {
+                ++cancelled;
+            } else {
+                try {
+                    # a client whose connection has ended cannot send
+                    clients[rand() % Connections].send("work");
+                } catch (hash<ExceptionInfo> ex) {
+                    remove ex;
+                }
+            }
+            usleep(rand() % 1000);
+        }
+        assertGt(0, cancelled, "threads were cancelled");
+        map $1.disconnect(), clients;
+        ws.registered.clear();
+        checkGone(hs, ws, Connections);
+    }
+
+    testCancelledInEnd(string ver) {
+        CancelledHandler ws(test_logger);
+        (HttpServer hs, int srv_port) = startServer(ws);
+        on_exit delete hs;
+        ws.cancel_in_end = True;
+        Queue msgs();
+        WebSocketClient client = connect(ver, msgs, srv_port);
+        client.send("message");
+        assertEq("message", ws.messages.get(HangGuard));
+        ws.registered.clear();
+        client.disconnect();
+        checkGone(hs, ws);
     }
 }
