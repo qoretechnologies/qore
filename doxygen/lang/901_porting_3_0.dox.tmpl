@@ -2306,9 +2306,9 @@
     callback must return completed words; see @ref line_completion "Line Completion" and the
     @ref linenoisereleasehistory "linenoise release notes" for the changes since the separate module's version 1.0.1.
 
-    @par LoggerLayoutPattern Shows Public Members
+    @par LoggerLayoutPattern Shows Public Members and Pads by Characters
     The \c %%x field of a @ref Qore::Logger::LoggerLayoutPattern "LoggerLayoutPattern" shows objects with their public
-    members only.
+    members only, and the minimum width of a field is a number of characters, not of bytes.
 
     @par LoggerAppenderQueue Default Memory Limit
     A \c LoggerAppenderQueue created without arguments has a 10 MiB memory limit and blocks producers when it is full;

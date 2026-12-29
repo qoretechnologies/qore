@@ -77,57 +77,43 @@ int QoreLoggerPattern::setPattern(const QoreStringNode* pattern, ExceptionSink* 
 
     //printd(5, "setPattern() pattern: '%s' (%d)\n", patt->c_str(), (int)patt->size());
 
-    // Helper: the Qore CoW convention requires that a QoreStringNode with
-    // refcount > 1 is cloned before in-place mutation.  Earlier iterations of
-    // this loop push QoreStringNodeView slices of `patt` into `pp` (via
-    // substr()), which hold refs on `patt` — so by the time we reach the
-    // second splice below, `patt` is usually non-unique.  Clone before
-    // splicing so the views in `pp` continue to read the pre-splice bytes.
-    auto ensure_patt_unique = [&]() {
-        if (!patt->is_unique()) {
-            patt = patt->copy();
-        }
-    };
-
     // list elements may be strings or hashes
     while (!patt->empty()) {
-        ssize_t pos = 0;
+        // the text up to the next field, with "%" for each "%%"; the positions are those of bytes
+        SimpleRefHolder<QoreStringNode> text(new QoreStringNode(QCS_DEFAULT));
+        size_t pos = 0;
+        bool field = false;
         while (true) {
-            ssize_t pos0 = patt->find(ESCAPE_CHAR, pos);
-            if (pos0 < 0) {
-                pos = patt->size();
-            } else {
-                pos = pos0;
-                if (patt->c_str()[pos + 1] == ESCAPE_CHAR) {
-                    // %% found
-                    ensure_patt_unique();
-                    patt->splice(pos, 1, xsink);
-                    assert(!*xsink);
-                    ++pos;
-                    if ((size_t)pos < patt->size()) {
-                        continue;
-                    }
+            qore_offset_t next = patt->find(ESCAPE_CHAR, pos);
+            if (next < 0) {
+                text->concat(patt->c_str() + pos, patt->size() - pos);
+                break;
+            }
+            text->concat(patt->c_str() + pos, next - pos);
+            pos = next + 1;
+            if (patt->c_str()[pos] != ESCAPE_CHAR) {
+                field = true;
+                break;
+            }
+            text->concat(ESCAPE_CHAR);
+            ++pos;
+        }
+        if (!text->empty()) {
+            // a text before a field must be valid, as the part of the pattern that follows, which the expressions check
+            if (field) {
+                QCS_DEFAULT->getLength(text->c_str(), text->c_str() + text->size(), xsink);
+                if (*xsink) {
+                    return -1;
                 }
             }
+            pp->push(text.release(), xsink);
+            assert(!*xsink);
+        }
+        if (!field) {
             break;
         }
-        if (pos >= (ssize_t)patt->size()) {
-            //printd(5, "setPattern() pushing: '%s' (%d)\n", patt->c_str(), (int)patt->size());
-            pp->push(patt.release(), xsink);
-            assert(!*xsink);
-            break;
-        }
-        if (pos > 0) {
-            SimpleRefHolder<QoreStringNode> v(patt->substr(0, pos, xsink));
-            assert(!*xsink);
-            //printd(5, "setPattern() v: '%s' (%d)\n", v->c_str(), v->size());
-            pp->push(v.release(), xsink);
-            assert(!*xsink);
-        }
-        ensure_patt_unique();
-        patt->splice(0, pos + 1, xsink);
+        patt = new QoreStringNode(patt->c_str() + pos, patt->size() - pos, QCS_DEFAULT);
 
-        std::string pstr(patt->c_str());
         ReferenceHolder<QoreListNode> l(te.extractSubstrings(**patt, xsink), xsink);
         if (*xsink) {
             return -1;
@@ -325,12 +311,18 @@ QoreStringNode* QoreLoggerPattern::format(ExceptionSink* xsink, const QoreLogger
             assert(v.getType() == NT_INT);
             int64 minWidth = v.getAsBigInt();
             QoreStringNodeValueHelper valstr(*val);
-            size_t len = valstr->size();
-            if (len < (size_t)minWidth) {
+            // the encoding of the result, in which a space is one byte
+            SimpleRefHolder<QoreStringNode> text(valstr->convertEncoding(res->getEncoding(), xsink));
+            if (*xsink) {
+                return nullptr;
+            }
+            // the width is a number of characters, as the maximum width; spaces are added before or after the bytes
+            size_t len = text->length();
+            if (len < static_cast<size_t>(minWidth)) {
                 // ensure unique value
-                QoreStringNodeHolder padded(valstr->copy());
+                QoreStringNodeHolder padded(text->copy());
                 if (ah->getKeyValue("leftJustify").getAsBool()) {
-                    padded->insertch(' ', len, minWidth - len);
+                    padded->insertch(' ', padded->size(), minWidth - len);
                 } else {
                     padded->insertch(' ', 0, minWidth - len);
                 }
@@ -339,6 +331,9 @@ QoreStringNode* QoreLoggerPattern::format(ExceptionSink* xsink, const QoreLogger
         }
         QoreStringValueHelper valstr(*val);
         res->concat(*valstr, xsink);
+        if (*xsink) {
+            return nullptr;
+        }
         if (fallback) {
             res->concat(keystr->c_str() + 1, keystr->size() - 1);
         }

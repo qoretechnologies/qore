@@ -32,7 +32,8 @@
     of a class that inherits @ref Qore::Logger::LoggerEvent "LoggerEvent" with \c private:internal inheritance.
 
     A @ref Qore::Logger::LoggerPattern "LoggerPattern" raises \c LOGGER-ERROR for a field with a larger minimum width
-    than @ref Qore::sprintf() "sprintf()" accepts.
+    than @ref Qore::sprintf() "sprintf()" accepts.  The text before a field can have any
+    characters, and the minimum width of a field is a number of characters and not of bytes.
 
     @ref Qore::Logger::LoggerAppenderFile "LoggerAppenderFile" raises \c FILE-OPEN2-ERROR when it opens a file name
     with a NUL character instead of opening the file named by the name cut at the NUL character, and raises only

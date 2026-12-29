@@ -70,6 +70,9 @@ qclass LoggerPattern [ns=Qore::Logger; arg=QoreLoggerPattern* pat; flags=registr
     @code{.py}
 LoggerPattern pattern(pat);
     @endcode
+
+    @throw LOGGER-ERROR when the pattern is invalid or has a field with a minimum width that is too large
+    @throw INVALID-ENCODING when the text of the pattern before or after a field is not valid in its encoding
  */
 LoggerPattern::constructor(string pattern) {
     ReferenceHolder<QoreLoggerPattern> pat(new QoreLoggerPattern(self), xsink);
@@ -88,6 +91,7 @@ LoggerPattern::constructor(string pattern) {
     @param pattern the logger pattern
 
     @throw LOGGER-ERROR when the pattern is invalid or has a field with a minimum width that is too large
+    @throw INVALID-ENCODING when the text of the pattern before or after a field is not valid in its encoding
 
     @note the \c %%h, \c %%P and \c %%E fields of a @ref Qore::Logger::LoggerLayoutPattern "LoggerLayoutPattern"
     whose pattern code restricted from external information sets are empty (see @ref sandbox_ambient_host_data)
