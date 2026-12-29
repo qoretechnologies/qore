@@ -640,7 +640,9 @@ depth, what it would read as something other than the text looks (qore#9596):
   is written in quotes: `{"a:b"=1}`)
 - an entry between braces without `=`, `{a, b=1}`: `DPQL-E013`
 - a bracket that is not closed, `(a, {b=1)` (read as one text): `DPQL-E013`, at the last bracket that is open.  The
-  brackets after `%STR=` count too.  The entries of such a literal can't be told apart, so nothing else is checked
+  brackets after `%STR=` count too, and so does `[`, which encloses a list in a literal as `(` does: `(a, [b)` is
+  refused, and `(a, [b, c])` has a list in it.  The entries of such a literal can't be told apart, so nothing else is
+  checked
 - two values without a `,` between them, `(1 2, 3)` or `(a "b")`: `DPQL-E001`; a value or a key
   with a space is written in quotes, but for a date with a time after a space (`2026-01-02 10:30`)
 
