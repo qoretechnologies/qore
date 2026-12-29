@@ -1,6 +1,6 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# the second module of aot-arg-release-frame.qtest: calls a function of ArgFrameMod with a temporary argument, which
-# compiled modules make as a native call of the other module's fast entry
+# the second module of aot-arg-release-frame.qtest: calls functions of ArgFrameMod with a temporary argument; compiled
+# modules make the call of take() as a native call of the other module's fast entry
 
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
@@ -17,5 +17,10 @@ public namespace ArgFrameUser {
     #! a call of a function of another module
     public sub case_other_module() {
         printf("other module: %d\n", ArgFrameMod::take(new ArgFrameMod::Rec("a")));
+    }
+
+    #! the same with an object parameter
+    public sub case_object_parameter() {
+        printf("object parameter: %d\n", ArgFrameMod::take_object(new ArgFrameMod::Rec("o")));
     }
 }
