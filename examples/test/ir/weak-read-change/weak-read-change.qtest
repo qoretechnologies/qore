@@ -1,0 +1,135 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - every check runs a script in a child process that sets its own --exec-mode, or AOT
+# test-platform: macos - JIT and AOT code generation of the release of a read through a weak reference
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../ExecModeHarness.qm
+
+%exec-class WeakReadChangeTest
+
+#! issue #10134: a list or a hash is changed in the statement that reads it through a weak reference
+/** In v.a + (h.a = 5) after v := h, the read held the hash to the end of the statement, so the change copied it for h,
+    and v was empty after the statement, in all modes but in a program compiled with qcc.
+
+    The script next to the test runs each case in three rounds through call references: with synchronous compilation,
+    the first round runs on the IR tier and the others as native code with JIT and tiered execution; it also runs on the
+    IR tier only and as AOT executables.
+*/
+class WeakReadChangeTest inherits QUnit::Test {
+    public {
+        #! the script
+        const Script = "weak-read-change-cases";
+
+        #! the output of a round: a number, the weak reference and the variable that was changed
+        /** The "held" cases are the documented exceptions, and the "own value" cases show when an object of a value
+            that the variable holds itself is destroyed (~)
+        */
+        const Expected =
+            "plain: 6 {a: 5} {a: 5}\n"
+            "list index: 6 [5] [5]\n"
+            "typed list: 6 [5] [5]\n"
+            "nested: 6 {a: {b: 5}} {a: {b: 5}}\n"
+            "loop typed: 6 {a: 5} {a: 5}\n"
+            "loop untyped: 6 {a: 5} {a: 5}\n"
+            "loop list: 6 [5] [5]\n"
+            "loop size: 6 {a: 5} {a: 5}\n"
+            "loop reference: 6 {a: 5} {a: 5}\n"
+            "reference call: 6 {a: 5} {a: 5}\n"
+            "size: 6 {a: 5} {a: 5}\n"
+            "first value: 6 {a: 5} {a: 5}\n"
+            "keys: 6 {a: 5} {a: 5}\n"
+            "slice: 6 [5, 2] [5, 2]\n"
+            "exists: 6 {a: 5} {a: 5}\n"
+            "and: 1 {a: 5} {a: 5}\n"
+            "try: 6 {a: 5} {a: 5}\n"
+            "two reads: 13 {a: 5, b: 2} {a: 5, b: 2}\n"
+            "weak captured: 6 {a: 5} {a: 5}\n"
+            "in closure: 6 {a: 5} {a: 5}\n"
+            "keys in try: 6 {a: 5} {a: 5}\n"
+            "slice in try: 6 [5, 2] [5, 2]\n"
+            "untyped in try: 6 {a: 5} {a: 5}\n"
+            "untyped index in try: 6 [5, 2] [5, 2]\n"
+            "loop keys: 6 {a: 5} {a: 5}\n"
+            "source captured: 6 {a: 5} {a: 5}\n"
+            "source global: 6 {a: 5} {a: 5}\n"
+            "held reference: 6 {} {a: 5}\n"
+            "held global: 6 {} {a: 5}\n"
+            "held element: 6 {} {a: 5}\n"
+            "held operand: 6 {} {a: 5}\n"
+            "own value: 3 mn~a\n"
+            "own value captured: 3 m~a\n"
+            "own value replaced: 3 m~a\n"
+            "own value reference: 7 m~a\n"
+            "top level: 6 {a: 5} {a: 5}\n";
+
+        #! the number of rounds of the script
+        const Rounds = 3;
+    }
+
+    private {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string env;
+        string expected = strmul(Expected, Rounds);
+    }
+
+    constructor() : QUnit::Test("weak read change", "1.0", \ARGV) {
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir,
+            libqore_dir);
+
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            string execution_mode = mode;
+            addTestCase("execution mode " + mode, sub () {
+                string out = ExecModeHarness::run(command(execution_mode));
+                if (execution_mode == "jit" || execution_mode == "tiered") {
+                    assertEq(native(expected), native(out));
+                } else {
+                    assertEq(expected, out);
+                }
+            });
+        }
+        addTestCase("IR tier", sub () {
+            assertEq(expected, ExecModeHarness::run_ir_tier(command("tiered")));
+        });
+        addTestCase("AOT executables", \aotTest());
+        set_return_value(main());
+    }
+
+    #! compiles the script with qcc -O0 and -O3 and runs the executables
+    private aotTest() {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        if (!is_file(qcc_bin)) {
+            testSkip("qcc is not available at " + qcc_bin);
+        }
+        TmpDir dir("weak-read-change-aot-");
+        foreach string opt in ("-O0", "-O3") {
+            string exe = sprintf("%s/%s%s", dir.path, Script, opt);
+            string out = ExecModeHarness::run_any(sprintf("%s %s %s -o %s %s", env, qcc_bin, opt, exe, scriptPath()));
+            assertTrue(is_file(exe), sprintf("%s: qcc compiles the script: %s", opt, out));
+            assertEq(native(expected), native(ExecModeHarness::run_any(sprintf("%s %s", env, exe))), "AOT " + opt);
+        }
+    }
+
+    #! Returns the output without the case that native code does not do as the interpreters do
+    /** Native code keeps an ordinary value read from a captured variable that is also assigned with := only for the
+        read, so called code that replaces it destroys it at once
+    */
+    private string native(string out) {
+        return regex_subst(out, "^own value replaced: .*\n", "", RE_MultiLine | RE_Global);
+    }
+
+    private string command(string mode) {
+        return sprintf("%s %s --exec-mode=%s %s", env, qore_bin, mode, scriptPath());
+    }
+
+    private string scriptPath() {
+        return get_script_dir() + "/" + Script + ".q";
+    }
+}

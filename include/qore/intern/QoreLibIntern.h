@@ -728,6 +728,10 @@ DLLLOCAL int qore_check_user_group_id(const char* err, const char* what, int64 i
 // returns true if the node needs to be scanned for recursive references or not
 DLLLOCAL bool needs_scan(const AbstractQoreNode* n);
 DLLLOCAL bool needs_scan(const QoreValue& v);
+//! returns true for the type of a weak reference to a list or a hash
+static inline bool qore_is_weak_container_type(qore_type_t t) {
+    return t == NT_WEAKREF_LIST || t == NT_WEAKREF_HASH;
+}
 //! returns true if the list or hash \a n gives a new holder a copy (out of line; see qore_weak_shared())
 DLLLOCAL bool qore_weak_shared_container(const AbstractQoreNode* n);
 //! Fills the layout of the fields that JIT and AOT code test inline (qore_rt_value_layout, JITRuntime.h); called once

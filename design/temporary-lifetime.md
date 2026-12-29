@@ -265,6 +265,17 @@ These reads are not held:
   `InstanceOfBool`, `Exists*`, `Elements*`, `IsNullOrNothing`), and that no write to the local can release before it
   is used, is borrowed as the base of a method call is (`interpreter_borrowed_bases`,
   `qore_ir_operator_keeps_no_operand()`);
+- the list or the hash that a local variable reads through a weak reference (qore#10134).  The read has a reference of
+  its own, as the variable has none; kept to the end of the statement, it would make a later change of the list or the
+  hash in the statement (`v.a + (h.a = 5)` after `v := h`) copy it for the variable that is changed, and the weak
+  reference would be left without its target.  The AST interpreter does not hold the read
+  (`VarRefNode::readsWeakContainer()`).  The IR interpreter and the JIT release it after its last use
+  (`QoreIRFunction::releasePlainLocalReadsBeforeWrites()`): the release is marked with `weak_container_release`, and
+  leaves a value that the variable holds itself alone (`IRCallFrame::WeakContainerRead`).  `keys` and a slice are last
+  uses of such a read as well.  The variable of a `foreach` loop without a runtime variable holds the read in the slot
+  of its read site in native code (`qore_rt_release_weak_container_read()`).  Compiled programs release it
+  at its last use, and the receiver of a call when the call returns (`qore_rt_load_local_weak_receiver()`).  A read
+  through a reference, of a global variable or of an element is held in every mode;
 - the reads made while a reference is resolved: the lvalue expression of a reference is evaluated in the context of
   the code that created the reference, with the temp scope of the statement suspended
   (`QoreStatementTempScopeSuspension`, the first member of `RuntimeReferenceHelperBase`), so the variable that it

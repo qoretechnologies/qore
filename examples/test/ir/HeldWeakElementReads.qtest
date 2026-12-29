@@ -66,7 +66,14 @@ class HeldWeakElementReadsTest inherits QUnit::Test {
             string execution_mode = mode;
             addTestCase("references, execution mode " + mode, sub () {
                 skipWithoutDebugging();
-                assertEq(countsExpected(), ExecModeHarness::run(countCommand(execution_mode)));
+                # the AST interpreter puts a copy of the value of the loop variable into the list "(v, ...)": the
+                # value read is not in use after that (qore#10134)
+                string counts = countsExpected();
+                if (execution_mode == "ast") {
+                    counts = regex_subst(counts, "^(foreach .*: )held 0 held", "$1not held 0 not held",
+                        RE_MultiLine | RE_Global);
+                }
+                assertEq(counts, ExecModeHarness::run(countCommand(execution_mode)));
             });
         }
         addTestCase("references, IR tier", sub () {
@@ -87,7 +94,7 @@ class HeldWeakElementReadsTest inherits QUnit::Test {
             "a change of the source shows in the loop");
         # what the variable of the loop reads after such a statement is not checked (qore#10134)
         assertEq(3, (expected =~
-            x/\n(same statement: 6 \{a: 5\}, 6 \{a: 5\}, 6 \{a: 5\}, 6 \{a: 5\}, 6 \[5\])/g).size(),
+            x/\n(same statement: 6 \{a: 5\} \{a: 5\}, 6 \{a: 5\} \{a: 5\}, 6 \{a: 5\} \{a: 5\}, 6 \{a: 5\} \{a: 5\}, 6 \[5\] \[5\])/g).size(),
             "the sum and the source of a change in the statement that reads the loop variable");
         assertEq(True, expected =~ /\nreleased many: RUNTIME-TYPE-ERROR\n/, "released hashes in a typed loop");
         assertEq(True, expected =~ /\nreleased identity many: 0\n/, "released hashes and lists in a map");

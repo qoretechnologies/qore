@@ -1970,6 +1970,11 @@ public:
     // Transient: ReleaseOwnedTemp in the exception cleanup of a functional operator, which only runs once the loop has
     // ended (see qore_ir_is_exception_only_release())
     bool exception_cleanup_release = false;
+    //! Transient: ReleasePlainLocalRead that releases the read only if it gave the list or the hash of a weak reference
+    /** Added for the IR interpreter and the JIT only (see QoreIRFunction::releasePlainLocalReadsBeforeWrites()), so it is
+        not serialized (qore#10134)
+    */
+    bool weak_container_release = false;
     //! CheckException only: whether it checks a release in the body of a functional loop (qore#6072); transient, not
     //! serialized: the IR interpreter executes it as any CheckException
     QoreIRReleaseCheck release_check = QoreIRReleaseCheck::None;
@@ -6467,7 +6472,7 @@ public:
         local whose type can hold only a string, a binary or no value (such as \c *string or \c data) cannot be
         observed either.
     */
-    void releasePlainLocalReadsBeforeWrites(bool top_level = false);
+    void releasePlainLocalReadsBeforeWrites(bool top_level = false, bool aot = false);
 
     //! Derives the handler's own closure-bound parent-slot locals from its IR, for an artifact without them
     /** These are the closure-bound parent-slot locals that the handler instantiates or uninstantiates itself.  This is

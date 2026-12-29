@@ -1487,6 +1487,16 @@ extern "C" DLLEXPORT void qore_rt_release_unobservable_reference_read(uint64_t* 
     qore_rt_decref_nothrow(val);
 }
 
+extern "C" DLLEXPORT void qore_rt_release_weak_container_read(uint64_t* slot, uint64_t val, uint64_t cached,
+        uint64_t empty, ExceptionSink* xsink) {
+    // a value that the variable holds itself, or that it reads through a reference, stays a temporary of the statement
+    if (!val || val == empty || *slot != val || !qore_is_weak_container_type(fromBits(cached).getType())) {
+        return;
+    }
+    *slot = empty;
+    qore_rt_decref(val, xsink);
+}
+
 extern "C" DLLEXPORT void qore_rt_decref_nothrow(uint64_t val) {
     if (!qore_rt_bits_may_own_reference(val)) {
         assert(!fromBits(val).isReferenceCounted());
@@ -4233,8 +4243,9 @@ extern "C" DLLEXPORT uint64_t qore_rt_load_local_weak(LocalVar* var, int8_t* own
     returned with a reference of its own, and \a owned_out is set to 2: the receiver of a method call is kept until
     the call returns, as the AST interpreter keeps the object of a call (qore_object_private::startCall()), so that a
     method that removes the last strong reference to its object can still use it (qore#6590);
-    qore_rt_end_weak_receiver_call() releases it when the call returns.  Any other value (the target of a weak
-    reference to a hash or a list) is returned as qore_rt_load_local_weak() returns it.
+    qore_rt_end_weak_receiver_call() releases it when the call returns.  The hash or the list of a weak reference is
+    released then as well: a reference kept to the end of the statement would make a later change of it in the statement
+    copy it (qore#10134).  Any other value is returned as qore_rt_load_local_weak() returns it.
 */
 extern "C" DLLEXPORT uint64_t qore_rt_load_local_weak_receiver(LocalVar* var, int8_t* owned_out,
         ExceptionSink* xsink) {
@@ -4245,6 +4256,8 @@ extern "C" DLLEXPORT uint64_t qore_rt_load_local_weak_receiver(LocalVar* var, in
             val.refSelf();
             *owned_out = 2;
         }
+    } else if (qore_weak_shared(fromBits(rv)) && var->holdsWeakContainer()) {
+        *owned_out = 2;
     }
     return rv;
 }
@@ -4272,7 +4285,7 @@ extern "C" DLLEXPORT uint64_t qore_rt_load_local_weak_owned(LocalVar* var, int8_
 
 //! Releases the object that qore_rt_load_local_weak_receiver() kept for a method call, when the call returns
 /** @param slot the cleanup slot of the value loaded, which holds it if the load owns it
-    @param owned_flag the flag set by the load: only an object of a weak reference (2) is released here and its slot
+    @param owned_flag the flag set by the load: only the target of a weak reference (2) is released here and its slot
     cleared; a value that the local held itself (1) is a temporary of the statement, released at its end
 */
 // documented in JITRuntime.h

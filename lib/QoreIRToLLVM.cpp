@@ -13363,7 +13363,8 @@ void QoreIRToLLVM::checkReferenceReadSlotWriters() const {
         }
         llvm::StringRef name = callee->getName();
         return name == "qore_rt_release_reference_read" || name == "qore_rt_release_unobservable_reference_read"
-            || name == "qore_rt_release_replaced_return" || name == "qore_rt_drop_local_string_cache";
+            || name == "qore_rt_release_replaced_return" || name == "qore_rt_drop_local_string_cache"
+            || name == "qore_rt_release_weak_container_read";
     };
     // the first use of each slot in its entry block stores a constant in it: one pass over each entry block
     std::unordered_set<const llvm::BasicBlock*> entries;
@@ -14064,6 +14065,34 @@ bool QoreIRToLLVM::endWeakReceiverCall(const QoreIRInstruction* inst, llvm::Modu
         *has_exception = phi;
     }
     return false;
+}
+
+bool QoreIRToLLVM::releaseConsumedWeakReads(const QoreIRInstruction* inst, llvm::Module& module) {
+    // the arguments of a call are released by releaseConsumedCallArgs(), its receiver by endWeakReceiverCall()
+    if (weak_load_result_ids.empty() || qore_ir_call_arg_start(inst) >= 0) {
+        return false;
+    }
+    bool released = false;
+    for (const auto& op : inst->operands) {
+        if (!weak_load_result_ids.count(op.id) || receiver_value_ids.count(op.id) || weakLoadUsedInLoop(op.id)) {
+            continue;
+        }
+        // the uses by this instruction are not counted off yet
+        int pending = 0;
+        for (const auto& other : inst->operands) {
+            if (other.id == op.id) {
+                ++pending;
+            }
+        }
+        auto uses_it = operand_remaining_uses.find(op.id);
+        if (uses_it == operand_remaining_uses.end() || uses_it->second > pending) {
+            continue;
+        }
+        releaseCleanupForValueId(op.id, module);
+        weak_load_result_ids.erase(op.id);
+        released = true;
+    }
+    return released;
 }
 
 bool QoreIRToLLVM::releaseConsumedCallArgs(const QoreIRInstruction* inst, llvm::Module& module,
@@ -35817,8 +35846,12 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 error = "invoke exception target block not found";
                 return false;
             }
+            // the read of a weak-assigned local that the instruction uses last is released before the block ends, on both
+            // edges, as after an instruction that is not in a try block (qore#10134); the release can raise
+            const bool weak_reads_released = releaseConsumedWeakReads(inst, module);
             // the release of the object kept for the call can raise (endWeakReceiverCall())
-            if (result_proven_nothrow && !weak_receiver_holds.count(effectiveCallReceiverId(inst))) {
+            if (result_proven_nothrow && !weak_reads_released
+                    && !weak_receiver_holds.count(effectiveCallReceiverId(inst))) {
                 if (QORE_ENV_IS_SET("QORE_AOT_DEBUG")) {
                     qore_stderr_printf(
                         "AOT: eliding exception edge for imported pure"
@@ -50396,6 +50429,37 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 return false;
             }
             uint32_t value_id = inst->operands[0].id;
+            if (inst->weak_container_release && !weakLoadReleasedByOwner(value_id)) {
+                // only a read that has a reference of its own to the container of a weak reference is released here: that
+                // of the variable of a foreach loop which has no runtime variable holds it in the slot of its read site
+                // (see loadLocalCacheValue())
+                auto read_it = reference_read_slots.find(value_id);
+                auto def_it = value_definitions.find(value_id);
+                if (read_it == reference_read_slots.end() || !read_it->second || def_it == value_definitions.end()
+                        || def_it->second->opcode != QoreIROpcode::LoadLocal) {
+                    return true;
+                }
+                const void* key = static_cast<const QoreIRLocalInstruction*>(def_it->second)->local;
+                auto cache_it = local_allocas.find(key);
+                if (!ir_only_element_locals.count(key) || cache_it == local_allocas.end()) {
+                    return true;
+                }
+                auto release_fn = module.getOrInsertFunction("qore_rt_release_weak_container_read",
+                    llvm::FunctionType::get(void_type, {ptr_type, i64_type, i64_type, i64_type, ptr_type}, false));
+                // raw local cache: whether it holds a weak reference is decided by the function called
+                llvm::Value* cached = builder->CreateLoad(i64_type, cache_it->second.storage());
+                auto release_slot = [&](llvm::Value* slot, uint64_t empty) {
+                    builder->CreateCall(release_fn, {slot, builder->CreateLoad(i64_type, slot), cached,
+                        llvm::ConstantInt::get(i64_type, empty), xsink_arg});
+                };
+                release_slot(read_it->second, 0);
+                // the reference of its own of a read overwritten before its last use (overwritten_local_reads)
+                auto own_it = invoke_alloca_map.find(value_id);
+                if (own_it != invoke_alloca_map.end() && own_it->second) {
+                    release_slot(own_it->second, VAL_NOTHING);
+                }
+                return true;
+            }
             if (aot_mode && elided_typed_foreach_refself_values.count(value_id)) {
                 return true;
             }
