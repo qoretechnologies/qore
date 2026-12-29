@@ -4849,6 +4849,8 @@ private:
     std::vector<const char*> type_table_paths;
     //! qore_get_type_stack_refusals() when the binary was opened
     unsigned type_stack_refusals = 0;
+    //! set if the Program's parse sink held no exception when the binary was opened
+    bool load_sink_clean = true;
 
     //! Set when the blob's header advertises QORE_AOT_FEAT_TYPE_TABLE.
     //! Signatures emit a u32 index rather than an inline string for
