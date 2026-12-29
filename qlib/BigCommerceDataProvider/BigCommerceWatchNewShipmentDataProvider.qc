@@ -61,6 +61,8 @@ public class BigCommerceWatchNewShipmentDataProvider inherits BigCommerceWatchDa
         order and filters to only those created after the since date.
     */
     private list<hash<auto>> fetchRecords(date since) {
+        # a shipment that is made while the orders are read is left to the next look
+        date look = now_us();
         # First get recently modified orders (which may have new shipments)
         hash<auto> params = {
             "sort": "date_modified:desc",
@@ -96,7 +98,7 @@ public class BigCommerceWatchNewShipmentDataProvider inherits BigCommerceWatchDa
             }
         }
 
-        return results;
+        return select results, isOlderThanLook($1, look);
     }
 
     #! Returns the event name
