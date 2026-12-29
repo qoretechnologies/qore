@@ -52,7 +52,7 @@ module OpenApi3 {
     # OpenApi3Schema::setTimeZoneLocaleImpl() and getTimeZoneLocaleImpl() call set_thread_tz() and get_thread_tz();
     # the public entry points on AbstractRestSchemaValidator declare [dom=LOCALE_CONTROL]
     domains = "LOCALE_CONTROL";
-    version = "1.18";
+    version = "1.19";
     desc = "OpenApi3 module providing functionality for OpenApi 3 schema definitions";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -250,7 +250,7 @@ hash<HttpHandlerResponseInfo> get(hash<auto> cx, *hash<auto> ah) {
     @par Parameter Location Prefixes
     - No prefix: body parameter (for POST/PUT/PATCH)
     - \c Q: query parameter
-    - \c P or path parameter name in URI: path parameter
+    - \c P or path parameter name in URI: path parameter (for every HTTP method; the name must be in the path)
     - \c H: header parameter
 
     @par Type Mapping
@@ -518,6 +518,12 @@ OpenApi3Schema doc = OpenApi3Loader::fromFile(path, {
 */
 /** @page openapi3_relnotes OpenApi3 Module Release Notes
 
+
+    @section openapi3_1_19 OpenApi3 v1.19
+    - fixed the schema generator for parameters whose name is in the path, with or without the prefix \c P: they are
+      path parameters with their declared type and description for every HTTP method, no longer fields of the request
+      body; a handler with such a schema gets the argument in its declared type, such as an \c int, and an operation
+      with no other parameters does not accept a request body any more
 
     @section openapi3_1_18 OpenApi3 v1.18
     - a \c not is applied to all values, not only to objects, and is evaluated by the text of its schema; a value for
@@ -11851,14 +11857,15 @@ public class OpenApi3SchemaTokenizer {
 
     #! Parse a parameter line
     static *hash<ParamInfo> parseParamLine(string line, int depth) {
-        # Pattern: - [Q ]name (type): description
-        # Q prefix indicates query parameter
-        *list<auto> parts = (line =~ x/^-\s+(Q\s+)?([a-zA-Z_][a-zA-Z0-9_-]*)\s+\(([^)]+)\):\s*(.*)$/);
+        # Pattern: - [Q |P ]name (type): description
+        # Q prefix indicates query parameter, P prefix indicates path parameter
+        *list<auto> parts = (line =~ x/^-\s+([QP]\s+)?([a-zA-Z_][a-zA-Z0-9_-]*)\s+\(([^)]+)\):\s*(.*)$/);
         if (!parts || parts.size() < 4) {
             return;
         }
-        # parts[0] is the optional Q prefix, parts[1] is name, parts[2] is type, parts[3] is description
-        string location = exists parts[0] ? "query" : "body";
+        # parts[0] is the optional prefix, parts[1] is name, parts[2] is type, parts[3] is description
+        # a parameter without a prefix whose name is in the path is also a path parameter; the generator knows the path
+        string location = !exists parts[0] ? "body" : (parts[0][0] == "P" ? "path" : "query");
         string name = parts[1].toString();
         string type_str = parts[2].toString();
         string description = parts[3].toString();
@@ -12211,7 +12218,7 @@ public class OpenApi3SchemaGenerator {
         if (http_method != "get" && method_info.schema.params) {
             # Auto-register component schemas from body params with named hash types
             autoRegisterParamSchemas(method_info.schema.params);
-            *hash<auto> request_body = generateRequestBody(method_info);
+            *hash<auto> request_body = generateRequestBody(path, method_info);
             if (request_body) {
                 operation.requestBody = request_body;
             }
@@ -12377,16 +12384,17 @@ public class OpenApi3SchemaGenerator {
             path_param_set{pn} = True;
         }
 
-        # Add query parameters for GET methods
-        if (method_info.http_method == "GET" && method_info.schema.params) {
+        # Add the types and descriptions of path parameters, and query parameters for GET methods
+        if (method_info.schema.params) {
+            bool get = method_info.http_method == "GET";
             foreach hash<ParamInfo> param in (method_info.schema.params) {
                 if (param.depth) {
                     continue;
                 }
                 # Skip params that are already defined as path parameters; use the @SCHEMA
-                # description for the path param instead of the generic one
-                if (path_param_set{param.name}) {
-                    # Update the path parameter entry with the richer description from @SCHEMA
+                # type and description for the path param instead of the generic ones
+                if (path_param_set{param.name} && (get || param.location != "query")) {
+                    # Update the path parameter entry with the type and description from @SCHEMA
                     for (int i = 0; i < params.size(); ++i) {
                         if (params[i].name == param.name && params[i]."in" == "path") {
                             params[i].description = param.description;
@@ -12394,6 +12402,9 @@ public class OpenApi3SchemaGenerator {
                             break;
                         }
                     }
+                    continue;
+                }
+                if (!get || param.location == "path") {
                     continue;
                 }
                 params += {
@@ -12509,14 +12520,34 @@ public class OpenApi3SchemaGenerator {
         return obj;
     }
 
+    #! Returns the parameters of the request body: neither query nor path parameters
+    /** A parameter without a location prefix whose name is in the path is a path parameter; the nested lines of a query
+        or path parameter are not body parameters either
+    */
+    private static list<hash<ParamInfo>> getBodyParams(string path, list<hash<ParamInfo>> params) {
+        *hash<string, bool> path_params = map {$1: True}, (path =~ x/\{([^}]+)\}/g);
+        list<hash<ParamInfo>> rv = ();
+        # True in the lines of a parameter that is not in the body
+        bool skip = False;
+        foreach hash<ParamInfo> param in (params) {
+            if (!param.depth) {
+                skip = param.location != "body" || path_params{param.name};
+            }
+            if (!skip && param.location == "body") {
+                rv += param;
+            }
+        }
+        return rv;
+    }
+
     #! Generate request body from method info
-    private *hash<auto> generateRequestBody(hash<RestMethodInfo> method_info) {
+    private *hash<auto> generateRequestBody(string path, hash<RestMethodInfo> method_info) {
         if (!method_info.schema.params) {
             return;
         }
 
         # Filter body parameters (not path or query)
-        *list<hash<ParamInfo>> body_params = select method_info.schema.params, $1.location == "body";
+        list<hash<ParamInfo>> body_params = getBodyParams(path, method_info.schema.params);
         if (!body_params) {
             return;
         }

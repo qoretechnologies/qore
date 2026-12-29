@@ -87,7 +87,8 @@ Parameters are defined in the `@params` section using the format:
 ```
 
 Parameter location is inferred from context:
-- Parameters in the path (e.g., `{id}`) are path parameters
+- Parameters in the path (e.g., `{id}`) are path parameters for every HTTP method; the prefix `P` (`- P id (int): ...`)
+  is optional
 - Other parameters are query parameters by default
 
 Examples:
