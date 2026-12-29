@@ -167,4 +167,30 @@ public class ConnectError {
     }
 }
 
+#! The error of a complete unary or datagram response, if the server refused the call
+*hash<ConnectErrorInfo> sub connect_response_error(hash<auto> response) {
+    int status = response.status_code ?? 200;
+    if (status == 200) {
+        return NOTHING;
+    }
+    if (response.body) {
+        try {
+            hash<ConnectErrorInfo> err = ConnectError::parseError(response.body.typeCode() == NT_BINARY
+                ? response.body.toString("utf-8") : response.body);
+            if (ConnectErrorToHttpStatus.hasKey(err.code)) {
+                return err;
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "THREAD-CANCELLED" || ex.err == "PROGRAM-INTERRUPTED") {
+                rethrow;
+            }
+            # A malformed response cannot hide the refusal.
+        }
+    }
+    return <ConnectErrorInfo>{
+        "code": ConnectError::errorForHttpStatus(status),
+        "message": sprintf("HTTP %d", status),
+    };
+}
+
 } # namespace Connect
