@@ -3143,6 +3143,15 @@ static void qore_rt_evaluate_owned_list_element(QoreValue& val, ExceptionSink* x
     qore_rt_evaluate_owned_weak_reference_result(val, xsink);
 }
 
+//! returns the element \a rv that is borrowed from its list with a reference, evaluated
+static QORE_ALWAYS_INLINE QoreValue qore_rt_own_list_element(QoreValue rv, ExceptionSink* xsink) {
+    if (rv.needsRef()) {
+        rv.ref();
+        qore_rt_evaluate_owned_list_element(rv, xsink);
+    }
+    return rv;
+}
+
 /** Returns list element \a i, owned by the caller, as qore_rt_evaluate_owned_list_element() gives it; \a i is in
     range.  A value without an owner (an inline value: NOTHING, bool, int, float, short string or character) is
     returned as the list holds it: it takes no reference and is not a weak reference.  A value that needsRef() (a node,
@@ -3157,12 +3166,7 @@ static QORE_ALWAYS_INLINE QoreValue qore_rt_get_owned_list_element(const QoreLis
         qore_rt_evaluate_owned_list_element(rv, xsink);
         return rv;
     }
-    QoreValue rv = l->retrieveEntry(i);
-    if (rv.needsRef()) {
-        rv.ref();
-        qore_rt_evaluate_owned_list_element(rv, xsink);
-    }
-    return rv;
+    return qore_rt_own_list_element(l->retrieveEntry(i), xsink);
 }
 
 // As qore_rt_evaluate_owned_list_element() for a list element borrowed from its list; the target is returned borrowed
@@ -11770,12 +11774,15 @@ extern "C" DLLEXPORT uint64_t qore_rt_list_index_access_compat(uint64_t list_val
     int64 qindex = static_cast<int64>(index);
     if (v.getType() == NT_LIST) {
         const QoreListNode* l = v.get<const QoreListNode>();
-        if (qore_list_private::get(*l)->weak_holders.load(std::memory_order_seq_cst)) [[unlikely]] {
+        // the length and the element are read here and not with the exported functions of the list, as this is the
+        // most frequent read of a list
+        const qore_list_private* lp = qore_list_private::get(*l);
+        if (lp->weak_holders.load(std::memory_order_seq_cst)) [[unlikely]] {
             return qore_rt_list_index_access_designated(l, qindex, negative_offsets, xsink);
         }
-        if (QoreSquareBracketsOperatorNode::normalizeIndex(qindex, static_cast<int64>(l->size()),
+        if (QoreSquareBracketsOperatorNode::normalizeIndex(qindex, static_cast<int64>(lp->length),
                 negative_offsets)) {
-            return toBits(qore_rt_get_owned_list_element(l, static_cast<size_t>(qindex), xsink));
+            return toBits(qore_rt_own_list_element(lp->entry[qindex], xsink));
         }
     } else if (v.getType() == NT_STRING) {
         // %no-string-index-char, which would give a string, is refused under %modern, so compiled code never has it
