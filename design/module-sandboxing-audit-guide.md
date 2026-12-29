@@ -413,6 +413,12 @@ Its parameters have no type or simple types: it validates the arguments first an
 a hashdecl after that, as the conversion runs the hashdecl's member initializers (see "Conversions to a type are not
 checked" in `reflection-caller-privilege.md`).
 
+- **Outputs of trusted code, a policy barrier, or a system-policy capability reach the caller unchecked:** the core
+  does not filter the return value, an exception (`err`, `desc`, `arg`, and the `next` chain), values written into
+  reference (lvalue) arguments or caller-supplied objects, or module globals, static members, and thread-local data
+  that the caller can read.  Such operations must expose plain data through all of these channels, not objects of
+  Program-owned uncontrolled-API classes (for example classes imported from a language runtime; qore#8632).
+
 ##### Work done for sandboxed callers on a trusted thread
 
 A system-policy capability masks filesystem and network policy only: what trusted code creates while it serves a
