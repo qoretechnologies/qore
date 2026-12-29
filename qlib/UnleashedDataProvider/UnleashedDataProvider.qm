@@ -40,7 +40,7 @@
 module UnleashedDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.5";
+    version = "1.6";
     desc = "User module providing a data provider API for Unleashed inventory management services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -578,6 +578,10 @@ printf("Created customer: %s\n", new_customer.CustomerCode);
     @endcode
 
     @section unleashedataproviderrelnotes Release Notes
+
+    @subsection unleashedataproviderv1_6 UnleashedDataProvider v1.6
+    - the triggers read all pages of a list, also after an earlier start date has taken a trigger back; before, only the
+      first 1000 changed records between two polls were reported
 
     @subsection unleashedataproviderv1_5 UnleashedDataProvider v1.5
     - the event actions declare the options of their events, and the values that are set on an action reach its event

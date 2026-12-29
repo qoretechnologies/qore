@@ -99,6 +99,77 @@ class FakeUnleashedHandler inherits AbstractHttpRequestHandler {
     }
 }
 
+#! A local Unleashed API server with lists in pages, as the documentation of the service describes them
+/** see https://apidocs.unleashedsoftware.com/Pagination; another path or parameter is answered with status 400
+*/
+class DocumentedUnleashedHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! the records of each list
+        hash<string, list<hash<auto>>> records = {};
+
+        #! the requests received
+        list<string> requests = ();
+
+        #! the requests that are not documented
+        list<string> refused = ();
+
+        #! called after an answer was made, with the number of the request
+        *code answered;
+
+        #! the number of the request that fails
+        int failing = 0;
+
+        #! True if the answers have the information about the pages
+        bool pagination = True;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
+        requests += hdr.path;
+        if (requests.size() == failing) {
+            return reply({"Description": "try again later"}, 503);
+        }
+        (string path, *string query) = hdr.path.split("?");
+        (string list_name, *string number) = path.split("/");
+        hash<auto> params = {};
+        map params{$1.split("=")[0]} = decode_url($1.split("=")[1]), (query ?? "").split("&"), $1.val();
+        if (hdr.method != "GET" || !records.hasKey(list_name)
+                || (select keys params, !inlist($1, ("pageSize", "modifiedSince"))) || int(params.pageSize) > 1000) {
+            refused += hdr.path;
+            return reply({"Description": "not documented"}, 400);
+        }
+        # the service compares days
+        list<hash<auto>> found = select records{list_name}, $1.LastModifiedOn >= sprintf("/Date(%d000)/",
+            get_epoch_seconds(date(params.modifiedSince + "T00:00:00Z")));
+        int size = int(params.pageSize ?? 200);
+        int page = int(number ?? 1);
+        int first = (page - 1) * size;
+        hash<auto!> answer = {"Items": found[first..(first + size - 1)]};
+        if (pagination) {
+            answer.Pagination = {
+                "NumberOfItems": found.size(),
+                "PageSize": size,
+                "PageNumber": page,
+                "NumberOfPages": (found.size() + size - 1) / size,
+            };
+        }
+        if (answered) {
+            answered(requests.size());
+        }
+        return reply(answer, 200);
+    }
+
+    private hash<HttpResponseInfo> reply(hash<auto> answer, int code) {
+        return <HttpResponseInfo>{
+            "code": code,
+            "hdr": {"Content-Type": MimeTypeJson},
+            "body": make_json(answer),
+        };
+    }
+}
+
 #! Records the events of a trigger
 class WatchObserver inherits Observer {
     public {
@@ -189,6 +260,7 @@ public class UnleashedDataProviderTest inherits QUnit::Test {
         addTestCase("local server tests", \localServerTests());
         addTestCase("changed records", \changedRecordsTest());
         addTestCase("the start date of the form", \startDateTest());
+        addTestCase("long lists", \longListsTest());
         addTestCase("action catalog tests", \actionCatalogTests());
 
         # Integration tests (require UNLEASHED_API_ID and UNLEASHED_API_KEY)
@@ -1195,6 +1267,187 @@ public class UnleashedDataProviderTest inherits QUnit::Test {
         });
     }
 
+    #! A trigger reports all records of a list, however many pages it has
+    longListsTest() {
+        HttpServer server(<HttpServerOptionInfo>{
+            "logger": new Logger("server", LoggerLevel::getLevelError()),
+        });
+        on_exit server.stop();
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        DocumentedUnleashedHandler handler();
+        server.setHandler("unleashed", "", NOTHING, handler);
+        server.setDefaultHandler("unleashed", handler);
+        UnleashedRestClient::UnleashedRestClientIo rest({
+            "url": "http://127.0.0.1:" + port,
+            "api_id": "test-id",
+            "apikey": "test-key",
+        });
+        code record = hash<auto> sub (int n, date time) {
+            return {"Guid": "g" + n, "LastModifiedOn": sprintf("/Date(%d000)/", get_epoch_seconds(time))};
+        };
+        # the records are in the order of their last change
+        code changed = list<hash<auto>> sub (int first, int last, date time) {
+            return map record($1, time), xrange(first, last + 1);
+        };
+        code ids = list<string> sub (list<auto> events) { return map $1.Guid, events; };
+        *hash<auto> saved;
+        code saver = sub (hash<auto> checkpoint) { saved = checkpoint; };
+        hash<string, code> watches = {
+            "Customers": object sub (*hash<auto> o) { return new LookUnleashedNewCustomerEventDataProvider(rest, o); },
+            "SalesOrders": object sub (*hash<auto> o) {
+                return new LookUnleashedNewSalesOrderEventDataProvider(rest, o);
+            },
+        };
+        hash<auto> options = {"since": 2026-04-01T00:00:00Z};
+        date time = 2026-04-01T15:00:00Z;
+        foreach hash<auto> i in (watches.pairIterator()) {
+            WatchObserver obs();
+            code start = object sub (*hash<auto> o) {
+                object watch = i.value(o);
+                watch.registerObserver(obs);
+                watch.setCheckpointPersistence(saved, saver);
+                handler.requests = ();
+                return watch;
+            };
+
+            # with and without the information about the pages
+            foreach bool pagination in (True, False) {
+                handler.pagination = pagination;
+
+                # 1001 records: two pages, and each record is reported once
+                saved = NOTHING;
+                handler.records{i.key} = changed(1, 1001, time);
+                object watch = start(options);
+                watch.look();
+                assertEq(1001, obs.records.size(), i.key);
+                assertEq("g1001", obs.take().last().Guid, i.key);
+                assertRegex("/" + i.key + "\\?.*pageSize=1000", "/" + handler.requests[0], i.key);
+                assertRegex("/" + i.key + "/2\\?.*pageSize=1000", "/" + handler.requests[1], i.key);
+                assertEq(2, handler.requests.size(), i.key);
+                watch.look();
+                assertEq((), obs.take(), i.key);
+            }
+            handler.pagination = True;
+
+            # a record of the first page is changed before the second one is read: another record moves to the first
+            # page and is in neither answer; the next poll reports it, also if it is on another day
+            saved = NOTHING;
+            handler.records{i.key} = changed(1, 1500, time);
+            object watch = start(options);
+            handler.answered = sub (int n) {
+                if (n == 1) {
+                    handler.records{i.key} = handler.records{i.key}[1..] + changed(1, 1, time + 1h);
+                }
+            };
+            watch.look();
+            handler.answered = NOTHING;
+            list<string> reported = ids(obs.take());
+            assertFalse(inlist("g1001", reported), i.key);
+            assertEq(1500, reported.size(), i.key);
+            watch.look();
+            assertEq(("g1001",), ids(obs.take()), i.key);
+            watch.look();
+            assertEq((), obs.take(), i.key);
+
+            # an error on the second page: nothing is lost or repeated, also after a restart
+            foreach bool restart in (False, True) {
+                saved = NOTHING;
+                handler.records{i.key} = changed(1, 1500, time);
+                watch = start(options);
+                handler.failing = 2;
+                assertThrows("REST-RESPONSE-ERROR", \watch.look(), NOTHING, i.key);
+                handler.failing = 0;
+                assertEq(1000, obs.take().size(), i.key);
+                assertEq(options.since, saved.since, i.key);
+                if (restart) {
+                    watch = start(options);
+                }
+                watch.look();
+                assertEq(500, obs.take().size(), i.key);
+            }
+
+            # a new trigger without a start date does not report what was changed before it on the same day; it has to
+            # read all pages before it knows that
+            saved = NOTHING;
+            time = now();
+            handler.records{i.key} = changed(1, 1500, time);
+            watch = start();
+            handler.failing = 2;
+            assertThrows("REST-RESPONSE-ERROR", \watch.look(), NOTHING, i.key);
+            handler.failing = 0;
+            assertNothing(saved, i.key);
+            watch.look();
+            assertEq((), obs.take(), i.key);
+            handler.records{i.key} = handler.records{i.key}[1..] + changed(1, 1, time + 1s);
+            watch.look();
+            assertEq(("g1",), ids(obs.take()), i.key);
+
+            # the service returns all changes of a day again in each poll: none is repeated, also if there are more
+            # than are remembered otherwise
+            saved = NOTHING;
+            time = 2026-04-01T15:00:00Z;
+            handler.records{i.key} = changed(1, 11000, time);
+            watch = start(options);
+            watch.look();
+            assertEq(11000, obs.take().size(), i.key);
+            assertEq(11000, saved.seen_ids.size(), i.key);
+            watch.setCheckpointPersistence(saved + {"since": options.since}, saver);
+            watch.look();
+            assertEq((), obs.take(), i.key);
+
+            # a new trigger without a date has not reported what it found on two pages: an earlier start date takes it
+            # back, and it reports these records, but not the one that it has reported
+            saved = NOTHING;
+            time = now();
+            handler.records{i.key} = changed(1, 1500, time);
+            watch = start();
+            watch.look();
+            handler.records{i.key} = handler.records{i.key}[1..] + changed(1, 1, time + 1s);
+            watch.look();
+            assertEq(("g1",), ids(obs.take()), i.key);
+            {
+                DataProviderDataContextHelper dch({"since": time - 1D});
+                watch = start({"since": time - 1D});
+                watch.look();
+                reported = ids(obs.take());
+                assertEq((1499, "g2"), (reported.size(), reported[0]), i.key);
+                watch.look();
+                assertEq((), obs.take(), i.key);
+            }
+
+            # the change of a record that an earlier version reported is learned in the first look after an earlier
+            # start date, and not in the second one, which reads the same time as the list has two pages
+            {
+                DataProviderDataContextHelper dch(options);
+                time = 2026-04-01T15:00:00Z;
+                saved = {
+                    "version": 1, "since": 2026-04-10T00:00:00Z, "start_date": 2026-04-09T00:00:00Z,
+                    "seen_ids": ("g1", "g2"), "seen_changes": ("", ""),
+                };
+                handler.records{i.key} = changed(2, 2, 2026-03-01Z) + changed(1, 1, time) + changed(3, 1500, time);
+                watch = start(options);
+                watch.look();
+                reported = ids(obs.take());
+                assertEq((1498, "g3"), (reported.size(), reported[0]), i.key);
+                handler.records{i.key} = handler.records{i.key}[1..] + changed(2, 2, time + 1h);
+                watch.look();
+                assertEq(("g2",), ids(obs.take()), i.key);
+                watch.look();
+                assertEq((), obs.take(), i.key);
+                assertLt(saved.since, options.since, i.key);
+            }
+            # a start date that is still to come is not left behind, whatever the list has
+            saved = NOTHING;
+            date next = now_us() + 7D;
+            handler.records{i.key} = changed(1, 1500, next + 1D);
+            watch = start({"since": next});
+            watch.look();
+            watch.look();
+            assertEq((1500, next), (obs.take().size(), saved.since), i.key);
+        }
+        assertEq((), handler.refused);
+    }
+
     #! A trigger for changes reports each change of a record once, also when it is started again
     changedRecordsTest() {
         HttpServer server(<HttpServerOptionInfo>{
@@ -1435,7 +1688,10 @@ public class UnleashedDataProviderTest inherits QUnit::Test {
         # above 10,000 records, the ones that were not found for the longest time are dropped
         hash<auto> first = watches.firstValue();
         watch.setCheckpointPersistence(new_checkpoint, saver);
-        handler.answer = {first.list: (map record("g" + $1, 1), xrange(10000))};
+        handler.answer = {
+            first.list: (map record("g" + $1, 1), xrange(10000)),
+            "Pagination": {"NumberOfPages": 1},
+        };
         watch.look();
         assertEq(10000, saved.last().seen_ids.size());
         handler.answer = {first.list: (record("g0", 1), record("new", 1))};
