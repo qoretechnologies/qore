@@ -1035,6 +1035,7 @@ response.setFieldList((id_field, name_field));
             remove Priv::iroot;
             remove Priv::imap;
             remove Priv::itrunc;
+            remove Priv::union_results;
         }
         bool first_identity = Priv::open_type_identities();
         on_exit if (first_identity) {

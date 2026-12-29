@@ -42,6 +42,10 @@ public class QoreUnionDataType inherits AbstractDataProviderType {
         #! then checked like any other
         transient *bool plain;
 
+        #! If an alternative is a union; not set in a type that was deserialized, which is then taken for one that has
+        #! such an alternative
+        transient *bool nested;
+
         #! The plain types by name; see arePlain()
         const PlainTypes = map {$1: AbstractDataProviderTypeMap{$1}}, (
             "int", "float", "number", "bool", "string", "date", "binary",
@@ -68,6 +72,7 @@ public class QoreUnionDataType inherits AbstractDataProviderType {
         }
         name = Priv::join_type_names(typenames);
         plain = all_plain;
+        nested = QoreUnionDataType::haveUnion(types);
     }
 
     #! creates the type
@@ -89,6 +94,7 @@ public class QoreUnionDataType inherits AbstractDataProviderType {
         name = Priv::join_type_names(names);
         self.name_desc = name_desc;
         plain = QoreUnionDataType::arePlain(types, names);
+        nested = QoreUnionDataType::haveUnion(types);
     }
 
     #! Returns @ref True if every type is one that checks a single value without a check of another type
@@ -98,6 +104,16 @@ public class QoreUnionDataType inherits AbstractDataProviderType {
     */
     private:internal static bool arePlain(list<AbstractDataProviderType> types, list<string> names) {
         return !exists (map True, types, $1 !== PlainTypes{names[$#]})[0];
+    }
+
+    #! Returns True if one of the types is a union
+    private:internal static bool haveUnion(list<AbstractDataProviderType> types) {
+        foreach AbstractDataProviderType type in (types) {
+            if (type instanceof QoreUnionDataType) {
+                return True;
+            }
+        }
+        return False;
     }
 
     #! Returns the union alternatives
@@ -151,6 +167,7 @@ public class QoreUnionDataType inherits AbstractDataProviderType {
         self.types = types;
         name = union_name;
         plain = QoreUnionDataType::arePlain(types, names);
+        nested = QoreUnionDataType::haveUnion(types);
         return self;
     }
 
@@ -210,6 +227,7 @@ public class QoreUnionDataType inherits AbstractDataProviderType {
             remove Priv::iroot;
             remove Priv::imap;
             remove Priv::itrunc;
+            remove Priv::union_results;
         }
         *string key = Priv::get_finished_key(self, simple);
         if (key) {
@@ -250,9 +268,20 @@ public class QoreUnionDataType inherits AbstractDataProviderType {
         @since DataProvider 3.5.1
     */
     *AbstractDataProviderType getElementType() {
+        # as in getBaseTypeName(), but never kept for a whole description
+        bool first_union = False;
+        if (nested !== False && !exists Priv::union_elements) {
+            Priv::union_elements = {};
+            first_union = True;
+        }
+        on_exit if (first_union) {
+            remove Priv::union_elements;
+        }
         *AbstractDataProviderType rv;
         foreach AbstractDataProviderType type in (types) {
-            *AbstractDataProviderType etype = type.getElementType();
+            *AbstractDataProviderType etype = type instanceof QoreUnionDataType
+                ? Priv::ask_union_element_type(type)
+                : type.getElementType();
             if (!etype) {
                 return;
             }
@@ -278,9 +307,19 @@ public class QoreUnionDataType inherits AbstractDataProviderType {
         @since DataProvider 3.5.1
     */
     string getBaseTypeName() {
+        # an alternative that is a union is asked once, also if several unions refer to it
+        bool first_union = False;
+        if (nested !== False) {
+            first_union = Priv::open_union_results();
+        }
+        on_exit if (first_union) {
+            remove Priv::union_results;
+        }
         *string rv;
         foreach AbstractDataProviderType type in (types) {
-            string base_type = type.getBaseTypeName();
+            string base_type = type instanceof QoreUnionDataType
+                ? Priv::ask_union_name(type)
+                : type.getBaseTypeName();
             if (base_type == "nothing" || base_type == "null") {
                 continue;
             }
@@ -298,9 +337,20 @@ public class QoreUnionDataType inherits AbstractDataProviderType {
         @since DataProvider 3.5.1
     */
     int getBaseTypeCode() {
+        # an alternative that is a union is asked once, also if several unions refer to it
+        bool first_union = False;
+        if (nested !== False) {
+            first_union = Priv::open_union_results();
+        }
+        on_exit if (first_union) {
+            remove Priv::union_results;
+        }
         *int rv;
         foreach AbstractDataProviderType type in (types) {
-            foreach hash<auto> i in (type.getValueTypeCodes().pairIterator()) {
+            *hash<string, bool> codes = type instanceof QoreUnionDataType
+                ? Priv::ask_union_types(type, "getValueTypeCodes")
+                : type.getValueTypeCodes();
+            foreach hash<auto> i in (codes.pairIterator()) {
                 int code = i.key.toInt();
                 if (code == NT_NOTHING || code == NT_NULL) {
                     continue;
@@ -320,9 +370,19 @@ public class QoreUnionDataType inherits AbstractDataProviderType {
         @since DataProvider 3.5.1
     */
     *hash<string, bool> getDirectTypeHash() {
+        # an alternative that is a union is asked once, also if several unions refer to it
+        bool first_union = False;
+        if (nested !== False) {
+            first_union = Priv::open_union_results();
+        }
+        on_exit if (first_union) {
+            remove Priv::union_results;
+        }
         hash<string, bool> rv;
         foreach AbstractDataProviderType type in (types) {
-            rv += type.getDirectTypeHash();
+            rv += type instanceof QoreUnionDataType
+                ? Priv::ask_union_types(type, "getDirectTypeHash")
+                : type.getDirectTypeHash();
         }
         return rv;
     }
@@ -331,9 +391,19 @@ public class QoreUnionDataType inherits AbstractDataProviderType {
     /** @since DataProvider 3.66
     */
     *hash<string, bool> getValueTypeCodes() {
+        # an alternative that is a union is asked once, also if several unions refer to it
+        bool first_union = False;
+        if (nested !== False) {
+            first_union = Priv::open_union_results();
+        }
+        on_exit if (first_union) {
+            remove Priv::union_results;
+        }
         hash<string, bool> rv;
         foreach AbstractDataProviderType type in (types) {
-            rv += type.getValueTypeCodes();
+            rv += type instanceof QoreUnionDataType
+                ? Priv::ask_union_types(type, "getValueTypeCodes")
+                : type.getValueTypeCodes();
         }
         return rv;
     }
@@ -365,8 +435,18 @@ public class QoreUnionDataType inherits AbstractDataProviderType {
         alternatives reported itself as mandatory.
     */
     bool isOrNothingType() {
+        # an alternative that is a union is asked once, also if several unions refer to it
+        bool first_union = False;
+        if (nested !== False) {
+            first_union = Priv::open_union_results();
+        }
+        on_exit if (first_union) {
+            remove Priv::union_results;
+        }
         foreach AbstractDataProviderType type in (types) {
-            if (type.isOrNothingType()) {
+            if (type instanceof QoreUnionDataType
+                ? Priv::ask_union_flag(type)
+                : type.isOrNothingType()) {
                 return True;
             }
         }
@@ -379,9 +459,19 @@ public class QoreUnionDataType inherits AbstractDataProviderType {
         @since DataProvider 3.5.1
     */
     hash<string, bool> getAcceptTypeHash(*bool simple) {
+        # an alternative that is a union is asked once, also if several unions refer to it
+        bool first_union = False;
+        if (nested !== False) {
+            first_union = Priv::open_union_results();
+        }
+        on_exit if (first_union) {
+            remove Priv::union_results;
+        }
         hash<string, bool> rv;
         foreach AbstractDataProviderType type in (types) {
-            rv += type.getAcceptTypeHash(simple);
+            rv += type instanceof QoreUnionDataType
+                ? Priv::ask_union_types(type, simple ? "getAcceptTypeHash-simple" : "getAcceptTypeHash")
+                : type.getAcceptTypeHash(simple);
         }
         return rv;
     }
@@ -392,9 +482,19 @@ public class QoreUnionDataType inherits AbstractDataProviderType {
         @since DataProvider 3.5.1
     */
     hash<string, bool> getReturnTypeHash(*bool simple) {
+        # an alternative that is a union is asked once, also if several unions refer to it
+        bool first_union = False;
+        if (nested !== False) {
+            first_union = Priv::open_union_results();
+        }
+        on_exit if (first_union) {
+            remove Priv::union_results;
+        }
         hash<string, bool> rv;
         foreach AbstractDataProviderType type in (types) {
-            rv += type.getReturnTypeHash(simple);
+            rv += type instanceof QoreUnionDataType
+                ? Priv::ask_union_types(type, simple ? "getReturnTypeHash-simple" : "getReturnTypeHash")
+                : type.getReturnTypeHash(simple);
         }
         return rv;
     }

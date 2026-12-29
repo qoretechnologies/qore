@@ -1042,6 +1042,7 @@ public class AbstractDataProviderType inherits Qore::Serializable {
             remove Priv::iroot;
             remove imap;
             remove itrunc;
+            remove union_results;
         }
         # a hashdecl that refers to itself has a new type object at each reference
         bool first_identity = Priv::open_type_identities();
@@ -1117,6 +1118,7 @@ public class AbstractDataProviderType inherits Qore::Serializable {
             remove Priv::iroot;
             remove imap;
             remove itrunc;
+            remove union_results;
         }
         # a hashdecl that refers to itself has a new type object at each reference
         bool first_identity = Priv::open_type_identities();
@@ -3312,6 +3314,28 @@ thread_local hash<string, string> rimap;
 */
 thread_local hash<string, hash<DataTypeInfo>> imap;
 
+#! What the unions that are alternatives of other unions returned, by the identity of the union
+hashdecl UnionResults {
+    #! The names returned by getBaseTypeName()
+    hash<string, string> names = {};
+    #! The flags returned by isOrNothingType()
+    hash<string, bool> flags = {};
+    #! The hashes returned by the methods that return type names or type codes, by the method and the identity
+    hash<string, *hash<string, bool>> types = {};
+}
+
+#! The results of such unions in this thread
+/** A union asks its alternatives for its names, codes and flags; without this, a union that several unions refer to is
+    asked once on each path.  It is removed by the outermost call: a description, with \c iroot, or else the method that
+    was called for the outermost union
+*/
+thread_local *hash<UnionResults> union_results;
+
+#! The element types of such unions; removed by the outermost getElementType()
+/** Not kept for a description, as an element type can be a new object at each call, which has its own description
+*/
+thread_local *hash<string, *AbstractDataProviderType> union_elements;
+
 #! Counts cycle truncations during a getInfo() traversal, so that path-dependent results are not memoized
 thread_local int itrunc;
 
@@ -3367,6 +3391,87 @@ bool sub open_type_parts(AbstractDataProviderType type) {
     iwork = 0;
     iroot = type;
     return True;
+}
+
+#! Keeps the results of unions from now on if they are not kept yet in this thread
+/** @return @ref True if the caller must remove \c union_results when it ends, without a call, as a call can fail at the
+    stack limit; the outermost description removes them itself
+*/
+bool sub open_union_results() {
+    if (exists union_results) {
+        return False;
+    }
+    union_results = <UnionResults>{};
+    return !iroot;
+}
+
+#! Returns the base type name of a union that is an alternative of another union, which is asked only once
+string sub ask_union_name(AbstractDataProviderType type) {
+    # the identity is never used again for another object, also after the object has been released
+    string key = get_object_unique_hash(type);
+    if (union_results && union_results.names.hasKey(key)) {
+        return union_results.names{key};
+    }
+    string rv = type.getBaseTypeName();
+    keep_union_results();
+    union_results.names{key} = rv;
+    return rv;
+}
+
+#! Returns if a union that is an alternative of another union accepts no value; the union is asked only once
+bool sub ask_union_flag(AbstractDataProviderType type) {
+    string key = get_object_unique_hash(type);
+    if (union_results && union_results.flags.hasKey(key)) {
+        return union_results.flags{key};
+    }
+    bool rv = type.isOrNothingType();
+    keep_union_results();
+    union_results.flags{key} = rv;
+    return rv;
+}
+
+#! Returns the type names or type codes of a union that is an alternative of another union, which is asked only once
+/** @param type the alternative
+    @param method the name of the method; with \c "-simple" for the simple names of types
+
+    @return the result of the method
+*/
+*hash<string, bool> sub ask_union_types(AbstractDataProviderType type, string method) {
+    string key = method + ":" + get_object_unique_hash(type);
+    if (union_results && union_results.types.hasKey(key)) {
+        return union_results.types{key};
+    }
+    *hash<string, bool> rv;
+    switch (method) {
+        case "getDirectTypeHash": rv = type.getDirectTypeHash(); break;
+        case "getValueTypeCodes": rv = type.getValueTypeCodes(); break;
+        case "getAcceptTypeHash": rv = type.getAcceptTypeHash(); break;
+        case "getAcceptTypeHash-simple": rv = type.getAcceptTypeHash(True); break;
+        case "getReturnTypeHash": rv = type.getReturnTypeHash(); break;
+        case "getReturnTypeHash-simple": rv = type.getReturnTypeHash(True); break;
+        default: throw "TYPE-ERROR", sprintf("unknown method %y", method);
+    }
+    keep_union_results();
+    union_results.types{key} = rv;
+    return rv;
+}
+
+#! Makes the store for the results of unions again if a description that was made during a call has removed it
+sub keep_union_results() {
+    if (!exists union_results) {
+        union_results = <UnionResults>{};
+    }
+}
+
+#! Returns the element type of a union that is an alternative of another union, which is asked only once
+*AbstractDataProviderType sub ask_union_element_type(AbstractDataProviderType type) {
+    string key = get_object_unique_hash(type);
+    if (union_elements && union_elements.hasKey(key)) {
+        return union_elements{key};
+    }
+    *AbstractDataProviderType rv = type.getElementType();
+    union_elements{key} = rv;
+    return rv;
 }
 
 #! Returns the key of the finished description of a type that has more parts than the base method describes

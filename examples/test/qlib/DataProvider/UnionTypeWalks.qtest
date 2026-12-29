@@ -1,0 +1,313 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# A union asks its alternatives for names, codes and flags.  An alternative that is a union is asked once in a call,
+# also if several unions refer to it; the results are those of its alternatives, and nothing is kept after the call.
+%modern
+%enable-all-warnings
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires reflection
+%requires DataProvider
+
+%exec-class UnionTypeWalksTest
+
+#! A string type that counts how often it is asked, and whose names can be changed
+class AskedType inherits QoreDataType {
+    public {
+        #! The number of calls of each method
+        hash<string, int> calls = {};
+        #! The name that is added to those of the types accepted and returned
+        string label;
+        #! If @ref True, the type raises an exception when it is asked for the types it accepts
+        bool failing = False;
+    }
+
+    constructor(string label) : QoreDataType(StringType) {
+        self.label = label;
+    }
+
+    string getBaseTypeName() {
+        ++calls.getBaseTypeName;
+        return QoreDataType::getBaseTypeName();
+    }
+
+    *hash<string, bool> getDirectTypeHash() {
+        ++calls.getDirectTypeHash;
+        return QoreDataType::getDirectTypeHash();
+    }
+
+    bool isOrNothingType() {
+        ++calls.isOrNothingType;
+        return QoreDataType::isOrNothingType();
+    }
+
+    hash<string, bool> getAcceptTypeHash(*bool simple) {
+        ++calls.getAcceptTypeHash;
+        if (failing) {
+            throw "ASKED-TYPE-ERROR", label;
+        }
+        return QoreDataType::getAcceptTypeHash(simple) + {label: True};
+    }
+
+    hash<string, bool> getReturnTypeHash(*bool simple) {
+        ++calls.getReturnTypeHash;
+        return QoreDataType::getReturnTypeHash(simple) + {label: True};
+    }
+}
+
+#! A type that describes another type when it is asked for the types it accepts
+class DescribingType inherits QoreDataType {
+    private {
+        AbstractDataProviderType other;
+    }
+
+    constructor(AbstractDataProviderType other) : QoreDataType(StringType) {
+        self.other = other;
+    }
+
+    hash<string, bool> getAcceptTypeHash(*bool simple) {
+        return map {$1: True}, other.getInfo().types_accepted;
+    }
+}
+
+#! A type that adds a name to the result of another type
+class AddingType inherits QoreDataType {
+    private {
+        AbstractDataProviderType other;
+    }
+
+    constructor(AbstractDataProviderType other) : QoreDataType(StringType) {
+        self.other = other;
+    }
+
+    hash<string, bool> getAcceptTypeHash(*bool simple) {
+        hash<string, bool> rv = other.getAcceptTypeHash(simple);
+        rv.added = True;
+        return rv;
+    }
+}
+
+class UnionTypeWalksTest inherits QUnit::Test {
+    constructor() : Test("UnionTypeWalksTest", "1.0") {
+        addTestCase("a union that several unions refer to is asked once", \askedOnceTest());
+        addTestCase("a description asks each union once", \descriptionTest());
+        addTestCase("the results are those of the alternatives", \resultsTest());
+        addTestCase("the same alternatives with other flags and descriptions", \flagsTest());
+        addTestCase("a result that is changed", \changedResultTest());
+        addTestCase("element types", \elementTypeTest());
+        addTestCase("a union in a cycle", \cycleTest());
+        addTestCase("an exception ends the call", \exceptionTest());
+        addTestCase("nothing is kept after a call", \nothingKeptTest());
+        set_return_value(main());
+    }
+
+    #! Returns a union of three levels: the inner union is the same object at four places
+    private static QoreUnionDataType getNested(AbstractDataProviderType first, AbstractDataProviderType second) {
+        QoreUnionDataType inner((first, second));
+        QoreUnionDataType middle((inner, inner));
+        return new QoreUnionDataType((middle, middle));
+    }
+
+    askedOnceTest() {
+        AskedType a("a");
+        AskedType b("b");
+        QoreUnionDataType outer = getNested(a, b);
+
+        assertEq("string", outer.getBaseTypeName(), "getBaseTypeName()");
+        assertEq((1, 1), (a.calls.getBaseTypeName, b.calls.getBaseTypeName), "getBaseTypeName(): calls");
+        outer.isOrNothingType();
+        assertEq((1, 1), (a.calls.isOrNothingType, b.calls.isOrNothingType), "isOrNothingType(): calls");
+        outer.getAcceptTypeHash();
+        assertEq((1, 1), (a.calls.getAcceptTypeHash, b.calls.getAcceptTypeHash), "getAcceptTypeHash(): calls");
+        outer.getReturnTypeHash();
+        assertEq((1, 1), (a.calls.getReturnTypeHash, b.calls.getReturnTypeHash), "getReturnTypeHash(): calls");
+        outer.getDirectTypeHash();
+        assertEq((1, 1), (a.calls.getDirectTypeHash, b.calls.getDirectTypeHash), "getDirectTypeHash(): calls");
+        # the next call asks again
+        outer.getAcceptTypeHash();
+        assertEq((2, 2), (a.calls.getAcceptTypeHash, b.calls.getAcceptTypeHash), "the second call");
+    }
+
+    descriptionTest() {
+        AskedType a("a");
+        AskedType b("b");
+        QoreUnionDataType outer = getNested(a, b);
+        hash<DataTypeInfo> info = outer.getInfo();
+        # once for the unions above, once for the inner union's own description, and once for that of the type itself
+        assertTrue(a.calls.getAcceptTypeHash <= 3, sprintf("%d calls for the first type",
+            a.calls.getAcceptTypeHash));
+        assertTrue(b.calls.getAcceptTypeHash <= 3, sprintf("%d calls for the second type",
+            b.calls.getAcceptTypeHash));
+        foreach hash<DataTypeInfo> middle in (info.union_types) {
+            foreach hash<DataTypeInfo> inner in (middle.union_types) {
+                assertEq(("a", "b"), (select inner.types_accepted, inlist($1, ("a", "b"))), "the types accepted");
+                assertEq(2, inner.union_types.size(), "the alternatives");
+            }
+        }
+    }
+
+    resultsTest() {
+        AbstractDataProviderType text = AbstractDataProviderType::get("string");
+        AbstractDataProviderType number = AbstractDataProviderType::get("int");
+        AbstractDataProviderType optional_date = AbstractDataProviderType::get("*date");
+
+        # a union of unions has what a union of the alternatives themselves has
+        QoreUnionDataType inner((text, number));
+        QoreUnionDataType nested((inner, new QoreUnionDataType((optional_date, inner)), inner));
+        QoreUnionDataType flat((text, number, optional_date));
+        assertEq("all", nested.getBaseTypeName(), "getBaseTypeName()");
+        assertEq(flat.getBaseTypeCode(), nested.getBaseTypeCode(), "getBaseTypeCode()");
+        assertEq(flat.getAcceptTypeHash(), nested.getAcceptTypeHash(), "getAcceptTypeHash()");
+        assertEq(flat.getAcceptTypeHash(True), nested.getAcceptTypeHash(True), "getAcceptTypeHash(True)");
+        assertEq(flat.getReturnTypeHash(), nested.getReturnTypeHash(), "getReturnTypeHash()");
+        assertEq(flat.getReturnTypeHash(True), nested.getReturnTypeHash(True), "getReturnTypeHash(True)");
+        assertEq(flat.getDirectTypeHash(), nested.getDirectTypeHash(), "getDirectTypeHash()");
+        assertEq(flat.getValueTypeCodes(), nested.getValueTypeCodes(), "getValueTypeCodes()");
+        assertTrue(nested.isOrNothingType(), "isOrNothingType()");
+        assertFalse(nested.isMandatory(), "isMandatory()");
+        # one base type in all alternatives
+        QoreUnionDataType texts((text, AbstractDataProviderType::get("*string")));
+        assertEq("string", new QoreUnionDataType((texts, texts)).getBaseTypeName(), "one base type");
+        assertEq(NT_STRING, new QoreUnionDataType((texts, texts)).getBaseTypeCode(), "one base type code");
+    }
+
+    #! Checks a union of two unions of which one accepts no value
+    private checkFlags(list<AbstractDataProviderType> types) {
+        QoreUnionDataType outer(types);
+        assertTrue(outer.isOrNothingType(), "the union of both");
+        assertEq((map $1.isMandatory(), types), (map $1.mandatory, outer.getInfo().union_types),
+            "each alternative has its own flag");
+    }
+
+    flagsTest() {
+        QoreUnionDataType plain((AbstractDataProviderType::get("string"), AbstractDataProviderType::get("int")));
+        AbstractDataProviderType optional = plain.getOrNothingType();
+        assertFalse(plain.isOrNothingType(), "the first");
+        assertTrue(optional.isOrNothingType(), "the second");
+        # in both orders
+        checkFlags((plain, optional));
+        checkFlags((optional, plain));
+        assertFalse(new QoreUnionDataType((plain, plain)).isOrNothingType(), "the union of the first alone");
+
+        # the same alternatives with other descriptions
+        QoreUnionDataType one(plain.getUnionTypes(), <NameDescInfo>{"display_name": "One", "desc": "the first"});
+        QoreUnionDataType two(plain.getUnionTypes(), <NameDescInfo>{"display_name": "Two", "desc": "the second"});
+        hash<DataTypeInfo> info = new QoreUnionDataType((one, two)).getInfo();
+        assertEq(("One", "Two"), (map $1.display_name, info.union_types), "the display names");
+        assertEq(("the first", "the second"), (map $1.desc, info.union_types), "the descriptions");
+    }
+
+    changedResultTest() {
+        QoreUnionDataType inner((new AskedType("a"), new AskedType("b")));
+        # the caller changes the result
+        QoreUnionDataType outer((inner, inner));
+        hash<string, bool> result = outer.getAcceptTypeHash();
+        result.changed = True;
+        remove result.a;
+        assertEq((True, NOTHING), (outer.getAcceptTypeHash().a, outer.getAcceptTypeHash().changed), "the next result");
+
+        # an alternative changes the result of the union that is asked after it
+        QoreUnionDataType adding((new AddingType(inner), new AskedType("c")));
+        hash<DataTypeInfo> info = new QoreUnionDataType((inner, adding, inner)).getInfo();
+        foreach int i in ((0, 2)) {
+            assertEq(("a", "b"), (select info.union_types[i].types_accepted, inlist($1, ("a", "b", "c", "added"))),
+                sprintf("alternative %d", i));
+        }
+        list<string> names = info.union_types[1].types_accepted;
+        foreach string name in (("a", "b", "c", "added")) {
+            assertTrue(inlist(name, names), "the alternative that adds a name: " + name);
+        }
+    }
+
+    elementTypeTest() {
+        AbstractDataProviderType text = AbstractDataProviderType::get("string");
+        ListDataType texts("list<string>", text);
+        ListDataType numbers("list<int>", AbstractDataProviderType::get("int"));
+        QoreUnionDataType same((texts, new ListDataType("texts", text)));
+        assertEq("string", new QoreUnionDataType((same, same)).getElementType().getName(), "one element type");
+        QoreUnionDataType other((texts, numbers));
+        assertNothing(new QoreUnionDataType((other, other)).getElementType(), "two element types");
+        assertNothing(new QoreUnionDataType((same, other)).getElementType(), "one and two element types");
+        assertEq("string", new QoreUnionDataType((same, same)).getInfo().element_type.name, "a description");
+    }
+
+    cycleTest() {
+        HashDataType node("node");
+        QoreUnionDataType next((node, AbstractDataProviderType::get("string")));
+        QoreUnionDataType outer((next, next));
+        node.addField(new QoreDataField("next", "a field", outer));
+        assertEq("all", outer.getBaseTypeName(), "getBaseTypeName()");
+        assertEq(next.getAcceptTypeHash(), outer.getAcceptTypeHash(), "getAcceptTypeHash()");
+        hash<DataTypeInfo> info = outer.getInfo();
+        foreach hash<DataTypeInfo> i in (info.union_types) {
+            assertEq(("node", "string"), (map $1.name, i.union_types), "the alternatives");
+            hash<auto> below = i.union_types[0].fields.next.type;
+            assertEq(info.types_accepted, below.types_accepted, "the types accepted below the node");
+            assertTrue(below.union_types[0].union_types[0].recursive, "the node below is marked");
+        }
+    }
+
+    #! Returns the error of a call, or an empty string
+    private static string getError(code call) {
+        try {
+            call();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+        return "";
+    }
+
+    exceptionTest() {
+        AskedType a("a");
+        AskedType b("b");
+        QoreUnionDataType outer = getNested(a, b);
+        # the first type has been asked when the second one raises its exception
+        b.failing = True;
+        assertEq("ASKED-TYPE-ERROR", getError(sub () { outer.getAcceptTypeHash(); }), "a call");
+        assertEq("ASKED-TYPE-ERROR", getError(sub () { outer.getInfo(); }), "a description");
+        # nothing of these calls is left
+        b.failing = False;
+        a.label = "new a";
+        hash<string, bool> result = outer.getAcceptTypeHash();
+        assertEq((NOTHING, True, True), (result.a, result{"new a"}, result.b), "the call after them");
+        assertTrue(inlist("new a", outer.getInfo().types_accepted), "the description after them");
+    }
+
+    nothingKeptTest() {
+        AskedType a("a");
+        QoreUnionDataType outer = getNested(a, new AskedType("b"));
+        assertTrue(outer.getAcceptTypeHash().a, "a call");
+        assertTrue(inlist("a", outer.getInfo().types_accepted), "a description");
+        a.label = "new a";
+        assertTrue(outer.getAcceptTypeHash().hasKey("new a"), "the next call");
+        assertNothing(outer.getAcceptTypeHash().a, "without the earlier name");
+        assertTrue(inlist("new a", outer.getInfo().types_accepted), "the next description");
+        # also if the alternatives that are unions are set later
+        AskedType c("c");
+        QoreUnionDataType changed((c, AbstractDataProviderType::get("int")));
+        assertTrue(changed.getAcceptTypeHash().c, "before the change");
+        changed.setUnionTypes((outer, outer));
+        assertEq(outer.getAcceptTypeHash(), changed.getAcceptTypeHash(), "after the change");
+        a.label = "later a";
+        assertTrue(changed.getAcceptTypeHash().hasKey("later a"), "the call after a new name");
+        assertFalse(changed.getAcceptTypeHash().hasKey("new a"), "without the earlier name after the change");
+        # also if an alternative describes another union during the call
+        AskedType d("d");
+        QoreUnionDataType described = getNested(d, new AskedType("e"));
+        QoreUnionDataType describing((outer, new DescribingType(described), outer));
+        hash<string, bool> result = describing.getAcceptTypeHash();
+        assertEq((True, True, True), (result{"later a"}, result.d, result.e), "with a description in the call");
+        a.label = "other a";
+        d.label = "new d";
+        result = describing.getAcceptTypeHash();
+        assertEq((True, True), (result{"other a"}, result{"new d"}), "the call after it");
+        assertEq((NOTHING, NOTHING), (result{"later a"}, result.d), "without the earlier names after it");
+        # also after the description of a configuration
+        outer.getConfigInfo();
+        a.label = "last a";
+        assertTrue(outer.getAcceptTypeHash().hasKey("last a"), "after getConfigInfo()");
+    }
+}
