@@ -34,6 +34,8 @@ class StabilityMediaHandler inherits AbstractHttpRequestHandler {
         *Counter held;
         #! if set, every request is held until it is zero
         *Counter hold_all;
+        #! A server guard must never count as a client deadline.
+        Counter guard_expired();
         #! the number of status requests of hold_job
         int hold_job_requests = 0;
     }
@@ -49,9 +51,17 @@ class StabilityMediaHandler inherits AbstractHttpRequestHandler {
                 hold = held;
             }
         }
-        if (hold) { hold.waitForZero(); }
+        if (hold && hold.waitForZero(120s)) {
+            guard_expired.inc();
+            return <HttpResponseInfo>{"code": 500};
+        }
         if (entered && cx.raw_path == "/v2beta/results/" + Job) { entered.dec(); }
-        if (*Counter all = hold_all) { all.waitForZero(); }
+        if (*Counter all = hold_all) {
+            if (all.waitForZero(120s)) {
+                guard_expired.inc();
+                return <HttpResponseInfo>{"code": 500};
+            }
+        }
         return makeResponse(response_headers, status, response);
     }
 }
@@ -304,6 +314,7 @@ class StabilityMediaWireTest inherits QUnit::Test {
             *hash<ExceptionInfo> failure;
             try { wait.doRequest({"job_id": hold_job, "operation_timeout": ms, "poll_interval": 10ms}); }
             catch (hash<ExceptionInfo> ex) { failure = ex; }
+            assertEq(0, handler.guard_expired.getCount(), "server guard expired waiting for the status poll release");
             assertEq("STABILITYAI-JOB-TIMEOUT", failure.err);
             assertEq(hold_job, failure.arg.job_id);
             int requests;
@@ -408,15 +419,13 @@ class StabilityMediaWireTest inherits QUnit::Test {
             finished.dec();
         }();
         assertEq(0, entered.waitForZero(60s));
-        bool timed_out = False;
+        *hash<ExceptionInfo> failure;
         string other = strmul("b", 64);
         try { wait.doRequest({"job_id": other, "operation_timeout": 40ms}); }
-        catch (hash<ExceptionInfo> ex) {
-            timed_out = True;
-            assertEq("STABILITYAI-JOB-TIMEOUT", ex.err);
-            assertEq(other, ex.arg.job_id);
-        }
-        assertTrue(timed_out);
+        catch (hash<ExceptionInfo> ex) { failure = ex; }
+        assertEq(0, handler.guard_expired.getCount(), "server guard expired waiting for the concurrent release");
+        assertEq("STABILITYAI-JOB-TIMEOUT", failure.err);
+        assertEq(other, failure.arg.job_id);
         assertEq(1, finished.getCount(), "the short wait returned before the long request");
         hold.dec();
         assertEq(0, finished.waitForZero(60s));
