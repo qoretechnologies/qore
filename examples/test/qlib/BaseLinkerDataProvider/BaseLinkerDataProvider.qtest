@@ -109,11 +109,20 @@ class LocalJournalWatch inherits BaseLinkerWatchOrderCreatedDataProvider {
     }
 }
 
-#! A local BaseLinker API server that records the calls and answers them with the given products
+#! A local BaseLinker API server that records the calls and answers them with the given products and journal
 class FakeBaseLinkerHandler inherits AbstractHttpRequestHandler {
     public {
         #! the products returned
         hash<auto> products = {};
+        #! the journal; an answer has the first two entries after the requested one
+        list<auto> logs = ();
+        #! if the entry with the requested ID is part of the answer, too
+        bool inclusive;
+        #! the error returned, if any
+        *string error;
+
+        #! the number of calls that the service allows, if not 0
+        int limit;
         #! the calls received
         list<hash<auto>> calls = ();
     }
@@ -124,11 +133,56 @@ class FakeBaseLinkerHandler inherits AbstractHttpRequestHandler {
         }
         hash<auto> args = map {$1[0]: decode_url($1[1])}, (map $1.split("="), body.toString().split("&"));
         calls += {"method": args.method, "parameters": parse_json(args.parameters)};
+        hash<auto> answer = {"status": "SUCCESS", "products": products};
+        # a poll that does not end by itself gets an error in the end
+        if (calls.size() > 100) {
+            answer = {"status": "ERROR", "error_code": "ERROR_TEST", "error_message": "too many calls"};
+        } else if (error) {
+            answer = {"status": "ERROR", "error_code": "ERROR_TEST", "error_message": error};
+        } else if (limit && calls.size() > limit) {
+            answer = {"status": "ERROR", "error_code": "ERROR_TEST", "error_message": "limit exceeded"};
+        } else if (args.method == "getJournalList") {
+            int last = calls.last().parameters.last_log_id ?? 0;
+            answer = {"status": "SUCCESS", "logs": (select logs, $1.log_id > last || (inclusive && $1.log_id == last))[0..1]};
+        }
         return <HttpResponseInfo>{
             "code": 200,
             "hdr": {"Content-Type": MimeTypeJson},
-            "body": make_json({"status": "SUCCESS", "products": products}),
+            "body": make_json(answer),
         };
+    }
+
+    #! Adds an entry for a new order to the journal
+    add(int log_id, *date time) {
+        logs += {"log_id": log_id, "log_type": 1, "order_id": 1000 + log_id, "object_id": 0,
+            "date": get_epoch_seconds(time ?? now_us())};
+    }
+}
+
+class LookBaseLinkerWatchOrderCreatedDataProvider inherits
+        BaseLinkerDataProvider::BaseLinkerWatchOrderCreatedDataProvider {
+    constructor(RestClientIo::RestClientIo rest, *hash<auto> options)
+            : BaseLinkerWatchOrderCreatedDataProvider(rest, options) {
+    }
+
+    look() {
+        pollOnce();
+    }
+}
+
+class JournalObserver inherits DataProvider::Observer {
+    private {
+        list<int> ids = ();
+    }
+
+    update(string event_id, hash<auto> data) {
+        ids += data.log_id;
+    }
+
+    #! Returns the IDs of the entries that were reported since the last call
+    list<int> take() {
+        on_exit ids = ();
+        return ids;
     }
 }
 
@@ -183,6 +237,7 @@ public class BaseLinkerDataProviderTest inherits QUnit::Test {
         addTestCase("inventory price records", \inventoryPricesTest());
         addTestCase("inventory stock records", \inventoryStockTest());
         addTestCase("inventory product records", \inventoryProductsTest());
+        addTestCase("first look at the journal", \firstLookTest());
 
         # Integration tests (require BaseLinker credentials or a connection)
         addTestCase("setup diagnostics", \setupDiagnosticsTest());
@@ -518,6 +573,153 @@ public class BaseLinkerDataProviderTest inherits QUnit::Test {
                 sprintf("%s: example log_type is %d", event_name, log_type));
         }
         assertTrue(server.received());
+    }
+
+    #! A new trigger starts from now, or from its start date
+    firstLookTest() {
+        HttpServer server(<HttpServerOptionInfo>{
+            "logger": new Logger("server", LoggerLevel::getLevelError()),
+        });
+        on_exit server.stop();
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        FakeBaseLinkerHandler handler();
+        server.setHandler("baselinker", "", NOTHING, handler);
+        server.setDefaultHandler("baselinker", handler);
+
+        BaseLinkerRestClient::BaseLinkerRestClientIo rest({
+            "url": "http://127.0.0.1:" + port,
+            "apikey": "test-key",
+        });
+        *hash<auto> saved;
+        JournalObserver obs();
+        # returns a new trigger with the stored position
+        code start = object sub (*hash<auto> options) {
+            object watch = new LookBaseLinkerWatchOrderCreatedDataProvider(rest, options);
+            watch.registerObserver(obs);
+            watch.setCheckpointPersistence(saved, sub (hash<auto> checkpoint) { saved = checkpoint; });
+            return watch;
+        };
+
+        # the first look reports nothing, also if the journal does not fit in one answer
+        map handler.add($1), (11, 12, 13, 14, 15);
+        object watch = start();
+        handler.error = "try again";
+        assertThrows("BASELINKER-API-ERROR", \watch.look());
+        assertNothing(saved);
+        remove handler.error;
+        watch.look();
+        assertEq((), obs.take());
+        assertEq({"version": 1, "last_log_id": 15}, saved);
+        assertEq(15, watch.getLastLogId());
+        watch.look();
+        assertEq((), obs.take());
+        # later entries are reported once, also the ones that come while the trigger is stopped
+        handler.add(16);
+        watch.look();
+        assertEq((16,), obs.take());
+        handler.add(17);
+        watch = start();
+        watch.look();
+        assertEq((17,), obs.take());
+        watch.look();
+        assertEq((), obs.take());
+
+        # the journal needs more calls than the service allows: the next look goes on after the entries that were read;
+        # after a restart it begins again, and the old entries are not reported either
+        foreach bool restart in (False, True) {
+            handler.logs = ();
+            map handler.add($1), xrange(61, 70);
+            handler.calls = ();
+            saved = NOTHING;
+            watch = start();
+            handler.limit = 3;
+            assertThrows("BASELINKER-API-ERROR", \watch.look());
+            handler.limit = 0;
+            assertNothing(saved);
+            if (restart) {
+                watch = start();
+            }
+            handler.calls = ();
+            watch.look();
+            assertEq(restart ? NOTHING : 66, handler.calls[0].parameters.last_log_id);
+            assertEq((), obs.take());
+            assertEq({"version": 1, "last_log_id": 69}, saved);
+            handler.add(70);
+            watch.look();
+            assertEq((70,), obs.take());
+        }
+
+        # an empty journal: the first entry after the first look is reported, also after a restart
+        foreach bool restart in (False, True) {
+            handler.logs = ();
+            saved = NOTHING;
+            watch = start();
+            watch.look();
+            assertEq({"version": 1, "last_log_id": 0}, saved);
+            handler.add(21);
+            if (restart) {
+                watch = start();
+            }
+            watch.look();
+            assertEq((21,), obs.take(), restart ? "with a restart" : "without a restart");
+        }
+
+        # with a start date, the entries from that date on are reported; the service has no parameter for it
+        date now = now_us();
+        handler.logs = ();
+        handler.calls = ();
+        handler.add(31, now - 2h);
+        handler.add(32, now - 1h);
+        saved = NOTHING;
+        watch = start({"since": now - 1h});
+        watch.look();
+        assertEq((32,), obs.take());
+        handler.add(33, now);
+        watch.look();
+        assertEq((33,), obs.take());
+        assertEq(({"logs_types": (1,)}, {"logs_types": (1,), "last_log_id": 32}), (map $1.parameters, handler.calls));
+        saved = NOTHING;
+        watch = start({"since": now - 30D});
+        watch.look();
+        watch.look();
+        assertEq((31, 32, 33), obs.take());
+        # the first answers have only entries from before the date; an entry without a date is reported
+        handler.logs = ();
+        map handler.add($1, now - 2h), (41, 42, 43, 44, 45);
+        handler.add(46, now);
+        saved = NOTHING;
+        watch = start({"since": now - 1h});
+        watch.look();
+        assertEq((46,), obs.take());
+        map handler.add($1, now - 2h), (47, 48);
+        watch.look();
+        assertEq((), obs.take());
+        assertEq({"version": 1, "last_log_id": 48}, saved);
+        handler.add(49);
+        remove handler.logs[8].date;
+        watch.look();
+        assertEq((49,), obs.take());
+
+        # an answer that also has the entry with the requested ID neither repeats an entry nor keeps a poll from ending
+        on_exit handler.inclusive = False;
+        handler.inclusive = True;
+        handler.logs = ();
+        map handler.add($1, now - 2h), (51, 52, 53);
+        foreach *hash<auto> options in ({"since": now - 1h}, NOTHING) {
+            saved = NOTHING;
+            handler.calls = ();
+            watch = start(options);
+            watch.look();
+            assertEq((), obs.take());
+            assertEq({"version": 1, "last_log_id": handler.logs.last().log_id}, saved);
+            assertLt(10, handler.calls.size());
+            int next = handler.logs.last().log_id + 1;
+            handler.add(next, now);
+            watch.look();
+            watch.look();
+            assertEq((next,), obs.take());
+            handler.logs[handler.logs.size() - 1].date = get_epoch_seconds(now - 2h);
+        }
     }
 
     #! Checks the records of a provider that adds the product ID to the values that a local server returns
@@ -910,8 +1112,9 @@ public class BaseLinkerDataProviderTest inherits QUnit::Test {
 
         DataProvider::AbstractWatchDataProviderBase watch;
         try {
-            AbstractDataProvider events_dp = provider.getChildProvider("events");
-            watch = cast<DataProvider::AbstractWatchDataProviderBase>(events_dp.getChildProvider("order-created"));
+            # with a start date, the order created below is also reported if it comes before the first look
+            watch = new BaseLinkerDataProvider::BaseLinkerWatchOrderCreatedDataProvider(client,
+                {"since": now_us() - 1m});
         } catch (hash<ExceptionInfo> ex) {
             testSkip(sprintf("watch provider 'events/order-created' not available: %s", ex.desc));
         }

@@ -49,6 +49,9 @@ class FakeCin7CoreHandler inherits AbstractHttpRequestHandler {
     public {
         #! the requests received
         list<hash<auto>> requests = ();
+
+        #! the answer to all requests, if set
+        *hash<auto> answer;
     }
 
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
@@ -62,6 +65,13 @@ class FakeCin7CoreHandler inherits AbstractHttpRequestHandler {
             "apikey": hdr."api-auth-applicationkey",
             "body": body ? parse_json(body.toString()) : NOTHING,
         };
+        if (answer) {
+            return <HttpResponseInfo>{
+                "code": 200,
+                "hdr": {"Content-Type": MimeTypeJson},
+                "body": make_json(answer),
+            };
+        }
         if (hdr.path =~ /ID=missing$/) {
             return <HttpResponseInfo>{
                 "code": 400,
@@ -95,6 +105,94 @@ class FakeCin7CoreHandler inherits AbstractHttpRequestHandler {
             "hdr": {"Content-Type": MimeTypeJson},
             "body": make_json({"CustomerList": ({"ID": "c1", "Name": "Acme"},)}),
         };
+    }
+}
+
+#! Records the events of a trigger
+class WatchObserver inherits Observer {
+    public {
+        list<auto> records = ();
+
+        #! the ID of a record that cannot be handled
+        *string refused;
+
+        #! called while a record is handled
+        *code meanwhile;
+    }
+
+    update(string event_id, hash<auto> data_) {
+        if (refused && data_.ID == refused) {
+            throw "TEST-ERROR", "refused";
+        }
+        records += data_;
+        if (meanwhile) {
+            meanwhile();
+        }
+    }
+
+    #! Returns the events since the last call
+    list<auto> take() {
+        on_exit records = ();
+        return records;
+    }
+}
+
+class LookCin7CoreCustomerUpdatedWatchDataProvider inherits
+        Cin7CoreDataProvider::Cin7CoreCustomerUpdatedWatchDataProvider {
+    constructor(Cin7CoreRestClient::Cin7CoreRestClientIo rest, *hash<auto> options)
+            : Cin7CoreCustomerUpdatedWatchDataProvider(rest, options) {
+    }
+
+    look() {
+        pollOnce();
+    }
+}
+
+class LookCin7CoreSupplierUpdatedWatchDataProvider inherits
+        Cin7CoreDataProvider::Cin7CoreSupplierUpdatedWatchDataProvider {
+    constructor(Cin7CoreRestClient::Cin7CoreRestClientIo rest) : Cin7CoreSupplierUpdatedWatchDataProvider(rest) {
+    }
+
+    look() {
+        pollOnce();
+    }
+}
+
+class LookCin7CoreNewPaymentWatchDataProvider inherits Cin7CoreDataProvider::Cin7CoreNewPaymentWatchDataProvider {
+    constructor(Cin7CoreRestClient::Cin7CoreRestClientIo rest) : Cin7CoreNewPaymentWatchDataProvider(rest) {
+    }
+
+    look() {
+        pollOnce();
+    }
+}
+
+class LookCin7CoreNewSaleCreditNoteWatchDataProvider inherits
+        Cin7CoreDataProvider::Cin7CoreNewSaleCreditNoteWatchDataProvider {
+    constructor(Cin7CoreRestClient::Cin7CoreRestClientIo rest) : Cin7CoreNewSaleCreditNoteWatchDataProvider(rest) {
+    }
+
+    look() {
+        pollOnce();
+    }
+}
+
+class LookCin7CoreNewSaleInvoiceWatchDataProvider inherits
+        Cin7CoreDataProvider::Cin7CoreNewSaleInvoiceWatchDataProvider {
+    constructor(Cin7CoreRestClient::Cin7CoreRestClientIo rest) : Cin7CoreNewSaleInvoiceWatchDataProvider(rest) {
+    }
+
+    look() {
+        pollOnce();
+    }
+}
+
+class LookCin7CoreSaleVoidedWatchDataProvider inherits Cin7CoreDataProvider::Cin7CoreSaleVoidedWatchDataProvider {
+    constructor(Cin7CoreRestClient::Cin7CoreRestClientIo rest) : Cin7CoreSaleVoidedWatchDataProvider(rest) {
+    }
+
+    look() {
+        pollOnce();
     }
 }
 
@@ -139,6 +237,8 @@ public class Cin7CoreDataProviderTest inherits QUnit::Test {
         addTestCase("add a shipment to a sale", \addSaleShipmentTest());
         addTestCase("update a sale payment", \updateSalePaymentTest());
         addTestCase("update a stock adjustment", \updateStockAdjustmentTest());
+        addTestCase("changed records", \changedRecordsTest());
+        addTestCase("the start date of the form", \startDateTest());
 
         # Integration tests (require CIN7CORE_ACCOUNT_ID and CIN7CORE_API_KEY)
         addTestCase("integration tests", \integrationTests());
@@ -516,6 +616,386 @@ public class Cin7CoreDataProviderTest inherits QUnit::Test {
             assertEq(400, ex.arg.status_code);
             assertEq("invalid customer ID", ex.arg.body.ErrorMessage);
         }
+    }
+
+    #! The start date of the form is stored in the position, and an earlier one takes the trigger back once
+    startDateTest() {
+        HttpServer server(<HttpServerOptionInfo>{
+            "logger": new Logger("server", LoggerLevel::getLevelError()),
+        });
+        on_exit server.stop();
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        FakeCin7CoreHandler handler();
+        server.setHandler("test", "", NOTHING, handler);
+        server.setDefaultHandler("test", handler);
+        Cin7CoreRestClient::Cin7CoreRestClientIo rest({
+            "url": "http://127.0.0.1:" + port + "/ExternalApi/v2",
+            "account_id": "test-account",
+            "apikey": "test-key",
+        });
+        code record = hash<auto> sub (string id, date changed) {
+            return {"ID": id, "LastModifiedOn": gmtime(changed).format("YYYY-MM-DDTHH:mm:SS")};
+        };
+        *hash<auto> position;
+        code saver = sub (hash<auto> checkpoint) { position = checkpoint; };
+        WatchObserver obs();
+        # starts the trigger with the start date of its form, and returns the IDs of the records that one look reports
+        code start = list<auto> sub (auto since, list<auto> records) {
+            DataProviderDataContextHelper dch({"since": since});
+            LookCin7CoreCustomerUpdatedWatchDataProvider watch(rest, {"since": since});
+            # the position is found again, also with a date that is computed at each start
+            assertEq({"since": NOTHING}, watch.getWatchStreamIdentity(), sprintf("%y", since));
+            watch.registerObserver(obs);
+            watch.setCheckpointPersistence(position, saver);
+            handler.answer = {"CustomerList": records};
+            watch.look();
+            return map $1.ID, obs.take();
+        };
+        code requested = *string sub () {
+            return (decode_url(handler.requests.last().path) =~ x/odifiedSince=([-0-9T:]+)/)[0];
+        };
+        date d = 2026-04-01T10:00:00Z;
+        hash<auto> g1 = record("g1", d + 1h);
+        hash<auto> g2 = record("g2", d + 2h);
+
+        # a position from before the date was used: the trigger goes on there
+        hash<auto> earlier = {"version": 1, "since": d + 3h, "seen_ids": ("g1",)};
+        foreach date since in (d - 10D, d + 2h, d + 5h) {
+            position = earlier;
+            assertEq(("g2",), start(since, (g1, g2)), sprintf("%y", since));
+            assertEq("2026-04-01T13:00:00", requested(), sprintf("%y", since));
+            assertEq(since, position.start_date);
+        }
+
+        # the same or a later date changes nothing, however often the trigger is started
+        position = earlier + {"seen_changes": (g1.LastModifiedOn,), "start_date": d};
+        foreach date since in (d, d + 1D, d + 2D, 2026-04-01T13:00:00+02:00) {
+            assertEq((), start(since, (g1,)), sprintf("%y", since));
+            assertGt(d + 1D, position.since, sprintf("%y", since));
+        }
+
+        # an earlier date takes the trigger back once: the records that it has reported are still known
+        foreach *date stored in ((d, NOTHING)) {
+            position = earlier + {"seen_changes": (g1.LastModifiedOn,), "start_date": stored};
+            hash<auto> old = record("old", d - 2D);
+            hash<auto> before = record("before", d - 3D - 1h);
+            assertEq(("before", "old"), start(d - 3D, (before, old, g1)), sprintf("%y", stored));
+            assertEq("2026-03-29T10:00:00", requested(), sprintf("%y", stored));
+            assertEq((), start(d - 3D, (before, old, g1)), sprintf("%y, next start", stored));
+            assertGt(d + 1D, date(requested() + "Z"), sprintf("%y, next start", stored));
+        }
+
+        # records that changed before a date that is computed anew are not left out after a long pause
+        position = earlier + {"seen_changes": (g1.LastModifiedOn,), "start_date": d};
+        assertEq(("g2",), start(d + 20D, (g1, g2)));
+
+        # what version 1.3 reported is not known with its change: it is learned when an earlier date takes the trigger
+        # back, and not reported again; the next change is
+        position = earlier + {"seen_ids": ("g1", "g2")};
+        assertEq((), start(d, ()));
+        assertEq(("", ""), position.seen_changes);
+        assertEq((), start(d - 3D, (g1, g2)));
+        assertEq(("g1",), start(d - 3D, (record("g1", d + 6h), g2)));
+        # the same without an earlier date: the change is new
+        position = earlier + {"seen_ids": ("g1", "g2"), "seen_changes": ("", ""), "start_date": d};
+        assertEq(("g1",), start(d, (g1,)));
+
+        # a new trigger; the date can be a text
+        foreach auto since in ((d, "2026-04-01T10:00:00Z", "2026-04-01T12:00:00+02:00")) {
+            position = NOTHING;
+            assertEq(("g1", "g2"), start(since, (g1, g2)), sprintf("%y", since));
+            assertEq("2026-04-01T10:00:00", requested(), sprintf("%y", since));
+            assertEq(d, position.start_date, sprintf("%y", since));
+        }
+
+        # a date that is still to come is waited for
+        position = NOTHING;
+        date next = now_us() + 7D;
+        for (int i = 0; i < 2; ++i) {
+            assertEq((), start(next, ()));
+            assertEq(next, position.since);
+        }
+        # another date takes its place, also a later one; without a date, the trigger starts from now
+        foreach date since in (next + 1D, next + 2D, next + 1h) {
+            assertEq((), start(since, ()));
+            assertEq((since, since), (position.since, position.start_date));
+        }
+        assertEq((), start(NOTHING, ()));
+        assertLt(next - 6D, date(requested() + "Z"));
+        assertLt(next, position.since);
+        assertNothing(position.start_date);
+
+        # a date that is not from a form is waited for as well, and it is part of the identity
+        {
+            LookCin7CoreCustomerUpdatedWatchDataProvider watch(rest, {"since": next});
+            watch.registerObserver(obs);
+            watch.setCheckpointPersistence(NOTHING, saver);
+            watch.look();
+            assertEq((next, NOTHING), (position.since, position.start_date));
+            watch = new LookCin7CoreCustomerUpdatedWatchDataProvider(rest, {"since": d});
+            assertEq({"since": d}, watch.getWatchStreamIdentity());
+            DataProviderDataContextHelper dch({"since": d + 1D});
+            assertEq({"since": d},
+                (new LookCin7CoreCustomerUpdatedWatchDataProvider(rest, {"since": d})).getWatchStreamIdentity());
+        }
+        assertThrows("WATCH-CHECKPOINT-ERROR", "absolute date/time value", sub () {
+            new LookCin7CoreCustomerUpdatedWatchDataProvider(rest, {"since": "last week"});
+        });
+    }
+
+    #! A trigger for changes reports each change of a record once, also when it is started again
+    changedRecordsTest() {
+        HttpServer server(<HttpServerOptionInfo>{
+            "logger": new Logger("server", LoggerLevel::getLevelError()),
+        });
+        on_exit server.stop();
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        FakeCin7CoreHandler handler();
+        server.setHandler("cin7core", "", NOTHING, handler);
+        server.setDefaultHandler("cin7core", handler);
+        Cin7CoreRestClient::Cin7CoreRestClientIo rest({
+            "url": "http://127.0.0.1:" + port + "/ExternalApi/v2",
+            "account_id": "test-account",
+            "apikey": "test-key",
+        });
+        code record = hash<auto> sub (string id, int n) {
+            return {"ID": id, "Name": "Acme", "LastModifiedOn": "2026-04-01T10:00:0" + n};
+        };
+        hash<string, hash<auto>> watches = {
+            "customer updated": {
+                "watch": object sub () { return new LookCin7CoreCustomerUpdatedWatchDataProvider(rest); },
+                "list": "CustomerList",
+                "path": "Customer",
+            },
+            "supplier updated": {
+                "watch": object sub () { return new LookCin7CoreSupplierUpdatedWatchDataProvider(rest); },
+                "list": "SupplierList",
+                "path": "Supplier",
+            },
+        };
+        hash<auto> old_checkpoint = {"version": 1, "since": 2026-04-01T10:00:00Z, "seen_ids": ("g1",)};
+        hash<auto> new_checkpoint = old_checkpoint + {"seen_ids": ()};
+        list<hash<auto>> saved = ();
+        code saver = sub (hash<auto> checkpoint) { saved += checkpoint; };
+
+        foreach hash<auto> i in (watches.pairIterator()) {
+            code answer = sub () { handler.answer = {i.value.list: argv}; };
+            object watch = i.value.watch();
+            WatchObserver obs();
+            watch.registerObserver(obs);
+            watch.setCheckpointPersistence(new_checkpoint, saver);
+
+            # three changes are three events; a record without a change is not reported again
+            foreach int n in (1, 2, 3) {
+                answer(record("g1", n));
+                watch.look();
+                assertEq((record("g1", n),), obs.take(), i.key + ": change " + n);
+                watch.look();
+                assertEq((), obs.take(), i.key + ": no change after " + n);
+            }
+            assertRegex("^ExternalApi/v2/" + i.value.path + "\\?", handler.requests.last().path, i.key);
+            assertGt(new_checkpoint.since, saved.last().since, i.key);
+
+            # a restart repeats nothing and loses nothing
+            watch = i.value.watch();
+            watch.registerObserver(obs);
+            watch.setCheckpointPersistence(saved.last(), saver);
+            watch.look();
+            assertEq((), obs.take(), i.key + ": no change after a restart");
+            answer(record("g1", 4), record("g2", 1), record("g3", 1));
+
+            # a look that ends early: the first record is stored as reported, the others are read again
+            date since = saved.last().since;
+            obs.refused = "g2";
+            assertThrows("OBSERVER-NOTIFICATION-ERROR", \watch.look(), NOTHING, i.key);
+            assertEq((record("g1", 4),), obs.take(), i.key);
+            assertEq(since, saved.last().since, i.key);
+            obs.refused = NOTHING;
+            watch = i.value.watch();
+            watch.registerObserver(obs);
+            watch.setCheckpointPersistence(saved.last(), saver);
+            watch.look();
+            assertEq((record("g2", 1), record("g3", 1)), obs.take(), i.key + ": the rest after a restart");
+            assertGt(since, saved.last().since, i.key);
+
+            # a checkpoint of an earlier version has no changes: the first look learns them
+            watch = i.value.watch();
+            watch.registerObserver(obs);
+            watch.setCheckpointPersistence(old_checkpoint + {"seen_ids": saved.last().seen_ids}, saver);
+            watch.look();
+            assertEq((), obs.take(), i.key + ": old checkpoint");
+            answer(record("g1", 5));
+            watch.look();
+            assertEq((record("g1", 5),), obs.take(), i.key + ": change after an old checkpoint");
+
+            # the first look does not find all known records: the first change of the others is reported as well
+            watch = i.value.watch();
+            watch.registerObserver(obs);
+            watch.setCheckpointPersistence(old_checkpoint + {"seen_ids": ("g1", "g2", "g3")}, saver);
+            answer(record("g2", 1), record("g4", 1), record("g5", 1));
+            # it fails first: the changes are still learned after a restart
+            obs.refused = "g5";
+            assertThrows("OBSERVER-NOTIFICATION-ERROR", \watch.look(), NOTHING, i.key);
+            assertEq((record("g4", 1),), obs.take(), i.key);
+            assertNothing(saved.last().seen_changes, i.key);
+            obs.refused = NOTHING;
+            watch = i.value.watch();
+            watch.registerObserver(obs);
+            watch.setCheckpointPersistence(saved.last(), saver);
+            watch.look();
+            assertEq((record("g5", 1),), obs.take(), i.key + ": first look with an old checkpoint");
+            answer(record("g1", 2));
+            watch.look();
+            assertEq((record("g1", 2),), obs.take(), i.key + ": a record that the first look did not find");
+            watch = i.value.watch();
+            watch.registerObserver(obs);
+            watch.setCheckpointPersistence(saved.last(), saver);
+            answer(record("g1", 2), record("g3", 2));
+            watch.look();
+            assertEq((record("g3", 2),), obs.take(), i.key + ": the same after a restart");
+
+            # the thread of a look is cancelled while it reports a record: this record is stored as reported, too
+            obs.meanwhile = sub () {
+                int tid = gettid();
+                Counter done(1);
+                background sub () {
+                    on_exit done.dec();
+                    cancel_thread(tid, "test");
+                }();
+                done.waitForZero();
+            };
+            answer(record("g1", 6), record("g2", 6), record("g3", 6));
+            Queue ended();
+            background sub () {
+                try {
+                    watch.look();
+                    ended.push("not cancelled");
+                } catch (hash<ExceptionInfo> ex) {
+                    ended.push(ex.err);
+                }
+            }();
+            assertEq("THREAD-CANCELLED", ended.get(30s), i.key);
+            obs.meanwhile = NOTHING;
+            assertEq((record("g1", 6),), obs.take(), i.key);
+            watch = i.value.watch();
+            watch.registerObserver(obs);
+            watch.setCheckpointPersistence(saved.last(), saver);
+            watch.look();
+            assertEq((record("g2", 6), record("g3", 6)), obs.take(), i.key + ": the rest after a cancelled look");
+
+            # polling is stopped while a record is reported: the others are left for the time after the restart
+            answer(record("g1", 7), record("g2", 7), record("g3", 7));
+            obs.meanwhile = sub () { watch.stopEvents(); };
+            watch.look();
+            obs.meanwhile = NOTHING;
+            assertEq((record("g1", 7),), obs.take(), i.key + ": stopped");
+            watch = i.value.watch();
+            watch.registerObserver(obs);
+            watch.setCheckpointPersistence(saved.last(), saver);
+            watch.look();
+            assertEq((record("g2", 7), record("g3", 7)), obs.take(), i.key + ": the rest after a stop");
+        }
+
+        # the time is sent in UTC: the same time written in three time zones, and the time now
+        foreach date since in (2026-03-31T23:30:15Z, 2026-04-01T01:30:15+02:00, 2026-03-31T12:30:15-11:00) {
+            object watch = watches.firstValue().watch();
+            watch.setCheckpointPersistence(new_checkpoint + {"since": since}, saver);
+            watch.look();
+            assertRegex("ModifiedSince=2026-03-31T23:30:15(&|$)", decode_url(handler.requests.last().path),
+                since.format("Z"));
+        }
+        {
+            date before = now_us();
+            object watch = watches.firstValue().watch();
+            watch.look();
+            *string sent = (decode_url(handler.requests.last().path) =~ x/ModifiedSince=([-0-9T:]+)/)[0];
+            assertEq(True, date(sent + "Z") >= before - 1s && date(sent + "Z") <= now_us(), sent);
+        }
+
+        # the other triggers report a record once
+        hash<string, hash<auto>> once = {
+            "new payment": {
+                "watch": object sub () { return new LookCin7CoreNewPaymentWatchDataProvider(rest); },
+                "list": "PaymentList",
+            },
+            "new credit note": {
+                "watch": object sub () { return new LookCin7CoreNewSaleCreditNoteWatchDataProvider(rest); },
+                "list": "CreditNoteList",
+            },
+            "new invoice": {
+                "watch": object sub () { return new LookCin7CoreNewSaleInvoiceWatchDataProvider(rest); },
+                "list": "InvoiceList",
+            },
+            "sale voided": {
+                "watch": object sub () { return new LookCin7CoreSaleVoidedWatchDataProvider(rest); },
+                "list": "SaleList",
+            },
+        };
+        foreach hash<auto> i in (once.pairIterator()) {
+            object watch = i.value.watch();
+            WatchObserver obs();
+            watch.registerObserver(obs);
+            watch.setCheckpointPersistence(new_checkpoint, saver);
+            foreach int n in (1, 2, 3) {
+                handler.answer = {i.value.list: (record("g1", n),)};
+                watch.look();
+            }
+            assertEq((record("g1", 1),), obs.take(), i.key);
+            watch = i.value.watch();
+            watch.registerObserver(obs);
+            watch.setCheckpointPersistence(old_checkpoint, saver);
+            watch.look();
+            watch.look();
+            assertEq((), obs.take(), i.key + ": old checkpoint");
+        }
+
+        # a record without a time of the change or without an ID is recognized by its contents
+        {
+            object watch = watches.firstValue().watch();
+            WatchObserver obs();
+            watch.registerObserver(obs);
+            watch.setCheckpointPersistence(new_checkpoint, saver);
+            list<auto> records = (record("g1", 1) - "LastModifiedOn", record("", 1), record("", 2));
+            handler.answer = {watches.firstValue().list: records};
+            watch.look();
+            assertEq(records, obs.take());
+            watch.look();
+            assertEq((), obs.take());
+            records[0].Note = "changed";
+            handler.answer = {watches.firstValue().list: records};
+            watch.look();
+            assertEq((records[0],), obs.take());
+            watches.firstValue().watch().setCheckpointPersistence(saved.last(), saver);
+        }
+
+        # an earlier version stored an empty ID for records without an ID; it is left out
+        object old_watch = watches.firstValue().watch();
+        old_watch.setCheckpointPersistence(old_checkpoint + {"seen_ids": ("", "g1")}, saver);
+        handler.answer = {watches.firstValue().list: (record("g1", 1),)};
+        old_watch.look();
+        assertEq(("g1",), saved.last().seen_ids);
+        assertThrows("WATCH-CHECKPOINT-ERROR", \old_watch.setCheckpointPersistence(),
+            (old_checkpoint + {"seen_ids": ("", "g1"), "seen_changes": ("", "")}, saver));
+
+        # an invalid checkpoint is refused
+        object watch = watches.firstValue().watch();
+        foreach auto changes in ("x", (), (1,), ("a", "b")) {
+            assertThrows("WATCH-CHECKPOINT-ERROR", \watch.setCheckpointPersistence(),
+                (old_checkpoint + {"seen_changes": changes}, saver));
+        }
+
+        # above 10,000 records, the ones that were not found for the longest time are dropped
+        hash<auto> first = watches.firstValue();
+        watch.setCheckpointPersistence(new_checkpoint, saver);
+        handler.answer = {first.list: (map record("g" + $1, 1), xrange(10000))};
+        watch.look();
+        assertEq(10000, saved.last().seen_ids.size());
+        handler.answer = {first.list: (record("g0", 1), record("new", 1))};
+        watch.look();
+        assertEq(5001, saved.last().seen_ids.size());
+        assertEq(5001, saved.last().seen_changes.size());
+        assertEq(("g0", "new"), saved.last().seen_ids[4999..]);
+        assertEq("g5001", saved.last().seen_ids[0]);
     }
 
     #! Makes a request with the given child provider against a local server
