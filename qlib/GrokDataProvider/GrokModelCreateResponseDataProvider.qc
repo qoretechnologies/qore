@@ -1016,7 +1016,7 @@ public const GrokResponseCreateRequestType = new GrokResponseCreateRequestType()
 #! The responses API request type for a model that is known from the path
 /** The request does not need a model; if it has one, this one is used
 
-    @since GrokDataProvider 1.2.1
+    @since GrokDataProvider 1.3.1
 */
 public class GrokModelResponseCreateRequestType inherits HashDataType {
     #! Creates the type
