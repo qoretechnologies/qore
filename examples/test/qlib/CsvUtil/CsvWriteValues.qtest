@@ -245,8 +245,21 @@ public class CsvWriteValuesTest inherits QUnit::Test {
                     (type, {}, {"number_format": ".,2"}), type);
             }
         }
+        # dates
+        foreach hash<auto> i in ({"int": "an integer", "float": "a float", "number": "a number"}.pairIterator()) {
+            foreach string type in ((i.key, "*" + i.key)) {
+                foreach *hash<auto> opts in ((NOTHING, {"number_format": ".,2"}, {"date_format": "YYYY"})) {
+                    foreach date d in ((2026-12-29Z, 5D)) {
+                        assertThrows("CSVSTRINGWRITER-ERROR", "^Line \\(1\\), Column \\(1\\) \"v\": does not contain "
+                            + i.value + " value: ", \write(), (type, d, opts), sprintf("%s %y %y", type, d, opts));
+                    }
+                }
+            }
+        }
         # other fields take them as before
         assertEq("1,[],2\n", write("string", ()));
+        assertEq("1,2026,2\n", write("string", 2026-12-29Z, {"date_format": "YYYY"}));
+        assertEq("1,2026,2\n", write("date", 2026-12-29Z, {"date_format": "YYYY"}));
     }
 
     private typedListTest() {

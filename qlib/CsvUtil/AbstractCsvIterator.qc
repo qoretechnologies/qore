@@ -832,59 +832,16 @@ while (i.next()) {
             return val;
         }
 
-        #! Returns False if the separators of a value are not where the given number format puts them
-        /** The last group before the decimal separator, the exponent or the end has three digits and every other group
-            one to three, so that a value in another format, such as \c "1.5" with the format \c ".,", is not taken as
-            15
+        #! Returns True if the separators of a value are not where the given number format puts them
+        /** @param val the value
+            @param num the value without separators
+            @param fmt the number format
 
-            @param val the value
-            @param fmt a number format: the thousands separator, optionally followed by the decimal separator and the
-            number of decimals (ex: \c ".," or \c ".,2")
-
-            @return True if the value has no thousands separator or only such groups, and at most one decimal separator
-
-            @since %CsvUtil 1.18
+            @see DataProvider::DataProvider::isFormattedNumber()
         */
-        private static bool hasValidGroups(string val, string fmt) {
-            string sep = fmt[0];
-            # with more than one decimal separator, only the start of the value would be read
-            if (fmt.length() > 1) {
-                int pos = val.find(fmt[1]);
-                if (pos >= 0 && val.find(fmt[1], pos + 1) >= 0) {
-                    return False;
-                }
-            }
-            if (val.find(sep) < 0) {
-                return True;
-            }
-            # a space can be the separator
-            string num = trim(val);
-            if (fmt.length() > 1) {
-                int pos = num.find(fmt[1]);
-                if (pos >= 0) {
-                    if (num.find(sep, pos) >= 0) {
-                        return False;
-                    }
-                    num = num.substr(0, pos);
-                }
-            }
-            num =~ s/^[+-]//;
-            num =~ s/[eE].*$//;
-            # the length of the group that ends before each separator, from the last one
-            int end = num.length();
-            int pos = num.rfind(sep);
-            if (pos >= 0 && end - pos != 4) {
-                return False;
-            }
-            while (pos >= 0) {
-                end = pos;
-                pos = end ? num.rfind(sep, end - 1) : -1;
-                int len = end - pos - 1;
-                if (len < 1 || len > 3) {
-                    return False;
-                }
-            }
-            return True;
+        private static bool hasWrongSeparators(string val, string num, string fmt) {
+            # spaces around the number are no separators, also if the format has a space for the thousands
+            return num.size() != val.size() && num != trim(val) && !DataProvider::isFormattedNumber(val, fmt);
         }
 
         #! Returns the value of a \c "bool" field
@@ -929,7 +886,7 @@ while (i.next()) {
         */
         private static int parseInt(string type, string val, *string fmt) {
             string num = fmt ? replace(val, fmt[0], "") : val;
-            if (is_int(num, True) && (!fmt || hasValidGroups(val, fmt))) {
+            if (is_int(num, True) && (num.size() == val.size() || !hasWrongSeparators(val, num, fmt))) {
                 int rv = int(num);
                 # the largest and the smallest integer are also the results for values out of range
                 if (rv != 9223372036854775807 && rv != -9223372036854775807 - 1) {
@@ -1005,7 +962,7 @@ while (i.next()) {
                     if (fmt) {
                         # check for invalid chars
                         string tmp = removeNumberSeparators(val, fmt);
-                        if (!is_float(tmp) || !hasValidGroups(val, fmt)) {
+                        if (!is_float(tmp) || hasWrongSeparators(val, tmp, fmt)) {
                             throw "FIELD-VALUE-ERROR", getInvalidValueError(type, val);
                         }
                         rv = parse_float(val, fmt);
@@ -1022,7 +979,7 @@ while (i.next()) {
                     if (fmt) {
                         # check for invalid chars
                         string tmp = removeNumberSeparators(val, fmt);
-                        if (!is_number(tmp) || !hasValidGroups(val, fmt)) {
+                        if (!is_number(tmp) || hasWrongSeparators(val, tmp, fmt)) {
                             throw "FIELD-VALUE-ERROR", getInvalidValueError(type, val);
                         }
                         rv = parse_number(val, fmt);

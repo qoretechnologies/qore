@@ -26,6 +26,7 @@ public class FixedLengthWriteValuesTest inherits QUnit::Test {
         addTestCase("number values", \numberTest());
         addTestCase("number formats", \formatTest());
         addTestCase("missing values", \missingTest());
+        addTestCase("values that are no numbers", \notNumericTest());
         addTestCase("infinite and undefined numbers", \infiniteTest());
         addTestCase("other values", \otherTest());
         set_return_value(main());
@@ -151,7 +152,8 @@ public class FixedLengthWriteValuesTest inherits QUnit::Test {
             {"v": 12345678901234567.89n, "text": "12,345,678,901,234,567.89"},
             {"v": "12345678901234567.89", "text": "12,345,678,901,234,567.89"},
             {"v": "9007199254740993", "text": "9,007,199,254,740,993.00"},
-            {"v": "", "text": "0.00"},
+            # a missing value: spaces
+            {"v": "", "text": ""},
             {"v": True, "text": "1.00"},
         )) {
             foreach string type in (("float", "number")) {
@@ -162,7 +164,30 @@ public class FixedLengthWriteValuesTest inherits QUnit::Test {
         }
     }
 
+    private notNumericTest() {
+        foreach string type in ("int", "float", "number") {
+            foreach auto v in (({}, {"a": 1}, (), (1, 2), binary(), <01>, new Mutex(), 2026-12-29Z, 5D)) {
+                foreach *hash<auto> spec in ((NOTHING, {"format": ".,2"})) {
+                    assertThrows("FIELD-INPUT-ERROR", "^invalid " + type + " value .* for field \"v\"$", \write(),
+                        (type, v, 40, spec), sprintf("%s %s %y", type, v.type(), spec));
+                }
+                assertThrows("FIELD-INPUT-ERROR", "^invalid " + type + " value ", \write(),
+                    (type, v, 40, NOTHING, {"number_format": ".,2"}), type);
+            }
+        }
+        # other fields take a date as before
+        assertEq("2026", write("date", 2026-12-29Z, 4, {"format": "YYYY"}));
+    }
+
     private missingTest() {
+        # an empty string and spaces are missing values too
+        foreach string type in ("int", "float", "number") {
+            foreach string v in ("", "  ") {
+                foreach *hash<auto> spec in ((NOTHING, {"format": ".,2"})) {
+                    assertEq(strmul(" ", 12), write(type, v, 12, spec), sprintf("%s %y %y", type, v, spec));
+                }
+            }
+        }
         foreach string type in ("int", "float", "number") {
             foreach auto v in ((NOTHING, NULL)) {
                 string label = sprintf("%s %y", type, v);

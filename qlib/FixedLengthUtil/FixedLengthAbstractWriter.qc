@@ -128,6 +128,12 @@ public class FixedLengthAbstractWriter inherits FixedLengthBase {
             hash<auto> fh = m_specs{type}{field};
 
             auto value = record{field} ?? fh.default;  # default value from specification
+            int tc = value.typeCode();
+            # dates, lists, hashes, objects and other values that are no numbers
+            if ((tc >= NT_BINARY || tc == NT_DATE) && tc != NT_NUMBER
+                && (fh.type == "int" || fh.type == "float" || fh.type == "number")) {
+                throw "FIELD-INPUT-ERROR", sprintf("invalid %s value %y for field %y", fh.type, value, field);
+            }
             # format output
             switch (fh.type) {
                 case "int": {
@@ -339,7 +345,8 @@ public class FixedLengthAbstractWriter inherits FixedLengthBase {
             case NT_NOTHING:
                 return "";
             case NT_STRING:
-                return number(value).format(fmt);
+                # an empty string is a missing value too
+                return value =~ /^\s*$/ ? "" : number(value).format(fmt);
             case NT_INT:
                 return value.format(fmt);
             case NT_FLOAT:

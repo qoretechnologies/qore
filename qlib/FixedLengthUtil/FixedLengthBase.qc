@@ -103,72 +103,22 @@ public class FixedLengthBase {
         if (value =~ /^\s*$/) {
             return True;
         }
-        if (fmt && !FixedLengthBase::hasValidGroups(value, fmt)) {
+        # with a number format, only the thousands separator is removed from an integer: a value with the decimal
+        # separator is not an integer (parse_int() would ignore the decimals)
+        string num = !fmt
+            ? value
+            : (type == "int" ? replace(value, fmt[0], "") : FixedLengthBase::removeNumberSeparators(value, fmt));
+        # spaces around the number are no separators, also if the format has a space for the thousands
+        if (num.size() != value.size() && num != trim(value) && !DataProvider::isFormattedNumber(value, fmt)) {
             return False;
         }
         switch (type) {
             case "int":
-                # with a number format, only the thousands separator is removed: a value with the decimal separator is
-                # not an integer (parse_int() would ignore the decimals)
-                return fmt ? is_int(replace(value, fmt[0], ""), True) : is_int(value);
+                return fmt ? is_int(num, True) : is_int(num);
             case "float":
-                return is_float(fmt ? FixedLengthBase::removeNumberSeparators(value, fmt) : value);
+                return is_float(num);
             case "number":
-                return is_number(fmt ? FixedLengthBase::removeNumberSeparators(value, fmt) : value);
-        }
-        return True;
-    }
-
-    #! Returns False if the separators of a value are not where the given number format puts them
-    /** The last group before the decimal separator, the exponent or the end has three digits and every other group one
-        to three, so that a value in another format, such as \c "1.5" with the format \c ".,", is not taken as 15
-
-        @param val the value
-        @param fmt a number format: the thousands separator, optionally followed by the decimal separator and the
-        number of decimals (ex: \c ".," or \c ".,2")
-
-        @return True if the value has no thousands separator or only such groups, and at most one decimal separator
-
-        @since FixedLengthUtil 1.10
-    */
-    private static bool hasValidGroups(string val, string fmt) {
-        string sep = fmt[0];
-        # with more than one decimal separator, only the start of the value would be read
-        if (fmt.length() > 1) {
-            int pos = val.find(fmt[1]);
-            if (pos >= 0 && val.find(fmt[1], pos + 1) >= 0) {
-                return False;
-            }
-        }
-        if (val.find(sep) < 0) {
-            return True;
-        }
-        # a space can be the separator
-        string num = trim(val);
-        if (fmt.length() > 1) {
-            int pos = num.find(fmt[1]);
-            if (pos >= 0) {
-                if (num.find(sep, pos) >= 0) {
-                    return False;
-                }
-                num = num.substr(0, pos);
-            }
-        }
-        num =~ s/^[+-]//;
-        num =~ s/[eE].*$//;
-        # the length of the group that ends before each separator, from the last one
-        int end = num.length();
-        int pos = num.rfind(sep);
-        if (pos >= 0 && end - pos != 4) {
-            return False;
-        }
-        while (pos >= 0) {
-            end = pos;
-            pos = end ? num.rfind(sep, end - 1) : -1;
-            int len = end - pos - 1;
-            if (len < 1 || len > 3) {
-                return False;
-            }
+                return is_number(num);
         }
         return True;
     }

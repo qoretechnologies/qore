@@ -28,7 +28,7 @@
 %requires Util >= 3.0
 %requires ValueMask
 
-%requires(reexport) DataProvider >= 3.44
+%requires(reexport) DataProvider >= 3.68
 %requires(reexport) FileLocationHandler >= 3.9
 
 %requires yaml
@@ -39,7 +39,7 @@
 module CsvUtil {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.18";
+    version = "1.19";
     desc = "user module for working with CSV files";
     author = "Petr Vanek <petr@yarpen.cz>, David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -232,6 +232,14 @@ module CsvUtil {
 */
 /** @page csvutil_relnotes Release Notes
 
+
+    @section csvutil_v1_19 Version 1.19
+    - with a number format, a value of a numeric field with a separator in its exponent, or with a point and another
+      decimal separator, raises \c FIELD-VALUE-ERROR; only its start was read (\c "1e3,5" with the format \c ".,"
+      was 1000)
+      (<a href="https://github.com/qoretechnologies/qore/issues/10419">issue 10419</a>)
+    - the writers refuse a date in a numeric field; it was written as a date
+      (<a href="https://github.com/qoretechnologies/qore/issues/10419">issue 10419</a>)
 
     @section csvutil_v1_18 Version 1.18
     - an empty value, or a missing one at the end of a line, of a field of type \c "date" raises

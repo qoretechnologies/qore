@@ -26,7 +26,7 @@
 %requires qore >= 2.0
 
 %requires Util
-%requires(reexport) DataProvider >= 3.44
+%requires(reexport) DataProvider >= 3.68
 %requires(reexport) FileLocationHandler >= 3.6
 
 %modern
@@ -34,7 +34,7 @@
 module FixedLengthUtil {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.10";
+    version = "1.11";
     desc    = "user module for working with files with fixed length lines";
     author  = "Jiri Vaclavik <jiri.vaclavik@qoretechnologies.com>";
     url     = "http://qore.org";
@@ -142,6 +142,18 @@ module FixedLengthUtil {
 */
 /** @page fixedlengthutil_relnotes Release Notes
 
+
+    @section fixedlengthutil_v1_11 Version 1.11
+    - with a number format, a value of a numeric field with a separator in its exponent, or with a point and another
+      decimal separator, raises \c FIELD-VALUE-ERROR; only its start was read (\c "1e3,5" with the format \c ".,"
+      was 1000)
+      (<a href="https://github.com/qoretechnologies/qore/issues/10419">issue 10419</a>)
+    - the writers refuse dates, lists, hashes, objects and binary values in numeric fields with \c FIELD-INPUT-ERROR;
+      all but dates raised \c RUNTIME-OVERLOAD-ERROR
+      (<a href="https://github.com/qoretechnologies/qore/issues/10419">issue 10419</a>)
+    - the writers write an empty string in a \c float or \c number field with a number format as spaces, as without
+      one; it was zero
+      (<a href="https://github.com/qoretechnologies/qore/issues/10419">issue 10419</a>)
 
     @section fixedlengthutil_v1_10 Version 1.10
     - the readers changed values of \c "int" fields without an error

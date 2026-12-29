@@ -48,8 +48,8 @@ const WrongGroups = ("1.5", "-1.5", "1.23", "1.2345", "1234.567", "1..000", ".12
 
 #! The same with a decimal separator
 const WrongDecimalGroups = ("1,5.000", "1,234.567", "1.234,567.8", "1.5,5", "1.,5", "1.234,5.",
-    # more than one decimal separator: only the start of the text was read
-    "1,2,3", "1,,5", "1.234,5,6");
+    # more than one decimal separator, or a separator in the exponent: only the start of the text was read
+    "1,2,3", "1.234,5,6", "1,,5", "1e3,5", "1e1.000", "1,5e1.000");
 
 public class FixedLengthChangedValuesTest inherits QUnit::Test {
     public {
@@ -225,6 +225,9 @@ public class FixedLengthChangedValuesTest inherits QUnit::Test {
         # a space as the separator, also around the value
         check(1234.5, "1 234,5", {"type": "float", "format": " ,"});
         check(1234.5, "1234,5", {"type": "float", "format": " ,"});
+        check(1234.5, " 1234,5 ", {"type": "float", "format": " ,"});
+        # the spaces around a number are not removed as separators
+        check(1.5, " 1.5 ", {"type": "float", "format": " ,"});
         check("FIELD-VALUE-ERROR: line 2: invalid float value %y", "1 5", {"type": "float", "format": " ,"});
         # no thousands separator
         check(1.5, "1.5", {"type": "float", "format": "?."});

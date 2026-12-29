@@ -48,8 +48,8 @@ const WrongGroups = ("1.5", "-1.5", "1.23", "1.2345", "1234.567", "1..000", ".12
 
 #! The same with a decimal separator
 const WrongDecimalGroups = ("1,5.000", "1,234.567", "1.234,567.8", "1.5,5", "1.,5", "1.234,5.",
-    # more than one decimal separator: only the start of the text was read
-    "1,2,3", "1,,5", "1.234,5,6");
+    # more than one decimal separator, or a separator in the exponent: only the start of the text was read
+    "1,2,3", "1.234,5,6", "1,,5", "1e3,5", "1e1.000", "1,5e1.000");
 
 public class CsvChangedValuesTest inherits QUnit::Test {
     public {
@@ -207,6 +207,13 @@ public class CsvChangedValuesTest inherits QUnit::Test {
         check(1234.5, "1 234,5", {"type": "float", "format": " ,"});
         check(1234.5, " 1234,5 ", {"type": "float", "format": " ,"});
         check(err("float", "invalid float value: \"1 5\""), "1 5", {"type": "float", "format": " ,"});
+        # a point where the format has another decimal separator, with and without spaces around the value
+        check(1.5, "1.5", {"type": "float", "format": " ,"});
+        check(1.5, " 1.5 ", {"type": "float", "format": " ,"});
+        check(err("float", "invalid float value: \"1.5,5\""), "1.5,5", {"type": "float", "format": " ,"});
+        # the default decimal separator
+        check(1234.5, "1,234.5", {"type": "float", "format": ","});
+        check(err("float", "invalid float value: \"1.5,000\""), "1.5,000", {"type": "float", "format": ","});
         # no thousands separator
         check(1.5, "1.5", {"type": "float", "format": "?."});
         check(1.5, "1.5", "float");

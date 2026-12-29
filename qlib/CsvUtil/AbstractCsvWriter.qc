@@ -210,6 +210,16 @@ public namespace CsvUtil {
         }
 
         private {
+            #! the numeric field types with the words for the error if a value is no number
+            const NumericTypes = {
+                "int": "an integer",
+                "*int": "an integer",
+                "float": "a float",
+                "*float": "a float",
+                "number": "a number",
+                "*number": "a number",
+            };
+
             #! the field types that the \c "quote_types" option takes
             const QuoteTypes = {
                 "string": True,
@@ -563,9 +573,12 @@ public namespace CsvUtil {
                     if (spec.timezone) {
                         tz = spec.timezone;
                     }
-                    # lists, hashes, objects and other values that cannot be converted to a number
-                    if (tc >= NT_BINARY && tc != NT_NUMBER) {
-                        checkNotNumericField(spec.type, v, j, column_name);
+                    # dates, lists, hashes, objects and other values that are no numbers
+                    if ((tc >= NT_BINARY || tc == NT_DATE) && tc != NT_NUMBER
+                        && (*string text = NumericTypes{spec.type})) {
+                        throw errname, sprintf("Line (%d), Column (%d) %s: does not contain %s value: %s", lineNo, j,
+                            DataProvider::AbstractDataProvider::getErrorName(column_name), text,
+                            DataProvider::AbstractDataProvider::getErrorValue(v));
                     }
                     switch (spec.type) {
                         case "bool":
@@ -714,23 +727,6 @@ public namespace CsvUtil {
             line_quote = lq;
             on_exit remove line_quote;
             writeRawLine(rawValues);
-        }
-
-        #! Throws an exception if the field is numeric, for a value that cannot be converted to a number
-        /** @param type the type of the field
-            @param v the value, such as a list or a hash
-            @param j the column number
-            @param column_name the name of the field
-
-            @throw CSV<errname>WRITER-ERROR the field has a numeric type
-        */
-        private checkNotNumericField(string type, auto v, int j, string column_name) {
-            *string text = {"int": "an integer", "float": "a float", "number": "a number"}{replace(type, "*", "")};
-            if (text) {
-                throw errname, sprintf("Line (%d), Column (%d) %s: does not contain %s value: %s", lineNo, j,
-                    DataProvider::AbstractDataProvider::getErrorName(column_name), text,
-                    DataProvider::AbstractDataProvider::getErrorValue(v));
-            }
         }
 
         #! Returns True for a value that is written as an empty field: no value or an empty string

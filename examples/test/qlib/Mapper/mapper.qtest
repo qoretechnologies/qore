@@ -599,6 +599,7 @@ public class MapperTest inherits QUnit::Test {
         addTestCase("field length test", \testFieldLength());
         addTestCase("typed output hash test", \typedOutputHashTest());
         addTestCase("empty strings in a list value to NOTHING", \emptyStringsInListTest());
+        addTestCase("the separators of formatted numbers", \numberFormatTest());
         set_return_value(main());
     }
 
@@ -996,6 +997,25 @@ public class MapperTest inherits QUnit::Test {
 
     #! the empty strings and NULLs of bulk input are deleted from the list that maps them, also when the input is a
     #! list<string> (qore#6435)
+    # the field and the global option refuse text whose separators are not where the format puts them (qore#10419)
+    numberFormatTest() {
+        foreach hash<auto> i in (({"field": {"number_format": ".,"}}, {"field": {"type": "number"},
+            "opts": {"number_format": ".,"}})) {
+            Mapper m({"out": {"name": "in"} + i.field}, i.opts);
+            foreach hash<auto> v in ({"1.234,5": 1234.5n, "12.34.567": 1234567n, "1234": 1234n, "0,5": 0.5n}
+                .pairIterator()) {
+                assertEq({"out": v.value}, m.mapData({"in": v.key}), v.key);
+                assertEq({"out": (v.value, v.value)}, m.mapBulk({"in": (v.key, v.key)}), v.key);
+            }
+            foreach string v in ("1.5", "1.2345", "1..000", "1,5.000", "1,2,3") {
+                # the error names the field
+                assertThrows("TYPE-VALUE-ERROR", "field \"out\".*separators in the wrong places", \m.mapData(),
+                    {"in": v}, v);
+                assertThrows("TYPE-VALUE-ERROR", "separators in the wrong places", \m.mapBulk(), {"in": ("1", v)}, v);
+            }
+        }
+    }
+
     emptyStringsInListTest() {
         Mapper m({"out": "in"}, {"empty_strings_to_nothing": True});
         hash<auto> h = m.mapBulk({"in": ("a", "", "b")});

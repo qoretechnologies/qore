@@ -2141,6 +2141,54 @@ string text = DataProvider::getFloatText(123456789.12);
         return sprintf("%.17g", f);
     }
 
+    #! Returns True if a text is a decimal number with its separators where the given number format puts them
+    /** @ref Qore::parse_number() "parse_number()" and the functions like it remove every thousands separator, wherever
+        it is, and stop at the first character that they cannot use, so with the format \c ".," the text \c "1.5" gives
+        15, and \c "1,2,3" gives 1.2.  This method returns @ref False "False" for both.
+
+        @param text the text; there can be white space around the number
+        @param format the number format: the thousands separator, optionally followed by the decimal separator (default:
+        \c ".") and characters that are ignored here (ex: \c ".," or \c ".,2")
+
+        @return @ref True "True" if the text has decimal digits with an optional sign, fraction and exponent and
+        nothing else; if there are thousands separators, the last group before the decimal separator must have three
+        digits and every other group one to three (ex: \c "1.234.567,89" with \c ".," and \c "12,34,567.89" with
+        \c ",."); there can be none in the fraction or in the exponent
+
+        @par Example:
+        @code{.py}
+bool ok = DataProvider::isFormattedNumber("1.234,5", ".,");
+# ok == True
+        @endcode
+
+        @since DataProvider 3.68
+    */
+    static bool isFormattedNumber(string text, string format) {
+        string decimal = format.length() > 1 ? format[1] : ".";
+        # a character that is in no number stands for the thousands separator in the regular expression
+        if (text.find("\001") >= 0) {
+            return False;
+        }
+        if (format.length()) {
+            string thousands = format[0];
+            if (thousands == " " || thousands == "\t") {
+                text = trim(text, thousands);
+            }
+            text = replace(text, thousands, "\001");
+        }
+        if (decimal != ".") {
+            if (text.find(".") >= 0) {
+                return False;
+            }
+            text = replace(text, decimal, ".");
+        }
+        if (text !~ /^\s*[-+]?([0-9][0-9\x01]*(\.[0-9]*)?|\.[0-9]+)([eE][-+]?[0-9]+)?\s*$/) {
+            return False;
+        }
+        # the last group of digits before the decimal separator has three digits, and the others have one to three
+        return text.find("\001") < 0 || text =~ /^\s*[-+]?([0-9]{1,3}\x01)+[0-9]{3}([.eE\s]|$)/;
+    }
+
     #! Returns the text of a float for a query or a filter that compares it with a decimal number
     /** The text is that of getFloatText(), except that a whole float whose text would have rounded digits is written
         with the digits of its exact value: \c 100000000000000016.0 is read back as the same float from

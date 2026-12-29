@@ -61,7 +61,7 @@ module DataProvider {
     # of lazy registrations and the restore of a pending one, the second copy of a failure that a stop ended, and the
     # removal of a thread's frame of a lazy value or an app
     domains = "DATABASE,PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
-    version = "3.65";
+    version = "3.68";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -2432,6 +2432,15 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 */
 /** @page dataprovider_relnotes Release Notes
 
+
+    @section dataprovider_v3_68 DataProvider v3.68
+    - the soft numeric types with the \c number.format option refuse text whose thousands separators do not separate
+      groups of three digits with \c TYPE-VALUE-ERROR: \c "1.5" with the format \c ".," was taken as 15.  The
+      \c number_format options of @ref mapperintro "Mapper" and @ref tablemapperintro "TableMapper" use these types
+      (<a href="https://github.com/qoretechnologies/qore/issues/10419">issue 10419</a>)
+    - added @ref DataProvider::DataProvider::isFormattedNumber() "DataProvider::isFormattedNumber()", which checks the
+      separators of a number in a given format
+      (<a href="https://github.com/qoretechnologies/qore/issues/10419">issue 10419</a>)
 
     @section dataprovider_v3_65 DataProvider v3.65
     - the exceptions of @ref DataProvider::dp_encrypt() "dp_encrypt()" and @ref DataProvider::dp_decrypt() "dp_decrypt()"
