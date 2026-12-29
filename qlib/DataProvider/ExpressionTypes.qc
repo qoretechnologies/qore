@@ -298,7 +298,8 @@ string name = ExpressionTypes::getType(DataProvider::parseDpqlExpression("1 + 2.
     #! Returns the kind of value that an arithmetic operator gives for two kinds of operand
     /** These are the results of %Qore arithmetic:
         - numbers: an integer with an integer is an integer, a float with an integer or a float is a float, and
-          any number with an arbitrary-precision number is a number; \c mod gives an integer
+          any number with an arbitrary-precision number is a number; \c mod gives an integer, or a number if an
+          operand is an arbitrary-precision number
         - \c + appends to (or prepends to) a list; joins a string with a string, a number, a date or a boolean;
           adds a number to a date; and merges two hashes or two binary values
         - \c - subtracts a date or a number from a date, and removes keys (a string or a list) from a hash
