@@ -293,6 +293,8 @@ class HttpServerSandboxedBodyStreamingTest inherits QUnit::Test {
             \testDirectTargetSandboxedResumePreservesProvenance());
         addTestCase("server resume notifier recovers from failing first and second arming",
             \testServerResumeNotifierRecovery());
+        addTestCase("sandboxed listener first streamed requests over HTTP/2 and HTTP/3 keep listener sandbox",
+            \testSandboxedListenerFirstStreamedRequests());
         set_return_value(main());
     }
 
@@ -820,5 +822,185 @@ string sub call_reg_frame(auto op) {
         assertTrue(io_ctrl.getResumeSubmitCount() >= 4,
             sprintf("notifier attempted at least 4 submissions including both failures (actual=%d)",
                 io_ctrl.getResumeSubmitCount()));
+
+        # Also verify that if the notifier is NOT armed when enqueueServerResume() runs, a sandboxed request fails
+        # immediately with HTTP-SERVER-RESUME-ERROR instead of enqueuing an undrained resume and timing out
+        {
+            FailingResumeSubmitController fail_ctrl((1,));
+            HttpAsyncSocketIoController ctrl2(fail_ctrl);
+            on_exit ctrl2.stop();
+            on_exit fail_ctrl.stopClear();
+
+            Socket listener2();
+            listener2.bind("127.0.0.1:0");
+            listener2.listen();
+            int port2 = listener2.getSocketInfo().port;
+
+            DirectSandboxTarget target2();
+            ctrl2.addListener(listener2, target2, True, TestCertificates::CertPem, TestCertificates::KeyPem,
+                HttpVersionMode::Auto);
+            SandboxManager::checkProcessWideRegistrationOf("test-ctrl-unarmed-9767", ctrl2);
+
+            HttpClientIo::HttpClientConnectionManager mgr_fail(<HttpClientIo::HttpClientConnectionManagerOptions>{
+                "protocol": "h2",
+                "ssl_verify_mode": SSL_VERIFY_NONE,
+            });
+            on_exit mgr_fail.closeAll();
+            hash<auto> rf = mgr_fail.request(sprintf("https://127.0.0.1:%d", port2), "POST", "/sandbox-resume",
+                {"Content-Type": "application/octet-stream"}, payload);
+            assertEq(500, rf.status_code, sprintf("unarmed notifier failed request immediately (body=%y)", rf.body));
+            assertTrue(rf.body =~ /HTTP-SERVER-RESUME-ERROR/,
+                sprintf("unarmed notifier reported HTTP-SERVER-RESUME-ERROR (body=%y)", rf.body));
+        }
+    }
+
+    testSandboxedListenerFirstStreamedRequests() {
+        SandboxManager sm();
+        sm.setNetworkDefaultPolicy(True);
+        sm.setNetworkBindDefaultPolicy(True);
+
+        Program listener_pgm(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        listener_pgm.setSandboxManager(sm);
+        listener_pgm.parse("
+%modern
+int sub add_tls_listener(object server, hash<auto> info) {
+    return server.addListener(info).port;
+}
+string sub report_body_in_listener_sandbox(*data body) {
+    int sz = exists body ? body.size() : 0;
+    return sprintf(\"sandbox:%d:sandboxed=%y\", sz, SandboxManager::isSandboxed());
+}
+", "sandboxed-listener-9767");
+
+        # Trusted handler receiving streamed request bodies (read by HttpServer::getRequestBody() via
+        # open_body_queue() on HTTP/2 and resume_body_streaming() on HTTP/3) and reporting whether the
+        # connection's dispatch thread is still in its listener's sandbox
+        code<hash<HttpResponseInfo>(hash<auto>, hash<auto>, *data)> handle_req =
+            hash<HttpResponseInfo> sub (hash<auto> cx, hash<auto> hdr, *data body) {
+                hash<auto> ct = {"Content-Type": "text/plain"};
+                if (cx.raw_path == "/sandbox-stream") {
+                    string res = listener_pgm.callFunction("report_body_in_listener_sandbox", body);
+                    return <HttpResponseInfo>{"code": 200, "body": res, "hdr": ct};
+                }
+                if (cx.raw_path == "/trusted-stream") {
+                    int sz = exists body ? body.size() : 0;
+                    return <HttpResponseInfo>{
+                        "code": 200,
+                        "body": sprintf("trusted:%d:sandboxed=%y", sz, SandboxManager::isSandboxed()),
+                        "hdr": ct,
+                    };
+                }
+                return <HttpResponseInfo>{"code": 404, "body": "not found", "hdr": ct};
+            };
+
+        # 1. Fresh server: sandboxed listener serves the FIRST streamed request over HTTP/2 (trusted handler,
+        #    sandboxed handler, and a follow-up request on the SAME connection proving listener sandbox is kept)
+        {
+            HttpServer server(<HttpServerOptionInfo>{
+                "logger": new Logger("test", LoggerLevel::getLevelError()),
+                "debug": True,
+            });
+            on_exit server.stop();
+            server.setDefaultHandler("stream", new DelegatingStreamHandler(handle_req));
+            int h2_port = listener_pgm.callFunction("add_tls_listener", server, <HttpListenerOptionInfo>{
+                "node": "127.0.0.1",
+                "service": 0,
+                "cert": new SSLCertificate(TestCertificates::CertPem),
+                "key": new SSLPrivateKey(TestCertificates::KeyPem),
+                "http_version": "auto",
+            });
+            server.waitForAsyncIo();
+
+            HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+                "protocol": "h2",
+                "ssl_verify_mode": SSL_VERIFY_NONE,
+                "max_connections_per_host": 1,
+            });
+            on_exit mgr.closeAll();
+            string url = sprintf("https://127.0.0.1:%d", h2_port);
+            binary p32 = binary(strmul("a", 32 * 1024));
+            binary p16 = binary(strmul("b", 16 * 1024));
+
+            hash<auto> r1 = mgr.request(url, "POST", "/trusted-stream",
+                {"Content-Type": "application/octet-stream"}, p32);
+            assertEq(200, r1.status_code,
+                sprintf("H2 sandboxed listener first streamed request (trusted) returned 200 (body=%y)", r1.body));
+            assertEq("trusted:32768:sandboxed=True", r1.body,
+                "H2 sandboxed listener first streamed request ran in listener sandbox");
+
+            hash<auto> r2 = mgr.request(url, "POST", "/sandbox-stream",
+                {"Content-Type": "application/octet-stream"}, p32);
+            assertEq(200, r2.status_code, "H2 sandboxed listener streamed request (sandboxed handler) returned 200");
+            assertEq("sandbox:32768:sandboxed=True", r2.body,
+                "H2 sandboxed listener sandboxed handler received full body in listener sandbox");
+
+            hash<auto> r3 = mgr.request(url, "POST", "/trusted-stream",
+                {"Content-Type": "application/octet-stream"}, p16);
+            assertEq(200, r3.status_code, "H2 sandboxed listener follow-up request after body returned 200");
+            assertEq("trusted:16384:sandboxed=True", r3.body,
+                "H2 connection still runs in its listener sandbox after streamed bodies");
+        }
+
+        # 2. Fresh server: sandboxed listener serves the FIRST streamed request over HTTP/3 (trusted handler,
+        #    sandboxed handler, and a follow-up request on the SAME connection proving listener sandbox is kept)
+        {
+            HttpServer server(<HttpServerOptionInfo>{
+                "logger": new Logger("test-h3", LoggerLevel::getLevelError()),
+                "debug": True,
+            });
+            on_exit server.stop();
+            server.setDefaultHandler("stream", new DelegatingStreamHandler(handle_req));
+            int h3_port = listener_pgm.callFunction("add_tls_listener", server, <HttpListenerOptionInfo>{
+                "node": "127.0.0.1",
+                "service": 0,
+                "cert": new SSLCertificate(TestCertificates::CertPem),
+                "key": new SSLPrivateKey(TestCertificates::KeyPem),
+                "http_version": "auto",
+            });
+            server.waitForAsyncIo();
+
+            HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+                "protocol": "h3",
+                "ssl_verify_mode": SSL_VERIFY_NONE,
+                "max_connections_per_host": 1,
+            });
+            on_exit mgr.closeAll();
+            string url = sprintf("https://127.0.0.1:%d", h3_port);
+            binary p16 = binary(strmul("c", 16 * 1024));
+            binary p8 = binary(strmul("d", 8 * 1024));
+
+            hash<auto> r1 = mgr.request(url, "POST", "/trusted-stream",
+                {"Content-Type": "application/octet-stream"}, p16);
+            assertEq(200, r1.status_code, "H3 sandboxed listener first streamed request (trusted) returned 200");
+            assertEq("trusted:16384:sandboxed=True", r1.body,
+                "H3 sandboxed listener first streamed request ran in listener sandbox");
+
+            hash<auto> r2 = mgr.request(url, "POST", "/sandbox-stream",
+                {"Content-Type": "application/octet-stream"}, p16);
+            assertEq(200, r2.status_code, "H3 sandboxed listener streamed request (sandboxed handler) returned 200");
+            assertEq("sandbox:16384:sandboxed=True", r2.body,
+                "H3 sandboxed listener sandboxed handler received full body in listener sandbox");
+
+            hash<auto> r3 = mgr.request(url, "POST", "/trusted-stream",
+                {"Content-Type": "application/octet-stream"}, p8);
+            assertEq(200, r3.status_code, "H3 sandboxed listener follow-up request after body returned 200");
+            assertEq("trusted:8192:sandboxed=True", r3.body,
+                "H3 connection still runs in its listener sandbox after streamed bodies");
+        }
+    }
+}
+
+#! Simple handler delegating handleRequest to a closure
+class DelegatingStreamHandler inherits AbstractHttpRequestHandler {
+    private {
+        code<hash<HttpResponseInfo>(hash<auto>, hash<auto>, *data)> fn;
+    }
+
+    constructor(code<hash<HttpResponseInfo>(hash<auto>, hash<auto>, *data)> fn) {
+        self.fn = fn;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return fn(cx, hdr, body);
     }
 }
