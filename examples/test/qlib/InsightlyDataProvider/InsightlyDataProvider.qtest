@@ -30,6 +30,7 @@
 %requires QUnit
 %requires ../../ProviderExampleServer.qm
 %requires ../../LiveProviderTest.qm
+%requires ../../TestInterpreter.qm
 %requires Logger
 %requires DataProvider
 %requires ConnectionProvider
@@ -50,6 +51,8 @@ class LocalContactWatch inherits InsightlyWatchNewContactsDataProvider {
         list<hash<auto>> records = ();
         #! the requests
         list<string> requests = ();
+        #! the times from which records were requested
+        list<string> bounds = ();
         #! the IDs of the reported records
         list<int> reported = ();
         #! the errors of the polls
@@ -62,9 +65,19 @@ class LocalContactWatch inherits InsightlyWatchNewContactsDataProvider {
         self.records = records;
     }
 
-    #! Answers a page as the service does
+    #! Continues from a saved position
+    restore(hash<auto> checkpoint) {
+        restoreCheckpoint(checkpoint);
+    }
+
+    #! Answers a page as the service does: only the records updated after the given time
     list<auto> doGetList(string path, *hash<auto> params) {
         push requests, path;
+        push bounds, params.updated_after_utc;
+        TimeZone utc("UTC");
+        date bound = utc.date(params.updated_after_utc);
+        list<hash<auto>> records = select self.records,
+            utc.date($1.DATE_UPDATED_UTC ?? $1.DATE_CREATED_UTC) > bound;
         int top = params.top;
         int skip = params.skip;
         # as parsed from the answer of the service
@@ -96,6 +109,9 @@ public class InsightlyDataProviderTest inherits QUnit::Test {
         #! Insightly REST client (async) for integration tests
         *RestClientIo::RestClientIo client;
 
+        #! The variable that gives a child process of eventZoneTests() the start of 1970 in its time zone
+        const ZoneVariable = "QORE_TEST_INSIGHTLY_EPOCH";
+
         #! Custom command-line options
         const MyOpts = Opts + {
             "apikey": "k,apikey=s",
@@ -116,6 +132,13 @@ public class InsightlyDataProviderTest inherits QUnit::Test {
     }
 
     constructor() : Test("InsightlyDataProvider Test", "1.0", \ARGV, MyOpts) {
+        # a child process of eventZoneTests() has only the local rows about times: no other case, no connection
+        if (exists getenv(ZoneVariable)) {
+            addTestCase("events in the time zone of the child", \eventZoneChildTests());
+            set_return_value(main());
+            return;
+        }
+
         # Unit tests (always run, no credentials needed)
         addTestCase("sanity tests", \sanityTests());
         addTestCase("factory tests", \factoryTests());
@@ -137,6 +160,7 @@ public class InsightlyDataProviderTest inherits QUnit::Test {
         addTestCase("list contacts tests", \listContactsTests());
         addTestCase("event example data tests", \eventDataTests());
         addTestCase("events report new records", \eventPollTests());
+        addTestCase("events report new records in other time zones", \eventZoneTests());
         addTestCase("cleanup tests", \cleanupTests());
 
         # Try to set up connection for integration tests
@@ -751,23 +775,37 @@ public class InsightlyDataProviderTest inherits QUnit::Test {
             {"CONTACT_ID": 2, "DATE_CREATED_UTC": "2026-01-02 12:00:00", "DATE_UPDATED_UTC": "2026-01-02 12:00:00"},
             {"CONTACT_ID": 3, "DATE_CREATED_UTC": "2026-01-02T12:00:01Z", "DATE_UPDATED_UTC": "2026-01-02T12:00:01Z"},
             {"CONTACT_ID": 4, "DATE_CREATED_UTC": "?", "DATE_UPDATED_UTC": "2026-01-02 12:00:02"},
+            {"CONTACT_ID": 6, "DATE_UPDATED_UTC": "2026-01-02 12:00:02"},
         );
-        # a time without a time zone is in UTC, whatever the time zone of the process is
         TimeZone old = TimeZone::get();
         on_exit TimeZone::set(old);
         foreach int offset in ((0, 7200, -18000)) {
             TimeZone::set(new TimeZone(offset));
-            LocalContactWatch watch(records, {"start_date": start});
+            # the same time, given in the time zone of the process
+            LocalContactWatch watch(records, {"start_date": localtime(start)});
             assertEq((2, 3), watch.look(), sprintf("the new records are reported (offset %d)", offset));
+            assertEq(("2026-01-02T11:59:59Z",), watch.bounds, "the request has the time in UTC");
             assertEq((), watch.look(), "no record is reported twice");
             push watch.records, {"CONTACT_ID": 5, "DATE_CREATED_UTC": "2026-01-02 12:00:05"};
             assertEq((5,), watch.look(), "a later record is reported");
+
+            # the start of the event is the time of the object if no other is given
+            LocalContactWatch later(records + {"CONTACT_ID": 7,
+                "DATE_CREATED_UTC": gmtime(now() + 5s).format("YYYY-MM-DD HH:mm:SS")});
+            assertEq((7,), later.look(), "a record after the default start is reported");
+
+            # a saved position: one record of that second was reported, and the other one was not
+            LocalContactWatch restored(records + {"CONTACT_ID": 8, "DATE_CREATED_UTC": "2026-01-02 12:00:00"});
+            restored.restore({"version": 1, "last_check": localtime(start), "last_ids": ("2",)});
+            assertEq((8, 3), restored.look(), "only new records are reported after a restart");
+            assertEq((), restored.look(), "no record is reported twice after a restart");
         }
         TimeZone::set(old);
 
         # new records on a later page
-        list<hash<auto>> many = (map {"CONTACT_ID": $1} + {"DATE_CREATED_UTC": "2026-01-01 10:00:00"},
-            xrange(0, 700)) + ({"CONTACT_ID": 1000, "DATE_CREATED_UTC": "2026-01-03 10:00:00"},);
+        list<hash<auto>> many = (map {"CONTACT_ID": $1} + {"DATE_CREATED_UTC": "2026-01-01 10:00:00",
+            "DATE_UPDATED_UTC": "2026-01-03 09:00:00"}, xrange(0, 700))
+            + ({"CONTACT_ID": 1000, "DATE_CREATED_UTC": "2026-01-03 10:00:00"},);
         LocalContactWatch paged(many, {"start_date": start});
         assertEq((1000,), paged.look(), "a record on a later page is reported");
         assertEq(("Contacts/Search",), keys (map {$1: True}, paged.requests));
@@ -780,6 +818,28 @@ public class InsightlyDataProviderTest inherits QUnit::Test {
             InsightlyWatchDataProviderBase event = cast<InsightlyWatchDataProviderBase>(cls.newObject(rest));
             assertEq(2026-04-01T10:30:00Z, event.getWatchRecordTimestamp(event.getFakeExampleData()), name);
         }
+    }
+
+    #! The time zone of the process has no effect on the events
+    /** A child process runs the rows again: a time without a time zone is read by the module, which has the time zone
+        of the process and not the one that this program sets
+    */
+    eventZoneTests() {
+        # the sign of a POSIX time zone is reversed: ABC-2 is two hours east of UTC
+        foreach hash<auto> i in (({"zone": "ABC-2", "epoch": -7200}, {"zone": "ABC5", "epoch": 18000})) {
+            int rc;
+            string out = backquote(sprintf("TZ=%s %s=%d '%s' '%s/%s' 2>&1", i.zone, ZoneVariable, i.epoch,
+                TestInterpreter::qore_interpreter(), get_script_dir(), get_script_name()), \rc);
+            assertEq(0, rc, sprintf("time zone %s: %s", i.zone, out));
+            assertRegex("Ran 1 test case, 1 succeeded \\(", out, sprintf("time zone %s: only the local case", i.zone));
+        }
+    }
+
+    #! The only case of a child process of eventZoneTests()
+    eventZoneChildTests() {
+        assertEq(int(getenv(ZoneVariable)), get_epoch_seconds(date("1970-01-01 00:00:00")),
+            "the child has its time zone");
+        eventPollTests();
     }
 
     cleanupTests() {

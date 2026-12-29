@@ -2948,12 +2948,12 @@
           "message": "開始日期"
         },
         "app.R29yZ2lhcw.action.bmV3LXRpY2tldA.option.c3RhcnRfZGF0ZQ.short_desc": {
-          "source": "Only report events after this date",
-          "message": "僅回報此日期之後的事件"
+          "source": "Only report events from this date/time on",
+          "message": "僅回報此日期/時間起的事件"
         },
         "app.R29yZ2lhcw.action.bmV3LXRpY2tldA.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only report events after this date/time. If not provided, starts from now.",
-          "message": "僅回報此日期/時間之後的事件。若未提供,則從現在開始。"
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "僅回報此日期/時間起的事件。若未提供,則從現在開始。"
         },
         "app.R29yZ2lhcw.action.dGlja2V0LXVwZGF0ZQ.display_name": {
           "source": "Ticket updated",
@@ -2984,12 +2984,12 @@
           "message": "開始日期"
         },
         "app.R29yZ2lhcw.action.dGlja2V0LXVwZGF0ZQ.option.c3RhcnRfZGF0ZQ.short_desc": {
-          "source": "Only report events after this date",
-          "message": "僅回報此日期之後的事件"
+          "source": "Only report events from this date/time on",
+          "message": "僅回報此日期/時間起的事件"
         },
         "app.R29yZ2lhcw.action.dGlja2V0LXVwZGF0ZQ.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only report events after this date/time. If not provided, starts from now.",
-          "message": "僅回報此日期/時間之後的事件。若未提供,則從現在開始。"
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "僅回報此日期/時間起的事件。若未提供,則從現在開始。"
         }
       }
     }

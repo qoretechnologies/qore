@@ -2948,12 +2948,12 @@
           "message": "Data rozpoczęcia"
         },
         "app.R29yZ2lhcw.action.bmV3LXRpY2tldA.option.c3RhcnRfZGF0ZQ.short_desc": {
-          "source": "Only report events after this date",
-          "message": "Zgłaszaj tylko zdarzenia po tej dacie"
+          "source": "Only report events from this date/time on",
+          "message": "Zgłaszaj tylko zdarzenia od tej daty/godziny"
         },
         "app.R29yZ2lhcw.action.bmV3LXRpY2tldA.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only report events after this date/time. If not provided, starts from now.",
-          "message": "Zgłaszaj tylko zdarzenia po tej dacie/godzinie. Jeśli nie podano, zaczyna się od teraz."
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Zgłaszaj tylko zdarzenia od tej daty/godziny. Jeśli nie podano, zaczyna się od teraz."
         },
         "app.R29yZ2lhcw.action.dGlja2V0LXVwZGF0ZQ.display_name": {
           "source": "Ticket updated",
@@ -2984,12 +2984,12 @@
           "message": "Data rozpoczęcia"
         },
         "app.R29yZ2lhcw.action.dGlja2V0LXVwZGF0ZQ.option.c3RhcnRfZGF0ZQ.short_desc": {
-          "source": "Only report events after this date",
-          "message": "Zgłaszaj tylko zdarzenia po tej dacie"
+          "source": "Only report events from this date/time on",
+          "message": "Zgłaszaj tylko zdarzenia od tej daty/godziny"
         },
         "app.R29yZ2lhcw.action.dGlja2V0LXVwZGF0ZQ.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only report events after this date/time. If not provided, starts from now.",
-          "message": "Zgłaszaj tylko zdarzenia po tej dacie/godzinie. Jeśli nie podano, zaczyna się od teraz."
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Zgłaszaj tylko zdarzenia od tej daty/godziny. Jeśli nie podano, zaczyna się od teraz."
         }
       }
     }

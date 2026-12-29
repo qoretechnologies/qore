@@ -1948,12 +1948,12 @@
           "message": "開始日期"
         },
         "app.S2l0.action.c3Vic2NyaWJlci1hY3RpdmF0ZQ.option.c3RhcnRfZGF0ZQ.short_desc": {
-          "source": "Only report events after this date",
-          "message": "僅回報此日期之後的事件"
+          "source": "Only report events from this date/time on",
+          "message": "僅回報此日期/時間起的事件"
         },
         "app.S2l0.action.c3Vic2NyaWJlci1hY3RpdmF0ZQ.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only report events after this date/time. If not provided, starts from now.",
-          "message": "僅回報此日期/時間之後的事件。若未提供,則從現在開始。"
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "僅回報此日期/時間起的事件。若未提供,則從現在開始。"
         },
         "app.S2l0.action.c3Vic2NyaWJlci11bnN1YnNjcmliZQ.display_name": {
           "source": "Subscriber unsubscribed",
@@ -1984,12 +1984,12 @@
           "message": "開始日期"
         },
         "app.S2l0.action.c3Vic2NyaWJlci11bnN1YnNjcmliZQ.option.c3RhcnRfZGF0ZQ.short_desc": {
-          "source": "Only report events after this date",
-          "message": "僅回報此日期之後的事件"
+          "source": "Only report events from this date/time on",
+          "message": "僅回報此日期/時間起的事件"
         },
         "app.S2l0.action.c3Vic2NyaWJlci11bnN1YnNjcmliZQ.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only report events after this date/time. If not provided, starts from now.",
-          "message": "僅回報此日期/時間之後的事件。若未提供,則從現在開始。"
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "僅回報此日期/時間起的事件。若未提供,則從現在開始。"
         },
         "app.S2l0.action.c3Vic2NyaWJlci1ib3VuY2U.display_name": {
           "source": "Subscriber bounced",
@@ -2020,12 +2020,12 @@
           "message": "開始日期"
         },
         "app.S2l0.action.c3Vic2NyaWJlci1ib3VuY2U.option.c3RhcnRfZGF0ZQ.short_desc": {
-          "source": "Only report events after this date",
-          "message": "僅回報此日期之後的事件"
+          "source": "Only report events from this date/time on",
+          "message": "僅回報此日期/時間起的事件"
         },
         "app.S2l0.action.c3Vic2NyaWJlci1ib3VuY2U.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only report events after this date/time. If not provided, starts from now.",
-          "message": "僅回報此日期/時間之後的事件。若未提供,則從現在開始。"
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "僅回報此日期/時間起的事件。若未提供,則從現在開始。"
         },
         "app.S2l0.action.c3Vic2NyaWJlci1jb21wbGFpbg.display_name": {
           "source": "Subscriber complained",
@@ -2056,12 +2056,12 @@
           "message": "開始日期"
         },
         "app.S2l0.action.c3Vic2NyaWJlci1jb21wbGFpbg.option.c3RhcnRfZGF0ZQ.short_desc": {
-          "source": "Only report events after this date",
-          "message": "僅回報此日期之後的事件"
+          "source": "Only report events from this date/time on",
+          "message": "僅回報此日期/時間起的事件"
         },
         "app.S2l0.action.c3Vic2NyaWJlci1jb21wbGFpbg.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only report events after this date/time. If not provided, starts from now.",
-          "message": "僅回報此日期/時間之後的事件。若未提供,則從現在開始。"
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "僅回報此日期/時間起的事件。若未提供,則從現在開始。"
         },
         "app.S2l0.action.Zm9ybS1zdWJzY3JpYmU.display_name": {
           "source": "Form subscription",
@@ -2092,12 +2092,12 @@
           "message": "開始日期"
         },
         "app.S2l0.action.Zm9ybS1zdWJzY3JpYmU.option.c3RhcnRfZGF0ZQ.short_desc": {
-          "source": "Only report events after this date",
-          "message": "僅回報此日期之後的事件"
+          "source": "Only report events from this date/time on",
+          "message": "僅回報此日期/時間起的事件"
         },
         "app.S2l0.action.Zm9ybS1zdWJzY3JpYmU.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only report events after this date/time. If not provided, starts from now.",
-          "message": "僅回報此日期/時間之後的事件。若未提供,則從現在開始。"
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "僅回報此日期/時間起的事件。若未提供,則從現在開始。"
         },
         "app.S2l0.action.Y291cnNlLXN1YnNjcmliZQ.display_name": {
           "source": "Course subscription",
@@ -2128,12 +2128,12 @@
           "message": "開始日期"
         },
         "app.S2l0.action.Y291cnNlLXN1YnNjcmliZQ.option.c3RhcnRfZGF0ZQ.short_desc": {
-          "source": "Only report events after this date",
-          "message": "僅回報此日期之後的事件"
+          "source": "Only report events from this date/time on",
+          "message": "僅回報此日期/時間起的事件"
         },
         "app.S2l0.action.Y291cnNlLXN1YnNjcmliZQ.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only report events after this date/time. If not provided, starts from now.",
-          "message": "僅回報此日期/時間之後的事件。若未提供,則從現在開始。"
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "僅回報此日期/時間起的事件。若未提供,則從現在開始。"
         }
       }
     }

@@ -2948,12 +2948,12 @@
           "message": "Dátum začiatku"
         },
         "app.R29yZ2lhcw.action.bmV3LXRpY2tldA.option.c3RhcnRfZGF0ZQ.short_desc": {
-          "source": "Only report events after this date",
-          "message": "Hlásiť iba udalosti po tomto dátume"
+          "source": "Only report events from this date/time on",
+          "message": "Hlásiť iba udalosti od tohto dátumu/času"
         },
         "app.R29yZ2lhcw.action.bmV3LXRpY2tldA.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only report events after this date/time. If not provided, starts from now.",
-          "message": "Hlásiť iba udalosti po tomto dátume/čase. Ak nie je zadané, začína sa od aktuálneho okamihu."
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Hlásiť iba udalosti od tohto dátumu/času. Ak nie je zadané, začína sa od aktuálneho okamihu."
         },
         "app.R29yZ2lhcw.action.dGlja2V0LXVwZGF0ZQ.display_name": {
           "source": "Ticket updated",
@@ -2984,12 +2984,12 @@
           "message": "Dátum začiatku"
         },
         "app.R29yZ2lhcw.action.dGlja2V0LXVwZGF0ZQ.option.c3RhcnRfZGF0ZQ.short_desc": {
-          "source": "Only report events after this date",
-          "message": "Hlásiť iba udalosti po tomto dátume"
+          "source": "Only report events from this date/time on",
+          "message": "Hlásiť iba udalosti od tohto dátumu/času"
         },
         "app.R29yZ2lhcw.action.dGlja2V0LXVwZGF0ZQ.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only report events after this date/time. If not provided, starts from now.",
-          "message": "Hlásiť iba udalosti po tomto dátume/čase. Ak nie je zadané, začína sa od aktuálneho okamihu."
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Hlásiť iba udalosti od tohto dátumu/času. Ak nie je zadané, začína sa od aktuálneho okamihu."
         }
       }
     }

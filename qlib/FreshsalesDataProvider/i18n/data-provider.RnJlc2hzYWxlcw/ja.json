@@ -2896,12 +2896,12 @@
           "message": "開始日"
         },
         "app.RnJlc2hzYWxlcw.action.bmV3LWNvbnRhY3Q.option.c3RhcnRfZGF0ZQ.short_desc": {
-          "source": "Only report events after this date",
-          "message": "この日付より後のイベントのみを通知します"
+          "source": "Only report events from this date/time on",
+          "message": "この日時以降のイベントのみを通知します"
         },
         "app.RnJlc2hzYWxlcw.action.bmV3LWNvbnRhY3Q.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only report events after this date/time. If not provided, starts from now.",
-          "message": "この日時より後のイベントのみを通知します。指定しない場合は現在から開始します。"
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "この日時以降のイベントのみを通知します。指定しない場合は現在から開始します。"
         },
         "app.RnJlc2hzYWxlcw.action.bmV3LWRlYWw.display_name": {
           "source": "New deal event",
@@ -2932,12 +2932,12 @@
           "message": "開始日"
         },
         "app.RnJlc2hzYWxlcw.action.bmV3LWRlYWw.option.c3RhcnRfZGF0ZQ.short_desc": {
-          "source": "Only report events after this date",
-          "message": "この日付より後のイベントのみを通知します"
+          "source": "Only report events from this date/time on",
+          "message": "この日時以降のイベントのみを通知します"
         },
         "app.RnJlc2hzYWxlcw.action.bmV3LWRlYWw.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only report events after this date/time. If not provided, starts from now.",
-          "message": "この日時より後のイベントのみを通知します。指定しない場合は現在から開始します。"
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "この日時以降のイベントのみを通知します。指定しない場合は現在から開始します。"
         },
         "app.RnJlc2hzYWxlcw.action.bmV3LWFjY291bnQ.display_name": {
           "source": "New account event",
@@ -2968,12 +2968,12 @@
           "message": "開始日"
         },
         "app.RnJlc2hzYWxlcw.action.bmV3LWFjY291bnQ.option.c3RhcnRfZGF0ZQ.short_desc": {
-          "source": "Only report events after this date",
-          "message": "この日付より後のイベントのみを通知します"
+          "source": "Only report events from this date/time on",
+          "message": "この日時以降のイベントのみを通知します"
         },
         "app.RnJlc2hzYWxlcw.action.bmV3LWFjY291bnQ.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only report events after this date/time. If not provided, starts from now.",
-          "message": "この日時より後のイベントのみを通知します。指定しない場合は現在から開始します。"
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "この日時以降のイベントのみを通知します。指定しない場合は現在から開始します。"
         },
         "app.RnJlc2hzYWxlcw.action.bmV3LXRhc2s.display_name": {
           "source": "New task event",
@@ -3004,12 +3004,12 @@
           "message": "開始日"
         },
         "app.RnJlc2hzYWxlcw.action.bmV3LXRhc2s.option.c3RhcnRfZGF0ZQ.short_desc": {
-          "source": "Only report events after this date",
-          "message": "この日付より後のイベントのみを通知します"
+          "source": "Only report events from this date/time on",
+          "message": "この日時以降のイベントのみを通知します"
         },
         "app.RnJlc2hzYWxlcw.action.bmV3LXRhc2s.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only report events after this date/time. If not provided, starts from now.",
-          "message": "この日時より後のイベントのみを通知します。指定しない場合は現在から開始します。"
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "この日時以降のイベントのみを通知します。指定しない場合は現在から開始します。"
         },
         "app.RnJlc2hzYWxlcw.action.bmV3LWFwcG9pbnRtZW50.display_name": {
           "source": "New appointment event",
@@ -3040,12 +3040,12 @@
           "message": "開始日"
         },
         "app.RnJlc2hzYWxlcw.action.bmV3LWFwcG9pbnRtZW50.option.c3RhcnRfZGF0ZQ.short_desc": {
-          "source": "Only report events after this date",
-          "message": "この日付より後のイベントのみを通知します"
+          "source": "Only report events from this date/time on",
+          "message": "この日時以降のイベントのみを通知します"
         },
         "app.RnJlc2hzYWxlcw.action.bmV3LWFwcG9pbnRtZW50.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only report events after this date/time. If not provided, starts from now.",
-          "message": "この日時より後のイベントのみを通知します。指定しない場合は現在から開始します。"
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "この日時以降のイベントのみを通知します。指定しない場合は現在から開始します。"
         }
       }
     }

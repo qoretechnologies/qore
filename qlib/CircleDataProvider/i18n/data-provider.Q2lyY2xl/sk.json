@@ -1644,12 +1644,12 @@
           "message": "Dátum začiatku"
         },
         "app.Q2lyY2xl.action.bmV3LWNvbW1lbnQ.option.c3RhcnRfZGF0ZQ.short_desc": {
-          "source": "Only report events after this date",
-          "message": "Hlásiť iba udalosti po tomto dátume"
+          "source": "Only report events from this date/time on",
+          "message": "Hlásiť iba udalosti od tohto dátumu/času"
         },
         "app.Q2lyY2xl.action.bmV3LWNvbW1lbnQ.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only report events after this date/time. If not provided, starts from now.",
-          "message": "Hlásiť iba udalosti po tomto dátume/čase. Ak nie je zadané, začína sa od aktuálneho okamihu."
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Hlásiť iba udalosti od tohto dátumu/času. Ak nie je zadané, začína sa od aktuálneho okamihu."
         },
         "app.Q2lyY2xl.action.bmV3LWNvbW11bml0eQ.display_name": {
           "source": "New community",
@@ -1680,12 +1680,12 @@
           "message": "Dátum začiatku"
         },
         "app.Q2lyY2xl.action.bmV3LWNvbW11bml0eQ.option.c3RhcnRfZGF0ZQ.short_desc": {
-          "source": "Only report events after this date",
-          "message": "Hlásiť iba udalosti po tomto dátume"
+          "source": "Only report events from this date/time on",
+          "message": "Hlásiť iba udalosti od tohto dátumu/času"
         },
         "app.Q2lyY2xl.action.bmV3LWNvbW11bml0eQ.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only report events after this date/time. If not provided, starts from now.",
-          "message": "Hlásiť iba udalosti po tomto dátume/čase. Ak nie je zadané, začína sa od aktuálneho okamihu."
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Hlásiť iba udalosti od tohto dátumu/času. Ak nie je zadané, začína sa od aktuálneho okamihu."
         },
         "app.Q2lyY2xl.action.bWVtYmVyLWFjY2VwdGVkLWludml0YXRpb24.display_name": {
           "source": "Member accepted an invitation",
@@ -1716,12 +1716,12 @@
           "message": "Dátum začiatku"
         },
         "app.Q2lyY2xl.action.bWVtYmVyLWFjY2VwdGVkLWludml0YXRpb24.option.c3RhcnRfZGF0ZQ.short_desc": {
-          "source": "Only report events after this date",
-          "message": "Hlásiť iba udalosti po tomto dátume"
+          "source": "Only report events from this date/time on",
+          "message": "Hlásiť iba udalosti od tohto dátumu/času"
         },
         "app.Q2lyY2xl.action.bWVtYmVyLWFjY2VwdGVkLWludml0YXRpb24.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only report events after this date/time. If not provided, starts from now.",
-          "message": "Hlásiť iba udalosti po tomto dátume/čase. Ak nie je zadané, začína sa od aktuálneho okamihu."
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Hlásiť iba udalosti od tohto dátumu/času. Ak nie je zadané, začína sa od aktuálneho okamihu."
         },
         "app.Q2lyY2xl.action.bmV3LXBvc3Q.display_name": {
           "source": "New post",
@@ -1752,12 +1752,12 @@
           "message": "Dátum začiatku"
         },
         "app.Q2lyY2xl.action.bmV3LXBvc3Q.option.c3RhcnRfZGF0ZQ.short_desc": {
-          "source": "Only report events after this date",
-          "message": "Hlásiť iba udalosti po tomto dátume"
+          "source": "Only report events from this date/time on",
+          "message": "Hlásiť iba udalosti od tohto dátumu/času"
         },
         "app.Q2lyY2xl.action.bmV3LXBvc3Q.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only report events after this date/time. If not provided, starts from now.",
-          "message": "Hlásiť iba udalosti po tomto dátume/čase. Ak nie je zadané, začína sa od aktuálneho okamihu."
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Hlásiť iba udalosti od tohto dátumu/času. Ak nie je zadané, začína sa od aktuálneho okamihu."
         },
         "app.Q2lyY2xl.action.bmV3LXNwYWNl.display_name": {
           "source": "New space",
@@ -1788,12 +1788,12 @@
           "message": "Dátum začiatku"
         },
         "app.Q2lyY2xl.action.bmV3LXNwYWNl.option.c3RhcnRfZGF0ZQ.short_desc": {
-          "source": "Only report events after this date",
-          "message": "Hlásiť iba udalosti po tomto dátume"
+          "source": "Only report events from this date/time on",
+          "message": "Hlásiť iba udalosti od tohto dátumu/času"
         },
         "app.Q2lyY2xl.action.bmV3LXNwYWNl.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only report events after this date/time. If not provided, starts from now.",
-          "message": "Hlásiť iba udalosti po tomto dátume/čase. Ak nie je zadané, začína sa od aktuálneho okamihu."
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Hlásiť iba udalosti od tohto dátumu/času. Ak nie je zadané, začína sa od aktuálneho okamihu."
         },
         "app.Q2lyY2xl.action.bWVtYmVyLXRhZ2dlZA.display_name": {
           "source": "Member tagged",
@@ -1824,12 +1824,12 @@
           "message": "Dátum začiatku"
         },
         "app.Q2lyY2xl.action.bWVtYmVyLXRhZ2dlZA.option.c3RhcnRfZGF0ZQ.short_desc": {
-          "source": "Only report events after this date",
-          "message": "Hlásiť iba udalosti po tomto dátume"
+          "source": "Only report events from this date/time on",
+          "message": "Hlásiť iba udalosti od tohto dátumu/času"
         },
         "app.Q2lyY2xl.action.bWVtYmVyLXRhZ2dlZA.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only report events after this date/time. If not provided, starts from now.",
-          "message": "Hlásiť iba udalosti po tomto dátume/čase. Ak nie je zadané, začína sa od aktuálneho okamihu."
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Hlásiť iba udalosti od tohto dátumu/času. Ak nie je zadané, začína sa od aktuálneho okamihu."
         }
       }
     }

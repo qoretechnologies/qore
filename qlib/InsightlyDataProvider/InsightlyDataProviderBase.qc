@@ -361,11 +361,11 @@ public class InsightlyDataProviderBase inherits DataProvider::AbstractDataProvid
     }
 
     #! Formats a date value as an ISO 8601 UTC string for use with Insightly's <tt>updated_after_utc</tt>
-    /** @param d the date value (treated as UTC; Insightly accepts ISO 8601 with <tt>Z</tt> suffix)
+    /** @param d the date value; it is converted to UTC (Insightly accepts ISO 8601 with <tt>Z</tt> suffix)
         @return a string in the form \c "YYYY-MM-DDTHH:mm:SSZ"
     */
     static string formatUtcIso8601(date d) {
-        return d.format("YYYY-MM-DDTHH:mm:SS") + "Z";
+        return gmtime(d).format("YYYY-MM-DDTHH:mm:SS") + "Z";
     }
 
     #! Builds list/search query parameters from a SearchOptions hash
@@ -446,11 +446,14 @@ public class InsightlyDataProviderBase inherits DataProvider::AbstractDataProvid
     /** Used by polling watch providers; returns all records, or up to \a max_records records if it is given, sorted by
         Insightly's default ordering. Falls back to the plain list endpoint if the
         \c /Search endpoint returns an error.
+
+        The request starts one second before \a since: Insightly's times have whole seconds, and records of the same
+        second as \a since must not be missing; the caller must ignore records that it already has.
     */
     list<hash<auto>> fetchRecordsUpdatedAfter(string resource, date since, *int max_records) {
         try {
             return fetchAllPages(resource + "/Search", {
-                "updated_after_utc": InsightlyDataProviderBase::formatUtcIso8601(since),
+                "updated_after_utc": InsightlyDataProviderBase::formatUtcIso8601(since - 1s),
             }, max_records);
         } catch (hash<ExceptionInfo> ex) {
             log(LoggerLevel::WARN,

@@ -1089,6 +1089,8 @@ module InsightlyDataProvider {
     - the events have the option \c start_date, which they read before but did not declare
     - the events report new records again: they looked for the time of the creation in a field that the records do not
       have, and so reported nothing
+    - the search option \c updated_after_utc is converted to UTC; before, a time with another time zone was sent as if
+      it were in UTC
 
     @subsection insightlydataproviderv1_1 InsightlyDataProvider v1.1
     - the errors and values that the module logs from exceptions are masked with the masking functions of the

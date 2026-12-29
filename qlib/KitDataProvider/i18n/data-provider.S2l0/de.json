@@ -1948,12 +1948,12 @@
           "message": "Startdatum"
         },
         "app.S2l0.action.c3Vic2NyaWJlci1hY3RpdmF0ZQ.option.c3RhcnRfZGF0ZQ.short_desc": {
-          "source": "Only report events after this date",
-          "message": "Nur Ereignisse nach diesem Datum melden"
+          "source": "Only report events from this date/time on",
+          "message": "Nur Ereignisse ab diesem Datum/dieser Uhrzeit melden"
         },
         "app.S2l0.action.c3Vic2NyaWJlci1hY3RpdmF0ZQ.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only report events after this date/time. If not provided, starts from now.",
-          "message": "Nur Ereignisse nach diesem Datum/dieser Uhrzeit melden. Ohne Angabe wird ab jetzt begonnen."
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Nur Ereignisse ab diesem Datum/dieser Uhrzeit melden. Ohne Angabe wird ab jetzt begonnen."
         },
         "app.S2l0.action.c3Vic2NyaWJlci11bnN1YnNjcmliZQ.display_name": {
           "source": "Subscriber unsubscribed",
@@ -1984,12 +1984,12 @@
           "message": "Startdatum"
         },
         "app.S2l0.action.c3Vic2NyaWJlci11bnN1YnNjcmliZQ.option.c3RhcnRfZGF0ZQ.short_desc": {
-          "source": "Only report events after this date",
-          "message": "Nur Ereignisse nach diesem Datum melden"
+          "source": "Only report events from this date/time on",
+          "message": "Nur Ereignisse ab diesem Datum/dieser Uhrzeit melden"
         },
         "app.S2l0.action.c3Vic2NyaWJlci11bnN1YnNjcmliZQ.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only report events after this date/time. If not provided, starts from now.",
-          "message": "Nur Ereignisse nach diesem Datum/dieser Uhrzeit melden. Ohne Angabe wird ab jetzt begonnen."
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Nur Ereignisse ab diesem Datum/dieser Uhrzeit melden. Ohne Angabe wird ab jetzt begonnen."
         },
         "app.S2l0.action.c3Vic2NyaWJlci1ib3VuY2U.display_name": {
           "source": "Subscriber bounced",
@@ -2020,12 +2020,12 @@
           "message": "Startdatum"
         },
         "app.S2l0.action.c3Vic2NyaWJlci1ib3VuY2U.option.c3RhcnRfZGF0ZQ.short_desc": {
-          "source": "Only report events after this date",
-          "message": "Nur Ereignisse nach diesem Datum melden"
+          "source": "Only report events from this date/time on",
+          "message": "Nur Ereignisse ab diesem Datum/dieser Uhrzeit melden"
         },
         "app.S2l0.action.c3Vic2NyaWJlci1ib3VuY2U.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only report events after this date/time. If not provided, starts from now.",
-          "message": "Nur Ereignisse nach diesem Datum/dieser Uhrzeit melden. Ohne Angabe wird ab jetzt begonnen."
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Nur Ereignisse ab diesem Datum/dieser Uhrzeit melden. Ohne Angabe wird ab jetzt begonnen."
         },
         "app.S2l0.action.c3Vic2NyaWJlci1jb21wbGFpbg.display_name": {
           "source": "Subscriber complained",
@@ -2056,12 +2056,12 @@
           "message": "Startdatum"
         },
         "app.S2l0.action.c3Vic2NyaWJlci1jb21wbGFpbg.option.c3RhcnRfZGF0ZQ.short_desc": {
-          "source": "Only report events after this date",
-          "message": "Nur Ereignisse nach diesem Datum melden"
+          "source": "Only report events from this date/time on",
+          "message": "Nur Ereignisse ab diesem Datum/dieser Uhrzeit melden"
         },
         "app.S2l0.action.c3Vic2NyaWJlci1jb21wbGFpbg.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only report events after this date/time. If not provided, starts from now.",
-          "message": "Nur Ereignisse nach diesem Datum/dieser Uhrzeit melden. Ohne Angabe wird ab jetzt begonnen."
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Nur Ereignisse ab diesem Datum/dieser Uhrzeit melden. Ohne Angabe wird ab jetzt begonnen."
         },
         "app.S2l0.action.Zm9ybS1zdWJzY3JpYmU.display_name": {
           "source": "Form subscription",
@@ -2092,12 +2092,12 @@
           "message": "Startdatum"
         },
         "app.S2l0.action.Zm9ybS1zdWJzY3JpYmU.option.c3RhcnRfZGF0ZQ.short_desc": {
-          "source": "Only report events after this date",
-          "message": "Nur Ereignisse nach diesem Datum melden"
+          "source": "Only report events from this date/time on",
+          "message": "Nur Ereignisse ab diesem Datum/dieser Uhrzeit melden"
         },
         "app.S2l0.action.Zm9ybS1zdWJzY3JpYmU.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only report events after this date/time. If not provided, starts from now.",
-          "message": "Nur Ereignisse nach diesem Datum/dieser Uhrzeit melden. Ohne Angabe wird ab jetzt begonnen."
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Nur Ereignisse ab diesem Datum/dieser Uhrzeit melden. Ohne Angabe wird ab jetzt begonnen."
         },
         "app.S2l0.action.Y291cnNlLXN1YnNjcmliZQ.display_name": {
           "source": "Course subscription",
@@ -2128,12 +2128,12 @@
           "message": "Startdatum"
         },
         "app.S2l0.action.Y291cnNlLXN1YnNjcmliZQ.option.c3RhcnRfZGF0ZQ.short_desc": {
-          "source": "Only report events after this date",
-          "message": "Nur Ereignisse nach diesem Datum melden"
+          "source": "Only report events from this date/time on",
+          "message": "Nur Ereignisse ab diesem Datum/dieser Uhrzeit melden"
         },
         "app.S2l0.action.Y291cnNlLXN1YnNjcmliZQ.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only report events after this date/time. If not provided, starts from now.",
-          "message": "Nur Ereignisse nach diesem Datum/dieser Uhrzeit melden. Ohne Angabe wird ab jetzt begonnen."
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Nur Ereignisse ab diesem Datum/dieser Uhrzeit melden. Ohne Angabe wird ab jetzt begonnen."
         }
       }
     }

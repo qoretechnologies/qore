@@ -2948,12 +2948,12 @@
           "message": "Data di inizio"
         },
         "app.R29yZ2lhcw.action.bmV3LXRpY2tldA.option.c3RhcnRfZGF0ZQ.short_desc": {
-          "source": "Only report events after this date",
-          "message": "Segnala solo gli eventi successivi a questa data"
+          "source": "Only report events from this date/time on",
+          "message": "Segnala solo gli eventi a partire da questa data/ora"
         },
         "app.R29yZ2lhcw.action.bmV3LXRpY2tldA.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only report events after this date/time. If not provided, starts from now.",
-          "message": "Segnala solo gli eventi successivi a questa data/ora. Se non indicata, si parte da adesso."
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Segnala solo gli eventi a partire da questa data/ora. Se non indicata, si parte da adesso."
         },
         "app.R29yZ2lhcw.action.dGlja2V0LXVwZGF0ZQ.display_name": {
           "source": "Ticket updated",
@@ -2984,12 +2984,12 @@
           "message": "Data di inizio"
         },
         "app.R29yZ2lhcw.action.dGlja2V0LXVwZGF0ZQ.option.c3RhcnRfZGF0ZQ.short_desc": {
-          "source": "Only report events after this date",
-          "message": "Segnala solo gli eventi successivi a questa data"
+          "source": "Only report events from this date/time on",
+          "message": "Segnala solo gli eventi a partire da questa data/ora"
         },
         "app.R29yZ2lhcw.action.dGlja2V0LXVwZGF0ZQ.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only report events after this date/time. If not provided, starts from now.",
-          "message": "Segnala solo gli eventi successivi a questa data/ora. Se non indicata, si parte da adesso."
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Segnala solo gli eventi a partire da questa data/ora. Se non indicata, si parte da adesso."
         }
       }
     }

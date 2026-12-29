@@ -8484,12 +8484,12 @@
           "message": "Fecha de inicio"
         },
         "app.SW5zaWdodGx5.action.bmV3LWNvbnRhY3Q.option.c3RhcnRfZGF0ZQ.short_desc": {
-          "source": "Only report events after this date",
-          "message": "Notificar solo los eventos posteriores a esta fecha"
+          "source": "Only report events from this date/time on",
+          "message": "Notificar solo los eventos a partir de esta fecha/hora"
         },
         "app.SW5zaWdodGx5.action.bmV3LWNvbnRhY3Q.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only report events after this date/time. If not provided, starts from now.",
-          "message": "Notificar solo los eventos posteriores a esta fecha/hora. Si no se indica, se empieza desde ahora."
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Notificar solo los eventos a partir de esta fecha/hora. Si no se indica, se empieza desde ahora."
         },
         "app.SW5zaWdodGx5.action.bmV3LW9yZ2FuaXNhdGlvbg.display_name": {
           "source": "New organisation",
@@ -8520,12 +8520,12 @@
           "message": "Fecha de inicio"
         },
         "app.SW5zaWdodGx5.action.bmV3LW9yZ2FuaXNhdGlvbg.option.c3RhcnRfZGF0ZQ.short_desc": {
-          "source": "Only report events after this date",
-          "message": "Notificar solo los eventos posteriores a esta fecha"
+          "source": "Only report events from this date/time on",
+          "message": "Notificar solo los eventos a partir de esta fecha/hora"
         },
         "app.SW5zaWdodGx5.action.bmV3LW9yZ2FuaXNhdGlvbg.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only report events after this date/time. If not provided, starts from now.",
-          "message": "Notificar solo los eventos posteriores a esta fecha/hora. Si no se indica, se empieza desde ahora."
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Notificar solo los eventos a partir de esta fecha/hora. Si no se indica, se empieza desde ahora."
         },
         "app.SW5zaWdodGx5.action.bmV3LWxlYWQ.display_name": {
           "source": "New lead",
@@ -8556,12 +8556,12 @@
           "message": "Fecha de inicio"
         },
         "app.SW5zaWdodGx5.action.bmV3LWxlYWQ.option.c3RhcnRfZGF0ZQ.short_desc": {
-          "source": "Only report events after this date",
-          "message": "Notificar solo los eventos posteriores a esta fecha"
+          "source": "Only report events from this date/time on",
+          "message": "Notificar solo los eventos a partir de esta fecha/hora"
         },
         "app.SW5zaWdodGx5.action.bmV3LWxlYWQ.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only report events after this date/time. If not provided, starts from now.",
-          "message": "Notificar solo los eventos posteriores a esta fecha/hora. Si no se indica, se empieza desde ahora."
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Notificar solo los eventos a partir de esta fecha/hora. Si no se indica, se empieza desde ahora."
         },
         "app.SW5zaWdodGx5.action.bmV3LW9wcG9ydHVuaXR5.display_name": {
           "source": "New opportunity",
@@ -8592,12 +8592,12 @@
           "message": "Fecha de inicio"
         },
         "app.SW5zaWdodGx5.action.bmV3LW9wcG9ydHVuaXR5.option.c3RhcnRfZGF0ZQ.short_desc": {
-          "source": "Only report events after this date",
-          "message": "Notificar solo los eventos posteriores a esta fecha"
+          "source": "Only report events from this date/time on",
+          "message": "Notificar solo los eventos a partir de esta fecha/hora"
         },
         "app.SW5zaWdodGx5.action.bmV3LW9wcG9ydHVuaXR5.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only report events after this date/time. If not provided, starts from now.",
-          "message": "Notificar solo los eventos posteriores a esta fecha/hora. Si no se indica, se empieza desde ahora."
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Notificar solo los eventos a partir de esta fecha/hora. Si no se indica, se empieza desde ahora."
         },
         "app.SW5zaWdodGx5.action.bmV3LXRhc2s.display_name": {
           "source": "New task",
@@ -8628,12 +8628,12 @@
           "message": "Fecha de inicio"
         },
         "app.SW5zaWdodGx5.action.bmV3LXRhc2s.option.c3RhcnRfZGF0ZQ.short_desc": {
-          "source": "Only report events after this date",
-          "message": "Notificar solo los eventos posteriores a esta fecha"
+          "source": "Only report events from this date/time on",
+          "message": "Notificar solo los eventos a partir de esta fecha/hora"
         },
         "app.SW5zaWdodGx5.action.bmV3LXRhc2s.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only report events after this date/time. If not provided, starts from now.",
-          "message": "Notificar solo los eventos posteriores a esta fecha/hora. Si no se indica, se empieza desde ahora."
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "Notificar solo los eventos a partir de esta fecha/hora. Si no se indica, se empieza desde ahora."
         }
       }
     }

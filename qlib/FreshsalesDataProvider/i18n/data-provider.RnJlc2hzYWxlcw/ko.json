@@ -2896,12 +2896,12 @@
           "message": "시작일"
         },
         "app.RnJlc2hzYWxlcw.action.bmV3LWNvbnRhY3Q.option.c3RhcnRfZGF0ZQ.short_desc": {
-          "source": "Only report events after this date",
-          "message": "이 날짜 이후의 이벤트만 알립니다"
+          "source": "Only report events from this date/time on",
+          "message": "이 날짜/시간부터의 이벤트만 알립니다"
         },
         "app.RnJlc2hzYWxlcw.action.bmV3LWNvbnRhY3Q.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only report events after this date/time. If not provided, starts from now.",
-          "message": "이 날짜/시간 이후의 이벤트만 알립니다. 지정하지 않으면 지금부터 시작합니다."
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "이 날짜/시간부터의 이벤트만 알립니다. 지정하지 않으면 지금부터 시작합니다."
         },
         "app.RnJlc2hzYWxlcw.action.bmV3LWRlYWw.display_name": {
           "source": "New deal event",
@@ -2932,12 +2932,12 @@
           "message": "시작일"
         },
         "app.RnJlc2hzYWxlcw.action.bmV3LWRlYWw.option.c3RhcnRfZGF0ZQ.short_desc": {
-          "source": "Only report events after this date",
-          "message": "이 날짜 이후의 이벤트만 알립니다"
+          "source": "Only report events from this date/time on",
+          "message": "이 날짜/시간부터의 이벤트만 알립니다"
         },
         "app.RnJlc2hzYWxlcw.action.bmV3LWRlYWw.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only report events after this date/time. If not provided, starts from now.",
-          "message": "이 날짜/시간 이후의 이벤트만 알립니다. 지정하지 않으면 지금부터 시작합니다."
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "이 날짜/시간부터의 이벤트만 알립니다. 지정하지 않으면 지금부터 시작합니다."
         },
         "app.RnJlc2hzYWxlcw.action.bmV3LWFjY291bnQ.display_name": {
           "source": "New account event",
@@ -2968,12 +2968,12 @@
           "message": "시작일"
         },
         "app.RnJlc2hzYWxlcw.action.bmV3LWFjY291bnQ.option.c3RhcnRfZGF0ZQ.short_desc": {
-          "source": "Only report events after this date",
-          "message": "이 날짜 이후의 이벤트만 알립니다"
+          "source": "Only report events from this date/time on",
+          "message": "이 날짜/시간부터의 이벤트만 알립니다"
         },
         "app.RnJlc2hzYWxlcw.action.bmV3LWFjY291bnQ.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only report events after this date/time. If not provided, starts from now.",
-          "message": "이 날짜/시간 이후의 이벤트만 알립니다. 지정하지 않으면 지금부터 시작합니다."
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "이 날짜/시간부터의 이벤트만 알립니다. 지정하지 않으면 지금부터 시작합니다."
         },
         "app.RnJlc2hzYWxlcw.action.bmV3LXRhc2s.display_name": {
           "source": "New task event",
@@ -3004,12 +3004,12 @@
           "message": "시작일"
         },
         "app.RnJlc2hzYWxlcw.action.bmV3LXRhc2s.option.c3RhcnRfZGF0ZQ.short_desc": {
-          "source": "Only report events after this date",
-          "message": "이 날짜 이후의 이벤트만 알립니다"
+          "source": "Only report events from this date/time on",
+          "message": "이 날짜/시간부터의 이벤트만 알립니다"
         },
         "app.RnJlc2hzYWxlcw.action.bmV3LXRhc2s.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only report events after this date/time. If not provided, starts from now.",
-          "message": "이 날짜/시간 이후의 이벤트만 알립니다. 지정하지 않으면 지금부터 시작합니다."
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "이 날짜/시간부터의 이벤트만 알립니다. 지정하지 않으면 지금부터 시작합니다."
         },
         "app.RnJlc2hzYWxlcw.action.bmV3LWFwcG9pbnRtZW50.display_name": {
           "source": "New appointment event",
@@ -3040,12 +3040,12 @@
           "message": "시작일"
         },
         "app.RnJlc2hzYWxlcw.action.bmV3LWFwcG9pbnRtZW50.option.c3RhcnRfZGF0ZQ.short_desc": {
-          "source": "Only report events after this date",
-          "message": "이 날짜 이후의 이벤트만 알립니다"
+          "source": "Only report events from this date/time on",
+          "message": "이 날짜/시간부터의 이벤트만 알립니다"
         },
         "app.RnJlc2hzYWxlcw.action.bmV3LWFwcG9pbnRtZW50.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only report events after this date/time. If not provided, starts from now.",
-          "message": "이 날짜/시간 이후의 이벤트만 알립니다. 지정하지 않으면 지금부터 시작합니다."
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "이 날짜/시간부터의 이벤트만 알립니다. 지정하지 않으면 지금부터 시작합니다."
         }
       }
     }

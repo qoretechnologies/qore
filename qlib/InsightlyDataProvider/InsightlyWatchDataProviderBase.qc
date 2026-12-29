@@ -40,9 +40,9 @@ public class InsightlyWatchDataProviderBase inherits InsightlyDataProviderBase,
             },
             "start_date": <DataProviderOptionInfo>{
                 "display_name": "Start date",
-                "short_desc": "Only report events after this date",
+                "short_desc": "Only report events from this date/time on",
                 "type": AbstractDataProviderType::get(SoftDateOrNothingType),
-                "desc": "Only report events after this date/time. If not provided, starts from now.",
+                "desc": "Only report events from this date/time on. If not provided, starts from now.",
             },
         };
     }
