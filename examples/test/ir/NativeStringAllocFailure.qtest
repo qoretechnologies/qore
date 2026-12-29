@@ -20,6 +20,7 @@ class NativeStringAllocFailureTest inherits QUnit::Test {
 
     constructor() : Test("Native string allocation failure", "1.0", \ARGV) {
         addTestCase("the failure is the same in every mode and compiled", \results());
+        addTestCase("the native formatting, type name and number helpers", \numberResults());
         set_return_value(main());
     }
 
@@ -40,11 +41,11 @@ class NativeStringAllocFailureTest inherits QUnit::Test {
         return r.stdout;
     }
 
-    private string compile(TmpDir dir, string level) {
+    private string compile(TmpDir dir, string level, string fixture) {
         string executable = dir.path + "/fixture" + level;
         string qcc = TestInterpreter::require_qcc_compiler();
         hash<ExecModeHarness::ModeRunResult> c = ExecModeHarness::run_command(loaderEnv()
-            + sprintf("%s %s --strip-source -o %s %s", quote(qcc), level, quote(executable), quote(source)),
+            + sprintf("%s %s --strip-source -o %s %s", quote(qcc), level, quote(executable), quote(fixture)),
             NOTHING, "QORE_JIT_TIMING=1");
         assertEq(0, c.rc, c.out);
         return executable;
@@ -82,7 +83,22 @@ class NativeStringAllocFailureTest inherits QUnit::Test {
         TmpDir dir("qore-native-string-");
         checkParts(dir);
         foreach string level in (("-O0", "-O3")) {
-            assertEq(expected, run((compile(dir, level),)), level);
+            assertEq(expected, run((compile(dir, level, source),)), level);
         }
+    }
+
+    private numberResults() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_fail_allocation() is in the debug library only");
+        }
+        string fixture = get_script_dir() + "/NativeNumberAllocFailure.qr";
+        string success = "formatted=\"part=00123456\"\nas_number=123456\ntype_function=\"string\"\n";
+        string expected = success + "formatted=MEMORY-ALLOCATION-ERROR\nas_number=MEMORY-ALLOCATION-ERROR\n"
+            + "type_function=MEMORY-ALLOCATION-ERROR\n" + success;
+        foreach string mode in (("jit", "tiered")) {
+            assertEq(expected, run((qore, "--exec-mode=" + mode, fixture)), mode);
+        }
+        TmpDir dir("qore-native-number-");
+        assertEq(expected, run((compile(dir, "-O3", fixture),)), "qcc -O3");
     }
 }

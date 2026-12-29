@@ -1,0 +1,30 @@
+%modern
+%ifdef QoreDebug
+string sub formatted(int n, int i) {
+    dbg_fail_allocation(n, -9);
+    return sprintf("part=%08d", i);
+}
+number sub as_number(int n, int i) {
+    dbg_fail_allocation(n, -9);
+    return i.toNumber();
+}
+string sub type_function(int n, string value) {
+    dbg_fail_allocation(n, -9);
+    return type(value);
+}
+sub probe(string name, code body, int n, auto arg) {
+    try {
+        auto result = body(n, arg);
+        dbg_fail_allocation(0, -9);
+        printf("%s=%y\n", name, result);
+    } catch (hash<ExceptionInfo> ex) {
+        dbg_fail_allocation(0, -9);
+        printf("%s=%s\n", name, ex.err);
+    }
+}
+foreach int n in ((0, 1, 0)) {
+    probe("formatted", \formatted(), n, 123456);
+    probe("as_number", \as_number(), n, 123456);
+    probe("type_function", \type_function(), n, "hello");
+}
+%endif

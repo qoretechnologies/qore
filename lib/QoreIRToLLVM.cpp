@@ -579,9 +579,9 @@ static QoreIRPseudoHelperInfo qore_ir_get_safe_value_pseudo_helper(QoreIRIntrins
         case QoreIRIntrinsic::TypeCode:
             return {"qore_rt_pseudo_typeCode", false};
         case QoreIRIntrinsic::Type:
-            return {"qore_rt_pseudo_type", true};
+            return {"qore_rt_pseudo_type_v2", true, true};
         case QoreIRIntrinsic::ToNumber:
-            return {"qore_rt_pseudo_toNumber", true};
+            return {"qore_rt_pseudo_toNumber_v2", true, true};
         case QoreIRIntrinsic::Empty:
             return strcmp(class_name, "<buffer>")
                 ? QoreIRPseudoHelperInfo{"qore_rt_pseudo_empty", false}
@@ -2692,6 +2692,10 @@ void QoreIRToLLVM::declareRuntimeHelpers(llvm::Module& module) {
     auto* conversion_type = llvm::FunctionType::get(i64_type, {i64_type, ptr_type}, false);
     allocation_helper("qore_rt_int_to_string_v2", conversion_type);
     allocation_helper("qore_rt_to_string_v2", conversion_type);
+    allocation_helper("qore_rt_pseudo_type_v2", conversion_type);
+    allocation_helper("qore_rt_pseudo_toNumber_v2", conversion_type);
+    allocation_helper("qore_rt_sprintf_int_fixed_v2",
+        llvm::FunctionType::get(i64_type, {i64_type, i64_type, i64_type, ptr_type}, false));
     module.getOrInsertFunction("qore_rt_catch_exception",
             llvm::FunctionType::get(i64_type, {ptr_type}, false));
     module.getOrInsertFunction("qore_rt_catch_end",
@@ -37407,9 +37411,9 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             bool call_may_throw = true;
             const BatchCalleeInfo* call_effect_info = nullptr;
             if (type_name_fast_path) {
-                auto helper = module.getOrInsertFunction("qore_rt_pseudo_type",
-                        llvm::FunctionType::get(i64_type, {i64_type}, false));
-                call_result = builder->CreateCall(helper, {boxed_args[0]});
+                auto helper = module.getOrInsertFunction("qore_rt_pseudo_type_v2",
+                        llvm::FunctionType::get(i64_type, {i64_type, ptr_type}, false));
+                call_result = builder->CreateCall(helper, {boxed_args[0], xsink_arg});
                 if (has_arg_cleanups) {
                     auto clear_helper = module.getOrInsertFunction(
                             "qore_rt_clear_arg_cleanups",
@@ -40834,13 +40838,14 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                         {base_boxed, method_ptr, qc_ptr, variant_ptr,
                          llvm::ConstantInt::get(i32_type, invert_list_empty ? 1 : 0), xsink_arg});
                 }
-            } else if (string_xsink_helper.symbol) {
-                auto helper = module.getOrInsertFunction(string_xsink_helper.symbol,
+            } else if (string_xsink_helper.symbol || safe_value_pseudo_helper.may_throw) {
+                const auto& info = string_xsink_helper.symbol ? string_xsink_helper : safe_value_pseudo_helper;
+                auto helper = module.getOrInsertFunction(info.symbol,
                     llvm::FunctionType::get(i64_type, {i64_type, ptr_type}, false));
                 call_result = builder->CreateCall(helper, {base_boxed, xsink_arg});
-                call_may_throw = string_xsink_helper.may_throw;
+                call_may_throw = info.may_throw;
                 call_may_modify_runtime_locals = false;
-                result_needs_cleanup = string_xsink_helper.result_needs_cleanup;
+                result_needs_cleanup = info.result_needs_cleanup;
             } else if (safe_value_pseudo_helper.symbol) {
                 auto helper = module.getOrInsertFunction(safe_value_pseudo_helper.symbol,
                     llvm::FunctionType::get(i64_type, {i64_type}, false));
@@ -41804,13 +41809,14 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                         {base_boxed, method_ptr, qc_ptr, variant_ptr,
                          llvm::ConstantInt::get(i32_type, invert_list_empty ? 1 : 0), xsink_arg});
                 }
-            } else if (string_xsink_helper.symbol) {
-                auto helper = module.getOrInsertFunction(string_xsink_helper.symbol,
+            } else if (string_xsink_helper.symbol || safe_value_pseudo_helper.may_throw) {
+                const auto& info = string_xsink_helper.symbol ? string_xsink_helper : safe_value_pseudo_helper;
+                auto helper = module.getOrInsertFunction(info.symbol,
                     llvm::FunctionType::get(i64_type, {i64_type, ptr_type}, false));
                 call_result = builder->CreateCall(helper, {base_boxed, xsink_arg});
-                call_may_throw = string_xsink_helper.may_throw;
+                call_may_throw = info.may_throw;
                 call_may_modify_runtime_locals = false;
-                result_needs_cleanup = string_xsink_helper.result_needs_cleanup;
+                result_needs_cleanup = info.result_needs_cleanup;
             } else if (safe_value_pseudo_helper.symbol) {
                 auto helper = module.getOrInsertFunction(safe_value_pseudo_helper.symbol,
                     llvm::FunctionType::get(i64_type, {i64_type}, false));
@@ -49603,10 +49609,11 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             llvm::Value* literal_boxed = boxValue(literal, inst->operands[0].id);
             llvm::Value* value_boxed = boxValue(value, inst->operands[1].id);
             llvm::Value* metadata_int = ensureIntTypeInline(metadata, inst->operands[2].id);
-            auto helper = module.getOrInsertFunction("qore_rt_sprintf_int_fixed",
-                    llvm::FunctionType::get(i64_type, {i64_type, i64_type, i64_type}, false));
+            auto helper = module.getOrInsertFunction("qore_rt_sprintf_int_fixed_v2",
+                    llvm::FunctionType::get(i64_type, {i64_type, i64_type, i64_type, ptr_type}, false));
             llvm::Value* result = builder->CreateCall(helper,
-                {literal_boxed, value_boxed, metadata_int});
+                {literal_boxed, value_boxed, metadata_int, xsink_arg});
+            emitExceptionCheckIfNothing(module, llvm_func, inst, result);
             values[inst->result.id] = result;
             nanboxed_values.insert(inst->result.id);
             trackResultForCleanup(result, inst->result.id, llvm_func);

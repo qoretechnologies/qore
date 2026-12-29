@@ -65775,7 +65775,7 @@ static QoreValue f_dbg_fail_allocation(const QoreListNode* params, RuntimeConfig
         qore_dbg_fail_closure_creation(get_param_value(params, 0).getAsBigInt());
         return QoreValue();
     }
-    // -9 makes a step of the creation of a reference or of a typed container by a JIT/AOT runtime helper fail instead
+    // -9 makes a step of value creation by a JIT/AOT runtime helper fail instead
     // (qore#8958)
     if (min_size == -9) {
         qore_dbg_fail_rt_helper_creation(get_param_value(params, 0).getAsBigInt());

@@ -2057,6 +2057,9 @@ uint64_t qore_rt_list_int_sprintf_join(uint64_t separator, uint64_t list, uint64
 //! Format one boxed integer according to compiler-validated fixed %d metadata.
 uint64_t qore_rt_sprintf_int_fixed(uint64_t literal, uint64_t value, int64_t metadata);
 
+//! Formats an integer, returning NOTHING with an exception on allocation failure (qore#8958)
+uint64_t qore_rt_sprintf_int_fixed_v2(uint64_t literal, uint64_t value, int64_t metadata, ExceptionSink* xsink);
+
 //! Append a string value in place when the left string has one owner, or copy it otherwise.
 uint64_t qore_rt_string_append_cow(uint64_t left, uint64_t right, ExceptionSink* xsink);
 
@@ -3211,8 +3214,14 @@ uint64_t qore_rt_pseudo_string_to_int_noguard(uint64_t val_bits, ExceptionSink* 
 //! Fast pseudo-method helper: type()/typename() returns the runtime type name.
 uint64_t qore_rt_pseudo_type(uint64_t val_bits);
 
+//! Returns the name of the type, returning NOTHING with an exception on allocation failure (qore#8958)
+uint64_t qore_rt_pseudo_type_v2(uint64_t val_bits, ExceptionSink* xsink);
+
 //! Fast pseudo-method helper: <value>::toNumber().
 uint64_t qore_rt_pseudo_toNumber(uint64_t val_bits);
+
+//! Converts the value to a number, returning NOTHING with an exception on allocation failure (qore#8958)
+uint64_t qore_rt_pseudo_toNumber_v2(uint64_t val_bits, ExceptionSink* xsink);
 
 //! Name-based dot-eval method call that consumes caller-owned temporary argument cleanup slots.
 uint64_t qore_rt_dot_eval_method_by_name_consume_args(uint64_t base_bits, const char* method_name,

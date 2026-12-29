@@ -20451,6 +20451,7 @@ QoreIRValue QoreIRLowering::lowerFunctionCall(const QoreValue& expr, std::string
                 QoreIRValue metadata = builder.createConstInt(format.metadata, call->loc)->result;
                 auto* inst = builder.createTernaryOp(QoreIROpcode::SprintfIntFixed,
                     literal, value, metadata, call->loc);
+                withExceptionTarget(inst);
                 never_nothing_values.insert(inst->result.id);
                 return inst->result;
             }

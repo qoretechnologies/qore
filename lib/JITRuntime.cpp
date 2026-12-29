@@ -15163,6 +15163,14 @@ extern "C" DLLEXPORT uint64_t qore_rt_sprintf_int_fixed(
     return toBits(QoreValue(result.release()));
 }
 
+extern "C" DLLEXPORT uint64_t qore_rt_sprintf_int_fixed_v2(uint64_t literal, uint64_t value, int64_t metadata,
+        ExceptionSink* xsink) try {
+#ifdef DEBUG
+    qore_dbg_rt_helper_creation_fail_point();
+#endif
+    return qore_rt_sprintf_int_fixed(literal, value, metadata);
+} QORE_RT_CATCH_ALLOCATION_FAILURE(toBits(QoreValue()))
+
 extern "C" DLLEXPORT uint64_t qore_rt_list_int_sprintf_join(
         uint64_t separator_bits, uint64_t list_bits, uint64_t literal_bits,
         int64_t metadata, ExceptionSink* xsink) try {
@@ -34149,11 +34157,25 @@ extern "C" DLLEXPORT uint64_t qore_rt_pseudo_type(uint64_t val_bits) {
     return toBits(QoreValue::makeStringValue(v.getTypeName()));
 }
 
+extern "C" DLLEXPORT uint64_t qore_rt_pseudo_type_v2(uint64_t val_bits, ExceptionSink* xsink) try {
+#ifdef DEBUG
+    qore_dbg_rt_helper_creation_fail_point();
+#endif
+    return qore_rt_pseudo_type(val_bits);
+} QORE_RT_CATCH_ALLOCATION_FAILURE(toBits(QoreValue()))
+
 //! Fast pseudo-method: <value>::toNumber().
 extern "C" DLLEXPORT uint64_t qore_rt_pseudo_toNumber(uint64_t val_bits) {
     QoreValue v = fromBits(val_bits);
     return toBits(QoreValue(QoreNumberNode::toNumber(v)));
 }
+
+extern "C" DLLEXPORT uint64_t qore_rt_pseudo_toNumber_v2(uint64_t val_bits, ExceptionSink* xsink) try {
+#ifdef DEBUG
+    qore_dbg_rt_helper_creation_fail_point();
+#endif
+    return qore_rt_pseudo_toNumber(val_bits);
+} QORE_RT_CATCH_ALLOCATION_FAILURE(toBits(QoreValue()))
 
 namespace {
 QoreValue doBackgroundWithLocation(const QoreProgramLocation* node_loc, QoreValue expr, ExceptionSink* xsink);

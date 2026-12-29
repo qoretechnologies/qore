@@ -90,6 +90,9 @@ runtime-identity source, so such images require the matching runtime identity.
 AOT images reference them weakly so that an older runtime reaches the runtime identity check even with eager
 binding. The declarations contribute to the runtime identity. Static links use strong references.
 
+`qore_rt_pseudo_type_v2()`, `qore_rt_pseudo_toNumber_v2()` and `qore_rt_sprintf_int_fixed_v2()` take an exception
+sink under API 2.4 (#8958), with the same linkage and runtime identity requirements as the string helpers above.
+
 `qore_rt_list_push_int_in_place_unchecked_v1()` adds an exported function under API 2.4 (#5578): the push of an exact
 int to a fresh list<int> in place.  The native code declares it weakly in the same way (strongly in an executable
 linked statically, qcc -S), and pushes with the generic in-place helper if it is not defined.
