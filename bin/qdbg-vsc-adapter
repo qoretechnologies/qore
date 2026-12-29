@@ -6,7 +6,7 @@
 %requires qore >= 2.0
 %requires VscDebugAdapter
 %requires CommandLineValues
-%requires DebugProgramControl >= 0.3
+%requires DebugProgramControl >= 0.3.3
 
 %requires WebSocketClient >= 2.6
 %requires yaml >= 0.5
@@ -51,6 +51,11 @@ class VscDebugAdapterLocal inherits VscDebugAdapter {
     #! Reads a value that the user gives in a command: the text is the tool's own user's input
     auto readCommandValue(string str) {
         return evaluate_command_line_value(str);
+    }
+
+    #! The debugger is in this process and gives the end of the run (see DebugProgramControlLocal::programRunEnded())
+    private bool reportsRunEnd() {
+        return True;
     }
 
     constructor(Logger logger, DebugProgramControlLocal n_dpc, hash<auto> opts) : VscDebugAdapter(logger) {
@@ -100,6 +105,9 @@ class DebugProgramControlLocal inherits DebugProgramControl {
     public broadcastDataImpl(auto data) {
         logger.debug("broadcastDataImpl: %y", data);
         vda.pushEvent(data);
+    }
+    private nothing programRunEnded(int pgm_id) {
+        vda.pushEvent({"type": "vsc_run_ended", "pgmid": pgm_id});
     }
 }
 
