@@ -52531,6 +52531,15 @@ static QoreValue f_dbg_signal_hold_after_callback(const QoreListNode* params, Ru
     return QoreValue();
 }
 
+//! makes the next starts of the signal thread fail as if the system had no more threads (issue #10415)
+static QoreValue f_dbg_signal_fail_thread_starts(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+#ifdef HAVE_SIGNAL_HANDLING
+    qore_qsm_fail_thread_starts = static_cast<int>(get_param_value(params, 0).getAsBigInt());
+#endif
+    return QoreValue();
+}
+
 //! waits until the signal thread is held after a callback; returns False on timeout
 static QoreValue f_dbg_signal_wait_held_after_callback(const QoreListNode* params, RuntimeConfig& rc,
         ExceptionSink* xsink) {
@@ -69606,6 +69615,8 @@ void init_debug_functions(QoreNamespace& qns) {
         boolTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "sig");
     qns.addBuiltinVariant("dbg_signal_hold_after_callback", f_dbg_signal_hold_after_callback, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo);
+    qns.addBuiltinVariant("dbg_signal_fail_thread_starts", f_dbg_signal_fail_thread_starts, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "starts");
     qns.addBuiltinVariant("dbg_signal_wait_held_after_callback", f_dbg_signal_wait_held_after_callback, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, boolTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
     qns.addBuiltinVariant("dbg_run_in_foreign_thread", f_dbg_run_in_foreign_thread, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
