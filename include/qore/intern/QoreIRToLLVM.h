@@ -474,6 +474,17 @@ public:
         //! the functions whose exits release temporaries with calls that the size reference mode releases inline
         //! (getExitCleanupPhiInputBudget())
         size_t table_exits = 0;
+        //! The reference mode inlines catch bookkeeping and checks handlers at every try scope (#6392).
+        size_t catch_saved_max = 0;
+
+        static size_t addBound(size_t a, size_t b) {
+            return a > std::numeric_limits<size_t>::max() - b ? std::numeric_limits<size_t>::max() : a + b;
+        }
+
+        size_t savedMax() const {
+            return addBound(catch_saved_max, addBound(step_saved_max, exact_scalar_saved_max));
+        }
+
         //! the step events of a debugger made with the step-event helper
         size_t step_events = 0;
         //! the stores of a value that the local's type stores unchanged, made without the assignment coercion that
@@ -498,20 +509,18 @@ public:
 
         //! true if a reduction was made
         bool any() const {
-            return table_exits || step_events || exact_scalar_stores || !slot_saved.empty();
+            return table_exits || catch_saved_max || step_events || exact_scalar_stores || !slot_saved.empty();
         }
 
         //! adds the reductions of another lowering
         void add(const SizeReductions& r) {
             table_exits += r.table_exits;
+            catch_saved_max = addBound(catch_saved_max, r.catch_saved_max);
             step_events += r.step_events;
             exact_scalar_stores += r.exact_scalar_stores;
-            exact_scalar_saved_max = r.exact_scalar_saved_max
-                > std::numeric_limits<size_t>::max() - exact_scalar_saved_max
-                ? std::numeric_limits<size_t>::max()
-                : exact_scalar_saved_max + r.exact_scalar_saved_max;
+            exact_scalar_saved_max = addBound(exact_scalar_saved_max, r.exact_scalar_saved_max);
             step_saved_min += r.step_saved_min;
-            step_saved_max += r.step_saved_max;
+            step_saved_max = addBound(step_saved_max, r.step_saved_max);
             body_changes += r.body_changes;
             for (const auto& [name, count] : r.slot_saved) {
                 slot_saved[name] += count;
@@ -1650,8 +1659,8 @@ private:
     size_t exit_phi_inputs = 0;
     //! exact scalar stores skipped in the function currently being lowered (qore#8143)
     size_t fn_exact_scalar_stores = 0;
-    //! in size_reference_mode: the conditional branches of the exception checks of the coercions of exact scalar
-    //! stores that the lowered code leaves out (qore#8143), whose successor 0 is the exception edge and successor 1
+    //! in size_reference_mode: the branches of the omitted exact scalar coercion checks (qore#8143) and pending
+    //! handler checks (#6392), whose successor 0 is the exception or handler edge and successor 1
     //! the code after the check (see getBigFunctionBlockCount())
     std::vector<llvm::WeakVH> ref_only_exception_checks;
     //! true while the exception check of a coercion that only the size reference mode makes is emitted (qore#8143)
@@ -3625,6 +3634,7 @@ private:
     //! Branches to a new block that runs only when handlers were registered after \a saved_count, and continues there
     /** @return the block where the code continues after the handlers; endPendingHandlerRun() branches to it */
     llvm::BasicBlock* beginPendingHandlerRun(llvm::Module& module, llvm::Value* saved_count);
+    void accountForOmittedHandlerCheck();
 
     //! Ends the block started by beginPendingHandlerRun() and continues in \a done_bb
     void endPendingHandlerRun(llvm::BasicBlock* done_bb);
@@ -3655,6 +3665,9 @@ private:
     // Update specialized runtime catch-scope state around CatchException,
     // CatchCleanup, and Rethrow lowering.
     void emitCatchScopeEnter(llvm::Module& module);
+
+    //! Leaves the catch scopes above depth, inline only in the size reference mode
+    void emitCatchUnwindTo(llvm::Module& module, llvm::Value* depth);
     //! Closes the catch blocks of the frame that are still open on an exception exit of the frame (#5968)
     void emitExceptionExitCatchUnwind(llvm::Module& module);
     void emitCatchScopeExit(unsigned count);
