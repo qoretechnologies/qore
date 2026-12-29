@@ -250,7 +250,7 @@ public class HuggingFaceDataProviderCommon inherits DataProvider::AbstractDataPr
                     # The inference endpoint and callers can supply a generic client. Stop its redirect follower
                     # as well, even when the caller normally asks to receive errors as responses.
                     return client.restDoRequestWithOptions(method, path, body, hdr,
-                        {"redirect_passthru": True, "error_passthru": False});
+                        {"redirect_passthru": True, "error_passthru": False, "isolate_remote_errors": True});
                 }
                 return method.upr() == "GET" ? client.restGet(path, hdr) : client.restDoRequest(method, path, body, hdr);
             } catch (hash<ExceptionInfo> ex) {

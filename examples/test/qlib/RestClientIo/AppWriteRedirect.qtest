@@ -9,6 +9,9 @@
 %requires HttpServer
 %requires RestClientIo
 %requires GoogleRestClient
+%requires GoogleCloudStorageRestClient
+%requires GoogleDocumentAiRestClient
+%requires PdfCoRestClient
 %requires OneDriveRestClient
 %requires ConvertApiRestClient
 %requires StripeRestClient
@@ -24,6 +27,10 @@ class RedirectOrigin inherits HttpServer::AbstractHttpRequestHandler {
 
     hash<HttpServer::HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
         seen.push((hdr.method, hdr.path));
+        if (hdr.path == "typed") {
+            return makeResponse(400, "{\"err\":\"EXAMPLE-ERROR\",\"desc\":\"application message\"}",
+                {"Content-Type": "application/json"});
+        }
         if (hdr.path == "landing") {
             return makeResponse(200, "{}", {"Content-Type": "application/json"});
         }
@@ -58,6 +65,7 @@ class AppWriteRedirectTest inherits QUnit::Test {
 
     constructor() : Test("AppWriteRedirect", "1.0", \ARGV) {
         addTestCase("write redirects stay at the first response", \writes());
+        addTestCase("typed errors on reads and ordinary clients", \typedErrors());
         addTestCase("Google upload response envelope", \uploads());
         addTestCase("reads on the same client still follow redirects", \reads());
         addTestCase("ordinary POST redirect behavior is unchanged", \ordinary());
@@ -90,11 +98,32 @@ class AppWriteRedirectTest inherits QUnit::Test {
         delete other;
     }
 
+    private typedErrors() {
+        hash<auto> opts = {"url": url, "timeout": 30000, "data": "json"};
+        RestClientIo::RestClientIo ordinary(opts);
+        GoogleCloudStorageRestClient::GoogleCloudStorageRestClientIo app(opts);
+        assertThrows("EXAMPLE-ERROR", sub () { ordinary.restPost("typed", {}); });
+        assertThrows("EXAMPLE-ERROR", sub () { app.restGet("typed"); });
+        assertThrows("REST-REMOTE-ERROR", "HTTP 400", sub () { app.restPost("typed", {}); });
+        assertEq(3, source.seen.size());
+    }
+
     private writes() {
         # The first request also compiles the loopback handler under JIT on loaded test hosts.
         hash<auto> opts = {"url": url, "timeout": 30000};
         hash<auto> oauth = opts + {"oauth2_client_id": "i", "oauth2_client_secret": "s", "token": "t"};
         checkWrites(new GoogleRestClient::GoogleRestClientIo(oauth));
+        checkWrites(new GoogleCloudStorageRestClient::GoogleCloudStorageRestClientIo(opts));
+        checkWrites(new PdfCoRestClient::PdfCoRestClientIo(opts + {"apikey": "dummy"}));
+        # Document AI validates its service host. Exercise the redirect decision without connecting to it.
+        GoogleDocumentAiRestClient::GoogleDocumentAiRestClientIo doc({
+            "url": "https://us-documentai.googleapis.com",
+        });
+        foreach int status in (Codes) {
+            assertThrows("REST-RESPONSE-ERROR", "may have acted", sub () {
+                doc.allowAsyncRedirect("POST", {"status_code": status}, False);
+            });
+        }
         checkWrites(new OneDriveRestClient::OneDriveRestClientIo(oauth), "v1.0/");
         checkWrites(new ConvertApiRestClient::ConvertApiRestClientIo(opts + {"apikey": "dummy"}));
         checkWrites(new StripeRestClient::StripeRestClientIo(opts + {"api_key": "dummy"}));

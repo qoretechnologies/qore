@@ -46,10 +46,12 @@ class HubListener {
         Socket listener();
         Counter running(1);
         int first;
+        string payload;
         bool stopped;
     }
 
-    constructor(int first) {
+    constructor(int first, string payload = "{}") {
+        self.payload = payload;
         self.first = first;
         listener.bind("127.0.0.1:0");
         listener.listen();
@@ -83,10 +85,10 @@ class HubListener {
                     # The complete request arrived, but the client will get no response.
                     continue;
                 }
-                string extra = status == 307 ? "Location: " + url + "/target\r\n"
+                string extra = (status == 307 || status == 308) ? "Location: " + url + "/target\r\n"
                     : status == 429 ? "Retry-After: 1\r\n" : "";
                 peer.send("HTTP/1.1 " + status + " Test\r\n" + extra + "Connection: close\r\n"
-                    "Content-Length: 2\r\nContent-Type: application/json\r\n\r\n{}");
+                    "Content-Length: " + payload.size() + "\r\nContent-Type: application/json\r\n\r\n" + payload);
             } catch () {
                 if (stopped) {
                     return;
@@ -102,6 +104,7 @@ class HuggingFaceWriteRetryTest inherits QUnit::Test {
         addTestCase("TLS error before and after submission", \tls());
         addTestCase("throttling", \throttle());
         addTestCase("generic inference client", \generic());
+        addTestCase("remote application errors", \remoteErrors());
         addTestCase("redirects", \redirects());
         set_return_value(main());
     }
@@ -162,6 +165,26 @@ class HuggingFaceWriteRetryTest inherits QUnit::Test {
         assertThrows("REST-RESPONSE-ERROR", "307", sub () { hub.send("POST"); });
         assertEq("POST", server.seen.get(3s));
         assertEq(0, server.seen.size());
+    }
+
+    remoteErrors() {
+        foreach int code in ((307, 308, 400, 503)) {
+            HubListener server(code, "{\"err\":\"SOCKET-CLOSED\",\"desc\":\"test application error\"}");
+            on_exit server.stop();
+            HubProbe hub(new RestClientIo::RestClientIo({"url": server.url, "data": "json"}));
+            *hash<ExceptionInfo> caught;
+            try {
+                hub.send("POST");
+            } catch (hash<ExceptionInfo> ex) {
+                caught = ex;
+            }
+            assertEq(code < 400 ? "REST-RESPONSE-ERROR" : "REST-REMOTE-ERROR", caught.err);
+            if (code < 400) {
+                assertEq({"status_code": code}, caught.arg);
+            }
+            assertEq("POST", server.seen.get(3s));
+            assertEq(0, server.seen.size());
+        }
     }
 
     redirects() {

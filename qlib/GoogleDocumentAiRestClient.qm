@@ -27,13 +27,13 @@
 
 %requires(reexport) Mime >= 1.3
 %requires(reexport) RestClient >= 2.12
-%requires(reexport) RestClientIo
+%requires(reexport) RestClientIo >= 1.35
 %requires(reexport) ConnectionProvider >= 3.1
 %requires(reexport) GcpAuth
 %requires json
 
 module GoogleDocumentAiRestClient {
-    version = "1.4";
+    version = "1.5";
     desc = "user module for calling Google Document AI REST services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -118,6 +118,9 @@ printf("Text: %s\n", resp.body.document.text);
     @ref RestClient::rest_credential_tls_options() "rest_credential_tls_options()" and @ref gcpauthintro "GcpAuth").
 
     @section GoogleDocumentAiRestClientRelnotes Release Notes
+
+    @subsection GoogleDocumentAiRestClientv1_5 GoogleDocumentAiRestClient v1.5
+    - The asynchronous client refuses redirects on writes to avoid repeating an operation.
 
     @subsection GoogleDocumentAiRestClientv1_4 GoogleDocumentAiRestClient v1.4
     - JSON documents of the service are read with at most 224 nesting levels, as \c json_peer_parse_options() of the
@@ -320,6 +323,10 @@ public class GoogleDocumentAiRestClient inherits RestClient::RestClient,
 #! Async REST client for Google Document AI
 public class GoogleDocumentAiRestClientIo inherits RestClientIo::RestClientIo,
         GoogleDocumentAiRestClientBase {
+    private bool rejectWriteRedirects() {
+        return True;
+    }
+
     private {
         Mutex project_lock();
         hash<string, string> canonical_projects;
