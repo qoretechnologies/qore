@@ -110,6 +110,7 @@ public class QdrantCollectionBulkOperation inherits DataProvider::AbstractDataPr
 
         list<hash<auto>> points;
         foreach hash<auto> rec in (row_buf) {
+            QdrantCollectionTableDataProvider::validatePointFields(rec);
             hash<auto> point = {"id": rec.id, "vector": rec.vector};
             if (rec.payload) {
                 point.payload = rec.payload;
