@@ -433,6 +433,13 @@ class RaceManager inherits HttpClientConnectionManager {
         return !in_flight.waitForZero(to);
     }
 
+    #! Waits until each step of a race has passed its messages on, which it does after its work (see waitInFlightDone())
+    /** @return @ref True if no step has messages left
+    */
+    bool waitStepMessagesDone(timeout to) {
+        return !step_messages.waitForZero(to);
+    }
+
     #! Returns the claim of the creation of the key, if any
     *int getClaim(string key) {
         AutoLock al(create_mutex);
@@ -1583,6 +1590,7 @@ class HttpClientAsyncRaceOwnerTest inherits QUnit::Test {
         assertTrue(mgr.waitInFlightDone(GuardMs), "nothing is left in flight");
         assertTrue(mgr.waitReleased(key, GuardMs), "the race's claim is released");
         assertFalse(mgr.hasAsyncRace(key), "the race has ended");
+        assertTrue(mgr.waitStepMessagesDone(GuardMs), "the steps have passed their messages on");
         assertGt(0, appender.getThrown(), "the appender raised exceptions in the steps of the race");
         # the step that starts the H2 candidate logs its submission after the start message that the appender throws on
         assertEq(1, appender.countMessagesContaining("submitting h2 connection"),
@@ -1726,6 +1734,8 @@ class HttpClientAsyncRaceOwnerTest inherits QUnit::Test {
         assertTrue(mgr.getController().waitForNotifier(n, GuardMs, GuardMs), "the caller is woken");
         n.acknowledge();
         assertTrue(mgr.waitInFlightDone(GuardMs), "nothing is left in flight");
+        # the step that ended the race passes its messages on after that
+        assertTrue(mgr.waitStepMessagesDone(GuardMs), "the steps have passed their messages on");
         assertFalse(mgr.hasAsyncRace(key), "the race has ended");
         list<hash<auto>> records = appender.getRecords();
         # the step that ends the race logs the winner ("h1 won") and the closing of the losing candidates
