@@ -284,12 +284,15 @@ hash<string, int> specialization_counts = (
     "intResults": 9,
     "floatResults": 9,
     "mixedResults": 9,
-    "signedZeroResults": 4,
+    # the multiplication of a *float element with a float literal is already a native operation when the code is
+    # lowered, so only the other three operators are left for the late specialization
+    "signedZeroResults": 3,
     "nanComparisonResults": 6,
     # the type of an argument that is an int operator is not proven, so its calls bind them
     "largeIntKernel": 0,
     "largeIntLocalKernel": 8,
-    "optionalOperation": 1,
+    # the subtraction of an int literal from a *int element is already a native operation when the code is lowered
+    "optionalOperation": 0,
 );
 foreach string function in (specialization_counts.keys()) {
     int count = specialization_counts{function};

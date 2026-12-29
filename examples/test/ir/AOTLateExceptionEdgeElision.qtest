@@ -51,6 +51,14 @@ float sub floatOps(*float value) {
     }
 }
 
+float sub mixedOps(*int value) {
+    try {
+        return (value * 3.0) + (value * 5.0) - 2.0;
+    } catch (hash<auto> ex) {
+        return -1.0;
+    }
+}
+
 bool sub divisionCaught(int divisor) {
     try {
         int ignored = 12 / divisor;
@@ -70,9 +78,10 @@ bool sub moduloCaught(int divisor) {
 }
 
 int sub main() {
-    printf(\"%d:%d:%.1f:%.1f:%d:%d\\n\",
+    printf(\"%d:%d:%.1f:%.1f:%.1f:%.1f:%d:%d\\n\",
         intOps(7), intOps(NOTHING),
         floatOps(2.0), floatOps(NOTHING),
+        mixedOps(2), mixedOps(NOTHING),
         divisionCaught(0), moduloCaught(0));
     return 0;
 }
@@ -123,15 +132,15 @@ if (!qcc_bin) {
 string enabled_compile = compile(enabled_exe, "");
 string disabled_compile = compile(disabled_exe,
     "QORE_DISABLE_AOT_LATE_EXCEPTION_EDGE_ELISION=1");
+# the operations of intOps() and floatOps() are already native when the code is lowered and have no exception edge then;
+# the products of an *int and a float in mixedOps() are made native later and lose their exception edges with that
 if (enabled_compile
-            !~ /IR-OPT-AOT-EFFECTS: intOps[^:]*:.*exception-edges-elided=[1-9]/
-        || enabled_compile
-            !~ /IR-OPT-AOT-EFFECTS: floatOps[^:]*:.*exception-edges-elided=[1-9]/
+            !~ /IR-OPT-AOT-EFFECTS: mixedOps[^:]*:.*exception-edges-elided=[1-9]/
         || enabled_compile !~ /qore_rt_div_int/
         || enabled_compile !~ /qore_rt_mod_int/
         || enabled_compile !~ /qore_rt_has_exception/
         || disabled_compile
-            =~ /IR-OPT-AOT-EFFECTS: (intOps|floatOps)[^:]*:.*exception-edges-elided=[1-9]/) {
+            =~ /IR-OPT-AOT-EFFECTS: (intOps|floatOps|mixedOps)[^:]*:.*exception-edges-elided=[1-9]/) {
     printf("unexpected exception-edge lowering:\nenabled:\n%sdisabled:\n%s",
         enabled_compile, disabled_compile);
     test_exit(2);
