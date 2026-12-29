@@ -42,7 +42,7 @@
 %allow-weak-references
 
 module HttpServerUtil {
-    version = "1.27";
+    version = "1.28";
     desc = "HttpServerUtil class definition";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -10186,7 +10186,7 @@ public class AbstractHttpRequestHandler {
         @return @ref False if the request must be refused; @ref True also if there is no record of a request of the
         handler on this thread
 
-        @since HttpServerUtil 1.26
+        @since HttpServerUtil 1.28
     */
     static bool allowSessionStream(object handler, *object stream, string path = "") {
         return http_session_code_record ? http_session_code_record.allowStream(handler, stream, path) : True;
