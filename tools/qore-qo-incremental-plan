@@ -45,7 +45,7 @@ cleanup() {
     if [ -n "$stale_file" ]; then
         rm -f "$stale_file" "$stale_file.before" "$stale_file.accepted" "$stale_file.rows" "$stale_file.keys" \
             "$stale_file.order" "$stale_file.components" "$stale_file.pending" \
-            "$stale_file.preload"
+            "$stale_file.preload" "$stale_file.refresh"
     fi
     if [ -n "$subset_plan_file" ]; then
         rm -f "$subset_plan_file"
@@ -213,6 +213,9 @@ write_stale_plan() {
         export QORE_QCC_GRAPH_SNAPSHOT
         if [ -s "$stale_file.before" ]; then
             export QORE_QCC_PLAN_ROWS="$stale_file.accepted"
+        fi
+        if [ "$phase" -eq 1 ] && [ -f "$bootstrap_stamp.d.inputs" ]; then
+            export QORE_QCC_REFRESH_STATE="$stale_file.refresh"
         fi
         run_source_order --scc-source-stale --rebuild-closure --all-members \
             --batch-stamp "$bootstrap_stamp" "$context"
