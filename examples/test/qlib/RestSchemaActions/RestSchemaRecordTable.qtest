@@ -548,6 +548,8 @@ public class RestSchemaRecordTableTest inherits QUnit::Test {
             addTestCase("an \"and\" without conditions: " + kind, \emptyAndTest(), kind);
         }
         addTestCase("scope options", \scopeTest());
+        addTestCase("the options of a table are public", \publicOptionsTest());
+        addTestCase("a listing without parameters", \noParametersTest());
         addTestCase("a projection of the API's shape", \projectionTest());
         addTestCase("declaration errors", \declarationErrorTest());
         addTestCase("a collection with no record type", \noRecordTypeTest());
@@ -2188,6 +2190,59 @@ public class RestSchemaRecordTableTest inherits QUnit::Test {
             "record_type": {"id": new QoreDataField("id", "the ID",
                 AbstractDataProviderTypeMap."*string")},
         }));
+    }
+
+    #! A program that has only an AbstractDataProvider reads the options before it searches or creates a record
+    publicOptionsTest() {
+        ScriptedRestClient rest;
+        AbstractDataProvider notes = table(NoteTable, \rest, auto sub (string method, string path) {
+            return method == "POST" ? {"note_id": "n_9", "title": "new"} : ();
+        });
+        *hash<string, hash<DataProviderOptionInfo>> opts = notes.getSearchOptions();
+        assertTrue(opts.space.required);
+        assertFalse(opts.limit.required);
+        hash<DataProviderInfo> info = notes.getInfo();
+        assertEq(sort(keys info.search_options), sort(keys opts));
+        assertEq((), (map $1, notes.searchRecords(NOTHING, {"space": "docs"})));
+
+        opts = notes.getCreateOptions();
+        assertEq(("space",), keys opts);
+        assertTrue(opts.space.required);
+        assertEq(keys info.create_options, keys opts);
+        assertEq("n_9", notes.createRecord({"title": "new"}, {"space": "docs"}).note_id);
+
+        # a table without a collection to choose has no create options, and its own search options
+        AbstractDataProvider items = table(ItemTable, \rest);
+        assertNothing(items.getCreateOptions());
+        opts = items.getSearchOptions();
+        assertEq(("limit", "sort", "status"), sort(keys opts{"limit", "sort", "status"}));
+        assertFalse(opts.sort.required || opts.status.required);
+    }
+
+    #! The listing of a table can have no parameters at all, not even for paging
+    noParametersTest() {
+        ScriptedRestClient rest;
+        hash<RestSchemaRecordTableInfo> unions = <RestSchemaRecordTableInfo>{
+            "name": "unions",
+            "display_name": "Unions",
+            "short_desc": "the unions",
+            "desc": "the unions",
+            "list_action": "list-unions",
+            "paging": <RestSchemaRecordPagingInfo>{"mode": RSRP_NONE},
+            "record_type": RestSchemaTableDataProvider::makeRecordType((
+                {"name": "id", "desc": "the ID", "type": "*string"},
+                {"name": "name", "desc": "the name", "type": "*string"},
+            )),
+        };
+        assertNothing(aset.getOperationEx("list-unions").getRequestFields());
+        AbstractDataProvider t = table(unions, \rest, auto sub (string method, string path) {
+            return ({"id": "u1", "name": "one"}, {"id": "u2", "name": "two"});
+        });
+        assertEq(("u1", "u2"), (map $1.id, t.searchRecords()));
+        assertEq(("u2",), (map $1.id, t.searchRecords({"name": "two"})));
+        assertEq(("u1",), (map $1.id, t.searchRecords(NOTHING, {"limit": 1})));
+        assertEq("u1", t.searchSingleRecord({"id": "u1"}).id);
+        assertEq({"/api/unions": True}, (map {$1: True}, rest.paths));
     }
 
     #! A collection with no record type to derive is refused rather than published with no columns

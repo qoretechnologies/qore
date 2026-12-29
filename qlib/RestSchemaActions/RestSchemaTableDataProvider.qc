@@ -1296,11 +1296,12 @@ bool known = RestSchemaTableDataProvider::hasRecordField(provider.getRecordType(
         hash<auto!> rv = {};
         *softlist<string> names = what == "create"
             ? (table.create_scope_options ?? table.scope_options) : table.scope_options;
-        hash<string, AbstractDataField> fields = action_set.getOperationEx(action).getRequestFields();
+        # an action without parameters has no request fields at all
+        *hash<string, AbstractDataField> fields = action_set.getOperationEx(action).getRequestFields();
         hash<string, hash<DataProviderOptionInfo>> declared = getListingOptions(names, True,
             what == "create" ? table.create_action : NOTHING);
         foreach string name in (names) {
-            if (!fields.hasKey(name)) {
+            if (!fields{name}) {
                 continue;
             }
             bool required = declared{name}.required || fields{name}.getType().isMandatory()
@@ -1401,14 +1402,19 @@ bool known = RestSchemaTableDataProvider::hasRecordField(provider.getRecordType(
     }
 
     #! Returns the search options the table accepts
-    private hash<string, hash<DataProviderOptionInfo>> getSearchOptions() {
+    /** @return the options that identify the collection to work in, the further options of the listing that a search
+        passes through, and the options of every table, such as \c limit
+    */
+    hash<string, hash<DataProviderOptionInfo>> getSearchOptions() {
         hash<string, hash<DataProviderOptionInfo>> rv = getListingOptions(table.scope_options, True);
         rv += getListingOptions(table.search_options, False);
         return rv + TableSearchOptions;
     }
 
     #! Returns the create options the table accepts
-    private *hash<string, hash<DataProviderOptionInfo>> getCreateOptions() {
+    /** @return the options that identify the collection to create a record in, or @ref nothing if the table needs none
+    */
+    *hash<string, hash<DataProviderOptionInfo>> getCreateOptions() {
         return getListingOptions(table.create_scope_options ?? table.scope_options, True,
             table.create_action) ?: NOTHING;
     }

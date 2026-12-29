@@ -42,7 +42,7 @@
 module RestSchemaActions {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.14";
+    version = "1.15";
     desc = "user module for registering data provider app actions from REST schemas";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -504,6 +504,13 @@ module RestSchemaActions {
 */
 
 /** @page restschemaactionsrelnotes Release Notes
+
+    @section restschemaactionsv1_15 RestSchemaActions v1.15
+    - @ref RestSchemaActions::RestSchemaTableDataProvider::getSearchOptions() "getSearchOptions()" and
+      @ref RestSchemaActions::RestSchemaTableDataProvider::getCreateOptions() "getCreateOptions()" of a record table are
+      public, as in every other data provider; a program that read the options of a table before a search or before it
+      created a record stopped with \c METHOD-IS-PRIVATE
+    - a table with a listing that has no parameters can be searched; a search raised \c RUNTIME-TYPE-ERROR
 
     @section restschemaactionsv1_14 RestSchemaActions v1.14
     - calling \c setLogger() on a data provider now also forwards the logger to the underlying REST client(s)
