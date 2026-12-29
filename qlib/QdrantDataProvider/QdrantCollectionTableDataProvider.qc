@@ -192,6 +192,20 @@ public class QdrantCollectionTableDataProvider inherits QdrantDataProviderBase {
         return new QdrantSearchRecordIterator(rest, collection_name, where_cond, search_options);
     }
 
+    #! Checks the top-level fields written by both single and bulk point upserts
+    /** Custom fields belong inside \c payload. A search result can also contain read-only fields such as
+        \c score, which cannot be written to a point.
+
+        @throw QDRANT-CREATE-ERROR a field would be lost when writing the point
+    */
+    static validatePointFields(hash<auto> rec) {
+        foreach string field in (keys rec) {
+            if (field != "id" && field != "vector" && field != "payload") {
+                throw "QDRANT-CREATE-ERROR", sprintf("unknown point field %y, put custom fields in 'payload'", field);
+            }
+        }
+    }
+
     #! Creates a new point in the collection
     /** @param rec the record to create; must contain <tt>id</tt> and <tt>vector</tt>, optionally <tt>payload</tt>
         @param create_options the create options after processing by validateCreateOptions()
@@ -199,6 +213,7 @@ public class QdrantCollectionTableDataProvider inherits QdrantDataProviderBase {
         @return the record as created
     */
     private *hash<auto> createRecordImpl(hash<auto> rec, *hash<auto> create_options) {
+        validatePointFields(rec);
         hash<auto> point = {"id": rec.id, "vector": rec.vector};
         if (rec.payload) {
             point.payload = rec.payload;

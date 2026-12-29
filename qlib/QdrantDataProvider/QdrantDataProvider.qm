@@ -37,7 +37,7 @@
 module QdrantDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.4";
+    version = "1.5";
     desc = "user module providing a data provider API for Qdrant vector database instances";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -461,6 +461,11 @@ AbstractDataProviderRecordIterator i = products.searchRecords(<DataProviderExpre
     @endverbatim
 
     @section qdrantdataprovider_relnotes Release Notes
+
+    @subsection qdrantdataprovider_v1_5 QdrantDataProvider v1.5
+    - creating or upserting a point now rejects unknown top-level fields before sending the write request
+      (see @ref QdrantDataProvider::QdrantCollectionTableDataProvider::validatePointFields "validatePointFields()",
+      <a href="https://github.com/qoretechnologies/qore/issues/10430">issue 10430</a>)
 
     @subsection qdrantdataprovider_v1_4 QdrantDataProvider v1.4
     - calling \c setLogger() on a data provider now updates its REST client(s) atomically via
