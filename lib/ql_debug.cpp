@@ -4692,6 +4692,77 @@ static void ut_fork_signal_block_waiter(UnitTestCounters& c) {
     UT_ASSERT(c, rc == 0, "a thread waiting for the fork() block is woken and completes its change");
 }
 
+//! Qore's fork() in a process without a signal thread holds back other threads, and starts no signal thread
+/** The process is a child of a native fork(), which has no signal thread until it sets a handler (issue #10415).
+    QoreSignalManager::preFork() set no block there, so another thread could set a handler and start the signal thread
+    before postFork(), which started a second one.  Another thread's fork() waits as well: each one ends its own block
+*/
+static void ut_fork_signal_block_no_thread(UnitTestCounters& c) {
+    if (!QSM.running()) {
+        // signal handling is disabled
+        return;
+    }
+    QoreUtForkPipe fpipe;
+    pid_t pid = fork();
+    if (!pid) {
+        static QoreNeverDestroyed<std::mutex> m_storage;
+        static std::mutex& m = m_storage.value;
+        static QoreNeverDestroyed<std::condition_variable> cv_storage;
+        static std::condition_variable& cv = cv_storage.value;
+        static bool waiting;
+        int rc = QSM.running() ? 1 : 0;
+        qore_qsm_block_wait_hook = []() {
+            std::lock_guard<std::mutex> lg(m);
+            waiting = true;
+            cv.notify_all();
+        };
+        // what another thread does during the fork(), and the first of the flags for its errors
+        auto held_back = [&](void (*action)(ExceptionSink*), int flag) {
+            waiting = false;
+            bool done = false;
+            QSM.preFork();
+            std::thread waiter([&]() {
+                ExceptionSink xsink;
+                action(&xsink);
+                xsink.clear();
+                std::lock_guard<std::mutex> lg(m);
+                done = true;
+                cv.notify_all();
+            });
+            {
+                std::unique_lock<std::mutex> ul(m);
+                cv.wait(ul, [&] { return waiting || done; });
+                if (!waiting) {
+                    rc |= flag;
+                }
+            }
+            ExceptionSink xsink;
+            QSM.postFork(false, &xsink);
+            if (xsink) {
+                rc |= flag << 1;
+                xsink.clear();
+            }
+            // returns only if the waiter was woken
+            waiter.join();
+            if (QSM.running()) {
+                rc |= flag << 2;
+            }
+        };
+        held_back([](ExceptionSink* xsink) { QSM.removeHandler(SIGUSR2, xsink); }, 2);
+        held_back([](ExceptionSink* xsink) {
+            QSM.preFork();
+            QSM.postFork(false, xsink);
+        }, 16);
+        qore_qsm_block_wait_hook = nullptr;
+        fpipe.childExit(rc);
+    }
+    UT_ASSERT(c, pid > 0, "fork() succeeds");
+    if (pid > 0) {
+        UT_ASSERT_EQ(c, 0, fpipe.waitChild(pid), "a handler change and another fork() wait for fork() also without a "
+            "signal thread, and fork() starts none");
+    }
+}
+
 //! fork() does not wait for a JIT compilation in another thread, and the JIT compiles nothing in the child
 /** The compile lock is held across LLVM compilations, so fork() only tries it; a child created while another thread
     compiled got the lock held by a thread that does not exist in it, and its exit waited forever for the lock
@@ -51217,6 +51288,7 @@ static QoreValue f_run_unit_tests(const QoreListNode* params, RuntimeConfig& rc,
     ut_fork_waits_for_lock_holders(c);
     ut_fork_nested_lock_ranks(c);
     ut_fork_signal_block_waiter(c);
+    ut_fork_signal_block_no_thread(c);
     ut_fork_jit_compile_in_progress(c);
     ut_fork_jit_background_compiler(c);
     ut_fork_jit_sync_compile_waiter(c);

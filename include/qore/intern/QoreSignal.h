@@ -204,6 +204,8 @@ private:
    bool block;
    //! the TID of the thread that set block in preFork(), or -1
    int block_tid = -1;
+   //! if preFork() stopped the signal thread, so that postFork() starts it again
+   bool block_restart = false;
    int waiting;
    // Includes callback and thread-resource cleanup; protected by mutex.
    bool handler_running = false;

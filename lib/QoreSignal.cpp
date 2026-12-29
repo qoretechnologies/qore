@@ -422,13 +422,20 @@ void QoreSignalManager::waitForBlockUnlocked() {
 
 void QoreSignalManager::preFork() {
     SafeLocker sl(&mutex);
-    if (!running())
+    if (!enabled()) {
         return;
+    }
 
     // if another block is already in progress then wait for it to complete
     waitForBlockUnlocked();
+    // also if the signal thread does not run: no other thread can set a handler, and so start the signal thread, before
+    // postFork() is called
     block = true;
     block_tid = ::q_gettid();
+    block_restart = running();
+    if (!block_restart) {
+        return;
+    }
     stop_signal_thread_unlocked();
 
     // wait for thread to exit (may be already gone)
@@ -444,9 +451,13 @@ void QoreSignalManager::postFork(bool new_process, ExceptionSink *xsink) {
     }
 
     AutoLocker al(mutex);
+    // set by this thread in preFork(); the child has it from the process that it is a copy of
+    assert(block);
+    bool restart = block_restart;
     // the block is lifted under the lock, and the threads that wait for it are woken; in the child they do not exist
     // (see forkChild())
     block = false;
+    block_restart = false;
     block_tid = -1;
     if (waiting) {
         cond.broadcast();
@@ -465,10 +476,15 @@ void QoreSignalManager::postFork(bool new_process, ExceptionSink *xsink) {
     }
 #endif
 
-    printd(5, "QoreSignalManager::postFork() pid: %d, new_process: %d, starting signal thread\n", getpid(),
-        new_process);
+    printd(5, "QoreSignalManager::postFork() pid: %d, new_process: %d, restart: %d\n", getpid(), new_process,
+        restart);
 
-    start_signal_thread(xsink);
+    // Only the thread that preFork() stopped is started again.  It did not run in a child that native code created with
+    // fork(): the calling thread can have every signal unblocked there, and would take a signal that has a handler.  It
+    // is started with the next signal handler, which blocks the signals first (see setHandler()).
+    if (restart) {
+        start_signal_thread(xsink);
+    }
 }
 
 void QoreSignalManager::forkPrepare() {
@@ -489,6 +505,7 @@ void QoreSignalManager::forkChild(int fork_tid) {
         // another thread's fork() set the block; its postFork() does not run in the child
         block = false;
         block_tid = -1;
+        block_restart = false;
     }
     int signal_threads = 0;
     if (thread_running && fork_tid == tid) {

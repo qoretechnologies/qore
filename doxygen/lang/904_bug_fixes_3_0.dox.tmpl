@@ -1133,8 +1133,9 @@
       "thread resources" saved; use a global variable for a value that handlers share
     - a thread that a @ref signal_handling "signal handler" starts leaves signals to their handlers like every other
       thread, where a signal whose handler was set later could end the process
-    - a @ref signal_handling "signal handler" that is set in a child process that native code created with \c fork() is
-      called, where the signal could end the child (@ref signal_handler_native_fork "handlers in such a child"; <a
+    - a @ref signal_handling "signal handler" that is set in a child process that native code created with \c fork(),
+      or in a child of that process, is called, where the signal could end the child
+      (@ref signal_handler_native_fork "handlers in such a child"; <a
       href="https://github.com/qoretechnologies/qore/issues/10415">issue 10415</a>)
     - an object that a signal handler deletes is marked as being destroyed, so that a second deletion while its
       destructor runs is refused with \c DOUBLE-DELETE-EXCEPTION instead of running the destructor again
