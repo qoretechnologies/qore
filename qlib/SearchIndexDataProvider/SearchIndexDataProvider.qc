@@ -369,7 +369,9 @@ public class SearchIndexBulkOperation inherits DataProvider::AbstractDataProvide
         bool duplicate = False;
         foreach hash<auto> item in (response.items) {
             hash<auto> op_result = item{action} ?? item.firstValue();
-            if (op_result.error || op_result.status >= 300) {
+            # Deleting an absent document succeeds. A missing index carries an item error.
+            bool absent = action == "delete" && op_result.status == 404 && op_result.result == "not_found";
+            if (op_result.error || (op_result.status >= 300 && !absent)) {
                 if (action == "create" && op_result.status == 409) {
                     duplicate = True;
                 }

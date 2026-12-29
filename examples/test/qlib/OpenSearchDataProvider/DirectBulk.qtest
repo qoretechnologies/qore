@@ -40,6 +40,13 @@ class BulkHandler inherits AbstractHttpRequestHandler {
         }
         if (path =~ /_bulk/) {
             list<string> lines = split("\n", text);
+            if (parse_json(lines[0]).firstKey() == "delete") {
+                hash<auto> deletion = {"status": 404, "_id": "missing", "result": "not_found"};
+                if (reject) {
+                    deletion.error = {"type": "index_not_found_exception", "reason": "missing index"};
+                }
+                return reply(200, {"errors": reject, "items": ({"delete": deletion},)});
+            }
             list<auto> items;
             for (int i = 0; i + 1 < lines.size(); i += 2) {
                 hash<auto> meta = parse_json(lines[i]);
@@ -126,13 +133,26 @@ class DirectBulkTest inherits QUnit::Test {
     }
 
     elastic() {
-        checkIndex(new ElasticSearchIndexTableDataProvider(rest, "idx", {"mappings": {"properties": {}}}),
+        ElasticSearchIndexTableDataProvider dp(rest, "idx", {"mappings": {"properties": {}}});
+        checkIndex(dp, "ELASTICSEARCH-BULK-ERROR");
+        checkDelete(new ElasticSearchBulkOperation(dp, rest, "idx", "delete", 1, NOTHING),
             "ELASTICSEARCH-BULK-ERROR");
     }
 
     openSearch() {
-        checkIndex(new OpenSearchIndexTableDataProvider(rest, "idx", {"mappings": {"properties": {}}}),
+        OpenSearchIndexTableDataProvider dp(rest, "idx", {"mappings": {"properties": {}}});
+        checkIndex(dp, "OPENSEARCH-BULK-ERROR");
+        checkDelete(new OpenSearchBulkOperation(dp, rest, "idx", "delete", 1, NOTHING),
             "OPENSEARCH-BULK-ERROR");
+    }
+
+    private checkDelete(AbstractDataProviderBulkOperation op, string err) {
+        on_exit op.discard();
+        handler.reject = False;
+        op.queueData({"_id": "missing"});
+        assertEq(1, op.getRecordCount());
+        handler.reject = True;
+        assertThrows(err, "1 of 1", \op.queueData(), ({"_id": "missing"},));
     }
 
     private checkIndex(AbstractDataProvider dp, string err) {
