@@ -9279,7 +9279,7 @@ bool QoreIRLowering::typedOpNeedsNothingFallback(QoreIROpcode int_op, const Qore
         case QoreIROpcode::AddInt:
         case QoreIROpcode::SubInt:
         case QoreIROpcode::MulInt:
-            return valueMayBeNothingDespiteType(left) && valueMayBeNothingDespiteType(right);
+            return exprMayBeNothingAtRuntime(left) && exprMayBeNothingAtRuntime(right);
         default:
             return false;
     }
@@ -9348,6 +9348,45 @@ QoreIROpcode QoreIRLowering::selectNumericOpcode(const QoreValue& left, const Qo
                 bool right_is_float = QoreTypeInfo::isType(right_known, NT_FLOAT);
                 if ((left_is_int && right_is_float) || (left_is_float && right_is_int)) {
                     return float_op;
+                }
+                // Same-type *int/int and *float/float operations keep the typed opcode when at most one operand may
+                // be NOTHING (typedOpNeedsNothingFallback() already routed two potentially-NOTHING operands of +, -
+                // and * to any_op, and the remaining integer bitwise/shift/mod ops treat NOTHING as 0 just like AST).
+                if (!QoreTypeInfo::getReturnEnum(left_known) && !QoreTypeInfo::getReturnEnum(right_known)) {
+                    const QoreTypeInfo* left_val = qore_get_value_type(left_known);
+                    const QoreTypeInfo* right_val = qore_get_value_type(right_known);
+                    if (left_val && right_val) {
+                        switch (int_op) {
+                            case QoreIROpcode::AddInt:
+                            case QoreIROpcode::SubInt:
+                            case QoreIROpcode::MulInt:
+                            case QoreIROpcode::ModInt:
+                            case QoreIROpcode::AndInt:
+                            case QoreIROpcode::OrInt:
+                            case QoreIROpcode::XorInt:
+                            case QoreIROpcode::ShlInt:
+                            case QoreIROpcode::ShrInt:
+                                if (QoreTypeInfo::isType(left_val, NT_INT)
+                                        && QoreTypeInfo::isType(right_val, NT_INT)) {
+                                    return int_op;
+                                }
+                                break;
+                            default:
+                                break;
+                        }
+                        switch (float_op) {
+                            case QoreIROpcode::AddFloat:
+                            case QoreIROpcode::SubFloat:
+                            case QoreIROpcode::MulFloat:
+                                if (QoreTypeInfo::isType(left_val, NT_FLOAT)
+                                        && QoreTypeInfo::isType(right_val, NT_FLOAT)) {
+                                    return float_op;
+                                }
+                                break;
+                            default:
+                                break;
+                        }
+                    }
                 }
             }
         }
@@ -10257,21 +10296,6 @@ QoreIRValue QoreIRLowering::lowerExpressionImpl(const QoreValue& expr, std::stri
     return QoreIRValue();
 }
 
-// documented in QoreIRLowering.h
-bool QoreIRLowering::ternaryOperandMayBeNothing(const QoreValue& operand) const {
-    // the operand can be a ?: operator itself, checked as deep as the operators are nested: the check stops at the
-    // thread's IR lowering stack reserve with the conservative answer (qore#8033)
-    if (!operand.hasNode()) {
-        return false;
-    }
-    if (qore_ir_walk_stack_reserve_reached()) {
-        return true;
-    }
-    QoreParseAnalysis analysis;
-    return getAnalysis(operand, analysis) && analysis.hasFlag(QoreParseAnalysis::KnownTypeInfo)
-        && analysis.known_type && QoreTypeInfo::parseReturns(analysis.known_type, NT_NOTHING) != QTI_NOT_EQUAL;
-}
-
 bool QoreIRLowering::getAnalysis(const QoreValue& expr, QoreParseAnalysis& analysis) const {
     analysis.clear();
     if (expr.hasNode()) {
@@ -10307,8 +10331,13 @@ bool QoreIRLowering::getAnalysis(const QoreValue& expr, QoreParseAnalysis& analy
                 // NOTHING at a read that the single forward parse saw as assigned, as the read before a delete later
                 // in a loop body is in the next iteration, so the read's type is its type or NOTHING (qore#5710); so
                 // can a read where the local may not have been assigned, whatever its declared type (qore#5937)
-                if ((var_type == VT_LOCAL || var_type == VT_CLOSURE || var_type == VT_LOCAL_TS)
-                        && var->ref.id && (var->ref.id->everDeleted()
+                if (var_type != VT_LOCAL && var_type != VT_CLOSURE && var_type != VT_LOCAL_TS) {
+                    analysis.clearFlag(QoreParseAnalysis::DefinitelyAssigned);
+                    analysis.clearFlag(QoreParseAnalysis::NeverNothing);
+                    if (analysis.hasFlag(QoreParseAnalysis::KnownTypeInfo) && analysis.known_type) {
+                        analysis.known_type = get_or_nothing_type_check(analysis.known_type);
+                    }
+                } else if (var->ref.id && (var->ref.id->everDeleted()
                             || var->getReadState() != qore_local_read_state_e::Assigned)) {
                     analysis.clearFlag(QoreParseAnalysis::DefinitelyAssigned);
                     analysis.clearFlag(QoreParseAnalysis::NeverNothing);
@@ -10316,15 +10345,12 @@ bool QoreIRLowering::getAnalysis(const QoreValue& expr, QoreParseAnalysis& analy
                         analysis.known_type = get_or_nothing_type_check(analysis.known_type);
                     }
                 }
-            } else if (auto* ternary = dynamic_cast<const QoreQuestionMarkOperatorNode*>(node)) {
-                // the value of the operator is the value of one of its operands, which can be such a read: its type
-                // then includes NOTHING as well, which the type found by the parser does not show (qore#9961)
-                if (analysis.hasFlag(QoreParseAnalysis::KnownTypeInfo) && analysis.known_type
-                        && QoreTypeInfo::parseReturns(analysis.known_type, NT_NOTHING) == QTI_NOT_EQUAL
-                        && (ternaryOperandMayBeNothing(ternary->get(1))
-                            || ternaryOperandMayBeNothing(ternary->get(2)))) {
-                    analysis.clearFlag(QoreParseAnalysis::DefinitelyAssigned);
-                    analysis.clearFlag(QoreParseAnalysis::NeverNothing);
+            } else if (valueMayBeNothingDespiteType(expr)) {
+                // Members, hash/list indexing, folds, and operators propagating an unset value can evaluate to
+                // NOTHING at runtime despite a non-optional parse type (qore#9961, qore#10271)
+                analysis.clearFlag(QoreParseAnalysis::DefinitelyAssigned);
+                analysis.clearFlag(QoreParseAnalysis::NeverNothing);
+                if (analysis.hasFlag(QoreParseAnalysis::KnownTypeInfo) && analysis.known_type) {
                     analysis.known_type = get_or_nothing_type_check(analysis.known_type);
                 }
             }
@@ -17549,6 +17575,36 @@ static bool qoreIrListLiteralElementTypeIsExact(const QoreTypeInfo* elem_type) {
         || elem_type == boolTypeInfo || elem_type == numberTypeInfo || elem_type == binaryTypeInfo;
 }
 
+bool QoreIRLowering::exprMayBeNothingAtRuntime(const QoreValue& elem) const {
+    if (elem.isNothing()) {
+        return true;
+    }
+    if (!elem.hasNode()) {
+        return false;
+    }
+    if (qore_ir_walk_stack_reserve_reached()) {
+        return true;
+    }
+    if (valueMayBeNothingDespiteType(elem)) {
+        return true;
+    }
+    if (const ParseNode* pn = dynamic_cast<const ParseNode*>(elem.getInternalNode())) {
+        // Use the precomputed QoreParseAnalysis rather than ParseNode::getParseTypeInfo():
+        // FunctionCallNode::getTypeInfo() queries parse_get_parse_options(), which is null during
+        // --compile-module / AOT IR lowering outside an active parse.
+        const QoreParseAnalysis& analysis = pn->getParseAnalysis();
+        if (analysis.hasFlag(QoreParseAnalysis::NeverNothing)) {
+            return false;
+        }
+        const QoreTypeInfo* ti = analysis.hasFlag(QoreParseAnalysis::KnownTypeInfo)
+            ? selectAnalysisType(analysis) : nullptr;
+        if (!QoreTypeInfo::hasType(ti) || QoreTypeInfo::parseReturns(ti, NT_NOTHING) != QTI_NOT_EQUAL) {
+            return true;
+        }
+    }
+    return false;
+}
+
 bool QoreIRLowering::valueMayBeNothingDespiteType(const QoreValue& elem) const {
     if (!elem.hasNode()) {
         return false;
@@ -17562,8 +17618,12 @@ bool QoreIRLowering::valueMayBeNothingDespiteType(const QoreValue& elem) const {
                 // a global or thread-local variable
                 return true;
             }
-            QoreParseAnalysis analysis;
-            return !getAnalysis(elem, analysis) || !analysis.hasFlag(QoreParseAnalysis::DefinitelyAssigned);
+            return !var->ref.id
+                || var->ref.id->closureUse()
+                || QoreTypeInfo::getReferenceTarget(var->ref.id->getTypeInfo())
+                || var->ref.id->everDeleted()
+                || var->getReadState() != qore_local_read_state_e::Assigned
+                || !var->getParseAnalysis().hasFlag(QoreParseAnalysis::DefinitelyAssigned);
         }
         case NT_SELF_VARREF:
         case NT_CLASS_VARREF:
@@ -17572,33 +17632,109 @@ bool QoreIRLowering::valueMayBeNothingDespiteType(const QoreValue& elem) const {
             break;
     }
     if (dynamic_cast<const QoreHashObjectDereferenceOperatorNode*>(node)
-            || qore_exact_node_cast<QoreSquareBracketsOperatorNode>(node)) {
+            || qore_exact_node_cast<QoreSquareBracketsOperatorNode>(node)
+            || dynamic_cast<const QoreShiftOperatorNode*>(node)) {
         return true;
     }
     // foldl or foldr over an empty list, and an operator that can give the missing value of such an operand
     if (qore_operator_may_give_nothing(elem)) {
         return true;
     }
-    // the value of the ?: operator is the value of one of its two operands (qore#9961)
+    // Recursive operator checks stop at the thread's IR lowering stack reserve with the conservative answer
+    // (qore#8033).
     if (auto* ternary = dynamic_cast<const QoreQuestionMarkOperatorNode*>(node)) {
-        // the check stops at the stack reserve as below
         if (qore_ir_walk_stack_reserve_reached()) {
             return true;
         }
-        return valueMayBeNothingDespiteType(ternary->get(1)) || valueMayBeNothingDespiteType(ternary->get(2));
+        return exprMayBeNothingAtRuntime(ternary->get(1)) || exprMayBeNothingAtRuntime(ternary->get(2));
     }
-    // +, - and * give NOTHING only for two operands without a value (one is taken as 0)
+    // +, - and * give NOTHING only when both operands evaluate to NOTHING (one is taken as 0)
     if (dynamic_cast<const QorePlusOperatorNode*>(node) || dynamic_cast<const QoreMinusOperatorNode*>(node)
             || dynamic_cast<const QoreMultiplicationOperatorNode*>(node)) {
-        // the operands are checked recursively, as deep as the chain of operations is nested: the check stops at the
-        // thread's IR lowering stack reserve with the conservative answer, and the lowering then fails as stopped for
-        // lack of stack (qore#8033)
         if (qore_ir_walk_stack_reserve_reached()) {
             return true;
         }
         const QoreBinaryOperatorNode<>* op = static_cast<const QoreBinaryOperatorNode<>*>(
             static_cast<const QoreOperatorNode*>(node));
-        return valueMayBeNothingDespiteType(op->getLeft()) && valueMayBeNothingDespiteType(op->getRight());
+        return exprMayBeNothingAtRuntime(op->getLeft()) && exprMayBeNothingAtRuntime(op->getRight());
+    }
+    if (auto* nc = dynamic_cast<const QoreNullCoalescingOperatorNode*>(node)) {
+        if (qore_ir_walk_stack_reserve_reached()) {
+            return true;
+        }
+        return exprMayBeNothingAtRuntime(nc->getLeft()) && exprMayBeNothingAtRuntime(nc->getRight());
+    }
+    if (auto* vc = dynamic_cast<const QoreValueCoalescingOperatorNode*>(node)) {
+        if (qore_ir_walk_stack_reserve_reached()) {
+            return true;
+        }
+        return exprMayBeNothingAtRuntime(vc->getRight());
+    }
+    if (auto* op = dynamic_cast<const QoreMapOperatorNode*>(node)) {
+        if (qore_ir_walk_stack_reserve_reached()) {
+            return true;
+        }
+        return exprMayBeNothingAtRuntime(op->getIteratorExpr());
+    }
+    if (auto* op = dynamic_cast<const QoreMapSelectOperatorNode*>(node)) {
+        if (qore_ir_walk_stack_reserve_reached()) {
+            return true;
+        }
+        return exprMayBeNothingAtRuntime(op->getIteratorExpr());
+    }
+    if (auto* op = dynamic_cast<const QoreSelectOperatorNode*>(node)) {
+        if (qore_ir_walk_stack_reserve_reached()) {
+            return true;
+        }
+        return exprMayBeNothingAtRuntime(op->getSourceExpression());
+    }
+    if (auto* op = dynamic_cast<const QoreHashMapOperatorNode*>(node)) {
+        if (qore_ir_walk_stack_reserve_reached()) {
+            return true;
+        }
+        return exprMayBeNothingAtRuntime(op->get(2));
+    }
+    if (auto* op = dynamic_cast<const QoreHashMapSelectOperatorNode*>(node)) {
+        if (qore_ir_walk_stack_reserve_reached()) {
+            return true;
+        }
+        return exprMayBeNothingAtRuntime(op->get(2));
+    }
+    if (auto* op = dynamic_cast<const QoreKeysOperatorNode*>(node)) {
+        if (qore_ir_walk_stack_reserve_reached()) {
+            return true;
+        }
+        return exprMayBeNothingAtRuntime(op->getExp());
+    }
+    if (auto* op = dynamic_cast<const QoreChompOperatorNode*>(node)) {
+        if (qore_ir_walk_stack_reserve_reached()) {
+            return true;
+        }
+        return exprMayBeNothingAtRuntime(op->getExp());
+    }
+    if (auto* op = dynamic_cast<const QoreTrimOperatorNode*>(node)) {
+        if (qore_ir_walk_stack_reserve_reached()) {
+            return true;
+        }
+        return exprMayBeNothingAtRuntime(op->getExp());
+    }
+    if (auto* op = dynamic_cast<const QoreRemoveOperatorNode*>(node)) {
+        if (qore_ir_walk_stack_reserve_reached()) {
+            return true;
+        }
+        return exprMayBeNothingAtRuntime(op->getExp());
+    }
+    if (auto* op = dynamic_cast<const QoreRegexSubstOperatorNode*>(node)) {
+        if (qore_ir_walk_stack_reserve_reached()) {
+            return true;
+        }
+        return exprMayBeNothingAtRuntime(op->getExp());
+    }
+    if (auto* op = dynamic_cast<const QoreRegexExtractOperatorNode*>(node)) {
+        if (qore_ir_walk_stack_reserve_reached()) {
+            return true;
+        }
+        return exprMayBeNothingAtRuntime(op->getExp());
     }
     return false;
 }
