@@ -1916,6 +1916,12 @@ public class AbstractDataProvider inherits Logger::LoggerWrapper, Qore::Serializ
             registerExpressionImplementation() (qore#9497)
         */
         static hash<auto> extra_expression_implementations = {};
+
+        #! The operators of evalPlainComparison(), by the names that it takes
+        const PlainComparisonOps = {
+            DP_SEARCH_OP_EQ: DP_SEARCH_OP_EQ, DP_SEARCH_OP_NE: DP_SEARCH_OP_NE, DP_SEARCH_OP_LT: DP_SEARCH_OP_LT,
+            DP_SEARCH_OP_LE: DP_SEARCH_OP_LE, DP_SEARCH_OP_GT: DP_SEARCH_OP_GT, DP_SEARCH_OP_GE: DP_SEARCH_OP_GE,
+        };
     }
 
     public {
@@ -7627,6 +7633,21 @@ if (provider.supportsRequestObservation()) {
         @return see evalGenericCondition()
     */
     static *bool evalConditionPart(hash<auto> rec, auto cond, *hash<auto> tc) {
+        # most conditions compare a field with a constant or with another field: they need no other step, unless the
+        # application replaces the operator
+        if (cond instanceof hash<DataProviderExpression> && cond.args.size() == 2
+            && cond.exp.typeCode() == NT_STRING && cond.exp.isEncodingValid()) {
+            *string op = PlainComparisonOps{cond.exp};
+            if (op) {
+                auto arg0 = cond.args[0];
+                auto arg1 = cond.args[1];
+                if ((arg0.typeCode() != NT_HASH || arg0 instanceof hash<DataProviderFieldReference>)
+                    && (arg1.typeCode() != NT_HASH || arg1 instanceof hash<DataProviderFieldReference>)
+                    && !get_app_registry("dp-custom-expressions"){cond.exp}) {
+                    return AbstractDataProvider::evalPlainComparison(op, rec, arg0, arg1, tc);
+                }
+            }
+        }
         dp_check_condition(cond);
         tc = dp_condition_context(tc);
         if (cond instanceof hash<DataProviderExpression>) {
@@ -7650,6 +7671,38 @@ if (provider.supportsRequestObservation()) {
             return;
         }
         return rv ? True : False;
+    }
+
+    #! Evaluates a comparison whose operands are fields or constants as a condition
+    /** The result is the one of dp_cond_eq() and dp_cond_order(), which evaluate every other comparison.
+
+        @param op one of the operators in PlainComparisonOps
+        @param rec the record
+        @param arg0 the first operand: a field reference, or a value that is not a hash
+        @param arg1 the second operand, as \a arg0
+        @param tc the evaluation context
+
+        @return see evalGenericCondition()
+    */
+    private static *bool evalPlainComparison(string op, hash<auto> rec, auto arg0, auto arg1, *hash<auto> tc) {
+        auto a = arg0.typeCode() == NT_HASH ? AbstractDataProvider::evalGenericExpressionValue(rec, arg0, tc) : arg0;
+        auto b = arg1.typeCode() == NT_HASH ? AbstractDataProvider::evalGenericExpressionValue(rec, arg1, tc) : arg1;
+        if (!exists a || !exists b || a === NULL || b === NULL) {
+            switch (op) {
+                # "no value" that is written asks if the other value is missing
+                case DP_SEARCH_OP_EQ: return dp_eq3(a, b, dp_is_missing(arg0) || dp_is_missing(arg1));
+                case DP_SEARCH_OP_NE: return dp_not3(dp_eq3(a, b, dp_is_missing(arg0) || dp_is_missing(arg1)));
+            }
+            return;
+        }
+        switch (op) {
+            case DP_SEARCH_OP_EQ: return dp_eq(a, b);
+            case DP_SEARCH_OP_NE: return !dp_eq(a, b);
+            case DP_SEARCH_OP_LT: return dp_lt(a, b);
+            case DP_SEARCH_OP_LE: return dp_le(a, b);
+            case DP_SEARCH_OP_GT: return dp_gt(a, b);
+        }
+        return dp_ge(a, b);
     }
 
     #! Evaluates "and" and "or": the first argument with the deciding result ends the evaluation, not an unknown one

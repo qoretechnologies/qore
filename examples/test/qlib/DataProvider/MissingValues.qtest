@@ -116,6 +116,12 @@ public class MissingValuesTest inherits QUnit::Test {
         const Compare = (DP_SEARCH_OP_EQ, DP_SEARCH_OP_NE, DP_SEARCH_OP_LT, DP_SEARCH_OP_LE, DP_SEARCH_OP_GT,
             DP_SEARCH_OP_GE);
 
+        #! The other names of the comparisons
+        const Aliases = {
+            DP_SEARCH_OP_EQ: "eq", DP_SEARCH_OP_NE: "ne", DP_SEARCH_OP_LT: "lt", DP_SEARCH_OP_LE: "le",
+            DP_SEARCH_OP_GT: "gt", DP_SEARCH_OP_GE: "ge",
+        };
+
         #! The comparisons that compare the type as well
         const Strict = (DP_OP_ABSOLUTE_EQ, DP_OP_ABSOLUTE_NE);
 
@@ -132,6 +138,8 @@ public class MissingValuesTest inherits QUnit::Test {
     constructor() : QUnit::Test("MissingValuesTest", "1.0", \ARGV) {
         addTestCase("truth tables", \truthTables());
         addTestCase("comparisons with a missing value", \comparisons());
+        addTestCase("comparisons of plain operands", \plainComparisons());
+        addTestCase("a replaced comparison", \replacedComparison());
         addTestCase("a missing value is not 0, False or empty text", \notFalseOrEmpty());
         addTestCase("written no value", \writtenNoValue());
         addTestCase("nullif() with a missing value", \nullIf());
@@ -246,6 +254,211 @@ public class MissingValuesTest inherits QUnit::Test {
         # the result of a condition that is compared can be unknown
         checkDpql("U", "(@n == 5) == false");
         checkDpql("T", "(@five == 6) == false");
+    }
+
+    #! Returns the result of a condition, or the error with its text, without the name of the operator
+    private static string outcome(hash<auto> rec, auto cond, bool as_value) {
+        try {
+            if (as_value) {
+                # below an expression that is evaluated for its value, the record must have the field
+                auto rv = AbstractDataProvider::evalGenericExpressionValue(rec, op(DP_FUNC_COALESCE, (cond, "none")));
+                return sprintf("%s %y", rv.type(), rv);
+            }
+            return tri(AbstractDataProvider::evalGenericCondition(rec, cond));
+        } catch (hash<ExceptionInfo> ex) {
+            return sprintf("%s: %s", ex.err, ex.desc);
+        }
+    }
+
+    #! A comparison of fields and constants gives what the same code gives by the other name of the operator
+    /** The comparisons are evaluated in a shorter way by their own names only, so the other names give the results,
+        the errors and the texts of the general way.  Below an expression that is evaluated for its value, the shorter
+        way is taken only below "not", "and" and "or".
+    */
+    plainComparisons() {
+        string latin = convert_encoding("\u00e4b", "ISO-8859-1");
+        list<auto> values = (
+            NOTHING, NULL, False, True, 0, 5, -1, 4503599627370497, 9223372036854775807, 0.0, 0.1, 5.0,
+            9223372036854775807.0, 0n, 5n, 0.1n, 9223372036854775807n, "", "0", "5", "abc", "ABC", "\u00e4b",
+            latin, force_encoding(latin, "UTF-8"),
+            1970-01-01Z, 2026-12-29T10:11:12.123456+01:00, 2026-12-29T09:11:12.123456Z, 5D, PT5S, (), (5,), ("5", NULL),
+            {}, {"k": 5}, binary(), <35>,
+        );
+        hash<DataProviderFieldReference> a({"field": "a"});
+        hash<DataProviderFieldReference> b({"field": "b"});
+        int results = 0;
+        foreach hash<auto> i in (Aliases.pairIterator()) {
+            list<string> differences = ();
+            # how often each result occurs, so that equal results are not only equal errors
+            hash<string, int> pairs = {"T": 0, "F": 0, "U": 0, "error": 0};
+            foreach auto x in (values) {
+                int xn = $#;
+                foreach auto y in (values) {
+                    int yn = $#;
+                    hash<auto> rec = {"a": x, "b": y};
+                    foreach list<auto> args in (((a, b), (a, y), (x, b), (x, y))) {
+                        string plain = MissingValuesTest::outcome(rec, op(i.key, args), False);
+                        string general = MissingValuesTest::outcome(rec, op(i.value, args), False);
+                        ++results;
+                        ++pairs{pairs.hasKey(plain) ? plain : "error"};
+                        if (plain != general) {
+                            push differences, sprintf("values %d and %d, operands %y: %s, not %s", xn, yn, args, plain,
+                                general);
+                        }
+                    }
+                }
+            }
+            assertEq((), differences, i.key + ": pairs of values");
+            foreach string result in (("T", "F", "U")) {
+                assertGt(0, pairs{result}, sprintf("%s: pairs with the result %s", i.key, result));
+            }
+
+            # fields that the record does not have, and paths into a hash and into a value that is not a hash
+            differences = ();
+            hash<auto> rec = {"h": {"k": 5, "none": NOTHING}, "t": "text", "five": 5, "null": NULL};
+            list<auto> fields = map <DataProviderFieldReference>{"field": $1},
+                ("absent", "h.k", "h.none", "h.absent", "h.k.deeper", "t.k", "null.k", "absent.k", "five", "h");
+            foreach auto x in (fields) {
+                foreach auto y in (fields + (5, "text", NOTHING, NULL)) {
+                    foreach list<auto> args in (((x, y), (y, x))) {
+                        foreach bool as_value in ((False, True)) {
+                            hash<string, hash<DataProviderExpression>> conds = {
+                                "plain": op(i.key, args),
+                                "general": op(i.value, args),
+                            };
+                            # alone, and below "not", "and" and "or"
+                            list<string> plain = ();
+                            list<string> general = ();
+                            foreach hash<auto> c in (conds.pairIterator()) {
+                                list<auto> forms = (
+                                    c.value,
+                                    op(DP_SEARCH_OP_NOT, (c.value,)),
+                                    op(DP_OP_AND, (DataProvider::parseDpqlExpression("@five == 5"), c.value)),
+                                    op(DP_OP_OR, (c.value, DataProvider::parseDpqlExpression("@five == 6"))),
+                                );
+                                list<string> out = map MissingValuesTest::outcome(rec, $1, as_value), forms;
+                                results += out.size();
+                                if (c.key == "plain") {
+                                    plain = out;
+                                    map ++pairs.error, out, $1 =~ /^[A-Z-]+: /;
+                                } else {
+                                    general = out;
+                                }
+                            }
+                            if (plain != general) {
+                                push differences, sprintf("%y, for its value: %y: %y, not %y", args, as_value, plain,
+                                    general);
+                            }
+                        }
+                    }
+                }
+            }
+            assertEq((), differences, i.key + ": fields and paths");
+            assertGt(0, pairs.error, i.key + ": errors");
+
+            # as the condition on the items of a list: one with every value, where an equal and another item are always
+            # found, and one with a single item
+            hash<string, int> found = {"T": 0, "F": 0};
+            foreach hash<auto> items in (({"l": map ("a": $1), values}, {"l": ({"a": 5},)})) {
+                int items_no = $#;
+                foreach auto y in (values) {
+                    hash<string, string> out = map {$1: MissingValuesTest::outcome(items, op(DP_OP_ANY,
+                        (op($1, (a, y)), <DataProviderFieldReference>{"field": "l"})), False)}, (i.key, i.value);
+                    results += 2;
+                    assertEq(out{i.value}, out{i.key}, sprintf("any item %s value %d, list %d", i.key, $#, items_no));
+                    if (found.hasKey(out{i.key})) {
+                        ++found{out{i.key}};
+                    }
+                }
+            }
+            assertGt(0, found.T, i.key + ": found in the list");
+            assertGt(0, found.F, i.key + ": not found in the list");
+        }
+        # 6 operators: 37 x 37 pairs in 4 forms; 10 x 14 pairs in 2 orders, 2 ways and 4 forms, by both names; 37 values
+        # for 2 lists, by both names
+        assertEq(37, values.size());
+        assertEq(6 * (37 * 37 * 4 + 10 * 14 * 2 * 2 * 4 * 2 + 37 * 2 * 2), results);
+        # without a record, a field that is not there is an error, not a missing value
+        string error = MissingValuesTest::outcome({"b": 1}, op(DP_SEARCH_OP_EQ, (a, 1)), True);
+        assertTrue(error.equalPartial("INVALID-OPERATION: "), error);
+        assertEq("U", MissingValuesTest::outcome({"b": 1}, op(DP_SEARCH_OP_EQ, (a, 1)), False));
+        # "in" does not find a missing value for a null in the list; another part of the condition does
+        foreach hash<auto> rec in (({"v": 5}, {"v": NULL}, {"v": NOTHING})) {
+            checkDpql("T", "@v in (5) || @v == null", rec);
+            checkDpql($# ? "U" : "T", "@v in (5, null)", rec);
+        }
+        check("T", {"other": 1}, DataProvider::parseDpqlExpression("@v in (5) || @v == null"), "in, or no field");
+        checkDpql("F", "@v in (5) || @v == null", {"v": 0});
+        checkDpql("U", "@v in (5, null)", {"v": 0});
+    }
+
+    #! A comparison that the application replaces is called at once, and no more when the replacement is removed
+    replacedComparison() {
+        *hash<auto> custom = get_app_registry("dp-custom-expressions");
+        on_exit set_app_registry("dp-custom-expressions", custom);
+        foreach string name in (Compare) {
+            hash<DataProviderExpression> cond = op(name, (<DataProviderFieldReference>{"field": "a"}, 5));
+            hash<DataProviderExpression> other = op(name, (<DataProviderFieldReference>{"field": "a"},
+                <DataProviderFieldReference>{"field": "b"}));
+            hash<auto> rec = {"a": 5, "b": 5};
+            string before = MissingValuesTest::outcome(rec, cond, False);
+            assertEq(inlist(name, (DP_SEARCH_OP_EQ, DP_SEARCH_OP_LE, DP_SEARCH_OP_GE)) ? "T" : "F", before, name);
+            int calls = 0;
+            # the opposite of the module's own result
+            hash<auto> own = AbstractDataProvider::GenericExpressionImplementations{name};
+            hash<auto> impl = {
+                "exp": own."exp",
+                "impl": auto sub (hash<auto> r, hash<DataProviderExpression> exp, *hash<auto> tc) {
+                    ++calls;
+                    return before == "F";
+                },
+            };
+            set_app_registry("dp-custom-expressions", (custom ?? {}) + {name: impl});
+            assertEq(Not{before}, MissingValuesTest::outcome(rec, cond, False), name + ", replaced");
+            assertEq(1, calls, name + ", replaced: calls");
+            assertEq(Not{before}, MissingValuesTest::outcome(rec, other, False), name + ", replaced, two fields");
+            assertEq(2, calls, name + ", replaced: calls for two fields");
+            # a missing value never gets to the code that is registered
+            assertEq("U", MissingValuesTest::outcome({"a": NULL}, cond, False), name + ", replaced, missing");
+            assertEq(2, calls, name + ", replaced: calls for a missing value");
+            set_app_registry("dp-custom-expressions", custom);
+            assertEq(before, MissingValuesTest::outcome(rec, cond, False), name + ", not replaced any more");
+            assertEq(2, calls, name + ", not replaced any more: calls");
+
+            # as the condition on the items of a list, and as an operand
+            calls = 0;
+            bool answer = False;
+            hash<auto> answers = {
+                "exp": own."exp",
+                "impl": auto sub (hash<auto> r, hash<DataProviderExpression> exp, *hash<auto> tc) {
+                    ++calls;
+                    return answer;
+                },
+            };
+            hash<auto> list_rec = {"a": 5, "l": ({"a": 5}, {"a": NULL}, {"a": 4}, {"a": 6})};
+            hash<DataProviderExpression> item = op(DP_OP_ANY, (cond, <DataProviderFieldReference>{"field": "l"}));
+            hash<DataProviderExpression> operand = op(DP_OP_ABSOLUTE_EQ, (cond, True));
+            string own_operand = MissingValuesTest::outcome(list_rec, operand, False);
+            assertEq(before, own_operand, name + ", operand");
+            assertEq("T", MissingValuesTest::outcome(list_rec, item, False), name + ", any");
+            assertEq(0, calls, name + ", any: calls before it is replaced");
+            set_app_registry("dp-custom-expressions", (custom ?? {}) + {name: answers});
+            # called for each item with a value until one is accepted
+            assertEq("F", MissingValuesTest::outcome(list_rec, item, False), name + ", any, replaced: False");
+            assertEq(3, calls, name + ", any, replaced: calls for False");
+            assertEq("F", MissingValuesTest::outcome(list_rec, operand, False), name + ", operand, replaced: False");
+            assertEq(4, calls, name + ", operand, replaced: calls for False");
+            answer = True;
+            assertEq("T", MissingValuesTest::outcome(list_rec, item, False), name + ", any, replaced: True");
+            assertEq(5, calls, name + ", any, replaced: calls for True");
+            assertEq("T", MissingValuesTest::outcome(list_rec, operand, False), name + ", operand, replaced: True");
+            assertEq(6, calls, name + ", operand, replaced: calls for True");
+            set_app_registry("dp-custom-expressions", custom);
+            assertEq("T", MissingValuesTest::outcome(list_rec, item, False), name + ", any, not replaced any more");
+            assertEq(before, MissingValuesTest::outcome(list_rec, operand, False),
+                name + ", operand, not replaced any more");
+            assertEq(6, calls, name + ", any and operand, not replaced any more: calls");
+        }
     }
 
     #! The conditions of issue 10434, in expressions and in hashes of fields
