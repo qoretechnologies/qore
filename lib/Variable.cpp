@@ -1059,6 +1059,10 @@ void LValueHelper::writeWeakPathChanges(const AbstractQoreNode* leaf) {
 
 void LValueHelper::constructionFailed() noexcept {
     releaseWeakWrite();
+    vl.del();
+    if (cold_flags & ColdPendingRelease) {
+        releasePending();
+    }
     ref_pgms.release(nullptr);
 }
 
@@ -4047,26 +4051,66 @@ void LValueHelper::holdWeakLock(AbstractQoreNode* n) {
 }
 
 #ifdef DEBUG
-//! the number of QoreWeakReadGuard objects of the thread that hold the lock
-static thread_local unsigned weak_read_locks = 0;
-
 bool qore_thread_holds_weak_write() noexcept {
-    return weak_read_locks || !weak_write_table.empty();
+    return qore_weak_lock_depth;
 }
 #endif
+
+thread_local constinit unsigned qore_weak_lock_depth = 0;
+
+namespace {
+//! a release handed over to the end of the lock (see qore_weak_defer_release())
+struct WeakDeferredRelease {
+    //! with a weak reference of the entry
+    RObject* obj;
+    int fast;
+    bool closure_var;
+    bool real;
+};
+}
+
+//! the releases that the thread makes when it no longer holds the lock
+static thread_local std::vector<WeakDeferredRelease> weak_deferred_releases;
+
+bool qore_weak_defer_release(RObject* obj, bool closure_var, bool real, int fast) noexcept {
+    assert(qore_weak_lock_depth);
+    try {
+        weak_deferred_releases.push_back({obj, fast, closure_var, real});
+    } catch (std::bad_alloc&) {
+        return false;
+    }
+    obj->tRef();
+    return true;
+}
+
+//! makes the releases handed over while the thread held the lock, in their order
+static __attribute__((cold, noinline)) void weak_make_deferred_releases(ExceptionSink* xsink) {
+    assert(!qore_weak_lock_depth);
+    // a release can run code that hands over others, which are made when that code releases the lock
+    std::vector<WeakDeferredRelease> l;
+    l.swap(weak_deferred_releases);
+    for (const WeakDeferredRelease& i : l) {
+        if (i.closure_var) {
+            static_cast<ClosureVarValue*>(i.obj)->derefSlow(xsink, i.real, i.fast);
+        } else {
+            static_cast<qore_object_private*>(i.obj)->customDerefSlow(xsink, i.real, i.fast);
+        }
+        i.obj->tDeref();
+    }
+}
 
 void qore_weak_read_lock() {
     qore_weak_write_lock().lock();
-#ifdef DEBUG
-    ++weak_read_locks;
-#endif
+    ++qore_weak_lock_depth;
 }
 
 void qore_weak_read_unlock() noexcept {
-#ifdef DEBUG
-    --weak_read_locks;
-#endif
+    --qore_weak_lock_depth;
     qore_weak_write_lock().unlock();
+    if (!qore_weak_lock_depth && !weak_deferred_releases.empty()) [[unlikely]] {
+        ExceptionSink xsink;
+        weak_make_deferred_releases(&xsink);
+    }
 }
 
 void LValueHelper::lockWeakWrite() {
@@ -4076,6 +4120,7 @@ void LValueHelper::lockWeakWrite() {
     // the lock is recursive: a path that goes from one container changed through a weak reference on to another one
     // holds it already
     m.lock();
+    ++qore_weak_lock_depth;
     weak_write_table.emplace_back(this, &m);
     cold_flags |= ColdWeakWriteLocked;
 }
@@ -4140,10 +4185,15 @@ void LValueHelper::releaseWeakWriteLocked() noexcept {
             QoreWeakWriteLock* m = weak_write_table[i].second;
             // a pair of pointers is moved without an exception
             weak_write_table.erase(weak_write_table.begin() + i);
+            --qore_weak_lock_depth;
             m->unlock();
         }
     }
     cold_flags &= ~ColdWeakWriteLocked;
+    if (!qore_weak_lock_depth && !weak_deferred_releases.empty()) {
+        // made after the helper's other locks
+        initPending();
+    }
 }
 
 bool LValueHelper::releaseOwnWeakLocks(AbstractQoreNode* n) {
@@ -4241,12 +4291,12 @@ QoreHashNode* LValueHelper::getWeakRemovalHash() {
 void LValueHelper::copyOnWriteNode(AbstractQoreNode* current_value, QoreWeakSourceHold* hold) {
     // another thread can change a list or a hash that a weak reference designates through the reference while it is
     // copied, with the lock of these changes only; nothing is released with that lock held (qore#9701)
-    std::unique_lock<QoreWeakWriteLock> weak_lock;
+    std::optional<QoreWeakReadGuard> weak_lock;
     // the number of saved values after the second copy was saved, or 0 without one
     size_t second_copy = 0;
     if (qore_weak_container_holders.load(std::memory_order_relaxed)
             && qore_weak_designated_container(current_value)) [[unlikely]] {
-        weak_lock = std::unique_lock<QoreWeakWriteLock>(qore_weak_write_lock());
+        weak_lock.emplace(true);
         // the write of a member that is checked before it is committed changes a copy (see bindRegisteredWrite()): what
         // the copy shares with this node must stay shared, as a container held by the copy only is changed in place,
         // and a weak reference to it would see the change before the check.  Another thread can replace the elements of
@@ -4405,6 +4455,9 @@ __attribute__((cold, noinline)) void LValueHelper::releasePending() {
         }
         delete pending_values;
         pending_values = nullptr;
+    }
+    if (!qore_weak_lock_depth && !weak_deferred_releases.empty()) {
+        weak_make_deferred_releases(vl.xsink);
     }
     cold_flags &= ~ColdPendingRelease;
 }
@@ -11474,6 +11527,9 @@ void ClosureVarValue::deref(ExceptionSink* xsink, bool real) {
 }
 
 void ClosureVarValue::derefSlow(ExceptionSink* xsink, bool real, int fast) {
+    if (qore_weak_lock_depth && qore_weak_defer_release(this, true, real, fast)) [[unlikely]] {
+        return;
+    }
     // Keep the variable ALLOCATED for the duration of the call, as qore_object_private::customDeref() does for an
     // object, and drain the DGC OOM retry list afterwards if an earlier dereference queued entries on it
     // (qore#9057, qore#9629).  This dereference has already released its own reference, and a scan started here holds

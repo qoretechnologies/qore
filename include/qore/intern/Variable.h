@@ -1688,7 +1688,8 @@ private:
         //! an entry was added to vivified (qore#7882: tested with ColdRegisteredWrite in one instruction)
         ColdVivified = 32,
         //! the helper keeps values for lack of memory (pending_release, pending_values), which are valid only with
-        //! this bit; released after the locks (qore#8081)
+        //! this bit; released after the locks (qore#8081); set as well if a release was handed over to the end of the lock
+        //! of lockWeakWrite() (qore_weak_defer_release())
         ColdPendingRelease = 64,
         //! registered_cell is set: the write of a variable that a registered closure captured (qore#7937)
         ColdRegisteredCell = 128,

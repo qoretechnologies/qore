@@ -7248,6 +7248,9 @@ void qore_object_private::customDeref(ExceptionSink* xsink, bool real) {
 }
 
 void qore_object_private::customDerefSlow(ExceptionSink* xsink, bool real, int fast) {
+    if (qore_weak_lock_depth && qore_weak_defer_release(this, false, real, fast)) [[unlikely]] {
+        return;
+    }
     // Keep this object ALLOCATED for the duration of the call, and if an earlier dereference queued objects on the
     // DGC OOM retry list, drain it once this dereference finishes releasing all locks, helpers, and its weak
     // reference (qore#9057, qore#9629).

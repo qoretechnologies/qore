@@ -1201,6 +1201,28 @@ private:
 DLLLOCAL QORE_INTERN_NOINLINE __attribute__((cold)) void qore_weak_read_lock();
 DLLLOCAL QORE_INTERN_NOINLINE __attribute__((cold)) void qore_weak_read_unlock() noexcept;
 
+//! how often the calling thread holds the lock of the changes through weak references (qore_weak_write_lock())
+DLLLOCAL extern thread_local constinit unsigned qore_weak_lock_depth;
+
+class RObject;
+
+//! hands the release of a reference to an object or a captured variable over to the end of the lock of the changes
+//! through weak references, which the calling thread holds (qore_weak_lock_depth): the release can wait for the locks of
+//! other objects, scan and run a destructor, and every thread that reads a designated container waits for the lock
+/** Called on the paths of the release that have something to decide (qore_object_private::customDerefSlow(),
+    ClosureVarValue::derefSlow()).  The release goes on where it was, as if the thread had been interrupted there: a lvalue
+    helper makes it after its own locks, and the end of a QoreWeakReadGuard at once.
+
+    @param obj the object or the variable, kept allocated until then
+    @param closure_var true for a ClosureVarValue, false for a qore_object_private
+    @param real see RObject::tryFastDeref()
+    @param fast the result of RObject::tryFastDeref()
+
+    @return false if there is no memory to note it: the caller makes the release
+*/
+DLLLOCAL __attribute__((cold)) bool qore_weak_defer_release(RObject* obj, bool closure_var, bool real,
+        int fast) noexcept;
+
 //! keeps the changes that other threads make through weak references out of a list or hash while a new value is made
 //! from it: the lock of these changes is held if a weak reference designates the container (qore#9670)
 /** Such a change is made in place, whatever holds the container, so a reference to it does not keep it as it is, while
@@ -1208,8 +1230,9 @@ DLLLOCAL QORE_INTERN_NOINLINE __attribute__((cold)) void qore_weak_read_unlock()
     the container that it took before: a container that nothing designates then is not designated while another holds it
     (see QoreWeakSourceWord), so it needs no lock.
 
-    No code that can run Qore code, release the last reference to a value or take the lock of a variable or an object
-    runs while the guard exists: the values are referenced or copied only.
+    No code that can run Qore code or take the lock of a variable or an object runs while the guard exists: the values
+    are referenced or copied only.  A reference to an object that is given up meanwhile is released when the lock is
+    (qore_weak_defer_release()).
 */
 class QoreWeakReadGuard {
 public:
