@@ -66891,6 +66891,15 @@ static QoreValue f_dbg_registered_write_wait_hook(const QoreListNode* params, Ru
     return QoreValue();
 }
 
+//! Sets the code that the next write of the calling thread through a weak reference into a registered graph runs just
+//! before it compares the contents and makes the change (qore#9670)
+static QoreValue f_dbg_registered_write_commit_hook(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    const ResolvedCallReferenceNode* hook = get_param_value(params, 0).get<const ResolvedCallReferenceNode>();
+    qore_dbg_set_registered_write_commit_hook(hook ? hook->refRefSelf() : nullptr);
+    return QoreValue();
+}
+
 //! Makes the host marking walks of the thread ignore whether an object was created in a detached call (qore#7882)
 static QoreValue f_dbg_registration_ignore_created_detached(const QoreListNode* params, RuntimeConfig& rc,
         ExceptionSink* xsink) {
@@ -69331,6 +69340,8 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, nothingTypeInfo, 2, objectTypeInfo, QORE_PARAM_NO_ARG, "o", codeTypeInfo,
         QORE_PARAM_NO_ARG, "c");
     qns.addBuiltinVariant("dbg_registered_write_wait_hook", f_dbg_registered_write_wait_hook, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 1, codeOrNothingTypeInfo, QORE_PARAM_NO_ARG, "hook");
+    qns.addBuiltinVariant("dbg_registered_write_commit_hook", f_dbg_registered_write_commit_hook, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo, 1, codeOrNothingTypeInfo, QORE_PARAM_NO_ARG, "hook");
     qns.addBuiltinVariant("dbg_registration_ignore_created_detached", f_dbg_registration_ignore_created_detached,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1, boolTypeInfo, QORE_PARAM_NO_ARG, "ignore");

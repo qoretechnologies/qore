@@ -2032,6 +2032,8 @@ public:
             //! true for a copy made by weakRegisteredTarget(), which is always applied; a recorded copy is applied only
             //! if the copy of its parent still holds it when the parent is applied (reached)
             bool root;
+            //! the commits of changes of the original when the copy was made (weak_registered_commits())
+            uint16_t commits;
             //! set when the copy of the parent of a recorded copy is applied and holds it
             bool reached = false;
         };
@@ -2056,6 +2058,10 @@ public:
     //! Commits the copies of weak_registered, with the lvalue's locks held: marks the graph of each copy, and applies
     //! the changes to the originals only if all of them are marked (qore#8936); raises no C++ exception
     DLLLOCAL __attribute__((cold)) void commitWeakRegistered() noexcept;
+
+    //! Returns true if another change of an original of weak_registered was committed after its copy was made; called
+    //! with the lock of the changes through weak references held
+    DLLLOCAL __attribute__((cold)) bool weakRegisteredChanged() const noexcept;
 
     //! Marks the graphs of the root copies of weak_registered for commitWeakRegistered(); returns -1 with the exception
     //! raised if one cannot be marked in full

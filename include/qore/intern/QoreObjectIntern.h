@@ -934,6 +934,11 @@ DLLLOCAL bool qore_dbg_registration_walk_busy_now(bool private_data);
 DLLLOCAL void qore_dbg_set_registered_write_wait_hook(ResolvedCallReferenceNode* hook);
 //! Runs the code set with qore_dbg_set_registered_write_wait_hook(), if any, once (DEBUG builds; qore#7882)
 DLLLOCAL void qore_dbg_run_registered_write_wait_hook(ExceptionSink* xsink);
+//! Sets the code that a write through a weak reference into a registered graph runs after the graph of the change has
+//! been marked and before the change is compared and made, with the locks of the lvalue held (DEBUG builds; qore#9670)
+DLLLOCAL void qore_dbg_set_registered_write_commit_hook(ResolvedCallReferenceNode* hook);
+//! Runs the code set with qore_dbg_set_registered_write_commit_hook(), if any, once (DEBUG builds; qore#9670)
+DLLLOCAL void qore_dbg_run_registered_write_commit_hook(ExceptionSink* xsink);
 //! Makes the host marking walks of the thread ignore qore_object_private::created_detached, so that a test shows that
 //! the condition decides on its own (DEBUG builds; qore#7882)
 DLLLOCAL void qore_dbg_set_ignore_created_detached(bool ignore);

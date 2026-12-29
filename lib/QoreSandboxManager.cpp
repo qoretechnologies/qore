@@ -12815,23 +12815,43 @@ thread_local bool qore_dbg_registration_walk_busy = false;
 //! the code that the next lvalue write of a registered object of the thread runs while it waits, see
 //! qore_dbg_set_registered_write_wait_hook()
 thread_local ResolvedCallReferenceNode* qore_dbg_registered_write_wait_hook = nullptr;
+//! see qore_dbg_set_registered_write_commit_hook()
+thread_local ResolvedCallReferenceNode* qore_dbg_registered_write_commit_hook = nullptr;
+
+//! sets a hook, which owns \a hook
+void qore_dbg_set_write_hook(ResolvedCallReferenceNode*& var, ResolvedCallReferenceNode* hook) {
+    if (var) {
+        ExceptionSink xsink;
+        var->deref(&xsink);
+        xsink.clear();
+    }
+    var = hook;
+}
+
+//! runs a hook once
+void qore_dbg_run_write_hook(ResolvedCallReferenceNode*& var, ExceptionSink* xsink) {
+    if (var) {
+        ReferenceHolder<ResolvedCallReferenceNode> hook(var, xsink);
+        var = nullptr;
+        hook->execValue(nullptr, xsink).discard(xsink);
+    }
+}
 }
 
 void qore_dbg_set_registered_write_wait_hook(ResolvedCallReferenceNode* hook) {
-    if (qore_dbg_registered_write_wait_hook) {
-        ExceptionSink xsink;
-        qore_dbg_registered_write_wait_hook->deref(&xsink);
-        xsink.clear();
-    }
-    qore_dbg_registered_write_wait_hook = hook;
+    qore_dbg_set_write_hook(qore_dbg_registered_write_wait_hook, hook);
 }
 
 void qore_dbg_run_registered_write_wait_hook(ExceptionSink* xsink) {
-    if (qore_dbg_registered_write_wait_hook) {
-        ReferenceHolder<ResolvedCallReferenceNode> hook(qore_dbg_registered_write_wait_hook, xsink);
-        qore_dbg_registered_write_wait_hook = nullptr;
-        hook->execValue(nullptr, xsink).discard(xsink);
-    }
+    qore_dbg_run_write_hook(qore_dbg_registered_write_wait_hook, xsink);
+}
+
+void qore_dbg_set_registered_write_commit_hook(ResolvedCallReferenceNode* hook) {
+    qore_dbg_set_write_hook(qore_dbg_registered_write_commit_hook, hook);
+}
+
+void qore_dbg_run_registered_write_commit_hook(ExceptionSink* xsink) {
+    qore_dbg_run_write_hook(qore_dbg_registered_write_commit_hook, xsink);
 }
 
 void qore_dbg_set_registration_walk_busy_once() {

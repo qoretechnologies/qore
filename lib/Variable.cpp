@@ -3197,6 +3197,29 @@ LValueHelper::WeakRegisteredWrite* LValueHelper::weakRegistered() const noexcept
     return nullptr;
 }
 
+namespace {
+//! the count of the commits of changes made through weak references to the list or hash \a n of a registered graph
+//! (see LValueHelper::commitWeakRegistered()): a commit that waited with the lvalue's lock released tells by it that
+//! another change of one of its originals was committed meanwhile
+uint16_t weak_registered_commits(const AbstractQoreNode* n) {
+    if (n->getType() == NT_LIST) {
+        return qore_list_private::weakCommits(*static_cast<const QoreListNode*>(n));
+    }
+    assert(n->getType() == NT_HASH);
+    return qore_hash_private::weakCommits(*static_cast<const QoreHashNode*>(n));
+}
+
+//! counts a commit of a change made through weak references to the list or hash \a n of a registered graph
+void weak_registered_note_commit(const AbstractQoreNode* n) {
+    if (n->getType() == NT_LIST) {
+        qore_list_private::noteWeakCommit(*static_cast<const QoreListNode*>(n));
+    } else {
+        assert(n->getType() == NT_HASH);
+        qore_hash_private::noteWeakCommit(*static_cast<const QoreHashNode*>(n));
+    }
+}
+}
+
 AbstractQoreNode* LValueHelper::weakRegisteredTarget(AbstractQoreNode* n) {
     // the reference of the lock is held with the helper's other weak locks, whatever the write does
     holdWeakLock(n);
@@ -3233,11 +3256,13 @@ AbstractQoreNode* LValueHelper::weakRegisteredTarget(AbstractQoreNode* n) {
     // room for the entry first, so that nothing fails after the copy is held
     weakRegistered()->entries.reserve(weakRegistered()->entries.size() + 1);
     AbstractQoreNode* copy;
+    uint16_t commits;
     {
         // the lock of the changes through weak references for the time of the copy: another thread can commit a change
         // of the original meanwhile (see commitWeakRegistered(), qore#9701)
         QoreWeakReadGuard guard(true);
         copy = n->realCopy();
+        commits = weak_registered_commits(n);
     }
     // pinned, as the original is: its holders count it as needing a scan whatever it holds (qore#7318)
     qore_weak_target_pin(QoreValue(copy));
@@ -3245,7 +3270,7 @@ AbstractQoreNode* LValueHelper::weakRegisteredTarget(AbstractQoreNode* n) {
     holdWeakLock(copy);
     // the entry holds a reference to the original of its own, released after the locks
     n->ref();
-    weakRegistered()->entries.push_back({n, copy, true});
+    weakRegistered()->entries.push_back({n, copy, true, commits});
     return copy;
 }
 
@@ -3264,30 +3289,7 @@ bool LValueHelper::reserveWeakRegisteredCopy(const AbstractQoreNode* n) {
 void LValueHelper::noteWeakRegisteredCopy(AbstractQoreNode* orig, AbstractQoreNode* copy) noexcept {
     assert(weakRegistered()->entries.capacity() > weakRegistered()->entries.size());
     orig->ref();
-    weakRegistered()->entries.push_back({orig, copy, false});
-}
-
-namespace {
-//! the count of the commits of changes made through weak references to the list or hash \a n of a registered graph
-//! (see LValueHelper::commitWeakRegistered()): a commit that waited with the lvalue's lock released tells by it that
-//! another change of one of its originals was committed meanwhile
-uint16_t weak_registered_commits(const AbstractQoreNode* n) {
-    if (n->getType() == NT_LIST) {
-        return qore_list_private::weakCommits(*static_cast<const QoreListNode*>(n));
-    }
-    assert(n->getType() == NT_HASH);
-    return qore_hash_private::weakCommits(*static_cast<const QoreHashNode*>(n));
-}
-
-//! counts a commit of a change made through weak references to the list or hash \a n of a registered graph
-void weak_registered_note_commit(const AbstractQoreNode* n) {
-    if (n->getType() == NT_LIST) {
-        qore_list_private::noteWeakCommit(*static_cast<const QoreListNode*>(n));
-    } else {
-        assert(n->getType() == NT_HASH);
-        qore_hash_private::noteWeakCommit(*static_cast<const QoreHashNode*>(n));
-    }
-}
+    weakRegistered()->entries.push_back({orig, copy, false, weak_registered_commits(orig)});
 }
 
 int LValueHelper::markWeakRegisteredCopies() noexcept {
@@ -3306,9 +3308,6 @@ int LValueHelper::markWeakRegisteredCopies() noexcept {
                 walk->acceptWeakTargetsOfOriginal(QoreValue(e.orig), true);
             }
         }
-        // the commit counts of the originals, compared after a wait
-        std::vector<uint16_t> commits;
-        commits.reserve(w.entries.size());
         int rv = 0;
         QoreRegisteredWaitBound bound;
         for (;;) {
@@ -3339,10 +3338,6 @@ int LValueHelper::markWeakRegisteredCopies() noexcept {
                 rv = -1;
                 break;
             }
-            commits.clear();
-            for (const WeakRegisteredWrite::Entry& e : w.entries) {
-                commits.push_back(weak_registered_commits(e.orig));
-            }
             // an lvalue holds the write lock of its container (see setAndLock()), which is taken again after the wait
             // no thread waits while it holds the lock of the changes through weak references (lockWeakWrite())
             releaseWeakWrite();
@@ -3366,12 +3361,11 @@ int LValueHelper::markWeakRegisteredCopies() noexcept {
             // a change of an original committed meanwhile (through the same lvalue, whose lock the thread released, or
             // through another weak reference to it): the change, computed from the contents that it had before, is
             // refused, as it is not computed again
-            bool changed = false;
-            for (size_t i = 0; i < w.entries.size(); ++i) {
-                if (weak_registered_commits(w.entries[i].orig) != commits[i]) {
-                    changed = true;
-                    break;
-                }
+            // (tested again when it is committed)
+            bool changed;
+            {
+                QoreWeakReadGuard guard(true);
+                changed = weakRegisteredChanged();
             }
             if (changed) {
                 vl.xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "cannot %s: the change was not made: changed "
@@ -3390,6 +3384,15 @@ int LValueHelper::markWeakRegisteredCopies() noexcept {
     }
 }
 
+bool LValueHelper::weakRegisteredChanged() const noexcept {
+    for (const WeakRegisteredWrite::Entry& e : weakRegistered()->entries) {
+        if (weak_registered_commits(e.orig) != e.commits) {
+            return true;
+        }
+    }
+    return false;
+}
+
 void LValueHelper::commitWeakRegistered() noexcept {
     WeakRegisteredWrite& w = *weakRegistered();
     // the whole graph of each copy is marked first: the objects of the original are registered, and those that the
@@ -3400,8 +3403,9 @@ void LValueHelper::commitWeakRegistered() noexcept {
         return;
     }
     // each original is read and changed with the lock of the changes through weak references held, so that a thread
-    // that reads it with the lock sees no change in part (qore_weak_designated_snapshot(), qore#9701); the lock is
-    // released between two originals, so that other threads do not wait for the whole graph
+    // that reads it with the lock sees no change in part (qore_weak_designated_snapshot(), qore#9701); it is held from
+    // the test for another change until the last original of the path is changed, so that no other change is lost
+    // (qore#9670)
     assert(!(cold_flags & ColdWeakWriteLocked));
     size_t room = 0;
     for (const WeakRegisteredWrite::Entry& e : w.entries) {
@@ -3446,13 +3450,26 @@ void LValueHelper::commitWeakRegistered() noexcept {
         }
         return false;
     };
+#ifdef DEBUG
+    // a test runs code here: another thread that changes an original through another weak reference
+    {
+        ExceptionSink hxs;
+        qore_dbg_run_registered_write_commit_hook(&hxs);
+        hxs.clear();
+    }
+#endif
+    bool changed;
     try {
+        QoreWeakReadGuard guard(true);
+        changed = weakRegisteredChanged();
         for (WeakRegisteredWrite::Entry& e : w.entries) {
+            if (changed) {
+                break;
+            }
             // a recorded copy that the copy of its parent no longer holds is not part of the change
             if (!e.root && !e.reached) {
                 continue;
             }
-            QoreWeakReadGuard guard(true);
             // the room again, as another thread can have committed a change of the original since it was made
             w.released.reserve(w.released.size() + (e.orig->getType() == NT_LIST
                 ? static_cast<const QoreListNode*>(e.orig)->size()
@@ -3480,6 +3497,13 @@ void LValueHelper::commitWeakRegistered() noexcept {
         // lack of memory (a key that a hash did not hold could not be added) ends the process
         // (ExceptionSink::outOfMemory()), so no change applied in part can be observed
         vl.xsink->outOfMemory();
+        return;
+    }
+    if (changed) {
+        vl.xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "cannot change a list or a hash of a registered graph "
+            "through a weak reference: the change was not made: changed meanwhile: another change of the list or the "
+            "hash was made after this one was computed from the contents that it had before; writers of the same list "
+            "or hash of a registered graph must be serialized");
     }
 }
 
@@ -6075,6 +6099,7 @@ void LValueHelper::finishRegisteredWrite() {
     // (fails closed; the objects that the walk marked stay marked)
     // this runs in the destructor: an allocation failure refuses the change (fails closed) and raises no C++ exception
     std::string desc;
+    std::optional<QoreWeakReadGuard> commit_guard;
     bool ok;
     try {
         if (rw.governed) {
@@ -6095,7 +6120,13 @@ void LValueHelper::finishRegisteredWrite() {
         }
         // a change through a weak reference to a list or a hash of the value that was made after the write copied it
         // would be lost (qore#9052)
+        // The lock of these changes is held from here until the member holds the new value, so that none is made
+        // between the test and the store (qore#9670); nothing is released meanwhile
+        if (ok && rw.copies) {
+            commit_guard.emplace(true);
+        }
         if (ok && ownerCopiesChanged(rw.copies)) {
+            commit_guard.reset();
             ok = false;
             rw.governed_raised = true;
             vl.xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "cannot change member '%s' of an object of class "
@@ -6445,6 +6476,7 @@ void LValueHelper::finishRegisteredCellWrite() {
     // first, and the change is made only if it can be marked in full (fails closed).  This runs in the destructor: an
     // allocation failure refuses the change and raises no C++ exception
     std::string desc;
+    std::optional<QoreWeakReadGuard> commit_guard;
     bool ok;
     try {
         if (rw.governed && rw.raised) {
@@ -6460,8 +6492,12 @@ void LValueHelper::finishRegisteredCellWrite() {
         } else {
             ok = !markRegisteredCellWrite(rw);
         }
-        // as for a member (qore#9052)
+        // as for a member (qore#9052, qore#9670)
+        if (ok && rw.copies) {
+            commit_guard.emplace(true);
+        }
         if (ok && ownerCopiesChanged(rw.copies)) {
+            commit_guard.reset();
             ok = false;
             rw.raised = true;
             vl.xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "cannot change the variable '%s' that a closure "

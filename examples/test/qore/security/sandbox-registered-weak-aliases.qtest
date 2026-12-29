@@ -686,6 +686,20 @@ string sub pair_own_object() {
         assertEq(1, fn{"get"}().m, "the other change is kept");
         assertFalse(fn{"get"}().hasKey("k2"), "the change is not made");
 
+        # another change of the hash through another weak reference, whose lock this thread does not hold, just before the
+        # change is made, without any wait: it is refused as well, as the contents are compared and changed in one step
+        # (qore#9670)
+        hash<auto> w2 := fn{"get"}();
+        call_function("dbg_registered_write_commit_hook", sub () { runInThread(sub () { w2.m = 3; }); });
+        on_exit call_function("dbg_registered_write_commit_hook");
+        assertThrows("SANDBOX-REGISTRATION-ERROR", "changed meanwhile", sub () { w.k6 = 6; });
+        assertEq(3, fn{"get"}().m, "commit: the other change is kept");
+        assertFalse(fn{"get"}().hasKey("k6"), "commit: the change is not made");
+        # the refused write can be made again
+        w.k6 = 6;
+        assertEq(6, fn{"get"}().k6);
+        w.m = 1;
+
         # a weak reference held by a member of an object: the object's lock is released while the thread waits (the
         # other thread writes through the same member), and taken again
         HostBox holder_box();
