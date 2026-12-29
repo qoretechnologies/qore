@@ -1018,6 +1018,19 @@ public:
         }
     }
 
+    //! scrubs the text for the code running on the thread, with a bound for the texts and keys that are read
+    /** @param bytes the bytes that can still be read; they are taken before a text or key is read, once for each way
+        that leads to it.  If they do not suffice, nothing more of the value is read (clearExhausted())
+    */
+    DLLLOCAL explicit QoreHostPathScrub(size_t* bytes) : bytes(bytes) {
+    }
+
+    //! returns true if the bytes did not suffice for the last value, whose result must not be used; another value can
+    //! be scrubbed then with the bytes that are left
+    DLLLOCAL bool clearExhausted() {
+        return std::exchange(exhausted, false);
+    }
+
     QoreHostPathScrub(const QoreHostPathScrub&) = delete;
     QoreHostPathScrub& operator=(const QoreHostPathScrub&) = delete;
 
@@ -1050,6 +1063,9 @@ public:
             case NT_STRING: {
                 // a short string can be held inline in the value, with no QoreStringNode behind it (#7038)
                 QoreStringValueHelper in(v);
+                if (!take(in->size())) {
+                    return QoreValue();
+                }
                 QoreStringNode* str = scrub(**in);
                 if (str) {
                     changed = true;
@@ -1083,6 +1099,23 @@ private:
     ReferenceHolder<QoreSandboxManager> sm{nullptr};
     //! the receiving code's temporary directory, folded, or empty
     std::string tmp;
+    //! the bytes that can still be read, or nullptr if there is no bound
+    size_t* bytes = nullptr;
+    //! true if the bytes did not suffice
+    bool exhausted = false;
+
+    //! takes the bytes of a text or key, and returns false if they do not suffice
+    DLLLOCAL bool take(size_t n) {
+        if (!bytes) {
+            return true;
+        }
+        if (exhausted || n > *bytes) {
+            exhausted = true;
+            return false;
+        }
+        *bytes -= n;
+        return true;
+    }
 
     //! true if the folded path is the receiving code's own
     DLLLOCAL bool isOwn(const std::string& folded) {
@@ -1268,6 +1301,9 @@ private:
         for (size_t i = 0, e = l.size(); i < e; ++i) {
             bool ch = false;
             ValueHolder v(scrubValue(l.retrieveEntry(i), depth + 1, ch), nullptr);
+            if (exhausted) {
+                return QoreValue();
+            }
             if (!ch) {
                 if (rv) {
                     rv->push(l.retrieveEntry(i).refSelf(), nullptr);
@@ -1322,6 +1358,9 @@ private:
             while (hi.next()) {
                 items.emplace_back();
                 HashItem& item = items.back();
+                if (!take(strlen(hi.getKey()))) {
+                    return QoreValue();
+                }
                 {
                     QoreString k(hi.getKey());
                     SimpleRefHolder<QoreStringNode> sk(scrub(k));
@@ -1331,6 +1370,9 @@ private:
                     }
                 }
                 item.value = scrubValue(hi.get(), depth + 1, item.value_changed);
+                if (exhausted) {
+                    return QoreValue();
+                }
                 if (item.value_changed) {
                     any = true;
                 }
@@ -1377,6 +1419,27 @@ static constexpr unsigned QORE_ORIGIN_MAX_DEPTH = 64;
 //! the callback of an origin capability is given
 static constexpr size_t QORE_ORIGIN_MAX_ELEMENTS = 10000;
 
+//! The greatest number of bytes that are copied or scrubbed for the callback of an origin capability, in the values of
+//! an exception with those chained to it: the keys of a hash that is copied, and the texts and keys that are scrubbed
+static constexpr size_t QORE_ORIGIN_MAX_BYTES = 1000000;
+
+//! What can still be done for the values of an exception, with those chained to it
+struct QoreOriginBudget {
+    //! the elements of lists and hashes that can still be visited
+    size_t elements = QORE_ORIGIN_MAX_ELEMENTS;
+    //! the bytes of keys and texts that can still be copied or scrubbed
+    size_t bytes = QORE_ORIGIN_MAX_BYTES;
+
+    //! takes \a n from \a left, and returns false without taking anything if it does not suffice
+    DLLLOCAL static bool take(size_t& left, size_t n) {
+        if (n > left) {
+            return false;
+        }
+        left -= n;
+        return true;
+    }
+};
+
 //! Returns \a v without the values that could run code of a restricted Program
 /** Every object, every code value, and a value of a type that is not known here (or one that is nested too deeply)
     become NOTHING.  Reading a member of an object of a restricted Program, calling a method of it (also one with the
@@ -1387,25 +1450,24 @@ static constexpr size_t QORE_ORIGIN_MAX_ELEMENTS = 10000;
     each time, as whoever reads the value visits it each time: a list that has the same list twice at each level has
     few elements in memory and 2^depth to read, and restricted code can throw one.  So the work here is bounded, and so
     is that of a callback that reads the value it is given, and the answer does not depend on how the value is shared.
-    Texts and binary values are not copied, whatever their size.
+    Texts and binary values are not copied, whatever their size.  A hash has its own copy of each of its keys, so the
+    bytes of the keys are counted before a hash is copied, in the same way: also once for each way to it.
 
     @param v the value
     @param depth the depth of the value
-    @param left the elements that can still be visited; no further element is visited if they do not suffice
-    @param too_large set to true if they did not: the value returned is incomplete, and the whole value is to be
+    @param budget what can still be visited and copied; nothing more is if it does not suffice
+    @param too_large set to true if it did not: the value returned is incomplete, and the whole value is to be
     withheld
     @param changed set to true if the value returned is a new one; otherwise NOTHING is returned and \a v is kept
 */
-static QoreValue qore_without_restricted_code(const QoreValue& v, unsigned depth, size_t& left, bool& too_large,
-        bool& changed) {
+static QoreValue qore_without_restricted_code(const QoreValue& v, unsigned depth, QoreOriginBudget& budget,
+        bool& too_large, bool& changed) {
     // takes the elements of a list or hash
-    auto take = [&left, &too_large] (size_t n) {
-        if (n > left) {
+    auto take = [&budget, &too_large] (size_t n) {
+        if (!QoreOriginBudget::take(budget.elements, n)) {
             too_large = true;
-            return false;
         }
-        left -= n;
-        return true;
+        return !too_large;
     };
     auto withhold = [&changed] () {
         changed = true;
@@ -1434,7 +1496,7 @@ static QoreValue qore_without_restricted_code(const QoreValue& v, unsigned depth
             ConstListIterator i(l);
             while (i.next()) {
                 bool elem_changed = false;
-                ValueHolder n(qore_without_restricted_code(i.getValue(), depth + 1, left, too_large,
+                ValueHolder n(qore_without_restricted_code(i.getValue(), depth + 1, budget, too_large,
                     elem_changed), nullptr);
                 if (too_large) {
                     return QoreValue();
@@ -1470,7 +1532,7 @@ static QoreValue qore_without_restricted_code(const QoreValue& v, unsigned depth
             ConstHashIterator i(h);
             while (i.next()) {
                 bool elem_changed = false;
-                ValueHolder n(qore_without_restricted_code(i.get(), depth + 1, left, too_large,
+                ValueHolder n(qore_without_restricted_code(i.get(), depth + 1, budget, too_large,
                     elem_changed), nullptr);
                 if (too_large) {
                     return QoreValue();
@@ -1479,6 +1541,14 @@ static QoreValue qore_without_restricted_code(const QoreValue& v, unsigned depth
                     continue;
                 }
                 if (!rv) {
+                    // the copy has keys of its own
+                    ConstHashIterator k(h);
+                    while (k.next()) {
+                        if (!QoreOriginBudget::take(budget.bytes, strlen(k.getKey()))) {
+                            too_large = true;
+                            return QoreValue();
+                        }
+                    }
                     // a hash of auto values, which takes NOTHING whatever the type of the hash
                     rv = new QoreHashNode(autoTypeInfo);
                     ConstHashIterator c(h);
@@ -1507,32 +1577,46 @@ QoreHashNode* QoreException::makeExceptionObjectForOrigin() const {
     // the locations do not depend on the code running on the thread: only the code that they are in counts
     QoreCallStackLocationView view(QoreCallStackLocationView::TrustedCode);
     ReferenceHolder<QoreHashNode> rv(makeExceptionObjectImpl<false>(0, &view), nullptr);
-    // the values are those that a catch block gets here (without the paths of the host, for example)
-    ReferenceHolder<QoreHashNode> values(makeExceptionObject(), nullptr);
-    QoreHashNode* to = *rv;
-    const QoreHashNode* from = *values;
+    // the paths of the host are scrubbed where a catch block gets them scrubbed (see makeExceptionObjectImpl()): a host
+    // Program that restricted code calls can use its capability, and its errors can have values of its caller
+    const bool scrubs = runtime_no_external_info() && !qore_running_code_is_library();
     // for all values of the exception and of those chained to it together
-    size_t left = QORE_ORIGIN_MAX_ELEMENTS;
-    while (to && from) {
+    QoreOriginBudget budget;
+    QoreHostPathScrub scrub(&budget.bytes);
+    QoreHashNode* to = *rv;
+    const QoreException* from = this;
+    while (to) {
+        assert(from);
         qore_hash_private* ph = qore_hash_private::get(*to);
-        for (const char* key : {"err", "desc", "arg"}) {
-            QoreValue v = from->getKeyValue(key);
+        const bool scrub_text = scrubs && from->host_origin;
+        auto give = [&budget, &scrub, ph, scrub_text] (const char* key, const QoreValue& v) {
             bool changed = false;
             bool too_large = false;
-            ValueHolder n(qore_without_restricted_code(v, 0, left, too_large, changed), nullptr);
+            // the elements are counted first, so that no value is scrubbed that is not given
+            ValueHolder n(qore_without_restricted_code(v, 0, budget, too_large, changed), nullptr);
             // nothing is returned for a value that is too large
             assert(!too_large || !n);
             if (!too_large && !changed) {
                 n = v.refSelf();
             }
+            if (scrub_text) {
+                bool scrubbed = false;
+                ValueHolder s(scrub.scrubValue(*n, 0, scrubbed), nullptr);
+                if (scrub.clearExhausted()) {
+                    n = QoreValue();
+                } else if (scrubbed) {
+                    n = s.release();
+                }
+            }
             // releases the value given if memory cannot be allocated
             ph->setKeyValueIntern(key, n.release());
-        }
-        QoreValue next_to = to->getKeyValue("next");
-        QoreValue next_from = from->getKeyValue("next");
-        assert(next_to.getType() == next_from.getType());
-        to = next_to.getType() == NT_HASH ? next_to.get<QoreHashNode>() : nullptr;
-        from = next_from.getType() == NT_HASH ? next_from.get<const QoreHashNode>() : nullptr;
+        };
+        give("err", from->err);
+        give("desc", from->desc);
+        give("arg", from->arg);
+        QoreValue next = to->getKeyValue("next");
+        to = next.getType() == NT_HASH ? next.get<QoreHashNode>() : nullptr;
+        from = from->next;
     }
     return rv.release();
 }

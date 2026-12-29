@@ -486,6 +486,30 @@ hash<auto> sub askTogether(code cap, list<auto> sizes) {
     return askLarge(cap, {'desc': flat(sizes[0], 'list'), 'arg': (flat(sizes[1], 'hash'),)},
         {'arg': flat(sizes[2], 'list')});
 }
+# a list with the same hash size times, which has one key of len bytes
+auto sub keyed(int size, int len, bool obj) {
+    hash<auto> h{strmul('k', len)} = obj ? new Evil() : 1;
+    return map h, xrange(size);
+}
+hash<auto> sub askKeys(code cap, list<auto> desc, list<auto> arg, list<auto> chained) {
+    return askLarge(cap, {'desc': keyed(desc[0], desc[1], desc[2]), 'arg': keyed(arg[0], arg[1], arg[2])},
+        {'arg': keyed(chained[0], chained[1], chained[2])});
+}
+# whether the error is still the one that was thrown after the capability was called for it
+hash<auto> sub askUnchanged(code cap, int size, string kind) {
+    Evil e();
+    auto arg = flat(size, kind);
+    if (kind == 'hash') {
+        hash<auto!> h = {'obj': e};
+        arg = h + arg;
+    } else {
+        list<auto!> l = (e,);
+        arg = l + arg;
+    }
+    hash<auto> r = HostApi::askWithCode(cap, sub () { throw 'E', 'd', arg; });
+    return {'answer': r.answer.arg, 'same': r.seen.arg == arg, 'size': r.seen.arg.size(),
+        'obj': (kind == 'hash' ? r.seen.arg.obj : r.seen.arg.first()) == e, 'text': (r.seen.err, r.seen.desc)};
+}
 auto sub closureCaller(code c) { return HostApi::askWith(c); }
 code sub getCode() { return auto sub (hash<ExceptionInfo> ex) { return ex; }; }
 ";
@@ -545,6 +569,8 @@ code sub getCode() { return auto sub (hash<ExceptionInfo> ex) { return ex; }; }
         addTestCase("the callback runs no code of restricted Programs", \noRestrictedCodeTest());
         addTestCase("a value that is small in memory and large to read is left out", \sharedValueTest());
         addTestCase("the elements of all values of an error are bounded together", \elementBoundTest());
+        addTestCase("the keys of the hashes that are copied are bounded", \keyBoundTest());
+        addTestCase("the work to leave the paths of the host out of an error is bounded", \scrubbedTest());
         addTestCase("an error in a class that another Program imported has the place of the class", \importedTest());
         set_return_value(main());
     }
@@ -1139,10 +1165,163 @@ string sub ask() {
                 assertEq(i.given, (a.desc, a.arg, a.next.arg), sprintf("%s: %y", l, i.sizes));
             }
         });
-        # the values are those of the error, and it is not changed
+        # the values are those of the error, and it is not changed, whether they are given or not
         Program p = makeProgram("restricted.q", Modes.firstValue(), call_function(getKinds().firstValue()));
-        assertEq((map $1, xrange(Max)), p.callFunction("askFlat", makeOrigin(\origin_info()), "arg", Max,
-            "list").answer.arg);
+        *code info = makeOrigin(\origin_info());
+        assertEq((map $1, xrange(Max)), p.callFunction("askFlat", info, "arg", Max, "list").answer.arg);
+        foreach string kind in ("list", "hash") {
+            # one more element is an object, which is left out of what is given
+            foreach int size in (Max - 1, Max) {
+                hash<auto> h = p.callFunction("askUnchanged", info, size, kind);
+                string l = sprintf("%s %d", kind, size);
+                assertEq(size == Max ? NOTHING : Max, h.answer ? h.answer.size() : NOTHING, l);
+                assertEq((True, size + 1, True, ("E", "d")), (h.same, h.size, h.obj, h.text), l);
+            }
+        }
+    }
+
+    #! INVARIANT: the keys of the hashes that are copied are bounded, for all values together
+    /** A hash is copied if something in it is left out, and the copy has keys of its own
+    */
+    keyBoundTest() {
+        *code counts = makeOrigin(\origin_counts());
+        eachProgram(sub (Program p, string l) {
+            foreach hash<auto> i in (
+                # number of the hashes, length of the key, and if the hash has an object
+                {"desc": (5000, 200, True), "given": (10000, NOTHING, NOTHING)},
+                # it is left out after 4,975 of its hashes, so that the small ones after it can be given
+                {"desc": (5000, 201, True), "given": (NOTHING, 2, 2)},
+                {"desc": (1, 1000000, True), "given": (2, 2, NOTHING)},
+                {"desc": (1, 1000001, True), "given": (NOTHING, 2, 2)},
+                # the hashes are not copied
+                {"desc": (4000, 100000, False), "given": (8000, 2, 2)},
+                # together with the values after it, and a smaller one is given after one that is not
+                {"desc": (100, 6000, True), "arg": (100, 3999, True), "next": (1, 100, True), "given": (200, 200, 2)},
+                {"desc": (100, 6000, True), "arg": (100, 4000, True), "next": (1, 1, True),
+                    "given": (200, 200, NOTHING)},
+                {"desc": (1, 600000, True), "arg": (1, 400001, True), "next": (1, 400000, True),
+                    "given": (2, NOTHING, 2)},
+            ) {
+                hash<auto> r = p.callFunction("askKeys", counts, i.desc, i.arg ?? (1, 1, False),
+                    i.next ?? (1, 1, True));
+                assertEq(i.given, (r.answer.desc, r.answer.arg, r.answer.next.arg), sprintf("%s: %y", l, i));
+                assertEq((), r.ran, l + ": the code that ran");
+            }
+        });
+    }
+
+    #! INVARIANT: where the paths of the host are left out of an error, the elements are counted before they are read
+    /** The code of a host Program that restricted code calls is not restricted itself, so it can call its capability,
+        and gets its errors as the restricted code would (\c PO_NO_EXTERNAL_INFO).  Its catch block takes no error
+        here, so that only the capability reads it
+    */
+    scrubbedTest() {
+        const string Path = "/opt/host-only/config.yaml";
+        const string Host = "%modern
+our *code cap;
+*int sub count_all(auto v) {
+    switch (v.typeCode()) {
+        case NT_NOTHING: return;
+        case NT_HASH: return v.size() + ((foldl $1 + $2, (map count_all($1) ?? 0, v.iterator())) ?? 0);
+        case NT_LIST: return v.size() + ((foldl $1 + $2, (map count_all($1) ?? 0, v)) ?? 0);
+    }
+    return 0;
+}
+hash<auto> sub info(hash<ExceptionInfo> ex) {
+    return {'err': ex.err, 'desc': ex.desc, 'arg': ex.arg, 'next': ex.next.desc};
+}
+hash<auto> sub counts(hash<ExceptionInfo> ex) {
+    return {'desc': ex.desc.typeCode() == NT_STRING ? ex.desc.size() : NOTHING, 'arg': count_all(ex.arg)};
+}
+%ifdef HAVE_SANDBOX_EXCEPTION_ORIGIN_CALL
+sub make(bool count) { cap = SandboxManager::createExceptionOriginCall(count ? \\counts() : \\info()); }
+%endif
+auto sub ask(string desc, auto arg) {
+    try { throw 'HOST-ERR', desc, arg; } catch () { return cap(); }
+}
+auto sub caught(string desc, auto arg) {
+    try { throw 'HOST-ERR', desc, arg; } catch (hash<ExceptionInfo> ex) { return info(ex); }
+}
+auto sub askChained(string desc, auto arg) {
+    try {
+        # an error on the way out is chained to the first one
+        on_error throw 'HOST-ERR', 'then ' + desc;
+        throw 'HOST-ERR', desc, arg;
+    } catch () { return cap(); }
+}
+";
+        const string Borrower = "%modern
+our Program host;
+sub lend(Program p) { host = p; }
+auto sub ask(string how, string desc, auto arg) { return host.callFunction(how, desc, arg); }
+";
+        foreach hash<auto> m in (Modes.pairIterator()) {
+            Program host(PO_NEW_STYLE);
+            host.setExecMode(m.value);
+            host.parse(Host, "host.q");
+            Program borrower(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO);
+            borrower.setExecMode(m.value);
+            borrower.parse(Borrower, "borrower.q");
+            borrower.callFunction("lend", host);
+            string l = m.key + ": ";
+
+            # the callback gets what the catch block gets: paths in texts, in keys and at any depth, without objects
+            host.callFunction("make", False);
+            hash<auto> arg = {"file": Path, "list": (1, {"deep": "at " + Path}), Path: 1, "n": 5};
+            hash<auto> expected = {"err": "HOST-ERR", "desc": "cannot read config.yaml",
+                "arg": {"file": "config.yaml", "list": (1, {"deep": "at config.yaml"}), "config.yaml": 1, "n": 5},
+                "next": NOTHING};
+            string desc = "cannot read " + Path;
+            assertEq(expected, borrower.callFunction("ask", "caught", desc, arg), l + "premise: the catch block");
+            assertEq(expected, borrower.callFunction("ask", "ask", desc, arg), l + "the callback");
+            assertEq(expected + {"arg": (NOTHING, "config.yaml")},
+                borrower.callFunction("ask", "ask", desc, (new HostValue(), Path)), l + "an object");
+            hash<auto> plain = {"text": "no path", "list": (1, 2)};
+            assertEq(plain, borrower.callFunction("ask", "ask", desc, plain).arg, l + "nothing to leave out");
+            # control: called by trusted code, nothing is scrubbed
+            assertEq({"err": "HOST-ERR", "desc": desc, "arg": arg, "next": NOTHING},
+                host.callFunction("ask", desc, arg), l + "control");
+            # an error chained to it
+            hash<auto> chained = borrower.callFunction("ask", "askChained", desc, arg);
+            assertEq(expected{"desc", "arg"}, chained{"desc", "arg"}, l + "chained");
+            assertEq("then cannot read config.yaml", chained.next, l + "chained");
+
+            # the elements are those of the value as it is: what is nested deeper than what is scrubbed is counted too
+            host.callFunction("make", True);
+            auto deep = map $1, xrange(10001);
+            for (int i = 0; i < 40; ++i) {
+                deep = (deep,);
+            }
+            assertEq({"desc": 1, "arg": NOTHING}, borrower.callFunction("ask", "ask", "d", deep), l + "deep");
+            # each level has two elements, and twice those of the level below
+            auto shared = Path;
+            for (int i = 0; i < 20; ++i) {
+                shared = i % 2 ? {"a": shared, "b": shared} : (shared, shared);
+            }
+            assertEq({"desc": 1, "arg": NOTHING}, borrower.callFunction("ask", "ask", "d", shared), l + "shared");
+
+            # the bytes of the texts and keys that are read, once for each way: first the 8 of
+            # "err", then those of "desc"
+            foreach hash<auto> i in (
+                {"desc": 1, "size": 100, "len": 9990, "given": (1, 100)},
+                {"desc": 992, "size": 100, "len": 9990, "given": (992, 100)},
+                {"desc": 993, "size": 100, "len": 9990, "given": (993, NOTHING)},
+                {"desc": 999992, "size": 0, "len": 0, "given": (999992, 0)},
+                {"desc": 999993, "size": 1, "len": 10, "given": (NOTHING, 1)},
+            ) {
+                string text = strmul("x", i.len);
+                hash<auto> h = borrower.callFunction("ask", "ask", strmul("d", i.desc), (map text, xrange(i.size)));
+                assertEq(i.given, (h.desc, h.arg), sprintf("%s%y", l, i));
+            }
+            foreach int len in (99999, 100000) {
+                hash<auto> h{strmul("k", len)} = 1;
+                assertEq(len == 99999 ? 20 : NOTHING,
+                    borrower.callFunction("ask", "ask", "d", (map h, xrange(10))).arg, sprintf("%s%d", l, len));
+            }
+            # control: texts are not read for trusted code
+            string text = strmul("x", 1000000);
+            assertEq({"desc": 1000000, "arg": 5}, host.callFunction("ask", text, (map text, xrange(5))), l);
+        }
     }
 
     #! INVARIANT: code of a restricted Program has no place, also in a class that a trusted Program imported
