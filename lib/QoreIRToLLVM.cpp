@@ -2678,10 +2678,20 @@ void QoreIRToLLVM::declareRuntimeHelpers(llvm::Module& module) {
             llvm::FunctionType::get(i64_type, {i64_type, ptr_type}, false));
     module.getOrInsertFunction("qore_rt_make_string",
             llvm::FunctionType::get(i64_type, {ptr_type}, false));
-    module.getOrInsertFunction("qore_rt_make_string_len",
-            llvm::FunctionType::get(i64_type, {ptr_type, i64_type}, false));
-    module.getOrInsertFunction("qore_rt_make_ascii_string_len",
-            llvm::FunctionType::get(i64_type, {ptr_type, i64_type}, false));
+    // Dynamic images must reach the runtime identity check even under eager binding on an older
+    // library. The matching runtime always provides these helpers. A static link needs strong references.
+    auto allocation_helper = [&](const char* name, llvm::FunctionType* type) {
+        auto helper = module.getOrInsertFunction(name, type);
+        if (aot_mode && !qore_aot_compile_static_link()) {
+            llvm::cast<llvm::Function>(helper.getCallee())->setLinkage(llvm::GlobalValue::ExternalWeakLinkage);
+        }
+    };
+    auto* literal_type = llvm::FunctionType::get(i64_type, {ptr_type, i64_type, ptr_type}, false);
+    allocation_helper("qore_rt_make_string_len_v2", literal_type);
+    allocation_helper("qore_rt_make_ascii_string_len_v2", literal_type);
+    auto* conversion_type = llvm::FunctionType::get(i64_type, {i64_type, ptr_type}, false);
+    allocation_helper("qore_rt_int_to_string_v2", conversion_type);
+    allocation_helper("qore_rt_to_string_v2", conversion_type);
     module.getOrInsertFunction("qore_rt_catch_exception",
             llvm::FunctionType::get(i64_type, {ptr_type}, false));
     module.getOrInsertFunction("qore_rt_catch_end",
@@ -18806,6 +18816,31 @@ llvm::Value* QoreIRToLLVM::emitAOTStringExpression(const BatchCalleeInfo& info,
 
     std::vector<llvm::Value*> values(expression.nodes.size(), nullptr);
     std::vector<uint8_t> owned_values;
+    llvm::Function* llvm_func = builder->GetInsertBlock()->getParent();
+    llvm::BasicBlock* failed = nullptr;
+    llvm::BasicBlock* release = nullptr;
+    llvm::Value* previous_part = nullptr;
+    // On failure release the parts already made in reverse order, then all owned hash lookups.
+    // The caller checks the sink after the expression.
+    auto check_part = [&](llvm::Value* part) {
+        auto* next = llvm::BasicBlock::Create(ctx, "part.ready", llvm_func);
+        if (!failed) {
+            failed = release = llvm::BasicBlock::Create(ctx, "parts.failed", llvm_func);
+        } else {
+            auto* drop = llvm::BasicBlock::Create(ctx, "part.release", llvm_func);
+            llvm::IRBuilderBase::InsertPointGuard guard(*builder);
+            builder->SetInsertPoint(drop);
+            auto decref = module.getOrInsertFunction("qore_rt_decref",
+                llvm::FunctionType::get(void_type, {i64_type, ptr_type}, false));
+            builder->CreateCall(decref, {previous_part, xsink_arg});
+            builder->CreateBr(release);
+            release = drop;
+        }
+        builder->CreateCondBr(builder->CreateICmpEQ(part, llvm::ConstantInt::get(i64_type, VAL_NOTHING)),
+            release, next, llvm::MDBuilder(ctx).createBranchWeights(1, 2000));
+        previous_part = part;
+        builder->SetInsertPoint(next);
+    };
     for (size_t i = 0; i < expression.nodes.size(); ++i) {
         const auto& node = expression.nodes[i];
         switch (node.kind) {
@@ -18817,11 +18852,12 @@ llvm::Value* QoreIRToLLVM::emitAOTStringExpression(const BatchCalleeInfo& info,
                 llvm::Value* data = builder->CreateGlobalString(node.string_constant);
                 // a constant that is ASCII text is made with its ASCII prefix known (qore#6625)
                 auto helper = module.getOrInsertFunction(QoreIRConstant::isAsciiText(node.string_constant)
-                    ? "qore_rt_make_ascii_string_len" : "qore_rt_make_string_len",
-                    llvm::FunctionType::get(i64_type, {ptr_type, i64_type}, false));
+                    ? "qore_rt_make_ascii_string_len_v2" : "qore_rt_make_string_len_v2",
+                    llvm::FunctionType::get(i64_type, {ptr_type, i64_type, ptr_type}, false));
                 values[i] = builder->CreateCall(helper,
                     {data, llvm::ConstantInt::get(i64_type,
-                        node.string_constant.size())});
+                        node.string_constant.size()), xsink_arg});
+                check_part(values[i]);
                 owned_values.push_back(static_cast<uint8_t>(i));
                 break;
             }
@@ -18829,9 +18865,10 @@ llvm::Value* QoreIRToLLVM::emitAOTStringExpression(const BatchCalleeInfo& info,
                 values[i] = llvm::ConstantInt::get(i64_type, node.int_constant);
                 break;
             case AOTStringExpressionNodeKind::IntToString: {
-                auto helper = module.getOrInsertFunction("qore_rt_int_to_string",
-                    llvm::FunctionType::get(i64_type, {i64_type}, false));
-                values[i] = builder->CreateCall(helper, {values[node.lhs]});
+                auto helper = module.getOrInsertFunction("qore_rt_int_to_string_v2",
+                    llvm::FunctionType::get(i64_type, {i64_type, ptr_type}, false));
+                values[i] = builder->CreateCall(helper, {values[node.lhs], xsink_arg});
+                check_part(values[i]);
                 owned_values.push_back(static_cast<uint8_t>(i));
                 break;
             }
@@ -18848,7 +18885,6 @@ llvm::Value* QoreIRToLLVM::emitAOTStringExpression(const BatchCalleeInfo& info,
         }
     }
 
-    llvm::Function* llvm_func = builder->GetInsertBlock()->getParent();
     llvm::Value* args = allocCallArray(llvm_func, parts.size());
     for (size_t i = 0; i < parts.size(); ++i) {
         llvm::Value* slot = builder->CreateGEP(i64_type, args,
@@ -18986,6 +19022,27 @@ llvm::Value* QoreIRToLLVM::emitAOTStringExpression(const BatchCalleeInfo& info,
         for (uint8_t index : owned_values) {
             builder->CreateCall(decref, {values[index], xsink_arg});
         }
+    }
+    if (failed) {
+        auto* resume = llvm::BasicBlock::Create(ctx, "parts.done", llvm_func);
+        auto* success = builder->GetInsertBlock();
+        builder->CreateBr(resume);
+        builder->SetInsertPoint(failed);
+        if (!borrow_hash_values) {
+            auto decref = module.getOrInsertFunction("qore_rt_decref",
+                llvm::FunctionType::get(void_type, {i64_type, ptr_type}, false));
+            for (auto* value : hash_values) {
+                if (value) {
+                    builder->CreateCall(decref, {value, xsink_arg});
+                }
+            }
+        }
+        builder->CreateBr(resume);
+        builder->SetInsertPoint(resume);
+        auto* phi = builder->CreatePHI(result->getType(), 2);
+        phi->addIncoming(result, success);
+        phi->addIncoming(llvm::ConstantInt::get(result->getType(), measure || search ? 0 : VAL_NOTHING), failed);
+        result = phi;
     }
     if (fallback_bb) {
         llvm::BasicBlock* assigned_bb = builder->GetInsertBlock();
@@ -19640,9 +19697,9 @@ llvm::Value* QoreIRToLLVM::emitAOTStringOp(const BatchCalleeInfo& info,
             if (info.return_kind != BatchCalleeReturnKind::Boxed) {
                 return nullptr;
             }
-            auto helper = module.getOrInsertFunction("qore_rt_int_to_string",
-                llvm::FunctionType::get(i64_type, {i64_type}, false));
-            return builder->CreateCall(helper, {base});
+            auto helper = module.getOrInsertFunction("qore_rt_int_to_string_v2",
+                llvm::FunctionType::get(i64_type, {i64_type, ptr_type}, false));
+            return builder->CreateCall(helper, {base, xsink_arg});
         }
         default:
             return nullptr;
@@ -30008,18 +30065,20 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                     && val->getType() == i64_type
                     && !nanboxed_values.count(inst->operands[0].id)) {
                 auto helper = module.getOrInsertFunction(
-                    "qore_rt_int_to_string",
-                    llvm::FunctionType::get(i64_type, {i64_type}, false));
-                result = builder->CreateCall(helper, {val});
+                    "qore_rt_int_to_string_v2",
+                    llvm::FunctionType::get(i64_type, {i64_type, ptr_type}, false));
+                result = builder->CreateCall(helper, {val, xsink_arg});
             } else {
                 llvm::Value* val_boxed = boxValue(
                     val, inst->operands[0].id);
                 auto helper = module.getOrInsertFunction(
-                    "qore_rt_to_string",
+                    "qore_rt_to_string_v2",
                     llvm::FunctionType::get(
-                        i64_type, {i64_type}, false));
-                result = builder->CreateCall(helper, {val_boxed});
+                        i64_type, {i64_type, ptr_type}, false));
+                result = builder->CreateCall(helper, {val_boxed, xsink_arg});
             }
+            emitExceptionBranch(module, llvm_func, inst, false,
+                builder->CreateICmpEQ(result, llvm::ConstantInt::get(i64_type, VAL_NOTHING)));
             values[inst->result.id] = result;
             nanboxed_values.insert(inst->result.id);
             trackResultForCleanup(result, inst->result.id, llvm_func);
@@ -30044,14 +30103,16 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 } else {
                     llvm::Value* result;
                     if (val->getType() == i64_type) {
-                        auto helper = module.getOrInsertFunction("qore_rt_int_to_string",
-                            llvm::FunctionType::get(i64_type, {i64_type}, false));
-                        result = builder->CreateCall(helper, {val});
+                        auto helper = module.getOrInsertFunction("qore_rt_int_to_string_v2",
+                            llvm::FunctionType::get(i64_type, {i64_type, ptr_type}, false));
+                        result = builder->CreateCall(helper, {val, xsink_arg});
                     } else {
-                        auto helper = module.getOrInsertFunction("qore_rt_to_string",
-                            llvm::FunctionType::get(i64_type, {i64_type}, false));
-                        result = builder->CreateCall(helper, {boxValue(val, operand_id)});
+                        auto helper = module.getOrInsertFunction("qore_rt_to_string_v2",
+                            llvm::FunctionType::get(i64_type, {i64_type, ptr_type}, false));
+                        result = builder->CreateCall(helper, {boxValue(val, operand_id), xsink_arg});
                     }
+                    emitExceptionBranch(module, llvm_func, inst, false,
+                        builder->CreateICmpEQ(result, llvm::ConstantInt::get(i64_type, VAL_NOTHING)));
                     values[inst->result.id] = result;
                     nanboxed_values.insert(inst->result.id);
                     trackResultForCleanup(result, inst->result.id, llvm_func);
@@ -33890,10 +33951,13 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             // a literal that is ASCII text is made with its ASCII prefix known, so that the operations on it do
             // not scan it at each evaluation (qore#6625)
             auto helper = module.getOrInsertFunction(cinst->constant.string_ascii
-                    ? "qore_rt_make_ascii_string_len" : "qore_rt_make_string_len",
-                    llvm::FunctionType::get(i64_type, {ptr_type, i64_type}, false));
+                    ? "qore_rt_make_ascii_string_len_v2" : "qore_rt_make_string_len_v2",
+                    llvm::FunctionType::get(i64_type, {ptr_type, i64_type, ptr_type}, false));
             llvm::Value* len = llvm::ConstantInt::get(i64_type, cinst->constant.string_value.size());
-            llvm::Value* str_result = builder->CreateCall(helper, {str_const, len});
+            llvm::Value* str_result = builder->CreateCall(helper, {str_const, len, xsink_arg});
+            // Only a failed allocation returns NOTHING. Take the exception edge before publishing the value.
+            emitExceptionBranch(module, llvm_func, inst, false,
+                builder->CreateICmpEQ(str_result, llvm::ConstantInt::get(i64_type, VAL_NOTHING)));
             values[inst->result.id] = str_result;
             nanboxed_values.insert(inst->result.id);
             trackResultForCleanup(str_result, inst->result.id, llvm_func);

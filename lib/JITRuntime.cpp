@@ -263,8 +263,10 @@ static const QoreJITRuntimeSymbolInfo qore_jit_runtime_symbols[] = {
     { "qore_rt_invoke_expr", reinterpret_cast<void*>(&qore_rt_invoke_expr) },
     { "qore_rt_make_string", reinterpret_cast<void*>(&qore_rt_make_string) },
     { "qore_rt_make_string_len", reinterpret_cast<void*>(&qore_rt_make_string_len) },
+    { "qore_rt_make_string_len_v2", reinterpret_cast<void*>(&qore_rt_make_string_len_v2) },
     { "qore_rt_aot_key", reinterpret_cast<void*>(&qore_rt_aot_key) },
     { "qore_rt_make_ascii_string_len", reinterpret_cast<void*>(&qore_rt_make_ascii_string_len) },
+    { "qore_rt_make_ascii_string_len_v2", reinterpret_cast<void*>(&qore_rt_make_ascii_string_len_v2) },
     { "qore_rt_backquote", reinterpret_cast<void*>(&qore_rt_backquote) },
     { "qore_rt_backquote_throwing", reinterpret_cast<void*>(&qore_rt_backquote_throwing) },
     { "qore_rt_find", reinterpret_cast<void*>(&qore_rt_find) },
@@ -2221,12 +2223,21 @@ extern "C" DLLEXPORT uint64_t qore_rt_make_string_len(const char* str, uint64_t 
     return toBits(v);
 }
 
+extern "C" DLLEXPORT uint64_t qore_rt_make_string_len_v2(const char* str, uint64_t len, ExceptionSink* xsink) try {
+    return qore_rt_make_string_len(str, len);
+} QORE_RT_CATCH_ALLOCATION_FAILURE(toBits(QoreValue()))
+
 //! As qore_rt_make_string_len() for a literal that is ASCII text: the string has its ASCII prefix known (qore#6625)
 extern "C" DLLEXPORT uint64_t qore_rt_make_ascii_string_len(const char* str, uint64_t len) {
     QoreStringNode* s = new QoreStringNode(str, static_cast<size_t>(len), QCS_UTF8);
     qore_string_private::get(*s)->setOwnedAsciiText();
     return toBits(QoreValue(s));
 }
+
+extern "C" DLLEXPORT uint64_t qore_rt_make_ascii_string_len_v2(const char* str, uint64_t len,
+        ExceptionSink* xsink) try {
+    return qore_rt_make_ascii_string_len(str, len);
+} QORE_RT_CATCH_ALLOCATION_FAILURE(toBits(QoreValue()))
 
 extern "C" DLLEXPORT uint64_t qore_rt_backquote(const char* cmd, ExceptionSink* xsink) {
     int rc = 0;
@@ -9497,6 +9508,10 @@ extern "C" DLLEXPORT uint64_t qore_rt_to_string(uint64_t val_bits) {
     return toBits(QoreValue(qore_rt_value_to_string_node(val, val.getType())));
 }
 
+extern "C" DLLEXPORT uint64_t qore_rt_to_string_v2(uint64_t val_bits, ExceptionSink* xsink) try {
+    return qore_rt_to_string(val_bits);
+} QORE_RT_CATCH_ALLOCATION_FAILURE(toBits(QoreValue()))
+
 // --- string(), int() and float() of values that the builtin may not accept (issue #5660) ---
 
 //! Calls the builtin conversion with a value that the checked conversion does not convert itself
@@ -9628,7 +9643,7 @@ static inline __attribute__((always_inline)) bool qore_rt_to_float_checked_inter
     conversion)
 */
 static inline __attribute__((always_inline)) QoreStringNode* qore_rt_to_string_checked_intern(QoreValue val,
-        ExceptionSink* xsink) {
+        ExceptionSink* xsink) try {
     qore_type_t t = val.getType();
     switch (t) {
         case NT_STRING:
@@ -9653,7 +9668,7 @@ static inline __attribute__((always_inline)) QoreStringNode* qore_rt_to_string_c
             return result.get<QoreStringNode>();
         }
     }
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE(nullptr)
 
 int qore_rt_builtin_conversion_checked(int kind, QoreValue val, QoreValue& rv, ExceptionSink* xsink) {
     switch (kind) {
@@ -9782,6 +9797,10 @@ extern "C" DLLEXPORT __attribute__((noinline)) double qore_rt_to_float_checked_t
 extern "C" DLLEXPORT uint64_t qore_rt_int_to_string(int64_t value) {
     return toBits(QoreValue(new QoreStringNodeMaker(QLLD, (int64)value)));
 }
+
+extern "C" DLLEXPORT uint64_t qore_rt_int_to_string_v2(int64_t value, ExceptionSink* xsink) try {
+    return qore_rt_int_to_string(value);
+} QORE_RT_CATCH_ALLOCATION_FAILURE(toBits(QoreValue()))
 
 extern "C" DLLEXPORT int64_t qore_rt_int_to_string_measure(int64_t value) {
     uint64_t magnitude;

@@ -1,0 +1,88 @@
+#!/usr/bin/env qore
+# test-exec-mode: children - its checks run qcc, the programs it compiles and qore in child processes
+# test-platform: macos - AOT code generation and linking of the fixture with qcc, and the runtime helpers of the JIT
+# Copyright (c) 2026 Qore Technologies, s.r.o. -- SPDX-License-Identifier: MIT
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../TestInterpreter.qm
+%requires ../ExecModeHarness.qm
+%exec-class NativeStringAllocFailureTest
+
+#! A failed literal or conversion raises an exception and the next call still works (qore#8958)
+class NativeStringAllocFailureTest inherits QUnit::Test {
+    private {
+        string qore = realpath(TestInterpreter::qore_interpreter());
+        string libdir = realpath(ENV.QORE_LIBDIR ?? dirname(qore));
+        string source = get_script_dir() + "/NativeStringAllocFailure.qr";
+    }
+
+    constructor() : Test("Native string allocation failure", "1.0", \ARGV) {
+        addTestCase("the failure is the same in every mode and compiled", \results());
+        set_return_value(main());
+    }
+
+    private static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+
+    private string loaderEnv() {
+        return (PlatformOS == "Darwin" ? "DYLD_LIBRARY_PATH=" : "LD_LIBRARY_PATH=") + quote(libdir) + " ";
+    }
+
+    private string run(list<string> args) {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(loaderEnv()
+            + "QORE_JIT_SYNC_COMPILE=1 QORE_IR_THRESHOLD=1 QORE_JIT_THRESHOLD=1 "
+            + (map quote($1), args).join(" "), NOTHING, "QORE_JIT_TIMING=1");
+        assertEq(0, r.rc, r.out);
+        assertEq("", r.stderr, "stderr: " + r.out);
+        return r.stdout;
+    }
+
+    private string compile(TmpDir dir, string level) {
+        string executable = dir.path + "/fixture" + level;
+        string qcc = TestInterpreter::require_qcc_compiler();
+        hash<ExecModeHarness::ModeRunResult> c = ExecModeHarness::run_command(loaderEnv()
+            + sprintf("%s %s --strip-source -o %s %s", quote(qcc), level, quote(executable), quote(source)),
+            NOTHING, "QORE_JIT_TIMING=1");
+        assertEq(0, c.rc, c.out);
+        return executable;
+    }
+
+    #! Force the import so a failure in a later part must release all earlier parts in the caller.
+    private checkParts(TmpDir dir) {
+        string qcc = TestInterpreter::require_qcc_compiler();
+        string provider = get_script_dir() + "/NativeStringParts.qr";
+        string consumer = get_script_dir() + "/NativeStringConsumer.qr";
+        string executable = dir.path + "/parts";
+        run((qcc, "-O3", "-c", "--output-dir=" + dir.path, provider));
+        hash<ExecModeHarness::ModeRunResult> c = ExecModeHarness::run_command(loaderEnv()
+            + sprintf("QORE_IR_OPT_STATS=1 %s -O3 -c -L %s --output-dir=%s %s",
+                quote(qcc), quote(dir.path), quote(dir.path), quote(consumer)), NOTHING, "QORE_JIT_TIMING=1");
+        assertEq(0, c.rc, c.out);
+        assertTrue(c.out =~ /string-consumers=[1-9]/, c.out);
+        run((qcc, "-O3", "-o", executable, dir.path + "/NativeStringParts.qo", dir.path + "/NativeStringConsumer.qo"));
+        assertEq("14\nMEMORY-ALLOCATION-ERROR\nMEMORY-ALLOCATION-ERROR\nMEMORY-ALLOCATION-ERROR\n14\n",
+            run((executable,)));
+    }
+
+    private results() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_fail_allocation() is in the debug library only");
+        }
+        string expected = run((qore, "--exec-mode=ast", source));
+        assertEq(7, expected.split("MEMORY-ALLOCATION-ERROR").size());
+        # A bad_alloc in the IR interpreter leaves its dispatch loop (qore#7466). Native helpers
+        # report the error at the instruction, where a handler in the same function can catch it.
+        assertEq(replace(expected, "local=MEMORY", "caller=MEMORY"), run((qore, "--exec-mode=ir", source)), "ir");
+        foreach string mode in (("jit", "tiered")) {
+            assertEq(expected, run((qore, "--exec-mode=" + mode, source)), mode);
+        }
+        TmpDir dir("qore-native-string-");
+        checkParts(dir);
+        foreach string level in (("-O0", "-O3")) {
+            assertEq(expected, run((compile(dir, level),)), level);
+        }
+    }
+}

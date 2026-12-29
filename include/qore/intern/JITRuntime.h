@@ -271,6 +271,9 @@ uint64_t qore_rt_make_string(const char* str);
 //! Create a QoreStringNode from string bytes and return as NaN-boxed QoreValue.
 uint64_t qore_rt_make_string_len(const char* str, uint64_t len);
 
+//! Creates a literal, returning NOTHING with an exception on allocation failure (qore#8958)
+uint64_t qore_rt_make_string_len_v2(const char* str, uint64_t len, ExceptionSink* xsink);
+
 //! A constant hash key of AOT code that is not ASCII text, which the image converts to the process encoding (qore#6840)
 /** qcc compiles in UTF-8, while a compiled program runs in the default encoding of its process, in which the keys of
     the hashes that it makes at run time are stored: such a key is converted once, when it is first used, by
@@ -302,6 +305,9 @@ struct QoreAotKeySlot {
 const char* qore_rt_aot_key(QoreAotKeySlot* slot, ExceptionSink* xsink);
 //! As qore_rt_make_string_len() for ASCII text: the string has its ASCII prefix known (qore#6625)
 uint64_t qore_rt_make_ascii_string_len(const char* str, uint64_t len);
+
+//! Creates an ASCII literal, returning NOTHING with an exception on allocation failure (qore#8958)
+uint64_t qore_rt_make_ascii_string_len_v2(const char* str, uint64_t len, ExceptionSink* xsink);
 
 //! Execute a backquote command and return stdout as a NaN-boxed string.
 uint64_t qore_rt_backquote(const char* cmd, ExceptionSink* xsink);
@@ -1023,6 +1029,12 @@ uint64_t qore_rt_make_hash_const_keys_3_unique_auto_throwing(const char* key0,
 
 //! Convert an assigned native integer to a referenced string without boxing it first.
 uint64_t qore_rt_int_to_string(int64_t value);
+
+//! Formats a native integer, returning NOTHING with an exception on allocation failure (qore#8958)
+uint64_t qore_rt_int_to_string_v2(int64_t value, ExceptionSink* xsink);
+
+//! Converts a boxed value to a string, returning NOTHING with an exception on allocation failure (qore#8958)
+uint64_t qore_rt_to_string_v2(uint64_t val_bits, ExceptionSink* xsink);
 
 //! Return the byte and character length of an integer's decimal string form.
 int64_t qore_rt_int_to_string_measure(int64_t value);
