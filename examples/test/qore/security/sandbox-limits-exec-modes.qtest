@@ -4,10 +4,10 @@
 
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
-# The sandbox wall time and stack limits (issue #5581) stop sandboxed code in every execution mode: the AST and IR
-# interpreters, native code compiled by the JIT compiler, and AOT-compiled module code called from a sandbox.  Each
-# mode reaches the same checks: qore_check_cancel() at loops (from native code through qore_rt_check_cancel()) and
-# check_stack() at calls (through qore_rt_check_stack()).
+# The sandbox wall time and stack limits (issue #5581), and the CPU time limit for each period (issue #10150), stop
+# sandboxed code in every execution mode: the AST and IR interpreters, native code compiled by the JIT compiler, and
+# AOT-compiled module code called from a sandbox.  Each mode reaches the same checks: qore_check_cancel() at loops
+# (from native code through qore_rt_check_cancel()) and check_stack() at calls (through qore_rt_check_stack()).
 
 %modern
 %no-child-restrictions
@@ -72,7 +72,11 @@ auto sub call(code c, auto arg) {
 }
 \";
 SandboxManager sm();
-sm.setWallTimeLimit(200);
+if (ENV.TEST_CPU_PERIOD_LIMIT) {
+    sm.setCPUPeriodLimit(200, 3600000);
+} else {
+    sm.setWallTimeLimit(200);
+}
 sm.setMaxStackSize(256 * 1024);
 Program p(PO_NO_CHILD_PO_RESTRICTIONS);
 # a Program created at runtime does not take the execution mode of the command line
@@ -121,7 +125,11 @@ public int sub deep(bool forever, int n = 0) {
 %no-child-restrictions
 %requires SandboxSpin
 SandboxManager sm();
-sm.setWallTimeLimit(200);
+if (ENV.TEST_CPU_PERIOD_LIMIT) {
+    sm.setCPUPeriodLimit(200, 3600000);
+} else {
+    sm.setWallTimeLimit(200);
+}
 sm.setMaxStackSize(256 * 1024);
 Program p(PO_NO_CHILD_PO_RESTRICTIONS);
 p.setSandboxManager(sm);
@@ -147,8 +155,8 @@ foreach code f in (\\SandboxSpin::spin(), \\SandboxSpin::deep()) {
     constructor() : QUnit::Test("SandboxLimitsExecModesTest", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        addTestCase("the wall time and stack limits stop code in every execution mode", \testExecModes());
-        addTestCase("the wall time and stack limits stop AOT-compiled code", \testAot());
+        addTestCase("the time and stack limits stop code in every execution mode", \testExecModes());
+        addTestCase("the time and stack limits stop AOT-compiled code", \testAot());
         set_return_value(main());
     }
 
@@ -170,18 +178,22 @@ foreach code f in (\\SandboxSpin::spin(), \\SandboxSpin::deep()) {
 
         string expected = foldl $1 + $2, (map sprintf("%s: SANDBOX-TIMEOUT\n", $1), Loops);
         expected += Recursion + ": STACK-LIMIT-EXCEEDED\n";
-        foreach string mode in (ExecModeHarness::ExecModes) {
-            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s -b --enable-debug "
-                "--exec-mode=%s %s %s %s %s", env(), qore_bin, mode, script_path, mode, Loops.join(" "), Recursion));
-            assertEq(expected, r.out, mode);
-            assertEq(0, r.rc, mode + " exit code");
-            # the loops ran as native code with JIT execution; tiered execution compiles a function at its third
-            # call, which the script does not make
-            ExecModeHarness::check_native(r, ExecModeHarness::NativeCheck::Jit);
-            if (mode == "jit") {
-                foreach string loop in (Loops + Recursion) {
-                    assertTrue((select r.trace, $1 =~ /'/ && $1.find(loop) >= 0).size() > 0,
-                        sprintf("%s was compiled to native code; trace: %y", loop, r.trace));
+        # the wall time limit, and the CPU time limit for each period
+        foreach string kind in ("", "TEST_CPU_PERIOD_LIMIT=1 ") {
+            foreach string mode in (ExecModeHarness::ExecModes) {
+                hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s%s %s -b "
+                    "--enable-debug --exec-mode=%s %s %s %s %s", kind, env(), qore_bin, mode, script_path, mode,
+                    Loops.join(" "), Recursion));
+                assertEq(expected, r.out, kind + mode);
+                assertEq(0, r.rc, mode + " exit code");
+                # the loops ran as native code with JIT execution; tiered execution compiles a function at its third
+                # call, which the script does not make
+                ExecModeHarness::check_native(r, ExecModeHarness::NativeCheck::Jit);
+                if (mode == "jit") {
+                    foreach string loop in (Loops + Recursion) {
+                        assertTrue((select r.trace, $1 =~ /'/ && $1.find(loop) >= 0).size() > 0,
+                            sprintf("%s was compiled to native code; trace: %y", loop, r.trace));
+                    }
                 }
             }
         }
@@ -213,9 +225,11 @@ foreach code f in (\\SandboxSpin::spin(), \\SandboxSpin::deep()) {
         f.write(AotScript);
         f.close();
         # only the AOT module is in the module path, so its source cannot be loaded instead
-        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s -b --enable-debug "
-            "--exec-mode=ast %s", env(qmod_dir), qore_bin, script_path));
-        assertEq("aot: 10\naot: SANDBOX-TIMEOUT\naot: 10\naot: STACK-LIMIT-EXCEEDED\n", r.out);
-        assertEq((), r.loader_warnings, "the AOT module was loaded");
+        foreach string kind in ("", "TEST_CPU_PERIOD_LIMIT=1 ") {
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s%s %s -b --enable-debug "
+                "--exec-mode=ast %s", kind, env(qmod_dir), qore_bin, script_path));
+            assertEq("aot: 10\naot: SANDBOX-TIMEOUT\naot: 10\naot: STACK-LIMIT-EXCEEDED\n", r.out, kind);
+            assertEq((), r.loader_warnings, "the AOT module was loaded");
+        }
     }
 }

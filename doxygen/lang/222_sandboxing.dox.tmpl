@@ -6093,7 +6093,7 @@ try {
       instead of running without them: at its next cancellation point, and, if it has a stack limit, at its next
       call.  The exception names the limits that cannot be enforced, and its \c arg hash has a key for each of them
       as in @ref Qore::SandboxConfigInfo "SandboxConfigInfo" (\c wall_time_limit, \c cpu_time_limit,
-      \c max_stack_size, \c memory_limit) with its
+      \c cpu_period_limit and \c cpu_period, \c max_stack_size, \c memory_limit) with its
       value (no value for a thread that continues such a call, where it is not known).
 
     @subsection sandbox_program_deletion_limit Time Limits of the Deletion of a Program
@@ -6184,9 +6184,59 @@ SandboxManager sm();
 sm.setCPUTimeLimit(1000);  # 1 second of CPU time per call
     @endcode
 
-    @note The CPU time limit needs a per-thread CPU clock (\c pthread_getcpuclockid() on Linux and the BSDs, the
+    @note The CPU time limits need a per-thread CPU clock (\c pthread_getcpuclockid() on Linux and the BSDs, the
     Mach thread API on macOS).  On a platform without one, a call into a sandbox with a CPU time limit fails with
     \c SANDBOX-ERROR instead of running without the limit.
+
+    @subsection sandbox_cpu_period_limit CPU Time Limit for Each Period
+
+    A limit of the CPU time of a whole call ends every call that runs long enough, also one that uses little CPU time,
+    such as the main loop of a server.
+    @ref Qore::SandboxManager::setCPUPeriodLimit() "SandboxManager::setCPUPeriodLimit()" limits the CPU time that a call
+    may use in each period instead.  Both limits can be set, and each of them ends the call.
+
+    @code{.py}
+SandboxManager sm();
+# each call may use up to 5 seconds of CPU time in each period of 10 seconds: half a CPU
+sm.setCPUPeriodLimit(5000, 10000);
+    @endcode
+
+    - The CPU time is that of all threads of the call together, measured as for the @ref sandbox_cpu_limit
+      "limit of the whole call".  The first period starts when the call starts.
+    - CPU time that is not used in a period is not added to the next one.
+    - A call that uses up its time is ended, not paused until the next period: its threads raise a
+      \c SANDBOX-TIMEOUT exception with <tt>arg = {"cpu_period_limit": </tt><em>ms</em><tt>, "cpu_period":
+      </tt><em>ms</em><tt>}</tt>.  The argument of the exception always has the keys of the limit that was used up only.
+    - A running call keeps the limit that it started with, also if the limit of the sandbox is changed or removed or if
+      the sandbox is deleted.
+    - A call that only has this limit and that waited is looked at less often: if it then uses up its time, it can be
+      ended up to 100 ms later than another call, but at the end of the period at the latest.  The limit is measured at
+      the end of each period, so that a call that used more than it in one period is ended.  If the process or the host
+      is too busy to measure in time, a call is ended only if it certainly used more than the limit in one period.
+    - With nested sandboxes, the limits of every enclosing call apply, each with its own periods.
+
+    @subsection sandbox_call_cpu_times CPU Time of Running Calls
+
+    @ref Qore::SandboxManager::getCallCPUTimes() "SandboxManager::getCallCPUTimes()" returns the CPU time that each
+    running call into the sandbox has used, for a host that monitors its sandboxes:
+    - \c tid is the thread that entered the sandbox; it stays the same if that thread has ended its part of the call
+      while other threads still run it
+    - \c threads is the number of threads that run the call now
+    - \c cpu_time_us is the CPU time of all threads of the call, including those that have ended
+    - \c period_cpu_time_us is the part of it that was used in the present period, if the call has a limit for each
+      period
+
+    Only calls with a CPU time limit of either kind are measured and returned.  To observe calls without limiting them,
+    set a limit that is never reached.  Code that may not change the sandbox, such as the code that it governs, cannot
+    read them (\c SANDBOX-ACCESS-ERROR).
+
+    @code{.py}
+foreach hash<SandboxCallCpuInfo> call in (sm.getCallCPUTimes()) {
+    if (call.period_cpu_time_us > 4000000) {
+        log("call in TID %d is close to its limit: %d us", call.tid, call.period_cpu_time_us);
+    }
+}
+    @endcode
 
     @subsection sandbox_memory_limit Memory Limit
 
@@ -6291,9 +6341,13 @@ sm.setMaxStackSize(1024 * 1024);  # 1MB per call
     - setting a limit looser than its own with @ref Qore::SandboxManager::setMaxThreads() "setMaxThreads()",
       @ref Qore::SandboxManager::setWallTimeLimit() "setWallTimeLimit()",
       @ref Qore::SandboxManager::setCPUTimeLimit() "setCPUTimeLimit()",
+      @ref Qore::SandboxManager::setCPUPeriodLimit() "setCPUPeriodLimit()",
       @ref Qore::SandboxManager::setMemoryLimit() "setMemoryLimit()" or
       @ref Qore::SandboxManager::setMaxStackSize() "setMaxStackSize()", or no limit (0) where it has one, raises
       \c SANDBOX-ACCESS-ERROR; a limit at or below its own is set
+    - a CPU time limit for each period is looser if it allows more CPU time or has a shorter period; if several of its
+      own sandboxes have such a limit, the lowest CPU time and the longest period of them count (100 ms in each second
+      and 5 seconds in each minute: 100 ms in each minute)
 
     The limits of the enclosing sandboxes are enforced in any case (memory is charged to every enclosing call, and every
     enclosing call's deadline stays in force), so a looser limit would not give the code more resources; the cap keeps

@@ -2908,6 +2908,12 @@ void qore_sandbox_manager_cap_limits(QoreSandboxManager* sm, const QoreSandboxLi
     if (looser(sm->getCPUTimeLimit(), caps.cpu_time_ms)) {
         sm->setCPUTimeLimit(caps.cpu_time_ms);
     }
+    if (caps.cpu_period_limit_ms > 0) {
+        QoreSandboxCallLimits limits;
+        sm->getCPUPeriodLimit(limits.cpu_period_limit_ms, limits.cpu_period_ms);
+        limits.tightenCpuPeriod(caps.cpu_period_limit_ms, caps.cpu_period_ms);
+        sm->setCPUPeriodLimit(limits.cpu_period_limit_ms, limits.cpu_period_ms);
+    }
     if (looser(sm->getMaxStackSize(), caps.stack_bytes)) {
         sm->setMaxStackSize(caps.stack_bytes);
     }
@@ -2926,6 +2932,24 @@ int qore_sandbox_check_limit_cap(int64 value, int64 cap, const char* unit, const
     } else {
         xsink->raiseException("SANDBOX-ACCESS-ERROR", "%s: sandboxed code cannot set a limit of " QLLD " %s, which "
             "is looser than the limit of " QLLD " %s of the sandboxes that govern it", what, value, unit, cap, unit);
+    }
+    return -1;
+}
+
+int qore_sandbox_check_cpu_period_cap(int64 limit_ms, int64 period_ms, const QoreSandboxLimitCaps& caps,
+        const char* what, ExceptionSink* xsink) {
+    if (caps.cpu_period_limit_ms <= 0 || (limit_ms > 0 && limit_ms <= caps.cpu_period_limit_ms
+            && period_ms >= caps.cpu_period_ms)) {
+        return 0;
+    }
+    if (limit_ms <= 0) {
+        xsink->raiseException("SANDBOX-ACCESS-ERROR", "%s: sandboxed code cannot remove a limit that the sandboxes "
+            "that govern it have: their limit is " QLLD " ms in " QLLD " ms", what, caps.cpu_period_limit_ms,
+            caps.cpu_period_ms);
+    } else {
+        xsink->raiseException("SANDBOX-ACCESS-ERROR", "%s: sandboxed code cannot set a limit of " QLLD " ms in " QLLD
+            " ms, which is looser than the limit of " QLLD " ms in " QLLD " ms of the sandboxes that govern it", what,
+            limit_ms, period_ms, caps.cpu_period_limit_ms, caps.cpu_period_ms);
     }
     return -1;
 }
@@ -3408,6 +3432,37 @@ int64 QoreSandboxManager::getCPUTimeLimit() const {
     return sandbox_intersection_limit<int64>(*this, cpu_time_limit.load(), &QoreSandboxManager::getCPUTimeLimit);
 }
 
+// the limit and the length of the periods are kept in one value, so that a call never starts with the limit of one
+// setting and the periods of another
+void QoreSandboxManager::setCPUPeriodLimit(int64 limit_ms, int64 period_ms) {
+    if (limit_ms <= 0 || period_ms <= 0) {
+        mem_account->cpu_period.store(0, std::memory_order_relaxed);
+        return;
+    }
+    constexpr int64 max = UINT32_MAX;
+    mem_account->cpu_period.store((static_cast<uint64_t>(std::min(limit_ms, max)) << 32)
+        | static_cast<uint64_t>(std::min(period_ms, max)), std::memory_order_relaxed);
+}
+
+bool QoreSandboxManager::getCPUPeriodLimit(int64& limit_ms, int64& period_ms) const {
+    uint64_t own = mem_account->cpu_period.load(std::memory_order_relaxed);
+    limit_ms = static_cast<int64>(own >> 32);
+    period_ms = static_cast<int64>(own & UINT32_MAX);
+    if (const auto* members = QoreSandboxComposition::members(*this)) {
+        for (const auto* member : *members) {
+            int64 limit, period;
+            // the smaller share: limit / period < limit_ms / period_ms; the products of 32-bit values fit
+            if (member->getCPUPeriodLimit(limit, period) && (!limit_ms
+                    || static_cast<uint64_t>(limit) * static_cast<uint64_t>(period_ms)
+                        < static_cast<uint64_t>(limit_ms) * static_cast<uint64_t>(period))) {
+                limit_ms = limit;
+                period_ms = period;
+            }
+        }
+    }
+    return limit_ms > 0;
+}
+
 void QoreSandboxManager::setMemoryLimit(int64 bytes) {
     mem_account->limit.store(bytes > 0 ? bytes : 0, std::memory_order_relaxed);
 }
@@ -3443,8 +3498,9 @@ bool QoreSandboxManager::filesystemRestricts() const {
 
 bool QoreSandboxManager::limitsRestrict() const {
     // the getters report the tightest positive limit of the members of a composition
+    int64 cpu_period_limit, cpu_period;
     return getMaxThreads() > 0 || getWallTimeLimit() > 0 || getCPUTimeLimit() > 0 || getMaxStackSize() > 0
-        || getMemoryLimit() > 0;
+        || getMemoryLimit() > 0 || getCPUPeriodLimit(cpu_period_limit, cpu_period);
 }
 
 bool QoreSandboxManager::restricts() const {
@@ -4169,6 +4225,11 @@ QoreHashNode* QoreSandboxManager::getConfiguration(ExceptionSink* xsink) const {
     config->setKeyValue("max_threads", max_threads.load(), xsink);
     config->setKeyValue("wall_time_limit", wall_time_limit.load(), xsink);
     config->setKeyValue("cpu_time_limit", cpu_time_limit.load(), xsink);
+    {
+        uint64_t cpu_period = mem_account->cpu_period.load(std::memory_order_relaxed);
+        config->setKeyValue("cpu_period_limit", static_cast<int64>(cpu_period >> 32), xsink);
+        config->setKeyValue("cpu_period", static_cast<int64>(cpu_period & UINT32_MAX), xsink);
+    }
     config->setKeyValue("max_stack_size", max_stack_size.load(), xsink);
     config->setKeyValue("memory_limit", static_cast<int64>(mem_account->limit.load()), xsink);
     config->setKeyValue("interrupt_requested", static_cast<bool>(interrupt_flags.load() & QSB_INTR_REQUESTED),
@@ -4316,6 +4377,7 @@ QoreSandboxManager* QoreSandboxManager::copy() const {
     result->cpu_time_limit = cpu_time_limit.load();
     result->max_stack_size = max_stack_size.load();
     result->mem_account->limit.store(mem_account->limit.load());
+    result->mem_account->cpu_period.store(mem_account->cpu_period.load());
     // the effective policy: a copy of a composition allows them only if every member does
     result->setUncontrolledApiPolicy(getUncontrolledApiPolicy());
     // the stored setting, never the effective policy: a manager that allows uncontrolled APIs and denies raw

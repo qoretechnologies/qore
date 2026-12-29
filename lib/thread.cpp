@@ -6090,6 +6090,26 @@ int64 qore_sandbox_dbg_cpu_used() {
     return budget ? qore_sandbox_dbg_measure_cpu(budget) : -1;
 }
 
+bool qore_sandbox_dbg_age_cpu_period(int64 ms) {
+    ThreadData* td = thread_data.get();
+    QoreSandboxCallBudget* budget = td ? td->sandbox_budgets.findCPUBudget() : nullptr;
+    if (!budget) {
+        return false;
+    }
+    qore_sandbox_dbg_age_cpu_period(budget, ms);
+    return true;
+}
+
+bool qore_sandbox_dbg_end_cpu_period_in(int64 ms) {
+    ThreadData* td = thread_data.get();
+    QoreSandboxCallBudget* budget = td ? td->sandbox_budgets.findCPUBudget() : nullptr;
+    if (!budget) {
+        return false;
+    }
+    qore_sandbox_dbg_end_cpu_period_in(budget, ms);
+    return true;
+}
+
 int64 qore_sandbox_dbg_budget_frames() {
     ThreadData* td = thread_data.get();
     return td ? static_cast<int64>(td->sandbox_budgets.frameCount()) : 0;
@@ -15754,23 +15774,24 @@ QoreSandboxLimitCaps qore_sandbox_limit_caps() {
     // the limits of the calls of the thread: every enclosing call enforces its own (see
     // design/sandbox-resource-limits.md)
     if (ThreadData* td = thread_data.get()) {
-        td->sandbox_budgets.tightenLimitCaps(caps.wall_time_ms, caps.cpu_time_ms, caps.stack_bytes, caps.memory_bytes);
+        td->sandbox_budgets.tightenLimitCaps(caps);
     }
     // the sandbox that the threads of the code are counted against (as in QoreInheritedSandbox::capture()), whose
     // limits also cap the calls that the code makes into sandboxes from now on, also if they are tighter than when the
     // calls of the thread started
     QoreSandboxContext ctx(false);
     if (const QoreSandboxManager* sm = ctx.manager) {
-        auto tighten = [](int64& cap, int64 limit) {
-            if (limit > 0 && (cap <= 0 || limit < cap)) {
-                cap = limit;
+        int64 max_threads = sm->getMaxThreads();
+        if (max_threads > 0 && (caps.max_threads <= 0 || max_threads < caps.max_threads)) {
+            caps.max_threads = max_threads;
+        }
+        caps.tighten(QoreSandboxCallLimits(*sm));
+        // a composition reports the CPU time limit for each period of one of its members only
+        if (const auto* members = QoreSandboxComposition::members(*sm)) {
+            for (const auto* member : *members) {
+                caps.tighten(QoreSandboxCallLimits(*member));
             }
-        };
-        tighten(caps.max_threads, sm->getMaxThreads());
-        tighten(caps.wall_time_ms, sm->getWallTimeLimit());
-        tighten(caps.cpu_time_ms, sm->getCPUTimeLimit());
-        tighten(caps.stack_bytes, sm->getMaxStackSize());
-        tighten(caps.memory_bytes, sm->getMemoryLimit());
+        }
     }
     return caps;
 }

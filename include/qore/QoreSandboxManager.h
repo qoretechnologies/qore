@@ -776,6 +776,38 @@ public:
     //! Gets the CPU time limit of each call into the sandbox in milliseconds; 0 = unlimited
     DLLEXPORT int64 getCPUTimeLimit() const;
 
+    //! Sets the CPU time that each call into the sandbox may use in each period
+    /** @param limit_ms the CPU time in milliseconds; 0 (or a negative value) = no such limit
+        @param period_ms the length of the periods in milliseconds; at least 1 with a limit
+
+        For a call that runs for a long time, which a limit of its whole CPU time (setCPUTimeLimit()) would end in the
+        end: the call may use \a limit_ms of CPU time in each period of \a period_ms.  The first period starts with the
+        call, and the time not used in a period is not added to the next one.  The CPU time is measured as for
+        setCPUTimeLimit(), and both limits can be set.  A call that exceeds the limit is ended in the same way: its
+        threads raise \c SANDBOX-TIMEOUT at their next cancellation point, also after the period has ended.
+
+        Both values are set together.  Values above 4294967295 are set to it.  Changing the limit affects calls that
+        start afterwards.
+
+        @see _QORE_HAS_SANDBOX_CPU_PERIOD_LIMIT
+
+        @since Qore 3.0
+    */
+    DLLEXPORT void setCPUPeriodLimit(int64 limit_ms, int64 period_ms);
+
+    //! Gets the CPU time that each call into the sandbox may use in each period
+    /** @param limit_ms set to the CPU time in milliseconds; 0 = no such limit
+        @param period_ms set to the length of the periods in milliseconds; 0 = no such limit
+
+        For a composition of sandboxes, each of which limits a call on its own, the values are those of the sandbox that
+        allows the smallest share of the time.
+
+        @return true if there is such a limit
+
+        @since Qore 3.0
+    */
+    DLLEXPORT bool getCPUPeriodLimit(int64& limit_ms, int64& period_ms) const;
+
     //! Sets the stack size that each call into the sandbox may use, in bytes
     /** @param bytes the limit in bytes; 0 (or a negative value) = unlimited
 
@@ -2635,7 +2667,8 @@ public:
 
     //! Returns the remaining time in microseconds of the tightest captured wall-time or CPU-time limit, or -1 if none
     /** Returns 0 if any captured time limit has expired, is used up, or could not be enforced.
-        Memory-only and stack-only limits are not time limits and do not contribute.
+        Memory-only and stack-only limits are not time limits and do not contribute, nor does the CPU-time limit for
+        each period (setCPUPeriodLimit()), which starts again with each period.
 
         @since %Qore 3.0
     */

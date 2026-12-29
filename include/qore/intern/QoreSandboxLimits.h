@@ -54,8 +54,74 @@ constexpr unsigned QSB_LIMIT_STACK = (1u << 1);
 constexpr unsigned QSB_LIMIT_CPU_TIME = (1u << 2);
 //! a limit charged by a call: the memory limit of its sandbox (see QoreSandboxManager::setMemoryLimit())
 constexpr unsigned QSB_LIMIT_MEMORY = (1u << 3);
+//! a per-call limit: the CPU time limit for each period (see QoreSandboxManager::setCPUPeriodLimit())
+constexpr unsigned QSB_LIMIT_CPU_PERIOD = (1u << 4);
 //! all limits that a call can enforce
-constexpr unsigned QSB_LIMIT_ALL = QSB_LIMIT_WALL_TIME | QSB_LIMIT_STACK | QSB_LIMIT_CPU_TIME | QSB_LIMIT_MEMORY;
+constexpr unsigned QSB_LIMIT_ALL = QSB_LIMIT_WALL_TIME | QSB_LIMIT_STACK | QSB_LIMIT_CPU_TIME | QSB_LIMIT_MEMORY
+    | QSB_LIMIT_CPU_PERIOD;
+
+//! the lowest CPU time limit for each period that SandboxManager::setCPUPeriodLimit() takes, in milliseconds
+constexpr int64 QSB_MIN_CPU_PERIOD_LIMIT_MS = 10;
+//! the shortest period that SandboxManager::setCPUPeriodLimit() takes, in milliseconds
+constexpr int64 QSB_MIN_CPU_PERIOD_MS = 100;
+
+//! The limits of a call into a sandbox; 0 for a limit that is not set
+struct QoreSandboxCallLimits {
+    //! the wall-time limit in milliseconds
+    int64 wall_time_ms = 0;
+    //! the CPU-time limit in milliseconds
+    int64 cpu_time_ms = 0;
+    //! the CPU-time limit for each period in milliseconds
+    int64 cpu_period_limit_ms = 0;
+    //! the length of the periods in milliseconds; set if and only if cpu_period_limit_ms is
+    int64 cpu_period_ms = 0;
+    //! the stack limit in bytes
+    int64 stack_bytes = 0;
+    //! the memory limit in bytes
+    int64 memory_bytes = 0;
+
+    DLLLOCAL QoreSandboxCallLimits() = default;
+
+    //! The limits that \a sm reports: for a composition, the tightest limit of its members of each kind
+    DLLLOCAL explicit QoreSandboxCallLimits(const QoreSandboxManager& sm);
+
+    //! Returns the limits that are set (QSB_LIMIT_*)
+    DLLLOCAL unsigned kinds() const {
+        return (wall_time_ms > 0 ? QSB_LIMIT_WALL_TIME : 0) | (cpu_time_ms > 0 ? QSB_LIMIT_CPU_TIME : 0)
+            | (cpu_period_limit_ms > 0 ? QSB_LIMIT_CPU_PERIOD : 0) | (stack_bytes > 0 ? QSB_LIMIT_STACK : 0)
+            | (memory_bytes > 0 ? QSB_LIMIT_MEMORY : 0);
+    }
+
+    //! Returns true if the CPU time of the call is measured
+    DLLLOCAL bool hasCpuLimit() const {
+        return cpu_time_ms > 0 || cpu_period_limit_ms > 0;
+    }
+
+    //! Sets each limit to that of \a other if that is tighter
+    DLLLOCAL void tighten(const QoreSandboxCallLimits& other);
+
+    //! Combines the limit for each period with another one: the lower limit with the longer period
+    /** Of two such limits, neither has to be tighter than the other; the combination is at least as tight as both
+    */
+    DLLLOCAL void tightenCpuPeriod(int64 limit_ms, int64 period_ms);
+};
+
+//! The CPU time of a running call; see qore_sandbox_get_call_cpu_times()
+struct QoreSandboxCallCpuTime {
+    //! the TID of the thread that entered the sandbox
+    int tid;
+    //! the number of threads that run the call now
+    int threads;
+    //! the CPU time in nanoseconds that the call has used, also in threads that have ended
+    int64 used_ns;
+    //! the CPU time in nanoseconds that the call has used in its present period, or -1 without a limit for periods
+    int64 period_used_ns;
+};
+
+//! Returns the CPU time of the running calls into \a sm (for a composition: into its members) with a CPU-time limit
+/** May throw std::bad_alloc
+*/
+DLLLOCAL void qore_sandbox_get_call_cpu_times(const QoreSandboxManager& sm, std::vector<QoreSandboxCallCpuTime>& out);
 
 //! The CPU clock of a thread, which other threads can read; see QoreSandboxCallBudget
 /** Linux and the BSDs: pthread_getcpuclockid(); macOS: the thread's Mach port and thread_info().  Where neither is
@@ -107,16 +173,13 @@ DLLLOCAL QoreSandboxCallBudget* qore_sandbox_lost_budget(unsigned kinds);
 */
 class QoreSandboxCallBudget : public QoreTimedEvent {
 public:
-    //! Creates a budget with one reference; the deadline is now + limit_ms; references the manager
+    //! Creates a budget with one reference; the deadline is now + limits.wall_time_ms; references the manager
     /** @param manager the manager whose limits the budget enforces
-        @param limit_ms the wall-time limit in milliseconds, or 0 for none
-        @param cpu_limit_ms the CPU-time limit in milliseconds, or 0 for none
-        @param stack_bytes the stack limit in bytes, or 0 for none
-        @param memory_limit the memory limit of the sandbox in bytes when the call started, or 0 for none
+        @param limits the limits of the sandbox when the call started
         @param charge the charge of the call's memory (the budget takes over its reference), or nullptr
     */
-    DLLLOCAL QoreSandboxCallBudget(QoreSandboxManager* manager, int64 limit_ms, int64 cpu_limit_ms,
-            int64 stack_bytes, int64 memory_limit = 0, QoreSandboxCharge* charge = nullptr);
+    DLLLOCAL QoreSandboxCallBudget(QoreSandboxManager* manager, const QoreSandboxCallLimits& limits,
+            QoreSandboxCharge* charge);
 
     DLLLOCAL QoreSandboxCallBudget(const QoreSandboxCallBudget&) = delete;
     DLLLOCAL QoreSandboxCallBudget& operator=(const QoreSandboxCallBudget&) = delete;
@@ -138,22 +201,22 @@ public:
 
     //! The limit in milliseconds that the budget was created with
     DLLLOCAL int64 getLimitMs() const {
-        return limit_ms;
+        return limits.wall_time_ms;
     }
 
     //! The stack limit in bytes that the budget was created with, 0 for none
     DLLLOCAL int64 getStackBytes() const {
-        return stack_bytes;
+        return limits.stack_bytes;
     }
 
     //! The CPU-time limit in milliseconds that the budget was created with, 0 for none
     DLLLOCAL int64 getCPULimitMs() const {
-        return cpu_limit_ms;
+        return limits.cpu_time_ms;
     }
 
     //! Returns true if the budget has a wall-time or CPU-time limit, which the watchdog enforces
     DLLLOCAL bool isTimed() const {
-        return limit_ms > 0 || cpu_limit_ms > 0;
+        return limits.wall_time_ms > 0 || limits.hasCpuLimit();
     }
 
     //! Returns true if the deadline has passed (set by the watchdog)
@@ -164,8 +227,8 @@ public:
     //! Records that the code that ran under this budget ended with the time of another budget of the same sandbox, so
     //! that no other code of the sandbox runs under this one (qore#9751)
     /** Belongs to the budget, as several deletions can share it.  The code that runs under it already is not stopped.
-        @param kind the limit kind (@ref QSB_LIMIT_WALL_TIME or @ref QSB_LIMIT_CPU_TIME) that expired on the other
-        budget, so raise() can report the right limit if called on a used-up budget (qore#9788)
+        @param kind the limit kind (@ref QSB_LIMIT_WALL_TIME, @ref QSB_LIMIT_CPU_TIME or @ref QSB_LIMIT_CPU_PERIOD)
+        that expired on the other budget, so raise() can report the right limit if called on a used-up budget (qore#9788)
     */
     DLLLOCAL void setUsedUp(unsigned kind) {
         used_up_kind.store(kind, std::memory_order_relaxed);
@@ -188,6 +251,9 @@ public:
     }
 
     //! Returns the remaining time in microseconds for a timed or lost wall/CPU budget, or -1 if untimed
+    /** The CPU-time limit for each period does not count, as it starts again with each period, unless it could not be
+        recorded or has ended the call: the remaining time is 0 then
+    */
     DLLLOCAL int64 remainingTimeUs() const;
 
     //! Records that this budget's expiration has been reported to a caller (qore#9788)
@@ -250,6 +316,12 @@ public:
     //! Sets the sandbox limit bit of the threads of a budget that onEvent() expired; see QoreTimedEvent
     DLLLOCAL void fireEvent() override;
 
+    //! Keeps the CPU time of the call for the child, which cannot read the clocks of the parent's threads
+    DLLLOCAL void beforeFork() override;
+
+    //! Makes the CPU time of the call that of the forking thread and what the call used before the fork
+    DLLLOCAL void afterFork(int tid) override;
+
 private:
     friend class QoreSandboxBudgetTimer;
     friend class QoreSandboxBudgetStack;
@@ -259,24 +331,19 @@ private:
     std::atomic<int> refs{1};
     //! the manager (referenced), or nullptr for the static budget that marks an unenforceable call
     QoreSandboxManager* manager;
-    //! the wall-time limit in milliseconds, 0 for none
-    int64 limit_ms;
-    //! the CPU-time limit in milliseconds, 0 for none
-    int64 cpu_limit_ms;
-    //! the stack limit in bytes, 0 for none
-    int64 stack_bytes;
-    //! the memory limit of the sandbox in bytes when the call started, 0 for none
-    int64 memory_limit;
+    //! the limits of the sandbox when the call started
+    const QoreSandboxCallLimits limits;
     //! the charge of the call's memory (referenced), or nullptr if the call has no memory limit of its own
     QoreSandboxCharge* charge;
     //! the monotonic deadline (q_get_monotonic_us())
     int64 deadline_us;
     //! true once the deadline has passed or the CPU time is used up; set under the watchdog lock
     std::atomic<bool> expired{false};
-    //! the limit that expired the budget (@ref QSB_LIMIT_WALL_TIME or @ref QSB_LIMIT_CPU_TIME); set before expired
+    //! the limit that expired the budget (@ref QSB_LIMIT_WALL_TIME, @ref QSB_LIMIT_CPU_TIME or
+    //! @ref QSB_LIMIT_CPU_PERIOD); set before expired
     unsigned expired_kind = 0;
-    //! the limit kind recorded when setUsedUp() is called (@ref QSB_LIMIT_WALL_TIME or @ref QSB_LIMIT_CPU_TIME;
-    //! qore#9788)
+    //! the limit kind recorded when setUsedUp() is called (@ref QSB_LIMIT_WALL_TIME, @ref QSB_LIMIT_CPU_TIME or
+    //! @ref QSB_LIMIT_CPU_PERIOD; qore#9788)
     std::atomic<unsigned> used_up_kind{0};
     //! true once the budget is used up without having expired (see setUsedUp()); other threads can hold the budget
     std::atomic<bool> used_up{false};
@@ -321,6 +388,33 @@ private:
     std::vector<Attachment> attachments;
     //! the CPU time in nanoseconds that threads used under the budget before they detached; watchdog lock
     int64 cpu_used_ns = 0;
+    //! the CPU time in nanoseconds that the call had used when the process last forked; watchdog lock
+    int64 fork_used_ns = 0;
+
+    //! What the watchdog knows from its last look at the CPU time of the call; guarded by the watchdog lock
+    struct CpuLook {
+        //! the time of the look, or 0 before the first one
+        int64 time_us = 0;
+        //! the CPU time that the call had used then
+        int64 used_ns = 0;
+        //! the most threads that were attached at once since then
+        size_t max_threads = 0;
+        //! true if a thread was attached since then
+        bool joined = false;
+    };
+    CpuLook last_look;
+    //! the start of the present period (with a limit for each period only); watchdog lock
+    int64 period_start_us = 0;
+    //! the CPU time that the call had used at the start of the present period; watchdog lock
+    int64 period_start_used_ns = 0;
+    //! the TID of the thread that entered the sandbox (with a CPU-time limit only); watchdog lock
+    int entry_tid = 0;
+    //! the calls into the same sandbox whose CPU time is measured (QoreSandboxMemoryAccount::cpu_calls); watchdog lock
+    QoreSandboxCallBudget* cpu_calls_prev = nullptr;
+    QoreSandboxCallBudget* cpu_calls_next = nullptr;
+    //! true if the budget is in that list; watchdog lock
+    bool in_cpu_calls = false;
+
     //! the TIDs of the attached threads when onEvent() expired the budget, for fireEvent(); only used by the
     //! watchdog thread
     std::vector<int> fire_tids;
@@ -330,12 +424,9 @@ private:
     //! creates the static budget that marks a call whose limits (\a kinds) cannot be enforced
     DLLLOCAL QoreSandboxCallBudget(unsigned kinds);
 
-    //! Returns the limits of the budget (@ref QSB_LIMIT_WALL_TIME, @ref QSB_LIMIT_CPU_TIME, @ref QSB_LIMIT_STACK,
-    //! @ref QSB_LIMIT_MEMORY)
+    //! Returns the limits of the budget (QSB_LIMIT_*)
     DLLLOCAL unsigned getKinds() const {
-        return lost_kinds ? lost_kinds : ((limit_ms > 0 ? QSB_LIMIT_WALL_TIME : 0)
-            | (cpu_limit_ms > 0 ? QSB_LIMIT_CPU_TIME : 0) | (stack_bytes > 0 ? QSB_LIMIT_STACK : 0)
-            | (charge ? QSB_LIMIT_MEMORY : 0));
+        return lost_kinds ? lost_kinds : (limits.kinds() | (charge ? QSB_LIMIT_MEMORY : 0));
     }
 
     DLLLOCAL ~QoreSandboxCallBudget();
@@ -746,11 +837,10 @@ public:
     /** Each argument is a limit (0 = none) that is set to the limit of that kind of a budget of the thread if it is
         tighter: the limits that every call of the thread enforces, see qore_sandbox_limit_caps()
     */
-    DLLLOCAL void tightenLimitCaps(int64& wall_time_ms, int64& cpu_time_ms, int64& stack_bytes,
-            int64& memory_bytes) const;
+    DLLLOCAL void tightenLimitCaps(QoreSandboxCallLimits& caps) const;
 
     //! Returns the innermost budget with a CPU-time limit, or nullptr if there is none
-    DLLLOCAL const QoreSandboxCallBudget* findCPUBudget() const;
+    DLLLOCAL QoreSandboxCallBudget* findCPUBudget() const;
 
     //! Returns true if the current call's limits cannot be enforced (see the class documentation)
     DLLLOCAL bool isLost() const {
@@ -868,31 +958,30 @@ public:
     DLLLOCAL const std::string* isolationRefuses(const QoreSandboxManager* sm) const;
 
 private:
-    //! the limits of the lost call (@ref QSB_LIMIT_WALL_TIME, @ref QSB_LIMIT_CPU_TIME, @ref QSB_LIMIT_STACK)
+    //! the kinds of the limits of the lost call (QSB_LIMIT_*)
     unsigned lost_kinds = 0;
-    //! the wall-time limit of the lost call, or 0 if it is not known (a continuation of a lost call)
-    int64 lost_limit_ms = 0;
-    //! the CPU-time limit of the lost call, or 0 if it is not known (a continuation of a lost call)
-    int64 lost_cpu_limit_ms = 0;
-    //! the stack limit of the lost call, or 0 if it is not known (a continuation of a lost call)
-    int64 lost_stack_bytes = 0;
-    //! the memory limit of the lost call, or 0 if it is not known (a continuation of a lost call)
-    int64 lost_memory_limit = 0;
+    //! the limits of the lost call; 0 for one that is not known (a continuation of a lost call)
+    QoreSandboxCallLimits lost_limits;
     //! the thread's stack limit address before a lost call with a stack limit closed it, see lose()
     size_t lost_saved_stack_limit = 0;
     //! true if lose() closed the thread's stack
     bool lost_stack_closed = false;
 
     DLLLOCAL bool hasBudgetFor(const QoreSandboxManager* sm) const;
-    DLLLOCAL void startBudget(int tid, QoreSandboxManager* sm, int64 limit_ms, int64 cpu_limit_ms, int64 stack_bytes,
-            int64 memory_limit, const void* owner);
+    //! Starts what a call into \a sm (a plain manager) needs: its budget, if it has none on the thread yet, or only a
+    //! charge of its memory, if it has a memory limit that the thread's charge does not count for yet
+    DLLLOCAL void enterSandbox(int tid, QoreSandboxManager* sm, const void* owner);
+    //! Starts a budget for a call into \a sm (a plain manager) if a limit is set in \a limits
+    DLLLOCAL void startBudget(int tid, QoreSandboxManager* sm, const QoreSandboxCallLimits& limits,
+            const void* owner);
+    //! Starts a budget for a call into \a sm (a plain manager) with a memory limit only
+    DLLLOCAL void startMemoryBudget(int tid, QoreSandboxManager* sm, int64 memory_bytes, const void* owner);
     //! Pushes a frame for a referenced budget and applies its stack limit; may throw std::bad_alloc (nothing changed)
     DLLLOCAL void pushFrame(QoreSandboxCallBudget* budget, const void* owner);
     //! Pops the top frame and restores the stack limit; returns its budget (the reference passes to the caller)
     DLLLOCAL QoreSandboxCallBudget* popFrame();
     //! Fails the call closed: \a kinds are the limits that cannot be enforced, the values 0 if they are not known
-    DLLLOCAL void lose(int tid, const void* owner, unsigned kinds, int64 limit_ms, int64 cpu_limit_ms,
-            int64 stack_bytes, int64 memory_limit);
+    DLLLOCAL void lose(int tid, const void* owner, unsigned kinds, const QoreSandboxCallLimits& limits);
 
     //! Fails the call of a budget closed
     DLLLOCAL void lose(int tid, const void* owner, const QoreSandboxCallBudget* budget);
@@ -910,6 +999,50 @@ DLLLOCAL int64 qore_sandbox_dbg_measure_cpu(const QoreSandboxCallBudget* budget)
 /** Defined in thread.cpp (debug builds, for tests)
 */
 DLLLOCAL int64 qore_sandbox_dbg_cpu_used();
+
+//! Moves the start of the present CPU period of a budget back by \a ms, as if the watchdog looked so much later
+DLLLOCAL void qore_sandbox_dbg_age_cpu_period(QoreSandboxCallBudget* budget, int64 ms);
+
+//! Moves the present CPU period of the current thread's innermost call with a CPU-time limit back by \a ms
+/** Defined in thread.cpp (debug builds, for tests)
+
+    @return true if there is such a call
+*/
+DLLLOCAL bool qore_sandbox_dbg_age_cpu_period(int64 ms);
+
+//! Lets the present CPU period of a budget end in \a ms; the time of the watchdog's next look does not change
+DLLLOCAL void qore_sandbox_dbg_end_cpu_period_in(QoreSandboxCallBudget* budget, int64 ms);
+
+//! Lets the present CPU period of the current thread's innermost call with a CPU-time limit end in \a ms
+/** Defined in thread.cpp (debug builds, for tests)
+
+    @return true if there is such a call
+*/
+DLLLOCAL bool qore_sandbox_dbg_end_cpu_period_in(int64 ms);
+
+//! Returns true if a call has used up its CPU time for each period, for the given values of a look
+/** @param limit_ms the limit
+    @param period_ms the length of a period
+    @param threads the most threads that ran the call at once
+    @param used_us the CPU time used since the period started
+    @param elapsed_us the time since the period started, more than \a period_ms for a late look
+*/
+DLLLOCAL bool qore_sandbox_dbg_cpu_period_used_up(int64 limit_ms, int64 period_ms, int64 threads, int64 used_us,
+    int64 elapsed_us);
+
+//! Returns the time in microseconds until the next look at a call with a limit for each period, for the given values
+/** @param limit_ms the limit
+    @param period_ms the length of a period
+    @param threads the number of threads that run the call
+    @param used_us the CPU time used since the period started
+    @param elapsed_us the time since the period started
+    @param idle true if the call waited since the last look
+*/
+DLLLOCAL int64 qore_sandbox_dbg_cpu_next_look(int64 limit_ms, int64 period_ms, int64 threads, int64 used_us,
+    int64 elapsed_us, bool idle);
+
+//! Returns the number of times that the watchdog has looked at the CPU time of a call (debug builds, for tests)
+DLLLOCAL int64 qore_sandbox_dbg_cpu_looks();
 
 //! Returns the number of call budget frames of the current thread (debug builds, for tests)
 DLLLOCAL int64 qore_sandbox_dbg_budget_frames();
