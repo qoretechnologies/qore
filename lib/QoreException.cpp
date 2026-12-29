@@ -48,6 +48,7 @@
 #include <cstring>
 #include <initializer_list>
 #include <limits>
+#include <map>
 #include <utility>
 
 namespace {
@@ -1003,6 +1004,18 @@ static bool host_path_starts_with(const std::string& path, const std::string& pr
     not see, qore#9255).  The policy and the temporary directory of the code running on the thread are looked up
     once, for the first path found; for a receiver that registered earlier, they are those of its view
     (QoreReceiverLocationView), captured when it registered
+
+    A list, hash or text that is referenced more than once can be reached in several ways: it is scrubbed once for each
+    depth (a text once), and its result is used again, so the time and the memory do not grow with the number of ways
+    through the value.  Texts that are parts of one larger text (views) are texts of their own here.  The results are
+    kept by addresses, so each value with a result is referenced as long as this object.
+
+    The code of a sandbox receives the exception before it can be stopped, so a long scrub looks at the limits of its
+    call and at the interrupt of its Program itself (qore_check_element_limits()) and ends if one is due.  The receiving
+    code then gets the error of the limit in place of the exception (see finish()): a memory limit that only the
+    copies made here exceed is not due any more when they are released, so no later check would raise it.  In a chain,
+    the exceptions before the one whose scrub ended are given, and none after it.  The limits
+    are those of the code running on the thread, so they are not looked at for a receiver that registered (\a rv)
 */
 class QoreHostPathScrub {
 public:
@@ -1010,7 +1023,8 @@ public:
 
     //! scrubs the text for the receiver \a rv: the paths that are its own are those of its view, not those of the
     //! code running on the converting thread (qore#9181)
-    DLLLOCAL explicit QoreHostPathScrub(const QoreReceiverLocationView& rv) : resolved(true), tmp(rv.own_tmp) {
+    DLLLOCAL explicit QoreHostPathScrub(const QoreReceiverLocationView& rv) : check_limits(false), resolved(true),
+            tmp(rv.own_tmp) {
         if (QoreSandboxManager* p = rv.policy.get()) {
             p->ref();
             sm = p;
@@ -1020,8 +1034,31 @@ public:
     QoreHostPathScrub(const QoreHostPathScrub&) = delete;
     QoreHostPathScrub& operator=(const QoreHostPathScrub&) = delete;
 
+    DLLLOCAL ~QoreHostPathScrub() {
+        if (limit_error) {
+            limit_error->del(nullptr);
+        }
+        if (!shared.empty()) {
+            // the last reference to an object can be released here: an exception of its destructor is reported
+            ExceptionSink xs;
+            for (auto& i : shared) {
+                i.second.release(&xs);
+            }
+        }
+    }
+
+    //! ends the scrub; the new values must still be referenced, as they count for a memory limit
+    /** @return the error of the limit that ended it (owned by this object), or nullptr: the values are whole
+    */
+    DLLLOCAL const QoreException* finish() {
+        // the work after the last check
+        checkLimits();
+        return limit_error;
+    }
+
     //! returns a new string with the paths of the host scrubbed, or nullptr if the text has none
     DLLLOCAL QoreStringNode* scrub(const QoreString& in) {
+        work += in.size() / TextUnit;
         const QoreEncoding* enc = in.getEncoding();
         if (!enc->isAsciiCompat()) {
             // the separators and delimiters are found in an ASCII-compatible form of the text
@@ -1045,6 +1082,102 @@ public:
         @return the new value (referenced) if \a changed is set, otherwise no value
     */
     DLLLOCAL QoreValue scrubValue(const QoreValue v, unsigned depth, bool& changed) {
+        // no further part is scrubbed after a limit was found, and none is given
+        if (checkLimits()) {
+            changed = true;
+            return QoreValue();
+        }
+        // only a value with a node that is referenced more than once can be reached again; the values of an enum member
+        // have the node of the member, whose reference count does not tell how many there are
+        const AbstractQoreNode* n = v.getInternalNode();
+        if (!n || (n->is_unique() && !v.isEnum())) {
+            return scrubValueIntern(v, depth, changed);
+        }
+        const qore_type_t t = v.getType();
+        if (t != NT_STRING && t != NT_LIST && t != NT_HASH) {
+            return QoreValue();
+        }
+        // the depth decides which lists and hashes are too deep; it has no meaning for a text
+        const std::pair<const AbstractQoreNode*, unsigned> key(n, t == NT_STRING ? 0 : depth);
+        auto i = shared.find(key);
+        if (i == shared.end()) {
+            SharedResult res(n);
+            res.value = scrubValueIntern(v, depth, res.changed);
+            i = shared.emplace(key, std::move(res)).first;
+        }
+        if (!i->second.changed) {
+            return QoreValue();
+        }
+        changed = true;
+        return i->second.value.refSelf();
+    }
+
+private:
+    //! the work after which the limits of the receiving code are checked again: a value counts 1, and a text 1 more for
+    //! each TextUnit bytes
+    static constexpr size_t CheckInterval = 256;
+    static constexpr size_t TextUnit = 64;
+
+    //! the work since the last check of the limits
+    size_t work = 0;
+    //! false if the limits of the running code are not those of the receiver
+    const bool check_limits = true;
+    //! the error of the limit that ended the scrub, if any: every value being scrubbed then becomes no value
+    QoreException* limit_error = nullptr;
+
+    //! counts a value and returns true if the scrub is stopped
+    DLLLOCAL bool checkLimits() {
+        if (++work >= CheckInterval && !limit_error && check_limits) {
+            work = 0;
+            ExceptionSink xs;
+            if (qore_check_element_limits(&xs, "exception argument")) {
+                limit_error = qore_exception_sink_ops(xs).catchException();
+                assert(limit_error);
+            }
+        }
+        return limit_error;
+    }
+
+    //! the result for a value that is referenced more than once
+    struct SharedResult {
+        //! the value scrubbed (referenced): its address is not used for another value while the result is kept
+        AbstractQoreNode* node;
+        //! the new value (referenced, owned), if \a changed
+        QoreValue value;
+        bool changed = false;
+
+        DLLLOCAL explicit SharedResult(const AbstractQoreNode* n) : node(n->refSelf()) {
+        }
+        DLLLOCAL SharedResult(SharedResult&& old) noexcept : node(old.node), value(old.value), changed(old.changed) {
+            old.node = nullptr;
+            old.value = QoreValue();
+        }
+        SharedResult(const SharedResult&) = delete;
+        SharedResult& operator=(const SharedResult&) = delete;
+        SharedResult& operator=(SharedResult&&) = delete;
+
+        DLLLOCAL ~SharedResult() {
+            if (node) {
+                ExceptionSink xs;
+                release(&xs);
+            }
+        }
+
+        DLLLOCAL void release(ExceptionSink* xsink) {
+            value.discard(xsink);
+            value = QoreValue();
+            if (node) {
+                node->deref(xsink);
+                node = nullptr;
+            }
+        }
+    };
+
+    //! the results of the values that are referenced more than once, by their nodes and depths
+    std::map<std::pair<const AbstractQoreNode*, unsigned>, SharedResult> shared;
+
+    //! scrubs a value (see scrubValue()) without looking for an earlier result
+    DLLLOCAL QoreValue scrubValueIntern(const QoreValue v, unsigned depth, bool& changed) {
         switch (v.getType()) {
             case NT_STRING: {
                 // a short string can be held inline in the value, with no QoreStringNode behind it (#7038)
@@ -1075,7 +1208,6 @@ public:
         return QoreValue();
     }
 
-private:
     //! true once the policy and the temporary directory were looked up (or given by the receiver's view)
     bool resolved = false;
     //! the file-system policy of the receiving code, if any
@@ -1267,6 +1399,10 @@ private:
         for (size_t i = 0, e = l.size(); i < e; ++i) {
             bool ch = false;
             ValueHolder v(scrubValue(l.retrieveEntry(i), depth + 1, ch), nullptr);
+            if (limit_error) {
+                changed = true;
+                return QoreValue();
+            }
             if (!ch) {
                 if (rv) {
                     rv->push(l.retrieveEntry(i).refSelf(), nullptr);
@@ -1330,6 +1466,10 @@ private:
                     }
                 }
                 item.value = scrubValue(hi.get(), depth + 1, item.value_changed);
+                if (limit_error) {
+                    changed = true;
+                    return QoreValue();
+                }
                 if (item.value_changed) {
                     any = true;
                 }
@@ -1528,6 +1668,10 @@ QoreHashNode* QoreException::makeExceptionObjectImpl(int level, QoreCallStackLoc
             }
             if (arg) {
                 add("arg", text(arg));
+            }
+            if (const QoreException* e = scrub.finish()) {
+                // the error of a limit is short, and has no chain
+                return e->makeExceptionObjectImpl<no_external_info>(level, view);
             }
         } else {
             if (err) {

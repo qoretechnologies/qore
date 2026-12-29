@@ -28,6 +28,28 @@ sub host_raise(string path) {
     throw "HOST-FUNCTION-ERROR", "host cannot open " + path, path;
 }
 
+#! the manager that host_raise_interrupted() interrupts
+our *SandboxManager interrupted_sm;
+
+#! a function of the host that interrupts the code that calls it, if there is a manager, and raises an error
+sub host_raise_interrupted(string path, auto arg) {
+    if (interrupted_sm) {
+        interrupted_sm.requestInterrupt();
+    }
+    throw "HOST-FUNCTION-ERROR", "host cannot open " + path, arg;
+}
+
+#! a function of the host that raises two errors, one chained to the other; it interrupts as the one above
+sub host_raise_chain(string path, auto desc, auto arg, auto next_arg) {
+    if (interrupted_sm) {
+        interrupted_sm.requestInterrupt();
+    }
+    on_exit {
+        throw "NEXT-ERROR", "next " + path, next_arg;
+    }
+    throw "FIRST-ERROR", desc, arg;
+}
+
 #! The host paths in the exceptions that restricted code receives from trusted code
 /** Each check runs in a Program restricted from external information in each execution mode; its policy confines it
     to a sandbox root with a denied directory in it, and it has a temporary directory of its own outside of the root.
@@ -426,6 +448,11 @@ sub escape(string path) {
         addTestCase("nested policies", \nestedPolicyTest());
         addTestCase("encodings", \encodingTest());
         addTestCase("the depth of arguments", \depthTest());
+        addTestCase("values that are held more than once", \sharedTest());
+        addTestCase("a limit of the receiver ends a long scrub", \limitTest());
+        addTestCase("a limit of the receiver and a chain of errors", \chainLimitTest());
+        addTestCase("a memory limit of the receiver ends a long scrub", \memoryLimitTest());
+        addTestCase("the limits of the code that raises an error for another receiver", \otherReceiverTest());
         addTestCase("the receiver's own errors", \ownErrorTest());
         addTestCase("trusted receivers", \trustedReceiverTest());
         addTestCase("receivers not restricted from external information", \notRestrictedTest());
@@ -984,6 +1011,263 @@ hash<ExceptionInfo> sub own(string desc) {
                 v = v[0];
             }
             assertEq(NOTHING, v, m.key);
+        }
+    }
+
+    #! INVARIANT: a value is given whole or not at all when the receiver is stopped while its paths are removed
+    limitTest() {
+        const string Source = "%modern
+our hash<auto> seen;
+sub catch_interrupted(string path, auto arg) {
+    try {
+        host_raise_interrupted(path, arg);
+    } catch (hash<ExceptionInfo> ex) {
+        seen = {'err': ex.err, 'desc': ex.desc, 'arg': ex.arg};
+        while (True) {
+            seen.count = (seen.count ?? 0) + 1;
+        }
+    }
+}
+*hash<auto> sub get_seen() { return remove seen; }
+";
+        # with the texts of the error before it, "small" is less work than the limits are checked for, and the others
+        # more
+        list<auto> small = map host_file, xrange(20);
+        hash<auto> args = {
+            "small": small,
+            "large": (map $1, xrange(1000)),
+            "large with a path": (map $1, xrange(1000)) + (host_file,),
+            "hash": (map {"k" + $1: host_file}, xrange(1000)),
+            # few values with 64 KB of text
+            "texts": (map strmul("x", 8192 + $1) + " " + host_file, xrange(8)),
+            # one value: the limits are checked after it
+            "one text": strmul("x", 65536) + " " + host_file,
+            "nested": (host_file, {"a": (map host_file, xrange(1000))}, host_file),
+        };
+        foreach hash<auto> m in (Modes.pairIterator()) {
+            SandboxManager sm();
+            sm.setFilesystemSandboxRoot(root);
+            Program p(PO_MODERN | PO_NO_EXTERNAL_INFO);
+            p.setSandboxManager(sm);
+            p.setExecMode(m.value);
+            p.importFunction("host_raise_interrupted");
+            p.parse(Source, "interrupted");
+            interrupted_sm = sm;
+            foreach hash<auto> i in (args.pairIterator()) {
+                string l = m.key + " " + i.key;
+                assertThrows("PROGRAM-INTERRUPTED", \p.callFunction(), ("catch_interrupted", host_file, i.value), l);
+                sm.clearInterrupt();
+                *hash<auto> seen = p.callFunction("get_seen");
+                if (i.key == "small") {
+                    assertEq("HOST-FUNCTION-ERROR", seen.err, l);
+                    assertEq("host cannot open secret.dat", seen.desc, l);
+                    assertEq((map "secret.dat", small), seen.arg, l);
+                    continue;
+                }
+                # the error of the interrupt comes in place of the host's
+                assertEq("PROGRAM-INTERRUPTED", seen.err, l);
+                assertRegex("exception argument", seen.desc, l);
+                assertNothing(seen.arg, l);
+            }
+        }
+    }
+
+    #! INVARIANT: the error of the limit comes in the place of the error of a chain whose argument is not given
+    chainLimitTest() {
+        list<auto> large = map host_file, xrange(1000);
+        foreach hash<auto> m in (Modes.pairIterator()) {
+            SandboxManager sm();
+            sm.setFilesystemSandboxRoot(root);
+            Program p(PO_MODERN | PO_NO_EXTERNAL_INFO);
+            p.setSandboxManager(sm);
+            p.setExecMode(m.value);
+            p.importFunction("host_raise_chain");
+            p.parse("our hash<auto> seen;
+sub catch_chain(string path, auto arg, auto next_arg) {
+    try {
+        host_raise_chain(path, 'first ' + path, arg, next_arg);
+    } catch (hash<ExceptionInfo> ex) {
+        seen = {'ex': ex};
+        while (True) {
+            seen.count = (seen.count ?? 0) + 1;
+        }
+    }
+}
+*hash<auto> sub get_seen() { return remove seen; }", "chain limit");
+            interrupted_sm = sm;
+            assertThrows("PROGRAM-INTERRUPTED", \p.callFunction(), ("catch_chain", host_file, large, 1), m.key);
+            sm.clearInterrupt();
+            hash<auto> seen = p.callFunction("get_seen");
+            assertEq("PROGRAM-INTERRUPTED", seen.ex.err, m.key);
+            assertNothing(seen.ex.next, m.key);
+
+            assertThrows("PROGRAM-INTERRUPTED", \p.callFunction(), ("catch_chain", host_file, 1, large), m.key);
+            sm.clearInterrupt();
+            seen = p.callFunction("get_seen");
+            assertEq(("FIRST-ERROR", "first secret.dat", 1), (seen.ex.err, seen.ex.desc, seen.ex.arg), m.key);
+            assertEq("PROGRAM-INTERRUPTED", seen.ex.next.err, m.key);
+            assertNothing(seen.ex.next.arg, m.key);
+        }
+    }
+
+    #! INVARIANT: an argument is not given without an error, also if only its own copies exceed the memory limit
+    memoryLimitTest() {
+        remove interrupted_sm;
+        list<auto> arg = map (host_file, strmul("y", 200) + $1 + " " + host_file), xrange(5000);
+        foreach hash<auto> m in (Modes.pairIterator()) {
+            SandboxManager sm();
+            sm.setFilesystemSandboxRoot(root);
+            Program p(PO_MODERN | PO_NO_EXTERNAL_INFO);
+            p.setSandboxManager(sm);
+            p.setExecMode(m.value);
+            p.importFunction("host_raise_interrupted");
+            p.parse("hash<auto> sub catch_large(string path, auto arg) {
+    try {
+        host_raise_interrupted(path, arg);
+    } catch (hash<ExceptionInfo> ex) {
+        # what is raised here is raised in the caller
+        int count = 0;
+        while (count < 1000) {
+            ++count;
+        }
+        return {'err': ex.err, 'desc': ex.desc, 'size': ex.arg.lsize(), 'next': ex.next, 'count': count};
+    }
+}", "memory");
+            assertEq({
+                "err": "HOST-FUNCTION-ERROR", "desc": "host cannot open secret.dat", "size": 5000, "next": NOTHING,
+                "count": 1000,
+            }, p.callFunction("catch_large", host_file, arg), m.key);
+            sm.setMemoryLimit(1000000);
+            on_exit sm.setMemoryLimit(0);
+            hash<auto> seen = p.callFunction("catch_large", host_file, arg);
+            assertEq("SANDBOX-MEMORY-LIMIT", seen.err, m.key);
+            assertRegex("^exception argument: .* 1000000 bytes", seen.desc, m.key);
+            assertNothing(seen.next, m.key);
+            # the copies are released: the code goes on
+            assertEq(1000, seen.count, m.key);
+        }
+    }
+
+    #! INVARIANT: the limits of the code that raises an error are not those of another Program that receives it
+    otherReceiverTest() {
+        list<auto> arg = map host_file, xrange(1000);
+        foreach hash<auto> m in (Modes.pairIterator()) {
+            foreach bool interrupt in (False, True) {
+                SandboxManager sm();
+                sm.setFilesystemSandboxRoot(root);
+                Program p(PO_MODERN | PO_NO_EXTERNAL_INFO);
+                p.setSandboxManager(sm);
+                p.setExecMode(m.value);
+                p.importFunction("host_raise_interrupted");
+                p.parse("sub go(string path, auto arg) { background host_raise_interrupted(path, arg); }", "raiser");
+                interrupted_sm = interrupt ? sm : NOTHING;
+
+                SandboxManager receiver_sm();
+                receiver_sm.setFilesystemSandboxRoot(root);
+                Program receiver(PO_MODERN | PO_NO_EXTERNAL_INFO);
+                receiver.setSandboxManager(receiver_sm);
+                receiver.setExecMode(m.value);
+                receiver.parse("nothing sub subscribe(Program p, Queue q) {
+    p.subscribeThreadEvents(q, <ProgramThreadEventOptions>{'events': PTE_FINISHED});
+}", "receiver");
+                Queue q();
+                receiver.callFunction("subscribe", p, q);
+                p.callFunction("go", host_file, arg);
+                hash<auto> error = q.get(60s).error;
+                string l = sprintf("%s %y", m.key, interrupt);
+                assertEq("HOST-FUNCTION-ERROR", error.err, l);
+                assertEq("host cannot open secret.dat", error.desc, l);
+                assertEq((map "secret.dat", xrange(1000)), error.arg, l);
+            }
+        }
+    }
+
+    #! INVARIANT: the work does not grow with the number of ways to the parts of a value, only with its size in memory
+    /** Never with more than 12 levels: each level doubles the time and the memory of code that goes every way
+    */
+    sharedTest() {
+        # values that hold the same value more than once are scrubbed like any other
+        list<auto> l = (host_file, root, 1);
+        hash<auto> h = {"path": host_file, "l": l};
+        list<auto> clean = ("a", 1);
+        auto v = (l, h, l, {"l": l, "h": h}, clean, (clean, l), host_file, host_file);
+        list<auto> xl = ("secret.dat", root, 1);
+        hash<auto> xh = {"path": "secret.dat", "l": xl};
+        auto xv = (xl, xh, xl, {"l": xl, "h": xh}, clean, (clean, xl), "secret.dat", "secret.dat");
+        # the same list where it may be given and where it is too deep
+        list<auto> deep = ({"a": nest(l, 29)}, nest(l, 30), nest(l, 31), l);
+        list<auto> xdeep = ({"a": nest(xl, 29)}, nest(xl, 30), nest(NOTHING, 31), xl);
+
+        # 12 lists and hashes, with 4096 ways to the path
+        auto wide = host_file;
+        for (int i = 0; i < 12; ++i) {
+            wide = i % 2 ? {"a": wide, "b": wide} : (wide, wide);
+        }
+        # the same with lists only and with hashes only
+        auto lists = host_file;
+        auto hashes = host_file;
+        for (int i = 0; i < 12; ++i) {
+            lists = (lists, lists);
+            hashes = {"a": hashes, "b": hashes};
+        }
+        string text = strmul("x", 200) + " " + host_file;
+        list<string> texts = map text, xrange(100);
+        # the values of an enum member have its text
+        Program ep(PO_MODERN);
+        ep.parse(sprintf("enum LongText : string { A = %y }\n", text)
+            + "list<auto> sub get() { return map LongText::A, xrange(100); }", "enum");
+        list<auto> enums = ep.callFunction("get");
+
+        foreach hash<auto> m in (Modes.pairIterator()) {
+            Program p = borrower(m.value);
+            foreach int i in (xrange(2)) {
+                hash<ExceptionInfo> ex = p.callFunction("catch_text", "x", v);
+                assertEq(xv, ex.arg, sprintf("%s %d", m.key, i));
+                ex = p.callFunction("catch_text", "x", deep);
+                assertEq(xdeep, ex.arg, sprintf("%s %d deep", m.key, i));
+            }
+            # the value thrown is not changed
+            assertEq((host_file, root, 1), l, m.key);
+            assertEq(l, v[5][1], m.key);
+
+            # the parts of the new value are independent for who changes them
+            {
+                hash<ExceptionInfo> ex = p.callFunction("catch_text", "x", v);
+                auto a = ex.arg;
+                a[0][1] = "changed";
+                assertEq("changed", a[0][1], m.key);
+                assertEq(root, a[2][1], m.key);
+                assertEq(root, a[3].h.l[1], m.key);
+            }
+
+            {
+                hash<ExceptionInfo> ex = p.callFunction("catch_text", "x", wide);
+                auto leaf = ex.arg;
+                for (int i = 11; i >= 0; --i) {
+                    leaf = i % 2 ? leaf.b : leaf[1];
+                }
+                assertEq("secret.dat", leaf, m.key);
+                ex = p.callFunction("catch_text", "x", texts);
+                assertEq((map strmul("x", 200) + " secret.dat", xrange(100)), ex.arg, m.key);
+                ex = p.callFunction("catch_text", "x", enums);
+                assertEq((map strmul("x", 200) + " secret.dat", xrange(100)), ex.arg, m.key + " enum");
+            }
+
+%ifdef QoreDebug
+            # each of the 12 lists and hashes is made once, with a few for the call and the exception
+            foreach hash<auto> i in ({"both": wide, "lists": lists, "hashes": hashes}.pairIterator()) {
+                int start = dbg_get_list_create_count() + dbg_get_hash_create_count();
+                p.callFunction("catch_text", "x", i.value);
+                int made = dbg_get_list_create_count() + dbg_get_hash_create_count() - start;
+                assertGe(12, made, m.key + " " + i.key);
+                assertLt(100, made, m.key + " " + i.key);
+            }
+            # the text is made once: the list has it 100 times
+            foreach hash<auto> i in ({"texts": texts, "enum": enums}.pairIterator()) {
+                string info = dbg_node_info(p.callFunction("catch_text", "x", i.value).arg);
+                assertEq(99, (info =~ x/(\(recursive\))/g).size(), m.key + " " + i.key);
+            }
+%endif
         }
     }
 
