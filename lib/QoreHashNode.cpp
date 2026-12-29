@@ -1444,17 +1444,10 @@ int QoreHashKeyHelper::getConstKey(const QoreValue& n, std::string& name) {
 }
 
 QoreStringNode* QoreHashKeyHelper::getConstKeyNulError(const QoreValue& n) {
-    if (n.isShortString()) {
-        char sbuf[8];
-        n.getShortString(sbuf);
-        size_t slen = n.shortStringLen();
-        return strlen(sbuf) != slen ? getNulKeyDesc(sbuf, slen) : nullptr;
-    }
-    if (n.getType() != NT_STRING) {
-        return nullptr;
-    }
-    const QoreStringNode* str = n.get<const QoreStringNode>();
-    return strlen(str->c_str()) != str->size() ? getNulKeyDesc(str->c_str(), str->size()) : nullptr;
+    // the string can be held in the value itself, also as the base value of an enum value; a value that is not a string
+    // gives no string
+    QoreStringDataHelper str(n);
+    return str && strlen(str.c_str()) != str.size() ? getNulKeyDesc(str.c_str(), str.size()) : nullptr;
 }
 
 void QoreHashKeyHelper::concatEscapedKey(QoreString& str, const char* key, size_t len) {

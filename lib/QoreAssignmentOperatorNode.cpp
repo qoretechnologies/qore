@@ -1020,14 +1020,8 @@ static bool qore_weak_path_member_step(const QoreHashObjectDereferenceOperatorNo
     if (!qc || key.getType() != NT_STRING || key.needsEval()) {
         return true;
     }
-    char buf[8];
-    const char* mem;
-    if (key.isShortString()) {
-        key.getShortString(buf);
-        mem = buf;
-    } else {
-        mem = key.get<const QoreStringNode>()->c_str();
-    }
+    // the string can be held in the value itself, also as the base value of an enum value
+    QoreStringDataHelper mem(key);
     const qore_class_private* cls = qore_class_private::get(*qc);
     // a class with memberGate(): the read takes a member that the object holds and that is accessible without it,
     // which the step checks when it runs (LValueHelper::weakSourceMemberIsLValue(), qore#7351)
@@ -1039,7 +1033,7 @@ static bool qore_weak_path_member_step(const QoreHashObjectDereferenceOperatorNo
     // check also runs when the code is first evaluated or lowered to IR, in any thread
     const qore_class_private* member_class = nullptr;
     ClassAccess access = Public;
-    const QoreMemberInfo* mi = cls->parseFindMemberNoInit(mem, member_class, access, true);
+    const QoreMemberInfo* mi = cls->parseFindMemberNoInit(mem.c_str(), member_class, access, true);
     return mi && access == Public;
 }
 
