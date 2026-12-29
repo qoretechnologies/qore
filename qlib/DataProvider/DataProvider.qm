@@ -2568,7 +2568,8 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       @ref DataProvider::WebhookDelivery::isSecret() "WebhookDelivery::isSecret()" for services that do not sign their
       webhook deliveries but send a shared secret with them, and
       @ref DataProvider::WebhookDelivery::rethrowRegistrationError() "WebhookDelivery::rethrowRegistrationError()",
-      which leaves the address and the secret of the webhook out of the error of a registration that failed
+      which leaves the address and the secret of the webhook out of the error of a registration that failed and gives
+      the reason that the service has in its answer
     - added @ref DataProvider::WebhookDelivery::getRegistrationId() "WebhookDelivery::getRegistrationId()", which takes
       the ID of a new webhook from the answer of the service whether it is a number or text
     - added @ref DataProvider::WebhookDelivery::isTemporaryError() "WebhookDelivery::isTemporaryError()", which tells if

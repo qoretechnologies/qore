@@ -105,8 +105,12 @@ public class InstantlyBaseEventDataProvider inherits InstantlyDataProviderBase, 
         });
 
         # Register webhook with Instantly
+        # kept here, as a stop at the same time removes them
+        list<auto> hidden = (webhook_info.url,);
+
         try {
             webhook_secret = DataProvider::WebhookDelivery::makeSecret();
+            push hidden, webhook_secret;
             hash<auto> body = {
                 "target_hook_url": webhook_info.url,
                 "event_type": getWebhookEventType(),
@@ -125,7 +129,6 @@ public class InstantlyBaseEventDataProvider inherits InstantlyDataProviderBase, 
             log(LoggerLevel::INFO, "InstantlyBaseEventDataProvider: registered webhook %y (ID: %s) for %s events",
                 DataProviderWebhook::getMaskedUrl(webhook_info.url), webhook_id, getEventType());
         } catch (hash<ExceptionInfo> ex) {
-            list<auto> hidden = (webhook_info.url, webhook_secret);
             remove webhook_secret;
             DataProvider::WebhookDelivery::rethrowRegistrationError(ex, hidden, remove webhook_info);
         }

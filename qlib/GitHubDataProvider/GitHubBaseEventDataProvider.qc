@@ -229,10 +229,14 @@ public class GitHubBaseEventDataProvider inherits AbstractDataProvider, DataProv
             "callback": \handleWebhookEvent(),
             "signature_headers": (SignatureHeader, EventHeader, DeliveryHeader),
         });
+        # kept here, as a stop at the same time removes them
+        list<auto> hidden = (webhook_info.url,);
+
         try {
+            webhook_secret = get_random_bytes(SecretBytes).toHex();
+            push hidden, webhook_secret;
             registerGitHubHook(webhook_info.url);
         } catch (hash<ExceptionInfo> ex) {
-            list<auto> hidden = (webhook_info.url, webhook_secret);
             remove webhook_secret;
             # the local endpoint is live from the moment it is created, so it must not be left behind when
             # GitHub refuses the hook; otherwise a URL nobody verifies stays reachable
@@ -268,11 +272,10 @@ public class GitHubBaseEventDataProvider inherits AbstractDataProvider, DataProv
     }
 
     #! Creates the hook on the repository
-    /** The hook is created with a generated secret, so that every delivery carries a signature this
+    /** The hook is created with the generated secret, so that every delivery carries a signature this
         provider can check.
     */
     private registerGitHubHook(string url) {
-        webhook_secret = get_random_bytes(SecretBytes).toHex();
         on_error rethrow $1.err, sprintf("%s (while registering a GitHub webhook on %s/%s for %y)", $1.desc,
             owner, repo, getGitHubEvent());
         hash<auto> resp = rest.restPost(getHooksPath(), {

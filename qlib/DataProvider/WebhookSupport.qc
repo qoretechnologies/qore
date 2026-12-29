@@ -548,6 +548,38 @@ if (!payload) {
     @since %DataProvider 3.71
 */
 public class WebhookDelivery {
+    private:internal {
+        #! The largest number of characters of the reason that a service gives for an error
+        const MaxReasonLength = 300;
+
+        #! The largest number of texts of an answer in the reason
+        const MaxReasonTexts = 5;
+
+        #! The largest number of levels of an answer in which a reason is looked for
+        const MaxReasonLevels = 4;
+
+        #! The smallest number of bytes of a text that is left out of the reason if the description has it already
+        const MinRepeatedSize = 8;
+
+        #! The largest number of bytes of a text of a service that is used
+        const MaxTextSize = 4000;
+
+        #! What stands for a text of a service that is not used
+        const UnusableText = "<text left out: it is too long, or it can have the address or the secret of the webhook>";
+
+        #! The number of characters of a run of a value, with a digit among them, that a text must not have
+        const RunLength = 8;
+
+        #! The smallest number of characters of a value or of a part of it that is taken as a whole if it is shorter
+        const MinRunLength = 6;
+
+        #! The number of characters of a run of a value without a digit, which can be words, that a text must not have
+        const WordRunLength = 16;
+
+        #! How often a text can be encoded; one that is encoded more often is not used
+        const MaxDecodings = 6;
+    }
+
     #! Returns a new secret for a webhook
     /** The secret has 256 random bits as 64 hexadecimal digits: services that filter or decode special characters in
         the secret that they are given leave it as it is.
@@ -598,7 +630,9 @@ webhook_id = WebhookDelivery::getRegistrationId(rest.restPost("webhooks", body).
 
     #! Raises the exception of a registration that failed again, without the address and the secret of the webhook
     /** The \c arg value of the exception of a REST client has the body of the request and the answer of the service,
-        which can repeat it.  The new exception has only the status of the answer there.
+        which can repeat it.  The new exception has only the status of the answer there, and the description has the
+        reason that the service gives in \c message, \c error, \c errors or \c detail of its answer, cut to 300
+        characters.  The webhook is deleted before the texts of the service are used.
 
         @par Example:
         @code{.py}
@@ -609,35 +643,63 @@ webhook_id = WebhookDelivery::getRegistrationId(rest.restPost("webhooks", body).
 
         @param ex the exception of the request that registers the webhook
         @param values the values that the error must not have, such as the address and the secret of the webhook;
-        each one that is a string with text is replaced with \c "<masked>" in the description, also in the form that it
-        has in a URL or in JSON text
+        each one that is a string with text is replaced with \c "<masked>", and so is the path of a URL alone, if it can
+        be told from other text.  A text of the service that has a part of such a value elsewhere, such as a shortened
+        value or one that is encoded for a URL, for JSON or for HTML, is left out, and so is one that is longer than
+        4000 bytes or not valid in its encoding; the error says so.  A part is a run of eight letters and digits with a
+        digit among them, or of 16 without one, of the value or, for a URL, of one part of the path, of the query, or
+        of the user name and the password before the host.  A part of a URL that has only six or seven letters and
+        digits with a digit among them is found as a whole.  What is shorter, or encoded as a whole, such as with
+        Base64, is not found.  The host of a URL is not hidden.  Other values that the service must not repeat, such
+        as the key of the API, must be given here, too
 
         @param webhook_info the webhook that was made for the registration, if it must be deleted; if that fails, the
         description says so
 
-        @throw ex.err the exception with the description and with the keys \c status, \c status_code, and
-        \c status_message of the \c arg value, if it has them
+        @throw ex.err the exception with the description and with the keys \c status and \c status_code of the
+        \c arg value, if they are integers there, and \c status_message, if it is a string
+        @throw WEBHOOK-REGISTRATION-ERROR as above, if the code of the exception comes from the service and has one of
+        the values
 
         @since %DataProvider 3.71
     */
     static rethrowRegistrationError(hash<ExceptionInfo> ex, list<auto> values, *hash<auto> webhook_info) {
-        string desc = WebhookDelivery::maskValues(ex.desc, values);
+        # first of all, as nothing in the texts of the service can prevent it then
+        *hash<ExceptionInfo> ex0;
         if (webhook_info) {
             try {
                 DataProviderWebhook::deleteWebhook(webhook_info);
-            } catch (hash<ExceptionInfo> ex0) {
-                # the error of the registration is the one to report
-                desc += sprintf("; in addition, the webhook could not be deleted: %s: %s",
-                    WebhookDelivery::maskValues(ex0.err, values), WebhookDelivery::maskValues(ex0.desc, values));
+            } catch (hash<ExceptionInfo> ex1) {
+                ex0 = ex1;
             }
         }
-        # the argument can be a hash with a declared type that does not have the keys
-        *hash<auto> arg = map {$1: ex.arg{$1}}, ("status", "status_code", "status_message"),
-            ex.arg.typeCode() == NT_HASH && ex.arg.hasKey($1);
-        if (exists arg.status_message) {
-            arg.status_message = WebhookDelivery::maskValues(arg.status_message, values);
+        string desc = WebhookDelivery::maskValues(ex.desc, values);
+        *string reason = WebhookDelivery::getErrorReason(ex.arg, ex.desc, values);
+        if (reason.val()) {
+            desc += ": " + reason;
         }
-        throw ex.err, desc, arg ? arg : NOTHING;
+        if (ex0) {
+            # the error of the registration is the one to report
+            desc += sprintf("; in addition, the webhook could not be deleted: %s: %s",
+                WebhookDelivery::maskValues(ex0.err, values), WebhookDelivery::maskValues(ex0.desc, values));
+        }
+        # the argument can be a hash with a declared type that does not have the keys, and the service can have made it
+        hash<auto!> arg = {};
+        if (ex.arg.typeCode() == NT_HASH) {
+            foreach string key in (("status", "status_code", "status_message")) {
+                auto value = ex.arg.hasKey(key) ? ex.arg{key} : NOTHING;
+                if (key == "status_message") {
+                    if (value.typeCode() == NT_STRING) {
+                        arg{key} = WebhookDelivery::maskValues(value, values);
+                    }
+                } else if (value.typeCode() == NT_INT) {
+                    arg{key} = value;
+                }
+            }
+        }
+        # the service can also have made the code
+        string err = WebhookDelivery::maskValues(ex.err, values);
+        throw err == ex.err ? err : "WEBHOOK-REGISTRATION-ERROR", desc, arg ? arg : NOTHING;
     }
 
     #! Returns @ref True if a request that failed can succeed when it is made again later
@@ -833,18 +895,272 @@ try {
         return secret.val() && received.typeCode() == NT_STRING && WebhookSignature::secureCompare(received, secret);
     }
 
-    #! Replaces the given values in a text
+    #! Returns the reason that a service gives in its answer to a request that failed
+    /** @param arg the \c arg value of the exception of a REST client
+        @param desc the description of the exception; a text that it has is not given again
+        @param values the values that the text must not have
+
+        @return the text in one line, without the values, or @ref nothing if the answer has none
+    */
+    private static *string getErrorReason(auto arg, auto desc, list<auto> values) {
+        if (arg.typeCode() != NT_HASH) {
+            return;
+        }
+        # a hash with a declared type does not have each key
+        foreach string key in (("deserialized_body", "body")) {
+            if (!arg.hasKey(key) || arg{key}.typeCode() != NT_HASH) {
+                continue;
+            }
+            list<string> texts();
+            try {
+                WebhookDelivery::addErrorTexts(arg{key}, \texts, 0);
+            } catch (hash<ExceptionInfo> ex) {
+                if (WebhookDelivery::isStop(ex)) {
+                    rethrow;
+                }
+                # a key that is not valid in its encoding; the error that is reported must not get lost
+                push texts, UnusableText;
+            }
+            if (desc.typeCode() == NT_STRING && WebhookDelivery::maskValues(desc, values) != UnusableText) {
+                # a short text can be in the description by chance: "4" is in "HTTP 400"
+                texts = select texts, $1.size() < MinRepeatedSize || !WebhookDelivery::hasBytes(desc, $1);
+            }
+            # one by one, as a text that is not used does not make the others useless, and before the reason is cut, as
+            # a part of a value could not be found
+            list<string> parts();
+            foreach string text in (texts) {
+                string part = WebhookDelivery::maskValues(text, values);
+                if (part != UnusableText || !inlist(part, parts)) {
+                    push parts, part;
+                }
+            }
+            if (!parts) {
+                return;
+            }
+            string rv = parts.join("; ");
+            return rv.length() > MaxReasonLength ? rv.substr(0, MaxReasonLength) + "..." : rv;
+        }
+    }
+
+    #! Returns @ref True if an exception stops the thread or the Program
+    private static bool isStop(hash<ExceptionInfo> ex) {
+        return ex.err == "THREAD-CANCELLED" || ex.err == "PROGRAM-INTERRUPTED";
+    }
+
+    #! Returns @ref True if a text has the bytes of another one
+    private static bool hasBytes(string text, string part) {
+        return binary(text).find(binary(part)) >= 0;
+    }
+
+    #! Adds the texts of an error in the answer of a service to a list
+    private static addErrorTexts(auto value, reference<list<string>> texts, int level) {
+        if (texts.size() >= MaxReasonTexts) {
+            return;
+        }
+        switch (value.typeCode()) {
+            case NT_STRING:
+                if (value.val() && !inlist(value, texts)) {
+                    push texts, value;
+                }
+                break;
+            case NT_LIST:
+                if (level < MaxReasonLevels) {
+                    foreach auto element in (value) {
+                        if (texts.size() >= MaxReasonTexts) {
+                            break;
+                        }
+                        WebhookDelivery::addErrorTexts(element, \texts, level + 1);
+                    }
+                }
+                break;
+            case NT_HASH:
+                if (level < MaxReasonLevels) {
+                    foreach string key in (keys value) {
+                        if (key =~ /^(message|errors?|detail)$/i) {
+                            WebhookDelivery::addErrorTexts(value{key}, \texts, level + 1);
+                            # an error for each field of the request, with the name of the field as the key
+                            if (key =~ /^errors$/i && value{key}.typeCode() == NT_HASH) {
+                                WebhookDelivery::addFieldErrors(value{key}, \texts);
+                            }
+                        }
+                    }
+                }
+                break;
+        }
+    }
+
+    #! Adds the errors of the fields of a request to a list
+    private static addFieldErrors(hash<auto> errors, reference<list<string>> texts) {
+        foreach hash<auto> i in (errors.pairIterator()) {
+            # these are added already
+            if (i.key =~ /^(message|errors?|detail)$/i) {
+                continue;
+            }
+            foreach auto text in (i.value) {
+                if (texts.size() >= MaxReasonTexts) {
+                    return;
+                }
+                if (text.typeCode() == NT_STRING && text.val()) {
+                    push texts, sprintf("%s: %s", i.key, text);
+                }
+            }
+        }
+    }
+
+    #! Returns a text in one line without the given values
+    /** A value is replaced where the text has it as it is.  The text of a service can also have a part of it, or have
+        it in another form, for example encoded for a URL, for JSON or for HTML, once or more often; there are too many
+        forms to find each one, so the whole text is left out if it still has a run of characters of one of the values
+        after all encodings are undone.
+    */
     private static string maskValues(auto text, list<auto> values) {
-        string rv = text.typeCode() == NT_STRING ? text : sprintf("%y", text);
+        if (text.typeCode() != NT_STRING) {
+            return exists text ? UnusableText : "";
+        }
+        if (text.size() > MaxTextSize) {
+            return UnusableText;
+        }
+        try {
+            string rv = convert_encoding(text, "UTF-8");
+            hash<string, bool> runs;
+            hash<string, bool> hidden = WebhookDelivery::getHiddenTexts(values, \runs);
+            # a value can be a part of another one, which is longer
+            foreach string value in (reverse(sort(keys hidden, int sub (string l, string r) {
+                return l.size() <=> r.size();
+            }))) {
+                rv = replace(rv, value, "<masked>");
+            }
+            # each step of the decoding, as a character of a value can look like a part of an encoded one: "%7f3a9c12"
+            string plain;
+            WebhookDelivery::getPlainText(rv, \plain);
+            foreach string run in (keys runs) {
+                if (plain.find(run) >= 0) {
+                    return UnusableText;
+                }
+            }
+            return trim(regex_subst(rv, "[\\x00-\\x20\\x7f]+", " ", RE_Global));
+        } catch (hash<ExceptionInfo> ex) {
+            if (WebhookDelivery::isStop(ex)) {
+                rethrow;
+            }
+            # a text or a value that is not valid in its encoding, or that is encoded too often; the error that is
+            # reported must not get lost
+            return UnusableText;
+        }
+    }
+
+    #! Returns the texts that are replaced in an error: the values, and the path of a URL
+    /** @param values the values
+        @param runs the runs of letters and digits that must not be left in the error
+    */
+    private static hash<string, bool> getHiddenTexts(list<auto> values, reference<hash<string, bool>> runs) {
+        hash<string, bool> rv;
         foreach auto value in (values) {
             if (value.typeCode() != NT_STRING || value.empty()) {
                 continue;
             }
-            foreach string form in ((value, replace(value, "/", "\\/"), encode_url(value, True), encode_url(value))) {
-                rv = replace(rv, form, "<masked>");
+            string text = convert_encoding(value, "UTF-8");
+            rv{text} = True;
+            # the whole value, also if it is short
+            if (*string plain = WebhookDelivery::getPlainText(text)) {
+                runs{plain} = True;
+            }
+            *list<*string> url = regex_extract(text, "^[a-z]+://(?:([^/?#]*)@)?[^/?#@]+(.*)$",
+                RE_Caseless|RE_DotAll);
+            if (!url) {
+                WebhookDelivery::addRuns(text, \runs);
+                continue;
+            }
+            rv{text.split("?")[0]} = True;
+            # each part alone, as the service can write any text between them; the scheme and the host are no secret,
+            # a user name and a password before the host are
+            foreach string part in (regex_extract((url[0] ?? "") + "/" + url[1], "([^/?&=#:]+)", RE_Global) ?? ()) {
+                WebhookDelivery::addRuns(part, \runs);
+            }
+            foreach string path in ((url[1], url[1].split("?")[0])) {
+                # the path of "https://example.com/webhook" is a word that any text can have
+                if (WebhookDelivery::addRuns(path, \runs, True)) {
+                    rv{path} = True;
+                }
             }
         }
         return rv;
+    }
+
+    #! Adds the runs of letters and digits of a value that a text must not have
+    /** @param value the value
+        @param runs the runs are added here
+        @param whole if @ref True, only the value as a whole is added, if it is not shorter than a run
+
+        @return @ref True if the value can be told from other text: it is not short, and it has a digit or is long
+    */
+    private static bool addRuns(string value, reference<hash<string, bool>> runs, bool whole = False) {
+        string plain = WebhookDelivery::getPlainText(value);
+        int size = plain.length();
+        if (size < (whole ? RunLength : MinRunLength) || (size < WordRunLength && plain !~ /\p{N}/)) {
+            return False;
+        }
+        if (whole || size <= RunLength) {
+            runs{plain} = True;
+            return True;
+        }
+        for (int i = 0; i <= size - RunLength; ++i) {
+            string run = plain.substr(i, RunLength);
+            if (run =~ /\p{N}/) {
+                runs{run} = True;
+            } else if (i <= size - WordRunLength) {
+                runs{plain.substr(i, WordRunLength)} = True;
+            }
+        }
+        return True;
+    }
+
+    #! Returns only the letters and digits of a text, in lower case, after all encodings for URLs, JSON, and HTML
+    /** @param text the text
+        @param steps the same for the text as it is and after each step of the decoding, one after the other with a line
+        feed between them
+
+        @throw WEBHOOK-TEXT-ERROR the text is encoded too often
+    */
+    private static string getPlainText(string text, *reference<string> steps) {
+        list<string> all = ();
+        for (int i = 0; i < MaxDecodings; ++i) {
+            string plain = regex_subst(text.lwr(), "[^\\p{L}\\p{N}]+", "", RE_Global);
+            push all, plain;
+            string decoded = WebhookDelivery::decodeCharacters(replace(text, "&amp;", "&"));
+            if (decoded == text) {
+                steps = all.join("\n");
+                return plain;
+            }
+            text = decoded;
+        }
+        throw "WEBHOOK-TEXT-ERROR", "the text is encoded too often";
+    }
+
+    #! Decodes the characters that a text has as numbers: "%2F", "\u002f", "&#x2F;" and "&#47;"
+    private static string decodeCharacters(string text) {
+        binary rv;
+        int start = 0;
+        foreach string code in (regex_extract(text,
+                "(%[0-9a-f]{2}|\\\\+u[0-9a-f]{4}|&#x[0-9a-f]{1,6};?|&#[0-9]{1,7};?)", RE_Global|RE_Caseless) ?? ()) {
+            int pos = text.find(code, start);
+            rv += binary(text.substr(start, pos - start));
+            start = pos + code.length();
+            if (code[0] == "%") {
+                # one byte of a character
+                rv += parse_hex_string(code.substr(1));
+                continue;
+            }
+            int number = code[0] != "&" ? code.substr(-4).toInt(16)
+                : code[2].lwr() == "x" ? code.substr(3).toInt(16) : code.substr(2).toInt();
+            # a number that is no character, or a half of one, is left out
+            if (number > 0 && number <= 0x10ffff && (number < 0xd800 || number > 0xdfff)) {
+                rv += binary(convert_encoding(parse_hex_string(sprintf("%08x", number)).toString("UTF-32BE"),
+                    "UTF-8"));
+            }
+        }
+        rv += binary(text.substr(start));
+        return rv.toString("UTF-8");
     }
 
     #! Parses the body of a delivery that was accepted

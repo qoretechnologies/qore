@@ -82,8 +82,12 @@ public class LinearBaseEventDataProvider inherits LinearDataProviderBase, DataPr
             "signature_headers": (SignatureHeader,),
         });
 
+        # kept here, as a stop at the same time removes them
+        list<auto> hidden = (webhook_info.url,);
+
         try {
             webhook_secret = DataProvider::WebhookDelivery::makeSecret();
+            push hidden, webhook_secret;
             auto result = doGraphQLRequest(CreateWebhookMutation, {
                 "input": getWebhookScope() + {
                     "url": webhook_info.url,
@@ -100,7 +104,6 @@ public class LinearBaseEventDataProvider inherits LinearDataProviderBase, DataPr
             log(LoggerLevel::INFO, "%s: registered webhook %y with Linear (ID: %s)", self.className(),
                 DataProviderWebhook::getMaskedUrl(webhook_info.url), linear_webhook_id);
         } catch (hash<ExceptionInfo> ex) {
-            list<auto> hidden = (webhook_info.url, webhook_secret);
             remove webhook_secret;
             DataProvider::WebhookDelivery::rethrowRegistrationError(ex, hidden, remove webhook_info);
         }

@@ -102,9 +102,13 @@ public class WooCommerceBaseEventDataProvider inherits WooCommerceDataProviderBa
         });
 
         # Register webhook with WooCommerce
+        # kept here, as a stop at the same time removes them
+        list<auto> hidden = (webhook_info.url,);
+
         try {
             # WooCommerce decodes HTML entities in the secret before it signs: this one has none
             webhook_secret = DataProvider::WebhookDelivery::makeSecret();
+            push hidden, webhook_secret;
             auto answer = doApiRequest("POST", "webhooks", {
                 "name": sprintf("Qorus %s webhook", getEventType()),
                 "topic": getWebhookTopic(),
@@ -117,7 +121,6 @@ public class WooCommerceBaseEventDataProvider inherits WooCommerceDataProviderBa
             log(LoggerLevel::INFO, "WooCommerceBaseEventDataProvider: registered webhook %y (ID: %s) for %s events",
                 DataProviderWebhook::getMaskedUrl(webhook_info.url), webhook_id, getEventType());
         } catch (hash<ExceptionInfo> ex) {
-            list<auto> hidden = (webhook_info.url, webhook_secret);
             remove webhook_secret;
             DataProvider::WebhookDelivery::rethrowRegistrationError(ex, hidden, remove webhook_info);
         }

@@ -106,8 +106,12 @@ public class LemlistBaseEventDataProvider inherits LemlistDataProviderBase, Data
         });
 
         # Register webhook with Lemlist
+        # kept here, as a stop at the same time removes them
+        list<auto> hidden = (webhook_info.url,);
+
         try {
             webhook_secret = DataProvider::WebhookDelivery::makeSecret();
+            push hidden, webhook_secret;
             hash<auto> body = {
                 "targetUrl": webhook_info.url,
                 "type": getWebhookEventType(),
@@ -130,7 +134,6 @@ public class LemlistBaseEventDataProvider inherits LemlistDataProviderBase, Data
             log(LoggerLevel::INFO, "LemlistBaseEventDataProvider: registered webhook %y (ID: %s) for %s events",
                 DataProviderWebhook::getMaskedUrl(webhook_info.url), webhook_id, getEventType());
         } catch (hash<ExceptionInfo> ex) {
-            list<auto> hidden = (webhook_info.url, webhook_secret);
             remove webhook_secret;
             DataProvider::WebhookDelivery::rethrowRegistrationError(ex, hidden, remove webhook_info);
         }

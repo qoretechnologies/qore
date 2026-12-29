@@ -71,6 +71,9 @@ public class CustomerIoBaseEventDataProvider inherits CustomerIoDataProviderBase
         });
 
         # Register reporting webhook with Customer.io
+        # kept here, as a stop at the same time removes them
+        list<auto> hidden = (webhook_info.url,);
+
         try {
             hash<auto> body = {
                 "name": sprintf("Qore %s", getEventType()),
@@ -87,7 +90,6 @@ public class CustomerIoBaseEventDataProvider inherits CustomerIoDataProviderBase
             log(LoggerLevel::INFO, "CustomerIoBaseEventDataProvider: registered webhook %y (ID: %s) for %s events",
                 DataProviderWebhook::getMaskedUrl(webhook_info.url), webhook_id, getEventType());
         } catch (hash<ExceptionInfo> ex) {
-            list<auto> hidden = (webhook_info.url,);
             DataProvider::WebhookDelivery::rethrowRegistrationError(ex, hidden, remove webhook_info);
         }
     }

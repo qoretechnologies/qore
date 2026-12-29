@@ -23,9 +23,27 @@
 %requires ShipStationDataProvider
 %requires WooCommerceRestClient
 %requires WooCommerceDataProvider
+%requires Logger
 %requires json
 
 %exec-class WebhookRegistrationIdTest
+
+#! Keeps the text of the log
+class LogAppender inherits LoggerAppenderWithLayout {
+    public {
+        string text = "";
+    }
+
+    constructor() : LoggerAppenderWithLayout("log", new LoggerLayoutPattern("%m%n")) {
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG) {
+            text += params;
+        }
+    }
+}
 
 #! The API of a service: it gives each new webhook an ID
 class ApiHandler inherits AbstractHttpRequestHandler {
@@ -34,13 +52,35 @@ class ApiHandler inherits AbstractHttpRequestHandler {
         auto id;
         #! the text of the answer to a registration, if it is another one
         *string answer;
+        #! True if a registration is refused with an answer that repeats the request
+        bool refuse;
         #! the number of the registrations
         int registered = 0;
+        #! called while a registration is processed
+        *code on_register;
+        #! called while a webhook is deleted
+        *code on_delete;
         #! the ID of each webhook that was deleted, as it is in the request
         list<string> deleted = ();
     }
 
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (hdr.method == "POST" && (*code call = remove on_register)) {
+            call();
+        }
+        if (hdr.method == "DELETE" && (*code call = remove on_delete)) {
+            call();
+        }
+        if (refuse) {
+            # the values of the request are there as they are and as a part of a JSON text
+            string text = body.toString();
+            hash<HttpResponseInfo> reply = makeReply({"message": "the service says no", "errors": (
+                {"message": text},
+                sprintf("%y", parse_json(text)),
+            )});
+            reply.code = 400;
+            return reply;
+        }
         if (hdr.method == "DELETE") {
             # the path as it was sent
             deleted += (cx.raw_path =~ x/([^\/?]*)([?].*)?$/)[0];
@@ -79,11 +119,22 @@ class WebhookRegistrationIdTest inherits QUnit::Test {
         #! The address of the webhook, which knows who may deliver
         const Address = "https://hooks.example.invalid/7f3a9c-random-part";
 
+        #! What stands for a text of a service that is not used
+        const Unusable = "<text left out: it is too long, or it can have the address or the secret of the webhook>";
+
         HttpServer server(<HttpServerOptionInfo>{});
         ApiHandler api();
         string url;
         #! the number of the webhooks that the infrastructure has
         int webhooks = 0;
+        #! the number of each of these webhooks
+        list<int> numbers = ();
+        #! the number of the last webhook
+        int last = 0;
+        #! the callback of the last webhook
+        code callback;
+        #! called once with the next webhook that is made in the infrastructure
+        *code on_create;
     }
 
     constructor() : Test("WebhookRegistrationId test", "1.0") {
@@ -91,18 +142,38 @@ class WebhookRegistrationIdTest inherits QUnit::Test {
         url = sprintf("http://127.0.0.1:%d",
             server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port);
         DataProviderWebhook::registerWebhookApis(hash<auto> sub (hash<auto> asked) {
+            if (*code call = remove on_create) {
+                call();
+            }
             ++webhooks;
-            return {"url": Address};
+            numbers += ++last;
+            callback = asked.callback;
+            return {"url": Address, "number": last};
         }, sub (hash<auto> info) {
+            # one that is deleted twice makes the count wrong
             --webhooks;
+            numbers = select numbers, $1 != info.number;
         });
         foreach string service in (Services) {
             addTestCase(service + ": the ID is a number or a text", \idTest(), (service,));
             addTestCase(service + ": an answer without an ID that can be used", \noIdTest(), (service,));
             addTestCase(service + ": an answer that is no object", \otherAnswerTest(), (service,));
+            addTestCase(service + ": a registration that is refused", \refusedTest(), (service,));
+            addTestCase(service + ": a stop while a registration is refused", \refusedTest(), (service, True));
         }
+        addTestCase("ShipStation: a stop during the start", \stopTest());
+        addTestCase("ShipStation: a stop before there is a webhook", \earlyStopTest());
+        addTestCase("ShipStation: a stop and another start during the start", \restartTest());
+        addTestCase("ShipStation: the infrastructure makes no webhook", \noWebhookTest());
+        addTestCase("ShipStation: a trigger that is deleted during its start", \deletedTest());
+        addTestCase("ShipStation: a start while the trigger is deleted", \startInDestructorTest());
+        addTestCase("ShipStation: a sandboxed caller and the logger of the host", \sandboxTest());
+        addTestCase("ShipStation: a client that returns errors as answers", \passthruTest());
+        addTestCase("the state of a trigger", \stateTest());
         addTestCase("Lemlist: the ID has one of two names", \namesTest());
         addTestCase("the error of a registration", \errorTest());
+        addTestCase("the reason that the service gives", \reasonTest());
+        addTestCase("the forms of a value that is hidden", \maskTest());
         set_return_value(main());
     }
 
@@ -215,6 +286,295 @@ class WebhookRegistrationIdTest inherits QUnit::Test {
         }
     }
 
+    # the error has the reason of the service, without the address and the secret of the webhook
+    refusedTest(string service, bool stop = False) {
+        api.refuse = True;
+        on_exit api.refuse = False;
+        DelayedObservable trigger = makeTrigger(service);
+        if (stop) {
+            api.on_register = sub () {
+                trigger.stopEvents();
+            };
+        }
+        try {
+            trigger.observersReady();
+            fail("no exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq(1, (ex.desc =~ x/(the service says no)/g).size(), ex.desc);
+            # the first text of Linear's request is longer than what is given
+            assertRegex(service == "Linear" ? "\\.\\.\\.$" : "<masked>.*<masked>", ex.desc);
+            string text = sprintf("%s %y", ex.desc, ex.arg);
+            assertEq(-1, text.find("7f3a9c"), text);
+            assertFalse(text =~ /[0-9a-f]{32}/, text);
+        }
+        assertEq(0, webhooks);
+    }
+
+    #! The stop does not know the webhook that is being registered; the start deletes it
+    stopTest() {
+        api.deleted = ();
+        api.id = 21;
+        DelayedObservable trigger = makeTrigger("ShipStation");
+        *int active;
+        api.on_register = sub () {
+            trigger.stopEvents();
+            active = webhooks;
+        };
+        trigger.observersReady();
+        assertEq(0, active);
+        assertEq(("21",), api.deleted);
+        assertEq(0, webhooks);
+        # nothing is left for another stop
+        trigger.stopEvents();
+        assertEq(("21",), api.deleted);
+        # the trigger can be started again
+        api.id = 22;
+        trigger.observersReady();
+        assertEq(1, webhooks);
+        # another start of a trigger that is active does nothing
+        int registered = api.registered;
+        trigger.observersReady();
+        assertEq(1, webhooks);
+        assertEq(registered, api.registered);
+        trigger.stopEvents();
+        assertEq(("21", "22"), api.deleted);
+        assertEq(0, webhooks);
+    }
+
+    #! The stop comes while the infrastructure makes the webhook: nothing is registered with the service
+    earlyStopTest() {
+        api.deleted = ();
+        api.id = 21;
+        int registered = api.registered;
+        DelayedObservable trigger = makeTrigger("ShipStation");
+        on_create = sub () { trigger.stopEvents(); };
+        trigger.observersReady();
+        assertNothing(on_create);
+        assertEq(0, webhooks);
+        assertEq(registered, api.registered);
+        assertEq((), api.deleted);
+        trigger.observersReady();
+        assertEq(1, webhooks);
+        trigger.stopEvents();
+        assertEq(("21",), api.deleted);
+        assertEq(0, webhooks);
+    }
+
+    #! The first start deletes its own webhook only, and the trigger stays started
+    restartTest() {
+        foreach bool refuse in ((False, True)) {
+            api.deleted = ();
+            DelayedObservable trigger = makeTrigger("ShipStation");
+            *int active;
+            code first;
+            api.on_register = sub () {
+                first = callback;
+                trigger.stopEvents();
+                api.id = 32;
+                trigger.observersReady();
+                active = webhooks;
+                api.id = 31;
+                api.refuse = refuse;
+            };
+            on_exit api.refuse = False;
+            try {
+                trigger.observersReady();
+                assertFalse(refuse);
+            } catch (hash<ExceptionInfo> ex) {
+                assertTrue(refuse, ex.desc);
+                assertEq(-1, ex.desc.find("7f3a9c"), ex.desc);
+            }
+            api.refuse = False;
+            assertEq(1, active);
+            # the webhook of the second start is the one that is left
+            assertEq((last,), numbers);
+            # a delivery to the first one is not read, one to the second one is
+            foreach code call in ((first, callback)) {
+                int requests = api.registered;
+                call({"resource_url": url + "/orders?importBatch=1", "resource_type": "ORDER_NOTIFY"});
+                assertEq($#, api.registered - requests);
+            }
+            assertEq(refuse ? () : ("31",), api.deleted);
+            assertEq(1, webhooks);
+            trigger.stopEvents();
+            assertEq(refuse ? ("32",) : ("31", "32"), api.deleted);
+            assertEq(0, webhooks);
+        }
+    }
+
+    #! The deletion of a trigger stops it, also during its start
+    deletedTest() {
+        api.deleted = ();
+        api.id = 41;
+        DelayedObservable trigger = makeTrigger("ShipStation");
+        api.on_register = sub () { delete trigger; };
+        trigger.observersReady();
+        assertEq(("41",), api.deleted);
+        assertEq(0, webhooks);
+
+        # the reason is not lost if the registration is refused then
+        trigger = makeTrigger("ShipStation");
+        api.on_register = sub () {
+            delete trigger;
+            api.refuse = True;
+        };
+        on_exit api.refuse = False;
+        assertThrows("REST-RESPONSE-ERROR", "the service says no", \trigger.observersReady());
+        assertEq(("41",), api.deleted);
+        assertEq(0, webhooks);
+
+        # before there is a webhook
+        int registered = api.registered;
+        trigger = makeTrigger("ShipStation");
+        on_create = sub () { delete trigger; };
+        trigger.observersReady();
+        assertEq(0, webhooks);
+        assertEq(registered, api.registered);
+    }
+
+    #! A sandboxed caller can start and stop a trigger that has the logger of the host
+    sandboxTest() {
+        foreach *bool tenant in ((NOTHING, False, True)) {
+            Program p(PO_MODERN | PO_NO_CHILD_PO_RESTRICTIONS);
+            foreach string name in (("DataProvider", "ShipStationDataProvider")) {
+                p.loadModule(name);
+            }
+            if (exists tenant) {
+                SandboxManager sm();
+                if (tenant) {
+                    sm.setEnforcementLevel(QSEL_TENANT_ISOLATION);
+                    sm.setIsolationDomain("invented");
+                }
+                sm.setNetworkDefaultPolicy(True);
+                sm.setFilesystemDefaultPolicy(True);
+                p.setSandboxManager(sm);
+            }
+            p.parse("sub start(object o) { o.observersReady(); } sub stop(object o) { o.stopEvents(); }", "sandbox");
+            foreach bool host in ((False, True)) {
+                api.deleted = ();
+                api.id = 51;
+                DelayedObservable trigger = makeTrigger("ShipStation");
+                cast<AbstractDataProvider>(trigger).setLogger(new Logger("host", LoggerLevel::getLevelAll()));
+                if (host) {
+                    trigger.observersReady();
+                } else {
+                    p.callFunction("start", trigger);
+                }
+                assertEq(1, webhooks);
+                p.callFunction("stop", trigger);
+                assertEq(("51",), api.deleted);
+                assertEq(0, webhooks);
+            }
+        }
+    }
+
+    #! A client that returns an answer that is an error, instead of an exception
+    passthruTest() {
+        LogAppender appender();
+        Logger logger("test", LoggerLevel::getLevelAll());
+        logger.addAppender(appender);
+        ShipStationDataProvider::ShipStationOrderNotifyEventDataProvider trigger(
+            new ShipStationRestClient::ShipStationRestClientIo({
+                "api_key": "invented",
+                "api_secret": "invented",
+                "url": url,
+                "error_passthru": True,
+            }));
+        trigger.setLogger(logger);
+        api.refuse = True;
+        on_exit api.refuse = False;
+        try {
+            trigger.observersReady();
+            fail("no exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("SHIPSTATION-API-ERROR", ex.err);
+            assertRegex("^the service says no", ex.desc);
+            assertEq(-1, ex.desc.find("7f3a9c"), ex.desc);
+            assertEq(400, ex.arg.status_code);
+        }
+        assertEq(0, webhooks);
+        api.refuse = False;
+        trigger.observersReady();
+        # a deletion that is refused is an error in the log
+        api.refuse = True;
+        trigger.stopEvents();
+        assertEq(0, webhooks);
+        assertRegex("error deleting ShipStation webhook", appender.text);
+        assertEq(-1, appender.text.find("deleted ShipStation webhook"), appender.text);
+    }
+
+    #! A trigger that is being deleted cannot be started
+    startInDestructorTest() {
+        api.deleted = ();
+        api.id = 61;
+        DelayedObservable trigger = makeTrigger("ShipStation");
+        trigger.observersReady();
+        int registered = api.registered;
+        bool called;
+        # the first variable has no object any more while the destructor runs
+        DelayedObservable other = trigger;
+        api.on_delete = sub () {
+            called = True;
+            other.observersReady();
+        };
+        delete trigger;
+        assertTrue(called);
+        assertEq(registered, api.registered);
+        assertEq(("61",), api.deleted);
+        assertEq(0, webhooks);
+    }
+
+    #! A start that fails before there is a webhook can be made again
+    noWebhookTest() {
+        DelayedObservable trigger = makeTrigger("ShipStation");
+        on_create = sub () { throw "TEST-ERROR", "invented"; };
+        assertThrows("TEST-ERROR", \trigger.observersReady());
+        assertEq(0, webhooks);
+        trigger.observersReady();
+        assertEq(1, webhooks);
+        trigger.stopEvents();
+        assertEq(0, webhooks);
+    }
+
+    stateTest() {
+        WebhookTriggerState state();
+        assertFalse(state.isCurrent(0));
+        assertEq({}, state.stop());
+        *int first = state.start();
+        assertEq(True, exists first);
+        assertTrue(state.isCurrent(first));
+        # it is started already
+        assertNothing(state.start());
+        assertTrue(state.setWebhook(first, {"url": "a"}));
+        assertTrue(state.setRegistration(first, "0"));
+        assertEq({"registration": "0", "webhook_info": {"url": "a"}}, state.stop());
+        assertEq({}, state.stop());
+        assertFalse(state.isCurrent(first));
+        # a start that has succeeded cannot fail, so the ID is not lost
+        first = state.start();
+        assertTrue(state.setWebhook(first, {"url": "a"}));
+        assertTrue(state.setRegistration(first, "1"));
+        assertNothing(state.fail(first));
+        assertTrue(state.isCurrent(first));
+        assertEq({"registration": "1", "webhook_info": {"url": "a"}}, state.stop());
+        # a start that was stopped changes nothing in the next one
+        *int second = state.start();
+        assertNeq(first, second);
+        assertFalse(state.setWebhook(first, {"url": "b"}));
+        assertFalse(state.setRegistration(first, "1"));
+        assertNothing(state.fail(first));
+        assertTrue(state.isCurrent(second));
+        assertTrue(state.setWebhook(second, {"url": "c"}));
+        assertEq({"url": "c"}, state.fail(second));
+        assertNothing(state.fail(second));
+        assertEq({}, state.stop());
+        # the last stop
+        second = state.start();
+        assertTrue(state.setWebhook(second, {"url": "d"}));
+        assertEq({"webhook_info": {"url": "d"}}, state.stop(True));
+        assertNothing(state.start());
+    }
+
     namesTest() {
         foreach hash<auto> row in (
             {"answer": {"_id": "a", "id": "b"}, "id": "a"},
@@ -261,7 +621,9 @@ class WebhookRegistrationIdTest inherits QUnit::Test {
         # only the status is taken from an answer
         foreach auto arg in (
             {"status_code": 400, "body": Address},
-            {"status": "failed", "status_message": "no " + Address, "headers": {"a": 1}},
+            {"status": 401, "status_message": "no " + Address, "headers": {"a": 1}},
+            # a service can make the argument
+            {"status": Address, "status_code": Address, "status_message": {"url": Address}},
             {"other": 1},
             "text",
             NOTHING,
@@ -272,8 +634,9 @@ class WebhookRegistrationIdTest inherits QUnit::Test {
                 error = ex;
             }
             raised = getRaised(error);
-            assertEq(arg.typeCode() != NT_HASH || arg.other ? NOTHING : arg.status_code ? {"status_code": 400}
-                : {"status": "failed", "status_message": "no <masked>"}, raised.arg);
+            assertEq(arg.typeCode() != NT_HASH || arg.other || arg.status == Address ? NOTHING
+                : arg.status_code ? {"status_code": 400} : {"status": 401, "status_message": "no <masked>"},
+                raised.arg);
         }
 
         # the address in each form that an answer can have
@@ -285,9 +648,249 @@ class WebhookRegistrationIdTest inherits QUnit::Test {
                 error = ex;
             }
             raised = getRaised(error);
-            assertRegex("refused: .*<masked>", raised.desc);
-            assertEq(-1, raised.desc.find("7f3a9c"), raised.desc);
+            assertEq(form == Address ? "refused: <masked>" : form =~ /^{/ ? "refused: {\"url\":\"<masked>\"}"
+                : form =~ /%/ ? Unusable
+                # the host is no secret
+                : "refused: https:\\/\\/hooks.example.invalid\\<masked>", raised.desc, form);
         }
+
+        # the code of the error, which a service can make, too
+        try {
+            throw "BAD-" + Address, "text";
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("WEBHOOK-REGISTRATION-ERROR", getRaised(ex).err);
+        }
+
+        # the webhook is deleted whatever the service says
+        foreach string text in ((strmul("y", 40000), parse_hex_string("e97a").toString("UTF-8"), "text")) {
+            hash<auto> info = DataProviderWebhook::createWebhook({"method": "POST", "callback": auto sub (auto x) {}});
+            assertEq(1, webhooks);
+            try {
+                throw "TEST-ERROR", text, {"status_code": 400, "body": {"message": text}};
+            } catch (hash<ExceptionInfo> ex) {
+                try {
+                    WebhookDelivery::rethrowRegistrationError(ex, (Address,), info);
+                } catch (hash<ExceptionInfo> ex0) {
+                    raised = ex0;
+                }
+            }
+            assertEq("TEST-ERROR", raised.err);
+            assertEq({"status_code": 400}, raised.arg);
+            assertEq(0, webhooks);
+        }
+    }
+
+    # the reason that the service gives is in the description, without the address and the secret
+    reasonTest() {
+        string path = regex_extract(Address, "://[^/]+(/.*)$")[0];
+        # a description that is left out does not take the reason with it, which it has, too
+        try {
+            WebhookDelivery::rethrowRegistrationError(<ExceptionInfo>{
+                "err": "INVENTED",
+                "desc": "400: topic is unknown: " + encode_url(Address, True),
+                "arg": {"body": {"message": "topic is unknown"}},
+            }, (Address,));
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq(Unusable + ": topic is unknown", ex.desc);
+        }
+        foreach hash<auto> i in ((
+            {"body": {"message": "too many webhooks"}, "text": "too many webhooks"},
+            {"body": {"error": "not allowed", "other": "x"}, "text": "not allowed"},
+            {"body": {"error": {"message": "not allowed", "code": 12}}, "text": "not allowed"},
+            {"body": {"message": "Validation Failed", "errors": ({"resource": "Hook", "message": "exists"}, "b", "b")},
+                "text": "Validation Failed; exists; b"},
+            {"body": {"errors": ({"detail": "bad event", "status": "400"},)}, "text": "bad event"},
+            {"body": {"Message": "two\r\nlines\0\t."}, "text": "two lines ."},
+            {"body": {"errors": map $1.toString(), xrange(1, 9)}, "text": "1; 2; 3; 4; 5"},
+            {"body": {"errors": ((((({"message": "deep"},),),),),)}},
+            {"body": {"message": ""}},
+            {"body": {"message": 12, "code": "x"}},
+            {"body": ("message", "list")},
+            {"body": "{\"message\": \"text\"}"},
+            {"body": {"message": "bad address " + Address + "."}, "text": "bad address <masked>."},
+            {"body": {"message": "bad path " + path + "."}, "text": "bad path <masked>."},
+            {"body": {"message": strmul("x", 290) + " " + Address + " end"},
+                "text": strmul("x", 290) + " <masked> ..."},
+            {"body": {"message": strmul("x", 301)}, "text": strmul("x", 300) + "..."},
+            {"body": {"message": strmul("x", 300)}, "text": strmul("x", 300)},
+            # an error for each field, with the names of the fields
+            {"body": {"errors": {"url": ("is not public", "is short"), "event": "is unknown", "n": 1, "o": {"a": "b"}}},
+                "text": "url: is not public; url: is short; event: is unknown"},
+            {"body": {"errors": {"message": "bad", "url": "x"}}, "text": "bad; url: x"},
+            # each text is judged alone
+            {"body": {"message": "bad topic", "errors": (encode_url(Address, True), strmul("y", 5000), "why")},
+                "text": "bad topic; " + Unusable + "; why"},
+            # a key that is not valid in its encoding
+            {"body": {"error": "why", parse_hex_string("e97a").toString("UTF-8"): 1}, "text": "why; " + Unusable},
+            # a text that is not used: it is too long, or not valid in its encoding
+            {"body": {"message": "bad " + Address + " " + strmul("y", 40000)}, "text": Unusable},
+            {"body": {"message": strmul("+", 4001)}, "text": Unusable},
+            {"body": {"message": binary("bad " + Address + " ").toString("UTF-8")
+                + parse_hex_string("e97a").toString("UTF-8")}, "text": Unusable},
+        )) {
+            foreach string key in (("body", "deserialized_body")) {
+                hash<ExceptionInfo> error;
+                try {
+                    throw "REST-RESPONSE-ERROR", "HTTP 400 response received", {"status_code": 400, key: i.body};
+                } catch (hash<ExceptionInfo> ex) {
+                    error = ex;
+                }
+                hash<ExceptionInfo> raised = getRaised(error);
+                assertEq("HTTP 400 response received" + (i.text ? ": " + i.text : ""), raised.desc,
+                    sprintf("%s %y", key, i.body));
+                assertEq({"status_code": 400}, raised.arg);
+            }
+        }
+        # a reason that the description has already is not repeated
+        try {
+            throw "REST-RESPONSE-ERROR", "400: not allowed", {"body": {"message": "not allowed"}};
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("400: not allowed", getRaised(ex).desc);
+        }
+        try {
+            throw "REST-RESPONSE-ERROR", "400: not allowed", {"body": {"message": "not allowed", "errors": ("why",)}};
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("400: not allowed: why", getRaised(ex).desc);
+        }
+    }
+
+    # each form of a value is found, also a mixture; other text stays
+    maskTest() {
+        const string Value = "https://hooks.example.com/a-b/7f3a9c.x/ä?k=1&t=2";
+        string path = regex_extract(Value, "://[^/]+(/.*)$")[0];
+        string encoded = encode_url(Value, True);
+        assertEq("a <masked> b, c <masked> d", getMasked(sprintf("a %s b, c %s d", Value, Value), Value));
+        # the path alone, without the query, and a long part of it
+        assertEq("a <masked> b", getMasked(sprintf("a %s b", path), Value));
+        assertEq("a <masked> b", getMasked(sprintf("a %s b", path.split("?")[0]), Value));
+        assertEq("a <masked>?k=1 b", getMasked(sprintf("a %s?k=1 b", Value.split("?")[0]), Value));
+        assertEq(Unusable, getMasked("a 0123456789abcdef b", "https://hooks.example.com/w/0123456789abcdef?k=1"));
+        # only the end of a part, and one character less of it
+        assertEq(Unusable, getMasked("a wxyz-1234 b", "https://hooks.example.com/w/abcdefghwxyz1234"));
+        assertEq("a xyz-1234 b", getMasked("a xyz-1234 b", "https://hooks.example.com/w/abcdefghwxyz1234"));
+        # a value that is a part of another one, in each order
+        assertEq("a <masked> b", getMasked("a secretTAIL b", ("secret", "secretTAIL")));
+        assertEq("a <masked> b", getMasked("a secretTAIL b", ("secretTAIL", "secret")));
+        # the host is no secret
+        assertEq("a https%3a//hooks.example.com<masked> b",
+            getMasked("a " + replace(Value, "://", "%3a//") + " b", Value));
+        # another form of the value: the text is not used, unless the parts that are secret are replaced in it
+        list<string> forms = (
+            replace(Value, "/", "\\/"),
+            replace(Value, "/", "\\\\/"),
+            encoded,
+            encode_url(encoded, True),
+            encode_url(encode_url(encoded, True), True),
+            encoded.lwr(),
+            replace(replace(Value, "/", "\\u002f"), "&", "\\u0026"),
+            replace(replace(Value, "/", "\\\\u002F"), "ä", "\\u00e4"),
+            replace(Value, "7f3a", "%37f3a"),
+            replace(Value, "&", "&amp;"),
+            replace(Value, "&", "&amp;amp;"),
+            replace(Value, "/", "&#x2F;"),
+            replace(Value, "/", "&#47;"),
+            replace(Value, "/", "&amp;#x2F;"),
+            Value.upr(),
+            path.substr(1),
+            encode_url(path, True),
+            replace(path, "/", "\\/"),
+        );
+        foreach string form in (forms) {
+            # alone and beside the value itself
+            foreach string text in ((form, Value + " " + form)) {
+                string masked = getMasked(sprintf("a %s b", text), Value);
+                assertRegex("<", masked, form);
+                assertFalse(masked =~ /7f3a|f3a9c/i, form + ": " + masked);
+            }
+        }
+        assertEq(Unusable, getMasked("a " + encoded + " b", Value));
+        assertEq(Unusable, getMasked("a " + Value.upr() + " b", Value));
+        assertEq(Unusable, getMasked("a b c", "a+b c"));
+        # encoded more often than any service does
+        string often = "%2F";
+        for (int i = 0; i < 9; ++i) {
+            often = replace(often, "%", "%25");
+        }
+        assertEq(Unusable, getMasked(often, Value));
+        # a value that has no letter and no digit, and one of any length
+        assertEq("a <masked> b", getMasked("a +++ b", "+++"));
+        assertEq("a b", getMasked("a b", strmul("+", 5000)));
+        assertEq(Unusable, getMasked("a " + strmul("z", 3999) + " b", strmul("z", 3999)));
+        # a value that is not valid in its encoding
+        assertEq(Unusable, getMasked("a b", parse_hex_string("e97a").toString("UTF-8")));
+        # only the value itself: its special characters stand for themselves
+        foreach string other in (("https://hooks.example.com/a-b/7f3a9cyx/ä?k=1&t=2", "/a-b/", "a.b*c", "%2F", "/")) {
+            assertEq(other, getMasked(other, Value));
+        }
+        assertEq("x <masked> aXbbc", getMasked("x a.b*c aXbbc", "a.b*c"));
+        # a part of the address that is short, beside a long one, in each form of the address
+        foreach string address in ((
+            "https://hooks.example.com/hooks/7f3a9c12/qorus-order-created-trigger",
+            "https://hooks.example.com/api/orders-created-hook?token=7f3a9c12",
+            "https://hooks.example.com/api/orders-created-hook?token=7f3a9c",
+        )) {
+            foreach string form in ((address, encode_url(address, True), replace(address, "/", "\\/"),
+                    regex_extract(address, "://[^/]+(/.*)$")[0], address.split("/").last(), address.upr(),
+                    replace(address, "/", "&sol;"), replace(address, "/", "\\x2F"),
+                    replace(address, "/", "\\u{2F}"),
+                    replace(address, "/", "=2F"), replace(address, "/", "/<wbr>"), replace(address, "/", " / "))) {
+                string masked = getMasked(sprintf("a %s b", form), address);
+                assertFalse(masked =~ /7f3a9c/i, form + ": " + masked);
+                # and with other text of the service after it
+                masked = getMasked(sprintf("a %s, see order 12", form), address);
+                assertFalse(masked =~ /7f3a9c/i, form + ": " + masked);
+            }
+        }
+        # a value that is cut
+        const string Secret = "0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0";
+        foreach string part in ((Secret.substr(0, 63), Secret.substr(1), Secret.substr(20, 8), Secret.substr(56),
+                Secret.substr(0, 8) + "...", Secret.substr(0, 30) + "<br>" + Secret.substr(30))) {
+            assertEq(Unusable, getMasked("a " + part + " b", Secret), part);
+        }
+        assertEq("a 0f1e b", getMasked("a 0f1e b", Secret));
+        # the user name and the password of an address, and a part of it that is short
+        foreach hash<auto> i in ({
+            "bad login 7f3a9c12d4e5f607": "https://qorus:7f3a9c12d4e5f607@h.example.com/webhook",
+            "no host qorus:7f3a9c12d4e5f607@h.example.com": "https://qorus:7f3a9c12d4e5f607@h.example.com",
+            "at https://a7f3a9c12:x@h.example.com:443/webhook": "https://a7f3a9c12:x@h.example.com/webhook",
+            "no token%3D7f3a9c": "https://h.example.com/api/orders?token=7f3a9c",
+            "no order-created-trigger": "https://h.example.com/w/qorus-order-created-trigger",
+            "no 7f3a9c1": "https://h.example.com/w/7f3a9c1/x",
+            "no 7f3a9c12": "https://h.example.com/w/7f3a9c12/x",
+            # what can be read as an encoded character
+            "like %7f3a9c12%": "https://h.example.com/w/7f3a9c12",
+            "at w&#x2F7f3a9c12": "https://h.example.com/w/7f3a9c12",
+            "at w&amp;#x2F7f3a9c12": "https://h.example.com/w/7f3a9c12",
+        }.pairIterator()) {
+            assertEq(Unusable, getMasked(i.key, i.value), i.key);
+        }
+        # words of a path that any text can have
+        foreach hash<auto> i in ({
+            "webhook": "https://h.example.com/webhook",
+            "a webhook on api.example.com": "https://h.example.com/webhook",
+            "no callback": "https://h.example.com/callback/",
+            "no created-trigger, order-created-t": "https://h.example.com/w/qorus-order-created-trigger",
+            "the v2 hooks API is off": "https://h.example.com/v2/hooks?token=7f3a9c12",
+            "the api hook": "https://h.example.com/api/hook",
+            "no topic order created": "https://h.example.com/orders/created?token=7f3a9c12",
+        }.pairIterator()) {
+            assertEq(i.key, getMasked(i.key, i.value), i.value);
+        }
+        # a short path is not hidden alone, as it can be any text
+        assertEq("/api: <masked>", getMasked("/api: https://example.com/api", "https://example.com/api"));
+    }
+
+    private string getMasked(string text, softlist<string> values) {
+        try {
+            throw "TEST-ERROR", text;
+        } catch (hash<ExceptionInfo> ex) {
+            try {
+                WebhookDelivery::rethrowRegistrationError(ex, (NOTHING, "", 1) + values);
+            } catch (hash<ExceptionInfo> ex0) {
+                return ex0.desc;
+            }
+        }
+        throw "TEST-ERROR", "no exception";
     }
 
     private hash<ExceptionInfo> getRaised(hash<ExceptionInfo> error) {
