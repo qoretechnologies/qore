@@ -44,6 +44,14 @@ public class OpenAiResponseActionSession inherits DataProvider::Observer {
         *code emit_cb;
     }
 
+    private:internal {
+        #! The identity of the object that the constructor created
+        /** A copy has the members of the original, also this one, but another identity, so the destructor of a copy,
+            also of one that failed, does nothing
+        */
+        *string holder_id;
+    }
+
     #! Creates a new action session
     /** @param opts options accepted by OpenAiResponsesDataProvider plus:
         - \c conversation_context_store: optional context store
@@ -51,6 +59,7 @@ public class OpenAiResponseActionSession inherits DataProvider::Observer {
         - \c emitter: optional event emitter callback
     */
     constructor(*hash<auto> opts) {
+        holder_id = get_object_unique_hash(self);
         *hash<auto> response_opts = opts;
         if (response_opts) {
             remove response_opts.logger;
@@ -72,7 +81,19 @@ public class OpenAiResponseActionSession inherits DataProvider::Observer {
         }
     }
 
+    #! Objects of this class cannot be copied
+    /** A copy would share the event stream with the original
+
+        @throw COPY-ERROR always
+    */
+    copy() {
+        throw "COPY-ERROR", sprintf("a %s cannot be copied", self.className());
+    }
+
     destructor() {
+        if (get_object_unique_hash(self) != holder_id) {
+            return;
+        }
         stopStream();
     }
 

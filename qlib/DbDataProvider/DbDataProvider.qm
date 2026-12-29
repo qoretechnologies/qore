@@ -48,7 +48,7 @@ module DbDataProvider {
     # for its own code that defers thread cancellation (defer_thread_cancel()), so that the implicit transaction of a
     # search is ended also in a cancelled thread
     domains = "DATABASE,PROCESS_CONTROL,THREAD_CONTROL";
-    version = "2.24";
+    version = "2.25";
     desc = "User module providing a data provider API for databases";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -598,6 +598,10 @@ while (*hash<auto> block = search.getValue()) {
     transaction.
 
     @section dbdataprovider_relnotes Release Notes
+
+    @subsection dbdataprovider_v2_25 DbDataProvider v2.25
+    - the record iterators and bulk record interfaces of a search cannot be copied: a copy raises a
+      \c COPY-ERROR exception, and an attempt to copy one leaves the original usable
 
     @subsection dbdataprovider_v2_24 DbDataProvider v2.24
     - fixed lost changes: an operation that changed records while a search with an implicit transaction was open

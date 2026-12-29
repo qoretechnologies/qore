@@ -31,7 +31,7 @@
 module FilePoller {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
-    version = "2.5";
+    version = "2.6";
     desc = "Filesystem polling solution";
     author = "Petr Vanek <petr@yarpen.cz>";
     url = "http://qore.org";
@@ -191,6 +191,10 @@ module FilePoller {
     created, so they keep the contract of the host in which they are created.
 
     @section file_poller_relnotes FilePoller Release Notes
+
+    @subsection file_poller_2_6 FilePoller v2.6
+    - the file poller data providers cannot be copied: a copy raises a
+      \c COPY-ERROR exception, and an attempt to copy one leaves the original usable
 
     @subsection file_poller_2_5 FilePoller v2.5
     - the polling thread ends without a type error when its weak reference to the poller has expired
@@ -1464,8 +1468,17 @@ public class FilePollerDataProviderBase inherits DataProvider::AbstractDataProvi
         EmbeddedFilePoller poller;
     }
 
+    private:internal {
+        #! The identity of the object that the constructor created
+        /** A copy has the members of the original, also this one, but another identity, so the destructor of a copy,
+            also of one that failed, does nothing
+        */
+        *string holder_id;
+    }
+
     #! Creates the object from constructor options
     constructor(*hash<auto> options) {
+        holder_id = get_object_unique_hash(self);
         hash<auto> copts = checkOptions("CONSTRUCTOR-ERROR", ConstructorOptions, options);
         string path = remove copts.path;
         string mask = remove copts.mask ?? ConstructorOptions.mask.default_value;
@@ -1509,7 +1522,19 @@ public class FilePollerDataProviderBase inherits DataProvider::AbstractDataProvi
         poller = new EmbeddedFilePoller(self, path, mask, copts);
     }
 
+    #! Objects of this class cannot be copied
+    /** A copy would share the poller with the original
+
+        @throw COPY-ERROR always
+    */
+    copy() {
+        throw "COPY-ERROR", sprintf("a %s cannot be copied", self.className());
+    }
+
     destructor() {
+        if (get_object_unique_hash(self) != holder_id) {
+            return;
+        }
         delete poller;
     }
 

@@ -47,7 +47,7 @@
 module OpenSearchDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.7";
+    version = "1.8";
     desc = "user module providing a data provider API for OpenSearch instances";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -423,6 +423,10 @@ module OpenSearchDataProvider {
     @endverbatim
 
     @section opensearchdataprovider_relnotes Release Notes
+
+    @subsection opensearchdataprovider_v1_8 OpenSearchDataProvider v1.8
+    - the record iterators of a scrolling search cannot be copied: a copy raises a
+      \c COPY-ERROR exception, and an attempt to copy one leaves the original usable
 
     @subsection opensearchdataprovider_v1_7 OpenSearchDataProvider v1.7
     - supports direct bulk creation and single and bulk index upserts and discards failed write buffers

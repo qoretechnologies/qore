@@ -1032,6 +1032,7 @@ gate - qlib/WebSocketClient.qm WebSocketClient::connectIntern  # through runInit
 gate - qlib/WebSocketClient.qm WebSocketClient::noteCallLimit  # decides whose time limit ends the connection; the call context stays with this connection
 gate - qlib/WebSocketClient.qm WebSocketClient::runInitialDrain  # leaves the first frames of a lent client to the owner's delivery; no value of a caller is kept
 gate - qlib/WebSocketClient.qm WebSocketClient::startEventLoop  # through runInitialDrain(): the owner of a lent client gets its first frames
+gate - qlib/WebSocketClient.qm WebSocketClientWaitForMessageDataProvider::copy  # refuses a copy by code that a sandbox restricts
 gate - qlib/WebSocketClient.qm WebSocketConnectionObject::startPollConnect
 gate - qlib/WebSocketHandler.qm WebSocketHandler::claimServerValues  # claims HttpServerValueAccess once at module init, fails closed (qore#9161)
 getter handed-out-live:f+code qlib/YamlTagHandler.qm GlobalTagRegistryHolder::get yaml-tag-handlers
