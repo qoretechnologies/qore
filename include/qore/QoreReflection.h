@@ -942,8 +942,8 @@ public:
     enum class Access {
         Structural,     //!< Declaration inspection only; explicitly-allowed domains are not compared
         Value,          //!< Read access to Program values (applies only to sandbox-governed code)
-        MemberDefault,  //!< Full read access, retaining the trusted user-module exception for initializers
-        Write,          //!< Write, call, object creation and typed-hash cast access (also enforced for PO-restricted callers)
+        MemberDefault,  //!< Member default and typed-hash initializer evaluation (base condition; retains the trusted user-module exception)
+        Write,          //!< Write, call and object creation access (base condition: also enforced for PO-restricted callers)
     };
 
     //! Captures the Program, runtime parse options and governing sandbox manager of the current thread
@@ -998,18 +998,19 @@ public:
     DLLEXPORT void getCallRestrictionOverride(QoreParseOptions& mask, QoreParseOptions& value) const;
 
     //! Checks that the caller may navigate and read values in the target Program (Access::Value)
-    /** For read and navigation access (Access::Structural, Access::Value, Access::MemberDefault), applies only to
-        code that a sandbox governs (including restricted code whose sandbox manager is masked or absent; fails
-        closed) (qore#7938); unsandboxed code is not refused cross-Program navigation or read access here (functional
-        domain checks still apply via allowsDomain(), allowsClassDomain() and getCallRestrictionOverride()).  For
-        writes, calls, object creation and typed-hash casts (Access::Write), applies to parse-option-restricted code
-        without a sandbox as well (the base condition).  When checked, allowed when the caller runs in the target
-        Program, when the caller's Program created the target (directly or through Programs it created), or when the
-        caller is at least as privileged as the target: its runtime parse options restrict no functional domain that
-        the target allows, allow every domain that the target allows explicitly, and no sandbox manager governs the
-        caller other than the target's own.  A caller restricted with PO_NO_EMBEDDED_LOGIC is never privileged for
-        another Program that it did not create, except for Access::Structural (the declarations), unless the target is
-        the Program of a module or the caller is library module code that reflects into its own caller.
+    /** For read and navigation access (Access::Structural, Access::Value), applies only to code that a sandbox
+        governs (including restricted code whose sandbox manager is masked or absent; fails closed) (qore#7938);
+        unsandboxed code is not refused cross-Program navigation or read access here (functional domain checks still
+        apply via allowsDomain(), allowsClassDomain() and getCallRestrictionOverride()).  For writes, calls and object
+        creation (Access::Write), and for member-default / typed-hash initializer evaluation (Access::MemberDefault),
+        applies to parse-option-restricted code without a sandbox as well (the base condition; Access::MemberDefault
+        retains the trusted user-module exception for explicitly-allowed domains).  When checked, allowed when the
+        caller runs in the target Program, when the caller's Program created the target (directly or through Programs
+        it created), or when the caller is at least as privileged as the target: its runtime parse options restrict no
+        functional domain that the target allows, allow every domain that the target allows explicitly, and no sandbox
+        manager governs the caller other than the target's own.  A caller restricted with PO_NO_EMBEDDED_LOGIC is never
+        privileged for another Program that it did not create, except for Access::Structural (the declarations), unless
+        the target is the Program of a module or the caller is library module code that reflects into its own caller.
 
         @param target the Program to navigate; nullptr is always allowed
         @param what a description of the access for the error message, e.g. "navigate the namespaces of"

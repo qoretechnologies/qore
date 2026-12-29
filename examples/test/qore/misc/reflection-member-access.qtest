@@ -153,6 +153,7 @@ class ReflectionMemberAccessTest inherits QUnit::Test {
         hash<string, bool> write_or_call = {
             "member-set-priv": True,
             "member-set-internal": True,
+            "member-default-internal": True,
             "static-set-internal": True,
             "method-priv": True,
             "method-internal": True,

@@ -15,11 +15,11 @@
 
 #! A typed hash's initializers run through reflection for a caller that could name the typed hash (qore#5692)
 /** Type::getType(value).getTypedHash(), TypedHash::doCast() and the default values of its members are allowed for
-    a sandboxed caller (and, for TypedHash::doCast(), a restricted caller) if the caller could name the typed hash in
-    the language: a system typed hash, or one that its Program declares, imports or inherits; the initializers then
-    run under the caller's sandbox and restrictions, as in a cast by the caller itself.  A parent's typed hash that a
-    child Program does not inherit is refused (REFLECTION-ACCESS-ERROR).  Trusted callers see every typed hash.  The
-    probe runs in every execution mode and as a qcc-compiled executable.
+    a sandboxed or restricted caller if the caller could name the typed hash in the language: a system typed hash, or
+    one that its Program declares, imports or inherits; the initializers then run under the caller's sandbox and
+    restrictions, as in a cast by the caller itself.  A parent's typed hash that a child Program does not inherit is
+    refused (REFLECTION-ACCESS-ERROR).  Trusted callers see every typed hash.  The probe runs in every execution mode
+    and as a qcc-compiled executable.
 */
 class ReflectionTypedHashVisibilityTest inherits QUnit::Test {
     public {
@@ -46,9 +46,9 @@ restricted-inherit system_it: \"SourceLocationInfo:0\"
 restricted-inherit read_it: 100
 restricted-inherit direct_read_it: 100
 restricted-no-inherit cast_it: REFLECTION-ACCESS-ERROR
-restricted-no-inherit default_it: 9
+restricted-no-inherit default_it: REFLECTION-ACCESS-ERROR
 restricted-no-inherit system_it: \"SourceLocationInfo:0\"
-initializer calls: 9
+initializer calls: 8
 ";
     }
 

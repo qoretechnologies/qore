@@ -51,6 +51,10 @@ Model::changed = 0;
         addTestCase("modules can call back into their active application caller", \moduleCallbacks());
         addTestCase("public elements of a more privileged Program: reads vs writes/calls/newObject (qore#7938)",
             \crossProgramPublicReadWriteSplit());
+        addTestCase("user module doCast() on third Program with plain/injection/debugger options (qore#7938)",
+            \moduleThirdProgramCast());
+        addTestCase("getDefaultValue() on a more privileged Program's public member with side-effect initializer (qore#7938)",
+            \memberDefaultInitializerSplit());
         set_return_value(main());
     }
 
@@ -362,6 +366,77 @@ Model::changed = 0;
                     assertEq(20, smem.getValue(), label + ": static unchanged");
                     assertEq(30, nmem.getValue(obj), label + ": member unchanged");
                 }
+            }
+        }
+    }
+
+    #! User module code (ReflectionAccessProbe) casting a TypedHash of a third Program (plain, PO_ALLOW_INJECTION,
+    #! PO_ALLOW_DEBUGGER), both when called from an unrelated third Program and from a background thread of the
+    #! module without an application on the call stack (qore#7938)
+    moduleThirdProgramCast() {
+        foreach hash<auto> row in (
+            {"name": "plain", "po": 0},
+            {"name": "PO_ALLOW_INJECTION", "po": PO_ALLOW_INJECTION},
+            {"name": "PO_ALLOW_DEBUGGER", "po": PO_ALLOW_DEBUGGER},
+        ) {
+            Program pgm = target(row.po);
+            TypedHash th = TypedHash::forName(pgm, "Model::Order");
+            TypedHashMember mem = th.getMember("count");
+            # unrelated third Program (neither creator of pgm nor pgm itself) calls into the user module
+            Program third(BaseOptions, True);
+            third.parse("%modern\n%requires reflection\n%requires ReflectionAccessProbe\n"
+                "hash<auto> sub doCast(TypedHash th) { return ReflectionAccessProbe::doCast(th); }\n"
+                "hash<auto> sub doCastBg(TypedHash th) { return ReflectionAccessProbe::doCastInBg(th); }\n"
+                "auto sub doDef(TypedHashMember m) { return ReflectionAccessProbe::defaultValue(m); }\n",
+                "reflection-third-caller");
+            assertEq(7, third.callFunction("doCast", th).count, row.name + ": third Program module doCast");
+            assertEq(7, third.callFunction("doCastBg", th).count, row.name + ": module bg thread doCast");
+            assertEq(7, third.callFunction("doDef", mem), row.name + ": third Program module getDefaultValue");
+            assertEq(3, GlobalVar::forName(pgm, "Model::changed").getValue(), row.name + ": initializer ran 3 times");
+        }
+    }
+
+    #! AbstractMember::getDefaultValue() on a public member whose initializer mutates a static variable of a more
+    #! privileged Program must be refused for PO-only restricted callers (and sandboxed callers) without running
+    #! the initializer (qore#7938)
+    memberDefaultInitializerSplit() {
+        string src = "%modern
+namespace DefTarget {
+    class C {
+        public {
+            static int hits = 0;
+            int a = bump();
+        }
+        static int bump() { return ++hits; }
+    }
+}
+";
+        foreach hash<auto> caller in (
+            {"name": "none", "po": 0, "sandboxed": False, "expect": 1, "hits": 1},
+            {"name": "no-database", "po": PO_NO_DATABASE, "sandboxed": False,
+                "expect": "REFLECTION-ACCESS-ERROR", "hits": 0},
+            {"name": "no-filesystem", "po": PO_NO_FILESYSTEM, "sandboxed": False,
+                "expect": "REFLECTION-ACCESS-ERROR", "hits": 0},
+            {"name": "no-process-control", "po": PO_NO_PROCESS_CONTROL, "sandboxed": False,
+                "expect": "REFLECTION-ACCESS-ERROR", "hits": 0},
+            {"name": "sandboxed", "po": 0, "sandboxed": True,
+                "expect": "REFLECTION-ACCESS-ERROR", "hits": 0},
+        ) {
+            Program pgm(BaseOptions, True);
+            pgm.parse(src, "def-target");
+            pgm.run();
+            Class cls = Class::forName(pgm, "DefTarget::C");
+            NormalMember mem = cls.getNormalMember("a");
+            StaticMember hits = cls.getStaticMember("hits");
+            *SandboxManager sm = caller.sandboxed ? new SandboxManager() : NOTHING;
+            auto res = probe(pgm, "handle.getDefaultValue()", mem, caller.po, sm);
+            assertEq(caller.expect, res, caller.name + ": getDefaultValue()");
+            assertEq(caller.hits, hits.getValue(), caller.name + ": static hits");
+            # newObject() agrees with getDefaultValue() for restricted callers
+            if (caller.expect == "REFLECTION-ACCESS-ERROR") {
+                assertEq("REFLECTION-ACCESS-ERROR", probe(pgm, "handle.newObject()", cls, caller.po, sm),
+                    caller.name + ": newObject()");
+                assertEq(0, hits.getValue(), caller.name + ": static hits after newObject()");
             }
         }
     }

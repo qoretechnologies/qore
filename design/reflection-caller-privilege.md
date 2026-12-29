@@ -278,15 +278,18 @@ of a module being loaded; `examples/test/qore/misc/reflection-typed-hash-module-
 ### 3. Access is classified per operation
 
 `QoreReflectionCaller::Access` distinguishes structural navigation (`Access::Structural`), read value access
-(`Access::Value`), member-default evaluation (`Access::MemberDefault`), and write/call/creation access
-(`Access::Write`).
-Cross-Program navigation and read access checks (`Access::Structural`, `Access::Value`, `Access::MemberDefault`) apply
-only to code that a sandbox governs (including restricted code whose sandbox manager is masked or absent, failing
-closed; `qore#7938`); unsandboxed code is not refused cross-Program navigation or read access, while functional domain
-checks still apply. Write, call, object creation and typed-hash cast checks (`Access::Write`) keep the base condition
-and apply to parse-option-restricted code without a sandbox as well (preventing a less-privileged Program from writing
-values or executing code through handles of a more privileged Program, even for public elements). When checked,
-every operation first permits access from the target itself or from its creator chain (including independent
+(`Access::Value`), member-default and typed-hash initializer evaluation (`Access::MemberDefault`), and write/call/
+creation access (`Access::Write`).
+Cross-Program navigation and read access checks (`Access::Structural`, `Access::Value`) apply only to code that a
+sandbox governs (including restricted code whose sandbox manager is masked or absent, failing closed; `qore#7938`);
+unsandboxed code is not refused cross-Program navigation or read access, while functional domain checks still apply.
+A value that a read returns can be an object, a closure or a call reference of the other Program, and its caller can
+then use it directly in the language; that is intended.
+Write, call and object creation checks (`Access::Write`) and initializer-evaluation checks (`Access::MemberDefault`,
+for `AbstractMember::getDefaultValue()` and `TypedHash::doCast*()`) keep the base condition and apply to
+parse-option-restricted code without a sandbox as well (preventing a less-privileged Program from writing values,
+executing code, or running initializers through handles of a more privileged Program, even for public elements). When
+checked, every operation first permits access from the target itself or from its creator chain (including independent
 Programs). A child Program has its parent's chain; one that the code of another Program creates for a Program
 (`ProgramControl::createEvalProgram()`, as a debugger does for the Program that it debugs) also has the chain of the
 creating Program. Other callers must restrict no functional domain the target allows and must have no governing sandbox
@@ -294,9 +297,10 @@ manager other than the target's own (see [Sandbox managers](#sandbox-managers)).
 execution-context marker, not a restricting capability.
 
 |!Operation|!Explicitly-allowed domains|!Execution and values
-|Structural navigation (`Structural`)|Not compared|Only declarations and handles; no initializers or target state
-|Value access and calls (`Value`)|Caller must allow every such domain the target allows, or return through an active module call chain|Full access; class calls also permit an exact imported public module class
-|Member defaults and typed-hash casts (`MemberDefault`)|Full comparison except for trusted user-module code|Evaluates the initializer in the target context
+|Structural navigation (`Structural`)|Not compared (enforced for sandbox-governed code only)|Only declarations and handles; no initializers or target state
+|Value reads (`Value`)|Caller must allow every such domain the target allows, or return through an active module call chain (enforced for sandbox-governed code only)|Read-only access to target values; a returned object, closure or call reference can then be used directly
+|Writes, calls and object creation (`Write`)|Caller must allow every such domain the target allows, or return through an active module call chain (base condition: also enforced for PO-restricted callers without a sandbox)|Full write/call access; class calls also permit an exact imported public module class
+|Member defaults and typed-hash casts (`MemberDefault`)|Full comparison except for trusted user-module code (base condition: also enforced for PO-restricted callers without a sandbox)|Evaluates the initializer in the target context
 
 Thus code without injection or debugger capability can inspect a foreign Program's structure without acquiring its
 capabilities. Obtaining a function, method, member or typed-hash handle does not authorize calling it, reading its

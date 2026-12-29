@@ -205,9 +205,11 @@ int reflection_check_typed_hash_init(const QoreReflectionCaller& caller, const Q
     if (reflection_can_see_typed_hash(caller, th)) {
         return 0;
     }
-    // otherwise the caller must have access to the Program of the handle, as for any initializer
+    // otherwise the caller must have access to the Program of the handle, as for any initializer (MemberDefault keeps
+    // the base condition for PO-restricted callers while retaining the trusted user-module exception for
+    // explicitly-allowed domains, qore#7938)
     if (caller.checkProgramAccess(target, "evaluate typed hash initializers in",
-            for_write ? QoreReflectionCaller::Access::Write : QoreReflectionCaller::Access::MemberDefault, xsink)) {
+            QoreReflectionCaller::Access::MemberDefault, xsink)) {
         return -1;
     }
     // and a caller to which the language's access rules apply must be able to name it

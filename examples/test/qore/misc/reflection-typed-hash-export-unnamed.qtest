@@ -114,28 +114,14 @@ auto sub cast(TypedHash th) { return th.doCast({}).a; }
         # an exported typed hash: its initializers are evaluated
         assertEq(1, call(p, "member_default", pub));
         assertEq(1, call(p, "cast", pub));
-        # functional domain restrictions still apply without a SandboxManager (qore#7938)
+        # under the restrictions of the caller (and here of the module's Program too)
         assertEq("INVALID-FUNCTION-ACCESS", call(p, "member_default", pub_terminal));
         assertEq("INVALID-FUNCTION-ACCESS", call(p, "cast", pub_terminal));
-        # without a SandboxManager, reading member defaults is allowed for bare parse-option restrictions, while
-        # TypedHash::doCast() keeps the module export boundary (qore#7938)
-        assertEq(2, call(p, "member_default", hidden));
+        # a typed hash that the module does not export, or in a namespace that it does not export, is refused
+        assertEq("REFLECTION-ACCESS-ERROR", call(p, "member_default", hidden));
         assertEq("REFLECTION-ACCESS-ERROR", call(p, "cast", hidden));
-        assertEq(3, call(p, "member_default", hidden_ns));
+        assertEq("REFLECTION-ACCESS-ERROR", call(p, "member_default", hidden_ns));
         assertEq("REFLECTION-ACCESS-ERROR", call(p, "cast", hidden_ns));
-        # under a SandboxManager, a typed hash that the module does not export, or in a namespace that it does not
-        # export, is refused
-        Program sb(PO_NEW_STYLE | PO_NO_TERMINAL_IO);
-        sb.parse(Caller, "sandboxed-caller");
-        sb.setSandboxManager(new SandboxManager());
-        assertEq(1, call(sb, "member_default", pub));
-        assertEq(1, call(sb, "cast", pub));
-        assertEq("INVALID-FUNCTION-ACCESS", call(sb, "member_default", pub_terminal));
-        assertEq("INVALID-FUNCTION-ACCESS", call(sb, "cast", pub_terminal));
-        assertEq("REFLECTION-ACCESS-ERROR", call(sb, "member_default", hidden));
-        assertEq("REFLECTION-ACCESS-ERROR", call(sb, "cast", hidden));
-        assertEq("REFLECTION-ACCESS-ERROR", call(sb, "member_default", hidden_ns));
-        assertEq("REFLECTION-ACCESS-ERROR", call(sb, "cast", hidden_ns));
         # an unrestricted caller evaluates the initializers of a typed hash that the module does not export
         assertEq(2, loader.callFunction("handle", "hidden").getMember("a").getDefaultValue());
     }

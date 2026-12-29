@@ -1274,14 +1274,15 @@ int QoreReflectionCaller::checkProgramAccess(const QoreProgram* target, const ch
     if (!target || target == pgm) {
         return 0;
     }
-    // Cross-Program navigation and read access restrictions apply only to code that a sandbox governs (qore#7938);
-    // writes, calls, object creation and typed-hash casts (Access::Write) keep the base condition and apply to
+    // Cross-Program navigation and read access restrictions (Access::Structural, Access::Value) apply only to code
+    // that a sandbox governs (qore#7938); writes, calls, object creation (Access::Write) and member-default /
+    // typed-hash initializer evaluation (Access::MemberDefault) keep the base condition and apply to
     // parse-option-restricted code without a sandbox too.  Functional domain checks (allowsDomain(),
     // allowsClassDomain(), getCallRestrictionOverride()) always apply to parse-option-restricted code as well.
     // Checking !member_access alongside !sm is defensive fail-closed for restricted code when no manager is resolved
     // (e.g. a policy barrier or OOM during manager lookup; nothing reachable in normal execution sets member_access
     // without sm)
-    if (access != Access::Write && !sm && !member_access) {
+    if ((access == Access::Structural || access == Access::Value) && !sm && !member_access) {
         return 0;
     }
     // a Program that created the target (directly or through Programs it created) controls it

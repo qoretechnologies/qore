@@ -167,10 +167,10 @@
     access, is not affected.
 
     Code restricted only by functional-domain parse options without a restricting @ref Qore::SandboxManager
-    "SandboxManager" (for example @ref Qore::PO_NO_FILESYSTEM "PO_NO_FILESYSTEM") may read members, constants and
-    default values and navigate declarations freely, while writes (\c setValue()), calls to methods or functions, and
-    object or typed-hash creation remain subject to the member-access, export, and cross-%Program privilege rules (and
-    functional domain checks still apply).
+    "SandboxManager" (for example @ref Qore::PO_NO_FILESYSTEM "PO_NO_FILESYSTEM") may read members and constants and
+    navigate declarations freely, while writes (\c setValue()), calls to methods or functions, member default
+    evaluation (\c getDefaultValue()), and object or typed-hash creation remain subject to the member-access, export,
+    and cross-%Program privilege rules (and functional domain checks still apply).
 
     Other trusted code may use any element of a class through reflection, whatever its access, as before: debuggers and
     serializers rely on it.  Trusted code must therefore not rely on @ref private_members "private:internal" alone to

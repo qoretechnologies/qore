@@ -228,6 +228,7 @@ class ReflectionModuleExportsTest inherits QUnit::Test {
                             "new-object-hidden", "new-object-args-hidden", "call-constructor-hidden",
                             "constructor-method-hidden", "constructor-method-args-hidden",
                             "constructor-variant-hidden", "constructor-variant-args-hidden",
+                            "member-default-hidden",
                             "handle-func-hidden", "handle-func-args-hidden", "handle-variant-hidden",
                             "handle-var-set-hidden",
                             "handle-cast-hidden", "handle-cast-values-hidden",
@@ -236,6 +237,7 @@ class ReflectionModuleExportsTest inherits QUnit::Test {
                             "handle-variant-hidden-ns", "handle-variant-function-hidden-ns",
                             "ref-handle-func-hidden", "ref-type-hash-cast",
                             "type-hash-cast", "type-hash-cast-values",
+                            "type-hash-member-default", "handle-hash-member-default",
                             "handle-func-hidden-ns"))) {
                         expected{op[0]} = "REFLECTION-ACCESS-ERROR";
                     } else if (inlist(op[0], ("mixed-resolve", "mixed-resolve-args", "mixed-unmatched",
