@@ -1309,8 +1309,8 @@ pipeline.append(new QoreFilterRecordsProcessor({
     - In a list or a hash, a key or a value with a space is written in quotes
       (<tt>(&quot;New York&quot;, Paris)</tt>), but for a date with a time after a space; two values without a
       <tt>,</tt> between them (<tt>(1 2)</tt>) are refused with \c DPQL-E001, and an entry between braces without
-      <tt>=</tt> (<tt>{a, b=1}</tt>) and a quoted value that is joined to other text (<tt>(&quot;a&quot;b)</tt>) with
-      \c DPQL-E013
+      <tt>=</tt> (<tt>{a, b=1}</tt>), a quoted value that is joined to other text (<tt>(&quot;a&quot;b)</tt>) and a
+      bracket that is not closed (<tt>(a, {b=1)</tt>) with \c DPQL-E013
     - Unquoted identifiers are treated as strings: \c \@domain \c == \c example
     - Numbers: \c 123, <tt>45.67</tt>, \c -10
     - Booleans: \c true, \c false

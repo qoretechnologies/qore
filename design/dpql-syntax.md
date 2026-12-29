@@ -639,6 +639,8 @@ depth, what it would read as something other than the text looks (qore#9596):
   without quotes with a `:` in it, `{a:b=1}`: `DPQL-E014`, which says to use `=` (a key with a `:`
   is written in quotes: `{"a:b"=1}`)
 - an entry between braces without `=`, `{a, b=1}`: `DPQL-E013`
+- a bracket that is not closed, `(a, {b=1)` (read as one text): `DPQL-E013`, at the last bracket that is open.  The
+  brackets after `%STR=` count too.  The entries of such a literal can't be told apart, so nothing else is checked
 - two values without a `,` between them, `(1 2, 3)` or `(a "b")`: `DPQL-E001`; a value or a key
   with a space is written in quotes, but for a date with a time after a space (`2026-01-02 10:30`)
 
@@ -646,9 +648,8 @@ A `:` in a value without quotes and without a space after it (`10:30`, `http://h
 The text after `%STR=` or `%EVAL=` is taken as it is.
 
 A quoted value stands alone between the delimiters.  Text joined to it is an error (`DPQL-E013`), also where the text
-reaches over a delimiter: after `%STR=` (`(%STR="x",)`; `(%STR="x")` is the text `x`), and in a list with an inner
-bracket that is not closed, which is read as one text (`("x",{)`).  The parser reads a literal with a word in place of
-each quoted value; `DpqlParser::restoreQuotedString()` refuses a text that has such a word and more.
+reaches over a delimiter, after `%STR=` (`(%STR="x",)`; `(%STR="x")` is the text `x`).  The parser reads a literal with
+a word in place of each quoted value; `DpqlParser::restoreQuotedString()` refuses a text that has such a word and more.
 
 ### Unquoted Identifiers
 

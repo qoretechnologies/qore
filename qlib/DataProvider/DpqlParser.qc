@@ -148,6 +148,10 @@ const DpqlColonKeyMessage = "Put a key that has a ':' in quotes, such as {\"a:b\
 const DpqlHashEntryNeedsEqMessage = "This entry has no '=': write each key and its value as key=value, such as "
     "{a=1, b=2}.";
 
+#! What a diagnostic says of a bracket in a list or hash literal that no bracket closes: the opening and the closing one
+const DpqlLiteralBracketMessage = "This '%s' isn't closed: add a '%s' after its last value, or put the text in quotes "
+    "if the bracket belongs to it.";
+
 #! A date with a time after a space, which a list or hash literal reads as one value although it has a space
 const string DpqlSpacedDateTime = "^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}";
 
@@ -3922,6 +3926,8 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
       <tt>"id: 1"</tt>, and <tt>(id: 1, name: "Ada")</tt> a list of texts; a key without quotes that has a
       <tt>':'</tt>, as in <tt>{a:b=1}</tt>, is also \c DPQL-E014
     - an entry between braces without <tt>'='</tt> (\c DPQL-E013): <tt>{a, b=1}</tt> would be a list
+    - a bracket that is not closed (\c DPQL-E013): <tt>(a, {b=1)</tt> would be the text <tt>"a, {b=1)"</tt>; the
+      brackets after <tt>\%STR=</tt> count too, and nothing else of the literal is checked
     - two values without a <tt>','</tt> between them (\c DPQL-E001): <tt>(1 2, 3)</tt> would have the text
       <tt>"1 2"</tt>, and <tt>(a "b")</tt> two values; a date with a time after a space is one value
 
@@ -3942,6 +3948,8 @@ class DpqlLiteralChecker {
         hash<string, int> group_ends = {};
         #! The number of characters read to find closing brackets
         int chars_ahead = 0;
+        #! The offset of the last bracket that was open where the search for a closing bracket ended without it
+        int unclosed = 0;
     }
 
     #! Creates the object with the text of the literal
@@ -4047,7 +4055,9 @@ class DpqlLiteralChecker {
             if (*string closer = DpqlLiteralClosers{c}) {
                 int j = findLiteralGroupEnd(i, end);
                 if (j < 0) {
-                    # brackets that are not closed are refused when the literal is read
+                    # the literal would be read as one text; a quote that is not closed is reported before this
+                    addLiteralIssue("DPQL-E013", sprintf(DpqlLiteralBracketMessage, chars[unclosed],
+                        DpqlLiteralClosers{chars[unclosed]}), unclosed, unclosed + 1);
                     break;
                 }
                 items += {"type": "group", "start": i, "end": j + 1, "is_hash": c == "{", "open": c,
@@ -4265,13 +4275,19 @@ class DpqlLiteralChecker {
         The ends of the brackets inside are found with it and kept, so that the text of brackets inside each other is
         read once and not again for each of them.
 
+        If there is none, \c unclosed is the last bracket that is open at the end: the one that misses its bracket.
+
         @param start the offset of the opening bracket
         @param end the offset after the last character to read
     */
     private:internal int findLiteralGroupEnd(int start, int end) {
         if (*int known = group_ends{start}) {
             # the text around the literal's part can read a quote in it another way
-            return known < end ? known : -1;
+            if (known < end) {
+                return known;
+            }
+            unclosed = start;
+            return -1;
         }
         hash<string, int> ends = {};
         list<string> closers = ();
@@ -4299,6 +4315,9 @@ class DpqlLiteralChecker {
                     break;
                 }
             }
+        }
+        if (rv < 0) {
+            unclosed = starts.last();
         }
         chars_ahead += (rv < 0 ? end : rv + 1) - start;
         group_ends += ends;
