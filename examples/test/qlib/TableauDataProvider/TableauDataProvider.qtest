@@ -334,6 +334,16 @@ class RecordingTableauDataProvider inherits TableauDataProvider::TableauDataProv
     }
 }
 
+#! A Tableau data provider that checks a given response
+class CheckingTableauDataProvider inherits TableauDataProvider::TableauDataProvider {
+    constructor(TableauRestClient::TableauRestClientIo rest) : TableauDataProvider(rest) {
+    }
+
+    check(hash<auto> response) {
+        checkResponse(response);
+    }
+}
+
 public class TableauDataProviderTest inherits QUnit::Test {
     private {
         #! Tableau REST client for integration tests
@@ -388,6 +398,7 @@ public class TableauDataProviderTest inherits QUnit::Test {
         addTestCase("connection url tests", \connectionUrlTests());
         addTestCase("transport retry tests", \transportRetryTests());
         addTestCase("a request that waits for another sign-in", \waitRetryTests());
+        addTestCase("which responses are errors", \errorResponseTests());
         addTestCase("example data request tests", \exampleDataRequestTests());
         addTestCase("name resolution tests", \nameResolutionTests());
 
@@ -1914,6 +1925,32 @@ public class TableauDataProviderTest inherits QUnit::Test {
     }
 
     #! A request that waited too long for the sign-in of another client is tried again
+    errorResponseTests() {
+        CheckingTableauDataProvider tableau(new TableauRestClient::TableauRestClientIo({
+            "url": "http://127.0.0.1:1/api/3.27",
+            "token_name": "name",
+            "token_secret": "made-up-secret",
+        }));
+        foreach *int status in ((NOTHING, 200, 201, 204, 304, 399)) {
+            foreach auto body in ((NOTHING, "text", {"webhooks": {}})) {
+                tableau.check({"status_code": status, "body": body});
+            }
+        }
+        foreach int status in (400, 403, 404, 409, 500, 503) {
+            foreach auto body in ((NOTHING, "text", {"webhooks": {}})) {
+                assertThrows("TABLEAU-API-ERROR", sprintf("HTTP status %d", status), \tableau.check(),
+                    {"status_code": status, "body": body});
+            }
+        }
+        # Tableau's own error text is the one that is reported, whatever the status is
+        foreach *int status in ((NOTHING, 200, 403)) {
+            assertThrows("TABLEAU-API-ERROR", "no access \\(code: 403004\\)", \tableau.check(), {
+                "status_code": status,
+                "body": {"error": {"summary": "Forbidden", "detail": "no access", "code": "403004"}},
+            });
+        }
+    }
+
     waitRetryTests() {
         checkJson();
         date orig_unit = DataProviderRetryUtil::getTransportRetryDelayUnit();
