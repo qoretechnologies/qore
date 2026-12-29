@@ -840,8 +840,8 @@
           "message": "既存の連絡先を更新"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.desc": {
-          "source": "Update an existing contact in Constant Contact.\n\nFields that are left out keep their values, and a field that is filled in as empty is emptied. The contact is read first and then sent back with the changes, so a change that is made to it between the two requests can be lost",
-          "message": "Constant Contactの既存の連絡先を更新します。\n\n省略したフィールドの値はそのまま残り、空として入力したフィールドは空になります。連絡先は最初に読み取られ、変更を加えて送り返されるため、2 つのリクエストの間に行われた変更は失われることがあります"
+          "source": "Update an existing contact in Constant Contact.\n\nFields that are left out keep their values, and a field that is filled in as empty is emptied. A list of phone numbers, addresses, contact lists, or tags that is filled in replaces the whole list of the contact; custom fields that are not in a filled list are kept, and an empty list removes all of them. The contact is read first and then sent back with the changes, so a change that is made to it between the two requests can be lost",
+          "message": "Constant Contactの既存の連絡先を更新します。\n\n省略したフィールドの値はそのまま残り、空として入力したフィールドは空になります。電話番号、住所、連絡先リスト、またはタグのリストを入力すると、連絡先のリスト全体が置き換えられます。入力したリストにないカスタムフィールドはそのまま残り、空のリストを指定するとすべてのカスタムフィールドが削除されます。連絡先は最初に読み取られ、変更を加えて送り返されるため、2 つのリクエストの間に行われた変更は失われることがあります"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.Y29udGFjdF9pZA.display_name": {
           "source": "Contact ID",

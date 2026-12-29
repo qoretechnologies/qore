@@ -2596,8 +2596,8 @@
           "message": "Polling interval in seconds"
         },
         "app.VGFsbHk.action.Zm9ybS1zdWJtaXNzaW9u.option.cG9sbF9pbnRlcnZhbA.desc": {
-          "source": "Polling interval in seconds (minimum `30`, default `60`)",
-          "message": "Polling interval in seconds (minimum `30`, default `60`)"
+          "source": "Polling interval in seconds (minimum `30`, default `60`).\n\nIf Tally saves the partial submissions of the form, each poll reads the submissions since the oldest open one again, for up to a week. Use a longer interval for a form with thousands of submissions a week.",
+          "message": "Polling interval in seconds (minimum `30`, default `60`).\n\nIf Tally saves the partial submissions of the form, each poll reads the submissions since the oldest open one again, for up to a week. Use a longer interval for a form with thousands of submissions a week."
         }
       }
     }

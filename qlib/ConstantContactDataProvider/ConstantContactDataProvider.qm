@@ -38,7 +38,7 @@
 module ConstantContactDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.6";
+    version = "1.7";
     desc = "User module providing a data provider API for Constant Contact email marketing";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -203,6 +203,9 @@ module ConstantContactDataProvider {
             "short_desc": "Update an existing contact",
             "desc": "Update an existing contact in Constant Contact.\n\n"
                 "Fields that are left out keep their values, and a field that is filled in as empty is emptied. "
+                "A list of phone numbers, addresses, contact lists, or tags that is filled in replaces the whole list "
+                "of the contact; custom fields that are not in a filled list are kept, and an empty list removes all of "
+                "them. "
                 "The contact is read first and then sent back with the changes, so a change that is made to it "
                 "between the two requests can be lost",
             "action_code": DPAT_API,
@@ -1575,6 +1578,9 @@ module ConstantContactDataProvider {
       the data provider factory for Constant Contact
 
     @section constantcontactdataproviderrelnotes Release Notes
+
+    @subsection constantcontactdataproviderv1_7 ConstantContactDataProvider v1.7
+    - the description of the action "Update a contact" says which lists replace the ones of the contact
 
     @subsection constantcontactdataproviderv1_6 ConstantContactDataProvider v1.6
     - the action "Update a contact" keeps the values of the fields that are left out; before, the service emptied the
