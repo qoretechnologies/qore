@@ -377,20 +377,26 @@ QoreHashNode* Http1ClientPollOperationPriv::continuePoll(ExceptionSink* xsink) {
             case H1State::PROXY_CONNECT_RECV:
                 return clampConnectDeadline(handleProxyConnectRecv(xsink), xsink);
 
-            case H1State::READING:
-                return handleReading(xsink);
+            case H1State::READING: {
+                QoreHashNode* rv = handleReading(xsink);
+                idle_check.finishReadPass(*sock_obj, rv);
+                return rv;
+            }
 
             case H1State::WAIT_READ:
                 setStateUnlessClosed(H1State::READING, "cycle-start");
                 continue;
 
-            case H1State::PROTOCOL_SWITCHED:
+            case H1State::PROTOCOL_SWITCHED: {
                 // the request body data queued when a 101 response arrived is sent, and nothing is read: the data
                 // of the connection belongs to the new protocol (qore#7503)
                 if (switched_sending_io) {
                     return handleSwitchedSend(xsink);
                 }
-                return handleReading(xsink);
+                QoreHashNode* rv = handleReading(xsink);
+                idle_check.finishReadPass(*sock_obj, rv);
+                return rv;
+            }
 
             case H1State::CLOSED: {
                 // If an error caused the close, raise it so the controller
@@ -5266,6 +5272,18 @@ int64_t Http1ClientPollOperationPriv::getStreamLastDataUs(int64_t stream_id) {
     return 0;
 }
 
+HttpClientIdleCheck::Result Http1ClientPollOperationPriv::checkStreamIdle(int64_t stream_id, int64_t since_us,
+        int64_t idle_us) {
+    // read before the time of the last data (see HttpClientIdleCheck::check())
+    int64_t empty_time = idle_check.getEmptyUs();
+    bool open = !isClosed();
+    if (open) {
+        AutoLocker al(stream_lock);
+        open = stream_action && active_sid == (int)stream_id;
+    }
+    return idle_check.check(empty_time, std::max(since_us, getStreamLastDataUs(stream_id)), idle_us, open);
+}
+
 /** @endcond */
 
 //! C++ base class for HTTP/1.1 client poll operations
@@ -6074,6 +6092,25 @@ nothing Http1ClientPollOperationBase::installEventStreamState(int stream_id, Que
 */
 int Http1ClientPollOperationBase::getStreamLastDataUs(int stream_id) [flags=RET_VALUE_ONLY] {
     return priv->getStreamLastDataUs(stream_id);
+}
+
+//! Checks if a stream had no data to read for an idle period
+/** Data that has arrived and was not read yet, because the I/O thread of the connection is late, is not idle time: the
+    stream is idle only if the I/O thread has seen the socket without data after the idle period.
+
+    @param stream_id the stream ID
+    @param since_us the monotonic time in microseconds of the last activity known to the caller (same clock as
+    @ref Qore::clock_get_monotonic_us()); a later time of the last data of the stream takes its place
+    @param idle_us the idle period in microseconds
+
+    @return @ref True if the stream is idle, also if it has ended and the period has elapsed; @ref False if the period
+    has not elapsed; @ref nothing if the I/O thread has to read once more to answer: wake the socket with
+    @ref Qore::AsyncIoController::wakeSocket() "AsyncIoController::wakeSocket()" and check again later
+
+    @since %Qore 3.0
+*/
+*bool Http1ClientPollOperationBase::isStreamIdle(int stream_id, int since_us, int idle_us) {
+    return HttpClientIdleCheck::getValue(priv->checkStreamIdle(stream_id, since_us, idle_us));
 }
 
 //! Returns the socket object to the subclass that implements the connection

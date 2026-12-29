@@ -168,6 +168,20 @@ public class GoogleDocumentAiDataProviderCommon inherits DataProvider::AbstractD
         return new GoogleDocumentAiRestClientIo(copts, rest.getConnectionManager());
     }
 
+    #! Sets the logger of the data provider and of its REST client
+    /** The REST client gets the logger only if the calling code may give it to it (see
+        @ref Logger::LoggerWrapper::mayGiveLoggerTo() "LoggerWrapper::mayGiveLoggerTo()"), and keeps its logger
+        otherwise.  \c source_rest is only retained to keep the supplied client's shared connection manager open and
+        is not used for requests by this provider, so its own logger is not changed here.
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code tried to change the logger
+        of a data provider that its sandbox did not create (see
+        @ref Logger::LoggerWrapper::setLogger() "LoggerWrapper::setLogger()")
+    */
+    setLogger(*LoggerInterface logger) {
+        Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (rest,));
+    }
+
     #! Posts a Document AI request through the authenticated client
     private hash<auto> doDocAiRequest(string path, hash<auto> body) {
         return rest.restPost(path, body).body;

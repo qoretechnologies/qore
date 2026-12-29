@@ -42,7 +42,7 @@
 module OpenApi3DataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.8";
+    version = "1.9";
     desc = "user module providing a data provider API for OpenAPI 3.0 / 3.1 schemas";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -106,6 +106,12 @@ module OpenApi3DataProvider {
     - @ref OpenApi3DataProvider::OpenApi3RequestDataProvider "OpenApi3RequestDataProvider"
 
     @section openapi3dataprovider_relnotes Release Notes
+
+    @subsection openapi3dataprovider_v1_9 OpenApi3DataProvider v1.9
+    - calling \c setLogger() on a data provider now updates its REST client(s) atomically via
+      @ref Logger::LoggerWrapper::setLoggerAndGiveTo() "LoggerWrapper::setLoggerAndGiveTo()", skipping
+      clients the caller may not modify instead of raising \c SANDBOX-OBJECT-ACCESS-ERROR
+      (<a href="https://github.com/qoretechnologies/qore/issues/10282">issue 10282</a>)
 
     @subsection openapi3dataprovider_v1_8 OpenApi3DataProvider v1.8
     - a value given serialized in the \c path_vars request option is validated in the style of its path parameter (see

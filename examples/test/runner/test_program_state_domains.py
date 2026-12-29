@@ -170,6 +170,9 @@ DOMAIN_OBJECT_ALLOWED = {}
 
 #! the modules whose code calls an API of the domain without declaring it: {module path: reason}
 MODULE_DOMAIN_ALLOWED = {
+    "qlib/CommandLineValues.qm": "evaluates texts of a command line for the tools of the host: its public functions "
+                                 "declare the domain and refuse code restricted from it, so relief from the domain "
+                                 "is not wanted (only the module's own Program is used)",
     "qlib/DebugProgramControl.qm": "a debugger of the Programs that the host registers with it: code restricted from "
                                    "the domain may not inspect or control them through it",
     "qlib/LineCoverage.qm": "a debugger: its Recorder inherits DebugProgram, which code restricted from the domain "

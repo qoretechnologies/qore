@@ -139,6 +139,7 @@ gate - lib/thread.cpp qore_calling_code_is_restricted
 gate - lib/thread.cpp qore_check_process_control
 gate - lib/thread.cpp qore_creation_records_provenance
 gate - lib/thread.cpp qore_dbg_caller_code_mark_state
+gate - lib/thread.cpp qore_dbi_msg_restricted  # decides only whether the text of a database connection error names the values of the connection (qore#10174)
 gate - lib/thread.cpp qore_get_sandbox_visibility_intern
 gate - lib/thread.cpp qore_granted_caller_is_sandboxed
 gate - lib/thread.cpp qore_host_registry_refused  # a call that a Program lends for a sandboxed caller answers as that caller
@@ -205,6 +206,7 @@ entry never-handed-out+code qlib/AftershipDataProvider/AftershipDataProvider.qc 
 entry never-handed-out+code qlib/AnthropicDataProvider/AnthropicDataProvider.qc AnthropicDataProvider::registerChild
 getter frozen-on-publish qlib/AsyncApiDataProvider/AsyncApiOperationDataProvider.qc AsyncApiOperationDataProvider::getRequestTypeImpl rest-schema-types
 entry frozen-on-publish qlib/AsyncApiDataProvider/AsyncApiOperationDataProvider.qc AsyncApiOperationDataProvider::prepareCachedType rest-schema-types
+gate - qlib/AsyncSocketIo/ApplicationDelivery.qc DeliveryPools::open  # decides which thread pool delivers the events of the caller; the registry holds no value of a caller
 entry frozen-on-publish+code qlib/AsyncSocketIo/AsyncSocketIoController.qc AsyncSocketIoController::constructor
 gate - qlib/AsyncSocketIo/AsyncSocketIoController.qc AsyncSocketIoController::copy
 getter frozen-on-publish+code qlib/AsyncSocketIo/AsyncSocketIoController.qc AsyncSocketIoController::getLogger
@@ -226,6 +228,7 @@ entry never-handed-out+code qlib/CdsRestDataProvider/BcRestDataProvider.qc BcRes
 entry never-handed-out+code qlib/CdsRestDataProvider/CdsRestDataProvider.qc CdsRestDataProvider::deregisterChild
 entry never-handed-out+code qlib/CdsRestDataProvider/CdsRestDataProvider.qc CdsRestDataProvider::registerChild
 entry never-handed-out+code qlib/CohereDataProvider/CohereDataProvider.qc CohereDataProvider::registerChild
+gate - qlib/CommandLineValues.qm check_tool_caller  # restricted code may not evaluate a command line or read its files
 gate - qlib/Connect/ConnectHandler.qc ConnectHandler::claimServerValues  # claims HttpServerValueAccess once at module init, fails closed (qore#9161)
 gate - qlib/Connect/ConnectHandler.qc ConnectHandler::methodIsRestricted
 gate - qlib/Connect/ConnectHandler.qc ConnectHandler::registerBidiStream
@@ -712,6 +715,8 @@ entry frozen-on-publish+code qlib/HttpServer.qm HttpServer::restoreControllerLog
 unchecked frozen-on-publish+code qlib/HttpServer.qm HttpServer::setControllerLogger AsyncSocketIoController  # records its entry only after AsyncSocketIoController::trySetControllerLogger() set (published) the logger on the controller (qore#8245)
 gate - qlib/HttpServer.qm StopThreads::start  # decides only whose thread stops a server or a listener: that of the module, or that of the caller (qore#10329)
 gate - qlib/HttpServer.qm http_owner_rules_apply  # the owner rules of restricted and tenant code, for HttpListenerHandlerView::checkAnyOwner() and the request sockets
+gate - qlib/HttpServerAsyncIo/HttpAsyncSocketIoController.qc HttpAsyncSocketIoController::cancelServerBodyQueue  # decides only whether the server ends its own body queue directly or through its system-policy call (qore#9767)
+gate - qlib/HttpServerAsyncIo/HttpAsyncSocketIoController.qc HttpAsyncSocketIoController::constructor  # creates the calls that keep the server's own authority only if trusted code creates the controller (qore#9767)
 entry never-handed-out+code qlib/HttpServerAsyncIo/HttpAsyncSocketIoController.qc HttpAsyncSocketIoController::dbgSetAcceptHook
 entry never-handed-out+code qlib/HttpServerAsyncIo/HttpAsyncSocketIoController.qc HttpAsyncSocketIoController::dbgSetConnectionSubmitHook
 entry never-handed-out+code qlib/HttpServerAsyncIo/HttpAsyncSocketIoController.qc HttpAsyncSocketIoController::dbgSetConnectionUpdateHook
@@ -730,6 +735,12 @@ entry never-handed-out+code qlib/HttpServerAsyncIo/HttpAsyncSocketIoController.q
 entry never-handed-out+code qlib/HttpServerAsyncIo/HttpAsyncSocketIoController.qc HttpAsyncSocketIoController::dbgSetStreamsClosedHook
 entry never-handed-out+code qlib/HttpServerAsyncIo/HttpAsyncSocketIoController.qc HttpAsyncSocketIoController::dbgSetStopSubmitWaitHook
 entry never-handed-out+code qlib/HttpServerAsyncIo/HttpAsyncSocketIoController.qc HttpAsyncSocketIoController::dbgSetSubmissionRefusedHook
+gate - qlib/HttpServerAsyncIo/HttpAsyncSocketIoController.qc HttpAsyncSocketIoController::ensureServerResumeNotifier  # starts the notifier of the server only outside of a sandbox (qore#9767)
+gate - qlib/HttpServerAsyncIo/HttpAsyncSocketIoController.qc HttpAsyncSocketIoController::handleConnectionResult  # gives a request to handleHttp2RequestReady(), and checks nothing itself (qore#9767)
+gate - qlib/HttpServerAsyncIo/HttpAsyncSocketIoController.qc HttpAsyncSocketIoController::handleHttp2RequestReady  # whether the connection is sandboxed; the check is made for the server's own body queue, which no registry holds (qore#9767)
+gate - qlib/HttpServerAsyncIo/HttpAsyncSocketIoController.qc HttpAsyncSocketIoController::handleHttp3Request  # whether the connection is sandboxed: decides only with whose authority its reading resumes (qore#9767)
+gate - qlib/HttpServerAsyncIo/HttpAsyncSocketIoController.qc HttpAsyncSocketIoController::registerServerBodyQueue  # decides only whether the server registers its own body queue directly or through its system-policy call (qore#9767)
+gate - qlib/HttpServerAsyncIo/HttpAsyncSocketIoController.qc HttpAsyncSocketIoController::resumeMultiplexedReadingWithServerAuthority  # decides only with whose authority the reading of a connection resumes (qore#9767)
 gate - qlib/HttpServerUtil.qm AbstractHttpRequestHandler::claimHostDispatch
 gate - qlib/HttpServerUtil.qm AbstractHttpRequestHandler::filtersRequestsFor
 gate - qlib/HttpServerUtil.qm AbstractHttpRequestHandler::getRequestFilterOptionsFor

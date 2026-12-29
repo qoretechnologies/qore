@@ -318,7 +318,7 @@ class SalesforceNestedConditionsTest inherits QUnit::Test {
             run({"1:_OR_": "a"}, "INVALID-FIELD");
             run({"1:_OR_": soql_op_ne("a")}, "INVALID-FIELD");
             run(soql_wop_or({"Name": "a"}, {"None": "b"}), "INVALID-FIELD");
-            run({"Name": soql_op_not({"Name": "a"})}, "DATA-PROVIDER-EXPRESSION-ERROR");
+            run({"Name": soql_op_not({"Name": "a"})}, "WHERE-ERROR");
             run({"1:_OR_": soql_make_op(SOQL_OP_OR, ())}, "WHERE-ERROR");
             run({"1:_OR_": soql_make_op(SOQL_OP_OR, NOTHING)}, "WHERE-ERROR");
             run({"1:_OR_": soql_make_op(SOQL_OP_OR, {"Name": "a"})}, "WHERE-ERROR");

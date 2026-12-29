@@ -432,7 +432,7 @@ public:
         @param request_body True if the queue receives a request body; see StreamQueueInfo::request_body
     */
     DLLLOCAL void registerStreamQueue(int32_t stream_id, Queue* queue, QoreObject* queue_obj,
-        QoreEventNotifier* notifier, QoreObject* notifier_obj, bool request_body);
+        QoreEventNotifier* notifier, QoreObject* notifier_obj, bool request_body, ReleasedRegistrations& released);
 
     //! Registers a Queue backed by a C++ WebSocketStreamFrameState for a CONNECT stream
     /** Identical to @ref registerStreamQueue() except that incoming stream
@@ -445,7 +445,7 @@ public:
         @param queue the Queue to receive typed message hashes (ref transferred)
         @param queue_obj the QoreObject wrapping queue (ref transferred) */
     DLLLOCAL void registerStreamFrameState(int32_t stream_id, Queue* queue,
-        QoreObject* queue_obj);
+        QoreObject* queue_obj, ReleasedRegistrations& released);
 
     DLLLOCAL void setStreamWebSocketMessageLimit(int32_t stream_id, size_t size);
 

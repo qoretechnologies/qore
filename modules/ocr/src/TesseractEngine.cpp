@@ -13,6 +13,7 @@
 
 #include <qore/QoreSandboxManager.h>
 
+#include <tesseract/ocrclass.h>
 #include <tesseract/resultiterator.h>
 
 #include <sys/stat.h>
@@ -22,6 +23,7 @@
 #include <cstdint>
 #include <cstring>
 #include <exception>
+#include <memory>
 #include <string>
 #include <unordered_set>
 #include <vector>
@@ -420,6 +422,13 @@ QoreTesseractEngine::QoreTesseractEngine(const QoreStringNode* datapath,
         api.reset();
         return;
     }
+    // the directory is read here, on behalf of the code that gives it, and not for everybody who uses the object
+    if (sandboxed) {
+        // a sandbox is asked for each file, so the names of the others are not told
+        api->GetLoadedLanguagesAsVector(&languages);
+    } else {
+        api->GetAvailableLanguagesAsVector(&languages);
+    }
     initialized = true;
 }
 
@@ -429,97 +438,153 @@ QoreTesseractEngine::~QoreTesseractEngine() {
     }
 }
 
-Pix* QoreTesseractEngine::loadImage(const BinaryNode* data, ExceptionSink* xsink) {
-    if (!data || !data->size()) {
-        xsink->raiseException("OCR-ERROR", "empty image data");
-        return nullptr;
+//! Has the engine for one call: another thread waits until it is done, or until it is canceled
+class QoreTesseractEngine::Use {
+public:
+    DLLLOCAL Use(QoreTesseractEngine& engine, ExceptionSink* xsink) : engine(engine) {
+        AutoLocker al(engine.lock);
+        while (engine.used) {
+            if (engine.done.waitWithInterrupt(engine.lock, xsink) == QORE_COND_RESULT_INTERRUPTED || *xsink) {
+                return;
+            }
+        }
+        active = engine.used = true;
     }
 
-    Pix* pix = pixReadMem(
-        static_cast<const l_uint8*>(data->getPtr()),
-        static_cast<size_t>(data->size())
-    );
-
-    if (!pix) {
-        xsink->raiseException("OCR-ERROR",
-            "failed to decode image data (%lld bytes); "
-            "supported formats: PNG, JPEG, TIFF, BMP, GIF",
-            static_cast<long long>(data->size()));
-        return nullptr;
+    DLLLOCAL ~Use() {
+        if (active) {
+            // the results and the image are not kept
+            engine.api->Clear();
+            AutoLocker al(engine.lock);
+            engine.used = false;
+            // not signal(): a thread that is canceled could get it
+            engine.done.broadcast();
+        }
     }
 
-    return pix;
+    Use(const Use&) = delete;
+    Use& operator=(const Use&) = delete;
+
+    DLLLOCAL explicit operator bool() const {
+        return active;
+    }
+
+private:
+    QoreTesseractEngine& engine;
+    bool active = false;
+};
+
+//! What Tesseract asks while it recognizes text
+struct OcrProgress {
+    ExceptionSink* xsink;
+    int tid;
+
+    //! Returns true if the recognition is to stop
+    DLLLOCAL static bool cancel(void* arg, int) {
+        auto& self = *static_cast<OcrProgress*>(arg);
+        // Tesseract can have threads of its own, which Qore does not know
+        return self.tid == q_gettid() && (*self.xsink || qore_check_cancel(self.xsink, "text recognition"));
+    }
+};
+
+// what Tesseract needs for each connected area of black pixels, which is a character or a part of it
+constexpr double PartSize = 3072;
+
+int QoreTesseractEngine::recognize(const Pix* pix, double bytes, OcrMemory& memory, ExceptionSink* xsink) {
+    try {
+        // nothing that was learned from the image before, which can belong to somebody else, is used for this one
+        api->ClearAdaptiveClassifier();
+        api->SetImage(const_cast<Pix*>(pix));
+        // the number of characters is not known before the image is black and white
+        OcrPix black(api->GetThresholdedImage());
+        l_int32 parts = 0;
+        if (!black || pixCountConnComp(black.get(), 8, &parts)) {
+            xsink->raiseException("OCR-ERROR", "failed to extract text from image");
+            return -1;
+        }
+        black.reset();
+        if (memory.reserve(bytes + parts * PartSize, xsink) || qore_check_cancel(xsink, "text recognition")) {
+            return -1;
+        }
+        OcrProgress progress{xsink, q_gettid()};
+        tesseract::ETEXT_DESC monitor;
+        monitor.cancel = OcrProgress::cancel;
+        monitor.cancel_this = &progress;
+        int rc = api->Recognize(&monitor);
+        if (*xsink) {
+            return -1;
+        }
+        if (rc) {
+            xsink->raiseException("OCR-ERROR", "failed to extract text from image");
+            return -1;
+        }
+    } catch (const std::exception& e) {
+        xsink->raiseException("OCR-ERROR", "failed to extract text from image: %s", e.what());
+        return -1;
+    }
+    return 0;
 }
 
-QoreStringNode* QoreTesseractEngine::extractText(const BinaryNode* data,
+QoreStringNode* QoreTesseractEngine::extractText(const BinaryNode* data, int64 page, ExceptionSink* xsink) {
+    ReferenceHolder<QoreHashNode> rv(extract(data, page, false, xsink), xsink);
+    if (!rv) {
+        return nullptr;
+    }
+    QoreStringNodeValueHelper text(rv->getKeyValue("text"));
+    return text.getReferencedValue();
+}
+
+QoreHashNode* QoreTesseractEngine::extractTextWithMetadata(const BinaryNode* data, int64 page,
         ExceptionSink* xsink) {
+    return extract(data, page, true, xsink);
+}
+
+QoreHashNode* QoreTesseractEngine::extract(const BinaryNode* data, int64 page, bool metadata, ExceptionSink* xsink) {
     if (!initialized) {
         xsink->raiseException("OCR-ERROR", "TesseractEngine not initialized");
         return nullptr;
     }
 
-    std::lock_guard<std::mutex> lock(api_mutex);
-
-    Pix* pix = loadImage(data, xsink);
+    // the image is read before the engine is taken, so that nobody waits for that
+    OcrMemory memory;
+    OcrImage image(data);
+    if (image.check(static_cast<int>(std::max(std::min(page, static_cast<int64>(INT_MAX)), static_cast<int64>(-1))),
+        memory, xsink)) {
+        return nullptr;
+    }
+    OcrPix pix = image.decode(memory, xsink);
     if (!pix) {
         return nullptr;
     }
 
-    api->SetImage(pix);
+    Use use(*this, xsink);
+    if (!use || recognize(pix.get(), image.getMemory(), memory, xsink)) {
+        return nullptr;
+    }
 
-    char* text = api->GetUTF8Text();
+    std::unique_ptr<char[]> text(api->GetUTF8Text());
     if (!text) {
-        pixDestroy(&pix);
         xsink->raiseException("OCR-ERROR", "failed to extract text from image");
         return nullptr;
     }
-
-    QoreStringNode* result = new QoreStringNode(text);
-    delete[] text;
-    pixDestroy(&pix);
-    api->Clear();
-
-    return result;
-}
-
-QoreHashNode* QoreTesseractEngine::extractTextWithMetadata(const BinaryNode* data,
-        ExceptionSink* xsink) {
-    if (!initialized) {
-        xsink->raiseException("OCR-ERROR", "TesseractEngine not initialized");
-        return nullptr;
+    ReferenceHolder<QoreHashNode> result(new QoreHashNode(autoTypeInfo), xsink);
+    result->setKeyValue("text", new QoreStringNode(text.get()), xsink);
+    if (!metadata) {
+        return result.release();
     }
-
-    std::lock_guard<std::mutex> lock(api_mutex);
-
-    Pix* pix = loadImage(data, xsink);
-    if (!pix) {
-        return nullptr;
-    }
-
-    api->SetImage(pix);
-
-    char* text = api->GetUTF8Text();
-    if (!text) {
-        pixDestroy(&pix);
-        xsink->raiseException("OCR-ERROR", "failed to extract text from image");
-        return nullptr;
-    }
-
-    int confidence = api->MeanTextConf();
+    result->setKeyValue("confidence", api->MeanTextConf() / 100.0, xsink);
 
     // Build block-level results
     ReferenceHolder<QoreListNode> blocks(new QoreListNode(autoTypeInfo), xsink);
-
-    tesseract::ResultIterator* ri = api->GetIterator();
+    std::unique_ptr<tesseract::ResultIterator> ri(api->GetIterator());
     if (ri) {
         tesseract::PageIteratorLevel level = tesseract::RIL_BLOCK;
         while (!ri->Empty(level)) {
-            const char* block_text = ri->GetUTF8Text(level);
+            std::unique_ptr<const char[]> block_text(ri->GetUTF8Text(level));
             if (block_text) {
                 ReferenceHolder<QoreHashNode> block(new QoreHashNode(autoTypeInfo), xsink);
-                block->setKeyValue("text", new QoreStringNode(block_text), xsink);
-                block->setKeyValue("confidence",
-                    (double)(ri->Confidence(level) / 100.0), xsink);
+                block->setKeyValue("text", new QoreStringNode(block_text.get()), xsink);
+                block->setKeyValue("confidence", ri->Confidence(level) / 100.0, xsink);
 
                 int x1, y1, x2, y2;
                 if (ri->BoundingBox(level, &x1, &y1, &x2, &y2)) {
@@ -532,23 +597,16 @@ QoreHashNode* QoreTesseractEngine::extractTextWithMetadata(const BinaryNode* dat
                 }
 
                 blocks->push(block.release(), xsink);
-                delete[] block_text;
             }
             ri->Next(level);
         }
-        delete ri;
     }
-
-    ReferenceHolder<QoreHashNode> result(new QoreHashNode(autoTypeInfo), xsink);
-    result->setKeyValue("text", new QoreStringNode(text), xsink);
-    result->setKeyValue("confidence", (double)(confidence / 100.0), xsink);
     result->setKeyValue("blocks", blocks.release(), xsink);
-
-    delete[] text;
-    pixDestroy(&pix);
-    api->Clear();
-
     return result.release();
+}
+
+int QoreTesseractEngine::getPageCount(const BinaryNode* data) {
+    return data->size() ? OcrImage(data).getPageCount() : 0;
 }
 
 QoreHashNode* QoreTesseractEngine::getCapabilities() const {
@@ -560,12 +618,9 @@ QoreHashNode* QoreTesseractEngine::getCapabilities() const {
     const char* version = tesseract::TessBaseAPI::Version();
     result->setKeyValue("version", new QoreStringNode(version ? version : "unknown"), &xsink);
 
-    // Get available languages if initialized
-    if (initialized && api) {
-        std::vector<std::string> langs;
-        api->GetAvailableLanguagesAsVector(&langs);
+    if (initialized) {
         ReferenceHolder<QoreListNode> lang_list(new QoreListNode(stringTypeInfo), &xsink);
-        for (const auto& lang : langs) {
+        for (const auto& lang : languages) {
             lang_list->push(new QoreStringNode(lang), &xsink);
         }
         result->setKeyValue("languages", lang_list.release(), &xsink);

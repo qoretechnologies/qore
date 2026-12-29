@@ -1,28 +1,8 @@
-#!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
-%modern
-
-%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
-%requires Util
-%requires QUnit
-%requires DataProvider
-%requires Logger
-%requires Mime
-%requires HttpServerUtil
-%requires HttpServer
-%requires RestClientIo
-%requires OneDriveRestClient
-%requires OneDriveDataProvider
-%requires SharePointDataProvider
-%requires ../DataProvider/ConditionRows.qm
-
-%try-module json
-%define NoJson
-%endtry
-
-%exec-class SharePointMutationConditionGuardTest
+# The cases of the SharePointMutationConditionGuard-<n>.qtest tests: the common table takes most of the time, so
+# updates and deletes are checked with it in tests of their own
 
 class StandInSharePointHandler inherits AbstractHttpRequestHandler {
     public {
@@ -169,7 +149,7 @@ class DirectProvider inherits SharePointRecordTableDataProvider {
     }
 }
 
-public class SharePointMutationConditionGuardTest inherits QUnit::Test {
+public class SharePointMutationConditionGuardBase inherits QUnit::Test {
     private {
         #! Errors of the check and of the types of the fields
         const RefusedErrors = "WHERE-ERROR|TYPE-VALUE-ERROR|INVALID-FIELD|FIELD-VALUE-ERROR|RUNTIME-TYPE-ERROR";
@@ -179,10 +159,19 @@ public class SharePointMutationConditionGuardTest inherits QUnit::Test {
         string url;
     }
 
-    constructor() : Test("SharePointMutationConditionGuardTest", "1.0") {
+    #! Runs the cases of the test, or only the common table
+    /** @param name the name of the test
+        @param table_call the call that is checked with the common table: "update" or "delete"; without it, all other
+        cases are run
+    */
+    constructor(string name, *string table_call) : Test(name, "1.0") {
+        if (table_call) {
+            addTestCase("the common table: " + table_call, \testCommonTable(), table_call);
+            set_return_value(main());
+            return;
+        }
         addTestCase("refused mutation conditions send 0 item GETs and 0 mutations", \testRefusedConditions());
         addTestCase("value-kind matrix and single-evaluation template references", \testValueKindMatrix());
-        addTestCase("the common table", \testCommonTable());
         addTestCase("the item is compared if it is read by its ID", \testItemId());
         addTestCase("conditions given to the service", \testServiceCondition());
         addTestCase("search options", \testSearchOptions());
@@ -411,7 +400,7 @@ public class SharePointMutationConditionGuardTest inherits QUnit::Test {
         };
     }
 
-    testCommonTable() {
+    testCommonTable(string table_call) {
 %ifdef NoJson
         testSkip("no json module");
 %endif
@@ -440,11 +429,10 @@ public class SharePointMutationConditionGuardTest inherits QUnit::Test {
             handler.reset();
             return rv;
         };
-        ConditionTable::check(self, "update", data, int sub (hash<auto> cond) {
-            return p.updateRecords({"Title": "x"}, cond);
-        }, requests);
-        ConditionTable::check(self, "delete", data, int sub (hash<auto> cond) {
-            return p.deleteRecords(cond);
+        ConditionTable::check(self, table_call, data, int sub (hash<auto> cond) {
+            return table_call == "update"
+                ? p.updateRecords({"Title": "x"}, cond)
+                : p.deleteRecords(cond);
         }, requests);
     }
 
@@ -454,6 +442,8 @@ public class SharePointMutationConditionGuardTest inherits QUnit::Test {
 %endif
         SharePointRecordTableDataProvider p = makeProvider();
         on_exit handler.wrong_id = False;
+        # only the requests of this case are counted
+        handler.reset();
         assertEq(1, p.deleteRecords({"id": "1"}));
         assertEq(("DELETE",), (map $1.method, handler.mutations));
         assertEq(("/items/1",), (map $1.path.substr(-8), handler.item_gets));

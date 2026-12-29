@@ -180,9 +180,6 @@ class ActionRequestFieldsBase inherits QUnit::Test {
                 "task-message-update": "the trigger cannot receive events yet and says so (qorus#3258)",
                 "task-status-update": "the trigger cannot receive events yet and says so (qorus#3258)",
             },
-            "ClickFunnels": {
-                "enrollment-created": "the path of the action has no data provider (qorus#3258)",
-            },
             "ConstantContact": {
                 "update-custom-field": "the form does not have the type that the request requires (qore#10353)",
             },

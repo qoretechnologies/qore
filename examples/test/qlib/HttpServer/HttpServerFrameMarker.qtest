@@ -390,9 +390,9 @@ class SwapCallbackWsHandler inherits VictimWsHandler {
     bool start(softstring lid, hash<auto> cx, hash<auto> hdr, Qore::Socket s) {
         auto orig = cx."header-info"{key};
         if (orig) {
-            cx."header-info"{key} = sub (*softlist<auto> args) {
+            cx."header-info"{key} = sub (...) {
                 called = True;
-                call_function_args(orig, args);
+                call_function_args(orig, argv);
             };
         }
         return WebSocketHandler::start(lid, cx, hdr, s);
@@ -1464,6 +1464,7 @@ printf(\"%s %d %d %s %d %d\\n\", body, h.results.size(), (select h.results, $1).
                 {"h2": False, "key": "ws_accept_end"},
                 {"h2": True, "key": "register_stream_listener"},
                 {"h2": True, "key": "ws_submit"},
+                {"h2": True, "key": "ws_submit_messages"},
             ) {
             string what = sprintf("%s wrapped %s", c.h2 ? "HTTP/2" : "HTTP/1.1", c.key);
             SwapCallbackWsHandler h(c.key);

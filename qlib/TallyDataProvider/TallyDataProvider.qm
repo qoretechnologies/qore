@@ -27,7 +27,7 @@
 # assume local scope for variables, do not use "$" signs
 %modern
 
-%requires(reexport) DataProvider >= 3.67
+%requires(reexport) DataProvider >= 3.68
 %requires(reexport) TallyRestClient
 %requires RestClientIo
 %requires Logger >= 1.12
@@ -38,7 +38,7 @@
 module TallyDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.3";
+    version = "1.4";
     desc = "user module providing a data provider API for Tally.so form management services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -716,6 +716,9 @@ module TallyDataProvider {
     - @ref TallyDataProvider::TallyWatchFormSubmissionDataProvider "TallyWatchFormSubmissionDataProvider" - watch submissions
 
     @section tallydataproviderrelnotes Release Notes
+
+    @subsection tallydataproviderv1_4 TallyDataProvider v1.4
+    - credentials in the fields of action options are declared as sensitive (see @ref dataprovider_sensitive_entries)
 
     @subsection tallydataproviderv1_3 TallyDataProvider v1.3
     - the trigger "New form submission" reports new submissions; before, each poll failed with a type error, which was

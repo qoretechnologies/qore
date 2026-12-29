@@ -39,8 +39,8 @@
 /** The destructor runs on a slice of the stack guard: the objects released while the stack unwinds from
     STACK-LIMIT-EXCEEDED are destroyed, also those whose destructors do I/O, on a small thread stack; a destructor
     that recurses raises STACK-LIMIT-EXCEEDED at the floor of the slice, and when the slice is used up, the destructors
-    fail as they did without it; a sandbox's stack budget is never extended.  The script runs in every execution mode
-    and as a qcc executable (-O0 and -O3).
+    fail as they did without it; the same holds for a sandbox's stack size limit (see sandbox-destructor.qtest).  The
+    script runs in every execution mode and as a qcc executable (-O0 and -O3).
 */
 class DestructorAtStackLimitTest inherits QUnit::Test {
     private {
@@ -168,25 +168,17 @@ class DestructorAtStackLimitTest inherits QUnit::Test {
         assertEq(m[1], m[2], label + ": chain: the objects of the frames were destroyed");
         assertGt(0, m[3].toInt(), label + ": chain: the destructors at the start of the chain ran");
         assertLt(300, m[3].toInt(), label + ": chain: the slice was used up");
-        # a sandbox's stack budget is not extended: its destructor does not get the slice, nor does the destructor of a
-        # host object that the sandboxed code releases; whether the destructor can run depends on how the execution
-        # mode and the build use the stack, but its failure is reported when it cannot
+        # where a sandbox's stack size limit is exceeded, its destructor gets the slice, too, and so does the
+        # destructor of a host object that the sandboxed code releases; no destructor fails
         foreach string name in (("sandbox", "host object in sandbox")) {
-            m = checkLine(out, name, label, sprintf("^%s: STACK-LIMIT-EXCEEDED dtor=[0-9]+ stack=[0-9]+ depth=[0-9]+ "
-                "err=(STACK-LIMIT-EXCEEDED)? released=(yes|no) dtor_failure=(yes|no)$", name));
-            checkDestructorFailure(label + ": " + name, m[0], m[1], m[2]);
+            m = checkLine(out, name, label, sprintf("^%s: STACK-LIMIT-EXCEEDED dtor=0 stack=[0-9]+ depth=([0-9]+) "
+                "err=STACK-LIMIT-EXCEEDED released=yes dtor_failure=no$", name));
+            assertGt(0, m[0].toInt(), sprintf("%s: %s: the destructor recursed on the slice", label, name));
         }
-    }
-
-    #! checks that a destructor that the sandboxed code called and that did not run to its end reported its failure
-    /** The destructor's STACK-LIMIT-EXCEEDED is in the exception chain of the scenario in every execution mode (see
-        dtor_failure() in the script, qore#6927); whether the destructor can run, and so whether this applies,
-        depends on the stack layout of the execution mode and the build.  The destructor's recursion never returns, so
-        the destructor ran to its end only if it caught the recursion's failure.
-    */
-    private checkDestructorFailure(string label, *string err, string released, string dtor_failure) {
-        if (released == "yes" && !err) {
-            assertEq("yes", dtor_failure, label + ": the failure of the destructor that did not run to its end");
-        }
+        # the slice is used up there as well: the destructors that cannot run report it (qore#6927)
+        m = checkLine(out, "chain in sandbox", label, "^chain in sandbox: STACK-LIMIT-EXCEEDED dtor=[0-9]+ "
+            "stack=[0-9]+ N=300/([0-9]+) released=yes dtor_failure=yes$");
+        assertGt(0, m[0].toInt(), label + ": chain in sandbox: the destructors at the start of the chain ran");
+        assertLt(300, m[0].toInt(), label + ": chain in sandbox: the slice was used up");
     }
 }

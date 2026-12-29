@@ -1,0 +1,562 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires dbitargetprobe
+%requires QUnit
+%requires FsUtil
+%requires ../../TestSocketDir.qm
+
+%exec-class DatasourceSandboxErrorMessagesTest
+
+#! Tests qore#10174: database connection errors for sandboxed/restricted callers name no value of the connection
+#! (no host, IP, port, socket path, or host configuration file path), while trusted host callers keep full diagnostic
+#! detail.
+public class DatasourceSandboxErrorMessagesTest inherits QUnit::Test {
+    public {
+        const Source = "
+%modern
+Datasource sub make(string type, string host, int port = 0, string db = \"db\") {
+    return new Datasource({\"type\": type, \"user\": \"u\", \"pass\": \"p\", \"db\": db, \"host\": host, \"port\": port});
+}
+
+hash<ExceptionInfo> sub open_err(string type, string host, int port = 0, string db = \"db\") {
+    Datasource ds = make(type, host, port, db);
+    try {
+        ds.open();
+        ds.close();
+        throw \"UNEXPECTED-SUCCESS\", \"open() unexpectedly succeeded\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex;
+    }
+}
+
+hash<ExceptionInfo> sub open_ds_err(Datasource ds) {
+    try {
+        ds.open();
+        ds.close();
+        throw \"UNEXPECTED-SUCCESS\", \"open() unexpectedly succeeded\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex;
+    }
+}
+
+hash<ExceptionInfo> sub select_err(string type, string host, string sql) {
+    Datasource ds = make(type, host);
+    ds.open();
+    on_exit ds.close();
+    try {
+        ds.select(sql);
+        throw \"UNEXPECTED-SUCCESS\", \"select() unexpectedly succeeded\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex;
+    }
+}
+
+hash<ExceptionInfo> sub select_ds_err(Datasource ds, string sql) {
+    try {
+        ds.select(sql);
+        throw \"UNEXPECTED-SUCCESS\", \"select() unexpectedly succeeded\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex;
+    }
+}
+
+nothing sub set_option(Datasource ds, string opt, string val) {
+    ds.setOption(opt, val);
+}
+
+bool sub check_msg_restricted() {
+    return DbiTargetProbe::msgRestricted();
+}
+
+hash<ExceptionInfo> sub call_raise_denied(string err, string rdesc, string fdesc) {
+    try {
+        DbiTargetProbe::raiseConnectDenied(err, rdesc, fdesc);
+        throw \"UNEXPECTED-SUCCESS\", \"raiseConnectDenied() did not throw\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex;
+    }
+}
+
+hash<ExceptionInfo> sub invoke_helper(code fn) {
+    try {
+        fn();
+        throw \"UNEXPECTED-SUCCESS\", \"helper unexpectedly succeeded\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex;
+    }
+}
+";
+    }
+
+    constructor() : QUnit::Test("DatasourceSandboxErrorMessagesTest", "1.0", \ARGV) {
+        addTestCase("driver-resolved aliases hide internal hosts, IPs, ports, and socket paths from sandboxed code",
+            \testResolvedAliasHidesInternalDetails());
+        addTestCase("restricted text names no value of the connection (even caller-given host)",
+            \testCallerGivenHostHidesAllValues());
+        addTestCase("driver-resolved config file paths are hidden in check_connect_path and pin_connect_path",
+            \testDriverResolvedConfigPathsHidden());
+        addTestCase("symlink loop raises SANDBOX-PATH-ERROR without leaking path to sandboxed code",
+            \testSymlinkLoopHidesPath());
+        addTestCase("too-long UNIX socket path raises SOCKET-CONNECT-ERROR without leaking path",
+            \testTooLongUnixSocketPath());
+        addTestCase("refused reconnect (TCP and UNIX socket) hides values from sandboxed code and shows them to host",
+            \testRefusedReconnect());
+        addTestCase("trusted module helper opening its own Datasource hides its connection values from sandboxed caller",
+            \testTrustedHelperHidesOwnDatasourceValues());
+        addTestCase("qore_dbi_check_connect_address hides peer IP and resolved hostname from sandboxed code",
+            \testConnectAddressHidesPeerIp());
+        addTestCase("visibility follows the current caller (host sees all; sandbox on host datasource sees restricted)",
+            \testCallerDecidesVisibility());
+        addTestCase("exported qore_dbi_msg_restricted and qore_dbi_raise_connect_denied helpers",
+            \testExportedHelpers());
+        addTestCase("non-policy exceptions (interrupt) pass through check unchanged",
+            \testNonPolicyExceptionPassesThrough());
+        set_return_value(main());
+    }
+
+    static SandboxManager denyTestNetAndFs() {
+        SandboxManager sm();
+        sm.setRawDatasourcePolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        sm.addNetworkDeniedIPRange("203.0.113.0/24");
+        sm.setFilesystemDefaultPolicy(False);
+        return sm;
+    }
+
+    static Program sandboxed(SandboxManager sm, int po = PO_NO_CHILD_PO_RESTRICTIONS) {
+        Program p(po);
+        p.loadModule("dbitargetprobe");
+        p.setSandboxManager(sm);
+        p.parse(Source, "sandbox-dbi-msg");
+        return p;
+    }
+
+    testResolvedAliasHidesInternalDetails() {
+        Program p = sandboxed(denyTestNetAndFs());
+
+        # 1. Alias resolving to denied IP 203.0.113.42:1521
+        hash<ExceptionInfo> ex = p.callFunction("open_err", "dbitargetprobe", "alias-denied");
+        assertEq("NETWORK-ACCESS-DENIED", ex.err);
+        assertFalse(ex.desc.find("203.0.113.42") >= 0, sprintf("resolved IP leaked in %y", ex.desc));
+        assertFalse(ex.desc.find("1521") >= 0, sprintf("resolved port leaked in %y", ex.desc));
+        assertNothing(ex.arg, "replaced policy refusal clears arg");
+
+        # 2. Alias resolving to unresolvable internal hostname secret-internal.invalid
+        ex = p.callFunction("open_err", "dbitargetprobe", "alias-unres");
+        assertEq("NETWORK-ACCESS-DENIED", ex.err);
+        assertFalse(ex.desc.find("secret-internal.invalid") >= 0, sprintf("resolved host leaked in %y", ex.desc));
+        assertFalse(ex.desc.find("1521") >= 0, sprintf("resolved port leaked in %y", ex.desc));
+
+        # 3. Alias resolving to invalid port 70000 on secret-internal.corp
+        ex = p.callFunction("open_err", "dbitargetprobe", "alias-badport");
+        assertEq("NETWORK-ACCESS-DENIED", ex.err);
+        assertFalse(ex.desc.find("secret-internal.corp") >= 0, sprintf("resolved host leaked in %y", ex.desc));
+        assertFalse(ex.desc.find("70000") >= 0, sprintf("resolved port leaked in %y", ex.desc));
+
+        # 4. Alias resolving to host UNIX socket /var/run/secret-db/.s.PGSQL.5432
+        ex = p.callFunction("open_err", "dbitargetprobe", "alias-socket");
+        assertEq("FILESYSTEM-ACCESS-DENIED", ex.err);
+        assertFalse(ex.desc.find("/var/run/secret-db") >= 0, sprintf("socket dir leaked in %y", ex.desc));
+        assertFalse(ex.desc.find(".s.PGSQL.5432") >= 0, sprintf("socket file leaked in %y", ex.desc));
+        assertNothing(ex.arg, "replaced filesystem refusal clears arg");
+
+        # 5. Alias resolving to abstract UNIX socket @secret-abstract-sock
+        ex = p.callFunction("open_err", "dbitargetprobe", "alias-abstract");
+        assertEq("NETWORK-ACCESS-DENIED", ex.err);
+        assertFalse(ex.desc.find("secret-abstract-sock") >= 0, sprintf("abstract socket leaked in %y", ex.desc));
+    }
+
+    testCallerGivenHostHidesAllValues() {
+        SandboxManager deny_lo();
+        deny_lo.setRawDatasourcePolicy(True);
+        deny_lo.setNetworkDefaultPolicy(True);
+        deny_lo.addNetworkDeniedIPRange("127.0.0.0/8");
+        deny_lo.addNetworkDeniedIPRange("::1/128");
+        Program p = sandboxed(deny_lo);
+
+        hash<ExceptionInfo> ex = p.callFunction("open_err", "dbitargetprobe", "localhost");
+        assertEq("NETWORK-ACCESS-DENIED", ex.err);
+        # Under Way (b), restricted error text names no value of the connection at all
+        assertFalse(ex.desc.find("localhost") >= 0, sprintf("host leaked in %y", ex.desc));
+        assertFalse(ex.desc.find("127.0.0.1") >= 0, sprintf("resolved IPv4 leaked in %y", ex.desc));
+        assertFalse(ex.desc.find("::1") >= 0, sprintf("resolved IPv6 leaked in %y", ex.desc));
+        assertFalse(ex.desc.find("5432") >= 0, sprintf("default driver port leaked in %y", ex.desc));
+        assertNothing(ex.arg);
+    }
+
+    testDriverResolvedConfigPathsHidden() {
+        Program p = sandboxed(denyTestNetAndFs());
+
+        # 1. qore_dbi_check_connect_path on driver-resolved /etc/secret-oracle/tnsnames.ora
+        hash<ExceptionInfo> ex = p.callFunction("open_err", "dbilocalprobe", "", 0, "cfg-alias");
+        assertEq("FILESYSTEM-ACCESS-DENIED", ex.err);
+        assertFalse(ex.desc.find("secret-oracle") >= 0, sprintf("config dir leaked in %y", ex.desc));
+        assertFalse(ex.desc.find("tnsnames.ora") >= 0, sprintf("config file leaked in %y", ex.desc));
+        assertNothing(ex.arg);
+
+        # 2. qore_dbi_pin_connect_path on driver-resolved /etc/secret-oracle/sqlnet.ora
+        ex = p.callFunction("open_err", "dbipinprobe", "", 0, "pin-alias");
+        assertEq("FILESYSTEM-ACCESS-DENIED", ex.err);
+        assertFalse(ex.desc.find("secret-oracle") >= 0, sprintf("pin config dir leaked in %y", ex.desc));
+        assertFalse(ex.desc.find("sqlnet.ora") >= 0, sprintf("pin config file leaked in %y", ex.desc));
+        assertNothing(ex.arg);
+
+        # 3. qore_dbi_pin_connect_path directory error on driver-resolved /etc/secret-oracle/
+        ex = p.callFunction("open_err", "dbipinprobe", "", 0, "pin-dir-alias");
+        assertEq("DATASOURCE-PATH-ERROR", ex.err);
+        assertFalse(ex.desc.find("secret-oracle") >= 0, sprintf("pin dir path leaked in %y", ex.desc));
+    }
+
+    testSymlinkLoopHidesPath() {
+        TestSocketDir dir();
+        string loop_a = dir.path + "/loop_a";
+        string loop_b = dir.path + "/loop_b";
+        symlink(loop_b, loop_a);
+        symlink(loop_a, loop_b);
+
+        SandboxManager sm();
+        sm.setRawDatasourcePolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        sm.setFilesystemDefaultPolicy(False);
+        sm.addFilesystemAllowedPath(dir.path, QSEC_READ | QSEC_WRITE);
+        Program p = sandboxed(sm);
+
+        # 1. qore_dbi_check_connect_path (dbilocalprobe)
+        hash<ExceptionInfo> sb_ex = p.callFunction("open_err", "dbilocalprobe", "", 0, loop_a);
+        assertEq("SANDBOX-PATH-ERROR", sb_ex.err);
+        assertFalse(sb_ex.desc.find("loop_a") >= 0, sprintf("symlink leaked in check_connect_path: %y", sb_ex.desc));
+        assertFalse(sb_ex.desc.find(dir.path) >= 0, sprintf("dir leaked in check_connect_path: %y", sb_ex.desc));
+        assertNothing(sb_ex.arg);
+
+        Datasource ds_local = p.callFunction("make", "dbilocalprobe", "", 0, loop_a);
+        hash<ExceptionInfo> host_ex;
+        try {
+            ds_local.open();
+            ds_local.close();
+            fail("expected SANDBOX-PATH-ERROR for host check_connect_path");
+        } catch (hash<ExceptionInfo> caught) {
+            host_ex = caught;
+        }
+        assertEq("SANDBOX-PATH-ERROR", host_ex.err);
+        assertTrue(host_ex.desc.find("loop_a") >= 0, sprintf("host must see full path in %y", host_ex.desc));
+
+        # 2. qore_dbi_pin_connect_path (dbipinprobe)
+        sb_ex = p.callFunction("open_err", "dbipinprobe", "", 0, loop_a);
+        assertEq("SANDBOX-PATH-ERROR", sb_ex.err);
+        assertFalse(sb_ex.desc.find("loop_a") >= 0, sprintf("symlink leaked in pin_connect_path: %y", sb_ex.desc));
+        assertFalse(sb_ex.desc.find(dir.path) >= 0, sprintf("dir leaked in pin_connect_path: %y", sb_ex.desc));
+        assertNothing(sb_ex.arg);
+
+        Datasource ds_pin = p.callFunction("make", "dbipinprobe", "", 0, loop_a);
+        try {
+            ds_pin.open();
+            ds_pin.close();
+            fail("expected SANDBOX-PATH-ERROR for host pin_connect_path");
+        } catch (hash<ExceptionInfo> caught) {
+            host_ex = caught;
+        }
+        assertEq("SANDBOX-PATH-ERROR", host_ex.err);
+        assertTrue(host_ex.desc.find("loop_a") >= 0, sprintf("host must see full path in %y", host_ex.desc));
+
+        # 3. qore_dbi_check_socket_target (dbitargetprobe)
+        sb_ex = p.callFunction("open_err", "dbitargetprobe", loop_a);
+        assertEq("SANDBOX-PATH-ERROR", sb_ex.err);
+        assertFalse(sb_ex.desc.find("loop_a") >= 0, sprintf("symlink leaked in check_socket_target: %y", sb_ex.desc));
+        assertFalse(sb_ex.desc.find(dir.path) >= 0, sprintf("dir leaked in check_socket_target: %y", sb_ex.desc));
+        assertNothing(sb_ex.arg);
+
+        Datasource ds_sock = p.callFunction("make", "dbitargetprobe", loop_a);
+        try {
+            ds_sock.open();
+            ds_sock.close();
+            fail("expected SANDBOX-PATH-ERROR for host check_socket_target");
+        } catch (hash<ExceptionInfo> caught) {
+            host_ex = caught;
+        }
+        assertEq("SANDBOX-PATH-ERROR", host_ex.err);
+        assertTrue(host_ex.desc.find("loop_a") >= 0, sprintf("host must see full path in %y", host_ex.desc));
+
+        # 4. checkReconnect (dbitargetprobe opened on allowed path, then path becomes symlink loop)
+        string rc_sock = dir.path + "/rc_sock";
+        string rc_other = dir.path + "/rc_other";
+        Datasource ds_rc = p.callFunction("make", "dbitargetprobe", rc_sock);
+        ds_rc.open();
+        on_exit ds_rc.close();
+        symlink(rc_other, rc_sock);
+        symlink(rc_sock, rc_other);
+
+        sb_ex = p.callFunction("select_ds_err", ds_rc, "reconnect");
+        assertEq("SANDBOX-PATH-ERROR", sb_ex.err);
+        assertFalse(sb_ex.desc.find("rc_sock") >= 0, sprintf("symlink leaked in checkReconnect: %y", sb_ex.desc));
+        assertFalse(sb_ex.desc.find(dir.path) >= 0, sprintf("dir leaked in checkReconnect: %y", sb_ex.desc));
+        assertNothing(sb_ex.arg);
+
+        try {
+            ds_rc.select("reconnect");
+            fail("expected SANDBOX-PATH-ERROR for host checkReconnect");
+        } catch (hash<ExceptionInfo> caught) {
+            host_ex = caught;
+        }
+        assertEq("SANDBOX-PATH-ERROR", host_ex.err);
+        assertTrue(host_ex.desc.find("rc_sock") >= 0, sprintf("host must see full path in %y", host_ex.desc));
+    }
+
+    testTooLongUnixSocketPath() {
+        Program p = sandboxed(denyTestNetAndFs());
+        string long_sock = "/secret-long-dir/" + strmul("a", 200);
+
+        hash<ExceptionInfo> sb_ex = p.callFunction("open_err", "dbitargetprobe", long_sock);
+        assertEq("SOCKET-CONNECT-ERROR", sb_ex.err);
+        assertTrue(sb_ex.desc.find("cannot be used") >= 0, sprintf("expected 'cannot be used' in %y", sb_ex.desc));
+        assertFalse(sb_ex.desc.find("secret-long-dir") >= 0, sprintf("socket path leaked in %y", sb_ex.desc));
+        assertNothing(sb_ex.arg);
+
+        Datasource ds = p.callFunction("make", "dbitargetprobe", long_sock);
+        hash<ExceptionInfo> host_ex;
+        try {
+            ds.open();
+            ds.close();
+            fail("expected SOCKET-CONNECT-ERROR for host too-long socket path");
+        } catch (hash<ExceptionInfo> caught) {
+            host_ex = caught;
+        }
+        assertEq("SOCKET-CONNECT-ERROR", host_ex.err);
+        assertTrue(host_ex.desc.find("secret-long-dir") >= 0, sprintf("host must see full path in %y", host_ex.desc));
+    }
+
+    testRefusedReconnect() {
+        # 1. TCP reconnect refused after policy denies 127.0.0.0/8
+        SandboxManager sm_tcp();
+        sm_tcp.setRawDatasourcePolicy(True);
+        sm_tcp.setNetworkDefaultPolicy(True);
+        sm_tcp.setFilesystemDefaultPolicy(True);
+        sm_tcp.addNetworkDeniedIPRange("203.0.113.0/24");
+        Program p_tcp = sandboxed(sm_tcp);
+
+        Datasource ds_tcp = p_tcp.callFunction("make", "dbitargetprobe", "127.0.0.1", 6543);
+        ds_tcp.open();
+        on_exit ds_tcp.close();
+        sm_tcp.addNetworkDeniedIPRange("127.0.0.0/8");
+
+        hash<ExceptionInfo> sb_ex = p_tcp.callFunction("select_ds_err", ds_tcp, "reconnect");
+        assertEq("NETWORK-ACCESS-DENIED", sb_ex.err);
+        assertFalse(sb_ex.desc.find("127.0.0.1") >= 0, sprintf("TCP IP leaked on reconnect: %y", sb_ex.desc));
+        assertFalse(sb_ex.desc.find("6543") >= 0, sprintf("TCP port leaked on reconnect: %y", sb_ex.desc));
+        assertNothing(sb_ex.arg);
+
+        hash<ExceptionInfo> host_ex;
+        try {
+            ds_tcp.select("reconnect");
+            fail("expected NETWORK-ACCESS-DENIED for host TCP reconnect");
+        } catch (hash<ExceptionInfo> caught) {
+            host_ex = caught;
+        }
+        assertEq("NETWORK-ACCESS-DENIED", host_ex.err);
+        assertTrue(host_ex.desc.find("127.0.0.1") >= 0, sprintf("host must see IP on reconnect: %y", host_ex.desc));
+
+        # 2. UNIX socket reconnect refused after policy denies socket path
+        TestSocketDir dir();
+        string spath = dir.path + "/.s.PGSQL.5432";
+        SandboxManager sm_sock();
+        sm_sock.setRawDatasourcePolicy(True);
+        sm_sock.setNetworkDefaultPolicy(True);
+        sm_sock.setFilesystemDefaultPolicy(True);
+        sm_sock.addNetworkDeniedIPRange("203.0.113.0/24");
+        Program p_sock = sandboxed(sm_sock);
+
+        Datasource ds_sock = p_sock.callFunction("make", "dbitargetprobe", spath);
+        ds_sock.open();
+        on_exit ds_sock.close();
+        sm_sock.addFilesystemDeniedPath(spath);
+
+        sb_ex = p_sock.callFunction("select_ds_err", ds_sock, "reconnect");
+        assertEq("FILESYSTEM-ACCESS-DENIED", sb_ex.err);
+        assertFalse(sb_ex.desc.find(".s.PGSQL.5432") >= 0, sprintf("socket leaked on reconnect: %y", sb_ex.desc));
+        assertFalse(sb_ex.desc.find(dir.path) >= 0, sprintf("dir leaked on reconnect: %y", sb_ex.desc));
+        assertNothing(sb_ex.arg);
+
+        try {
+            ds_sock.select("reconnect");
+            fail("expected FILESYSTEM-ACCESS-DENIED for host socket reconnect");
+        } catch (hash<ExceptionInfo> caught) {
+            host_ex = caught;
+        }
+        assertEq("FILESYSTEM-ACCESS-DENIED", host_ex.err);
+        assertTrue(host_ex.desc.find(".s.PGSQL.5432") >= 0,
+            sprintf("host must see socket path on reconnect: %y", host_ex.desc));
+    }
+
+    testTrustedHelperHidesOwnDatasourceValues() {
+        # F2: a trusted host helper creates and opens its own Datasource on behalf of a sandboxed caller; even though
+        # the Datasource's own host/port/path match the helper's values, the sandboxed caller must not learn them
+        Program p = sandboxed(denyTestNetAndFs());
+
+        # 1. Helper opens Datasource with unresolvable secret host + port
+        hash<ExceptionInfo> ex = p.callFunction("invoke_helper", sub () {
+            Datasource ds({"type": "dbitargetprobe", "user": "u", "pass": "p", "db": "db",
+                "host": "secret-helper.invalid", "port": 6543});
+            ds.open();
+            ds.close();
+        });
+        assertEq("NETWORK-ACCESS-DENIED", ex.err);
+        assertFalse(ex.desc.find("secret-helper.invalid") >= 0, sprintf("helper host leaked in %y", ex.desc));
+        assertFalse(ex.desc.find("6543") >= 0, sprintf("helper port leaked in %y", ex.desc));
+        assertNothing(ex.arg);
+
+        # 2. Helper opens Datasource with denied secret IP + port
+        ex = p.callFunction("invoke_helper", sub () {
+            Datasource ds({"type": "dbitargetprobe", "user": "u", "pass": "p", "db": "db",
+                "host": "203.0.113.77", "port": 6543});
+            ds.open();
+            ds.close();
+        });
+        assertEq("NETWORK-ACCESS-DENIED", ex.err);
+        assertFalse(ex.desc.find("203.0.113.77") >= 0, sprintf("helper IP leaked in %y", ex.desc));
+        assertFalse(ex.desc.find("6543") >= 0, sprintf("helper port leaked in %y", ex.desc));
+        assertNothing(ex.arg);
+
+        # 3. Helper opens local Datasource with denied secret path
+        ex = p.callFunction("invoke_helper", sub () {
+            Datasource ds({"type": "dbilocalprobe", "user": "u", "pass": "p",
+                "db": "/etc/secret-helper/db.sqlite"});
+            ds.open();
+            ds.close();
+        });
+        assertEq("FILESYSTEM-ACCESS-DENIED", ex.err);
+        assertFalse(ex.desc.find("secret-helper") >= 0, sprintf("helper path leaked in %y", ex.desc));
+        assertFalse(ex.desc.find("db.sqlite") >= 0, sprintf("helper file leaked in %y", ex.desc));
+        assertNothing(ex.arg);
+    }
+
+    testConnectAddressHidesPeerIp() {
+        Program p = sandboxed(denyTestNetAndFs());
+
+        hash<ExceptionInfo> ex = p.callFunction("select_err", "dbitargetprobe", "127.0.0.1", "address 203.0.113.99");
+        assertEq("NETWORK-ACCESS-DENIED", ex.err);
+        assertFalse(ex.desc.find("203.0.113.99") >= 0, sprintf("redirected IP leaked in %y", ex.desc));
+        assertNothing(ex.arg);
+
+        ex = p.callFunction("select_err", "dbitargetprobe", "127.0.0.1",
+            "address secret-redirect.corp 203.0.113.99");
+        assertEq("NETWORK-ACCESS-DENIED", ex.err);
+        assertFalse(ex.desc.find("203.0.113.99") >= 0, sprintf("redirected IP leaked in %y", ex.desc));
+        assertFalse(ex.desc.find("secret-redirect.corp") >= 0, sprintf("redirected host leaked in %y", ex.desc));
+        assertNothing(ex.arg);
+    }
+
+    testCallerDecidesVisibility() {
+        Program p = sandboxed(denyTestNetAndFs());
+
+        # 1. Host code opening a sandbox-created Datasource sees FULL diagnostic detail
+        Datasource sb_denied = p.callFunction("make", "dbitargetprobe", "alias-denied");
+        hash<ExceptionInfo> host_ex;
+        try {
+            sb_denied.open();
+            sb_denied.close();
+        } catch (hash<ExceptionInfo> ex) {
+            host_ex = ex;
+        }
+        assertEq("NETWORK-ACCESS-DENIED", host_ex.err);
+        assertTrue(host_ex.desc.find("203.0.113.42") >= 0,
+            sprintf("trusted host must still see full IP detail in %y", host_ex.desc));
+
+        Datasource sb_unres = p.callFunction("make", "dbitargetprobe", "alias-unres");
+        try {
+            sb_unres.open();
+            sb_unres.close();
+        } catch (hash<ExceptionInfo> ex) {
+            host_ex = ex;
+        }
+        assertEq("NETWORK-ACCESS-DENIED", host_ex.err);
+        assertTrue(host_ex.desc.find("secret-internal.invalid") >= 0,
+            sprintf("trusted host must still see resolved host in %y", host_ex.desc));
+
+        Datasource sb_cfg = p.callFunction("make", "dbilocalprobe", "", 0, "cfg-alias");
+        try {
+            sb_cfg.open();
+            sb_cfg.close();
+        } catch (hash<ExceptionInfo> ex) {
+            host_ex = ex;
+        }
+        assertEq("FILESYSTEM-ACCESS-DENIED", host_ex.err);
+        assertTrue(host_ex.desc.find("tnsnames.ora") >= 0,
+            sprintf("trusted host must still see config file path in %y", host_ex.desc));
+
+        # 2. Sandboxed code opening a host-created Datasource (whose policy restricts it via sandboxed setter)
+        #    gets RESTRICTED text (no host resolved values leaked), while host opening the same Datasource sees all
+        Datasource host_ds({"type": "dbitargetprobe", "user": "u", "pass": "p", "db": "db", "host": "alias-denied"});
+        p.callFunction("set_option", host_ds, "other", "v");
+        hash<ExceptionInfo> sb_ex = p.callFunction("open_ds_err", host_ds);
+        assertEq("NETWORK-ACCESS-DENIED", sb_ex.err);
+        assertFalse(sb_ex.desc.find("203.0.113.42") >= 0,
+            sprintf("sandboxed caller on host datasource must not see resolved IP in %y", sb_ex.desc));
+        assertFalse(sb_ex.desc.find("1521") >= 0,
+            sprintf("sandboxed caller on host datasource must not see resolved port in %y", sb_ex.desc));
+        assertNothing(sb_ex.arg);
+        try {
+            host_ds.open();
+            host_ds.close();
+        } catch (hash<ExceptionInfo> ex) {
+            host_ex = ex;
+        }
+        assertEq("NETWORK-ACCESS-DENIED", host_ex.err);
+        assertTrue(host_ex.desc.find("203.0.113.42") >= 0,
+            sprintf("trusted host on same datasource must see resolved IP in %y", host_ex.desc));
+    }
+
+    testExportedHelpers() {
+        # 1. Host (unrestricted)
+        assertFalse(DbiTargetProbe::msgRestricted(), "host is not msgRestricted");
+        hash<ExceptionInfo> host_ex;
+        try {
+            DbiTargetProbe::raiseConnectDenied("NETWORK-ACCESS-DENIED",
+                "neutral alias error", "detailed /etc/secret/tnsnames.ora -> 10.0.1.5:1521");
+        } catch (hash<ExceptionInfo> ex) {
+            host_ex = ex;
+        }
+        assertEq("NETWORK-ACCESS-DENIED", host_ex.err);
+        assertEq("detailed /etc/secret/tnsnames.ora -> 10.0.1.5:1521", host_ex.desc);
+
+        # 2. Sandboxed Program
+        Program sb = sandboxed(denyTestNetAndFs());
+        assertTrue(sb.callFunction("check_msg_restricted"), "sandboxed Program is msgRestricted");
+        hash<ExceptionInfo> sb_ex = sb.callFunction("call_raise_denied", "NETWORK-ACCESS-DENIED",
+            "neutral alias error", "detailed /etc/secret/tnsnames.ora -> 10.0.1.5:1521");
+        assertEq("NETWORK-ACCESS-DENIED", sb_ex.err);
+        assertEq("neutral alias error", sb_ex.desc);
+
+        # 3. Program with PO_NO_EXTERNAL_INFO (no SandboxManager)
+        Program noext(PO_NO_EXTERNAL_INFO | PO_NO_CHILD_PO_RESTRICTIONS);
+        noext.loadModule("dbitargetprobe");
+        noext.parse(Source, "noext-dbi-msg");
+        assertTrue(noext.callFunction("check_msg_restricted"), "PO_NO_EXTERNAL_INFO Program is msgRestricted");
+        hash<ExceptionInfo> ne_ex = noext.callFunction("call_raise_denied", "FILESYSTEM-ACCESS-DENIED",
+            "neutral file error", "detailed /etc/secret/odbc.ini");
+        assertEq("FILESYSTEM-ACCESS-DENIED", ne_ex.err);
+        assertEq("neutral file error", ne_ex.desc);
+    }
+
+    testNonPolicyExceptionPassesThrough() {
+        # Point 3: a non-policy exception (PROGRAM-INTERRUPTED) raised during a sandboxed open must pass through
+        # unchanged and not be turned into NETWORK-ACCESS-DENIED
+        SandboxManager sm = denyTestNetAndFs();
+        Program p = sandboxed(sm);
+        sm.requestInterrupt();
+        on_exit sm.clearInterrupt();
+        hash<ExceptionInfo> ex;
+        try {
+            ex = p.callFunction("open_err", "dbitargetprobe", "alias-denied");
+        } catch (hash<ExceptionInfo> caught) {
+            ex = caught;
+        }
+        assertEq("PROGRAM-INTERRUPTED", ex.err,
+            sprintf("interrupt must pass through unchanged (got %y: %y)", ex.err, ex.desc));
+    }
+}

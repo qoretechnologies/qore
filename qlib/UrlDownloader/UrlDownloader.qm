@@ -33,7 +33,7 @@
 %requires FileLocationHandler
 
 module UrlDownloader {
-    version = "1.6";
+    version = "1.7";
     desc = "user module for downloading URLs to files with progress reporting";
     author = "David Nichols <david@qore.org>";
     url = "https://qore.org";

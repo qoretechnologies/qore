@@ -1422,6 +1422,8 @@ public class OwnRestClientsTest inherits QUnit::Test {
             }
         }
         hash<string, string> other = {
+            "HttpAsyncSocketIoController": "keeps the event notifier of its listeners, which is made only for the "
+                "host's own calls",
             "MongoAtlasVectorStore": "the driver of the mongodb module does its I/O in the thread of the caller",
             "QoreChunkTextProcessor": "belongs to one pipeline",
             "QoreEmbedTextProcessor": "belongs to one pipeline",

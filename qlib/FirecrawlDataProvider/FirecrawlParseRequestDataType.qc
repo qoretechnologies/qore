@@ -89,6 +89,7 @@ public class FirecrawlParseRequestDataType inherits HashDataType {
                 "desc": "Custom HTTP headers to use for any embedded resource fetches "
                     "performed during parsing",
                 "type": AutoHashOrNothingType,
+                "sensitive_entries": SensitiveOptionEntries::HttpHeaderEntries,
             },
             "timeout": {
                 "display_name": "Timeout",

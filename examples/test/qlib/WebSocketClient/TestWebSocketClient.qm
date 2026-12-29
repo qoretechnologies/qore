@@ -1,0 +1,94 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o. — MIT License
+
+/*  A subclass of WebSocketClient in a module: as in DiscordWebSocketClient, its code is library code, so the code that
+    calls it decides what it may do
+*/
+
+%modern
+
+%requires Logger
+%requires HttpClientIo
+%requires WebSocketClient
+%requires DiscordWebSocketClient
+
+module TestWebSocketClient {
+    version = "1.0";
+    desc = "test module: a WebSocket client that counts its connection managers";
+    author = "David Nichols <david@qore.org>";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+#! a client that counts its connection managers, and that changes its TLS options as a subclass does
+public class TestClient inherits WebSocketClient::WebSocketClient {
+    public {
+        #! the managers cannot be made if set
+        bool fail = False;
+        #! the number of connection managers made
+        int managers = 0;
+        Queue msgs;
+        Queue closed();
+    }
+
+    constructor(string url, Queue msgs, *LoggerInterface logger, hash<auto> opts = {})
+            : WebSocketClient(sub (*data msg) { if (msg) { msgs.push(msg); } },
+                opts + {"url": url, "logger": logger}) {
+        self.msgs = msgs;
+    }
+
+    private closingConnection() {
+        closed.push(True);
+        WebSocketClient::closingConnection();
+    }
+
+    private hash<HttpClientIo::HttpClientConnectionManagerOptions> buildHcioOpts(*string force_protocol) {
+        if (fail) {
+            throw "TEST-REFUSED", "no new connection manager";
+        }
+        ++managers;
+        return WebSocketClient::buildHcioOpts(force_protocol);
+    }
+
+    hash<auto> getState() {
+        return {
+            "managers": managers,
+            "open": isOpen(),
+            "id": getConnectionId(),
+            "cert": hasClientCertificate(),
+            "reconnecting": isReconnecting(),
+        };
+    }
+
+    #! drops the client certificate, as a client does for a server of another origin
+    dropCertificate() {
+        removeClientCertificate();
+    }
+
+    #! the manager that the next connection would use
+    ensureManager() {
+        ensureHcioMgr();
+    }
+
+    #! the end of the connection as the calling code
+    endConnection() {
+        stopAsyncIo();
+    }
+}
+
+#! a Discord client whose connection manager can be made without a connection
+public class TestGatewayClient inherits DiscordWebSocketClient::DiscordWebSocketClient {
+    public {
+        #! the number of calls of disconnect() that ended without an exception
+        int disconnects = 0;
+    }
+
+    constructor(string url) : DiscordWebSocketClient({"url": url, "token": "test"}) {
+        ensureHcioMgr();
+    }
+
+    disconnect() {
+        DiscordWebSocketClient::disconnect();
+        ++disconnects;
+    }
+}

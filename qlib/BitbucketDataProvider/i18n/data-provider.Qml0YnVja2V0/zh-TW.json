@@ -3927,6 +3927,54 @@
           "source": "Fires for each new commit in the watched repository, across every branch.\n\nThe event carries the commit record Bitbucket returns, including its hash, message, author and date.",
           "message": "在監視頻道存放庫中的每個新提交（跨所有分支）時觸發。\n\n此事件攜帶 Bitbucket 返回的提交記錄，包括其雜湊、訊息、作者和日期。"
         },
+        "app.Qml0YnVja2V0.action.bmV3X2NvbW1pdA.option.d29ya3NwYWNl.display_name": {
+          "source": "Workspace",
+          "message": "工作區"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X2NvbW1pdA.option.d29ya3NwYWNl.short_desc": {
+          "source": "The workspace holding the repository to watch",
+          "message": "包含要監看之儲存庫的工作區"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X2NvbW1pdA.option.d29ya3NwYWNl.desc": {
+          "source": "The workspace holding the repository to watch, as its slug or its UUID in braces",
+          "message": "包含要監看之儲存庫的工作區，以其 slug 或大括號括住的 UUID 指定"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X2NvbW1pdA.option.cmVwb19zbHVn.display_name": {
+          "source": "Repository",
+          "message": "存放庫"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X2NvbW1pdA.option.cmVwb19zbHVn.short_desc": {
+          "source": "The repository to watch",
+          "message": "要監看的儲存庫"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X2NvbW1pdA.option.cmVwb19zbHVn.desc": {
+          "source": "The repository to watch, as its slug or its UUID in braces",
+          "message": "要監看的儲存庫，以其 slug 或大括號括住的 UUID 指定"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X2NvbW1pdA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "輪詢間隔"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X2NvbW1pdA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "輪詢的間隔時間 (秒)"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X2NvbW1pdA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Bitbucket, in seconds (minimum 15)",
+          "message": "輪詢 Bitbucket 的頻率，以秒為單位（最少 15）"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X2NvbW1pdA.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "起始時間"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X2NvbW1pdA.option.c2luY2U.short_desc": {
+          "source": "Deliver records created at or after this time",
+          "message": "傳送在此時間或之後建立的記錄"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X2NvbW1pdA.option.c2luY2U.desc": {
+          "source": "Deliver records created at or after this time.\n\nWithout it the cursor starts at the moment the subscription starts, so nothing already in the repository is delivered",
+          "message": "傳送在此時間或之後建立的記錄。\n\n若未設定，游標會從訂閱開始的時刻起算，因此儲存庫中既有的內容不會傳遞"
+        },
         "app.Qml0YnVja2V0.action.bmV3X2RlcGxveW1lbnQ.display_name": {
           "source": "New deployment",
           "message": "新部署"
@@ -3939,6 +3987,54 @@
           "source": "Fires for each new deployment in the watched repository.\n\nThe event carries the deployment record Bitbucket returns, including the environment it went to, the state it reached and the release it deployed.",
           "message": "在受監視存放庫中每次建立新部署時觸發。\n\n此事件攜帶 Bitbucket 返回的部署記錄，包括部署到的環境、達到的狀態以及部署的發行版本。"
         },
+        "app.Qml0YnVja2V0.action.bmV3X2RlcGxveW1lbnQ.option.d29ya3NwYWNl.display_name": {
+          "source": "Workspace",
+          "message": "工作區"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X2RlcGxveW1lbnQ.option.d29ya3NwYWNl.short_desc": {
+          "source": "The workspace holding the repository to watch",
+          "message": "包含要監看之儲存庫的工作區"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X2RlcGxveW1lbnQ.option.d29ya3NwYWNl.desc": {
+          "source": "The workspace holding the repository to watch, as its slug or its UUID in braces",
+          "message": "包含要監看之儲存庫的工作區，以其 slug 或大括號括住的 UUID 指定"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X2RlcGxveW1lbnQ.option.cmVwb19zbHVn.display_name": {
+          "source": "Repository",
+          "message": "存放庫"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X2RlcGxveW1lbnQ.option.cmVwb19zbHVn.short_desc": {
+          "source": "The repository to watch",
+          "message": "要監看的儲存庫"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X2RlcGxveW1lbnQ.option.cmVwb19zbHVn.desc": {
+          "source": "The repository to watch, as its slug or its UUID in braces",
+          "message": "要監看的儲存庫，以其 slug 或大括號括住的 UUID 指定"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X2RlcGxveW1lbnQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "輪詢間隔"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X2RlcGxveW1lbnQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "輪詢的間隔時間 (秒)"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X2RlcGxveW1lbnQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Bitbucket, in seconds (minimum 15)",
+          "message": "輪詢 Bitbucket 的頻率，以秒為單位（最少 15）"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X2RlcGxveW1lbnQ.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "起始時間"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X2RlcGxveW1lbnQ.option.c2luY2U.short_desc": {
+          "source": "Deliver records created at or after this time",
+          "message": "傳送在此時間或之後建立的記錄"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X2RlcGxveW1lbnQ.option.c2luY2U.desc": {
+          "source": "Deliver records created at or after this time.\n\nWithout it the cursor starts at the moment the subscription starts, so nothing already in the repository is delivered",
+          "message": "傳送在此時間或之後建立的記錄。\n\n若未設定，游標會從訂閱開始的時刻起算，因此儲存庫中既有的內容不會傳遞"
+        },
         "app.Qml0YnVja2V0.action.bmV3X3B1bGxfcmVxdWVzdA.display_name": {
           "source": "New pull request",
           "message": "新 Pull Request"
@@ -3950,6 +4046,82 @@
         "app.Qml0YnVja2V0.action.bmV3X3B1bGxfcmVxdWVzdA.desc": {
           "source": "Fires for each new pull request in the watched repository.\n\n`state` restricts which pull requests are watched, and defaults to `OPEN`. The event carries the pull request record Bitbucket returns, including its source and destination branches, author and reviewers.",
           "message": "在受監視存放庫中每個新 Pull Request 建立時觸發。\n\n`state` 用於限制監視哪些 Pull Request，預設為 `OPEN`。此事件攜帶 Bitbucket 返回的 Pull Request 記錄，包括其來源分支與目標分支、作者和審查者。"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X3B1bGxfcmVxdWVzdA.option.d29ya3NwYWNl.display_name": {
+          "source": "Workspace",
+          "message": "工作區"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X3B1bGxfcmVxdWVzdA.option.d29ya3NwYWNl.short_desc": {
+          "source": "The workspace holding the repository to watch",
+          "message": "包含要監看之儲存庫的工作區"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X3B1bGxfcmVxdWVzdA.option.d29ya3NwYWNl.desc": {
+          "source": "The workspace holding the repository to watch, as its slug or its UUID in braces",
+          "message": "包含要監看之儲存庫的工作區，以其 slug 或大括號括住的 UUID 指定"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X3B1bGxfcmVxdWVzdA.option.cmVwb19zbHVn.display_name": {
+          "source": "Repository",
+          "message": "存放庫"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X3B1bGxfcmVxdWVzdA.option.cmVwb19zbHVn.short_desc": {
+          "source": "The repository to watch",
+          "message": "要監看的儲存庫"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X3B1bGxfcmVxdWVzdA.option.cmVwb19zbHVn.desc": {
+          "source": "The repository to watch, as its slug or its UUID in braces",
+          "message": "要監看的儲存庫，以其 slug 或大括號括住的 UUID 指定"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X3B1bGxfcmVxdWVzdA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "輪詢間隔"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X3B1bGxfcmVxdWVzdA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "輪詢的間隔時間 (秒)"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X3B1bGxfcmVxdWVzdA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Bitbucket, in seconds (minimum 15)",
+          "message": "輪詢 Bitbucket 的頻率，以秒為單位（最少 15）"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X3B1bGxfcmVxdWVzdA.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "起始時間"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X3B1bGxfcmVxdWVzdA.option.c2luY2U.short_desc": {
+          "source": "Deliver records created at or after this time",
+          "message": "傳送在此時間或之後建立的記錄"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X3B1bGxfcmVxdWVzdA.option.c2luY2U.desc": {
+          "source": "Deliver records created at or after this time.\n\nWithout it the cursor starts at the moment the subscription starts, so nothing already in the repository is delivered",
+          "message": "傳送在此時間或之後建立的記錄。\n\n若未設定，游標會從訂閱開始的時刻起算，因此儲存庫中既有的內容不會傳遞"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X3B1bGxfcmVxdWVzdA.option.c3RhdGU.display_name": {
+          "source": "State",
+          "message": "狀態"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X3B1bGxfcmVxdWVzdA.option.c3RhdGU.short_desc": {
+          "source": "Only report pull requests in this state",
+          "message": "僅回報處於此狀態的提取要求"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X3B1bGxfcmVxdWVzdA.option.c3RhdGU.desc": {
+          "source": "Only report pull requests in this state: `OPEN`, `MERGED`, `DECLINED` or `SUPERSEDED`; `OPEN` when unset",
+          "message": "僅回報處於此狀態的提取要求：`OPEN`、`MERGED`、`DECLINED` 或 `SUPERSEDED`；未設定時為 `OPEN`"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X3B1bGxfcmVxdWVzdA.option.c3RhdGU.allowed-value.c3RyaW5nOk9QRU4.desc": {
+          "source": "open pull requests",
+          "message": "開啟的提取要求"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X3B1bGxfcmVxdWVzdA.option.c3RhdGU.allowed-value.c3RyaW5nOk1FUkdFRA.desc": {
+          "source": "merged pull requests",
+          "message": "已合併的提取要求"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X3B1bGxfcmVxdWVzdA.option.c3RhdGU.allowed-value.c3RyaW5nOkRFQ0xJTkVE.desc": {
+          "source": "declined pull requests",
+          "message": "已拒絕的提取要求"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X3B1bGxfcmVxdWVzdA.option.c3RhdGU.allowed-value.c3RyaW5nOlNVUEVSU0VERUQ.desc": {
+          "source": "superseded pull requests",
+          "message": "已被取代的提取要求"
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcG9zdA.option.cHJvamVjdA.field.ZW5mb3JjZWRfc2lnbmVkX2NvbW1pdHM.display_name": {
           "source": "Enforced signed commits",

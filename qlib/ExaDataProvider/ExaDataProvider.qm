@@ -34,7 +34,7 @@
 module ExaDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.3";
+    version = "1.4";
     desc = "user module providing a data provider API for Exa neural-search services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -181,6 +181,10 @@ hash<auto> result = exa.getChildProviderEx("get-agent-run").doRequest({"id": run
     namespace.
 
     @section ExaDataProviderRelnotes Release Notes
+
+    @subsection ExaDataProviderv1_4 ExaDataProvider v1.4
+    - calling \c setLogger() on a data provider now also forwards the logger to the underlying REST client(s)
+      (<a href="https://github.com/qoretechnologies/qore/issues/10282">issue 10282</a>)
 
     @subsection ExaDataProviderv1_2 ExaDataProvider v1.2
     - the actions of the module are registered in one list with

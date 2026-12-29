@@ -753,6 +753,50 @@ static nothing AsyncIoController::flushCallbacks() {
     ctrl->flushCallbacks();
 }
 
+//! Returns @ref True "True" if the calling thread is one of the controller's callback workers and is doing its work
+/** This is the case in every callback, in the steps of poll operations that run on a worker, and in the destructors of
+    the objects that a worker releases.  Code that can run there must not wait for work that needs a callback worker
+    itself: if all workers wait, that work is never done.
+
+    Unlike @ref inCallback(), it is also @ref True "True" in a step of a poll operation, which no flush waits for.  In a
+    task submitted with @ref submitTask(), which runs in another thread pool, it is @ref False "False".
+
+    @return @ref True "True" if the calling thread is a callback worker at work, @ref False "False" if not
+
+    @par Example:
+    @code{.py}
+if (!AsyncIoController::onCallbackWorker()) {
+    callbacks_done.waitForZero();
+}
+    @endcode
+
+    @since %Qore 3.0
+*/
+static bool AsyncIoController::onCallbackWorker() [flags=RET_VALUE_ONLY] {
+    return AsyncIoControllerPriv::onCallbackWorker();
+}
+
+//! Returns @ref True "True" if the calling thread runs a task submitted with @ref submitTask()
+/** This is also the case in the destructors of the objects that are released with the task.  Such a task must not wait
+    for another task: if all threads of the pool wait, the other one never starts.
+
+    Callbacks run on other threads: see @ref onCallbackWorker().
+
+    @return @ref True "True" if the calling thread runs a task of the controller, @ref False "False" if not
+
+    @par Example:
+    @code{.py}
+if (!AsyncIoController::onTaskWorker()) {
+    tasks_done.waitForZero();
+}
+    @endcode
+
+    @since %Qore 3.0
+*/
+static bool AsyncIoController::onTaskWorker() [flags=RET_VALUE_ONLY] {
+    return AsyncIoControllerPriv::onTaskWorker();
+}
+
 //! Returns @ref True "True" if the calling thread runs a callback of the global singleton that a flush waits for
 /** A callback (the completion of an operation, its cancellation, a timer) runs on a callback worker, and
     @ref flushCallbacks() called by another thread waits for it to return.  Code that can run in a callback and must

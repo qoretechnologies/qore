@@ -45,9 +45,14 @@ public class ClickFunnelsEventsDataProvider inherits ClickFunnelsDataProviderBas
             EVENT_ORDER_UPDATED: Class::forName("ClickFunnelsWatchUpdatedOrderDataProvider"),
             EVENT_ORDER_COMPLETED: Class::forName("ClickFunnelsWatchCompletedOrderDataProvider"),
             EVENT_FORM_SUBMISSION_CREATED: Class::forName("ClickFunnelsWatchNewFormSubmissionDataProvider"),
-            EVENT_ENROLLMENT_CREATED: Class::forName("ClickFunnelsWatchNewEnrollmentDataProvider"),
+            EnrollmentCreatedProviderName: Class::forName("ClickFunnelsWatchNewEnrollmentDataProvider"),
             EVENT_FULFILLMENT_CREATED: Class::forName("ClickFunnelsWatchNewFulfillmentDataProvider"),
         };
+
+        #! The names of the options of the connection, which are not options of an event
+        /** @since %ClickFunnelsDataProvider 1.3
+        */
+        const ConnectionOptions = keys BaseConstructorOptions;
     }
 
     constructor(ClickFunnelsRestClient::ClickFunnelsRestClientIo rest)
@@ -66,10 +71,16 @@ public class ClickFunnelsEventsDataProvider inherits ClickFunnelsDataProviderBas
         return keys ChildMap;
     }
 
+    #! Returns the given event provider or @ref nothing if the event is unknown
+    /** The child carries the event's option declarations, and has the values of the options that are set on the
+        event's action if it is created to start the event (see
+        @ref DataProvider::DataProviderActionCatalog::createEventProvider()).  It is also created to list the
+        events, before any value is set.
+    */
     private *AbstractDataProvider getChildProviderImpl(string name) {
         *Class cls = ChildMap{name};
         if (cls) {
-            return cls.newObject(rest);
+            return DataProviderActionCatalog::createEventProvider(cls, rest, ConnectionOptions);
         }
     }
 

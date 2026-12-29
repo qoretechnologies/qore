@@ -179,6 +179,19 @@ public class RestSchemaTableDataProvider inherits DataProvider::AbstractDataProv
         record_type_lock = new Mutex();
     }
 
+    #! Sets the logger of the data provider and of its REST client
+    /** The REST client gets the logger only if the calling code may give it to it (see
+        @ref Logger::LoggerWrapper::mayGiveLoggerTo() "LoggerWrapper::mayGiveLoggerTo()"), and keeps its logger
+        otherwise
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code tried to change the logger
+        of a data provider that its sandbox did not create (see
+        @ref Logger::LoggerWrapper::setLogger() "LoggerWrapper::setLogger()")
+    */
+    setLogger(*LoggerInterface logger) {
+        Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (rest,));
+    }
+
     #! Validates a table declaration against the action set it is built on
     /** Called from the constructor, and from an application's test suite through
         @ref RestSchemaActions::RestSchemaTablesDataProvider "RestSchemaTablesDataProvider", so that a table
@@ -872,14 +885,23 @@ bool known = RestSchemaTableDataProvider::hasRecordField(provider.getRecordType(
 
         Each record found is compared once more with the whole predicate; see @ref restschemarecordfilter_write
 
-        @throw REST-SCHEMA-RECORD-ERROR the predicate is empty, so the write would apply to the whole table; or it is an
-        identity, and a search option was given that cannot be compared with the record
+        @throw REST-SCHEMA-RECORD-ERROR the predicate is empty, so the write would apply to the whole table, or it has
+        a logical operator without operands at any depth; or it is an identity, and a search option was given that
+        cannot be compared with the record
         @throw REST-SCHEMA-RECORD-ERROR the service answered the read of the record with something else than this record
+        @throw INVALID-OPERATION a list is written as a condition; see @ref restschemarecordfilter_lists
         @throw WHERE-ERROR the predicate cannot be evaluated for an update or a delete
         @throw MAX-RECORDS-EXCEEDED more records match than \c max_records allows
     */
     private list<hash<auto>> getTargetIds(*hash<auto> where_cond, *hash<auto> search_options, string what) {
-        if (!where_cond) {
+        *hash<DataProviderExpression> exp;
+        if (where_cond) {
+            exp = where_cond instanceof hash<DataProviderExpression>
+                ? cast<hash<DataProviderExpression>>(where_cond)
+                : RestSchemaRecordFilter::getHashExpression(where_cond);
+        }
+        # a logical operator without operands is empty too: an "and" without them is true for every record
+        if (!exp || RestSchemaRecordWriteCondition::hasEmptyOperator(exp)) {
             throw "REST-SCHEMA-RECORD-ERROR", sprintf("a %s on table %y needs search criteria; without them "
                 "it would apply to every record in the table", what, table.name);
         }
@@ -893,9 +915,6 @@ bool known = RestSchemaTableDataProvider::hasRecordField(provider.getRecordType(
                 ? ()
                 : (id,);
         }
-        hash<DataProviderExpression> exp = where_cond instanceof hash<DataProviderExpression>
-            ? cast<hash<DataProviderExpression>>(where_cond)
-            : RestSchemaRecordFilter::getHashExpression(where_cond);
         RestSchemaRecordWriteCondition cond(filter.getConjuncts(exp), table, getRecordTypeImpl(search_options),
             search_options.template_context);
         list<hash<auto>> rv = ();
@@ -1374,7 +1393,11 @@ bool known = RestSchemaTableDataProvider::hasRecordField(provider.getRecordType(
 
     #! Returns a provider executing one of the table's actions
     private RestSchemaActionDataProvider getLister(string action) {
-        return new RestSchemaActionDataProvider(action_set, action_set.getOperationEx(action), rest, router);
+        RestSchemaActionDataProvider lister(action_set, action_set.getOperationEx(action), rest, router);
+        if (*LoggerInterface l = logger) {
+            Logger::LoggerWrapper::setLoggerOf(lister, l, self);
+        }
+        return lister;
     }
 
     #! Returns the search options the table accepts

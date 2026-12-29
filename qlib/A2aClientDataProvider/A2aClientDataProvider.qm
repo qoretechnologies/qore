@@ -24,7 +24,7 @@
 
 %requires qore >= 2.0
 
-%requires(reexport) DataProvider >= 3.27
+%requires(reexport) DataProvider >= 3.68
 %requires(reexport) ConnectionProvider
 %requires(reexport) A2aClient >= 1.9
 %requires HttpClientIo
@@ -34,7 +34,7 @@
 module A2aClientDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.4";
+    version = "1.5";
     desc = "user module providing a data provider API for A2A agents";
     author = "David Nichols <david@qore.org>";
     url = "https://qore.org";
@@ -76,6 +76,9 @@ module A2aClientDataProvider {
       - @ref A2aClientDataProvider::A2aTaskResultDataType "A2aTaskResultDataType"
 
     @section a2aclientdataprovider_relnotes Release Notes
+
+    @subsection a2aclientdataprovider_v1_5 A2aClientDataProvider v1.5
+    - credentials in the fields of action options are declared as sensitive (see @ref dataprovider_sensitive_entries)
 
     @subsection a2aclientdataprovider_v1_4 A2aClientDataProvider v1.4
     - the action "Send message" sends the context ID in the message, where the protocol has it

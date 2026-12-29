@@ -1,0 +1,425 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - PCRE2 JIT deferred compilation and per-thread runtime regex cache
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class RegexRuntimeCacheTest
+
+class RegexRuntimeCacheTest inherits QUnit::Test {
+    constructor() : Test("RegexRuntimeCacheTest", "1.0", \ARGV) {
+        addTestCase("cache key distinguishes all compile options and pattern bytes (C1)", \testCacheKeyCompleteness());
+        addTestCase("deferred JIT on 1st short use, promoted on 2nd hit or long subject", \testDeferredAndPromotion());
+        addTestCase("all runtime regex functions and string methods work with cache", \testAllRuntimeFunctions());
+        addTestCase("bounded LRU eviction (>32 patterns) and re-entrant callback safety", \testEvictionAndReentrancy());
+        addTestCase("compiled size cap (32 KiB code + JIT) and named capture hits", \testCompiledSizeCap());
+        addTestCase("two Programs (one in a sandbox) sharing a pattern on one thread", \testTwoProgramsSandbox());
+        addTestCase("embedded NUL byte in pattern compiles full length everywhere", \testEmbeddedNulInPattern());
+        addTestCase("error handling (invalid pattern, invalid options, lazy limit fallback)", \testErrorHandling());
+        addTestCase("multithreaded independent caches and clean thread exit", \testMultithreaded());
+        addTestCase("compile-time regex literals unchanged", \testCompileTimeLiterals());
+        set_return_value(main());
+    }
+
+    private bool jitAvailable() {
+        try {
+            return (new Regex("(*LIMIT_DEPTH=1)a")).match("a");
+        } catch (hash<ExceptionInfo> ex) {
+            return False;
+        }
+    }
+
+    testCacheKeyCompleteness() {
+        # Same pattern string with different compile options MUST NOT collide in the cache
+        string pat = "^hello.world$";
+        assertFalse(regex("HELLO\nWORLD", pat, 0));
+        assertTrue(regex("HELLO\nWORLD", pat, RE_Caseless | RE_DotAll));
+        assertFalse(regex("HELLO\nWORLD", pat, RE_Caseless));
+        assertFalse(regex("HELLO\nWORLD", pat, RE_DotAll));
+        assertTrue(regex("hello\nworld", pat, RE_DotAll));
+
+        # Multiline vs non-multiline
+        string mp = "^line2$";
+        assertFalse(regex("line1\nline2\nline3", mp, 0));
+        assertTrue(regex("line1\nline2\nline3", mp, RE_MultiLine));
+        assertFalse(regex("line1\nline2\nline3", mp, 0));
+
+        # Extended (whitespace/comments ignored) vs non-extended
+        string xp = "foo bar";
+        assertTrue(regex("foo bar", xp, 0));
+        assertFalse(regex("foobar", xp, 0));
+        assertTrue(regex("foobar", xp, RE_Extended));
+        assertFalse(regex("foo bar", xp, RE_Extended));
+
+        # Unicode property handling (RE_Unicode / UCP)
+        string up = "^\\w+$";
+        assertFalse(regex("café", up, 0));
+        assertTrue(regex("café", up, RE_Unicode));
+        assertFalse(regex("café", up, 0));
+
+        # Anchored vs unanchored
+        string ap = "world";
+        assertTrue(regex("hello world", ap, 0));
+        assertFalse(regex("hello world", ap, RE_Anchored));
+        assertTrue(regex("world hello", ap, RE_Anchored));
+
+        # Global flag (not a PCRE2 compile option, handled by QoreRegex/QoreRegexSubst)
+        assertEq("X 2 3", regex_subst("1 2 3", "\\d", "X", 0));
+        assertEq("X X X", regex_subst("1 2 3", "\\d", "X", RE_Global));
+        assertEq("X 2 3", regex_subst("1 2 3", "\\d", "X", 0));
+
+        # Pattern encoding normalization: UTF-8 and ISO-8859-1 representing the same characters match identically
+        string utf8_pat = "café";
+        string latin1_pat = convert_encoding(utf8_pat, "ISO-8859-1");
+        assertTrue(regex("my café", utf8_pat));
+        assertTrue(regex("my café", latin1_pat));
+        assertFalse(regex("my cafe", latin1_pat));
+
+        # Large pattern (> 1024 bytes, bypasses cache cleanly)
+        string long_pat = strmul("a", 1100);
+        assertTrue(regex(long_pat, long_pat));
+        assertFalse(regex(strmul("a", 1099), long_pat));
+    }
+
+    testDeferredAndPromotion() {
+%ifdef QoreDebug
+        int expect_jit = jitAvailable() ? 1 : 0;
+        code jit_delta = int sub (code fn) {
+            int before = dbg_get_regex_jit_compile_count();
+            fn();
+            return dbg_get_regex_jit_compile_count() - before;
+        };
+
+        # 1. Fresh pattern on short subject (< 256B): 1st call skips JIT (0), 2nd call promotes (1), 3rd..50th reuse (0)
+        string p1 = "cache_promo_test_([0-9]+)";
+        assertEq(0, jit_delta(sub () { assertTrue(regex("cache_promo_test_42", p1)); }),
+            "1st short regex() defers JIT");
+        assertEq(expect_jit, jit_delta(sub () { assertTrue(regex("cache_promo_test_43", p1)); }),
+            "2nd short regex() promotes cached pattern to JIT");
+        assertEq(0, jit_delta(sub () {
+            for (int i = 0; i < 50; ++i) {
+                assertTrue(regex("cache_promo_test_" + i, p1));
+            }
+        }), "3rd..52nd short regex() reuse JIT-compiled cached pattern");
+
+        # 2. Fresh pattern on long subject (>= 256B): 1st call compiles JIT upfront (1), subsequent reuse (0)
+        string p2 = "cache_long_test_([0-9]+)";
+        string long_subj = strmul("x", 300) + "cache_long_test_99";
+        assertEq(expect_jit, jit_delta(sub () { assertTrue(regex(long_subj, p2)); }),
+            "1st long regex() compiles JIT upfront");
+        assertEq(0, jit_delta(sub () { assertTrue(regex(long_subj, p2)); }),
+            "2nd long regex() reuses cached JIT pattern");
+
+        # 3. Fresh pattern with (*...) verb on short subject: compiles JIT upfront on 1st call (1), 2nd reuses (0)
+        string p3 = "(*LIMIT_DEPTH=1)cache_verb_test";
+        assertEq(expect_jit, jit_delta(sub () {
+            try { bool r = regex("cache_verb_test", p3); delete r; } catch (hash<ExceptionInfo> ex) {}
+        }), "1st (*...) pattern compiles JIT upfront");
+        assertEq(0, jit_delta(sub () {
+            try { bool r = regex("cache_verb_test", p3); delete r; } catch (hash<ExceptionInfo> ex) {}
+        }), "2nd (*...) pattern reuses cached JIT pattern");
+
+        # 4. regex_subst shares the same cache with regex()
+        string p4 = "cache_shared_subst_(\\d+)";
+        assertEq(0, jit_delta(sub () { assertTrue(regex("cache_shared_subst_1", p4)); }),
+            "1st regex() caches deferred pattern");
+        assertEq(expect_jit, jit_delta(sub () {
+            assertEq("X", regex_subst("cache_shared_subst_1", p4, "X"));
+        }), "regex_subst() hits same cache entry and promotes on 2nd use");
+        assertEq(0, jit_delta(sub () {
+            assertEq("X", regex_subst("cache_shared_subst_2", p4, "X"));
+        }), "3rd call via regex_subst() reuses JIT entry");
+%else
+        # Release build: verify behaviour without debug counters
+        string p1 = "cache_rel_test_([0-9]+)";
+        for (int i = 0; i < 20; ++i) {
+            assertTrue(regex("cache_rel_test_" + i, p1));
+        }
+%endif
+    }
+
+    testAllRuntimeFunctions() {
+        string s = "alpha=10 beta=20";
+        string p = "([a-z]+)=(\\d+)";
+        for (int i = 0; i < 5; ++i) {
+            assertTrue(regex(s, p));
+            assertTrue(s.regex(p));
+            assertEq(("alpha", "10"), regex_extract(s, p));
+            assertEq(("alpha", "10"), s.regexExtract(p));
+            assertEq(("alpha", "10", "beta", "20"), regex_extract(s, p, RE_Global));
+            assertEq(2, regex_count(s, p));
+            assertEq(2, s.regexCount(p));
+            assertEq({"k": "alpha", "v": "10"}, regex_extract_named(s, "(?<k>[a-z]+)=(?<v>\\d+)"));
+            assertEq({"k": "alpha", "v": "10"}, s.regexExtractNamed("(?<k>[a-z]+)=(?<v>\\d+)"));
+            *list<hash<RegexMatchInfo>> det = regex_extract_detailed(s, p, RE_Global);
+            assertEq(2, det.size());
+            assertEq("alpha=10", det[0].match);
+            assertEq("beta=20", det[1].match);
+            *list<hash<RegexMatchInfo>> det2 = s.regexExtractDetailed(p, RE_Global);
+            assertEq(det, det2);
+            assertEq("X beta=20", regex_subst(s, p, "X"));
+            assertEq("X X", regex_subst(s, p, "X", RE_Global));
+            assertEq("[alpha=10] [beta=20]", regex_subst(s, p, string sub (hash<RegexMatchInfo> m) {
+                return "[" + m.match + "]";
+            }, RE_Global));
+            assertEq(("a", "b", "c"), "a, b, c".splitRegex(",\\s*"));
+        }
+    }
+
+    testEvictionAndReentrancy() {
+        # Fill and overflow the 32-entry per-thread LRU cache (> 64 distinct patterns)
+        for (int i = 0; i < 80; ++i) {
+            string pat = sprintf("evict_pat_%d_(\\d+)", i);
+            assertTrue(regex(sprintf("evict_pat_%d_7", i), pat));
+        }
+        # Re-entrant callback in regex_subst() that evicts > 64 entries while outer match is active
+        string out = regex_subst("10 20 30 40", "\\d+", string sub (hash<RegexMatchInfo> m) {
+            for (int i = 0; i < 40; ++i) {
+                assertTrue(regex(sprintf("inner_%d_%s", i, m.match), sprintf("inner_%d_\\d+", i)));
+            }
+            return "(" + m.match + ")";
+        }, RE_Global);
+        assertEq("(10) (20) (30) (40)", out, "re-entrant callback evicting cache entries stays safe");
+    }
+
+    testCompiledSizeCap() {
+        # Short pattern text (19 bytes) whose compiled code + JIT exceeds the 32 KiB per-entry cap (~150 KiB):
+        # must still work on first hit (deferred JIT), second hit (JIT promotion + eviction), and long subject
+        # (upfront JIT, not inserted) without failing or leaking.
+        string big_pat = "(?:[a-z]\\w*){0,500}";
+        string big_pat2 = "(?:[a-z]\\w*){0,499}";
+        string long_subj = strmul("a", 300);
+
+        # Verify all three cache states deterministically in a fresh thread (empty cache at start):
+        # 1) small pattern kept (entries: 0 -> 1)
+        # 2) oversized pattern dropped after deferred JIT on 2nd hit (entries: 1 -> 2 -> 1, max_entry_bytes <= 32 KiB)
+        # 3) oversized pattern with upfront JIT not inserted at all (entries stays 1, max_entry_bytes <= 32 KiB)
+        Counter done(1);
+        Queue errs();
+        background sub () {
+            on_exit done.dec();
+            try {
+                bool r_small = regex("small_42", "small_(\\d+)");
+                if (!r_small) {
+                    errs.push("small pattern did not match");
+                    return;
+                }
+%ifdef QoreDebug
+                if (Option::HAVE_LIBRARY_DEBUGGING) {
+                    hash<auto> s_small = call_function("dbg_regex_cache_stats");
+                    if (s_small.entries != 1 || s_small.max_entry_bytes > 32768) {
+                        errs.push(sprintf("small pattern not kept as expected: %y", s_small));
+                        return;
+                    }
+                }
+%endif
+                bool r1 = regex("abc123", big_pat);
+                if (!r1) {
+                    errs.push("large compiled pattern did not match on 1st call");
+                    return;
+                }
+%ifdef QoreDebug
+                if (Option::HAVE_LIBRARY_DEBUGGING) {
+                    hash<auto> s1 = call_function("dbg_regex_cache_stats");
+                    if (s1.entries != 2 || s1.max_entry_bytes > 32768) {
+                        errs.push(sprintf("1st call (deferred JIT) unexpected cache state: %y", s1));
+                        return;
+                    }
+                }
+%endif
+                bool r2 = regex("xyz789", big_pat);
+                if (!r2) {
+                    errs.push("large compiled pattern did not match on 2nd call");
+                    return;
+                }
+%ifdef QoreDebug
+                if (Option::HAVE_LIBRARY_DEBUGGING && jitAvailable()) {
+                    hash<auto> s2 = call_function("dbg_regex_cache_stats");
+                    if (s2.entries != 1 || s2.max_entry_bytes > 32768) {
+                        errs.push(sprintf("2nd call (after deferred JIT) did not drop oversized entry: %y", s2));
+                        return;
+                    }
+                }
+%endif
+                bool r_long = regex(long_subj, big_pat2);
+                if (!r_long) {
+                    errs.push("large compiled pattern did not match long subject");
+                    return;
+                }
+%ifdef QoreDebug
+                if (Option::HAVE_LIBRARY_DEBUGGING && jitAvailable()) {
+                    hash<auto> s_long = call_function("dbg_regex_cache_stats");
+                    if (s_long.entries != 1 || s_long.max_entry_bytes > 32768) {
+                        errs.push(sprintf("upfront JIT oversized pattern was kept in cache: %y", s_long));
+                        return;
+                    }
+                }
+%endif
+                bool r3 = regex("def456", big_pat);
+                if (!r3) {
+                    errs.push("large compiled pattern did not match on 3rd call");
+                    return;
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                errs.push(sprintf("%s: %s", ex.err, ex.desc));
+            }
+        }();
+        assertEq(0, done.waitForZero(30s));
+        assertEq(0, errs.size(), errs.empty() ? "" : errs.get().toString());
+        assertEq("OK", regex_subst("abc123", big_pat, "OK"), "large compiled pattern works in regex_subst()");
+
+        # Named capture pattern hits (exercises cache lookup before qore_pcre2_pattern_can_jit())
+        string named_pat = "(?<k>[a-z]+)=(?<v>\\d+)";
+        for (int i = 0; i < 5; ++i) {
+            assertTrue(regex(sprintf("key=%d", i), named_pat));
+            assertEq({"k": "key", "v": string(i)}, regex_extract_named(sprintf("key=%d", i), named_pat));
+        }
+    }
+
+    testTwoProgramsSandbox() {
+        # Two Programs (one with a SandboxManager, one without) sharing a pattern on the same thread
+        string pat = "^([a-z]+)_(\\d+)$";
+        Program p_plain(PO_NEW_STYLE);
+        p_plain.parse("
+%modern
+bool sub check(string s, string p) { return regex(s, p); }
+string sub sub_it(string s, string p) { return regex_subst(s, p, \"$2:$1\"); }
+", "plain");
+
+        Program p_sandbox(PO_NEW_STYLE);
+        SandboxManager sm();
+        p_sandbox.setSandboxManager(sm);
+        p_sandbox.parse("
+%modern
+bool sub check(string s, string p) { return regex(s, p); }
+string sub sub_it(string s, string p) { return regex_subst(s, p, \"$2:$1\"); }
+", "sandboxed");
+
+        for (int i = 0; i < 4; ++i) {
+            string subj = sprintf("item_%d", i);
+            assertTrue(p_plain.callFunction("check", subj, pat));
+            assertTrue(p_sandbox.callFunction("check", subj, pat));
+            assertEq(sprintf("%d:item", i), p_plain.callFunction("sub_it", subj, pat));
+            assertEq(sprintf("%d:item", i), p_sandbox.callFunction("sub_it", subj, pat));
+        }
+    }
+
+    testEmbeddedNulInPattern() {
+        # Pattern "a\0x" must compile its full 3-byte length (not stop at NUL) everywhere:
+        # regex(), regex_extract(), regex_subst(), Regex class, =~ operator, and regex literals.
+        string pat = "a" + chr(0) + "x";
+        string cap_pat = "(a" + chr(0) + "x)";
+        string match_subj = "a" + chr(0) + "x";
+        string nomatch_subj = "abc";
+
+        # regex()
+        assertFalse(regex(nomatch_subj, pat), "regex() does not truncate pattern at embedded NUL");
+        assertTrue(regex(match_subj, pat), "regex() matches full pattern with embedded NUL");
+
+        # regex_extract()
+        assertEq(NOTHING, regex_extract(nomatch_subj, cap_pat), "regex_extract() does not truncate at embedded NUL");
+        assertEq((match_subj,), regex_extract(match_subj, cap_pat), "regex_extract() matches embedded NUL");
+
+        # regex_subst()
+        assertEq(nomatch_subj, regex_subst(nomatch_subj, pat, "Z"), "regex_subst() does not truncate at embedded NUL");
+        assertEq("Z", regex_subst(match_subj, pat, "Z"), "regex_subst() replaces embedded NUL pattern");
+
+        # Regex class
+        Regex rx(pat);
+        assertFalse(rx.match(nomatch_subj), "Regex::match() does not truncate pattern at embedded NUL");
+        assertTrue(rx.match(match_subj), "Regex::match() matches full pattern with embedded NUL");
+        Regex rx_cap(cap_pat);
+        assertEq(NOTHING, rx_cap.extractGroups(nomatch_subj), "Regex::extractGroups() does not truncate at embedded NUL");
+        assertEq((match_subj,), rx_cap.extractGroups(match_subj), "Regex::extractGroups() matches embedded NUL");
+
+        # =~ and regex literals (\0 escape in regex match, extract, subst, and switch case literals)
+        assertFalse(nomatch_subj =~ /a\0x/, "=~ /a\\0x/ does not match 'abc'");
+        assertTrue(match_subj =~ /a\0x/, "=~ /a\\0x/ matches 'a\\0x'");
+        assertEq(NOTHING, (nomatch_subj =~ x/(a\0x)/), "=~ x/(a\\0x)/ does not match 'abc'");
+        assertEq((match_subj,), (match_subj =~ x/(a\0x)/), "=~ x/(a\\0x)/ extracts 'a\\0x'");
+        string s1 = nomatch_subj;
+        s1 =~ s/a\0x/Z/;
+        assertEq(nomatch_subj, s1, "=~ s/a\\0x/Z/ does not match 'abc'");
+        string s2 = match_subj;
+        s2 =~ s/a\0x/Z/;
+        assertEq("Z", s2, "=~ s/a\\0x/Z/ replaces 'a\\0x'");
+        bool sw_nomatch = False;
+        switch (nomatch_subj) {
+            case /a\0x/: sw_nomatch = True; break;
+        }
+        assertFalse(sw_nomatch, "switch case /a\\0x/ does not match 'abc'");
+        bool sw_match = False;
+        switch (match_subj) {
+            case /a\0x/: sw_match = True; break;
+        }
+        assertTrue(sw_match, "switch case /a\\0x/ matches 'a\\0x'");
+    }
+
+    testErrorHandling() {
+        assertThrows("REGEX-COMPILATION-ERROR", sub () { bool r = regex("abc", "[unclosed"); delete r; });
+        assertThrows("REGEX-COMPILATION-ERROR", sub () { string r = regex_subst("abc", "[unclosed", "x"); delete r; });
+        assertThrows("REGEX-OPTION-ERROR", sub () { bool r = regex("abc", "a", -1); delete r; });
+        assertThrows("REGEX-OPTION-ERROR", sub () { string r = regex_subst("abc", "a", "x", -1); delete r; });
+
+        # Lazy JIT fallback on interpreter MATCHLIMIT produces identical result to Regex class (upfront JIT)
+        string evil_subj = strmul("a", 30) + "c";
+        string evil_pat = "(a|aa)+$";
+        auto expected;
+        try {
+            expected = (new Regex(evil_pat)).match(evil_subj);
+        } catch (hash<ExceptionInfo> ex) {
+            expected = ex.err;
+        }
+        auto actual;
+        try {
+            actual = regex(evil_subj, evil_pat);
+        } catch (hash<ExceptionInfo> ex) {
+            actual = ex.err;
+        }
+        assertEq(expected, actual, "runtime regex() matches upfront Regex on backtracking limit");
+    }
+
+    testMultithreaded() {
+        const int Threads = 4;
+        Counter done(Threads);
+        Queue errors();
+        for (int t = 0; t < Threads; ++t) {
+            int tid = t;
+            background sub () {
+                on_exit done.dec();
+                try {
+                    for (int i = 0; i < 50; ++i) {
+                        string pat = sprintf("mt_%d_([a-z]+)", i % 40);
+                        string subj = sprintf("mt_%d_ok", i % 40);
+                        if (!regex(subj, pat)) {
+                            errors.push(sprintf("tid %d iter %d: regex failed", tid, i));
+                            return;
+                        }
+                        if (regex_subst(subj, pat, "$1") != "ok") {
+                            errors.push(sprintf("tid %d iter %d: regex_subst failed", tid, i));
+                            return;
+                        }
+                    }
+                } catch (hash<ExceptionInfo> ex) {
+                    errors.push(sprintf("tid %d: %s: %s", tid, ex.err, ex.desc));
+                }
+            }();
+        }
+        assertEq(0, done.waitForZero(30s));
+        assertEq(0, errors.size(), errors.empty() ? "" : errors.get().toString());
+    }
+
+    testCompileTimeLiterals() {
+        # Compile-time regex literals remain unaffected
+        assertTrue("hello 123" =~ /hello \d+/);
+        assertFalse("hello abc" =~ /hello \d+/);
+        assertEq(("123",), ("hello 123" =~ x/(\d+)/));
+        string s = "a1 b2";
+        s =~ s/\d+/X/g;
+        assertEq("aX bX", s);
+    }
+}

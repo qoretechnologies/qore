@@ -82,8 +82,8 @@ public class UtilParseQoreValuePerfAndParityTest inherits QUnit::Test {
         assertEq("a,b", parse_to_qore_value("%STR=a,b"));
         assertEq("a,b", parse_to_qore_value("(%STR=a,b)"));
         assertEq({"a": "x,y"}, parse_to_qore_value("{a=(%STR=x,y)}"));
-        assertEq((3, 4), parse_to_qore_value("((%EVAL=1+2),4)"));
-        assertEq(3, parse_to_qore_value("(%EVAL=1+2)"));
+        assertThrows("LITERAL-VALUE-ERROR", \parse_to_qore_value(), "((%EVAL=1+2),4)");
+        assertThrows("LITERAL-VALUE-ERROR", \parse_to_qore_value(), "(%EVAL=1+2)");
 
         # Empty and whitespace brackets
         assertEq((), parse_to_qore_value("()"));
@@ -179,9 +179,9 @@ auto sub run_parse(string s) {
 
         assertEq({"a": (1, 2, "x")}, p.callFunction("run_parse", "{a=(1,2,x)}"));
         assertEq("1+2", p.callFunction("run_parse", "(%STR=1+2)"));
-        assertThrows("PERMISSION-DENIED", \p.callFunction(), ("run_parse", "%EVAL=1+2"));
-        assertThrows("PERMISSION-DENIED", \p.callFunction(), ("run_parse", "(%EVAL=1+2)"));
-        assertThrows("PERMISSION-DENIED", \p.callFunction(), ("run_parse", "{a=(%EVAL=1+2)}"));
+        assertThrows("LITERAL-VALUE-ERROR", \p.callFunction(), ("run_parse", "%EVAL=1+2"));
+        assertThrows("LITERAL-VALUE-ERROR", \p.callFunction(), ("run_parse", "(%EVAL=1+2)"));
+        assertThrows("LITERAL-VALUE-ERROR", \p.callFunction(), ("run_parse", "{a=(%EVAL=1+2)}"));
     }
 
     roundTripTest() {

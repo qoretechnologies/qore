@@ -43,6 +43,7 @@ public class TallyHttpHeaderDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."string",
                 "required": True,
                 "example_value": "my-value",
+                "sensitive": True,
             },
         };
     }

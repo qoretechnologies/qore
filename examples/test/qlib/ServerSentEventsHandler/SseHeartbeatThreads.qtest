@@ -1,0 +1,772 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - event streams over HTTP/1.1 sockets, HTTP/2 and HTTP/3 with a few I/O callback workers
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    The code that makes the heartbeat message of an event stream runs on the handler pool of the server.  It ran on the
+    threads that call the callbacks of the I/O controller, which all connections of the process share: heartbeat
+    messages that took long in as many streams stopped all of them.  Here there are more such streams than callback
+    workers.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires FsUtil
+%requires QUnit
+%requires Mime
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServerAsyncIo
+%requires HttpServer
+%requires ServerSentEventHandler
+%requires HttpClientIo
+%requires AsyncSocketIo
+%requires ../../TestCertificates.qm
+
+%exec-class SseHeartbeatThreadsTest
+
+#! The longest time for a step of a test
+const StepTimeout = 60s;
+
+#! The number of callback workers
+const Workers = 4;
+
+#! The heartbeat interval in seconds of a stream whose next heartbeat must not come during a check
+const BusyInterval = 6;
+
+#! Makes the heartbeat messages of a test case: skips heartbeats until it is armed, then holds each call
+class MessageMaker {
+    public {
+        #! A value for each call that is held
+        Queue held();
+        #! Lets the calls go on
+        Counter gate(1);
+        #! A value for each call that has gone on
+        Queue done();
+        bool armed = False;
+        #! The next call raises an exception
+        bool fail = False;
+        #! The thread of the next call is cancelled in it
+        bool cancel = False;
+    }
+
+    string make() {
+        if (!armed) {
+            return "";
+        }
+        if (fail) {
+            fail = False;
+            throw "TEST-FAILURE", "no message";
+        }
+        if (cancel) {
+            cancel = False;
+            cancelThread();
+        }
+        held.push(True);
+        gate.waitForZero(StepTimeout);
+        done.push(True);
+        return "data: made\n\n";
+    }
+
+    #! Cancels the calling thread, which sees it at its next cancellation point
+    private static cancelThread() {
+        int tid = gettid();
+        Counter c(1);
+        background sub () {
+            on_exit c.dec();
+            cancel_thread(tid);
+        }();
+        defer_thread_cancel(sub () { c.waitForZero(StepTimeout); });
+    }
+
+    release() {
+        if (gate.getCount()) {
+            gate.dec();
+        }
+    }
+
+    waitHeld(int n) {
+        for (int i = 0; i < n; ++i) {
+            held.get(StepTimeout);
+        }
+    }
+}
+
+#! A handler that overrides getHeartbeatMessage()
+class MakerHandler inherits ServerSentEventHandler::ServerSentEventHandler {
+    public {
+        MessageMaker maker;
+        Queue registered();
+        Queue deregistered();
+    }
+
+    constructor(MessageMaker maker, int heartbeat = 1)
+            : ServerSentEventHandler::ServerSentEventHandler({"heartbeat": heartbeat,
+            "heartbeat_msg": ":fixed\n\n", "data": "none"}) {
+        self.maker = maker;
+    }
+
+    connectionRegisteredImpl(ServerSentEventHandler::ServerSentEventConnection conn) {
+        registered.push(conn.cid);
+    }
+
+    deregisterConnectionImpl(ServerSentEventHandler::ServerSentEventConnection conn) {
+        deregistered.push(conn.cid);
+    }
+
+    private string getHeartbeatMessage(ServerSentEventHandler::ServerSentEventConnection conn) {
+        return maker.make();
+    }
+}
+
+#! A handler with the fixed message
+class PlainHandler inherits ServerSentEventHandler::ServerSentEventHandler {
+    public {
+        Queue registered();
+    }
+
+    constructor(int heartbeat) : ServerSentEventHandler::ServerSentEventHandler({"heartbeat": heartbeat,
+            "heartbeat_msg": ":fixed\n\n", "data": "none"}) {
+    }
+
+    connectionRegisteredImpl(ServerSentEventHandler::ServerSentEventConnection conn) {
+        registered.push(conn.cid);
+    }
+}
+
+#! Holds its handler thread
+class HoldHandler inherits AbstractHttpRequestHandler {
+    public {
+        Queue held();
+        Counter gate(1);
+    }
+
+    release() {
+        if (gate.getCount()) {
+            gate.dec();
+        }
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        held.push(True);
+        gate.waitForZero(StepTimeout);
+        return <HttpResponseInfo>{"code": 200, "body": "ok"};
+    }
+}
+
+#! An event source that sets a heartbeat message callback
+class MakerSource inherits HttpServerAsyncIo::AbstractSseEventSource {
+    private {
+        MessageMaker maker;
+        Queue registered;
+    }
+
+    constructor(MessageMaker maker, Queue registered) {
+        self.maker = maker;
+        self.registered = registered;
+    }
+
+    start(HttpServerAsyncIo::AbstractSseConnection conn) {
+        conn.setHeartbeat(1000, ":fixed\n\n");
+        MessageMaker m0 = maker;
+        conn.setHeartbeatMessageCallback(string sub () { return m0.make(); });
+        registered.push("source");
+    }
+
+    stop() {
+    }
+}
+
+#! Answers with an event source
+class SourceHandler inherits AbstractHttpRequestHandler {
+    public {
+        MessageMaker maker;
+        Queue registered();
+    }
+
+    constructor(MessageMaker maker) {
+        self.maker = maker;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return <HttpResponseInfo>{
+            "code": 200,
+            "hdr": {"Content-Type": MimeTypeSse},
+            "sse_source": new MakerSource(maker, registered),
+        };
+    }
+}
+
+#! Answers the request that shows that the server serves new connections
+class ProbeHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return <HttpResponseInfo>{"code": 200, "body": "ok"};
+    }
+}
+
+#! The target of a server whose tasks cannot start while \c fail is set: their dispatch context cannot be saved
+class FailTarget inherits HttpServerAsyncIo::HttpAsyncTarget {
+    public {
+        bool fail = False;
+    }
+
+    private {
+        HttpServerAsyncIo::HttpAsyncTarget t;
+    }
+
+    constructor(HttpServerAsyncIo::HttpAsyncTarget t) {
+        self.t = t;
+    }
+
+    auto saveDispatchContext() {
+        if (fail) {
+            throw "TEST-FAILURE", "no context";
+        }
+        return t.saveDispatchContext();
+    }
+
+    restoreDispatchContext(auto s) {
+        t.restoreDispatchContext(s);
+    }
+
+    hash<HttpRequestResultInfo> onHttpRequest(hash<HttpConnectionInfo> info) {
+        return t.onHttpRequest(info);
+    }
+
+    onIdleTimeout(Socket sock, *HttpServer::HttpListenerInterface listener, hash<auto> cx) {
+        t.onIdleTimeout(sock, listener, cx);
+    }
+
+    onError(Socket sock, hash<ExceptionInfo> ex, *HttpServer::HttpListenerInterface listener, *hash<auto> cx) {
+        t.onError(sock, ex, listener, cx);
+    }
+
+    onSseDisconnect(Socket sock, *HttpServer::HttpListenerInterface listener, hash<auto> cx) {
+        t.onSseDisconnect(sock, listener, cx);
+    }
+
+    onWebSocketFrame(Socket sock, hash<WebSocketFrameInfo> frame, *HttpServer::HttpListenerInterface listener,
+            hash<auto> cx) {
+        t.onWebSocketFrame(sock, frame, listener, cx);
+    }
+
+    onWebSocketClose(Socket sock, int code, string reason, *HttpServer::HttpListenerInterface listener, hash<auto> cx) {
+        t.onWebSocketClose(sock, code, reason, listener, cx);
+    }
+
+    onPersistentRequestEnd(hash<HttpConnectionInfo> info) {
+        t.onPersistentRequestEnd(info);
+    }
+
+    *hash<HttpRequestResultInfo> tryInlineRequest(hash<HttpConnectionInfo> info) {
+        return t.tryInlineRequest(info);
+    }
+
+    *hash<HttpRequestResultInfo> prepareHttpRequest(hash<HttpConnectionInfo> info) {
+        return t.prepareHttpRequest(info);
+    }
+
+    cancelPreparedHttpRequest(hash<HttpConnectionInfo> info) {
+        t.cancelPreparedHttpRequest(info);
+    }
+
+    bool canDeferRequestBody(hash<HttpConnectionInfo> info) {
+        return t.canDeferRequestBody(info);
+    }
+
+    requestBodyAborted(hash<HttpConnectionInfo> info, hash<auto> error) {
+        t.requestBodyAborted(info, error);
+    }
+
+    onHttp3Available(HttpServer::HttpListenerInterface listener, bool available) {
+        t.onHttp3Available(listener, available);
+    }
+}
+
+class FailServer inherits HttpServer {
+    public {
+        FailTarget target;
+    }
+
+    constructor(hash<HttpServerOptionInfo> opts) : HttpServer(opts) {
+        target = new FailTarget(asyncTarget);
+        asyncTarget = target;
+    }
+}
+
+#! Tells when it submits a task to its handler pool
+class SubmitController inherits HttpServerAsyncIo::HttpAsyncSocketIoController {
+    public {
+        Queue submitted();
+    }
+
+    constructor(AsyncSocketIoController ctrl, *LoggerInterface logger, *hash<auto> opts)
+            : HttpAsyncSocketIoController(ctrl, logger, opts) {
+    }
+
+    submitToHandlerPool(HttpServerAsyncIo::HttpAsyncTarget target, code<nothing()> body) {
+        HttpServerAsyncIo::HttpAsyncSocketIoController::submitToHandlerPool(target, remove body);
+        submitted.push(True);
+    }
+}
+
+class SubmitServer inherits HttpServer {
+    constructor(hash<HttpServerOptionInfo> opts) : HttpServer(opts) {
+        asyncIo.stop();
+        asyncIo = new SubmitController(AsyncSocketIo::getGlobalAsyncIoController(), opts.logger,
+            {"max_handler_threads": opts.max_handler_threads});
+        asyncIo.start();
+    }
+
+    Queue getSubmitted() {
+        return cast<SubmitController>(asyncIo).submitted;
+    }
+}
+
+#! The client of one stream
+class StreamClient {
+    private {
+        *Socket sock;
+        *HttpClientConnectionManager mgr;
+        *HttpClientStreamHandle stream;
+        string text = "";
+    }
+
+    #! With other, the stream is one of the connection of that client
+    constructor(string proto, int port, string path, *StreamClient other) {
+        if (proto == "h1") {
+            sock = new Socket();
+            sock.connect("127.0.0.1:" + port, StepTimeout);
+            sock.send(sprintf("GET %s HTTP/1.1\r\nHost: 127.0.0.1\r\nAccept: text/event-stream\r\n\r\n", path));
+            return;
+        }
+        mgr = other ? other.getManager() : new HttpClientConnectionManager(<HttpClientConnectionManagerOptions>{
+            "protocol": proto,
+            "accept_all_certs": True,
+            "request_timeout": StepTimeout,
+            "connect_timeout": StepTimeout,
+        });
+        stream = mgr.acquireAndStartStreaming("https://127.0.0.1:" + port, "GET", path, {"Accept": MimeTypeSse});
+    }
+
+    HttpClientConnectionManager getManager() {
+        return mgr;
+    }
+
+    #! Reads until the text has arrived after what was read before
+    readUntil(string wanted) {
+        date end = now_us() + StepTimeout;
+        while (True) {
+            int pos = text.find(wanted);
+            if (pos >= 0) {
+                text = text.substr(pos + wanted.size());
+                return;
+            }
+            if (now_us() > end) {
+                throw "TEST-ERROR", sprintf("%y did not arrive; got %y", wanted, text);
+            }
+            if (sock) {
+                text += sock.recv(1, StepTimeout);
+                continue;
+            }
+            auto data = stream.readData(StepTimeout);
+            if (!exists data) {
+                throw "TEST-ERROR", sprintf("timeout waiting for %y; got %y", wanted, text);
+            }
+            if (data.typeCode() == NT_HASH) {
+                if (data.error || data.end_stream) {
+                    throw "TEST-ERROR", sprintf("the stream ended: %y", data);
+                }
+                data = data.body;
+            }
+            if (data.typeCode() == NT_BINARY) {
+                text += binary_to_string(data, "UTF-8");
+            }
+        }
+    }
+
+    disconnect() {
+        if (sock) {
+            sock.close();
+            remove sock;
+        }
+        if (stream) {
+            try {
+                stream.cancel();
+            } catch (hash<ExceptionInfo> ex) {
+                # the stream has already ended
+            }
+            remove stream;
+        }
+        remove mgr;
+    }
+}
+
+class SseHeartbeatThreadsTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        hash<string, int> ports;
+    }
+
+    constructor() : Test("SseHeartbeatThreads", "1.0") {
+        # read when the first callback is dispatched
+        getGlobalAsyncIoController().setMaxCallbackWorkers(Workers);
+        server = makeServer({}, \ports);
+        on_exit {
+            server.stop();
+            delete server;
+        }
+        foreach string proto in ("h1", "h2", "h3") {
+            addTestCase(proto + ": more slow heartbeat messages of a handler than callback workers",
+                \slowTest(), (proto, False));
+            addTestCase(proto + ": more slow heartbeat messages of event sources than callback workers",
+                \slowTest(), (proto, True));
+            addTestCase(proto + ": the client goes away while the heartbeat message is made", \endTest(), proto);
+            addTestCase(proto + ": no handler thread is free", \noThreadTest(),
+                (proto, {"max_handler_threads": 1}, False));
+            if (proto != "h1") {
+                addTestCase(proto + ": the connection has all its handler threads", \noThreadTest(),
+                    (proto, {"max_connection_handler_threads": 1}, True));
+                addTestCase(proto + ": a call that fails gives its place back", \failTest(), proto);
+            }
+            addTestCase(proto + ": the callback is called again after its thread was cancelled", \cancelTest(), proto);
+            addTestCase(proto + ": heartbeats while the handler pool is busy", \busyPoolTest(), proto);
+            addTestCase(proto + ": the client goes away while the call waits for a thread", \goneTest(),
+                (proto, False));
+            addTestCase(proto + ": the client goes away after the fixed message", \goneTest(), (proto, True));
+        }
+        foreach string proto in ("h1", "h2", "h3") {
+            addTestCase(proto + ": a call that cannot start", \abortTest(), proto);
+        }
+        addTestCase("the controller alone gives a stream its runner", \runnerTest());
+        set_return_value(main());
+    }
+
+    private static HttpServer makeServer(hash<auto> opts, reference<hash<string, int>> ports, bool failing = False,
+            bool submits = False) {
+        hash<HttpServerOptionInfo> o = cast<hash<HttpServerOptionInfo>>(opts + {"debug": True});
+        HttpServer rv = failing ? new FailServer(o) : (submits ? new SubmitServer(o) : new HttpServer(o));
+        ports.h1 = rv.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0, "name": "h1"}).port;
+        hash<HttpListenerOptionInfo> tls = <HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "name": "h2",
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+        };
+        ports.h2 = rv.addListener(tls).port;
+        tls.name = "h3";
+        tls.enable_h3 = True;
+        ports.h3 = rv.addListener(tls).port;
+        rv.setHandler("probe", "/probe", NOTHING, new ProbeHandler());
+        rv.waitForAsyncIo();
+        return rv;
+    }
+
+    slowTest(string proto, bool source) {
+        MessageMaker maker();
+        on_exit maker.release();
+        object h = source ? new SourceHandler(maker) : new MakerHandler(maker);
+        string path = sprintf("/slow-%s-%d", proto, source);
+        server.setHandler(path, path, NOTHING, h);
+        on_exit server.removeHandler(path);
+        int n = Workers + 2;
+        list<StreamClient> clients = map new StreamClient(proto, ports{proto}, path), xrange(n);
+        on_exit map $1.disconnect(), clients;
+        map h.registered.get(StepTimeout), xrange(n);
+        maker.armed = True;
+        maker.waitHeld(n);
+
+        Counter timer(1);
+        getGlobalAsyncIoController().addTimer(now_us(), sub () { timer.dec(); });
+        assertEq(0, timer.waitForZero(StepTimeout), "a callback worker is free");
+        HTTPClient hc({"url": "http://127.0.0.1:" + ports.h1, "timeout": StepTimeout,
+            "connect_timeout": StepTimeout});
+        assertEq("ok", hc.get("/probe"), "the server serves a new connection");
+        # the streams go on with the fixed message
+        map $1.readUntil(":fixed\n\n"), clients;
+        map $1.readUntil(":fixed\n\n"), clients;
+        assertEq(0, maker.held.size(), "one call at a time for each stream");
+        assertEq(0, maker.done.size(), "the calls still wait");
+
+        maker.release();
+        map $1.readUntil("data: made\n\n"), clients;
+        # and then the next ones
+        map $1.readUntil("data: made\n\n"), clients;
+    }
+
+    endTest(string proto) {
+        MessageMaker maker();
+        on_exit maker.release();
+        MakerHandler h(maker);
+        string path = "/end-" + proto;
+        server.setHandler(path, path, NOTHING, h);
+        on_exit server.removeHandler(path);
+        StreamClient c(proto, ports{proto}, path);
+        on_exit c.disconnect();
+        string cid = h.registered.get(StepTimeout);
+        maker.armed = True;
+        maker.waitHeld(1);
+        c.disconnect();
+        assertEq(cid, h.deregistered.get(StepTimeout), "the connection ends while the message is made");
+        maker.release();
+        assertTrue(maker.done.get(StepTimeout));
+        # the server goes on
+        StreamClient c1(proto, ports{proto}, path);
+        on_exit c1.disconnect();
+        c1.readUntil("data: made\n\n");
+    }
+
+    #! The only handler thread is taken: the other stream sends its fixed message
+    /** @param opts the option that allows one thread
+        @param same True for two streams of one connection
+    */
+    noThreadTest(string proto, hash<auto> opts, bool same) {
+        hash<string, int> p;
+        HttpServer s = makeServer(opts, \p);
+        on_exit {
+            s.stop();
+            delete s;
+        }
+        MessageMaker maker();
+        on_exit maker.release();
+        MakerHandler h(maker);
+        s.setHandler("one", "/one", NOTHING, h);
+        list<StreamClient> clients = ();
+        on_exit map $1.disconnect(), clients;
+        for (int i = 0; i < 2; ++i) {
+            clients += new StreamClient(proto, p{proto}, "/one", same ? clients[0] : NOTHING);
+            h.registered.get(StepTimeout);
+        }
+        maker.armed = True;
+        maker.waitHeld(1);
+        map $1.readUntil(":fixed\n\n"), clients;
+        assertEq(0, maker.held.size(), "one handler thread");
+        maker.release();
+        map $1.readUntil("data: made\n\n"), clients;
+    }
+
+    #! Returns a server whose only handler thread is taken by a request until the handler is released
+    private HttpServer makeBusyServer(HoldHandler hold, reference<hash<string, int>> p) {
+        HttpServer s = makeServer({"max_handler_threads": 1}, \p, False, True);
+        s.setHandler("hold", "/hold", NOTHING, hold);
+        return s;
+    }
+
+    private static Queue holdPool(HoldHandler hold, int port) {
+        Queue answer();
+        background sub () {
+            try {
+                HTTPClient hc({"url": "http://127.0.0.1:" + port, "timeout": StepTimeout,
+                    "connect_timeout": StepTimeout});
+                answer.push(hc.get("/hold"));
+            } catch (hash<ExceptionInfo> ex) {
+                answer.push(sprintf("%s: %s", ex.err, ex.desc));
+            }
+        }();
+        hold.held.get(StepTimeout);
+        return answer;
+    }
+
+    #! The fixed message is sent for each heartbeat, and a call that got no thread in time makes no message later
+    busyPoolTest(string proto) {
+        hash<string, int> p;
+        HoldHandler hold();
+        HttpServer s = makeBusyServer(hold, \p);
+        on_exit {
+            s.stop();
+            delete s;
+        }
+        MessageMaker maker();
+        on_exit maker.release();
+        maker.release();
+        maker.armed = True;
+        MakerHandler h(maker, BusyInterval);
+        s.setHandler("one", "/one", NOTHING, h);
+        PlainHandler plain(1);
+        s.setHandler("plain", "/plain", NOTHING, plain);
+        list<StreamClient> clients = ();
+        on_exit map $1.disconnect(), clients;
+        clients += new StreamClient(proto, p{proto}, "/one");
+        h.registered.get(StepTimeout);
+        clients += new StreamClient(proto, p{proto}, "/plain");
+        plain.registered.get(StepTimeout);
+        # run before the server stops
+        on_exit hold.release();
+        Queue answer = holdPool(hold, p.h1);
+        while (maker.held.size()) {
+            maker.held.get();
+        }
+
+        map clients[1].readUntil(":fixed\n\n"), xrange(3);
+        clients[0].readUntil(":fixed\n\n");
+        assertEq(0, maker.held.size(), "no thread for the call");
+        hold.release();
+        assertEq("ok", answer.get(StepTimeout));
+        # the only thread has run all that waited before this request; the next heartbeat is due after the interval
+        HTTPClient hc({"url": "http://127.0.0.1:" + p.h1, "timeout": StepTimeout, "connect_timeout": StepTimeout});
+        assertEq("ok", hc.get("/probe"));
+        assertEq(0, maker.held.size(), "the call that got no thread makes no message");
+        clients[0].readUntil("data: made\n\n");
+    }
+
+    #! The stream has ended when a thread takes its call: nothing is called, and nothing is logged as an error
+    /** @param replaced True if the fixed message was sent in place of the message of the call before
+    */
+    goneTest(string proto, bool replaced) {
+        hash<string, int> p;
+        HoldHandler hold();
+        HttpServer s = makeBusyServer(hold, \p);
+        on_exit {
+            s.stop();
+            delete s;
+        }
+        MessageMaker maker();
+        on_exit maker.release();
+        maker.release();
+        MakerHandler h(maker, replaced ? 1 : 3);
+        s.setHandler("one", "/one", NOTHING, h);
+        StreamClient c(proto, p{proto}, "/one");
+        on_exit c.disconnect();
+        string cid = h.registered.get(StepTimeout);
+        on_exit hold.release();
+        Queue answer = holdPool(hold, p.h1);
+        maker.armed = True;
+        if (replaced) {
+            c.readUntil(":fixed\n\n");
+        } else {
+            # the call waits for the thread from the third second on, and for one second before the fixed message
+            usleep(3500ms);
+        }
+        TmpFile f();
+        {
+            File old(stderr.getEncoding());
+            old.open2("/dev/null", O_WRONLY);
+            old.redirect(stderr);
+            stderr.redirect(f.file);
+            on_exit stderr.redirect(old);
+            # no other task is submitted while the call waits: the next one is that of the end of the stream, which the
+            # server submits when it has noticed that the client is gone
+            Queue submitted = cast<SubmitServer>(s).getSubmitted();
+            submitted.clear();
+            c.disconnect();
+            assertTrue(submitted.get(StepTimeout), "the server has noticed the end of the stream");
+            hold.release();
+            assertEq("ok", answer.get(StepTimeout));
+            assertEq(cid, h.deregistered.get(StepTimeout), "the connection ends");
+            # the only thread has run all that waited before this request
+            HTTPClient hc({"url": "http://127.0.0.1:" + p.h1, "timeout": StepTimeout,
+                "connect_timeout": StepTimeout});
+            assertEq("ok", hc.get("/probe"));
+        }
+        assertEq("", ReadOnlyFile::readTextFile(f.path), "no unhandled exception");
+        assertEq(0, maker.held.size(), "the message is not made");
+    }
+
+    failTest(string proto) {
+        hash<string, int> p;
+        HttpServer s = makeServer({"max_connection_handler_threads": 1}, \p);
+        on_exit {
+            s.stop();
+            delete s;
+        }
+        MessageMaker maker();
+        maker.release();
+        maker.fail = True;
+        MakerHandler h(maker);
+        s.setHandler("one", "/one", NOTHING, h);
+        StreamClient c(proto, p{proto}, "/one");
+        on_exit c.disconnect();
+        h.registered.get(StepTimeout);
+        maker.armed = True;
+        c.readUntil(":fixed\n\n");
+        c.readUntil("data: made\n\n");
+        c.readUntil("data: made\n\n");
+    }
+
+    cancelTest(string proto) {
+        MessageMaker maker();
+        maker.release();
+        maker.cancel = True;
+        MakerHandler h(maker);
+        string path = "/cancel-" + proto;
+        server.setHandler(path, path, NOTHING, h);
+        on_exit server.removeHandler(path);
+        StreamClient c(proto, ports{proto}, path);
+        on_exit c.disconnect();
+        h.registered.get(StepTimeout);
+        maker.armed = True;
+        c.readUntil("data: made\n\n");
+        assertFalse(maker.cancel, "a call was cancelled before");
+        c.readUntil("data: made\n\n");
+    }
+
+    #! The thread cannot start the call: the fixed message is sent for each heartbeat
+    abortTest(string proto) {
+        hash<string, int> p;
+        HttpServer s = makeServer({}, \p, True);
+        on_exit {
+            s.stop();
+            delete s;
+        }
+        FailTarget target = cast<FailServer>(s).target;
+        MessageMaker maker();
+        maker.release();
+        maker.armed = True;
+        MakerHandler h(maker);
+        s.setHandler("one", "/one", NOTHING, h);
+        StreamClient c(proto, p{proto}, "/one");
+        on_exit c.disconnect();
+        h.registered.get(StepTimeout);
+        c.readUntil("data: made\n\n");
+        TmpFile f();
+        File old(stderr.getEncoding());
+        old.open2("/dev/null", O_WRONLY);
+        old.redirect(stderr);
+        # the error of the target is not handled by anybody, and is written to stderr
+        stderr.redirect(f.file);
+        on_exit stderr.redirect(old);
+        target.fail = True;
+        on_exit target.fail = False;
+        c.readUntil(":fixed\n\n");
+        c.readUntil(":fixed\n\n");
+        target.fail = False;
+        c.readUntil("data: made\n\n");
+    }
+
+    #! Code outside the module cannot make a runner, nor override the method that takes it
+    runnerTest() {
+        string src = "%new-style\n%requires HttpServerAsyncIo\nclass S inherits HttpServerAsyncIo::"
+            "HttpSseStreamPollOperation { constructor() : HttpSseStreamPollOperation(new Socket()) {} "
+            "setHeartbeatRunner(auto r) {} }";
+        Program p(PO_NEW_STYLE);
+        assertThrows("PARSE-EXCEPTION", "final HttpSseStreamPollOperation::setHeartbeatRunner",
+            \p.parse(), (src, "test"));
+        HttpServerAsyncIo::HttpSseStreamPollOperation op(new Socket());
+        assertThrows("RUNTIME-OVERLOAD-ERROR", sub () {
+            call_object_method(op, "setHeartbeatRunner", new Socket());
+        });
+    }
+}

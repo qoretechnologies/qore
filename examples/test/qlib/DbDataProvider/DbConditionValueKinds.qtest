@@ -125,7 +125,7 @@ public class DbConditionValueKindsTest inherits QUnit::Test {
             "plain caller hash/s": "E",
             "plain caller operator/i": "1 1 1 1 1 1 24 1 24",
             "plain caller or/i": "E 12 12 12 12 12 4 12 4",
-            "plain op without arg/i": "E 3 3 3 3 3 124 3 124",
+            "plain op without arg/i": "E",
             "plain caller operator without arg/i": "E",
             "plain insert operator/i": "E",
             "plain relative date/d": "- - - - - - 124 - 124",

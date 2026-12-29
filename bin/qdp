@@ -33,6 +33,7 @@
 %requires DbDataProvider
 %requires Mapper
 %requires Util
+%requires CommandLineValues
 %requires Logger
 # for webhooks
 %requires HttpServer
@@ -1955,7 +1956,7 @@ class QdpCmd {
             QdpCmd::error(QdpCmd::formatDpqlErrors(parsed.errors, parsed.diagnostics, arg));
         }
 
-        # Try legacy key=value syntax (parse_to_qore_value) before format-dependent parsing,
+        # Try legacy key=value syntax (evaluate_command_line_value) before format-dependent parsing,
         # since parseInputValue with -Y/--yaml won't understand key=value syntax.
         {
             *hash<auto> legacy = QdpCmd::tryGetHashValue(arg);
@@ -2144,9 +2145,9 @@ class QdpCmd {
             return;
         }
         try {
-            # Always use parse_to_qore_value for legacy key=value parsing,
+            # Always use evaluate_command_line_value for legacy key=value parsing,
             # regardless of the -Y/--yaml or --json output format flags.
-            auto val = parse_to_qore_value(text);
+            auto val = evaluate_command_line_value(text);
             if (exists val && val.typeCode() == NT_HASH) {
                 return val;
             }
@@ -2527,6 +2528,7 @@ class QdpCmd {
             } else if (spec =~ /\.json$/i) {
                 mapv = parse_json(content);
             } else {
+                # the content of a file: plain values only
                 mapv = parse_to_qore_value(content);
             }
         } else {
@@ -3157,7 +3159,7 @@ class QdpCmd {
             error("YAML input requested but yaml module is not available");
 %endif
         }
-        return parse_to_qore_value(text);
+        return evaluate_command_line_value(text);
     }
 
     #! Output a single record/hash with optional color formatting

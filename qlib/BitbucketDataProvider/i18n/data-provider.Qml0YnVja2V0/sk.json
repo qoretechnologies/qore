@@ -3927,6 +3927,54 @@
           "source": "Fires for each new commit in the watched repository, across every branch.\n\nThe event carries the commit record Bitbucket returns, including its hash, message, author and date.",
           "message": "Spustí sa pre každý nový commit v sledovanom repozitári naprieč všetkými vetvami.\n\nUdalosť nesie záznam o commite vrátený službou Bitbucket vrátane jeho hashu, správy, autora a dátumu."
         },
+        "app.Qml0YnVja2V0.action.bmV3X2NvbW1pdA.option.d29ya3NwYWNl.display_name": {
+          "source": "Workspace",
+          "message": "Pracovný priestor"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X2NvbW1pdA.option.d29ya3NwYWNl.short_desc": {
+          "source": "The workspace holding the repository to watch",
+          "message": "Pracovný priestor s repozitárom, ktorý sa má sledovať"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X2NvbW1pdA.option.d29ya3NwYWNl.desc": {
+          "source": "The workspace holding the repository to watch, as its slug or its UUID in braces",
+          "message": "Pracovný priestor s repozitárom, ktorý sa má sledovať, zadaný ako slug alebo UUID v zložených zátvorkách"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X2NvbW1pdA.option.cmVwb19zbHVn.display_name": {
+          "source": "Repository",
+          "message": "Repozitár"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X2NvbW1pdA.option.cmVwb19zbHVn.short_desc": {
+          "source": "The repository to watch",
+          "message": "Repozitár, ktorý sa má sledovať"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X2NvbW1pdA.option.cmVwb19zbHVn.desc": {
+          "source": "The repository to watch, as its slug or its UUID in braces",
+          "message": "Repozitár, ktorý sa má sledovať, zadaný ako slug alebo UUID v zložených zátvorkách"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X2NvbW1pdA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interval sledovania"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X2NvbW1pdA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "Ako často sa dopytovať, v sekundách"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X2NvbW1pdA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Bitbucket, in seconds (minimum 15)",
+          "message": "Ako často sa dopytovať Bitbucketu, v sekundách (minimálne 15)"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X2NvbW1pdA.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Od"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X2NvbW1pdA.option.c2luY2U.short_desc": {
+          "source": "Deliver records created at or after this time",
+          "message": "Doručovať záznamy vytvorené v tomto čase alebo neskôr"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X2NvbW1pdA.option.c2luY2U.desc": {
+          "source": "Deliver records created at or after this time.\n\nWithout it the cursor starts at the moment the subscription starts, so nothing already in the repository is delivered",
+          "message": "Doručovať záznamy vytvorené v tomto čase alebo neskôr.\n\nBez neho sa kurzor začína v okamihu spustenia odberu, takže sa nedoručí nič, čo už v repozitári je"
+        },
         "app.Qml0YnVja2V0.action.bmV3X2RlcGxveW1lbnQ.display_name": {
           "source": "New deployment",
           "message": "Nové nasadenie"
@@ -3939,6 +3987,54 @@
           "source": "Fires for each new deployment in the watched repository.\n\nThe event carries the deployment record Bitbucket returns, including the environment it went to, the state it reached and the release it deployed.",
           "message": "Spustí sa pre každé nové nasadenie v sledovanom repozitári.\n\nUdalosť nesie záznam o nasadení vrátený službou Bitbucket vrátane cieľového prostredia, dosiahnutého stavu a nasadenej verzie."
         },
+        "app.Qml0YnVja2V0.action.bmV3X2RlcGxveW1lbnQ.option.d29ya3NwYWNl.display_name": {
+          "source": "Workspace",
+          "message": "Pracovný priestor"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X2RlcGxveW1lbnQ.option.d29ya3NwYWNl.short_desc": {
+          "source": "The workspace holding the repository to watch",
+          "message": "Pracovný priestor s repozitárom, ktorý sa má sledovať"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X2RlcGxveW1lbnQ.option.d29ya3NwYWNl.desc": {
+          "source": "The workspace holding the repository to watch, as its slug or its UUID in braces",
+          "message": "Pracovný priestor s repozitárom, ktorý sa má sledovať, zadaný ako slug alebo UUID v zložených zátvorkách"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X2RlcGxveW1lbnQ.option.cmVwb19zbHVn.display_name": {
+          "source": "Repository",
+          "message": "Repozitár"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X2RlcGxveW1lbnQ.option.cmVwb19zbHVn.short_desc": {
+          "source": "The repository to watch",
+          "message": "Repozitár, ktorý sa má sledovať"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X2RlcGxveW1lbnQ.option.cmVwb19zbHVn.desc": {
+          "source": "The repository to watch, as its slug or its UUID in braces",
+          "message": "Repozitár, ktorý sa má sledovať, zadaný ako slug alebo UUID v zložených zátvorkách"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X2RlcGxveW1lbnQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interval sledovania"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X2RlcGxveW1lbnQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "Ako často sa dopytovať, v sekundách"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X2RlcGxveW1lbnQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Bitbucket, in seconds (minimum 15)",
+          "message": "Ako často sa dopytovať Bitbucketu, v sekundách (minimálne 15)"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X2RlcGxveW1lbnQ.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Od"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X2RlcGxveW1lbnQ.option.c2luY2U.short_desc": {
+          "source": "Deliver records created at or after this time",
+          "message": "Doručovať záznamy vytvorené v tomto čase alebo neskôr"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X2RlcGxveW1lbnQ.option.c2luY2U.desc": {
+          "source": "Deliver records created at or after this time.\n\nWithout it the cursor starts at the moment the subscription starts, so nothing already in the repository is delivered",
+          "message": "Doručovať záznamy vytvorené v tomto čase alebo neskôr.\n\nBez neho sa kurzor začína v okamihu spustenia odberu, takže sa nedoručí nič, čo už v repozitári je"
+        },
         "app.Qml0YnVja2V0.action.bmV3X3B1bGxfcmVxdWVzdA.display_name": {
           "source": "New pull request",
           "message": "Nový pull request"
@@ -3950,6 +4046,82 @@
         "app.Qml0YnVja2V0.action.bmV3X3B1bGxfcmVxdWVzdA.desc": {
           "source": "Fires for each new pull request in the watched repository.\n\n`state` restricts which pull requests are watched, and defaults to `OPEN`. The event carries the pull request record Bitbucket returns, including its source and destination branches, author and reviewers.",
           "message": "Spustí sa pre každú novú požiadavku na zlúčenie v sledovanom repozitári.\n\n`state` obmedzuje, ktoré požiadavky na zlúčenie sa sledujú, a predvolená hodnota je `OPEN`. Udalosť nesie záznam o požiadavke na zlúčenie vrátený službou Bitbucket vrátane zdrojovej a cieľovej vetvy, autora a recenzentov."
+        },
+        "app.Qml0YnVja2V0.action.bmV3X3B1bGxfcmVxdWVzdA.option.d29ya3NwYWNl.display_name": {
+          "source": "Workspace",
+          "message": "Pracovný priestor"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X3B1bGxfcmVxdWVzdA.option.d29ya3NwYWNl.short_desc": {
+          "source": "The workspace holding the repository to watch",
+          "message": "Pracovný priestor s repozitárom, ktorý sa má sledovať"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X3B1bGxfcmVxdWVzdA.option.d29ya3NwYWNl.desc": {
+          "source": "The workspace holding the repository to watch, as its slug or its UUID in braces",
+          "message": "Pracovný priestor s repozitárom, ktorý sa má sledovať, zadaný ako slug alebo UUID v zložených zátvorkách"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X3B1bGxfcmVxdWVzdA.option.cmVwb19zbHVn.display_name": {
+          "source": "Repository",
+          "message": "Repozitár"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X3B1bGxfcmVxdWVzdA.option.cmVwb19zbHVn.short_desc": {
+          "source": "The repository to watch",
+          "message": "Repozitár, ktorý sa má sledovať"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X3B1bGxfcmVxdWVzdA.option.cmVwb19zbHVn.desc": {
+          "source": "The repository to watch, as its slug or its UUID in braces",
+          "message": "Repozitár, ktorý sa má sledovať, zadaný ako slug alebo UUID v zložených zátvorkách"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X3B1bGxfcmVxdWVzdA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interval sledovania"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X3B1bGxfcmVxdWVzdA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "Ako často sa dopytovať, v sekundách"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X3B1bGxfcmVxdWVzdA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Bitbucket, in seconds (minimum 15)",
+          "message": "Ako často sa dopytovať Bitbucketu, v sekundách (minimálne 15)"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X3B1bGxfcmVxdWVzdA.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Od"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X3B1bGxfcmVxdWVzdA.option.c2luY2U.short_desc": {
+          "source": "Deliver records created at or after this time",
+          "message": "Doručovať záznamy vytvorené v tomto čase alebo neskôr"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X3B1bGxfcmVxdWVzdA.option.c2luY2U.desc": {
+          "source": "Deliver records created at or after this time.\n\nWithout it the cursor starts at the moment the subscription starts, so nothing already in the repository is delivered",
+          "message": "Doručovať záznamy vytvorené v tomto čase alebo neskôr.\n\nBez neho sa kurzor začína v okamihu spustenia odberu, takže sa nedoručí nič, čo už v repozitári je"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X3B1bGxfcmVxdWVzdA.option.c3RhdGU.display_name": {
+          "source": "State",
+          "message": "Štát"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X3B1bGxfcmVxdWVzdA.option.c3RhdGU.short_desc": {
+          "source": "Only report pull requests in this state",
+          "message": "Hlásiť iba pull requesty v tomto stave"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X3B1bGxfcmVxdWVzdA.option.c3RhdGU.desc": {
+          "source": "Only report pull requests in this state: `OPEN`, `MERGED`, `DECLINED` or `SUPERSEDED`; `OPEN` when unset",
+          "message": "Hlásiť iba pull requesty v tomto stave: `OPEN`, `MERGED`, `DECLINED` alebo `SUPERSEDED`; ak nie je zadané, `OPEN`"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X3B1bGxfcmVxdWVzdA.option.c3RhdGU.allowed-value.c3RyaW5nOk9QRU4.desc": {
+          "source": "open pull requests",
+          "message": "otvorené pull requesty"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X3B1bGxfcmVxdWVzdA.option.c3RhdGU.allowed-value.c3RyaW5nOk1FUkdFRA.desc": {
+          "source": "merged pull requests",
+          "message": "zlúčené pull requesty"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X3B1bGxfcmVxdWVzdA.option.c3RhdGU.allowed-value.c3RyaW5nOkRFQ0xJTkVE.desc": {
+          "source": "declined pull requests",
+          "message": "odmietnuté pull requesty"
+        },
+        "app.Qml0YnVja2V0.action.bmV3X3B1bGxfcmVxdWVzdA.option.c3RhdGU.allowed-value.c3RyaW5nOlNVUEVSU0VERUQ.desc": {
+          "source": "superseded pull requests",
+          "message": "nahradené pull requesty"
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcG9zdA.option.cHJvamVjdA.field.ZW5mb3JjZWRfc2lnbmVkX2NvbW1pdHM.display_name": {
           "source": "Enforced signed commits",

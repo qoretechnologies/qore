@@ -81,6 +81,7 @@ public class FirecrawlScrapeOptionsDataType inherits HashDataType {
                 "short_desc": "Custom HTTP headers",
                 "desc": "Custom HTTP headers to send with each scrape request",
                 "type": AutoHashOrNothingType,
+                "sensitive_entries": SensitiveOptionEntries::HttpHeaderEntries,
             },
             "waitFor": {
                 "display_name": "Wait for",

@@ -283,6 +283,7 @@ class CancelAppender inherits LoggerAppenderWithLayout {
 class WebSocketHandlerCancelledTest inherits QUnit::Test {
     private {
         HttpServer server;
+        HttpServer h2c_server;
         CancelledHandler handler;
         WatchedHandler watched;
         Logger logger;
@@ -345,18 +346,28 @@ class WebSocketHandlerCancelledTest inherits QUnit::Test {
             "key": new SSLPrivateKey(TestCertificates::KeyPem),
             "http_version": "auto",
         }).port;
-        h2c_port = server.addListener(<HttpListenerOptionInfo>{
+        # a thread for the stream whose message waits and one for the other stream of the connection
+        h2c_server = new HttpServer(<HttpServerOptionInfo>{
+            "logger": logger,
+            "max_handler_threads": 2,
+        });
+        h2c_server.setDefaultHandler("ws", handler);
+        h2c_server.setHandler("watched", "/watched", NOTHING, watched);
+        h2c_port = h2c_server.addListener(<HttpListenerOptionInfo>{
             "node": "127.0.0.1",
             "service": 0,
             "http_version": "h2c",
         }).port;
         server.waitForAsyncIo();
+        h2c_server.waitForAsyncIo();
     }
 
     globalTearDown() {
-        if (server) {
-            server.stop();
-            delete server;
+        foreach *HttpServer hs in (remove server, remove h2c_server) {
+            if (hs) {
+                hs.stop();
+                delete hs;
+            }
         }
     }
 

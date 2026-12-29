@@ -322,6 +322,10 @@ public class GraphQLLexer {
         }
 
         string text = src.substr(start, pos - start);
+        # Do not silently wrap an integer literal before scalar validation sees it.
+        if (!is_float && text != "-0" && text.toInt().toString() != text) {
+            throwSyntax("integer literal outside the supported integer range", start_line, start_col);
+        }
         return <GraphQLToken>{
             "kind": is_float ? TK_FLOAT : TK_INT,
             "value": is_float ? text.toFloat() : text.toInt(),

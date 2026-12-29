@@ -10747,6 +10747,30 @@
           "source": "Fires for each profile created in the account.\n\nThe event carries the profile with its attributes beside its identity, which is the same shape **Get Profile** and **List Profiles** return.\n\nA profile that is edited later does **not** fire this again: the feed is positioned by `created`.",
           "message": "Se activa con cada perfil creado en la cuenta.\n\nEl evento incluye el perfil con sus atributos junto a su identidad, que tiene la misma estructura que devuelven **Get Profile** y **List Profiles**.\n\nUn perfil que se edite posteriormente **no** vuelve a activarlo: el feed se posiciona mediante `created`."
         },
+        "app.S2xhdml5bw.action.bmV3X3Byb2ZpbGU.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Intervalo de sondeo"
+        },
+        "app.S2xhdml5bw.action.bmV3X3Byb2ZpbGU.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "Con qué frecuencia se realiza el sondeo, en segundos"
+        },
+        "app.S2xhdml5bw.action.bmV3X3Byb2ZpbGU.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Klaviyo, in seconds (minimum 60).\n\nKlaviyo rate-limits per account, and that budget is shared with everything else the credential does, which is what the minimum protects.",
+          "message": "Con qué frecuencia se sondea Klaviyo, en segundos (mínimo 60).\n\nKlaviyo limita las solicitudes por cuenta, y ese cupo se comparte con todo lo demás que se hace con la credencial, que es lo que protege el mínimo."
+        },
+        "app.S2xhdml5bw.action.bmV3X3Byb2ZpbGU.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Desde"
+        },
+        "app.S2xhdml5bw.action.bmV3X3Byb2ZpbGU.option.c2luY2U.short_desc": {
+          "source": "Deliver records from this time onwards",
+          "message": "Entregar los registros a partir de este momento"
+        },
+        "app.S2xhdml5bw.action.bmV3X3Byb2ZpbGU.option.c2luY2U.desc": {
+          "source": "Deliver records from this time onwards.\n\nWithout it the cursor starts at the moment the subscription starts, so nothing already in the account is delivered",
+          "message": "Entregar los registros a partir de este momento.\n\nSin él, el cursor empieza en el momento en que se inicia la suscripción, por lo que no se entrega nada que ya esté en la cuenta"
+        },
         "app.S2xhdml5bw.action.bmV3X2V2ZW50.display_name": {
           "source": "New event",
           "message": "Nuevo evento"
@@ -10758,6 +10782,42 @@
         "app.S2xhdml5bw.action.bmV3X2V2ZW50.desc": {
           "source": "Fires for each event recorded against the chosen metric.\n\n`metric` is required and names the metric by **ID** - a feed of every event in the account would be unusably large, and a workflow reacting to \"Placed Order\" does not want \"Viewed Product\".\n\nThe event carries the event record with its attributes beside its identity. The feed is positioned by `datetime`, which is when the event happened rather than when Klaviyo received it.",
           "message": "Se activa con cada evento registrado para la métrica seleccionada.\n\n`metric` es obligatorio e indica la métrica por **ID**; un feed de todos los eventos de la cuenta sería excesivamente grande, y un flujo de trabajo que responda a «Placed Order» no necesita «Viewed Product».\n\nEl evento incluye el registro del evento con sus atributos junto a su identidad. El feed se posiciona mediante `datetime`, que corresponde al momento en que ocurrió el evento y no a cuándo lo recibió Klaviyo."
+        },
+        "app.S2xhdml5bw.action.bmV3X2V2ZW50.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Intervalo de sondeo"
+        },
+        "app.S2xhdml5bw.action.bmV3X2V2ZW50.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "Con qué frecuencia se realiza el sondeo, en segundos"
+        },
+        "app.S2xhdml5bw.action.bmV3X2V2ZW50.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Klaviyo, in seconds (minimum 60).\n\nKlaviyo rate-limits per account, and that budget is shared with everything else the credential does, which is what the minimum protects.",
+          "message": "Con qué frecuencia se sondea Klaviyo, en segundos (mínimo 60).\n\nKlaviyo limita las solicitudes por cuenta, y ese cupo se comparte con todo lo demás que se hace con la credencial, que es lo que protege el mínimo."
+        },
+        "app.S2xhdml5bw.action.bmV3X2V2ZW50.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Desde"
+        },
+        "app.S2xhdml5bw.action.bmV3X2V2ZW50.option.c2luY2U.short_desc": {
+          "source": "Deliver records from this time onwards",
+          "message": "Entregar los registros a partir de este momento"
+        },
+        "app.S2xhdml5bw.action.bmV3X2V2ZW50.option.c2luY2U.desc": {
+          "source": "Deliver records from this time onwards.\n\nWithout it the cursor starts at the moment the subscription starts, so nothing already in the account is delivered",
+          "message": "Entregar los registros a partir de este momento.\n\nSin él, el cursor empieza en el momento en que se inicia la suscripción, por lo que no se entrega nada que ya esté en la cuenta"
+        },
+        "app.S2xhdml5bw.action.bmV3X2V2ZW50.option.bWV0cmlj.display_name": {
+          "source": "Metric",
+          "message": "Métrica"
+        },
+        "app.S2xhdml5bw.action.bmV3X2V2ZW50.option.bWV0cmlj.short_desc": {
+          "source": "The metric whose events to report",
+          "message": "La métrica cuyos eventos se notifican"
+        },
+        "app.S2xhdml5bw.action.bmV3X2V2ZW50.option.bWV0cmlj.desc": {
+          "source": "The metric whose events to report, by ID",
+          "message": "La métrica cuyos eventos se notifican, indicada por su ID"
         },
         "app.S2xhdml5bw.action.bmV3X2xpc3RfcHJvZmlsZQ.display_name": {
           "source": "Profile added to list",
@@ -10771,6 +10831,42 @@
           "source": "Fires for each profile added to the chosen list.\n\nThe feed is positioned by `joined_group_at`, so this fires when the profile **joins the list** rather than when the profile itself was created - a profile that has existed for a year fires this the moment it is added.\n\nThe event carries the profile with its attributes beside its identity.",
           "message": "Se activa con cada perfil añadido a la lista seleccionada.\n\nEl feed se posiciona mediante `joined_group_at`, por lo que se activa cuando el perfil **se une a la lista** y no cuando se creó el perfil en sí; un perfil que ha existido durante un año lo activará en el momento en que se añada.\n\nEl evento incluye el perfil con sus atributos junto a su identidad."
         },
+        "app.S2xhdml5bw.action.bmV3X2xpc3RfcHJvZmlsZQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Intervalo de sondeo"
+        },
+        "app.S2xhdml5bw.action.bmV3X2xpc3RfcHJvZmlsZQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "Con qué frecuencia se realiza el sondeo, en segundos"
+        },
+        "app.S2xhdml5bw.action.bmV3X2xpc3RfcHJvZmlsZQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Klaviyo, in seconds (minimum 60).\n\nKlaviyo rate-limits per account, and that budget is shared with everything else the credential does, which is what the minimum protects.",
+          "message": "Con qué frecuencia se sondea Klaviyo, en segundos (mínimo 60).\n\nKlaviyo limita las solicitudes por cuenta, y ese cupo se comparte con todo lo demás que se hace con la credencial, que es lo que protege el mínimo."
+        },
+        "app.S2xhdml5bw.action.bmV3X2xpc3RfcHJvZmlsZQ.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Desde"
+        },
+        "app.S2xhdml5bw.action.bmV3X2xpc3RfcHJvZmlsZQ.option.c2luY2U.short_desc": {
+          "source": "Deliver records from this time onwards",
+          "message": "Entregar los registros a partir de este momento"
+        },
+        "app.S2xhdml5bw.action.bmV3X2xpc3RfcHJvZmlsZQ.option.c2luY2U.desc": {
+          "source": "Deliver records from this time onwards.\n\nWithout it the cursor starts at the moment the subscription starts, so nothing already in the account is delivered",
+          "message": "Entregar los registros a partir de este momento.\n\nSin él, el cursor empieza en el momento en que se inicia la suscripción, por lo que no se entrega nada que ya esté en la cuenta"
+        },
+        "app.S2xhdml5bw.action.bmV3X2xpc3RfcHJvZmlsZQ.option.bGlzdA.display_name": {
+          "source": "List",
+          "message": "Lista"
+        },
+        "app.S2xhdml5bw.action.bmV3X2xpc3RfcHJvZmlsZQ.option.bGlzdA.short_desc": {
+          "source": "The list whose new members to report",
+          "message": "La lista cuyos miembros nuevos se notifican"
+        },
+        "app.S2xhdml5bw.action.bmV3X2xpc3RfcHJvZmlsZQ.option.bGlzdA.desc": {
+          "source": "The list whose new members to report",
+          "message": "La lista cuyos miembros nuevos se notifican"
+        },
         "app.S2xhdml5bw.action.bmV3X3NlZ21lbnRfcHJvZmlsZQ.display_name": {
           "source": "Profile added to segment",
           "message": "Perfil añadido al segmento"
@@ -10782,6 +10878,42 @@
         "app.S2xhdml5bw.action.bmV3X3NlZ21lbnRfcHJvZmlsZQ.desc": {
           "source": "Fires for each profile that enters the chosen segment.\n\nA segment is a rule Klaviyo evaluates continuously, so a profile enters one by **coming to match it** - editing a profile, or an event it records, can be what does that. The feed is positioned by `joined_group_at`.\n\nThe event carries the profile with its attributes beside its identity.",
           "message": "Se activa con cada perfil que entra en el segmento seleccionado.\n\nUn segmento es una regla que Klaviyo evalúa continuamente, por lo que un perfil entra en uno al **pasar a cumplirlo**; editar un perfil, o un evento que registre, puede ser lo que cause esto. El feed se posiciona mediante `joined_group_at`.\n\nEl evento incluye el perfil con sus atributos junto a su identidad."
+        },
+        "app.S2xhdml5bw.action.bmV3X3NlZ21lbnRfcHJvZmlsZQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Intervalo de sondeo"
+        },
+        "app.S2xhdml5bw.action.bmV3X3NlZ21lbnRfcHJvZmlsZQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "Con qué frecuencia se realiza el sondeo, en segundos"
+        },
+        "app.S2xhdml5bw.action.bmV3X3NlZ21lbnRfcHJvZmlsZQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Klaviyo, in seconds (minimum 60).\n\nKlaviyo rate-limits per account, and that budget is shared with everything else the credential does, which is what the minimum protects.",
+          "message": "Con qué frecuencia se sondea Klaviyo, en segundos (mínimo 60).\n\nKlaviyo limita las solicitudes por cuenta, y ese cupo se comparte con todo lo demás que se hace con la credencial, que es lo que protege el mínimo."
+        },
+        "app.S2xhdml5bw.action.bmV3X3NlZ21lbnRfcHJvZmlsZQ.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Desde"
+        },
+        "app.S2xhdml5bw.action.bmV3X3NlZ21lbnRfcHJvZmlsZQ.option.c2luY2U.short_desc": {
+          "source": "Deliver records from this time onwards",
+          "message": "Entregar los registros a partir de este momento"
+        },
+        "app.S2xhdml5bw.action.bmV3X3NlZ21lbnRfcHJvZmlsZQ.option.c2luY2U.desc": {
+          "source": "Deliver records from this time onwards.\n\nWithout it the cursor starts at the moment the subscription starts, so nothing already in the account is delivered",
+          "message": "Entregar los registros a partir de este momento.\n\nSin él, el cursor empieza en el momento en que se inicia la suscripción, por lo que no se entrega nada que ya esté en la cuenta"
+        },
+        "app.S2xhdml5bw.action.bmV3X3NlZ21lbnRfcHJvZmlsZQ.option.c2VnbWVudA.display_name": {
+          "source": "Segment",
+          "message": "Segmento"
+        },
+        "app.S2xhdml5bw.action.bmV3X3NlZ21lbnRfcHJvZmlsZQ.option.c2VnbWVudA.short_desc": {
+          "source": "The segment whose new members to report",
+          "message": "El segmento cuyos miembros nuevos se notifican"
+        },
+        "app.S2xhdml5bw.action.bmV3X3NlZ21lbnRfcHJvZmlsZQ.option.c2VnbWVudA.desc": {
+          "source": "The segment whose new members to report",
+          "message": "El segmento cuyos miembros nuevos se notifican"
         }
       }
     }

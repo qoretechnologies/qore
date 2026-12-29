@@ -176,6 +176,14 @@ class AsyncStubServer {
     }
 
     private serve(Socket conn) {
+        # A call can expire while connecting and leave an idle socket in the client pool.
+        # Let stop() finish even if the client never sends a request on that connection.
+        while (!conn.isDataAvailable(100ms)) {
+            if (isStopping()) {
+                conn.close();
+                return;
+            }
+        }
         hash<auto> hdr = conn.readHTTPHeader(300s);
         if (hdr.path == ProbePath) {
             int count;
@@ -497,7 +505,7 @@ public class LlmAsyncChatTest inherits QUnit::Test {
     }
 
     #! Runs a call and returns its result or its error, and the requests the server read for it
-    private hash<auto> outcome(code call) {
+    private hash<auto> outcome(code call, *AsyncStubServer stub) {
         hash<auto> rv = {};
         try {
             rv.result = call();
@@ -505,7 +513,7 @@ public class LlmAsyncChatTest inherits QUnit::Test {
             rv.error = normalizeError(ex);
         }
         rv.requests = map ("path": $1.path, "body": $1.body, "auth": $1.hdr.authorization ?? $1.hdr."x-api-key",
-            "accept": $1.hdr.accept), server.getRequests();
+            "accept": $1.hdr.accept), (stub ?? server).getRequests();
         return rv;
     }
 
@@ -761,26 +769,75 @@ public class LlmAsyncChatTest inherits QUnit::Test {
         assertEq(2, server.getConnectionCount());
     }
 
+    #! Retry only when the call's deadline expired before the test reached the point it exercises.
+    private withDeadline(string name, int ms, code<bool(int)> attempt) {
+        while (!attempt(ms)) {
+            if (ms >= 60000) {
+                fail(name + ": the call ended before the required request or first delta even with 60000 ms");
+                return;
+            }
+            ms = min(ms * 2, 60000);
+        }
+    }
+
+    private static bool timedOut(auto error) {
+        # Anthropic reports its stream idle timeout directly, without a nested transport error.
+        if (error.err == "LLM-ERROR" && error.desc =~ /^Anthropic streaming chat response timed out: no event /) {
+            return True;
+        }
+        for (int i = 0; i < 8 && error.typeCode() == NT_HASH; ++i) {
+            if (error.err == "HTTPCLIENT-TIMEOUT") {
+                return True;
+            }
+            error = error.arg;
+        }
+        return False;
+    }
+
     #! A stream with a request timeout ends at its deadline with the error of the synchronous stream
     streamDeadline() {
-        LlmBackend llm = backend("http");
-        hash<LlmRequestOptions> opts = <LlmRequestOptions>{"timeout_ms": 2000};
-        # no response starts
-        compareSyncAsync("deadline before the response", <StubReply>{"hold": True},
-            auto sub () { llm.chatStream(messages("d"), sub (hash<ChatStreamEvent> e) {}, NOTHING, opts); },
-            LlmAsyncOperation sub () {
-                return llm.chatStreamAsync(messages("d"), sub (hash<ChatStreamEvent> e) {}, NOTHING, opts,
-                    asyncOpts());
+        foreach bool started in ((False, True)) {
+            string name = started ? "deadline in the stream" : "deadline before the response";
+            withDeadline(name, 2000, bool sub (int ms) {
+                # A late connection from a timed-out attempt must not count towards the next attempt.
+                AsyncStubServer stub();
+                on_exit stub.stop();
+                LlmBackend llm = backend("http", {"url": stub.getUrl()});
+                hash<LlmRequestOptions> opts = <LlmRequestOptions>{"timeout_ms": ms};
+                hash<StubReply> reply = started ? <StubReply>{"content_type": "text/event-stream",
+                    "chunks": (openAiStreamChunks(("first",))[0],), "hold_after_chunks": True}
+                    : <StubReply>{"hold": True};
+                hash<auto> sync_outcome;
+                foreach bool async_call in ((False, True)) {
+                    stub.script(reply);
+                    list<string> deltas = ();
+                    auto event = sub (hash<ChatStreamEvent> e) {
+                        if (e.delta.val()) {
+                            deltas += e.delta;
+                        }
+                    };
+                    hash<auto> result = outcome(auto sub () {
+                        if (async_call) {
+                            return llm.chatStreamAsync(messages("d"), event, NOTHING, opts, asyncOpts()).get(300s);
+                        }
+                        llm.chatStream(messages("d"), event, NOTHING, opts);
+                    }, stub);
+                    assertTrue(timedOut(result.error), sprintf("%s async=%y: %N", name, async_call, result.error));
+                    if (!result.requests.size() || (started && !deltas.size())) {
+                        return False;
+                    }
+                    if (started) {
+                        assertEq("first", deltas[0], name);
+                    }
+                    if (async_call) {
+                        assertEq(sync_outcome, result, name);
+                    } else {
+                        sync_outcome = result;
+                    }
+                }
+                return True;
             });
-        # the stream stops after its first event
-        list<string> chunks = openAiStreamChunks(("first",));
-        compareSyncAsync("deadline in the stream", <StubReply>{"content_type": "text/event-stream",
-                "chunks": (chunks[0],), "hold_after_chunks": True},
-            auto sub () { llm.chatStream(messages("d"), sub (hash<ChatStreamEvent> e) {}, NOTHING, opts); },
-            LlmAsyncOperation sub () {
-                return llm.chatStreamAsync(messages("d"), sub (hash<ChatStreamEvent> e) {}, NOTHING, opts,
-                    asyncOpts());
-            });
+        }
     }
 
     #! Calls in flight when their executor is shut down end with the executor's error, and release their requests
@@ -791,35 +848,59 @@ public class LlmAsyncChatTest inherits QUnit::Test {
         AsyncIoController::setMaxCallbackWorkers(1);
         on_exit AsyncIoController::setMaxCallbackWorkers(CallbackWorkers);
         foreach string mode in (("http", "anthropic")) {
-            LlmBackend llm = backend(mode);
-            list<string> chunks = mode == "http" ? openAiStreamChunks(("first",)) : anthropicStreamChunks(("first",));
-            server.script(<StubReply>{"content_type": "text/event-stream",
-                "chunks": mode == "http" ? (chunks[0],) : chunks[0..3], "hold_after_chunks": True});
-            LlmThreadPoolExecutor one(1);
-            Queue got();
-            # the deadline timer of the OpenAI stream and the idle timeout of the stream end the wait separately
-            LlmAsyncOperation op = llm.chatStreamAsync(messages("hold"), sub (hash<ChatStreamEvent> e) {
-                if (e.delta.val()) {
-                    got.push(e.delta);
-                }
-            }, NOTHING, <LlmRequestOptions>{"timeout_ms": 1000}, asyncOpts(NOTHING, one));
-            assertEq("first", got.get(300s), mode);
-            one.shutdown();
-            assertTrue(op.wait(300s), mode + " the call ends");
-            assertEq("LLM-ASYNC-EXECUTOR-ERROR", op.getError().err, mode);
-            assertTrue(server.closed.get(300s), mode + " the server sees the connection close");
-
-            # a non-streamed request in flight
-            server.script(<StubReply>{"hold": True});
-            LlmThreadPoolExecutor two(1);
-            op = llm.chatAsync(messages("hold"), NOTHING, <LlmRequestOptions>{"timeout_ms": 1000},
-                asyncOpts(NOTHING, two));
-            server.request_queue.get(300s);
-            two.shutdown();
-            assertTrue(op.wait(300s), mode + " the request ends");
-            assertEq("LLM-ASYNC-EXECUTOR-ERROR", op.getError().err, mode);
-            assertTrue(server.closed.get(300s), mode + " the server sees the request close");
+            foreach bool stream in ((True, False)) {
+                string name = mode + (stream ? " stream" : " request");
+                withDeadline(name, 1000, bool sub (int ms) {
+                    return shutdownAttempt(mode, stream, ms);
+                });
+            }
         }
+    }
+
+    private bool shutdownAttempt(string mode, bool stream, int ms) {
+        AsyncStubServer stub();
+        on_exit stub.stop();
+        LlmBackend llm = backend(mode, {"url": stub.getUrl()});
+        LlmThreadPoolExecutor one(1);
+        on_exit one.shutdown();
+        # A completion before the request or first delta wakes the same waiter immediately.
+        Queue ready = stream ? new Queue() : stub.request_queue;
+        hash<LlmAsyncCallOptions> opts = asyncOpts(sub (LlmAsyncOperation o) { ready.push(False); }, one);
+        hash<LlmRequestOptions> request_opts = <LlmRequestOptions>{"timeout_ms": ms};
+        LlmAsyncOperation op;
+        int start = clock_get_monotonic_us();
+        if (stream) {
+            list<string> chunks = mode == "http" ? openAiStreamChunks(("first",)) : anthropicStreamChunks(("first",));
+            stub.script(<StubReply>{"content_type": "text/event-stream",
+                "chunks": mode == "http" ? (chunks[0],) : chunks[0..3], "hold_after_chunks": True});
+            op = llm.chatStreamAsync(messages("hold"), sub (hash<ChatStreamEvent> e) {
+                if (e.delta.val()) {
+                    ready.push(e.delta);
+                }
+            }, NOTHING, request_opts, opts);
+        } else {
+            stub.script(<StubReply>{"hold": True});
+            op = llm.chatAsync(messages("hold"), NOTHING, request_opts, opts);
+        }
+        auto observed = ready.get(300s);
+        if (!observed || op.isError() || op.isDone()) {
+            assertTrue(timedOut(op.getError()), sprintf("%s ended before shutdown: %N", mode, op.getError()));
+            return False;
+        }
+        if (stream) {
+            assertEq("first", observed, mode);
+        }
+        one.shutdown();
+        # The deadline can win between the readiness check and shutdown. A timeout later,
+        # while waiting for the executor error, must still fail the test.
+        bool expired = clock_get_monotonic_us() - start >= ms * 1000;
+        assertTrue(op.wait(300s), mode + " the call ends");
+        if (expired && timedOut(op.getError())) {
+            return False;
+        }
+        assertEq("LLM-ASYNC-EXECUTOR-ERROR", op.getError().err, mode);
+        assertTrue(stub.closed.get(300s), mode + " the server sees the connection close");
+        return True;
     }
 
     #! The completion callback sees its call as ended: wait() and get() return at once there

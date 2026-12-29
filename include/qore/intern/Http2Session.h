@@ -109,6 +109,8 @@ struct Http2StreamInfo {
     // RFC 8441: Extended CONNECT protocol (for WebSocket over HTTP/2)
     std::string connect_protocol;  //!< Value of :protocol pseudo-header (e.g., "websocket")
     bool is_connect = false;       //!< True if this is a CONNECT request
+    //! server: the monotonic time (microseconds) of the last data received on a CONNECT stream (qore#10351)
+    int64_t last_data_us = 0;
 
     // Headers (values stored as vectors to support duplicate header names per RFC 7540 Section 8.1.2.5)
     std::map<std::string, std::vector<std::string>> headers;
@@ -611,7 +613,8 @@ public:
     */
     DLLLOCAL void setStreamCreditOnConsume(int32_t stream_id);
 
-    //! Defers the stream credit of a server stream's data until the consume hook of its WebSocket frame state reports it
+    //! Defers the stream credit of a server stream's data until the consume hook of its WebSocket frame state
+    //! reports it
     /** The frame state's hook (HttpStreamConsumeHook) grants the credit as the handler takes the messages made from the
         data, and in advance for a message in progress, within the connection's budget
         (getWebSocketAdvanceBudget()); data taken from the stream (takeStreamData()) is not credited then.
@@ -2262,6 +2265,11 @@ public:
     /** @return the byte count, or -1 if the session is closed or nghttp2 no longer has the stream
     */
     DLLLOCAL int64_t streamTakenBytes(int32_t stream_id);
+
+    //! Returns the monotonic time (microseconds) of the last data received on a CONNECT stream, 0 if there was none
+    /** @return the time, or -1 if the session is closed or no more data can come on the stream
+    */
+    DLLLOCAL int64_t streamLastDataUs(int32_t stream_id);
 
     //! Returns the number of bytes of the stream's data that wait in its send buffer
     /** The data that nghttp2 has taken is not included, a pong frame kept for a full buffer is.

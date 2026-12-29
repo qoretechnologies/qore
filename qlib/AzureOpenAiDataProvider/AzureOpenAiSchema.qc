@@ -211,8 +211,14 @@ public class AzureOpenAiSchema {
 
     #! Constructs both partitions; only fully validated action sets are published
     private:internal static hash<auto> buildState() {
+        # the credentials in the values of the actions' options
+        hash<auto!> sensitive = {"#/components/schemas/OpenAI.MCPTool/properties/authorization": True};
+        foreach string name in (("OpenAI.MCPTool", "EvalGraderEndpoint", "GraderEndpoint")) {
+            sensitive{"#/components/schemas/" + name + "/properties/headers"} =
+                SensitiveOptionEntries::HttpHeaderEntries;
+        }
         list<OpenApi3::OpenApi3Schema> parsed = (
-            OpenApi3::OpenApi3Loader::fromFile(getSchemaPath()),
+            OpenApi3::OpenApi3Loader::fromFile(getSchemaPath(), {"sensitive_schemas": sensitive}),
             OpenApi3::OpenApi3Loader::fromFile(Priv::AzureOpenAiModuleDir + "/azure-openai-audio.json"),
         );
         RestSchemaActions::RestSchemaActionSet primary(parsed[0], AzureOpenAiManifest::Manifest,

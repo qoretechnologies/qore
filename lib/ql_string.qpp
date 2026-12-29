@@ -2230,7 +2230,7 @@ bool b = regex("hello", "^hel"); # returns True
     @ref Qore::<string>::isEncodingValid() "<string>::isEncodingValid()")
  */
 bool regex(string str, string pattern, int options = 0) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
-   QoreRegex qr(*pattern, options, xsink);
+   QoreRegex qr(QoreRegex::CachedTag{}, *pattern, options, str->size(), xsink);
    if (*xsink)
       return QoreValue();
 
@@ -2291,7 +2291,7 @@ string regex_subst(string str, string pattern, string replacement, int options =
    else
       global = false;
 
-   QoreRegexSubst qrs(pattern, (int)options, xsink);
+   QoreRegexSubst qrs(QoreRegexSubst::CachedTag{}, pattern, (int)options, str->size(), xsink);
    if (*xsink)
       return QoreValue();
 
@@ -2344,7 +2344,7 @@ string regex_subst(string str, string pattern, code<string(hash<RegexMatchInfo>)
         do_global = false;
     }
 
-    QoreRegexSubst qrs(pattern, (int)options, xsink);
+    QoreRegexSubst qrs(QoreRegexSubst::CachedTag{}, pattern, (int)options, str->size(), xsink);
     if (*xsink) {
         return QoreValue();
     }
@@ -2385,7 +2385,7 @@ string regex_subst(string str, string pattern, code<string(hash<RegexMatchInfo>)
     @ref Qore::<string>::isEncodingValid() "<string>::isEncodingValid()")
  */
 *list<*string> regex_extract(string str, string pattern, int options = 0) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
-   QoreRegex qr(*pattern, options, xsink);
+   QoreRegex qr(QoreRegex::CachedTag{}, *pattern, options, str->size(), xsink);
    if (*xsink)
       return QoreValue();
 
@@ -2418,7 +2418,7 @@ int n = regex_count("abc 123 def 456", "\\d+"); # returns 2
     @since %Qore 3.0
 */
 int regex_count(string str, string pattern, int options = 0) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
-    QoreRegex qr(*pattern, options, xsink);
+    QoreRegex qr(QoreRegex::CachedTag{}, *pattern, options, str->size(), xsink);
     if (*xsink) {
         return QoreValue();
     }
@@ -2450,7 +2450,7 @@ auto h = regex_extract_named("2026-04-08", "(?<year>\\d{4})-(?<month>\\d{2})-(?<
     @since %Qore 3.0
 */
 auto regex_extract_named(string str, string pattern, int options = 0) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
-    QoreRegex qr(*pattern, options, xsink);
+    QoreRegex qr(QoreRegex::CachedTag{}, *pattern, options, str->size(), xsink);
     if (*xsink) {
         return QoreValue();
     }
@@ -2482,7 +2482,7 @@ auto regex_extract_named(string str, string pattern, int options = 0) [flags=RET
     @since %Qore 3.0
 */
 *list<hash<RegexMatchInfo>> regex_extract_detailed(string str, string pattern, int options = 0) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
-    QoreRegex qr(*pattern, options, xsink);
+    QoreRegex qr(QoreRegex::CachedTag{}, *pattern, options, str->size(), xsink);
     if (*xsink) {
         return QoreValue();
     }

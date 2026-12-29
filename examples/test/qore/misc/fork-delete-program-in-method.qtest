@@ -95,8 +95,14 @@ int sub call_wait(Blocker b, Queue ready, Queue release) {
         release.push(True);
         assertEq(0, running.waitForZero(Timeout));
         string child_result;
-        while (*binary data = result.read.readBinary(4096)) {
-            child_result += data.toString();
+        try {
+            while (*binary data = result.read.readBinary(4096, Timeout)) {
+                child_result += data.toString();
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            # a child that hangs is ended, and the test fails instead of waiting for it
+            kill(pid, SIGKILL);
+            rethrow;
         }
         assertEq("deleted", child_result, site);
     }

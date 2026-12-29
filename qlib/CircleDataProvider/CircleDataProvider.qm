@@ -35,7 +35,7 @@
 module CircleDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.3";
+    version = "1.4";
     desc = "User module providing a data provider API for Circle community platform";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -754,6 +754,10 @@ module CircleDataProvider {
     To use this module, use \c "%requires CircleDataProvider" in your code.
 
     @section circledataproviderrelnotes Release Notes
+
+    @subsection circledataproviderv1_4 CircleDataProvider v1.4
+    - calling \c setLogger() on a data provider now also forwards the logger to the underlying REST client(s)
+      (<a href="https://github.com/qoretechnologies/qore/issues/10282">issue 10282</a>)
 
     @subsection circledataproviderv1_3 CircleDataProvider v1.3
     - paginated searches now apply \c limit and \c offset after local filtering, stop fetching pages once enough matching

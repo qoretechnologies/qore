@@ -101,13 +101,17 @@ class WaitingClient inherits WebSocketClient {
     }
 
     private scheduleDelivery(WscConnection c) {
-        if (gettid() == delivering_tid) {
-            cancelHere("schedule");
-        }
         WebSocketClient::scheduleDelivery(c);
         if (scheduled) {
             scheduled.push(True);
         }
+    }
+
+    private raiseConnected(WscConnection c) {
+        if (gettid() == delivering_tid) {
+            cancelHere("open");
+        }
+        WebSocketClient::raiseConnected(c);
     }
 
     #! runs code in an action, with the lock released
@@ -341,7 +345,7 @@ class WebSocketClientCancelledTest inherits QUnit::Test {
         WaitingClient c(url);
         c.log_open = True;
         c.send_early = True;
-        c.place = "schedule";
+        c.place = "open";
         Queue result();
         int tid = background sub () { result.push(getErrors(sub () { c.connect(); })); }();
         assertEq("open", handler.events.get(HangGuard));

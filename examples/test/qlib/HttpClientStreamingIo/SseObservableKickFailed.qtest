@@ -59,18 +59,23 @@ class HoldLogger inherits Logger::Logger {
 }
 
 #! A notifier whose post-submit kick fails, so startNotifierPoll()'s catch runs after the poll operation is live
-/** notify() throws on its first call, which is the kick of startNotifierPoll() after AsyncIoController::submit()
-    returned; a later call (for example from stopEvents()) signals the notifier normally
+/** notify() throws on the first call of the thread that activates the stream, which is the kick of startNotifierPoll()
+    after AsyncIoController::submit() returned; other calls (from stopEvents() or from the thread that delivers the
+    events) signal the notifier normally
 */
 class FailingKickNotifier inherits Qore::EventNotifier {
     public {
-        #! the number of notify() calls
+        #! the number of notify() calls of the activating thread
         Sequence calls();
+    }
+
+    private {
+        int tid = gettid();
     }
 
     notify() {
         # Sequence::next() returns 0 on the first call: that call is the kick
-        if (!calls.next()) {
+        if (gettid() == tid && !calls.next()) {
             throw "SSE-KICK-ERROR", "the notifier kick failed after the poll operation was submitted";
         }
         EventNotifier::notify();

@@ -2070,6 +2070,13 @@ public:
     */
     DLLLOCAL void resumeConnectStreamFrameStates();
 
+    //! Returns the monotonic time (microseconds) of the last data given to a stream's frame state, 0 if none was
+    /** Can be called in any thread.
+
+        @return the time, or -1 if the stream has no frame state (any more)
+    */
+    DLLLOCAL int64_t getStreamWebSocketLastDataUs(int64_t stream_id) const;
+
     //! Deregister the WebSocket frame state for a CONNECT stream
     DLLLOCAL void deregisterConnectStreamFrameState(int64_t stream_id);
 

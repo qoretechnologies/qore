@@ -1,0 +1,617 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# test-platform: macos - WebSocket connections, whose messages thread pools of the module deliver
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires AsyncSocketIo
+%requires HttpServer
+%requires HttpServerUtil
+%requires WebSocketHandler
+%requires WebSocketClient
+%requires WebSocketUtil
+%requires HttpClientIo
+
+%include ../AsyncSocketIo/DeliveryRecorder.qc
+
+%exec-class WebSocketClientDeliveryThreadsTest
+
+#! Keeps its connections by the path of their clients
+class PathHandler inherits WebSocketHandler {
+    private {
+        hash<string, WebSocketConnection> conns;
+        Mutex conn_lock();
+        Condition conn_cond();
+    }
+
+    WebSocketConnection getConnectionImpl(hash<auto> cx, hash<auto> hdr, string cid) {
+        WebSocketConnection c(self);
+        AutoLock al(conn_lock);
+        conns{hdr.path} = c;
+        conn_cond.broadcast();
+        return c;
+    }
+
+    #! Returns the last connection of a client; waits for it
+    WebSocketConnection get(string path, timeout guard) {
+        AutoLock al(conn_lock);
+        while (!conns{path}) {
+            if (conn_cond.wait(conn_lock, guard)) {
+                throw "TEST-ERROR", sprintf("no connection of %y", path);
+            }
+        }
+        return conns{path};
+    }
+
+    #! Forgets the connection of a client that connects again
+    forget(string path) {
+        AutoLock al(conn_lock);
+        remove conns{path};
+    }
+}
+
+class OkHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return makeResponse(200, "ok");
+    }
+}
+
+#! The messages of clients are delivered on threads of their application, not on those that serve the process
+class WebSocketClientDeliveryThreadsTest inherits QUnit::Test {
+    public {
+        #! the threads that serve the whole process in this test
+        const Workers = 4;
+
+        const Limit = AsyncSocketIo::ApplicationDelivery::MaxSandboxedThreads;
+
+        #! a hang guard only, never a timing assertion
+        const HangGuard = 20s;
+
+        #! the code of an application
+        const Source = "%modern
+%requires WebSocketClient
+
+class Client inherits WebSocketClient {
+    private {
+        code scheduled;
+        string name;
+    }
+
+    constructor(string name, code scheduled, code cb, hash<auto> opts) : WebSocketClient(cb, opts) {
+        self.name = name;
+        self.scheduled = scheduled;
+    }
+
+    private scheduleDelivery(WscConnection c) {
+        WebSocketClient::scheduleDelivery(c);
+        scheduled(name);
+    }
+}
+
+our hash<string, Client> clients = {};
+
+sub add(string url, string name, code message, code scheduled) {
+    # a callback can delete a client
+    Client c(name, scheduled, sub (*data msg) {
+        message(name, msg);
+        if (*string other = (msg =~ x/^delete (.*)$/)[0]) {
+            drop(other);
+            message(name, \"deleted \" + other);
+        }
+    }, {\"url\": url + name, \"connect_timeout\": 20s});
+    clients{name} = c;
+    c.connect();
+}
+
+sub drop(string name) {
+    *Client c = remove clients{name};
+    delete c;
+}
+
+sub reconnect(string name) {
+    clients{name}.reconnect();
+}
+
+sub disconnect(string name) {
+    clients{name}.disconnect();
+}
+
+Client sub get(string name) {
+    return clients{name};
+}
+
+# an event source that makes its client when it is told to
+class Source {
+    private {
+        string url;
+        string name;
+        code message;
+        code scheduled;
+        Client client;
+    }
+
+    constructor(string url, string name, code message, code scheduled) {
+        self.url = url;
+        self.name = name;
+        self.message = message;
+        self.scheduled = scheduled;
+    }
+
+    start() {
+        code message = self.message;
+        string name = self.name;
+        client = new Client(name, scheduled, sub (*data msg) { message(name, msg); }, {\"url\": url + name});
+        client.connect();
+    }
+}
+
+code<nothing()> sub get_connect(string name) {
+    return sub () { clients{name}.connect(); };
+}
+
+code<nothing()> sub get_poll_connect(string name) {
+    return sub () { clients{name}.startPollConnect(); };
+}
+
+code<nothing()> sub get_reconnect(string name) {
+    return sub () { clients{name}.reconnect(); };
+}
+
+# the sandbox of a thread's creator governs its code too
+*string sub call(code run) {
+    *string rv;
+    Counter done(1);
+    background sub () {
+        on_exit done.dec();
+        try {
+            run();
+        } catch (hash<ExceptionInfo> ex) {
+            rv = ex.err;
+        }
+    }();
+    done.waitForZero();
+    return rv;
+}
+
+Source sub make_source(string url, string name, code message, code scheduled) {
+    return new Source(url, name, message, scheduled);
+}
+";
+    }
+
+    private {
+        HttpServer server;
+        PathHandler handler();
+        string url;
+        string http_url;
+        Recorder rec(HangGuard);
+        int seq = 0;
+    }
+
+    constructor() : Test("WebSocketClientDeliveryThreads", "1.0", \ARGV) {
+        addTestCase("host work gets a thread while an application uses all of its own", \hostWorkTest());
+        addTestCase("host work gets a thread while the host's clients are held", \hostClientsTest());
+        addTestCase("new clients get no further threads", \reopenTest());
+        addTestCase("connections that end while their callbacks are held", \endTest());
+        addTestCase("a client whose delivery waits is deleted at once", \deleteWaitingTest());
+        addTestCase("callbacks delete clients", \deleteInCallbackTest());
+        addTestCase("callbacks delete each other's client", \crossDeleteTest());
+        addTestCase("the mutex of the deliveries outlives the client", \mutexTest());
+        addTestCase("a busy connection gives its thread to one that waits", \turnTest());
+        addTestCase("the application of a client", \applicationTest());
+        addTestCase("a client that the host has made in an event source of an application", \sourceTest());
+        addTestCase("the limits of a sandbox do not stop its messages", \sandboxLimitTest());
+        addTestCase("code of two applications together", \mixedTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        AsyncIoController::setMaxCallbackWorkers(Workers);
+        HttpServer srv(<HttpServerOptionInfo>{});
+        server = srv;
+        server.setHandler("ok", "/ok", NOTHING, new OkHandler());
+        server.setDefaultHandler("ws", handler);
+        int port = server.addListener(<HttpListenerOptionInfo>{"service": 0, "node": "127.0.0.1"}).port;
+        url = sprintf("ws://127.0.0.1:%d/", port);
+        http_url = sprintf("http://127.0.0.1:%d", port);
+    }
+
+    globalTearDown() {
+        delete server;
+    }
+
+    #! Returns an application
+    private Program getApp(*string domain, bool sandbox = True, int max_threads = 0) {
+        Program p(PO_NEW_STYLE);
+        if (sandbox) {
+            SandboxManager sm();
+            sm.addNetworkAllowedIPRange("127.0.0.1/32");
+            if (domain) {
+                sm.setIsolationDomain(domain);
+            }
+            if (max_threads) {
+                sm.setMaxThreads(max_threads);
+            }
+            p.setSandboxManager(sm);
+        }
+        p.parse(Source, "app");
+        return p;
+    }
+
+    #! Makes clients of an application and returns their names
+    private list<string> addClients(Program p, string app, int n) {
+        list<string> names = map sprintf("%s-%d", app, ++seq), xrange(0, n);
+        foreach string name in (names) {
+            Recorder r = rec;
+            string a = app;
+            p.callFunction("add", url, name, sub (string n0, *data msg) { r.message(a, n0, msg); },
+                sub (string n0) { r.schedule(n0); });
+        }
+        return names;
+    }
+
+    private send(string name, string msg) {
+        handler.get(name, HangGuard).send(msg);
+    }
+
+    #! Checks that the threads that serve the process are free
+    private checkHost(string what) {
+        Queue q();
+        # as many as there are threads, at the same time
+        Counter c(Workers);
+        for (int i = 0; i < Workers; ++i) {
+            AsyncIoController::submitTask(sub () {
+                c.dec();
+                if (!c.waitForZero(HangGuard)) {
+                    q.push(True);
+                }
+            });
+        }
+        int n = 0;
+        for (int i = 0; i < Workers; ++i) {
+            try {
+                q.get(HangGuard);
+                ++n;
+            } catch (hash<ExceptionInfo> ex) {
+                break;
+            }
+        }
+        assertEq(Workers, n, what + ": host tasks");
+        AsyncIoController::addTimerDelay(1ms, sub () { q.push("timer"); });
+        assertEq("timer", q.get(HangGuard), what + ": a timer");
+        HttpClientConnectionManager mgr();
+        assertEq("ok", mgr.request(http_url, "GET", "/ok", NOTHING, NOTHING, HangGuard).body, what + ": a request");
+    }
+
+    hostWorkTest() {
+        Program a = getApp("host-a");
+        Program b = getApp("host-b");
+        list<string> la = addClients(a, "ha", Limit + 2);
+        list<string> lb = addClients(b, "hb", 1);
+        rec.hold("ha");
+        foreach string name in (la) {
+            map send(name, $1), ("1", "2", "3");
+            assertTrue(rec.waitScheduled(name));
+        }
+        assertTrue(rec.waitRunning("ha", Limit), "all threads of the application are used");
+        checkHost("limit used up");
+        send(lb[0], "b1");
+        assertTrue(rec.waitEvents(lb[0], 1), "another application gets a thread");
+        rec.release("ha");
+        foreach string name in (la) {
+            assertTrue(rec.waitEvents(name, 3));
+            assertEq(("1", "2", "3"), rec.getEvents(name), "the order of a connection");
+        }
+        assertEq(Limit, rec.getMost("ha"), "the limit is kept");
+        map a.callFunction("drop", $1), la;
+        map b.callFunction("drop", $1), lb;
+    }
+
+    hostClientsTest() {
+        Program p = getApp(NOTHING, False);
+        int n = Workers + 4;
+        list<string> l = addClients(p, "hc", n);
+        rec.hold("hc");
+        map send($1, "1"), l;
+        assertTrue(rec.waitRunning("hc", n), "more callbacks than threads that serve the process");
+        checkHost("clients of the host");
+        rec.release("hc");
+        assertTrue(rec.waitRunning("hc", 0));
+        map p.callFunction("drop", $1), l;
+    }
+
+    reopenTest() {
+        Program p = getApp("reopen");
+        list<string> l = addClients(p, "ro", Limit);
+        rec.hold("ro");
+        map send($1, "1"), l;
+        assertTrue(rec.waitRunning("ro", Limit));
+        # the deletion waits for the callback
+        Counter deleted(Limit);
+        foreach string name in (l) {
+            background sub (string n0) {
+                on_exit deleted.dec();
+                p.callFunction("drop", n0);
+            }(name);
+        }
+        list<string> more = addClients(p, "ro", 2);
+        foreach string name in (more) {
+            send(name, "new");
+            assertTrue(rec.waitScheduled(name));
+        }
+        checkHost("clients made again");
+        assertEq((), rec.getEvents(more[0]) + rec.getEvents(more[1]), "no further thread");
+        rec.release("ro");
+        assertEq(0, deleted.waitForZero(HangGuard), "the clients are deleted");
+        foreach string name in (more) {
+            assertTrue(rec.waitEvents(name, 1));
+            assertEq(("new",), rec.getEvents(name));
+        }
+        assertEq(Limit, rec.getMost("ro"));
+        map p.callFunction("drop", $1), more;
+    }
+
+    endTest() {
+        Program p = getApp("end");
+        int n = Limit + 4;
+        list<string> l = addClients(p, "en", n);
+        rec.hold("en");
+        foreach string name in (l) {
+            send(name, "1");
+            send(name, "2");
+            assertTrue(rec.waitScheduled(name));
+        }
+        assertTrue(rec.waitRunning("en", Limit));
+        # the server ends all connections
+        map handler.get($1, HangGuard).stop(), l;
+        checkHost("all connections ended");
+        rec.release("en");
+        foreach string name in (l) {
+            assertTrue(rec.waitEvents(name, 3), name);
+            assertEq(("1", "2", "<closed>"), rec.getEvents(name), "the messages, then the end, once");
+        }
+        assertTrue(rec.waitRunning("en", 0));
+        assertEq(Limit, rec.getMost("en"));
+
+        # a client that disconnects itself reports the end once
+        list<string> l1 = addClients(p, "en", 1);
+        send(l1[0], "1");
+        assertTrue(rec.waitEvents(l1[0], 1));
+        p.callFunction("disconnect", l1[0]);
+        assertTrue(rec.waitEvents(l1[0], 2));
+        assertEq(("1", "<closed>"), rec.getEvents(l1[0]));
+        map p.callFunction("drop", $1), l + l1;
+        map assertEq(3, rec.getEvents($1).size(), "nothing after the end"), l;
+    }
+
+    deleteWaitingTest() {
+        Program p = getApp("delete");
+        list<string> l = addClients(p, "de", Limit);
+        list<string> waiting = addClients(p, "de", 1);
+        rec.hold("de");
+        map send($1, "1"), l;
+        assertTrue(rec.waitRunning("de", Limit));
+        send(waiting[0], "lost");
+        assertTrue(rec.waitScheduled(waiting[0]));
+        # returns although no thread of the application is free
+        Counter done(1);
+        background sub () {
+            on_exit done.dec();
+            p.callFunction("drop", waiting[0]);
+        }();
+        assertEq(0, done.waitForZero(HangGuard), "deleted while the delivery waits");
+        assertTrue(rec.waitRunning("de", Limit), "the callbacks are still held");
+        rec.release("de");
+        assertTrue(rec.waitRunning("de", 0));
+        # the thread that the delivery would have had is used by the next one
+        send(l[0], "2");
+        assertTrue(rec.waitEvents(l[0], 2));
+        assertEq(("<closed>",), rec.getEvents(waiting[0]), "no message of a deleted client");
+        map p.callFunction("drop", $1), l;
+    }
+
+    deleteInCallbackTest() {
+        Program p = getApp("callback");
+        # each callback deletes a client whose delivery waits
+        list<string> l = addClients(p, "cb", Limit);
+        list<string> waiting = addClients(p, "cb", Limit);
+        rec.hold("cb");
+        for (int i = 0; i < Limit; ++i) {
+            send(l[i], "delete " + waiting[i]);
+        }
+        assertTrue(rec.waitRunning("cb", Limit));
+        foreach string name in (waiting) {
+            send(name, "lost");
+            assertTrue(rec.waitScheduled(name));
+        }
+        rec.release("cb");
+        for (int i = 0; i < Limit; ++i) {
+            assertTrue(rec.waitEvents(l[i], 2), l[i]);
+            assertEq("deleted " + waiting[i], rec.getEvents(l[i])[1]);
+        }
+        # a client that its own callback deletes
+        send(l[0], "delete " + l[0]);
+        assertTrue(rec.waitEvents(l[0], 5));
+        assertEq(("<closed>", "deleted " + l[0]), rec.getEvents(l[0])[3..]);
+        # the application goes on
+        send(l[1], "3");
+        assertTrue(rec.waitEvents(l[1], 3));
+        map p.callFunction("drop", $1), l;
+    }
+
+    crossDeleteTest() {
+        # each callback deletes a client whose callback runs: none waits for the other
+        Program p = getApp("cross");
+        list<string> l = addClients(p, "cr", Limit);
+        rec.hold("cr");
+        for (int i = 0; i < Limit; ++i) {
+            send(l[i], "delete " + l[i ^ 1]);
+        }
+        assertTrue(rec.waitRunning("cr", Limit), "all threads of the application are used");
+        rec.release("cr");
+        for (int i = 0; i < Limit; ++i) {
+            # the message, the close, which the other callback reports, and the end of the deletion
+            assertTrue(rec.waitEvents(l[i], 3), l[i]);
+            assertEq(("<closed>", "delete " + l[i ^ 1], "deleted " + l[i ^ 1]), sort(rec.getEvents(l[i])), l[i]);
+        }
+        # the threads are free again
+        list<string> more = addClients(p, "cr", 1);
+        send(more[0], "1");
+        assertTrue(rec.waitEvents(more[0], 1));
+        p.callFunction("drop", more[0]);
+    }
+
+    mutexTest() {
+        # the destructor of a client can return on a shared thread while another thread is in a section of the client: a
+        # mutex that only the client holds would be deleted while it is locked, which raises a LOCK-ERROR.  That needs
+        # an exact moment, so the code is checked: each section holds the mutex in a local variable
+        string src = ReadOnlyFile::readTextFile(get_script_dir() + "/../../../../qlib/WebSocketClient.qm");
+        assertEq((), (src =~ x/((?:lock|AutoLock al)\(delivery_mutex\))/g) ?? (), "sections without a reference");
+        assertGt(20, (src =~ x/(Mutex dm_pin = delivery_mutex;\n *AutoLock al\(dm_pin\);)/g).size(), "sections");
+    }
+
+    turnTest() {
+        Program p = getApp("turn");
+        list<string> l = addClients(p, "tu", Limit);
+        list<string> waiting = addClients(p, "tu", 1);
+        rec.hold("tu");
+        foreach string name in (l) {
+            map send(name, $1.toString()), xrange(0, 20);
+        }
+        assertTrue(rec.waitRunning("tu", Limit));
+        send(waiting[0], "w");
+        assertTrue(rec.waitScheduled(waiting[0]));
+        # the time of a turn is over
+        Counter c(1);
+        c.waitForZero(AsyncSocketIo::ApplicationDelivery::MaxTurnTime + 20ms);
+        # from now on each connection is held in its next callback
+        map rec.hold($1), l;
+        rec.release("tu");
+        assertTrue(rec.waitEvents(waiting[0], 1), "the waiting delivery gets a thread");
+        map rec.release($1), l;
+        foreach string name in (l) {
+            assertTrue(rec.waitEvents(name, 20));
+            assertEq((map $1.toString(), xrange(0, 20)), rec.getEvents(name), "the order of a connection");
+        }
+        map p.callFunction("drop", $1), l + waiting;
+    }
+
+    #! Uses up the limit of an application, and checks if a client of another Program gets a message then
+    private checkApart(bool apart, Program a, Program b, string what) {
+        string app = "ap" + ++seq;
+        list<string> la = addClients(a, app, Limit);
+        list<string> lb = addClients(b, app + "b", 1);
+        rec.hold(app);
+        map send($1, "1"), la;
+        assertTrue(rec.waitRunning(app, Limit), what);
+        send(lb[0], "1");
+        assertTrue(rec.waitScheduled(lb[0]), what);
+        if (apart) {
+            assertTrue(rec.waitEvents(lb[0], 1), what);
+        } else {
+            checkHost(what);
+            assertEq((), rec.getEvents(lb[0]), what);
+        }
+        rec.release(app);
+        assertTrue(rec.waitEvents(lb[0], 1), what);
+        assertTrue(rec.waitRunning(app, 0), what);
+        map a.callFunction("drop", $1), la;
+        map b.callFunction("drop", $1), lb;
+    }
+
+    applicationTest() {
+        checkApart(False, getApp("one"), getApp("one"), "two Programs of one domain");
+        checkApart(True, getApp("one"), getApp("two"), "two domains");
+        checkApart(False, getApp(), getApp(), "two sandboxes without a domain");
+        checkApart(True, getApp(), getApp("one"), "a sandbox without a domain, and a domain");
+        checkApart(True, getApp(), getApp(NOTHING, False), "a sandbox and a Program of the host");
+        checkApart(True, getApp("one"), getApp(NOTHING, False), "a domain and a Program of the host");
+    }
+
+    sourceTest() {
+        Program p = getApp("source");
+        list<string> l = addClients(p, "so", Limit);
+        Recorder r = rec;
+        # the source is made in the application, and the host has it make its client
+        object src = p.callFunction("make_source", url, "so-src", sub (string n0, *data msg) {
+            r.message("so", n0, msg);
+        }, sub (string n0) { r.schedule(n0); });
+        src.start();
+        send("so-src", "0");
+        assertTrue(rec.waitEvents("so-src", 1));
+        rec.hold("so");
+        map send($1, "1"), l;
+        assertTrue(rec.waitRunning("so", Limit));
+        send("so-src", "1");
+        assertTrue(rec.waitScheduled("so-src", 2));
+        checkHost("source");
+        assertEq(("0",), rec.getEvents("so-src"), "the client counts for the application of the source");
+        # the host changes the connection: a new client, and the host reconnects a client of the application
+        handler.forget("so-src");
+        src.start();
+        send("so-src", "2");
+        assertTrue(rec.waitScheduled("so-src", 3));
+        checkHost("changed source");
+        assertEq(("0", "<closed>"), rec.getEvents("so-src"), "so does the client made after the change");
+        rec.release("so");
+        assertTrue(rec.waitEvents("so-src", 3));
+        assertEq(("0", "<closed>", "2"), rec.getEvents("so-src"));
+        assertTrue(rec.waitRunning("so", 0));
+
+        handler.forget(l[0]);
+        object client = p.callFunction("get", l[0]);
+        client.reconnect();
+        send(l[0], "again");
+        assertTrue(rec.waitLast(l[0], "again"));
+        assertEq(Limit, rec.getMost("so"), "the limit is kept after a reconnect by the host");
+        remove client;
+        delete src;
+        map p.callFunction("drop", $1), l;
+    }
+
+    sandboxLimitTest() {
+        # one thread more than the application has, so that no delivery thread could count for it
+        Program p = getApp("threads", True, 1);
+        list<string> l = addClients(p, "sl", 4);
+        rec.hold("sl");
+        map send($1, "1"), l;
+        assertTrue(rec.waitRunning("sl", 4), "delivery threads don't count for the sandbox");
+        rec.release("sl");
+        assertTrue(rec.waitRunning("sl", 0));
+
+        # the threads were made for the call of a sandbox that ends
+        Program p1 = getApp("ends");
+        list<string> l1 = addClients(p1, "e1", 1);
+        send(l1[0], "1");
+        assertTrue(rec.waitEvents(l1[0], 1));
+        Program p2 = getApp("ends");
+        list<string> l2 = addClients(p2, "e2", 1);
+        p1.callFunction("drop", l1[0]);
+        p1.getSandboxManager().requestInterrupt();
+        delete p1;
+        send(l2[0], "1");
+        assertTrue(rec.waitEvents(l2[0], 1), "another sandbox of the application still gets messages");
+        map p.callFunction("drop", $1), l;
+        map p2.callFunction("drop", $1), l2;
+    }
+
+    mixedTest() {
+        # a connection for the code of two applications together is refused: its messages could not be delivered
+        list<Program> pl = map getApp("mixed " + $1), (1, 2);
+        list<string> l = addClients(pl[0], "mi", 1);
+        foreach string f in ("get_connect", "get_poll_connect", "get_reconnect") {
+            assertEq("SANDBOX-ISOLATION-ERROR", pl[1].callFunction("call", pl[0].callFunction(f, l[0])), f);
+        }
+        # the client is not changed
+        send(l[0], "after");
+        assertTrue(rec.waitEvents(l[0], 1));
+        assertEq(("after",), rec.getEvents(l[0]));
+        pl[0].callFunction("drop", l[0]);
+    }
+}

@@ -146,6 +146,7 @@ public class FirecrawlScrapeRequestDataType inherits HashDataType {
                 "short_desc": "Custom HTTP headers",
                 "desc": "Custom HTTP headers to send with the scrape request",
                 "type": AutoHashOrNothingType,
+                "sensitive_entries": SensitiveOptionEntries::HttpHeaderEntries,
             },
             "removeBase64Images": {
                 "display_name": "Remove Base64 images",

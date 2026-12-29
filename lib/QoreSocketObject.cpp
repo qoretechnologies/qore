@@ -7929,6 +7929,43 @@ int64_t qore_socket_object_h2_stream_taken(QoreSocketObject* s, int64_t stream_i
 #endif
 }
 
+//! Checks a server's stream with the time of its last data (-1: no more data can come) and wakes the connection
+static QoreValue qore_socket_object_check_stream_idle(QoreSocketObject* s, int64_t empty_time, int64_t last_data_us,
+        int64_t since_us, int64_t idle_us, ExceptionSink* xsink) {
+    HttpClientIdleCheck::Result rv = my_socket_priv::getPriv(*s)->idle_check.check(empty_time,
+        std::max(since_us, last_data_us), idle_us, last_data_us >= 0);
+    if (rv == HttpClientIdleCheck::Result::Unknown) {
+        qore_socket_object_wake_async_controller(s, xsink);
+    }
+    return HttpClientIdleCheck::getValue(rv);
+}
+
+QoreValue qore_socket_object_h2_stream_idle(QoreSocketObject* s, int64_t stream_id, int64_t since_us,
+        int64_t idle_us, ExceptionSink* xsink) {
+    SocketSyncPoll::assertNotOnIoThread("Socket", "isHttp2StreamIdle", xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    // read before the time of the last data (see HttpClientIdleCheck::check())
+    int64_t empty_time = my_socket_priv::getPriv(*s)->idle_check.getEmptyUs();
+    Http2SessionPtr h2 = qore_socket_object_get_h2_session(s);
+    return qore_socket_object_check_stream_idle(s, empty_time,
+        h2 ? h2->streamLastDataUs(static_cast<int32_t>(stream_id)) : -1, since_us, idle_us, xsink);
+}
+
+QoreValue qore_socket_object_quic_stream_idle(QoreSocketObject* s, int64_t session_id, int64_t stream_id,
+        int64_t since_us, int64_t idle_us, ExceptionSink* xsink) {
+    SocketSyncPoll::assertNotOnIoThread("Socket", "isQuicStreamIdle", xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    // read before the time of the last data (see HttpClientIdleCheck::check())
+    int64_t empty_time = my_socket_priv::getPriv(*s)->idle_check.getEmptyUs();
+    std::shared_ptr<QuicSession> session = qore_socket_object_get_quic_session(s, session_id);
+    return qore_socket_object_check_stream_idle(s, empty_time,
+        session ? session->getStreamWebSocketLastDataUs(stream_id) : -1, since_us, idle_us, xsink);
+}
+
 int64_t qore_socket_object_h2_stream_buffered(QoreSocketObject* s, int64_t stream_id, ExceptionSink* xsink) {
     Http2SessionPtr h2 = qore_socket_object_get_h2_session(s);
     if (!h2) {

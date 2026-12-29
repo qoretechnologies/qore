@@ -28,7 +28,7 @@
 
 %requires Logger >= 1.12
 %requires DataProvider >= 3.14
-%requires(reexport) RestClient >= 2.46
+%requires(reexport) RestClient >= 2.50
 %requires HttpServerUtil >= 1.6
 %requires(reexport) HttpClientIo >= 1.42
 %requires(reexport) HttpClientStreamingIo >= 1.3
@@ -48,7 +48,7 @@
 %requires json
 
 module RestClientIo {
-    version = "1.32";
+    version = "1.33";
     desc = "REST client over HTTP/1.1, HTTP/2, and HTTP/3 connections";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -250,6 +250,16 @@ resp = rc.restGet("/api/data");
     @endcode
 
     @section restclientio_relnotes Release Notes
+
+    @subsection restclientio_v1_33 Version 1.33
+    - @ref RestClientIo::RestClientIo::restDoRequestWithResponseLimit()
+      "RestClientIo::restDoRequestWithResponseLimit()" makes the request with
+      @ref RestClientIo::RestClientIo::restDoRequest() "RestClientIo::restDoRequest()", also where a subclass overrides
+      it: a request of an AWS client with a response size limit was sent without a signature
+      (<a href="https://github.com/qoretechnologies/qore/issues/10003">issue 10003</a>)
+    - a request with options of its own that a method of a subclass makes while it prepares another request with
+      options has its options; previously they were ignored
+      (<a href="https://github.com/qoretechnologies/qore/issues/10003">issue 10003</a>)
 
     @subsection restclientio_v1_32 Version 1.32
     - an asynchronous request that fails with an exception whose error code or description is not a string raises it
@@ -1395,10 +1405,10 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
             transient Mutex call_options_lock();
 
             #! Per-thread stack of active per-call options (keyed by thread ID string)
-            transient hash<string, list<*hash<auto>>> active_call_options;
-
-            #! Per-thread count of active requests using the top entry of @ref active_call_options
-            transient hash<string, int> options_in_use;
+            /** \c opts, the options, if any; \c in_use, @ref True while the request that they are for is made; and
+                \c nested, @ref True for the entry of a request without options that is made within another one
+            */
+            transient hash<string, list<hash<auto>>> active_call_options;
         }
 
         private {
@@ -4264,11 +4274,12 @@ rest.restSseStream("GET", "/events", sub (hash<SseMessageInfo> evt) {
         #! Pushes per-call options (or NOTHING to suppress them) for the current thread on this instance
         private:internal pushActiveCallOptions(*hash<auto> call_opts) {
             string tid = gettid().toString();
+            hash<auto> entry = {"opts": call_opts, "in_use": False};
             AutoLock al(call_options_lock);
             if (!active_call_options{tid}) {
-                active_call_options{tid} = (call_opts,);
+                active_call_options{tid} = (entry,);
             } else {
-                push active_call_options{tid}, call_opts;
+                push active_call_options{tid}, entry;
             }
         }
 
@@ -4284,7 +4295,7 @@ rest.restSseStream("GET", "/events", sub (hash<SseMessageInfo> evt) {
         private:internal popActiveCallOptionsIntern() {
             string tid = gettid().toString();
             AutoLock al(call_options_lock);
-            if (*list<*hash<auto>> stack = active_call_options{tid}) {
+            if (*list<hash<auto>> stack = active_call_options{tid}) {
                 if (stack.size() <= 1) {
                     remove active_call_options{tid};
                 } else {
@@ -4295,16 +4306,19 @@ rest.restSseStream("GET", "/events", sub (hash<SseMessageInfo> evt) {
         }
 
         #! Gives the active call options to the first request; any nested request made within it gets none
+        /** A nested request that is made with options of its own has these */
         private bool enterRequestOptions() {
             string tid = gettid().toString();
             AutoLock al(call_options_lock);
             if (!active_call_options{tid}) {
                 return False;
             }
-            if (options_in_use{tid}) {
-                push active_call_options{tid}, NOTHING;
+            int top = active_call_options{tid}.size() - 1;
+            if (active_call_options{tid}[top].in_use) {
+                push active_call_options{tid}, {"opts": NOTHING, "in_use": True, "nested": True};
+            } else {
+                active_call_options{tid}[top].in_use = True;
             }
-            options_in_use{tid} = (options_in_use{tid} ?? 0) + 1;
             return True;
         }
 
@@ -4321,8 +4335,13 @@ rest.restSseStream("GET", "/events", sub (hash<SseMessageInfo> evt) {
             string tid = gettid().toString();
             {
                 AutoLock al(call_options_lock);
-                if (--options_in_use{tid} == 0) {
-                    remove options_in_use{tid};
+                int top = (active_call_options{tid} ?? ()).size() - 1;
+                if (top < 0) {
+                    return;
+                }
+                if (!active_call_options{tid}[top].nested) {
+                    # the options are those of all requests that the call makes one after the other
+                    active_call_options{tid}[top].in_use = False;
                     return;
                 }
             }
@@ -4336,8 +4355,25 @@ rest.restSseStream("GET", "/events", sub (hash<SseMessageInfo> evt) {
             }
             string tid = gettid().toString();
             AutoLock al(call_options_lock);
-            *list<*hash<auto>> stack = active_call_options{tid};
-            return stack ? stack[stack.size() - 1] : NOTHING;
+            *list<hash<auto>> stack = active_call_options{tid};
+            return stack ? stack[stack.size() - 1].opts : NOTHING;
+        }
+
+        #! Returns the options of the call that the current thread makes, if its request has not begun
+        /** A request that is made for another one, as by a method that prepares it, does not have the options of the
+            other one
+
+            @since RestClientIo 1.33
+        */
+        final private *hash<auto> getPendingCallOptions() {
+            string tid = gettid().toString();
+            AutoLock al(call_options_lock);
+            *list<hash<auto>> stack = active_call_options{tid};
+            if (!stack) {
+                return NOTHING;
+            }
+            hash<auto> top = stack[stack.size() - 1];
+            return top.in_use ? NOTHING : top.opts;
         }
 
         #! Sends a request with an explicit target; see RestClient::AbstractRestClient::restDoRequestTarget()
@@ -4626,6 +4662,10 @@ hash<RestResponseInfo> response = future.get();
             received and after its content encoding is decoded, instead of the \c max_response_body_size option of
             the client; the request fails as soon as the limit is exceeded
 
+            The request is made with @ref restDoRequest(), also where a subclass overrides it, so it is prepared and
+            signed as there.  The \c max_response_body_size option in
+            @ref RestClient::RestRequestContext::call_options "RestRequestContext.call_options" has the limit.
+
             @param method HTTP method
             @param path request path
             @param body request body
@@ -4645,6 +4685,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             @endcode
 
             @since RestClientIo 1.0
+            @since RestClientIo 1.33 the request is made with @ref restDoRequest(), also where a subclass overrides it
         */
         hash<RestClient::RestResponseInfo> restDoRequestWithResponseLimit(string method, string path, auto body,
                 int max_response_bytes, *hash<auto> hdr) {
@@ -4652,7 +4693,13 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 throw "RESTCLIENTIO-OPTION-ERROR", sprintf("max_response_bytes must be greater than zero; got %d",
                     max_response_bytes);
             }
-            return restDoRequestIntern(method, path, body, hdr, False, NOTHING, max_response_bytes);
+            # a subclass's own restDoRequest() is called too, as with restDoRequestWithOptions()
+            # (qoretechnologies/qore#10003)
+            hash<auto!> call_opts = {} + getPendingCallOptions();
+            call_opts.max_response_body_size = max_response_bytes;
+            pushActiveCallOptions(call_opts);
+            on_exit popActiveCallOptions();
+            return restDoRequest(method, path, body, hdr);
         }
 
         #! Sends a REST request with a pre-serialized body; skips validator \c processRequest
@@ -5637,6 +5684,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             log(LoggerLevel::DEBUG, "startPollRequest() %s %s%s", method,
                 maskDiagnosticUrl(url), maskDiagnosticPath(path));
 
+            *hash<auto> call_opts = getPendingCallOptions();
             bool entered = enterRequestOptions();
             on_exit leaveRequestOptions(entered);
 
@@ -5644,10 +5692,12 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 ensureRequestToken();
             }
 
-            if (!request_context && getActiveCallOptions()) {
+            if (!request_context && call_opts) {
                 # the request is prepared when the operation is polled, which can be in another thread: the options of
                 # this thread go with the request
-                request_context = resolveRequestTarget(<RestClient::RestRequestTarget>{"path": path}, method);
+                AutoReadLock al(config_lock);
+                request_context = resolveRequestTargetIntern(<RestClient::RestRequestTarget>{"path": path}, method,
+                    call_opts);
             }
 
             Promise p();
@@ -6568,13 +6618,12 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 }
             }
             AutoReadLock al(config_lock);
-            return resolveRequestTargetIntern(target, method);
+            return resolveRequestTargetIntern(target, method, getPendingCallOptions());
         }
 
         #! Caller holds config_lock; resolving never mutates client configuration
         private hash<RestClient::RestRequestContext> resolveRequestTargetIntern(
-                hash<RestClient::RestRequestTarget> target, string method) {
-            *hash<auto> call_opts = getActiveCallOptions();
+                hash<RestClient::RestRequestTarget> target, string method, *hash<auto> call_opts) {
             bool req_pre_encoded = exists call_opts.pre_encoded_urls
                 ? call_opts.pre_encoded_urls
                 : pre_encoded_urls;
@@ -6650,7 +6699,8 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 req_error_passthru = error_passthru;
                 req_allow_any_response = allow_any_response;
                 if (!request_context) {
-                    request_context = resolveRequestTargetIntern(<RestClient::RestRequestTarget>{"path": path}, method);
+                    request_context = resolveRequestTargetIntern(<RestClient::RestRequestTarget>{"path": path}, method,
+                        getActiveCallOptions());
                 }
                 # the request keeps its validator and the base path given with it, also if the client gets another
                 # validator meanwhile

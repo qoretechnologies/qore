@@ -65,6 +65,12 @@ public class HttpAsyncTarget {
         not from the I/O thread. Implementations must be thread-safe, as multiple
         requests may be processed concurrently across different worker threads.
 
+        @note The body of an HTTP/1.x request that was read before the call is in \c info.header_info.body.  A target
+        that reads the body from the socket itself must first take the part that has arrived from
+        \c info.header_info.pending_body (a @ref HttpServer::PendingRequestBody "PendingRequestBody"), if there is one,
+        with its \c take() method, and then read only the rest.  A target must return \c return_to_idle for an
+        HTTP/1.x request only if the whole body has been read: the rest of it would be taken for the next request.
+
         @param info Connection and request information (see @ref HttpConnectionInfo)
         @return Instructions for connection handling (see @ref HttpRequestResultInfo):
             - \c close: \c True to close connection after response
@@ -203,6 +209,10 @@ public class HttpAsyncTarget {
         Long-running handlers will block the async callback dispatcher worker and
         delay other controller callbacks assigned to that worker.
 
+        The body of an HTTP/1.x request has not been read then.  If a result is returned for a request with a body, the
+        connection is closed after the response, also with \c return_to_idle, as the body would be taken for the next
+        request.
+
         @param info connection and request information
         @return result hash if handled inline, or @ref nothing to dispatch to thread pool
     */
@@ -221,6 +231,10 @@ public class HttpAsyncTarget {
         submission fails, when @ref saveDispatchContext() raises an exception on the handler-pool thread that is
         to run the request (an HTTP/1.1 request), or when the controller was deleted before the request's task ran
         (a handler pool that outlived its controller).
+
+        The body of an HTTP/1.x request may not have been read yet: a chunked or a large one, or one for which there is
+        no room.  If a result is returned for such a request, the connection is closed after the response, also with
+        \c return_to_idle, as the rest of the body would be taken for the next request.
 
         @warning This callback must be fast and non-blocking because it runs on an async callback dispatcher
         worker.
