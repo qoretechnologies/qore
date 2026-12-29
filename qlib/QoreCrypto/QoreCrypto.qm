@@ -27,7 +27,7 @@
 %modern
 
 module QoreCrypto {
-    version = "1.1.2";
+    version = "1.2";
     desc = "user module providing generic envelope encryption helpers";
     author = "Qore Technologies, s.r.o.";
     url = "http://qore.org";
@@ -107,10 +107,17 @@ string plaintext = cipher.decryptToString(
 
     The result of a calculation with floats or numbers can differ in its last
     digits from the value that is displayed or stored: <tt>0.1 + 0.2</tt> is not
-    \c 0.3, and <tt>1.1n * 3n</tt> is not \c 3.3n.  Use a value that is
-    stored in a database column in the form that the column has, as it is read
-    back: round a calculated amount to the digits of the column, and a date to
-    its fraction of a second.
+    \c 0.3, <tt>1.1n * 3n</tt> is not \c 3.3n, and an amount made from cents by a
+    division, such as <tt>7 / 100n</tt>, is not \c 0.07n.  An envelope that was
+    made with <tt>cents / 100n</tt> can therefore not be decrypted with the amount
+    that is read from the database.  Use a value that is stored in a database
+    column in the form that the column has, as it is read back: round a
+    calculated amount to the digits of the column, for example
+    <tt>round(cents / 100n, 2)</tt>, and a date to its fraction of a second.
+
+    A date from a column without a time zone is read in the time zone of the
+    process: the same row that is read in another time zone gives another instant,
+    and therefore another value.
 
     @subsection qorecrypto_aad_stability AAD Field Stability
 
@@ -219,12 +226,13 @@ string plaintext = cipher.decryptToString(
 
     @section qorecrypto_relnotes QoreCrypto Module Release Notes
 
-    @subsection qorecrypto_1_1_2 QoreCrypto Module Version 1.1.2
+    @subsection qorecrypto_1_2 QoreCrypto Module Version 1.2
     - dates, floats, numbers and strings in other encodings are canonicalized by their exact value (see
       @ref qorecrypto_aad_values): an envelope that was made with an earlier version and has a date in its AAD, a
       negative zero as a float, a float or a number with more digits than its short text shows, or a string that is not
       valid in its encoding or has another size in UTF-8, cannot be decrypted, and a blind index of such a value must be
-      calculated again
+      calculated again; a calculated amount such as <tt>cents / 100n</tt> must be rounded to the digits that are stored,
+      as in <tt>round(cents / 100n, 2)</tt>
 
     @subsection qorecrypto_1_1_1 QoreCrypto Module Version 1.1.1
     - the internal cleanup that takes a lock also completes in a thread that is canceled

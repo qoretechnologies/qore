@@ -778,6 +778,9 @@ public class EnvelopeCipher {
     }
 
     #! Returns the instant of an absolute date in UTC, or the duration of a relative date
+    /** Relative dates that are equal can have different texts on purpose: \c 1M and \c 31D are equal for the \c ==
+        operator, but a month is not a number of days.
+    */
     private static string canonicalDate(date val) {
         if (val.relative()) {
             hash<DateTimeInfo> info = val.info();
