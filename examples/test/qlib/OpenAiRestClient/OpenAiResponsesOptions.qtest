@@ -50,6 +50,7 @@ class OpenAiResponsesOptionsTest inherits QUnit::Test {
         addTestCase("only the selected format controls strict projection", \strictTest());
         addTestCase("validate the selected reasoning effort", \effortTest());
         addTestCase("a request without a model has the default model's options", \defaultModelTest());
+        addTestCase("models that need the Responses API without reasoning", \responsesModelTest());
         set_return_value(main());
     }
 
@@ -127,6 +128,47 @@ class OpenAiResponsesOptionsTest inherits QUnit::Test {
         assertEq("high", ctx.wire.body.reasoning.effort);
         assertThrows("LLM-CONFIG-ERROR", \responses.prepare(), ({"messages": (), "model": "gpt-5-pro",
             "reasoning_effort": "high", "reasoning": {"effort": "none"}},));
+    }
+
+    #! Returns the options of a request that turns reasoning off
+    private static hash<QoreLlmUtils::LlmRequestOptions> getModelWithoutReasoning(string model) {
+        return <QoreLlmUtils::LlmRequestOptions>{"model": model, "disable_reasoning": True};
+    }
+
+    responsesModelTest() {
+        list<hash<QoreLlmUtils::ToolDefinition>> tools = (<QoreLlmUtils::ToolDefinition>{
+            "name": "get_time",
+            "description": "Returns the time",
+            "parameters": {"type": "object", "properties": {}},
+        },);
+        ResponsesOptionsProbe openai("auto", "https://api.openai.com");
+        foreach string model in (("gpt-5.3-codex", "gpt-5.1-codex", "gpt-5.1-codex-max", "gpt-5.1-codex-mini",
+                "gpt-6.1-terra", "models/GPT-6.1-terra", "gpt-6.1-terra-2026-11-05")) {
+            foreach *list<hash<QoreLlmUtils::ToolDefinition>> t in ((NOTHING, tools)) {
+                hash<auto> wire = openai.chatRequest(getModelWithoutReasoning(model), t);
+                assertTrue(wire.responses, model);
+                assertEq("/v1/responses", wire.target.path, model);
+                assertEq("none", wire.body.reasoning.effort, model);
+                assertFalse(wire.body.hasKey("reasoning_effort"), model);
+                assertEq(500, wire.body.max_output_tokens, model);
+                assertEq(t ? 1 : 0, wire.body.tools.lsize(), model);
+            }
+        }
+        # the others use Chat Completions then, as before
+        foreach string model in (("gpt-5.4", "gpt-5.6-terra", "gpt-6-luna", "gpt-6-sol")) {
+            hash<auto> wire = openai.chatRequest(getModelWithoutReasoning(model), tools);
+            assertFalse(wire.responses, model);
+            assertEq("none", wire.body.reasoning_effort, model);
+        }
+        # a caller that names the API gets it, and another server is not OpenAI's
+        assertFalse((new ResponsesOptionsProbe("chat_completions", "https://api.openai.com"))
+            .chatRequest(getModelWithoutReasoning("gpt-5.3-codex"), tools).responses);
+        assertFalse((new ResponsesOptionsProbe("auto"))
+            .chatRequest(getModelWithoutReasoning("gpt-6.1-terra"), tools).responses);
+        # a model that cannot turn reasoning off keeps its lowest effort
+        hash<auto> wire = openai.chatRequest(getModelWithoutReasoning("gpt-5-codex"), tools);
+        assertTrue(wire.responses);
+        assertEq("low", wire.body.reasoning.effort);
     }
 
     defaultModelTest() {
