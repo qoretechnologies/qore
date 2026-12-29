@@ -76,14 +76,8 @@ public class StripeBaseEventDataProvider inherits AbstractDataProvider, DataProv
         #! The REST client used for API calls
         *StripeRestClient::StripeRestClientIo rest;
 
-        #! Webhook info returned from DataProviderWebhook::createWebhook()
-        *hash<auto> webhook_info;
-
-        #! The ID of the webhook endpoint created in Stripe
-        *string endpoint_id;
-
-        #! The signing secret Stripe returned when the endpoint was created
-        *string webhook_secret;
+        #! The webhook, and if the trigger is started
+        DataProvider::WebhookTriggerState state();
     }
 
     #! Creates the object with a REST client
@@ -93,7 +87,8 @@ public class StripeBaseEventDataProvider inherits AbstractDataProvider, DataProv
 
     #! Stops observing and deletes the object
     destructor() {
-        stopEventsIntern();
+        # it cannot be started again while the webhook is deleted
+        stopEventsIntern(True);
     }
 
     #! Returns the data provider name
@@ -114,14 +109,31 @@ public class StripeBaseEventDataProvider inherits AbstractDataProvider, DataProv
 
     #! Called when all observers have been added to the object
     observersReady() {
-        webhook_info = DataProvider::DataProviderWebhook::createWebhook({
+        # the trigger can be deleted during its start, which stops it; its members are gone then
+        DataProvider::WebhookTriggerState started = state;
+        if (!rest) {
+            throw "STRIPE-WEBHOOK-ERROR", sprintf("cannot register a webhook endpoint for %y: no REST client is "
+                "available", getStripeEventType());
+        }
+        StripeWebhooks webhooks(rest, getLogger());
+        hash<auto> body = {
+            # Stripe takes form-encoded values, in which each value of a list has a key of its own
+            "enabled_events[0]": getStripeEventType(),
+            "api_version": StripeSchema::Provenance.api_version,
+            "description": sprintf("%s %s", StripeDataProvider::AppName, getEventId()),
+        };
+        # Stripe gives the secret in its answer; a delivery that comes before that cannot be verified
+        *string secret;
+        started.startWebhook({
             "method": "POST",
-            "callback": \handleWebhookEvent(),
             "signature_headers": (SignatureHeader,),
-        });
-        registerStripeEndpoint(webhook_info.url);
-        log(LoggerLevel::INFO, "%s: webhook endpoint created at %y for Stripe event %y", self.className(),
-            DataProviderWebhook::getMaskedUrl(webhook_info.url), getStripeEventType());
+        }, sub (auto request) { handleWebhookEvent(request, secret); },
+            DataProvider::WebhookDelivery::getClientCredentials(rest),
+            string sub (string url) {
+                hash<auto> webhook = webhooks.registerWebhook(url, body, started);
+                secret = webhook.secret;
+                return webhook.id;
+            }, \webhooks.deleteWebhook(), getLogger(), self.className());
     }
 
     #! Called to stop generating events
@@ -184,54 +196,27 @@ public class StripeBaseEventDataProvider inherits AbstractDataProvider, DataProv
         };
     }
 
-    #! Creates the webhook endpoint in Stripe
-    /** Pinned to the API version the actions are generated from, so that event payloads are formatted to
-        the release this module documents rather than to whatever the account currently defaults to.
-    */
-    private registerStripeEndpoint(string url) {
-        if (!rest) {
-            throw "STRIPE-WEBHOOK-ERROR", sprintf("cannot register a webhook endpoint for %y: no REST client "
-                "is available", getStripeEventType());
-        }
-        on_error rethrow $1.err, sprintf("%s (while registering a Stripe webhook endpoint for %y)", $1.desc,
-            getStripeEventType());
-        hash<auto> resp = rest.restPost(WebhookEndpointPath, {
-            "url": url,
-            "enabled_events": (getStripeEventType(),),
-            "api_version": StripeSchema::Provenance.api_version,
-            "description": sprintf("%s %s", StripeDataProvider::AppName, getEventId()),
-        });
-        endpoint_id = resp.body.id;
-        webhook_secret = resp.body.secret;
-        if (!webhook_secret.val()) {
-            # without the signing secret nothing that arrives can be verified, and an endpoint that cannot
-            # verify is worse than no endpoint at all
-            throw "STRIPE-WEBHOOK-ERROR", sprintf("Stripe returned no signing secret for webhook endpoint "
-                "%y; deliveries could not be verified", endpoint_id);
-        }
-    }
-
     #! Stops the webhook and removes the endpoint from Stripe
-    private stopEventsIntern() {
-        if (endpoint_id.val() && rest) {
-            try {
-                rest.restDel(WebhookEndpointPath + "/" + endpoint_id);
-            } catch (hash<ExceptionInfo> ex) {
-                log(LoggerLevel::WARN, "%s: could not delete Stripe webhook endpoint %y: %s", self.className(),
-                    endpoint_id, http_get_masked_exception_string(ex));
-            }
-            remove endpoint_id;
-        }
-        remove webhook_secret;
-        if (webhook_info) {
-            DataProvider::DataProviderWebhook::deleteWebhook(webhook_info);
-            remove webhook_info;
-        }
+    /** @param last if @ref True, the trigger cannot be started again
+    */
+    private stopEventsIntern(bool last = False) {
+        # another thread can delete the trigger at any time, so all that is needed is read first; nothing that can fail
+        # comes before the stop, which deletes the webhook of the infrastructure also if the client is gone
+        DataProvider::WebhookTriggerState stopping = state;
+        auto client = rest;
+        string trigger_name = self.className();
+        *LoggerInterface webhook_logger = getLogger();
+        stopping.stopWebhook(sub (string id) {
+            new StripeWebhooks(client, webhook_logger).deleteWebhook(id);
+        }, last, webhook_logger, trigger_name);
     }
 
     #! Handles an incoming webhook delivery
-    private handleWebhookEvent(hash<auto> request) {
-        *hash<auto> event = verifyAndParse(request);
+    /** @param request the argument of the callback of the webhook
+        @param secret the secret that Stripe signs the deliveries of the webhook with, if it is known already
+    */
+    private handleWebhookEvent(auto request, *string secret) {
+        *hash<auto> event = verifyAndParse(request, secret);
         if (!event) {
             return;
         }
@@ -247,8 +232,8 @@ public class StripeBaseEventDataProvider inherits AbstractDataProvider, DataProv
     }
 
     #! Verifies a delivery's signature and returns the parsed event, or nothing if it must be dropped
-    private *hash<auto> verifyAndParse(hash<auto> request) {
-        if (!webhook_secret.val()) {
+    private *hash<auto> verifyAndParse(auto request, *string secret) {
+        if (!secret.val()) {
             log(LoggerLevel::ERROR, "%s: dropping a delivery received before the webhook endpoint was "
                 "registered; it cannot be verified", self.className());
             return;
@@ -256,7 +241,7 @@ public class StripeBaseEventDataProvider inherits AbstractDataProvider, DataProv
 
         # the signature covers the exact bytes Stripe sent, so a body that has already been parsed cannot
         # be verified: re-serializing it produces different bytes
-        *data body = getRawBody(request);
+        *data body = request.typeCode() == NT_HASH ? DataProvider::WebhookDelivery::getRawBody(request) : NOTHING;
         if (!exists body) {
             log(LoggerLevel::ERROR, "%s: dropping a delivery whose raw body is not available; the signature "
                 "covers the bytes as sent and cannot be checked against a re-serialized body",
@@ -264,9 +249,9 @@ public class StripeBaseEventDataProvider inherits AbstractDataProvider, DataProv
             return;
         }
 
-        *string sig_header = getSignatureHeader(request);
+        *string sig_header = DataProvider::WebhookDelivery::getHeader(request, SignatureHeader);
         if (!sig_header.val()) {
-            log(LoggerLevel::ERROR, "%s: dropping a delivery with no %s header", self.className(),
+            log(LoggerLevel::ERROR, "%s: dropping a delivery without one %s header", self.className(),
                 SignatureHeader);
             return;
         }
@@ -283,9 +268,9 @@ public class StripeBaseEventDataProvider inherits AbstractDataProvider, DataProv
 
         date signed_at = gmtime(timestamp.toInt());
         if (!DataProvider::WebhookSignature::verify(<DataProvider::WebhookSignatureInfo>{
-            "secret": webhook_secret,
+            "secret": secret,
             # Stripe signs the timestamp and the body joined with a "."
-            "payload": timestamp + "." + body.toString(),
+            "payload": binary(timestamp + ".") + binary(body),
             "signatures": signatures,
             "timestamp": signed_at,
             "tolerance": ReplayTolerance,
@@ -295,48 +280,12 @@ public class StripeBaseEventDataProvider inherits AbstractDataProvider, DataProv
             return;
         }
 
-        auto parsed;
-        try {
-            parsed = parse_json(body.toString(), json_peer_parse_options());
-        } catch (hash<ExceptionInfo> ex) {
-            # only a body that is not valid is dropped: a cancelled thread, for example, stops here
-            if (ex.err !~ /^(JSON-PARSE-ERROR|INVALID-ENCODING)$/) {
-                rethrow;
-            }
-            log(LoggerLevel::ERROR, "%s: dropping a delivery whose body cannot be read: %s", self.className(),
-                log_get_masked_exception_summary(ex));
-            return;
+        string refusal;
+        *hash<auto> event = DataProvider::WebhookDelivery::getCheckedJson(request, \refusal);
+        if (!event) {
+            log(LoggerLevel::ERROR, "%s: dropping a delivery: %s", self.className(), refusal);
         }
-        if (parsed.typeCode() != NT_HASH) {
-            log(LoggerLevel::ERROR, "%s: dropping a delivery whose body is not a JSON object (type %y)",
-                self.className(), parsed.type());
-            return;
-        }
-        return parsed;
-    }
-
-    #! Returns the raw body bytes of a delivery, if available
-    private *data getRawBody(hash<auto> request) {
-        # the webhook infrastructure may present the unparsed body under either name; a body that arrives
-        # already parsed is deliberately not accepted here
-        foreach string key in (("body_raw", "body-raw", "raw_body", "body")) {
-            auto value = request{key};
-            switch (value.typeCode()) {
-                case NT_STRING:
-                case NT_BINARY:
-                    return value;
-            }
-        }
-    }
-
-    #! Returns the signature header of a delivery, if present
-    private *string getSignatureHeader(hash<auto> request) {
-        *hash<auto> hdr = request.hdr ?? request.headers;
-        foreach hash<auto> i in (hdr.pairIterator()) {
-            if (i.key.lwr() == SignatureHeader) {
-                return i.value.toString();
-            }
-        }
+        return event;
     }
 
     #! Sets the logger of the data provider and of its REST client
@@ -350,6 +299,74 @@ public class StripeBaseEventDataProvider inherits AbstractDataProvider, DataProv
     */
     setLogger(*LoggerInterface logger) {
         Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (rest,));
+    }
+}
+
+#! Registers and deletes the webhook endpoint of a trigger at Stripe
+/** This is not done by the trigger itself, as the trigger can be deleted while its start still registers the webhook
+*/
+class StripeWebhooks {
+    private:internal {
+        #! The REST client
+        StripeRestClient::StripeRestClientIo rest;
+
+        #! The logger of the trigger
+        *LoggerInterface logger;
+    }
+
+    #! Creates the object
+    constructor(StripeRestClient::StripeRestClientIo rest, *LoggerInterface logger) {
+        self.rest = rest;
+        self.logger = logger;
+    }
+
+    #! Registers a webhook endpoint
+    /** @param url the address of the webhook
+        @param body the other values of the request
+        @param state the state of the trigger
+
+        @return \c id, the ID at Stripe, and \c secret, the secret that Stripe signs the deliveries with
+
+        @throw STRIPE-WEBHOOK-ERROR Stripe gave no secret, so deliveries could not be verified; what was registered is
+        deleted again
+    */
+    hash<auto> registerWebhook(string url, hash<auto> body, DataProvider::WebhookTriggerState state) {
+        auto answer = rest.restPost(StripeBaseEventDataProvider::WebhookEndpointPath, body + {"url": url}).body;
+        string id = DataProvider::WebhookDelivery::getRegistrationId(answer);
+        auto secret = answer.secret;
+        if (secret.typeCode() != NT_STRING || !secret.val()) {
+            # what cannot verify is worse than no webhook endpoint at all; if this thread is stopped
+            # here, the state of the trigger keeps the ID for the next stop
+            bool deleted = False;
+            state.unregisterWebhook(sub (string left) { deleted = deleteWebhook(left); }, id, logger,
+                "StripeBaseEventDataProvider");
+            throw "STRIPE-WEBHOOK-ERROR", sprintf("Stripe returned no signing secret for the "
+                "webhook endpoint %s; deliveries could not be verified%s",
+                DataProvider::WebhookTriggerState::getShownRegistration(id), deleted
+                    ? "" : "; it may be left at Stripe: delete it in its settings if it is there");
+        }
+        # raises nothing, as the ID must reach the state of the trigger
+        DataProvider::WebhookDelivery::logRegistration(logger, "StripeBaseEventDataProvider", url, id,
+            body.description);
+        return {"id": id, "secret": secret};
+    }
+
+    #! Deletes a webhook endpoint; an error of the service is only logged
+    /** @param id the ID at Stripe
+
+        @return @ref True if Stripe deleted it, or does not have it any more
+    */
+    bool deleteWebhook(string id) {
+        try {
+            rest.restDel(StripeBaseEventDataProvider::WebhookEndpointPath + "/" + encode_url(id, True));
+            return True;
+        } catch (hash<ExceptionInfo> ex) {
+            if (DataProvider::WebhookDelivery::isStop(ex)) {
+                # the state of the trigger keeps the webhook for the next stop
+                rethrow;
+            }
+            return DataProvider::WebhookDelivery::logDeletionError(logger, "StripeBaseEventDataProvider", id, ex);
+        }
     }
 }
 }

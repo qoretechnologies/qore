@@ -11,6 +11,8 @@
 %requires HttpServerUtil
 %requires CustomerIoRestClient
 %requires CustomerIoDataProvider
+%requires EasyPostRestClient
+%requires EasyPostDataProvider
 %requires GitHubRestClient
 %requires GitHubDataProvider
 %requires InstantlyRestClient
@@ -19,11 +21,16 @@
 %requires LemlistDataProvider
 %requires LinearRestClient
 %requires LinearDataProvider
+%requires PaddleRestClient
+%requires PaddleDataProvider
 %requires ShipStationRestClient
 %requires ShipStationDataProvider
+%requires StripeRestClient
+%requires StripeDataProvider
 %requires WooCommerceRestClient
 %requires WooCommerceDataProvider
 %requires Logger
+%requires Mime
 %requires json
 
 %exec-class WebhookRegistrationIdTest
@@ -81,11 +88,13 @@ class ApiHandler inherits AbstractHttpRequestHandler {
         bool repeat_login;
         #! the number of the registrations
         int registered = 0;
+        #! True if the answer to a registration has no secret
+        bool no_secret;
         #! called while a registration is processed
         *code on_register;
         #! the status of the answer to a deletion, if it is refused
         *int delete_status;
-        #! called while a webhook is deleted
+        #! called while a webhook is deleted; the status of the answer, if the deletion is refused, can be returned
         *code on_delete;
         #! the ID of each webhook that was deleted, as it is in the request
         list<string> deleted = ();
@@ -95,8 +104,10 @@ class ApiHandler inherits AbstractHttpRequestHandler {
         if (hdr.method == "POST" && (*code call = remove on_register)) {
             call();
         }
+        # the status is read before another thread can change it
+        *int status = delete_status;
         if (hdr.method == "DELETE" && (*code call = remove on_delete)) {
-            call();
+            status = call() ?? delete_status;
         }
         if (refuse) {
             if (plain) {
@@ -116,14 +127,16 @@ class ApiHandler inherits AbstractHttpRequestHandler {
             }
             hash<HttpResponseInfo> reply = makeReply({"message": "the service says no", "errors": (
                 {"message": text},
-                sprintf("%y", parse_json(text)),
+                sprintf("%y", hdr."content-type" =~ /form-urlencoded/
+                    ? mime_parse_form_urlencoded_string(text)
+                    : parse_json(text)),
             )});
             reply.code = 400;
             return reply;
         }
-        if (hdr.method == "DELETE" && delete_status) {
+        if (hdr.method == "DELETE" && status) {
             hash<HttpResponseInfo> reply = makeReply({"message": "the service says no"});
-            reply.code = delete_status;
+            reply.code = status;
             return reply;
         }
         if (hdr.method == "DELETE") {
@@ -147,7 +160,19 @@ class ApiHandler inherits AbstractHttpRequestHandler {
             return makeReply({"data": {"webhookCreate": {"success": True, "webhook": {"id": id}}}});
         }
         ++registered;
-        return exists answer ? makeTextReply(answer) : makeReply({"id": id});
+        if (exists answer) {
+            return makeTextReply(answer);
+        }
+        # some services make the secret themselves
+        if (no_secret) {
+            return makeReply(hdr.path =~ /notification-settings/ ? {"data": {"id": id}} : {"id": id});
+        }
+        if (hdr.path =~ /webhook_endpoints/) {
+            return makeReply({"id": id, "secret": "whsec_invented"});
+        }
+        return makeReply(hdr.path =~ /notification-settings/
+            ? {"data": {"id": id, "endpoint_secret_key": "pdl_invented"}}
+            : {"id": id});
     }
 
     private hash<HttpResponseInfo> makeReply(hash<auto> body) {
@@ -156,6 +181,26 @@ class ApiHandler inherits AbstractHttpRequestHandler {
 
     private hash<HttpResponseInfo> makeTextReply(string body) {
         return <HttpResponseInfo>{"code": 200, "hdr": {"Content-Type": MimeTypeJson}, "body": body};
+    }
+}
+
+#! A client that loses the answer to a request
+class LostAnswerClient inherits EasyPostRestClient::EasyPostRestClientIo {
+    public {
+        #! the number of POST requests
+        int posts = 0;
+    }
+    private {
+        string err;
+    }
+
+    constructor(string err, string url) : EasyPostRestClientIo({"apikey": "invented-key", "url": url}) {
+        self.err = err;
+    }
+
+    hash<RestClient::RestResponseInfo> restPost(string path, auto body, *hash<auto> hdr) {
+        ++posts;
+        throw err, "the answer is lost";
     }
 }
 
@@ -223,7 +268,8 @@ class GatedShipStationTrigger inherits ShipStationDataProvider::ShipStationOrder
 #! A trigger can delete its webhook whatever form its ID has
 class WebhookRegistrationIdTest inherits QUnit::Test {
     private {
-        const Services = ("Customer.io", "GitHub", "Instantly", "Lemlist", "Linear", "ShipStation", "WooCommerce");
+        const Services = ("Customer.io", "EasyPost", "GitHub", "Instantly", "Lemlist", "Linear", "Paddle",
+            "ShipStation", "Stripe", "WooCommerce");
 
         #! The address of the webhook, which knows who may deliver
         const Address = "https://hooks.example.invalid/7f3a9c-random-part";
@@ -300,6 +346,11 @@ class WebhookRegistrationIdTest inherits QUnit::Test {
             addTestCase(service + ": a trigger that is deleted while it is stopped", \deletedDuringEndTest(),
                 (service,));
         }
+        foreach string service in (("Paddle", "Stripe")) {
+            addTestCase(service + ": a registration without a secret", \noSecretTest(), (service,));
+            addTestCase(service + ": a delivery before the secret is known", \earlyDeliveryTest(), (service,));
+        }
+        addTestCase("EasyPost: a registration whose answer is lost", \lostAnswerTest());
         addTestCase("ShipStation: a stop and another start during the start", \restartTest());
         addTestCase("ShipStation: the infrastructure makes no webhook", \noWebhookTest());
         addTestCase("ShipStation: a trigger that is deleted during its stop", \deletedDuringStopTest());
@@ -332,6 +383,12 @@ class WebhookRegistrationIdTest inherits QUnit::Test {
         switch (service) {
             case "Customer.io":
                 return new CustomerIoDataProvider::CustomerIoEmailSentEventDataProvider(client);
+            case "EasyPost":
+                return new EasyPostDataProvider::EasyPostWatchTrackerCreatedEventDataProvider(client);
+            case "Paddle":
+                return new PaddleDataProvider::PaddleTransactionCompletedEventDataProvider(client);
+            case "Stripe":
+                return new StripeDataProvider::StripeChargeSucceededEventDataProvider(client);
             case "GitHub":
                 return new GitHubDataProvider::GitHubNewIssueDataProvider(client, {"owner": "o", "repo": "r"});
             case "Instantly":
@@ -352,6 +409,12 @@ class WebhookRegistrationIdTest inherits QUnit::Test {
         switch (service) {
             case "Customer.io":
                 return new CustomerIoRestClient::CustomerIoRestClientIo({"app_api_key": login + "-key", "url": url});
+            case "EasyPost":
+                return new EasyPostRestClient::EasyPostRestClientIo({"apikey": login + "-key", "url": url});
+            case "Paddle":
+                return new PaddleRestClient::PaddleRestClientIo({"token": login + "-key", "url": url});
+            case "Stripe":
+                return new StripeRestClient::StripeRestClientIo({"api_key": login + "-key", "url": url});
             case "GitHub":
                 return new GitHubRestClient::GitHubRestClientIo({"token": login + "-key", "url": url});
             case "Instantly":
@@ -400,6 +463,132 @@ class WebhookRegistrationIdTest inherits QUnit::Test {
             trigger.stopEvents();
             assertEq((row.path,), map $1.upr() == row.path.upr() ? row.path : $1, api.deleted);
             assertEq(0, webhooks);
+        }
+    }
+
+    #! A webhook whose deliveries could not be verified is deleted, if not at once, then by the next stop
+    noSecretTest(string service) {
+        api.no_secret = True;
+        on_exit api.no_secret = False;
+        string err = service.upr() + "-WEBHOOK-ERROR";
+
+        # deleted at once
+        api.id = 81;
+        api.deleted = ();
+        object trigger = makeTrigger(service);
+        assertThrows(err, "no signing secret for the [a-z ]+ 81; deliveries could not be verified$",
+            \trigger.observersReady());
+        assertEq(("81",), api.deleted);
+        assertEq(0, webhooks);
+        # nothing is left
+        delete trigger;
+        assertEq(("81",), api.deleted);
+
+        # refused: the error says it, also without a logger
+        api.deleted = ();
+        api.delete_status = 503;
+        {
+            on_exit remove api.delete_status;
+            trigger = makeTrigger(service);
+            assertThrows(err, " 81; deliveries could not be verified; it may be left at " + service,
+                \trigger.observersReady());
+            assertEq((), api.deleted);
+            assertEq(0, webhooks);
+            delete trigger;
+        }
+
+        # it is gone already
+        api.delete_status = 404;
+        {
+            on_exit remove api.delete_status;
+            trigger = makeTrigger(service);
+            assertThrows(err, " 81; deliveries could not be verified$", \trigger.observersReady());
+            assertEq(0, webhooks);
+            delete trigger;
+        }
+
+        # the thread is cancelled during the deletion
+        foreach bool destroy in ((False, True)) {
+            api.deleted = ();
+            trigger = makeTrigger(service);
+            Queue go();
+            Queue result();
+            Counter done(1);
+            int tid = background sub () {
+                on_exit done.dec();
+                go.get(60s);
+                hash<auto> rv = {};
+                try {
+                    trigger.observersReady();
+                } catch (hash<ExceptionInfo> ex) {
+                    rv.err = ex.err;
+                    rv.desc = ex.desc;
+                }
+                clear_thread_cancel();
+                result.push(rv);
+            }();
+            # the service refuses this deletion, as its client does not wait for the answer
+            api.on_delete = *int sub () {
+                cancel_thread(tid, "test");
+                done.waitForZero(60s);
+                return 503;
+            };
+            go.push(True);
+            hash<auto> rv = result.get(60s);
+            assertEq(0, done.waitForZero(60s));
+            assertEq("THREAD-CANCELLED", rv.err);
+            assertRegex("a webhook may be left at the service", rv.desc);
+            assertEq((), api.deleted);
+            if (!destroy) {
+                trigger.stopEvents();
+                assertEq(("81",), api.deleted);
+                assertEq(0, webhooks);
+            }
+            delete trigger;
+            assertEq(("81",), api.deleted);
+            assertEq(0, webhooks);
+        }
+    }
+
+    #! A delivery that comes before the answer to the registration cannot be verified
+    earlyDeliveryTest(string service) {
+        LogAppender appender();
+        Logger logger("test", LoggerLevel::getLevelInfo());
+        logger.addAppender(appender);
+        api.id = 82;
+        object trigger = makeTrigger(service);
+        cast<AbstractDataProvider>(trigger).setLogger(logger);
+        api.on_register = sub () {
+            callback({"hdr": {service.lwr() + "-signature": "t=1,v1=00"}, "body": "{}"});
+        };
+        trigger.observersReady();
+        assertNothing(api.on_register);
+        assertRegex("dropping a delivery received before the", appender.text);
+        # the same delivery is refused for its signature now
+        appender.text = "";
+        callback({"hdr": {service.lwr() + "-signature": "t=1,v1=00"}, "body": "{}"});
+        assertRegex("dropping a delivery whose", appender.text);
+        trigger.stopEvents();
+        assertEq(0, webhooks);
+    }
+
+    #! EasyPost can have made the webhook, so the request is not made again, and the error says that it may be left
+    lostAnswerTest() {
+        foreach string err in ((keys EasyPostDataProvider::EasyPostDataProviderBase::RetrySet)) {
+            LostAnswerClient client(err, url);
+            object trigger = makeTrigger("EasyPost", client);
+            hash<ExceptionInfo> error;
+            try {
+                trigger.observersReady();
+                fail("no exception");
+            } catch (hash<ExceptionInfo> ex) {
+                error = ex;
+            }
+            assertEq(err, error.err);
+            assertRegex("a webhook may be left at the service", error.desc, err);
+            assertEq(1, client.posts, err);
+            assertEq(0, webhooks, err);
+            delete trigger;
         }
     }
 
@@ -465,7 +654,11 @@ class WebhookRegistrationIdTest inherits QUnit::Test {
         } catch (hash<ExceptionInfo> ex) {
             assertEq(1, (ex.desc =~ x/(the service says no)/g).size(), ex.desc);
             # the first text of Linear's request is longer than what is given
-            assertRegex(service == "Linear" ? "\\.\\.\\.$" : "<masked>.*<masked>", ex.desc);
+            # and the form-encoded one of Stripe has the address in another form
+            assertRegex({
+                "Linear": "\\.\\.\\.$",
+                "Stripe": "text left out.*<masked>",
+            }{service} ?? "<masked>.*<masked>", ex.desc);
             string text = sprintf("%s %y", ex.desc, ex.arg);
             assertEq(-1, text.find("7f3a9c"), text);
             assertFalse(text =~ /[0-9a-f]{32}/, text);
@@ -606,7 +799,7 @@ class WebhookRegistrationIdTest inherits QUnit::Test {
             logger.addAppender(appender);
             api.id = 63;
             DelayedObservable trigger = makeTrigger(service);
-            trigger.setLogger(logger);
+            cast<AbstractDataProvider>(trigger).setLogger(logger);
             trigger.observersReady();
             appender.text = "";
             api.delete_status = status;

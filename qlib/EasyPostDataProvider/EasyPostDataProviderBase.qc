@@ -183,7 +183,28 @@ public class EasyPostDataProviderBase inherits DataProvider::AbstractDataProvide
     }
 
     #! Makes a REST request and returns the JSON body
+    /** @throw EASYPOST-API-ERROR the request failed; what stops the calling code (a cancellation of the thread or a
+        reached limit of a sandbox, for example) is raised as it is
+    */
     private auto doRestRequest(string method, string path, auto body = NOTHING) {
+        try {
+            return doRestRequestIntern(method, path, body);
+        } catch (hash<ExceptionInfo> ex) {
+            if (DataProvider::WebhookDelivery::isStop(ex)) {
+                rethrow;
+            }
+            throw "EASYPOST-API-ERROR", buildApiErrorDesc(ex, path), buildApiErrorArg(ex, path);
+        }
+    }
+
+    #! Makes a REST request, again if it makes sense, and returns the JSON body; errors are those of the REST client
+    /** @param method the HTTP method
+        @param path the path of the request
+        @param body the body of the request
+        @param resend if @ref False, the request is not made again after a transport error: EasyPost can have processed
+        it, so that a second one would create a second object
+    */
+    private auto doRestRequestIntern(string method, string path, auto body = NOTHING, bool resend = True) {
         int retries = 0;
         while (True) {
             try {
@@ -209,10 +230,11 @@ public class EasyPostDataProviderBase inherits DataProvider::AbstractDataProvide
                 }
                 return response.body;
             } catch (hash<ExceptionInfo> ex) {
-                if (retry(ex, \retries)) {
+                if ((resend || !DataProviderRetryUtil::isRetriableTransportError(ex, RetrySet))
+                    && retry(ex, \retries)) {
                     continue;
                 }
-                throw "EASYPOST-API-ERROR", buildApiErrorDesc(ex, path), buildApiErrorArg(ex, path);
+                rethrow;
             }
         }
     }

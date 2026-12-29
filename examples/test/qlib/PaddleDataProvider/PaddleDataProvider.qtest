@@ -143,6 +143,8 @@ class TestPaddleEventProvider inherits PaddleDataProvider::PaddleTransactionComp
     public {
         #! Events the provider reported to its observers
         list<auto> notified = ();
+        #! The signing secret of the webhook
+        *string webhook_secret;
     }
 
     constructor(*PaddleRestClient::PaddleRestClientIo rest)
@@ -174,12 +176,7 @@ class TestPaddleEventProvider inherits PaddleDataProvider::PaddleTransactionComp
 
     #! Delivers a raw request as the webhook infrastructure would
     deliverRaw(hash<auto> request) {
-        handleWebhookEvent(request);
-    }
-
-    #! Registers the destination, so the failure path can be driven directly
-    doRegister(string url) {
-        registerNotificationSetting(url);
+        handleWebhookEvent(request, webhook_secret);
     }
 
     #! Records what would have been reported to observers
@@ -842,10 +839,20 @@ public class PaddleDataProviderTest inherits QUnit::Test {
         assertNothing(ep.deliver(body, ep.sign(body, old), old));
 
         # a delivery with no signature header at all is dropped
-        assertNothing(ep.deliverRaw({"body": body, "hdr": {}}));
+        ep.reset();
+        ep.deliverRaw({"body": body, "hdr": {}});
+        assertEq((), ep.notified);
 
         # ... as is one whose header carries no usable values
-        assertNothing(ep.deliverRaw({"body": body, "hdr": {"Paddle-Signature": "garbage"}}));
+        ep.deliverRaw({"body": body, "hdr": {"Paddle-Signature": "garbage"}});
+        assertEq((), ep.notified);
+
+        # ... and one with two headers, as it is not known which of them counts
+        ep.deliverRaw({"body": body, "hdr": {
+            "Paddle-Signature": ep.sign(body, ts),
+            "PADDLE-SIGNATURE": ep.sign(body, ts),
+        }});
+        assertEq((), ep.notified);
 
         # Paddle separates the pairs with ";" where Stripe uses ","; a comma-separated header must not
         # parse into usable values, or the separator would not matter and this would be untested
@@ -858,10 +865,11 @@ public class PaddleDataProviderTest inherits QUnit::Test {
 
         # a delivery that arrives already parsed cannot be verified, because the signature covers the
         # bytes as sent; it is dropped rather than accepted unchecked
-        assertNothing(ep.deliverRaw({
+        ep.deliverRaw({
             "body": parse_json(body),
             "hdr": {"Paddle-Signature": ep.sign(body, ts)},
-        }));
+        });
+        assertEq((), ep.notified);
 
         # nothing is accepted before the destination has been registered and a secret is known
         TestPaddleEventProvider unregistered();
@@ -892,21 +900,30 @@ public class PaddleDataProviderTest inherits QUnit::Test {
 
         # a destination without a signing secret cannot verify anything, so registration fails rather
         # than leaving an endpoint that accepts whatever it is sent
-        TestPaddleEventProvider no_client();
-        assertThrows("PADDLE-WEBHOOK-ERROR", "no REST client is available", sub () {
-            no_client.doRegister("https://example.com/hook");
+        int webhooks = 0;
+        DataProvider::DataProviderWebhook::registerWebhookApis(hash<auto> sub (hash<auto> config) {
+            ++webhooks;
+            return {"url": "https://example.com/hook"};
+        }, sub (hash<auto> info) {
+            --webhooks;
         });
+        TestPaddleEventProvider no_client();
+        assertThrows("PADDLE-WEBHOOK-ERROR", "no REST client is available", \no_client.observersReady());
 
         FakePaddleRestClient rest();
         rest.push_response({"body": {"data": {"id": "ntfset_1"}}});
         TestPaddleEventProvider ep(rest);
-        assertThrows("PADDLE-WEBHOOK-ERROR", "no signing secret", sub () {
-            ep.doRegister("https://example.com/hook");
-        });
-        assertEq("POST", rest.last().method);
-        assertEq("/notification-settings", rest.last().path);
-        assertEq("url", rest.last().body.type);
-        assertEq(("transaction.completed",), rest.last().body.subscribed_events);
+        assertThrows("PADDLE-WEBHOOK-ERROR", "no signing secret", \ep.observersReady());
+        assertEq("POST", rest.requests[0].method);
+        assertEq("/notification-settings", rest.requests[0].path);
+        assertEq("url", rest.requests[0].body.type);
+        assertEq("https://example.com/hook", rest.requests[0].body.destination);
+        assertEq(("transaction.completed",), rest.requests[0].body.subscribed_events);
+        # what cannot be used is deleted again, at Paddle and here
+        assertEq(2, rest.requests.size());
+        assertEq("DELETE", rest.last().method);
+        assertEq("/notification-settings/ntfset_1", rest.last().path);
+        assertEq(0, webhooks);
     }
 
     driftReportTest() {
