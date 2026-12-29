@@ -43,6 +43,9 @@ public class GrokModelCreateResponseDataProvider inherits GrokDataProviderCommon
         #! Request type
         const RequestType = GrokResponseCreateRequestType;
 
+        #! Request type if the model is known from the path
+        const ModelRequestType = GrokModelResponseCreateRequestType;
+
         #! Response type
         const ResponseType = GrokResponseType;
     }
@@ -115,9 +118,11 @@ public class GrokModelCreateResponseDataProvider inherits GrokDataProviderCommon
             req.input = map getInput($1), req.input;
         }
 
+        # the key is only for the store: the service has no such field
+        *string ctx_key = remove req.context_key;
         # Load conversation context
-        if (ctx_store && req.context_key) {
-            ctx_info.ctx_key = remove req.context_key;
+        if (ctx_store && ctx_key) {
+            ctx_info.ctx_key = ctx_key;
             ctx_info.ctx = ctx_store.loadContext(ctx_info.ctx_key);
             if (ctx_info.ctx.previous_response_id && !req.previous_response_id) {
                 req.previous_response_id = ctx_info.ctx.previous_response_id;
@@ -200,7 +205,7 @@ public class GrokModelCreateResponseDataProvider inherits GrokDataProviderCommon
 
     #! Returns the description of a successful request message, if any
     private *DataProvider::AbstractDataProviderType getRequestTypeImpl() {
-        return RequestType;
+        return model ? ModelRequestType : RequestType;
     }
 
     #! Returns the description of a response message, if this object represents a response message
@@ -1007,6 +1012,25 @@ public class GrokResponseCreateRequestType inherits HashDataType {
 
 #! Constant for the response create request type
 public const GrokResponseCreateRequestType = new GrokResponseCreateRequestType();
+
+#! The responses API request type for a model that is known from the path
+/** The request does not need a model; if it has one, this one is used
+
+    @since GrokDataProvider 1.2.1
+*/
+public class GrokModelResponseCreateRequestType inherits HashDataType {
+    #! Creates the type
+    constructor() : HashDataType("GrokModelResponseCreateRequest") {
+        addQoreFields(GrokResponseCreateRequestType::Fields + {
+            "model": GrokResponseCreateRequestType::Fields.model + {
+                "type": AbstractDataProviderTypeMap."*string",
+            },
+        });
+    }
+}
+
+#! Constant for the response create request type for a model that is known from the path
+public const GrokModelResponseCreateRequestType = new GrokModelResponseCreateRequestType();
 
 #! Incomplete details data type for the Responses API
 public class GrokIncompleteDetailsDataType inherits HashDataType {

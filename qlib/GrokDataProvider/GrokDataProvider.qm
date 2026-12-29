@@ -333,6 +333,9 @@ stream.doRequest({
 
     @subsection grokdataprovider_v1_2_1 GrokDataProvider v1.2.1
     - the examples name models that xAI documents
+    - the action "Process request with a model" uses the model that is selected in the form; until now the request
+      was refused, as it had no model
+    - the key of the conversation context is not sent to the service any more if there is no conversation context store
 
     @subsection grokdataprovider_v1_2_0 GrokDataProvider v1.2.0
     - JSON documents of the service are read with at most 224 nesting levels, as \c json_peer_parse_options() of the
