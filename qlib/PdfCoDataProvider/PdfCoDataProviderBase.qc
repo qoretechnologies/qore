@@ -247,12 +247,52 @@ public class PdfCoDataProviderBase inherits DataProvider::AbstractDataProvider {
         @throw PDFCO-JOB-TIMEOUT if the job does not complete within the polling limit
     */
     hash<auto> doPost(string path, *hash<auto> body) {
-        hash<auto> resp = doRestRequest("POST", path, body);
-        # If async was explicitly requested, return the jobId immediately
-        if (body."async") {
-            return resp;
+        hash<auto> response = doRestRequestWith(rest, "POST", path, body);
+        return body."async" ? response.body : waitForJobIfNeeded(response).body;
+    }
+
+    #! Sends a conversion and validates the result outside the retry loop
+    /** @param path the conversion endpoint
+        @param body the conversion parameters
+        @return the file result or the job acknowledgement for an asynchronous request
+        @throw PDFCO-API-ERROR no usable output or job acknowledgement was returned
+    */
+    private hash<auto> doConversion(string path, hash<auto> body) {
+        hash<auto> response = doRestRequestWith(rest, "POST", path, body);
+        if (!body."async") {
+            response = waitForJobIfNeeded(response);
         }
-        return waitForJobIfNeeded(resp);
+        hash<auto> result = response.body;
+        if (body."async" && result.jobId.typeCode() == NT_STRING && result.jobId =~ /\S/) {
+            return result;
+        }
+        # Inline text and structured results do not require a download.
+        if (body."inline" && ((result.body.typeCode() == NT_STRING && result.body =~ /\S/)
+                || ((result.body.typeCode() == NT_HASH || result.body.typeCode() == NT_LIST)
+                    && result.body.size()))) {
+            return result;
+        }
+        int count = 0;
+        if (exists result.urls) {
+            if (result.urls.typeCode() == NT_LIST && result.urls.size()) {
+                count = result.urls.size();
+                if (!(select result.urls, !PdfCoDataProviderBase::isOutputUrl($1))) {
+                    return result;
+                }
+            }
+        } else if (exists result.url) {
+            count = 1;
+            if (PdfCoDataProviderBase::isOutputUrl(result.url)) {
+                return result;
+            }
+        }
+        throw "PDFCO-API-ERROR", sprintf("HTTP %d returned no usable file result (file count %d). The conversion "
+            "may have completed and you may have been charged.", response.status_code, count),
+            {"status_code": response.status_code, "file_count": count};
+    }
+
+    private static bool isOutputUrl(auto value) {
+        return value.typeCode() == NT_STRING && value =~ /^https?:\/\/[^\/\s?#]+(?:[\/?#][^\s]*)?$/i;
     }
 
     #! Makes a POST request to a PDF.co \c /v2 endpoint
@@ -269,11 +309,8 @@ public class PdfCoDataProviderBase inherits DataProvider::AbstractDataProvider {
     */
     hash<auto> doPostV2(string path, *hash<auto> body) {
         PdfCoRestClient::PdfCoRestClientIo v2 = getRestClientV2();
-        hash<auto> resp = doRestRequestWith(v2, "POST", path, body);
-        if (body."async") {
-            return resp;
-        }
-        return waitForJobIfNeeded(resp);
+        hash<auto> response = doRestRequestWith(v2, "POST", path, body);
+        return body."async" ? response.body : waitForJobIfNeeded(response).body;
     }
 
     #! Returns (lazily creating) a REST client whose base URL targets PDF.co \c /v2
@@ -308,29 +345,31 @@ public class PdfCoDataProviderBase inherits DataProvider::AbstractDataProvider {
         processing takes too long. This method detects incomplete responses and polls
         \c job/check until the job completes.
 
-        @param resp the initial API response
+        @param response the initial HTTP response
         @return the final response with completed job data
 
         @throw PDFCO-JOB-TIMEOUT if the job does not complete within the polling limit
         @throw PDFCO-JOB-FAILED if the job fails or is aborted
     */
-    private hash<auto> waitForJobIfNeeded(hash<auto> resp) {
+    private hash<auto> waitForJobIfNeeded(hash<auto> response) {
+        hash<auto> resp = response.body;
         if (!resp.jobId) {
-            return resp;
+            return response;
         }
         # If the response already contains result data, no polling needed
         if (exists resp.body || exists resp.url || exists resp.urls
                 || exists resp.info || exists resp.barcodes) {
-            return resp;
+            return response;
         }
         int attempts = 0;
         while (attempts < MaxJobPollAttempts) {
             ++attempts;
             sleep(JobPollInterval);
-            hash<auto> check = doRestRequest("POST", "job/check", {"jobId": resp.jobId});
+            hash<auto> poll = doRestRequestWith(rest, "POST", "job/check", {"jobId": resp.jobId});
+            hash<auto> check = poll.body;
             switch (check.status) {
                 case "success":
-                    return check;
+                    return poll;
                 case "working":
                     continue;
                 case "failed":
@@ -355,7 +394,7 @@ public class PdfCoDataProviderBase inherits DataProvider::AbstractDataProvider {
         @throw PDFCO-API-ERROR if the response indicates an error
     */
     private hash<auto> doRestRequest(string method, string path, auto body = NOTHING) {
-        return doRestRequestWith(rest, method, path, body);
+        return doRestRequestWith(rest, method, path, body).body;
     }
 
     #! Makes a REST request against the supplied client with retry handling
@@ -363,7 +402,7 @@ public class PdfCoDataProviderBase inherits DataProvider::AbstractDataProvider {
         @param method the HTTP method
         @param path the API path
         @param body optional request body
-        @return the response body hash
+        @return the HTTP response with a hash body
 
         @throw PDFCO-API-ERROR if the response indicates an error
     */
@@ -380,9 +419,9 @@ public class PdfCoDataProviderBase inherits DataProvider::AbstractDataProvider {
 
                 checkResponse(response);
                 if (!exists response.body || response.body.typeCode() != NT_HASH) {
-                    return {};
+                    return {"body": {}, "status_code": response.status_code};
                 }
-                return response.body;
+                return response;
             } catch (hash<ExceptionInfo> ex) {
                 if (retryRequest(ex, \retries)) {
                     continue;

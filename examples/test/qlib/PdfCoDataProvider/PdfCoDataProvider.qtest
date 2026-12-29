@@ -52,6 +52,8 @@ class FakePdfCoHandler inherits AbstractHttpRequestHandler {
         list<hash<auto>> requests = ();
         #! the number of requests still to be answered with 429 Too Many Requests
         int rate_limited;
+        *hash<auto> conversion;
+        *hash<auto> job;
     }
 
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
@@ -74,7 +76,12 @@ class FakePdfCoHandler inherits AbstractHttpRequestHandler {
                 "body": make_json({"error": True, "message": "rate limited"}),
             };
         }
-        if (hdr.path =~ /bad-request/) {
+        if (hdr.path =~ /convert/ && exists conversion) {
+            rv = conversion;
+        } else if (hdr.path == "v1/job/check" && exists job) {
+            code = 201;
+            rv = job;
+        } else if (hdr.path =~ /bad-request/) {
             code = 400;
             rv = {"error": True, "status": 400, "message": "invalid parameters"};
         } else if (hdr.path =~ /failed-op/) {
@@ -788,6 +795,66 @@ public class PdfCoDataProviderTest inherits QUnit::Test {
         assertEq("v2/pdf/compress", handler.requests[0].path);
         assertEq("test-key", handler.requests[0]."x-api-key");
         assertEq("https://example.com/in.pdf", handler.requests[0].body.url);
+
+        # Only conversions require file output. A missing result must never cause a second conversion.
+        string src = "https://example.com/input";
+        string link = "https://example.com/result";
+        hash<auto> doc = {"url": src};
+        hash<auto> inputs = {
+            "convert-to-pdf": doc,
+            "convert-images-to-pdf": {"url": (src,)},
+            "convert-html-to-pdf": {"html": "<p>Example</p>"},
+            "convert-from-pdf": doc + {"output_format": "text"},
+            "convert-from-pdf-to-images": doc + {"output_format": "jpg"},
+        };
+        foreach string action in (keys inputs) {
+            AbstractDataProvider child = provider.getChildProvider(action);
+            handler.requests = ();
+            handler.conversion = {};
+            assertThrows("PDFCO-API-ERROR", "no usable file", sub () { child.doRequest(inputs{action}); });
+            assertEq(1, handler.requests.size());
+            handler.conversion = action == "convert-from-pdf-to-images" ? {"urls": (link, src)} : {"url": link};
+            assertEq(handler.conversion, child.doRequest(inputs{action}));
+        }
+        AbstractDataProvider convert = provider.getChildProvider("convert-to-pdf");
+        foreach hash<auto> bad in (({"url": " "}, {"url": "private.pdf"}, {"urls": ()},
+                {"urls": "invalid"}, {"urls": (link, 1)}, {"body": "unexpected"})) {
+            handler.requests = ();
+            handler.conversion = bad;
+            try {
+                convert.doRequest(doc);
+                fail("accepted missing output");
+            } catch (hash<ExceptionInfo> ex) {
+                int count = bad.urls.typeCode() == NT_LIST ? bad.urls.size() : (exists bad.url ? 1 : 0);
+                assertEq("PDFCO-API-ERROR", ex.err);
+                assertEq(sprintf("HTTP 200 returned no usable file result (file count %d). The conversion may have "
+                    "completed and you may have been charged.", count), ex.desc);
+                assertEq({"status_code": 200, "file_count": count}, ex.arg);
+            }
+            assertEq(1, handler.requests.size());
+        }
+        AbstractDataProvider text = provider.getChildProvider("convert-from-pdf");
+        hash<auto> inline_req = inputs."convert-from-pdf" + {"inline": True};
+        handler.conversion = {"body": "output text"};
+        assertEq("output text", text.doRequest(inline_req).body);
+        handler.conversion = {"body": {"pages": (1,)}};
+        assertEq(handler.conversion, text.doRequest(inline_req + {"output_format": "json"}));
+        handler.conversion = {"body": " "};
+        assertThrows("PDFCO-API-ERROR", "no usable file", sub () { text.doRequest(inline_req); });
+        handler.requests = ();
+        handler.conversion = {"jobId": "job"};
+        assertEq("job", convert.doRequest(doc + {"async": True}).jobId);
+        assertEq(1, handler.requests.size());
+        handler.requests = ();
+        handler.job = {"status": "success"};
+        assertThrows("PDFCO-API-ERROR", "HTTP 201 returned no usable file", sub () { convert.doRequest(doc); });
+        assertEq(("v1/pdf/convert/from/doc", "v1/job/check"), (map $1.path, handler.requests));
+        handler.job = {"status": "success", "url": link};
+        assertEq(link, convert.doRequest(doc).url);
+        foreach hash<auto> bad in (({}, {"jobId": " "})) {
+            handler.conversion = bad;
+            assertThrows("PDFCO-API-ERROR", "no usable file", sub () { convert.doRequest(doc + {"async": True}); });
+        }
 
         # a rate-limited request is retried after the time given by the server
         handler.requests = ();

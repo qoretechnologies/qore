@@ -116,7 +116,7 @@ public class PdfCoConvertImagesToPdfDataProvider inherits PdfCoDataProviderBase 
         if (req.url.typeCode() == NT_LIST) {
             req.url = (foldl $1 + "," + $2, req.url);
         }
-        return doPost("pdf/convert/from/image", req);
+        return doConversion("pdf/convert/from/image", req);
     }
 
     #! Returns static provider info
