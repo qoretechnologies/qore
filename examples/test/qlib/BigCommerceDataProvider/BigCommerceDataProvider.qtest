@@ -1265,6 +1265,44 @@ public class BigCommerceDataProviderTest inherits QUnit::Test {
             assertEq(count + 1, obs.records.size());
             assertEq(4, obs.records.last().id);
 
+            # another store is chosen: its addresses are learned and not reported
+            BigCommerceRestClient::BigCommerceRestClientIo other_rest({
+                "url": server.url,
+                "store_hash": "live1",
+                "token": "test-token",
+            });
+            string other_request = "GET /stores/live1/v3/customers/addresses";
+            code other_answer = sub (list<auto> addresses) {
+                server.handler.setAnswer(other_request, {"data": addresses, "meta": {"pagination": {
+                    "total": addresses.size(),
+                    "total_pages": 1,
+                }}});
+            };
+            code create_other = object sub () {
+                return changes
+                    ? new LookBigCommerceWatchUpdatedCustomerAddressDataProvider(other_rest)
+                    : new LookBigCommerceWatchNewCustomerAddressDataProvider(other_rest);
+            };
+            object other = create_other();
+            other.registerObserver(obs);
+            other.setCheckpointPersistence(saved.last(), saver);
+            other_answer((address + {"id": 101}, address + {"id": 102}));
+            other.look();
+            assertEq(count + 1, obs.records.size(), "the addresses of another store are not new");
+            other_answer((address + {"id": 101}, address + {"id": 102}, address + {"id": 103}));
+            other.look();
+            assertEq(103, obs.records.last().id);
+
+            # a restart with the same store goes on
+            other = create_other();
+            other.registerObserver(obs);
+            other.setCheckpointPersistence(saved.last(), saver);
+            other_answer((address + {"id": 101}, address + {"id": 102}, address + {"id": 103},
+                address + {"id": 104}));
+            other.look();
+            assertEq(count + 3, obs.records.size());
+            assertEq(104, obs.records.last().id);
+
             # more addresses than can be remembered
             answer(((address,),), 10001);
             assertThrows("WATCH-LIST-ERROR", "10001", \restarted.look());

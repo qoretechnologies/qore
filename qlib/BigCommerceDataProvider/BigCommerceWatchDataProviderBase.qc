@@ -76,6 +76,18 @@ public class BigCommerceWatchDataProviderBase inherits BigCommerceDataProviderBa
         return getRecordTimestamp(record);
     }
 
+    #! Returns the store, if the records are known by their IDs
+    /** All records of another store would look new, so the provider enters the feed anew.  Records with a date need no
+        choice: their position is a time
+    */
+    private hash<auto> getWatchChoiceImpl() {
+        if (getUndatedRecords() == WUR_IGNORE) {
+            return {};
+        }
+        *string store_hash = (rest.getUrl() =~ x/\/stores\/([^\/?]+)/)[0];
+        return store_hash ? {"store_hash": store_hash} : {};
+    }
+
     #! Logs an error raised during a polling cycle
     private logPollError(hash<ExceptionInfo> ex) {
         log(LoggerLevel::ERROR, "Error polling %s: %s", getEventName(), log_get_masked_exception_summary(ex));
