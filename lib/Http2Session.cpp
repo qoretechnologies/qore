@@ -1365,10 +1365,20 @@ bool Http2Session::isSessionDone() const {
             || send_offset < send_buffer.size()) {
         return false;
     }
-    // after the GOAWAY of a connection error, the session is dead (nghttp2 reads and writes nothing more); otherwise
-    // a stream that nghttp2 has closed can still have work in the server (a request body that its handler has not
-    // read yet, a handler still running), which ends first, as for a drain (isDrainComplete())
-    return goaway_error_sent >= 0 || streams.empty();
+    // after the GOAWAY of a connection error, the session is dead (nghttp2 reads and writes nothing more); on the
+    // client, nghttp2 also wants neither read nor write only once every accepted stream has ended (on the server, a
+    // stream that nghttp2 has closed can still have work in the server: a request body that its handler has not read
+    // yet, or a handler still running, which ends first, as for isDrainComplete())
+    return !is_server || goaway_error_sent >= 0 || streams.empty();
+}
+
+std::string Http2Session::getGoawayErrorSentDescription() const {
+    std::lock_guard<std::recursive_mutex> lg(m);
+    if (goaway_error_sent < 0) {
+        return std::string();
+    }
+    uint32_t code = static_cast<uint32_t>(goaway_error_sent);
+    return std::string(nghttp2_http2_strerror(code)) + " (" + std::to_string(code) + ")";
 }
 
 //! Returns the name of an HTTP/2 frame type (RFC 9113 section 6, RFC 7838 and RFC 9218)

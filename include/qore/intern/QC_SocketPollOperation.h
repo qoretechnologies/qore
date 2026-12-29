@@ -2211,6 +2211,11 @@ public:
         return h2_session && h2_session->isGoawayReceived();
     }
 
+    //! Returns a description of the connection-error GOAWAY sent by the client (e.g. "PROTOCOL_ERROR (1)"), or ""
+    DLLLOCAL std::string getGoawayErrorSentDescription() const {
+        return h2_session ? h2_session->getGoawayErrorSentDescription() : std::string();
+    }
+
     //! Resets a stream whose response nobody takes any more; the next pass sends the RST_STREAM frame
     /** I/O thread only
     */

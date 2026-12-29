@@ -27222,12 +27222,11 @@ QoreHashNode* SocketHttp2ClientMultiplexPollOperation::continuePoll(ExceptionSin
         }
     };
 
-    // after the peer's GOAWAY the connection ends only when the session is done (RFC 9113 section 6.8): nghttp2
-    // still answers the streams the peer accepted, up to its last stream ID, closes the others with REFUSED_STREAM,
-    // and then wants to neither read nor write; ending the connection on the GOAWAY itself failed every request
-    // still in progress on it, including those the peer was answering
+    // after a GOAWAY (received from the peer or sent by the client), the connection ends once the session is done
+    // (RFC 9113 section 6.8): nghttp2 still finishes streams accepted before a graceful GOAWAY, and wants neither
+    // read nor write once every accepted stream has ended or immediately after flushing a connection-error GOAWAY
     auto goaway_done = [&]() -> bool {
-        return h2_session->isGoawayReceived() && !h2_session->wantRead() && !h2_session->wantWrite();
+        return h2_session->isSessionDone();
     };
 
     // Check if the socket was closed by another thread (e.g., connection

@@ -39437,6 +39437,12 @@ static QoreValue f_dbg_h2_client_wait_drain_read_pass(const QoreListNode* params
     return result ? new QoreStringNode(result) : QoreValue();
 }
 
+//! Debug-only: submits a GOAWAY frame on all active HTTP/2 client sessions
+static QoreValue f_dbg_h2_client_submit_goaway_all(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return qore_dbg_h2_client_submit_goaway_all(get_param_value(params, 0).getAsBigInt(), xsink);
+}
+
 //! Debug-only: arms or disarms the failure of an HTTP/2 server connection's stream queue drain at its read of a stream
 /** When armed, the stream queue drain of the next read pass of an HTTP/2 server connection whose step returned a poll
     info fails its first read that has a stream's data, as when the connection's HTTP/2 session is gone (issue #7846);
@@ -69498,6 +69504,9 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_h2_client_wait_drain_read_pass", f_dbg_h2_client_wait_drain_read_pass,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, stringOrNothingTypeInfo, 1,
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
+    qns.addBuiltinVariant("dbg_h2_client_submit_goaway_all", f_dbg_h2_client_submit_goaway_all,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo, 1,
+        bigIntTypeInfo, QORE_PARAM_NO_ARG, "error_code");
     qns.addBuiltinVariant("dbg_h2_server_fail_drain_read", f_dbg_h2_server_fail_drain_read,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
         boolTypeInfo, QORE_PARAM_NO_ARG, "arm");

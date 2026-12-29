@@ -566,6 +566,9 @@ public:
         return goaway_error_sent;
     }
 
+    //! Returns a human-readable description (e.g. "PROTOCOL_ERROR (1)") of the connection-error GOAWAY sent, or ""
+    DLLLOCAL std::string getGoawayErrorSentDescription() const;
+
     //! Returns true if startDrain() was called; lock-free, so that the paths that end a stream pay for the
     //! completion check only while draining
     DLLLOCAL bool isDraining() const {
