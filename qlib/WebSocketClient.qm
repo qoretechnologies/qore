@@ -3285,10 +3285,7 @@ WebSocketClient ws(\event(), {
             } catch (hash<ExceptionInfo> ex) {
                 logError("exception in destructorWaitingForActionWaiters(): %s", log_get_masked_exception_string(ex));
             }
-            timeout wait_ms = getActionTimeout();
-            if (onSharedThread() && wait_ms > SharedThreadWait) {
-                wait_ms = SharedThreadWait;
-            }
+            timeout wait_ms = limitSharedWait(getActionTimeout());
             if (!action_wait_count.waitAtMost(own && own.isCounted() ? 1 : 0, wait_ms)) {
                 logWarn("threads waiting for an action of the client did not leave it within %y",
                     milliseconds(wait_ms));
@@ -6017,6 +6014,19 @@ ws.setEventQueue();
             || AsyncSocketIo::ApplicationDelivery::onDeliveryThread();
     }
 
+    #! Returns the time to wait for others: on a shared thread at most @ref SharedThreadWait
+    /** @param wait_ms the time to wait on any other thread
+
+        @see onSharedThread()
+
+        @since WebSocketClient 2.25
+    */
+    private static timeout limitSharedWait(timeout wait_ms) {
+        # a number that is compared with a date counts as seconds, so both are milliseconds here
+        int max_ms = SharedThreadWait.durationMilliseconds();
+        return wait_ms > max_ms && onSharedThread() ? max_ms : wait_ms;
+    }
+
     #! Waits until the HTTP/1.1 poll operation has ended
     /** The controller puts an event with \c done set on the operation's state Queue when the operation ends for
         any reason, also when it is canceled or the controller shuts down.  The operation ends at the latest at its
@@ -6960,10 +6970,7 @@ ws.setEventQueue();
         @since WebSocketClient 2.5
     */
     private flushStream(HttpClientIo::HttpClientStreamHandle stream) {
-        timeout close_timeout = timeout_ms > 0 ? timeout_ms : 15s;
-        if (onSharedThread() && close_timeout > SharedThreadWait) {
-            close_timeout = SharedThreadWait;
-        }
+        timeout close_timeout = limitSharedWait(timeout_ms > 0 ? timeout_ms : 15s);
         # the end is reported within the time limit of the calling code (qore#10065)
         if (*int max_ms = getLimitedWait()) {
             close_timeout = min(close_timeout.toInt(), max_ms);
