@@ -160,11 +160,12 @@ public namespace HdGenChild {
     #! checks that the importing Programs failed with the reason
     private checkRefused(string dir, string label) {
         hash<ExecModeHarness::ModeRunResult> res = runImporter(dir);
-        assertNeq(0, res.rc, sprintf("%s: exit status (output: %y)", label, res.out));
+        assertTrue(res.rc > 0 && res.rc < 128, sprintf("%s: exit status (output: %y; rc: %d)", label, res.out, res.rc));
         assertEq("", res.stdout, sprintf("%s: stdout", label));
         assertRegex(Reason, res.stderr, sprintf("%s: the error names the reason", label));
         res = runImporter(dir, "gen-importer.q");
-        assertNeq(0, res.rc, sprintf("%s, generic: exit status (output: %y)", label, res.out));
+        assertTrue(res.rc > 0 && res.rc < 128, sprintf("%s, generic: exit status (output: %y; rc: %d)", label,
+            res.out, res.rc));
         assertEq("", res.stdout, sprintf("%s, generic: stdout", label));
         assertRegex(GenReason, res.stderr, sprintf("%s, generic: the error names the reason", label));
     }

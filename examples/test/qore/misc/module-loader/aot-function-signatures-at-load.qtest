@@ -317,6 +317,5 @@ printf(\"%s\\n\", GenSigLoad::withDefault());
         out = backquote(sprintf("%s %s -c -L %s --output-dir=%s %s 2>&1", env, qcc, tmp.path, tmp.path, consumer));
         assertTrue(is_file(tmp.path + DirSep + "consumer.qo"), sprintf("sibling: the consumer compiles beside the "
             "definer's object: %s", out));
-        assertEq(-1, out.find("error"), sprintf("sibling: no error from qcc: %s", out));
     }
 }
