@@ -385,6 +385,20 @@ hash<string, string> sub own_db_record_types(Datasource ds) {
         return p;
     }
 
+    #! checks the names of the columns that a driver gives for a statement that is only prepared
+    /** An sqlite3 driver older than 1.5 has no operation for it: the call is then refused, and the statement is not
+        executed in its place.
+    */
+    private checkSqlRecordType(string name, string result, string label) {
+%ifndef NoSqlite
+        if (name == "sqlite" && compare_version(get_module_hash().sqlite3.version, "1.5") < 0) {
+            assertRegex("^SQLSTATEMENT-DESCRIBE-ERROR: ", result, label + " (an sqlite3 driver older than 1.5)");
+            return;
+        }
+%endif
+        assertEq("[\"id\", \"name\"]", result, label);
+    }
+
     ownTest(string name) {
         Datasource ds = db(name);
         foreach bool strict in (False, True) {
@@ -402,9 +416,9 @@ hash<string, string> sub own_db_record_types(Datasource ds) {
             assertEq("[\"id\", \"name\", \"price\", \"ts\"]", p.callFunction("own_mapper", own, 1), kind);
             assertEq(1, own.selectRow("select count(*) c from t_map").c, kind);
             hash<string, string> rt = p.callFunction("own_db_record_types", own);
-            assertEq("[\"id\", \"name\"]", rt.dp_sql_rectype, kind + ": own dp.getRecordType(sql)");
-            assertEq("[\"id\", \"name\"]", rt.dp_sql_rectype_opts, kind + ": own dp.getRecordTypeWithOptions(sql)");
-            assertEq("[\"id\", \"name\"]", rt.bulk_sql_rectype, kind + ": own DbSelectBulkRecordInterface.getRecordType()");
+            checkSqlRecordType(name, rt.dp_sql_rectype, kind + ": own dp.getRecordType(sql)");
+            checkSqlRecordType(name, rt.dp_sql_rectype_opts, kind + ": own dp.getRecordTypeWithOptions(sql)");
+            checkSqlRecordType(name, rt.bulk_sql_rectype, kind + ": own DbSelectBulkRecordInterface.getRecordType()");
             assertEq("[\"id\", \"name\", \"price\", \"ts\"]", rt.table_dp_rectype,
                 kind + ": own DbTableDataProvider.getRecordType()");
             assertEq("[\"id\", \"name\", \"price\", \"ts\"]", rt.table_dp_rectype_opts,
@@ -446,9 +460,9 @@ hash<string, string> sub own_db_record_types(Datasource ds) {
             # DbDataProvider record types over host-lent objects work for both strict and non-strict tenants (qore#9135)
             DbDataProvider dp(adb);
             hash<string, string> rt = p.callFunction("db_record_types", dp, new DbTableDataProvider(t), ds);
-            assertEq("[\"id\", \"name\"]", rt.dp_sql_rectype, kind + ": lent dp.getRecordType(sql)");
-            assertEq("[\"id\", \"name\"]", rt.dp_sql_rectype_opts, kind + ": lent dp.getRecordTypeWithOptions(sql)");
-            assertEq("[\"id\", \"name\"]", rt.bulk_sql_rectype,
+            checkSqlRecordType(name, rt.dp_sql_rectype, kind + ": lent dp.getRecordType(sql)");
+            checkSqlRecordType(name, rt.dp_sql_rectype_opts, kind + ": lent dp.getRecordTypeWithOptions(sql)");
+            checkSqlRecordType(name, rt.bulk_sql_rectype,
                 kind + ": lent DbSelectBulkRecordInterface.getRecordType()");
             assertEq("[\"id\", \"name\", \"price\", \"ts\"]", rt.table_dp_rectype,
                 kind + ": lent DbTableDataProvider.getRecordType()");
