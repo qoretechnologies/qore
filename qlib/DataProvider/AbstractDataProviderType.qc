@@ -522,6 +522,9 @@ public class AbstractDataProviderType inherits Qore::Serializable {
         #! Validation constraints, if any
         *hash<DataTypeConstraintInfo> constraints;
 
+        #! Decimal comparison bounds, rebuilt on first use after deserialization
+        transient *hash<string, number> decimal_limits;
+
         #! The compiled pattern of the constraints (\c src: the pattern, \c re: its Regex), if any (qore#6603)
         transient *hash<auto> pattern_cache;
 
@@ -610,7 +613,7 @@ public class AbstractDataProviderType inherits Qore::Serializable {
         }
         AbstractDataProviderType rv = self.copy();
         # an empty constraints hash means no constraints
-        rv.constraints = constraints ?: NOTHING;
+        rv.setTypeConstraints(constraints ?: NOTHING);
         rv.pattern_cache = pc;
         return rv;
     }
@@ -801,29 +804,57 @@ public class AbstractDataProviderType inherits Qore::Serializable {
         }
     }
 
+    # Keep the original bounds for getConstraints(), descriptions and serialization.
+    private setTypeConstraints(*hash<DataTypeConstraintInfo> data) {
+        constraints = data;
+        decimal_limits = makeDecimalLimits(data);
+    }
+
+    private static hash<string, number> makeDecimalLimits(*hash<DataTypeConstraintInfo> data) {
+        # An empty hash marks a type without bounds. NOTHING means the transient member was not restored.
+        hash<string, number> limits = {};
+        foreach string key in (("minimum", "maximum", "exclusive_minimum", "exclusive_maximum")) {
+            if (exists data{key}) {
+                limits{key} = decimalOperand(data{key});
+            }
+        }
+        return limits;
+    }
+
     #! Checks a numeric value against the numeric constraints of the type
     private checkNumericConstraints(auto value) {
-        # compare decimal values: a float converted directly to a number carries its binary rounding error
-        number n = decimalOperand(value);
-        if (exists constraints.minimum && n < decimalOperand(constraints.minimum)) {
-            throw "TYPE-VALUE-ERROR", sprintf("type %y requires a value of at least %s; got %s", getName(),
-                constraints.minimum.toString(), n.toString());
+        *hash<string, number> limits = decimal_limits;
+        if (!exists limits) {
+            # Publish the complete bounds in the same update scope as the compiled pattern.
+            limits = makeDecimalLimits(constraints);
+            if (SandboxManager::isSharedObject(self)) {
+                SandboxManager::updateSharedObject(self, sub () { decimal_limits = limits; });
+            } else {
+                Priv::write_unshared_cache(self, sub () { decimal_limits = limits; });
+            }
         }
-        if (exists constraints.maximum && n > decimalOperand(constraints.maximum)) {
-            throw "TYPE-VALUE-ERROR", sprintf("type %y requires a value of at most %s; got %s", getName(),
-                constraints.maximum.toString(), n.toString());
-        }
-        if (exists constraints.exclusive_minimum && n <= decimalOperand(constraints.exclusive_minimum)) {
-            throw "TYPE-VALUE-ERROR", sprintf("type %y requires a value greater than %s; got %s", getName(),
-                constraints.exclusive_minimum.toString(), n.toString());
-        }
-        if (exists constraints.exclusive_maximum && n >= decimalOperand(constraints.exclusive_maximum)) {
-            throw "TYPE-VALUE-ERROR", sprintf("type %y requires a value less than %s; got %s", getName(),
-                constraints.exclusive_maximum.toString(), n.toString());
+        if (limits) {
+            number n = decimalOperand(value);
+            if (exists limits.minimum && n < limits.minimum) {
+                throw "TYPE-VALUE-ERROR", sprintf("type %y requires a value of at least %s; got %s", getName(),
+                    constraints.minimum.toString(), n.toString());
+            }
+            if (exists limits.maximum && n > limits.maximum) {
+                throw "TYPE-VALUE-ERROR", sprintf("type %y requires a value of at most %s; got %s", getName(),
+                    constraints.maximum.toString(), n.toString());
+            }
+            if (exists limits.exclusive_minimum && n <= limits.exclusive_minimum) {
+                throw "TYPE-VALUE-ERROR", sprintf("type %y requires a value greater than %s; got %s", getName(),
+                    constraints.exclusive_minimum.toString(), n.toString());
+            }
+            if (exists limits.exclusive_maximum && n >= limits.exclusive_maximum) {
+                throw "TYPE-VALUE-ERROR", sprintf("type %y requires a value less than %s; got %s", getName(),
+                    constraints.exclusive_maximum.toString(), n.toString());
+            }
         }
         if (constraints.multiple_of && !isMultipleOf(value, constraints.multiple_of, True)) {
             throw "TYPE-VALUE-ERROR", sprintf("type %y requires a multiple of %s; got %s", getName(),
-                constraints.multiple_of.toString(), n.toString());
+                constraints.multiple_of.toString(), decimalOperand(value).toString());
         }
     }
 
@@ -2682,7 +2713,7 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
             AbstractDataProviderType provisional = AbstractDataProviderTypeMap."auto";
             QoreUnionDataType rv((provisional, provisional), attr ? cast<hash<NameDescInfo>>(attr) : NOTHING);
             if (info.constraints) {
-                rv.constraints = info.constraints;
+                rv.setTypeConstraints(info.constraints);
             }
             if (info.path) {
                 rv.setPath(info.path);
@@ -2711,7 +2742,7 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
             # the type is complete except for its fields before they are restored, and it is known by its key, so
             # that a field that refers back to it, directly or through other types, is the type itself
             if (info.constraints) {
-                rv.constraints = info.constraints;
+                rv.setTypeConstraints(info.constraints);
             }
             if (info.path) {
                 rv.setPath(info.path);
@@ -2759,7 +2790,7 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
                 : new ListDataType(info.name, provisional, !info.mandatory, info.options, info.tags,
                     info.default_value, name_desc);
             if (info.constraints) {
-                rv.constraints = info.constraints;
+                rv.setTypeConstraints(info.constraints);
             }
             if (info.path) {
                 rv.setPath(info.path);

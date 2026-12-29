@@ -12,6 +12,7 @@
 
 public class DataTypeConstraintsTest inherits QUnit::Test {
     constructor() : Test("DataProvider type constraints", "1.0") {
+        addTestCase("cached limits on copies and restored types", \cachedLimitTest());
         addTestCase("decimal limits after float conversion", \floatLimitTest());
         addTestCase("computed float multiples", \floatMultipleTest());
         addTestCase("decimal and large integer multiples", \multipleTest());
@@ -33,6 +34,24 @@ public class DataTypeConstraintsTest inherits QUnit::Test {
     #! Returns the type for the given name with the given constraints
     private static AbstractDataProviderType constrained(string name, hash<DataTypeConstraintInfo> constraints) {
         return AbstractDataProviderType::get(name).copyWithConstraints(constraints);
+    }
+
+    cachedLimitTest() {
+        hash<DataTypeConstraintInfo> bounds = <DataTypeConstraintInfo>{"minimum": 0.1, "maximum": 0.3};
+        AbstractDataProviderType t = constrained("softnumber", bounds);
+        AbstractDataProviderType changed = t.copyWithConstraints(<DataTypeConstraintInfo>{"minimum": 0.2});
+        assertThrows("TYPE-VALUE-ERROR", \changed.acceptsValue(), 0.1);
+        changed.acceptsValue(0.4);
+        t.copyWithConstraints(NOTHING).acceptsValue(0.4);
+        foreach AbstractDataProviderType copy in ((t, t.copy(), AbstractDataProviderType::get(t.getInfo()),
+                Serializable::deserialize(t.serialize()))) {
+            assertEq(bounds, copy.getConstraints());
+            assertEq(bounds, copy.getInfo().constraints);
+            copy.acceptsValue(0.1);
+            copy.acceptsValue(0.3);
+            assertThrows("TYPE-VALUE-ERROR", \copy.acceptsValue(), 0.1 + 0.2);
+            assertEq(bounds, copy.getConstraints());
+        }
     }
 
     floatLimitTest() {
