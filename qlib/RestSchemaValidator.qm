@@ -2700,7 +2700,9 @@ public namespace RestSchemaValidator {
         }
 
         #! Returns if a schema matches a value
-        /** @param member if the schema is a member of an \c allOf, which does not choose by its discriminator, as the
+        /** @param schema the schema
+            @param value the value to check
+            @param member if the schema is a member of an \c allOf, which does not choose by its discriminator, as the
             chosen schema has it in its \c allOf
         */
         private:internal int evaluate(auto schema, auto value, *bool member) {

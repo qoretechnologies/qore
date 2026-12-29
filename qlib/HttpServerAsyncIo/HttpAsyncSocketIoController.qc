@@ -8728,6 +8728,8 @@ public class HttpAsyncSocketIoController {
         @param stream_op the Http2PollOperation or Http3ServerPollOperation to resume
         @param uh the unique connection handle
         @param state the connection state to set (HttpConnectionState::Http2 or Http3)
+        @param submitted set to @ref True when the connection has been submitted for I/O polling or needs no
+        submission
     */
     private resumeMultiplexedReading(AbstractPollOperation stream_op, string uh,
             string state, *reference<bool> submitted) {
@@ -10186,6 +10188,9 @@ public class HttpAsyncSocketIoController {
     /** @param uh the connection's unique hash
         @param cinfo the connection
         @param desc why the header could not be read; sent as the body of the response
+        @param code the status code of the response
+        @param reason the reason phrase of the response
+        @param silent_send_error if @ref True, a response that cannot be sent is not logged as an error
 
         @return @ref True if the response is being sent; the connection is closed after it is sent, with a lingering
         close; @ref False if the response could not be started, in which case the caller closes the connection

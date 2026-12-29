@@ -225,16 +225,16 @@ wsc.setAsyncApiValidator(asyncapi, "myChannel");
     |Server|\c "server" (default when unmarked)|\c send operations|\c receive operations
     |Server|\c "client" (from \c asyncapi_perspective or \c x-qore-perspective)|\c receive operations|\c send operations
 
-    Server modules (@ref WebSocketHandler::WebSocketHandler "WebSocketHandler",
-    @ref ServerSentEventHandler::ServerSentEventHandler "ServerSentEventHandler", and
-    @ref ServerSentEventHandler::SseObservableBridge "SseObservableBridge") accept the \c asyncapi_perspective option
+    Server modules (\c WebSocketHandler,
+    \c ServerSentEventHandler, and
+    \c SseObservableBridge) accept the \c asyncapi_perspective option
     (\c "client" or \c "server").  The effective server perspective is resolved in order: the explicit
     \c asyncapi_perspective option, then the document's \c x-qore-perspective extension, then \c "server".  Client
-    modules (@ref WebSocketClient::WebSocketClient "WebSocketClient",
-    @ref HttpClientStreamingIo::SseObservable "SseObservable",
-    @ref ServerSentEventClient::ServerSentEventClient "ServerSentEventClient",
-    @ref ServerSentEventClient::ServerSentEventClientIo "ServerSentEventClientIo", and
-    @ref AsyncApiDataProvider::AsyncApiDataProvider "AsyncApiDataProvider") use \c "client" unless the document is
+    modules (\c WebSocketClient,
+    \c SseObservable,
+    \c ServerSentEventClient,
+    \c ServerSentEventClientIo, and
+    \c AsyncApiDataProvider) use \c "client" unless the document is
     marked <tt>"x-qore-perspective": "server"</tt>, in which case they swap \c send and \c receive so a single schema
     can validate both sides.
 
@@ -1464,6 +1464,7 @@ public class OperationObject inherits ObjectBase {
     #! Validates a message for this operation
     /** @param msg reference to the payload; updated only after successful validation
         @param headers reference to the headers; updated only after successful validation
+        @param raw_text_frame @ref True if the message is the text of a frame that was not parsed
 
         @throw SCHEMA-VALIDATION-ERROR if the message matches no schema or more than one schema
 

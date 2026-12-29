@@ -951,14 +951,6 @@ vda.run();
         return ids;
     }
 
-    #! Returns the reason of a stop as the Debug Adapter Protocol gives it
-    /** @param event the interrupt event of the stopped thread
-        @param entry True if the thread stopped at the first statement of a launched program
-
-        @return the \c reason and \c description of the \c stopped event; with \c hitBreakpointIds when the thread
-        stopped at breakpoints of the client, and with \c text, the name of the exception, when it stopped at an
-        exception
-    */
     #! Returns the IDs of the breakpoints that the given stop of a thread is at
     /** A thread that arrives at the first statement of a launched program by a step, or that stops at a statement for
         a request to stop that no longer applies, does not report the breakpoints on the statement
@@ -1061,6 +1053,15 @@ vda.run();
         )).result;
     }
 
+    #! Returns the reason of a stop as the Debug Adapter Protocol gives it
+    /** @param event the interrupt event of the stopped thread
+        @param entry True if the thread stopped at the first statement of a launched program
+        @param ids the IDs of the breakpoints that the thread stopped at
+
+        @return the \c reason and \c description of the \c stopped event; with \c hitBreakpointIds when the thread
+        stopped at breakpoints of the client, and with \c text, the name of the exception, when it stopped at an
+        exception
+    */
     private:internal hash<auto> getStopInfo(hash<auto> event, bool entry, list<int> ids) {
         # a pause request of the client is answered by the next stop of the thread
         bool pause = boolean(remove m_programState{event.pgmid}.pauseRequests{event.tid});

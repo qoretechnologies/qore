@@ -4100,6 +4100,7 @@ class DpqlLiteralChecker {
         @param is_hash True if the entries are between braces
         @param open the opening bracket of the entries, as a diagnostic names it
         @param close the closing bracket of the entries, as a diagnostic names it
+        @param level the number of brackets around the entries
 
         @return True if a \c DPQL-E014 issue was found, which ends the check of the literal
     */
@@ -4209,6 +4210,7 @@ class DpqlLiteralChecker {
         @param is_hash True if the entry is between braces
         @param open the opening bracket of the entry, as a diagnostic names it
         @param close the closing bracket of the entry, as a diagnostic names it
+        @param level the number of brackets around the entry
 
         @return True if a \c DPQL-E014 issue was found, which ends the check of the literal
     */
@@ -4316,6 +4318,7 @@ class DpqlLiteralChecker {
     /** @param item the value
         @param open the opening bracket of the entry of the value, as a diagnostic names it
         @param close the closing bracket of the entry of the value, as a diagnostic names it
+        @param level the number of brackets around the value
 
         @return True if a \c DPQL-E014 issue was found, which ends the check of the literal
     */
