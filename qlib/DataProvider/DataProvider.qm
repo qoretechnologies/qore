@@ -61,7 +61,7 @@ module DataProvider {
     # of lazy registrations and the restore of a pending one, the second copy of a failure that a stop ended, and the
     # removal of a thread's frame of a lazy value or an app
     domains = "DATABASE,PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
-    version = "3.71";
+    version = "3.71.1";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -2603,6 +2603,11 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 */
 /** @page dataprovider_relnotes Release Notes
 
+
+    @section dataprovider_v3_71_1 DataProvider v3.71.1
+    - @ref DataProvider::AbstractTimestampWatchDataProvider "AbstractTimestampWatchDataProvider" starts at the current
+      time truncated to the whole second when no start date is given, instead of with microseconds, so that a record
+      created in the start second on a service with whole-second timestamps is not dropped
 
     @section dataprovider_v3_71 DataProvider v3.71
     - generic expressions use decimal arithmetic with a number operand, including sum, average, median and
