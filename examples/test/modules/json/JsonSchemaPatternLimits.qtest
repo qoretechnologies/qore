@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - the stack that std::regex of the platform's C++ library uses for a pattern, on arm64
 
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 

@@ -238,13 +238,23 @@ class QuotedFieldLinesTest inherits QUnit::Test {
         return rest.empty() ? (field,) : (field, rest);
     }
 
+    #! Returns the text, whose only characters above ASCII may be "亅", in GBK
+    /** The iconv of musl converts from GBK, but not to it.
+    */
+    private static string toGbk(string text) {
+        string hex = make_hex_string(convert_encoding(text, "UTF-8"));
+        # no other byte of the text is above 7f, so this finds only whole characters
+        return force_encoding(binary_to_string(parse_hex_string(replace(hex, "e4ba85", "817c")), "ISO-8859-1"), "GBK");
+    }
+
     testCharacters() {
         # the second byte of "亅" in GBK (81 7c) is a vertical bar
         string enc = "GBK";
-        assertEq(<817c>, binary(convert_encoding("亅", enc)));
+        assertEq(<817c>, binary(toGbk("亅")));
+        assertEq("a亅b", convert_encoding(toGbk("a亅b"), "UTF-8"));
         code get = list<string> sub (list<string> lines) {
             return cast<list<string>>(map convert_encoding($1, "UTF-8"),
-                splitLines(cast<list<string>>(map convert_encoding($1, enc), lines), ",", "|", "|"));
+                splitLines(cast<list<string>>(map toGbk($1), lines), toGbk(","), toGbk("|"), toGbk("|")));
         };
         assertEq(("亅", "2"), get(("|", "亅|,2")));
         assertEq(("亅亅", "2"), get(("|亅", "亅|,2")));
@@ -254,7 +264,7 @@ class QuotedFieldLinesTest inherits QUnit::Test {
             force_encoding(binary_to_string(<7c6181>, "ISO-8859-1"), enc),
             force_encoding(binary_to_string(<7c627c2c32>, "ISO-8859-1"), enc),
         );
-        list<string> l = splitLines(lines, ",", "|", "|");
+        list<string> l = splitLines(lines, toGbk(","), toGbk("|"), toGbk("|"));
         assertEq(("a亅b", "2"), cast<list<string>>(map convert_encoding($1, "UTF-8"), l));
     }
 
@@ -284,10 +294,13 @@ class QuotedFieldLinesTest inherits QUnit::Test {
 %ifdef QoreDebug
     #! Returns the number of bytes searched for a field with the given number of lines
     private static int getCost(string enc, string quote, string line, int lines) {
-        DataLineIterator i(convert_encoding(quote + strmul(line + "\n", lines) + quote + ",2", enc));
+        code<string(string)> to_enc = string sub (string text) {
+            return enc == "GBK" ? toGbk(text) : convert_encoding(text, enc);
+        };
+        DataLineIterator i(to_enc(quote + strmul(line + "\n", lines) + quote + ",2"));
         i.next();
         int start = dbg_get_string_scan_bytes();
-        list<string> l = i.getSplitLine(",", quote, quote_escape: quote);
+        list<string> l = i.getSplitLine(to_enc(","), to_enc(quote), quote_escape: to_enc(quote));
         int rv = dbg_get_string_scan_bytes() - start;
         if (l.size() != 2) {
             throw "TEST-ERROR", sprintf("%d fields", l.size());
