@@ -197,7 +197,10 @@ class AsyncIoSandboxQueueLimitsTest inherits QUnit::Test {
         addTestCase("a limit below what waits", \lowerTest());
         addTestCase("restricted code can only lower a limit", \restrictedTest());
         addTestCase("the limit of a sandbox governs what it calls", \nestedTest());
+        addTestCase("the limit of the sandbox of the caller", \enclosingTest());
+        addTestCase("a timer of an inner sandbox that is set again", \enclosingChainTest());
         addTestCase("what a sandbox creates counts in it", \creatorTest());
+        addTestCase("what a sandbox creates counts in the sandbox around it", \enclosedCreatorTest());
         addTestCase("the host has no limit", \hostTest());
         addTestCase("a forked child starts at zero", \forkTest());
         addTestCase("the end of a sandbox gives back its places", \programEndTest());
@@ -429,6 +432,83 @@ class AsyncIoSandboxQueueLimitsTest inherits QUnit::Test {
     }
 
     #! Code that runs under two sandboxes: what it adds counts in both
+    #! An inner sandbox governs its code alone: what it has waiting counts at the sandbox of the caller too
+    enclosingTest() {
+        SandboxManager outer_sm();
+        outer_sm.setAsyncQueueLimits(1, 2);
+        SandboxManager inner_sm();
+        Program outer = getSandbox(outer_sm);
+        Program inner = getSandbox(inner_sm);
+        list<int> ids = ();
+        on_exit inner.callFunction("cancel_timers", ids);
+        code<nothing()> add = nothing sub () {
+            ids += inner.callFunction("add_timer", 1h);
+        };
+        outer.callFunction("call_it", add);
+        checkCounts(outer_sm, 0, 1, "the timer counts at the caller's sandbox");
+        checkCounts(inner_sm, 0, 1, "and in the inner one");
+        outer.callFunction("call_it", add);
+        assertThrows("SANDBOX-QUEUE-LIMIT", "limit of 2 waiting", \outer.callFunction(), ("call_it", add));
+        checkCounts(outer_sm, 0, 2, "the refused timer counts in none");
+        checkCounts(inner_sm, 0, 2, "the refused timer counts in none");
+        # called by the host, the inner sandbox alone counts
+        ids += inner.callFunction("add_timer", 1h);
+        checkCounts(outer_sm, 0, 2, "the outer sandbox is not involved");
+        checkCounts(inner_sm, 0, 3, "the inner one is");
+        inner.callFunction("cancel_timers", ids);
+        ids = ();
+        checkCounts(outer_sm, 0, 0, "the places are given back");
+        checkCounts(inner_sm, 0, 0, "the places are given back");
+
+        # tasks
+        Queue entered();
+        Queue release();
+        int submitted;
+        on_exit {
+            for (int i = 0; i < submitted; ++i) {
+                release.push(True);
+            }
+        }
+        for (int i = 0; i < MaxThreads; ++i) {
+            inner.callFunction("submit", entered, release);
+            ++submitted;
+            assertEq("entered", entered.get(HangTimeout));
+        }
+        code<nothing()> submit = nothing sub () {
+            inner.callFunction("submit", entered, release);
+            ++submitted;
+        };
+        outer.callFunction("call_it", submit);
+        checkCounts(outer_sm, 1, 0, "the task counts at the caller's sandbox");
+        assertThrows("SANDBOX-QUEUE-LIMIT", "limit of 1 waiting", \outer.callFunction(), ("call_it", submit));
+        checkCounts(inner_sm, 1, 0, "the refused task does not count");
+        while (submitted) {
+            release.push(True);
+            --submitted;
+        }
+        assertEq("entered", entered.get(HangTimeout), "the waiting task runs");
+        checkCounts(outer_sm, 0, 0, "no task waits");
+        checkCounts(inner_sm, 0, 0, "no task waits");
+    }
+
+    #! The timer that a timer adds is started in the same calls: it takes its place at every sandbox
+    enclosingChainTest() {
+        SandboxManager outer_sm();
+        outer_sm.setAsyncQueueLimits(0, 1);
+        SandboxManager inner_sm();
+        inner_sm.setAsyncQueueLimits(0, 1);
+        Program outer = getSandbox(outer_sm);
+        Program inner = getSandbox(inner_sm);
+        Queue q();
+        outer.callFunction("call_it", sub () {
+            inner.callFunction("start_chain", q, 5);
+        });
+        assertEq("done", q.get(HangTimeout), "the chain goes on at the limit");
+        AsyncIoController::flushCallbacks();
+        checkCounts(outer_sm, 0, 0, "nothing waits");
+        checkCounts(inner_sm, 0, 0, "nothing waits");
+    }
+
     nestedTest() {
         SandboxManager outer_sm();
         outer_sm.setAsyncQueueLimits(0, 2);
@@ -487,6 +567,30 @@ class AsyncIoSandboxQueueLimitsTest inherits QUnit::Test {
         checkCounts(sm, 0, 1, "the timer of the host's Program counts in the creator");
         host.callFunction("cancel_timers", id);
         checkCounts(sm, 0, 0, "the canceled timer of the host's Program does not count");
+    }
+
+    #! What a sandbox creates also counts in the sandbox whose code called the creator
+    enclosedCreatorTest() {
+        SandboxManager outer_sm();
+        outer_sm.setAsyncQueueLimits(5, 1);
+        Program outer = getSandbox(outer_sm);
+        SandboxManager sm();
+        Program p(PO_MODERN);
+        p.setSandboxManager(sm);
+        p.parse(CreatorCode, "creator");
+        outer.callFunction("call_it", sub () { p.callFunction("create"); });
+        hash<SandboxAsyncQueueInfo> info = p.callFunction("get_inner_info");
+        assertEq((5, 1), (info.max_tasks, info.max_timers), "the limits of the outer sandbox are the lower ones");
+        # called by the host, long after the call of the outer sandbox
+        Program inner = p.callFunction("get_inner");
+        int id = inner.callFunction("add_timer");
+        checkCounts(outer_sm, 0, 1, "the timer counts in the outer sandbox");
+        checkCounts(sm, 0, 1, "and in the creator");
+        assertThrows("SANDBOX-QUEUE-LIMIT", "limit of 1 waiting", \inner.callFunction(), "add_timer");
+        checkCounts(sm, 0, 1, "what one sandbox refuses counts in none");
+        inner.callFunction("cancel_timer", id);
+        checkCounts(outer_sm, 0, 0, "the canceled timer does not count in the outer sandbox");
+        checkCounts(sm, 0, 0, "nor in the creator");
     }
 
     otherSandboxTimerTest() {

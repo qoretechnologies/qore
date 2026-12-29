@@ -6306,8 +6306,9 @@ sm.setAsyncQueueLimits(max_tasks: 100, max_timers: 1000);
       @ref Qore::Program "Program" was deleted counts until it is due
     - the first timer that the code of a timer adds takes the place of this one: a timer that is always set again in its
       own code is never refused
-    - what waits for a sandbox counts in every sandbox that governs the code, and in the sandboxes whose code created
-      these; the first limit that is reached refuses it
+    - what waits for a sandbox counts in every sandbox that governs the code, in the sandboxes of the calls that the
+      code is in when it submits the task or adds the timer (as for the limit for threads), and in the sandboxes whose
+      code created these; the first limit that is reached refuses it
     - the results of operations and the steps of poll operations are not limited
     - a notification about a stream that calls the code of a sandbox needs a timer of this sandbox: when the sandbox has
       as many timers as its limit allows, the code is called with the next notification, so the last data of a stream

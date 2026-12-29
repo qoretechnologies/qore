@@ -6567,9 +6567,8 @@ int AsyncIoControllerPriv::submitTask(ResolvedCallReferenceNode* task, ResolvedC
     task_holder.release();
     cancel_holder.release();
     // the place of the task among those of its sandbox, which the limit of the sandbox can refuse
-    if (const QoreSandboxManager* sm = holder.get()->sandboxContext().manager) {
-        holder.get()->setQueueSlot(QoreAsyncQueueSlot::take(sm, QAQK_TASK, "submitTask", nullptr, xsink));
-    }
+    holder.get()->setQueueSlot(QoreAsyncQueueSlot::take(holder.get()->sandboxContext(), QAQK_TASK, "submitTask",
+        nullptr, xsink));
     if (*xsink) {
         // as for the refusal at the end of the process: the owner of the task is told with the cancel callback, so
         // that it can balance a count of its tasks (qore#7116)
@@ -10685,7 +10684,7 @@ int64_t AsyncIoControllerPriv::addTimerIntern(int64_t deadline_us, bool monotoni
     } slot_holder;
     if (sandbox_ctx && sandbox_ctx->manager) {
         const bool had_slot = running_timer_slot && *running_timer_slot;
-        slot_holder.slot = QoreAsyncQueueSlot::take(sandbox_ctx->manager, QAQK_TIMER, method, running_timer_slot,
+        slot_holder.slot = QoreAsyncQueueSlot::take(*sandbox_ctx, QAQK_TIMER, method, running_timer_slot,
             xsink);
         if (*xsink) {
             return -1;

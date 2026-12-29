@@ -3015,13 +3015,17 @@ QoreAsyncQueueSlot::~QoreAsyncQueueSlot() {
     }
 }
 
-QoreAsyncQueueSlotPtr QoreAsyncQueueSlot::take(const QoreSandboxManager* sm, QoreAsyncQueueKind kind,
+QoreAsyncQueueSlotPtr QoreAsyncQueueSlot::take(const QoreSandboxContext& ctx, QoreAsyncQueueKind kind,
         const char* method, QoreAsyncQueueSlotPtr* reuse, ExceptionSink* xsink) {
-    if (!sm) {
+    if (!ctx.manager) {
         return nullptr;
     }
     QoreSandboxAccountList accounts;
-    accounts.add(sm);
+    accounts.add(ctx.manager);
+    // also those of the calls that the code is in, each once: an inner sandbox does not go round their limits
+    for (const QoreSandboxManager* sm : ctx.enclosing.get()) {
+        accounts.add(sm);
+    }
     // a slot of the parent process counts nothing in a child
     if (reuse && *reuse && (*reuse)->kind == kind && (*reuse)->generation == qore_fork_get_generation()
             && (*reuse)->list == accounts) {
