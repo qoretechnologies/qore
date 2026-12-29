@@ -1421,13 +1421,12 @@ bool qore_ir_fast_entry_refuses_given_args(bool call_gives_args, const AbstractQ
     if (callee_ir->param_take_over) {
         return true;
     }
-    // the IR of the AOT compiler does not set QoreIRFunction::param_take_over: it is computed once for the callee
-    int8_t state = callee_ir->take_over_params_state.load(std::memory_order_acquire);
-    if (!state) {
-        state = qore_ir_collect_take_over_params(*callee_ir, nullptr) ? 2 : 1;
-        callee_ir->take_over_params_state.store(state, std::memory_order_release);
-    }
-    return state == 2;
+    // IR made from an AOT image does not set QoreIRFunction::param_take_over.  The answer was stored before the IR was
+    // published: the body is not read here, as the callee can be a function of another Program, which this code does
+    // not hold
+    const int8_t state = callee_ir->take_over_params_state.load(std::memory_order_acquire);
+    assert(state);
+    return state != 1;
 }
 
 //! Returns true if a parameter of a container type takes an argument of another container type of its kind, because

@@ -4739,7 +4739,8 @@ private:
 //! Holds the Programs whose code is read without running it, so that their teardowns do not free it meanwhile
 /** A batch JIT compile collects the code of the root function's callees and of their callees
     (collectBatchCallees()), and the IR interpreter's effect analysis walks the same callees
-    (refineInterpreterEffectSummary()); their Programs free that code with their namespaces when they are deleted, also
+    (refineInterpreterEffectSummary()), as its analysis of a call reads the callee's body
+    (qore_ir_call_known_to_take_no_arg_over(), interpreterCalleeBodyIsContextFree()); their Programs free that code with their namespaces when they are deleted, also
     while another thread reads it.  Each Program reached is held (qore_program_private::tryHoldForCompile()), which its
     teardown waits for without the hold being visible to its code (qore#5874).  A Program that its teardown has marked
     (UserVariantBase::pgmDeleted(), or qore_program_private::ptid, which refuses the hold) is not held, and its code is

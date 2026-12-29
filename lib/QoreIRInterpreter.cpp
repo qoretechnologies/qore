@@ -5044,8 +5044,13 @@ static bool qore_ir_call_known_to_take_no_arg_over(const QoreIRInstruction* inst
     const QoreIRFunction* callee_ir = uvb->getCachedIR();
     // a callee that has not run yet has no IR: it is lowered now, without promoting its tier, as the batch
     // compilation of native code lowers its callees (a variant without statements, from a source-stripped qmod, has
-    // none to lower)
+    // none to lower); its Program is held meanwhile, as the callee can be a function of another Program
+    // (QoreProgramCodeHolds)
     if (!callee_ir && name && uvb->getStatementBlock() && !uvb->irLoweringFailed()) {
+        QoreProgramCodeHolds holds;
+        if (!holds.holdVariant(variant)) {
+            return false;
+        }
         uvb->forceIRLowering(name, false, false);
         callee_ir = uvb->getCachedIR();
     }
@@ -7604,6 +7609,21 @@ static const QoreProgramLocation* qore_ir_call_frame_location(const QoreIRInstru
 */
 static constexpr int8_t QORE_IR_INLINE_NATIVE_REF_CALL = 3;
 
+//! Returns true if the body of the callee \a variant is known not to observe the context that it runs in
+//! (qore_ir_body_is_context_free())
+/** The Program of a function of another Program is held while its body is read (QoreProgramCodeHolds).  If it cannot be
+    held, the body is not read, and the call that is made reports it.  Not inlined, so that the frame of the inlined
+    calls does not grow.
+*/
+static QORE_INTERN_NOINLINE bool interpreterCalleeBodyIsContextFree(const AbstractQoreFunctionVariant* variant,
+        const UserVariantBase* uvb, const QoreIRFunction& callee_ir, const QoreProgram* caller_pgm) {
+    QoreProgramCodeHolds holds;
+    if (uvb->pgm != caller_pgm && !holds.holdVariant(variant)) {
+        return false;
+    }
+    return qore_ir_body_is_context_free(variant, callee_ir);
+}
+
 static int8_t ensureInterpreterInlineIRFunctionState(QoreIRCallDirectInstruction* inst,
         QoreProgram* caller_pgm, int nargs, const QoreIRFunction* caller_ir) {
     auto reject = [&]() -> int8_t {
@@ -7690,7 +7710,7 @@ static int8_t ensureInterpreterInlineIRFunctionState(QoreIRCallDirectInstruction
     // the callee runs in the caller's context when the caller is a plain function, which runs without an object and
     // a class, and when the callee's body does not observe it
     inst->cached_switches_context = !(caller_ir && qore_ir_function_runs_without_context(*caller_ir))
-        && !qore_ir_body_is_context_free(variant, *callee_ir);
+        && !interpreterCalleeBodyIsContextFree(variant, uvb, *callee_ir, caller_pgm);
     int8_t eligible_state = native_ref_callee ? QORE_IR_INLINE_NATIVE_REF_CALL
         : callee_ir->direct_params_eligible
             && nargs == static_cast<int>(sig->numParams())

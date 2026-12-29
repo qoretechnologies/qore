@@ -10924,6 +10924,10 @@ void UserVariantBase::setCachedIR(QoreIRFunction* ir, bool promote_to_ir) const 
             }
         }
         ir->setCachedPreInstantiated(cached_pre_inst);
+
+        // the calls of the variant read the answer, not the body (see qore_ir_fast_entry_refuses_given_args())
+        ir->take_over_params_state.store(qore_ir_collect_take_over_params(*ir, nullptr) ? 2 : 1,
+            std::memory_order_release);
     }
     // Publish only fully initialized IR, and publish it exactly once.  The release
     // store in the CAS is what orders every mutation above against the acquire load in
