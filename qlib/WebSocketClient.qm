@@ -1119,6 +1119,8 @@ public hashdecl WscAsyncIoResources {
     int close_code = 0;
     #! the reason of the close of the connection, captured from the poll operation
     string close_reason = "";
+    #! the code of the error if the close code and the reason could not be read again after the close handshake
+    *string close_info_error;
     #! the state event Queue of an HTTP/1.1 poll operation, which gets an event with \c done set when it ends
     *Queue<hash<SocketPollStateInfo>> state_queue;
     #! @ref True if the client's close frame was sent on the connection
@@ -5606,7 +5608,9 @@ ws.setEventQueue();
             try {
                 captureCloseInfoUnlocked(\res, is_latest);
             } catch (hash<ExceptionInfo> ex) {
-                # an override fails: the caller gets the connection, with the values from before the handshake
+                # an override fails: the caller gets the connection, with the values from before the handshake; logged
+                # in releaseAsyncIo(), as a logger may not run before the caller has the connection
+                res.close_info_error = ex.err;
             }
         }
         return res;
@@ -6941,6 +6945,14 @@ ws.setEventQueue();
                         "closed when it is deleted", res.mgr_refused);
                 } catch (hash<ExceptionInfo> ex) {
                     # a logger that fails does not keep the end from being reported
+                }
+            }
+            if (res.close_info_error) {
+                try {
+                    logWarn("the close code and reason could not be read after the close handshake (%s); the ones from "
+                        "before it are reported", res.close_info_error);
+                } catch (hash<ExceptionInfo> ex) {
+                    # as above
                 }
             }
         });
