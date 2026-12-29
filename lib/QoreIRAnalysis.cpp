@@ -4620,14 +4620,19 @@ static bool qore_ir_is_read_only_query(const QoreIRFunction& func, const QoreIRI
         case QoreIRIntrinsic::StringStrP:
         case QoreIRIntrinsic::StringIntP:
             return inst.operands.size() == 1;
+        // Encoding conversion (ENCODING-CONVERSION-ERROR) and character offset scanning
+        // (INVALID-ENCODING in rfind) can throw even on assigned string operands, so
+        // speculative LICM must not hoist these before a loop (qore#10272).
         case QoreIRIntrinsic::StringStartsWith:
         case QoreIRIntrinsic::StringEndsWith:
         case QoreIRIntrinsic::StringContains:
-            return inst.operands.size() == 2
+            return !require_nothrow
+                && inst.operands.size() == 2
                 && direct.pseudo_arg0_known_assigned_string;
         case QoreIRIntrinsic::StringFind:
         case QoreIRIntrinsic::StringRFind:
-            return (inst.operands.size() == 2
+            return !require_nothrow
+                && (inst.operands.size() == 2
                     || (inst.operands.size() == 3
                         && direct.pseudo_arg1_known_assigned_int))
                 && direct.pseudo_arg0_known_assigned_string;
@@ -4830,7 +4835,7 @@ static bool qore_ir_is_nonconsuming_scalar_use(const QoreIRFunction& func,
         const std::unordered_map<uint32_t, QoreIRInstruction*>* definitions = nullptr,
         QoreIRValue value = QoreIRValue()) {
     if (qore_ir_is_native_scalar_pure_opcode(inst.opcode)
-            || qore_ir_is_hoistable_read_only_query(func, inst)) {
+            || qore_ir_is_read_only_query(func, inst, false)) {
         return true;
     }
     if (qore_ir_is_call_opcode_for_operand_read(inst.opcode)
@@ -10284,7 +10289,7 @@ static bool qore_ir_variable_read_runs_no_user_code(const QoreTypeInfo* ti, bool
 
 // documented in QoreIRAnalysis.h
 bool qore_ir_runs_no_user_code(const QoreIRFunction& func, const QoreIRInstruction& inst) {
-    if (qore_ir_is_native_scalar_pure_opcode(inst.opcode) || qore_ir_is_hoistable_read_only_query(func, inst)) {
+    if (qore_ir_is_native_scalar_pure_opcode(inst.opcode) || qore_ir_is_read_only_query(func, inst, false)) {
         return true;
     }
     switch (inst.opcode) {
@@ -15654,8 +15659,8 @@ static void qore_ir_optimize_intern(QoreIRFunction& func, QoreIROptimizationStat
                     loop_may_run_user_code = true;
                 }
                 if (qore_ir_may_mutate_unknown_local(*inst)
-                        && !qore_ir_is_hoistable_read_only_query(
-                            func, *inst)) {
+                        && !qore_ir_is_read_only_query(
+                            func, *inst, false)) {
                     loop_may_invalidate_query_loads = true;
                     if (QORE_ENV_IS_SET("QORE_DISABLE_IR_ONLY_LICM_ACROSS_CALLS")) {
                         loop_may_invalidate_loads = true;

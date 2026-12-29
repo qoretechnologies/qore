@@ -1,0 +1,226 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%requires QUnit
+
+%exec-class CompiledUnsetMembersTest
+
+hashdecl UnsetH {
+    int x;
+    int y;
+    string s;
+    string t;
+    list<int> li;
+    list<string> ls;
+    hash<string, int> h;
+}
+
+class UnsetC {
+    public {
+        int x;
+        int y;
+        float f;
+        float g;
+        string s;
+        string t;
+        list<int> li;
+        list<string> ls;
+        hash<string, int> h;
+        static int sx;
+        static int sy;
+        static string ss;
+    }
+
+    auto selfSubstrAdd() { return substr("abcd", x + y); }
+    auto selfStartsBoom(code<string()> boom) { return s.startsWith(boom()); }
+    auto selfPlusStartsBoom(code<string()> boom) { return (s + t).startsWith(boom()); }
+    auto selfJoinMap() { return join(",", map $1, ls); }
+    auto selfMemberPlusOne() { return x + 1; }
+}
+
+class InitDelC {
+    public {
+        int x = 1;
+        int y = 2;
+        string s = "hello";
+        string t = "world";
+        list<string> ls = ("a", "b");
+    }
+}
+
+public class CompiledUnsetMembersTest inherits QUnit::Test {
+    private {
+        int side_hits = 0;
+    }
+
+    constructor() : Test("CompiledUnsetMembersTest", "1.0", \ARGV) {
+        addTestCase("unset class, hashdecl, self, static, and deleted members in arithmetic and conditionals",
+            \unsetArithAndCondTest());
+        addTestCase("unset members and folds in pseudo-method receiver checks and argument order",
+            \unsetReceiverOrderTest());
+        addTestCase("unset members in map, select, keys, join, foldl, chomp, trim, shift, pop, remove, regex",
+            \unsetCollectionAndStringOpsTest());
+        addTestCase("assigned members keep exact values and fast paths",
+            \assignedMembersTest());
+        set_return_value(main());
+    }
+
+    private string boom() {
+        ++side_hits;
+        throw "ARG-RAN", "argument evaluated before receiver check";
+    }
+
+    private auto callSubstrPlusC(UnsetC c) { return "abcd".substr(c.x + c.y); }
+    private auto callSubstrMinusC(UnsetC c) { return "abcd".substr(c.x - c.y); }
+    private auto callSubstrMulC(UnsetC c) { return "abcd".substr(c.x * c.y); }
+    private auto callBuiltinSubstrPlusC(UnsetC c) { return substr("abcd", c.x + c.y); }
+    private auto callBuiltinSubstrPlusH(hash<UnsetH> h) { return substr("abcd", h.x + h.y); }
+    private auto callBuiltinSubstrPlusOptInt(*int a, UnsetC c) { return substr("abcd", a + c.x); }
+    private auto callSubstrTernC(UnsetC c, bool b) { return substr("abcd", b ? c.x : c.y); }
+    private auto callSubstrNullCoalC(UnsetC c) { return substr("abcd", c.x ?? c.y); }
+    private auto callSubstrValCoalC(UnsetC c) { return substr("abcd", c.x ?* c.y); }
+    private auto callSubstrStatic() { return substr("abcd", UnsetC::sx + UnsetC::sy); }
+    private auto callSubstrDeleted(InitDelC c) { return substr("abcd", c.x + c.y); }
+
+    private auto callStartsBoomC(UnsetC c) { return c.s.startsWith(boom()); }
+    private auto callStartsBoomH(hash<UnsetH> h) { return h.s.startsWith(boom()); }
+    private auto callStartsBoomPlusC(UnsetC c) { return (c.s + c.t).startsWith(boom()); }
+    private auto callStartsBoomPlusDel(InitDelC c) { return (c.s + c.t).startsWith(boom()); }
+    private auto callStartsBoomTernC(UnsetC c, bool b) { return (b ? c.s : c.t).startsWith(boom()); }
+    private auto callStartsBoomFoldl() { list<string> l = (); return (foldl $1 + $2, l).startsWith(boom()); }
+
+    private auto callFoldlIntSubstr() { list<int> l = (); return substr("abcd", foldl $1 + $2, l); }
+    private auto callFoldrIntSubstr() { list<int> l = (); return substr("abcd", foldr $1 + $2, l); }
+    private auto callMapJoinMethod(UnsetC c) { return (map $1, c.ls).join(","); }
+    private auto callSelectJoinMethod(UnsetC c) { return (select c.ls, $1.val()).join(","); }
+    private auto callKeysJoinMethod(UnsetC c) { return (keys c.h).join(","); }
+    private auto callJoinMap(UnsetC c) { return join(",", map $1, c.ls); }
+    private auto callJoinSelect(UnsetC c) { return join(",", select c.ls, $1.val()); }
+    private auto callJoinKeys(UnsetC c) { return join(",", keys c.h); }
+    private auto callJoinMapDel(InitDelC c) { return join(",", map $1, c.ls); }
+    private auto callChompSubstr(UnsetC c) { return substr("abcd", chomp c.s); }
+    private auto callTrimStarts(UnsetC c) { return (trim c.s).startsWith(boom()); }
+    private auto callShiftSubstr(UnsetC c) { return substr("abcd", shift c.li); }
+    private auto callPopSubstr(UnsetC c) { return substr("abcd", pop c.li); }
+    private auto callRemoveSubstr(UnsetC c) { return substr("abcd", remove c.x); }
+    private auto callSubstStarts(UnsetC c) { return (c.s =~ s/a/b/).startsWith(boom()); }
+    private auto callListIdxSubstr() { list<int> l = (1, 2); return substr("abcd", l[10]); }
+
+    unsetArithAndCondTest() {
+        UnsetC c();
+        hash<UnsetH> h();
+        InitDelC d();
+        delete d.x;
+        delete d.y;
+
+        assertThrows("RUNTIME-OVERLOAD-ERROR", \callSubstrPlusC(), (c,));
+        assertThrows("RUNTIME-OVERLOAD-ERROR", \callSubstrMinusC(), (c,));
+        assertThrows("RUNTIME-OVERLOAD-ERROR", \callSubstrMulC(), (c,));
+        assertThrows("RUNTIME-OVERLOAD-ERROR", \callBuiltinSubstrPlusC(), (c,));
+        assertThrows("RUNTIME-OVERLOAD-ERROR", \callBuiltinSubstrPlusH(), (h,));
+        assertThrows("RUNTIME-OVERLOAD-ERROR", \callBuiltinSubstrPlusOptInt(), (NOTHING, c));
+        assertThrows("RUNTIME-OVERLOAD-ERROR", \callSubstrTernC(), (c, True));
+        assertThrows("RUNTIME-OVERLOAD-ERROR", \callSubstrTernC(), (c, False));
+        assertThrows("RUNTIME-OVERLOAD-ERROR", \callSubstrNullCoalC(), (c,));
+        assertThrows("RUNTIME-OVERLOAD-ERROR", \callSubstrValCoalC(), (c,));
+        assertThrows("RUNTIME-OVERLOAD-ERROR", \callSubstrStatic());
+        assertThrows("RUNTIME-OVERLOAD-ERROR", \callSubstrDeleted(), (d,));
+        assertThrows("RUNTIME-OVERLOAD-ERROR", \c.selfSubstrAdd());
+
+        # One assigned operand + one unset operand yields 0 + 1 == 1
+        assertEq(1, c.selfMemberPlusOne());
+        assertEq("bcd", substr("abcd", c.x + 1));
+    }
+
+    unsetReceiverOrderTest() {
+        UnsetC c();
+        hash<UnsetH> h();
+        InitDelC d();
+        delete d.s;
+        delete d.t;
+
+        list<hash<auto>> cases = (
+            {"name": "c.s.startsWith(boom)", "fn": auto sub () { return callStartsBoomC(c); }},
+            {"name": "h.s.startsWith(boom)", "fn": auto sub () { return callStartsBoomH(h); }},
+            {"name": "(c.s+c.t).startsWith(boom)", "fn": auto sub () { return callStartsBoomPlusC(c); }},
+            {"name": "(d.s+d.t).startsWith(boom)", "fn": auto sub () { return callStartsBoomPlusDel(d); }},
+            {"name": "(b?c.s:c.t).startsWith(boom)", "fn": auto sub () { return callStartsBoomTernC(c, True); }},
+            {"name": "self.s.startsWith(boom)", "fn": auto sub () { return c.selfStartsBoom(\boom()); }},
+            {"name": "(self.s+self.t).startsWith(boom)", "fn": auto sub () { return c.selfPlusStartsBoom(\boom()); }},
+            {"name": "(foldl).startsWith(boom)", "fn": \callStartsBoomFoldl()},
+            {"name": "(trim c.s).startsWith(boom)", "fn": auto sub () { return callTrimStarts(c); }},
+            {"name": "(c.s=~s/a/b/).startsWith(boom)", "fn": auto sub () { return callSubstStarts(c); }},
+        );
+        foreach hash<auto> ca in (cases) {
+            side_hits = 0;
+            assertThrows("PSEUDO-METHOD-DOES-NOT-EXIST", ca.fn, (), ca.name);
+            assertEq(0, side_hits, ca.name + ": side-effecting argument must not run when receiver is NOTHING");
+        }
+    }
+
+    unsetCollectionAndStringOpsTest() {
+        UnsetC c();
+        InitDelC d();
+        delete d.ls;
+
+        assertThrows("RUNTIME-OVERLOAD-ERROR", \callFoldlIntSubstr());
+        assertThrows("RUNTIME-OVERLOAD-ERROR", \callFoldrIntSubstr());
+        assertThrows("PSEUDO-METHOD-DOES-NOT-EXIST", \callMapJoinMethod(), (c,));
+        assertThrows("PSEUDO-METHOD-DOES-NOT-EXIST", \callSelectJoinMethod(), (c,));
+        assertThrows("PSEUDO-METHOD-DOES-NOT-EXIST", \callKeysJoinMethod(), (c,));
+        assertEq("", callJoinMap(c));
+        assertEq("", callJoinSelect(c));
+        assertEq("", callJoinKeys(c));
+        assertEq("", callJoinMapDel(d));
+        assertEq("", c.selfJoinMap());
+        assertThrows("RUNTIME-OVERLOAD-ERROR", \callChompSubstr(), (c,));
+        assertThrows("RUNTIME-OVERLOAD-ERROR", \callShiftSubstr(), (c,));
+        assertThrows("RUNTIME-OVERLOAD-ERROR", \callPopSubstr(), (c,));
+        assertThrows("RUNTIME-OVERLOAD-ERROR", \callRemoveSubstr(), (c,));
+        assertThrows("RUNTIME-OVERLOAD-ERROR", \callListIdxSubstr());
+    }
+
+    assignedMembersTest() {
+        UnsetC c();
+        c.x = 1;
+        c.y = 1;
+        c.s = "pre";
+        c.t = "fix";
+        c.ls = ("a", "b");
+        c.h = {"k1": 1, "k2": 2};
+        hash<UnsetH> h({"x": 1, "y": 1, "s": "prefix", "t": "x", "ls": ("a", "b")});
+
+        assertEq("cd", callSubstrPlusC(c));
+        assertEq("abcd", callSubstrMinusC(c));
+        assertEq("bcd", callSubstrMulC(c));
+        assertEq("cd", callBuiltinSubstrPlusH(h));
+        assertEq("bcd", callSubstrTernC(c, True));
+        assertEq("a,b", callMapJoinMethod(c));
+        assertEq("a,b", callJoinMap(c));
+        assertEq("a,b", callSelectJoinMethod(c));
+        assertEq("a,b", callJoinSelect(c));
+        assertEq("k1,k2", callKeysJoinMethod(c));
+        assertEq("k1,k2", callJoinKeys(c));
+        assertTrue(h.s.startsWith("pre"));
+        assertTrue((c.s + c.t).startsWith("pre"));
+        assertEq(7, h.x + h.s.size());
+
+        UnsetC u();
+        assertEq(1, u.x + 1);
+        assertEq(1, 1 + u.x);
+        assertEq(-1, u.x - 1);
+        assertEq(0, u.x * 5);
+        assertEq(0, u.x % 5);
+        assertEq(1.5, u.f + 1.5);
+        assertEq(NOTHING, u.f + u.g);
+        assertEq(NOTHING, u.f - u.g);
+        assertEq(NOTHING, u.f * u.g);
+        *int a_set = 5;
+        assertEq(5, a_set + u.x);
+        *int a_unset;
+        assertEq(NOTHING, a_unset + u.x);
+    }
+}
