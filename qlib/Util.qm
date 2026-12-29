@@ -39,7 +39,7 @@
 %requires reflection
 
 module Util {
-    version = "3.16";
+    version = "3.17";
     desc    = "user module for generally useful routines";
     author  = "David Nichols <david@qore.org>";
     url     = "http://qore.org";
@@ -120,10 +120,12 @@ module Util {
 /** @page utilrelnotes Release Notes
 
 
-    @section util_3_16 Util 3.16
+    @section util_3_17 Util 3.17
     - added @ref Util::substitute_env_vars_with_escape() "substitute_env_vars_with_escape()", which accepts <tt>$$</tt>
       for a literal dollar sign; @ref Util::substitute_env_vars() "substitute_env_vars()" has no escape syntax, as before
       (<a href="https://github.com/qoretechnologies/qore/issues/9667">issue 9667</a>)
+
+    @section util_3_16 Util 3.16
     - @ref Util::mask_diagnostic_url() "mask_diagnostic_url()" masks the login of a URL that is percent-encoded in a path
       in more forms, also if the URL is encoded more than once or if only a part of it is encoded
 
@@ -4677,6 +4679,8 @@ string s = substitute_env_vars_with_escape("$HOME/price$$usd.csv");  # e.g., "/h
     @note This function is for a string that was written for it.  A value that was made for
     @ref substitute_env_vars() "substitute_env_vars(string)", or that has been processed before, can change its meaning:
     a second call replaces the reference that the first one left as text.
+
+    @since %Util 3.17
 */
 public string sub substitute_env_vars_with_escape(string str) {
     # a caller that could not read the environment itself gets no values from it (qore#6844)
