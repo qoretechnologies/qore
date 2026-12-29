@@ -36,6 +36,7 @@ class DownloadTestHandler inherits AbstractHttpRequestHandler {
 
         #! released by the test to let /slow send the rest of its body
         Queue slow_release();
+        Counter slow_expired();
 
         #! receives a message when /hold is reached
         Queue hold_reached();
@@ -123,7 +124,14 @@ class DownloadTestHandler inherits AbstractHttpRequestHandler {
                     "send_callback": *binary sub () {
                         switch (++calls) {
                             case 1: return binary("early");
-                            case 2: slow_release.get(); return binary("late");
+                            case 2:
+                                try {
+                                    slow_release.get(120s);
+                                } catch (hash<ExceptionInfo> ex) {
+                                    slow_expired.inc();
+                                    rethrow;
+                                }
+                                return binary("late");
                         }
                     },
                 };
@@ -645,7 +653,11 @@ public class UrlDownloaderTest inherits QUnit::Test {
         # the total time
         on_exit handler.slow_release.push(True);
         UrlDownloader dl = getDownloader("1.1", {"output": out, "max_time": 300ms});
-        assertThrows("DOWNLOAD-TIMEOUT", \dl.download(), url + "/slow");
+        *hash<ExceptionInfo> failure;
+        try { dl.download(url + "/slow"); }
+        catch (hash<ExceptionInfo> ex) { failure = ex; }
+        assertEq(0, handler.slow_expired.getCount(), "server guard expired before the total deadline");
+        assertEq("DOWNLOAD-TIMEOUT", failure.err);
     }
 
     private bool readTimeoutAttempt(string out, int ms) {
@@ -660,19 +672,18 @@ public class UrlDownloaderTest inherits QUnit::Test {
         local.setDefaultHandler("dl", h);
         int port = local.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
         UrlDownloader dl = getDownloader("1.1", {"output": out, "read_timeout": ms});
-        try {
-            dl.download(sprintf("http://127.0.0.1:%d/slow", port));
-            fail("the download did not time out");
-        } catch (hash<ExceptionInfo> ex) {
-            assertEq("DOWNLOAD-TIMEOUT", ex.err);
-            assertEq(NOTHING, ex.arg.file);
-            assertFalse(is_file(out));
-            if (!ex.arg.part_file || !hstat(ex.arg.part_file).size) {
-                return False;
-            }
-            assertEq(out + ".part", ex.arg.part_file);
-            assertEq("early", ReadOnlyFile::readTextFile(ex.arg.part_file));
+        *hash<ExceptionInfo> failure;
+        try { dl.download(sprintf("http://127.0.0.1:%d/slow", port)); }
+        catch (hash<ExceptionInfo> ex) { failure = ex; }
+        assertEq(0, h.slow_expired.getCount(), "server guard expired before the read deadline");
+        assertEq("DOWNLOAD-TIMEOUT", failure.err);
+        assertEq(NOTHING, failure.arg.file);
+        assertFalse(is_file(out));
+        if (!failure.arg.part_file || !hstat(failure.arg.part_file).size) {
+            return False;
         }
+        assertEq(out + ".part", failure.arg.part_file);
+        assertEq("early", ReadOnlyFile::readTextFile(failure.arg.part_file));
         return True;
     }
 
