@@ -473,7 +473,7 @@ list<hash<DataProvider::SensitiveOptionFinding>> findings = ConnectionSchemeOpti
       code that may not control threads
       (<a href="https://github.com/qoretechnologies/qore/issues/9715">issue 9715</a>)
 
-    @section connectionprovider_3_37 ConnectionProvider 3.37
+    @section connectionprovider_3_31 ConnectionProvider 3.31
     - @ref ConnectionProvider::FtpConnection "FtpConnection" takes the \c ssl_ca_file and \c ssl_ca_cert_data options:
       an \c ftps server is verified against these CA certificates in place of those of the process, in clients, file
       locations and the \c ftppoller data provider

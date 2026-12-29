@@ -445,6 +445,10 @@ class HttpClientStreamListeners {
 /** The timer's closure alone holds it.  A timer that does not begin the calls has no other way to tell this: it was
     dropped when its sandbox ended, or it was refused when it was due, for example as the time limit of its sandbox had
     passed while it waited for a worker.  The stream would stay taken, and no notification would be delivered any more
+
+    Its replacement is a task of the controller's task pool, not of the host's callback workers.  It makes the calls
+    inside the sandbox and with its limits, and sandboxed code can submit such tasks itself, so that a sandbox whose
+    workers are all busy does not move the calls to its listeners to the host
 */
 class HttpClientStreamTask {
     private {
