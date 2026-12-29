@@ -294,6 +294,9 @@ QoreStringNode* QoreLoggerPattern::format(ExceptionSink* xsink, const QoreLogger
             assert(v.getType() == NT_INT);
             QoreStringNodeValueHelper valstr(*val);
             val = valstr->substr(0, v.getAsBigInt(), xsink);
+            if (*xsink) {
+                return nullptr;
+            }
         }
         v = ah->getKeyValue("minWidth");
         if (v) {

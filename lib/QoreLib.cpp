@@ -40,6 +40,7 @@
 #include "qore/intern/qore_number_private.h"
 #include "qore/intern/qore_string_private.h"
 #include "qore/intern/QoreFormatBounds.h"
+#include "qore/intern/QoreFormatPublicMembers.h"
 #include "qore/intern/QoreHttpFieldName.h"
 #include "qore/intern/QoreSignal.h"
 #include "qore/intern/QoreObjectIntern.h"
@@ -1289,6 +1290,21 @@ QoreStringNode* q_vsprintf(const QoreListNode* params, int field, int offset, Ex
 }
 
 thread_local constinit QoreFormatBoundsHelper* QoreFormatBoundsHelper::graph = nullptr;
+
+// set while objects are formatted with their public members only in this thread
+static thread_local constinit bool format_public_members = false;
+
+QoreFormatPublicMembersHelper::QoreFormatPublicMembersHelper() : previous(format_public_members) {
+    format_public_members = true;
+}
+
+QoreFormatPublicMembersHelper::~QoreFormatPublicMembersHelper() {
+    format_public_members = previous;
+}
+
+bool QoreFormatPublicMembersHelper::active() {
+    return format_public_members;
+}
 
 QoreFormatBoundsHelper::~QoreFormatBoundsHelper() {
     if (entered) {
