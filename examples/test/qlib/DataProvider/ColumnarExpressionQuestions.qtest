@@ -73,6 +73,11 @@ class ColumnarExpressionQuestionsTest inherits QUnit::Test {
             "predicate branch": True,
         };
 
+        #! The kinds made only of comparisons of a column with a constant
+        /** The comparison looks at its column and at its constant itself, so no question is asked for them.
+        */
+        const PlainKinds = {"and chain": True, "or chain": True, "not chain": True};
+
         #! The counter of the copy, and the functions that call its filter
         const Counters = "
 public class Counter {
@@ -325,12 +330,16 @@ public hash<auto> sub filter_frame(auto df, hash<DataProviderExpression> expr) {
     }
 
     #! Filters with an expression and checks the number of questions for each argument
-    private checkQuestions(string label, hash<DataProviderExpression> expr) {
+    private checkQuestions(string label, hash<DataProviderExpression> expr, bool plain = False) {
         int count = countArguments(expr);
         bool by_column = !hasRecordPart(expr);
         foreach int asked in (countQuestions(label, expr, by_column)) {
             if (!by_column) {
                 assertEq(0, asked, label + ": no questions by record");
+                continue;
+            }
+            if (plain) {
+                assertEq(0, asked, label + ": no questions for comparisons with constants");
                 continue;
             }
             assertGt(0, asked, label + ": questions were asked");
@@ -343,7 +352,7 @@ public hash<auto> sub filter_frame(auto df, hash<DataProviderExpression> expr) {
         # the case ends with the first number of levels that fails; the last one is nearly as many as an expression can
         # have, where some kinds nest two expressions for one level here
         foreach int levels in ((2, 4, 6, OneLevelKinds{kind} ? 120 : 60)) {
-            checkQuestions(sprintf("%s %d", kind, levels), getCondition(kind, levels));
+            checkQuestions(sprintf("%s %d", kind, levels), getCondition(kind, levels), PlainKinds{kind} ?? False);
         }
     }
 

@@ -60,6 +60,8 @@ class ColumnarExpressionFilterTest inherits QUnit::Test {
         addTestCase("the levels of an expression", \levelFilters());
         addTestCase("missing values", \missingValueFilters());
         addTestCase("columns with and without missing values", \missingValueColumnFilters());
+        addTestCase("one condition for several blocks", \severalBlocksFilters());
+        addTestCase("one condition in two threads", \threadFilters());
 
         set_return_value(main());
     }
@@ -606,6 +608,115 @@ class ColumnarExpressionFilterTest inherits QUnit::Test {
                 assertEq(expected, ColumnarExpressionFilter::filterBufferColumns(records, exp).getColumn("id")
                     .toList(), label + ": ColumnarResult");
             }
+        }
+    }
+
+    #! Returns the IDs of the records that a processor passes on
+    private list<auto> processedIds(QoreFilterRecordsProcessor proc, bool frame, hash<auto> columns) {
+        if (frame) {
+            return dataframeIds(proc.processRecordsShape(new DataFrame(columns), DataProviderShape::DataFrameBlock));
+        }
+        return columnarIds(proc.processRecordsShape(new ColumnarResult(columns), DataProviderShape::BufferColumns));
+    }
+
+    #! What is true for the columns of one block is not taken for the next block
+    severalBlocksFilters() {
+        list<int> ids = (1, 2, 3, 4);
+        # the condition, the values of "n" in each block, and the records found in each block, or an error
+        hash<auto> cases = {
+            "only the second block has a missing value": ("!(@n > 2)", (
+                (new buffer<int64>((1, 2, 3, 4)), (1, 2)),
+                (new buffer<*int64>((1, NOTHING, 3, 4)), (1,)),
+                (new buffer<int64>((1, 2, 3, 4)), (1, 2)),
+            )),
+            "only the last block has a missing value": ("@n != 3 && @id > 0", (
+                (new buffer<*int64>((1, 2, 3, 4)), (1, 2, 4)),
+                (new buffer<int64>((3, 3, 3, 1)), (4,)),
+                (new buffer<*int64>((NOTHING, 2, 3, NOTHING)), (2,)),
+            )),
+            "only the first block has a missing value": ("!(@n == 3) || @id == 1", (
+                (new buffer<*int64>((NOTHING, NOTHING, 3, 4)), (1, 4)),
+                (new buffer<int64>((3, 2, 3, 4)), (1, 2, 4)),
+            )),
+            "another type in each block": ("@n < 3", (
+                (new buffer<int64>((1, 2, 3, 4)), (1, 2)),
+                (new buffer<float64>((2.5, 3.0, 3.5, 0.0)), (1, 4)),
+                (new buffer<*float64>((2.5, NOTHING, 3.5, 0.0)), (1, 4)),
+                (new buffer<int32>((4, 3, 2, 1)), (3, 4)),
+            )),
+            "the column is not in the second block": ("@n > 2", (
+                (new buffer<int64>((1, 2, 3, 4)), (3, 4)),
+                (NOTHING, NOTHING),
+                (new buffer<*int64>((NOTHING, 3, 3, NOTHING)), (2, 3)),
+            )),
+        };
+        foreach hash<auto> i in (cases.pairIterator()) {
+            foreach bool frame in ((True, False)) {
+                QoreFilterRecordsProcessor proc({"dpql_where": i.value[0]});
+                # the same processor again, starting with the first block
+                foreach int turn in ((1, 2)) {
+                    foreach list<auto> block in (i.value[1]) {
+                        string label = sprintf("%s: %s, turn %d, block %d", i.key,
+                            frame ? "DataFrame" : "ColumnarResult", turn, $# + 1);
+                        if (!exists block[0]) {
+                            assertThrows(frame ? "DATAFRAME-COLUMN-ERROR" : "COLUMNAR-RESULT-ERROR",
+                                \processedIds(), (proc, frame, {"id": new buffer<int64>(ids)}), label);
+                            continue;
+                        }
+                        assertEq(block[1], processedIds(proc, frame, {"id": new buffer<int64>(ids), "n": block[0]}),
+                            label);
+                    }
+                }
+            }
+        }
+
+        # the levels of the condition are checked for each call, before any block is looked at
+        hash<DataProviderExpression> deep = DataProvider::parseDpqlExpression("@none > 2");
+        for (int i = 0; i < 200; ++i) {
+            deep = <DataProviderExpression>{"exp": DP_SEARCH_OP_NOT, "args": (deep,)};
+        }
+        for (int i = 0; i < 2; ++i) {
+            assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", "at most 128 expressions",
+                \ColumnarExpressionFilter::filterDataFrame(), (new DataFrame({"id": ids}), deep));
+            assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", "at most 128 expressions",
+                \ColumnarExpressionFilter::filterBufferColumns(),
+                (new ColumnarResult({"id": new buffer<int64>(ids)}), deep));
+        }
+    }
+
+    #! Two threads use the same processor for blocks with and without missing values
+    threadFilters() {
+        foreach bool frame in ((True, False)) {
+            QoreFilterRecordsProcessor proc({"dpql_where": "!(@n > 2) && @id > 0"});
+            list<hash<auto>> blocks = (
+                {"id": new buffer<int64>((1, 2, 3, 4)), "n": new buffer<int64>((1, 2, 3, 4))},
+                {"id": new buffer<int64>((1, 2, 3, 4)), "n": new buffer<*int64>((1, NOTHING, 3, NOTHING))},
+            );
+            list<list<auto>> expected = ((1, 2), (1,));
+            Queue results();
+            Counter ready(2);
+            Counter done(2);
+            code run = sub (int offset) {
+                on_exit done.dec();
+                try {
+                    # each thread starts when both are there
+                    ready.dec();
+                    ready.waitForZero();
+                    for (int i = 0; i < 50; ++i) {
+                        int block = (i + offset) % 2;
+                        list<auto> ids = processedIds(proc, frame, blocks[block]);
+                        if (ids != expected[block]) {
+                            results.push(sprintf("thread %d, block %d: %y", offset, i, ids));
+                        }
+                    }
+                } catch (hash<ExceptionInfo> ex) {
+                    results.push(sprintf("thread %d: %s: %s", offset, ex.err, ex.desc));
+                }
+            };
+            background run(0);
+            background run(1);
+            done.waitForZero();
+            assertEq(NOTHING, results.empty() ? NOTHING : results.get(), frame ? "DataFrame" : "ColumnarResult");
         }
     }
 
