@@ -2614,6 +2614,9 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
     - hashes that are no expressions count as levels of an expression, as lists do, and
       @ref DataProvider::DataProviderCondition "DataProviderCondition" has the limits for levels as well (see
       @ref dpql_levels)
+    - an error of the end of a stream that raises \c NO-DATA or \c MAX-RECORDS-EXCEEDED follows it in the \c next key of
+      the exception hash; it was not reported
+      (<a href="https://github.com/qoretechnologies/qore/issues/10446">issue 10446</a>)
 
     @section dataprovider_v3_70_2 DataProvider v3.70.2
     - the error for a start date of a trigger that is no absolute date names the kind of the value instead of the value

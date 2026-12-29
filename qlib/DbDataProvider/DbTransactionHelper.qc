@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore DbTransactionHelper class definition
 
-/** DbTransactionHelper.qc Copyright 2019 - 2024 Qore Technologies, s.r.o.
+/** DbTransactionHelper.qc Copyright 2019 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -35,20 +35,8 @@ class DbTransactionHelper {
     }
 
     auto methodGate(string method) {
-        AbstractDatasource ds = db.getDatasource();
-        # commit transaction on success if we are not already in a transaction
-        bool in_trans = ds.currentThreadInTransaction();
-        on_error {
-            if (!in_trans) {
-                ds.rollback();
-            }
-        }
-        on_success {
-            if (!in_trans) {
-                ds.commit();
-            }
-        }
-
+        # commits on success if we are not already in a transaction
+        DbOperationTransactionHelper trans(db.getDatasource());
         return call_object_method_args(db, method, argv);
     }
 }

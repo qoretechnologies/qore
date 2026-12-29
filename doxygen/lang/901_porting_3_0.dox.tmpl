@@ -1815,6 +1815,12 @@
     option and select the rows with their condition; see @ref dbdataprovider_v2_18 "DbDataProvider 2.18"
     (<a href="https://github.com/qoretechnologies/qore/issues/10202">issue 10202</a>).
 
+    @par A Commit or Rollback Ends the Open Searches of DbDataProvider
+    The next read raises \c SEARCH-TRANSACTION-ENDED after a commit or rollback; it gave the records again from the
+    first one.  Commit after the end of the search, which now commits the changes that data providers made, or use another
+    datasource for them; see @ref dbdataprovider_search_transactions "Searches and Transactions"
+    (<a href="https://github.com/qoretechnologies/qore/issues/10446">issue 10446</a>).
+
     @par SqlUtil Updates and Deletes Check Their Options
     @ref SqlUtil::AbstractTable::update() "AbstractTable::update()", @ref SqlUtil::AbstractTable::del() "del()" and
     their variants raise \c OPTION-ERROR for an unknown option and for \c "returning", which only an insert supports;
