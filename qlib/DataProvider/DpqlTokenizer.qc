@@ -216,7 +216,6 @@ const DpqlByteBracketOpen = 0x5b;
 const DpqlByteBracketClose = 0x5d;
 const DpqlByteAt = 0x40;
 const DpqlByteDollar = 0x24;
-const DpqlByteSlash = 0x2f;
 const DpqlByteSingleQuote = 0x27;
 const DpqlByteDoubleQuote = 0x22;
 const DpqlByteTilde = 0x7e;
@@ -231,12 +230,56 @@ const DpqlByteSpace = 0x20;
 const DpqlByteTab = 0x09;
 const DpqlByteReturn = 0x0d;
 const DpqlByteNewline = 0x0a;
-const DpqlByteLowerA = 0x61;
+const DpqlByteDot = 0x2e;
+const DpqlByteStar = 0x2a;
+const DpqlBytePlus = 0x2b;
+const DpqlByteMinus = 0x2d;
+const DpqlBytePercent = 0x25;
+const DpqlByteSlash = 0x2f;
+const DpqlByteAmpersand = 0x26;
+const DpqlByteBar = 0x7c;
+const DpqlByteColon = 0x3a;
+const DpqlByteQuestion = 0x3f;
+const DpqlByteLowerE = 0x65;
+const DpqlByteUpperE = 0x45;
+const DpqlByteLowerT = 0x74;
+const DpqlByteUpperT = 0x54;
 const DpqlByteLowerZ = 0x7a;
-const DpqlByteUpperA = 0x41;
 const DpqlByteUpperZ = 0x5a;
 const DpqlByteZero = 0x30;
 const DpqlByteNine = 0x39;
+
+/* The classes of bytes in runs, as bits of the elements of DpqlByteClasses
+*/
+# a space, a tab or a carriage return
+const DpqlClassBlank = 1;
+# a digit
+const DpqlClassDigit = 2;
+# an ASCII letter
+const DpqlClassLetter = 4;
+# a hexadecimal digit
+const DpqlClassHex = 8;
+# an ASCII letter, a digit or "_"
+const DpqlClassWord = 16;
+# a character of the value of a template without braces
+const DpqlClassTemplate = 32;
+# a character of the type of a template
+const DpqlClassTemplateType = 64;
+# a character of the name of a template's context
+const DpqlClassContext = 128;
+# an option after a regular expression
+const DpqlClassFlag = 256;
+
+# The classes of each ASCII character; a byte of another character (0x80 and higher) is not in the list
+const DpqlByteClasses = map (($1 == 0x20 || $1 == 0x09 || $1 == 0x0d) ? DpqlClassBlank : 0)
+    | (chr($1) =~ /[0-9]/ ? DpqlClassDigit : 0)
+    | (chr($1) =~ /[a-zA-Z]/ ? DpqlClassLetter : 0)
+    | (chr($1) =~ /[0-9a-fA-F]/ ? DpqlClassHex : 0)
+    | (chr($1) =~ /[a-zA-Z0-9_]/ ? DpqlClassWord : 0)
+    | (chr($1) =~ /[a-zA-Z0-9_.*]/ ? DpqlClassTemplate : 0)
+    | (chr($1) =~ /[a-zA-Z0-9_*<>]/ ? DpqlClassTemplateType : 0)
+    | (chr($1) =~ /[a-zA-Z0-9_\-]/ ? DpqlClassContext : 0)
+    | (chr($1) =~ /[gimsxuD]/ ? DpqlClassFlag : 0), xrange(0, 128);
 
 /* The bytes that mean something to the reading ahead of a group in parentheses (DpqlTokenizer::readGroupAhead()), each
    outside of a string and a pattern; the list has an element for each value of a byte
@@ -516,7 +559,7 @@ public class DpqlTokenizer {
         message; a byte that is not valid UTF-8 is returned as \c U+FFFD, never as a broken string.
     */
     private:internal *string currentCodePoint() {
-        *int b = input.getByte(pos);
+        *int b = input_bytes[pos];
         if (!exists b) {
             return NOTHING;
         }
@@ -540,7 +583,7 @@ public class DpqlTokenizer {
 
     #! Returns the number of bytes of the character at the current position
     private:internal int currentCodePointBytes() {
-        *int b = input.getByte(pos);
+        *int b = input_bytes[pos];
         if (!exists b) {
             return 0;
         }
@@ -580,16 +623,17 @@ public class DpqlTokenizer {
         return scanToken();
     }
 
-    #! Returns the previous non-whitespace character, or "" if none
-    private string prevNonWhitespaceChar() {
-        for (int i = pos - 1; i >= 0; --i) {
-            int b = input.getByte(i);
-            if (b == ord(" ") || b == ord("\t") || b == ord("\r") || b == ord("\n")) {
-                continue;
+    #! Returns the byte before the current position, whitespace skipped, or -1 if there is none
+    /** Only whitespace is between the last token that is none and the current position
+    */
+    private:internal int previousByte() {
+        for (int i = token_end - 1; i >= 0; --i) {
+            int b = input_bytes[i];
+            if (!isWhitespaceByte(b)) {
+                return b;
             }
-            return chr(b);
         }
-        return "";
+        return -1;
     }
 
     #! Returns True if the text before the current position, whitespace skipped, ends a value
@@ -597,24 +641,52 @@ public class DpqlTokenizer {
         there, and a \c > ends a value only if it closes a binary literal; otherwise it is the operator
     */
     private bool followsValue() {
-        # "" at the start of the text matches nothing here
-        string prev = prevNonWhitespaceChar();
-        return !prev.isDataAscii() || asc(prev) =~ /[a-zA-Z0-9_"'\)\]\}]/ || (prev == ">" && followsBinaryLiteral());
+        int prev = previousByte();
+        if (prev < 0) {
+            return False;
+        }
+        if (prev >= 0x80 || (DpqlByteClasses[prev] & DpqlClassWord)) {
+            return True;
+        }
+        switch (prev) {
+            case DpqlByteDoubleQuote:
+            case DpqlByteSingleQuote:
+            case DpqlByteParenClose:
+            case DpqlByteBracketClose:
+            case DpqlByteBraceClose:
+                return True;
+
+            case DpqlByteGreater:
+                return followsBinaryLiteral();
+        }
+        return False;
+    }
+
+    #! Returns True if a \c '(' at the current position is that of a function call or follows a value
+    /** The text before the current position, whitespace skipped, then ends a name, a string or a group
+    */
+    private:internal bool followsCallName() {
+        int prev = previousByte();
+        if (prev < 0) {
+            return False;
+        }
+        if (prev >= 0x80 || (DpqlByteClasses[prev] & DpqlClassWord)) {
+            return True;
+        }
+        switch (prev) {
+            case DpqlByteAt:
+            case DpqlByteDot:
+            case DpqlByteSingleQuote:
+            case DpqlByteDoubleQuote:
+            case DpqlByteParenClose:
+                return True;
+        }
+        return False;
     }
 
     #! Returns True if only whitespace is between the last binary literal and the current position
     private bool followsBinaryLiteral() {
         return exists binary_end && binary_end == token_end;
-    }
-
-    #! Returns a character of the input for a test of an ASCII character class
-    /** The tokenizer reads the input byte by byte; a byte of a multi-byte character is not text on its own,
-        and a regular expression raises an exception for it (qore#6554).  It is given as an empty string,
-        which, as the byte did before, matches no class, negated or not (ex: \c [^a-z]), so the result of
-        every test is unchanged
-    */
-    private:internal static *string asc(*string c) {
-        return (exists c && !c.isDataAscii()) ? "" : c;
     }
 
     #! Peeks at the next identifier value after the current peeked token, skipping whitespace
@@ -627,33 +699,17 @@ public class DpqlTokenizer {
     */
     string peekAheadSkipWhitespace() {
         # pos is already past the peeked token (scanToken advances pos)
-        int scan_pos = pos;
-        # Skip whitespace (byte-wise — ASCII)
-        while (scan_pos < len) {
-            int b = input.getByte(scan_pos);
-            if (b != ord(" ") && b != ord("\t") && b != ord("\r") && b != ord("\n")) {
+        int start = skipWhitespaceBytes(pos);
+        # Read identifier — ASCII letters and underscore
+        int end = start;
+        while (True) {
+            end = skipClass(end, DpqlClassLetter);
+            if (input_bytes[end] != DpqlByteUnderscore) {
                 break;
             }
-            ++scan_pos;
+            ++end;
         }
-        if (scan_pos >= len) {
-            return "";
-        }
-        # Read identifier — ASCII letters and underscore.  Build byte-by-byte
-        # to be byte-correct regardless of UTF-8 elsewhere in the source.
-        string result = "";
-        while (scan_pos < len) {
-            int b = input.getByte(scan_pos);
-            bool is_ident = (b >= ord("a") && b <= ord("z"))
-                || (b >= ord("A") && b <= ord("Z"))
-                || b == ord("_");
-            if (!is_ident) {
-                break;
-            }
-            result += chr(b);
-            ++scan_pos;
-        }
-        return result.lwr();
+        return getText(start, end).lwr();
     }
 
     #! Returns all tokens as a list (for syntax highlighting)
@@ -684,33 +740,11 @@ public class DpqlTokenizer {
         return column;
     }
 
-    #! Returns the byte at the current position as a 1-byte string, or NOTHING.
-    /** Uses @ref Qore::zzz8stringzzz9::getByte() for O(1) byte access
-        (vs O(N) UTF-8 walk on @c input[pos]).  Returning a 1-byte string
-        keeps existing comparisons (<tt>c == &quot;#&quot;</tt>) and concatenation
-        (<tt>value += currentChar()</tt>) working unchanged. */
-    private:internal *string currentChar() {
-        *int b = input.getByte(pos);
-        if (!exists b) {
-            return NOTHING;
-        }
-        return chr(b);
-    }
-
-    #! Returns the byte at offset from current position as a 1-byte string, or NOTHING
-    private:internal *string peekChar(int offset = 1) {
-        *int b = input.getByte(pos + offset);
-        if (!exists b) {
-            return NOTHING;
-        }
-        return chr(b);
-    }
-
     #! Advances position by count bytes, updating line/column
     /** Newline tracking on byte 0x0A; UTF-8 continuation bytes never collide. */
     private:internal advance(int count = 1) {
         for (int i = 0; i < count && pos < len; ++i) {
-            *int b = input.getByte(pos);
+            *int b = input_bytes[pos];
             if (!exists b) {
                 break;
             }
@@ -723,6 +757,70 @@ public class DpqlTokenizer {
             }
             ++pos;
         }
+    }
+
+    #! Returns the text between two byte offsets, byte for byte
+    private:internal string getText(int start, int end) {
+        return input_bytes.substr(start, end - start).toString("UTF-8");
+    }
+
+    #! Advances the position to a byte offset after ASCII text without a line break
+    private:internal advanceAscii(int end) {
+        column += end - pos;
+        pos = end;
+    }
+
+    #! Advances the position to a byte offset, updating line and column, and returns the text up to it
+    private:internal string take(int end) {
+        string text = getText(pos, end);
+        if (text.isDataAscii() && text.find("\n") < 0) {
+            advanceAscii(end);
+        } else {
+            advance(end - pos);
+        }
+        return text;
+    }
+
+    #! Returns the byte offset after the bytes of a class that start at a byte offset
+    private:internal int skipClass(int start, int byte_class) {
+        int i = start;
+        while (i < len) {
+            int b = input_bytes[i];
+            if (b >= 0x80 || !(DpqlByteClasses[b] & byte_class)) {
+                break;
+            }
+            ++i;
+        }
+        return i;
+    }
+
+    #! Returns the token for ASCII text without a line break that starts at the current position, and advances
+    private:internal hash<DpqlTokenInfo> takeToken(int type, string value) {
+        int start_column = column;
+        int size = value.size();
+        pos += size;
+        column += size;
+        return <DpqlTokenInfo>{
+            "type": type,
+            "value": value,
+            "line": line,
+            "column": start_column,
+            "end_line": line,
+            "end_column": column,
+        };
+    }
+
+    #! Returns the token for an operator, which ends a field reference with its accessors, and advances
+    private:internal hash<DpqlTokenInfo> takeOperator(int type, string value) {
+        in_field_ref_context = False;
+        return takeToken(type, value);
+    }
+
+    #! Returns the error token for a character that is only the first one of an operator, and advances
+    private:internal hash<DpqlTokenInfo> takeIncompleteOperator(string value, string message) {
+        hash<DpqlTokenInfo> tok = takeOperator(DPQL_TOK_ERROR, value);
+        addError(message, "DPQL-E004", tok.line, tok.column, line, column);
+        return tok;
     }
 
     #! Creates a token with the given type and value
@@ -785,289 +883,200 @@ public class DpqlTokenizer {
             return makeToken(DPQL_TOK_EOF, "", line, column);
         }
 
-        int start_line = line;
-        int start_column = column;
-        *string c = currentChar();
+        int c = input_bytes[pos];
+        switch (c) {
+            case DpqlByteSpace:
+            case DpqlByteTab:
+            case DpqlByteReturn: {
+                int end = skipClass(pos + 1, DpqlClassBlank);
+                return takeToken(DPQL_TOK_WHITESPACE, getText(pos, end));
+            }
 
-        # Newline
-        if (c == "\n") {
-            advance();
-            return makeToken(DPQL_TOK_NEWLINE, "\n", start_line, start_column);
-        }
-
-        # Whitespace (not newline)
-        if (c == " " || c == "\t" || c == "\r") {
-            string ws = "";
-            while (pos < len) {
-                c = currentChar();
-                if (c != " " && c != "\t" && c != "\r") {
-                    break;
-                }
-                ws += c;
+            case DpqlByteNewline: {
+                int start_line = line;
+                int start_column = column;
                 advance();
+                return makeToken(DPQL_TOK_NEWLINE, "\n", start_line, start_column);
             }
-            return makeToken(DPQL_TOK_WHITESPACE, ws, start_line, start_column);
-        }
 
-        # Field reference - sets context for accessor parsing
-        if (c == "@") {
-            hash<DpqlTokenInfo> tok = scanFieldRef();
-            in_field_ref_context = True;
-            return tok;
-        }
+            case DpqlByteComma:
+                # Reset field ref context on comma so that subsequent { is a hash literal
+                # e.g., in "@a, {b=1}" the {b=1} should be a hash, not a key accessor
+                return takeOperator(DPQL_TOK_COMMA, ",");
 
-        # Single-quoted string
-        if (c == "'") {
-            in_field_ref_context = False;
-            return scanString("'");
-        }
-
-        # Double-quoted string
-        if (c == '"') {
-            in_field_ref_context = False;
-            return scanString('"');
-        }
-
-        # Left bracket - index/slice accessor
-        if (c == "[") {
-            advance();
-            # Stay in field ref context until ] is found
-            return makeToken(DPQL_TOK_LBRACKET, "[", start_line, start_column);
-        }
-
-        # Right bracket - end of index/slice accessor
-        if (c == "]") {
-            advance();
-            in_field_ref_context = True;  # After ], we can still have more accessors
-            return makeToken(DPQL_TOK_RBRACKET, "]", start_line, start_column);
-        }
-
-        # Brace handling - context sensitive
-        if (c == "{") {
-            if (in_field_ref_context) {
-                # Key accessor
-                advance();
-                return makeToken(DPQL_TOK_LBRACE, "{", start_line, start_column);
+            # Field reference - sets context for accessor parsing
+            case DpqlByteAt: {
+                hash<DpqlTokenInfo> tok = scanFieldRef();
+                in_field_ref_context = True;
+                return tok;
             }
-            # Hash literal
-            in_field_ref_context = False;
-            return scanHashLiteral();
-        }
 
-        # Right brace - end of key accessor
-        if (c == "}") {
-            advance();
-            in_field_ref_context = True;  # After }, we can still have more accessors
-            return makeToken(DPQL_TOK_RBRACE, "}", start_line, start_column);
-        }
-
-        # Range operator (..) - must check before dot
-        if (c == "." && peekChar() == ".") {
-            advance(2);
-            return makeToken(DPQL_TOK_RANGE, "..", start_line, start_column);
-        }
-
-        # Dot - member access after accessor
-        if (c == "." && in_field_ref_context) {
-            advance();
-            return makeToken(DPQL_TOK_DOT, ".", start_line, start_column);
-        }
-
-        # A '*' alone in an index or key accessor is a wildcard, as in @orders[*] or @prices{*}; the field reference
-        # context is kept, as after the other accessor tokens
-        if (c == "*" && in_field_ref_context) {
-            string prev = prevNonWhitespaceChar();
-            if (prev == "[" || prev == "{") {
-                advance();
-                return makeToken(DPQL_TOK_WILDCARD, "*", start_line, start_column);
-            }
-        }
-
-        # Arithmetic operators: +, -, *, /, %
-        # These are context-sensitive: after a value they are operators;
-        # otherwise - is a negative number prefix and / starts a regex
-        if (c == "+" || c == "*" || c == "%") {
-            in_field_ref_context = False;
-            advance();
-            int tok_type;
-            switch (c) {
-                case "+": tok_type = DPQL_TOK_OP_PLUS; break;
-                case "*": tok_type = DPQL_TOK_OP_MULTIPLY; break;
-                case "%": tok_type = DPQL_TOK_OP_MOD; break;
-            }
-            return makeToken(tok_type, c, start_line, start_column);
-        }
-
-        # / is division after a value, regex otherwise
-        if (c == "/") {
-            if (followsValue()) {
+            case DpqlByteSingleQuote:
+            case DpqlByteDoubleQuote:
                 in_field_ref_context = False;
-                advance();
-                return makeToken(DPQL_TOK_OP_DIVIDE, "/", start_line, start_column);
-            }
-            return scanRegex();
-        }
+                return scanString(c);
 
-        # Date literal (YYYY-MM-DD with optional time)
-        if (asc(c) =~ /[0-9]/ && looksLikeDateLiteral()) {
-            return scanDateLiteral();
-        }
-
-        # - is subtraction after a value, negative number prefix otherwise
-        if (c == "-") {
-            if (followsValue()) {
-                in_field_ref_context = False;
-                advance();
-                return makeToken(DPQL_TOK_OP_MINUS, "-", start_line, start_column);
-            }
-            # Fall through to number scanning for negative literals
-        }
-
-        # Number (including negative)
-        if (asc(c) =~ /[0-9]/ || (c == "-" && asc(peekChar()) =~ /[0-9]/)) {
-            return scanNumber();
-        }
-
-        # Operators - reset field ref context since operators end accessor chains
-        if (c == "=") {
-            in_field_ref_context = False;
-            if (peekChar() == "=") {
-                if (peekChar(2) == "=") {
-                    advance(3);
-                    return makeToken(DPQL_TOK_OP_STRICT_EQ, "===", start_line, start_column);
+            # Operators - reset field ref context since operators end accessor chains
+            case DpqlByteEquals:
+                switch (input_bytes[pos + 1]) {
+                    case DpqlByteEquals:
+                        return input_bytes[pos + 2] == DpqlByteEquals
+                            ? takeOperator(DPQL_TOK_OP_STRICT_EQ, "===")
+                            : takeOperator(DPQL_TOK_OP_EQ, "==");
+                    case DpqlByteTilde:
+                        return takeOperator(DPQL_TOK_OP_REGEX, "=~");
                 }
-                advance(2);
-                return makeToken(DPQL_TOK_OP_EQ, "==", start_line, start_column);
-            }
-            if (peekChar() == "~") {
-                advance(2);
-                return makeToken(DPQL_TOK_OP_REGEX, "=~", start_line, start_column);
-            }
-            # Single = is not valid in DPQL
-            advance();
-            addError("Use '==' to compare: a single '=' isn't an operator.", "DPQL-E004",
-                start_line, start_column, line, column);
-            return makeToken(DPQL_TOK_ERROR, "=", start_line, start_column);
-        }
+                # Single = is not valid in DPQL
+                return takeIncompleteOperator("=", "Use '==' to compare: a single '=' isn't an operator.");
 
-        if (c == "!") {
-            in_field_ref_context = False;
-            if (peekChar() == "=") {
-                if (peekChar(2) == "=") {
-                    advance(3);
-                    return makeToken(DPQL_TOK_OP_STRICT_NE, "!==", start_line, start_column);
+            case DpqlByteExclamation:
+                switch (input_bytes[pos + 1]) {
+                    case DpqlByteEquals:
+                        return input_bytes[pos + 2] == DpqlByteEquals
+                            ? takeOperator(DPQL_TOK_OP_STRICT_NE, "!==")
+                            : takeOperator(DPQL_TOK_OP_NE, "!=");
+                    case DpqlByteTilde:
+                        return takeOperator(DPQL_TOK_OP_NMATCH, "!~");
                 }
-                advance(2);
-                return makeToken(DPQL_TOK_OP_NE, "!=", start_line, start_column);
-            }
-            if (peekChar() == "~") {
-                advance(2);
-                return makeToken(DPQL_TOK_OP_NMATCH, "!~", start_line, start_column);
-            }
-            # Single ! is logical NOT
-            advance();
-            return makeToken(DPQL_TOK_OP_NOT, "!", start_line, start_column);
-        }
+                # Single ! is logical NOT
+                return takeOperator(DPQL_TOK_OP_NOT, "!");
 
-        if (c == "<") {
-            in_field_ref_context = False;
-            if (peekChar() == "=") {
-                advance(2);
-                return makeToken(DPQL_TOK_OP_LE, "<=", start_line, start_column);
-            }
-            if (looksLikeBinaryLiteral()) {
-                return scanBinaryLiteral();
-            }
-            advance();
-            return makeToken(DPQL_TOK_OP_LT, "<", start_line, start_column);
-        }
+            case DpqlByteAmpersand:
+                if (input_bytes[pos + 1] == DpqlByteAmpersand) {
+                    return takeOperator(DPQL_TOK_OP_AND, "&&");
+                }
+                # Single & is invalid
+                return takeIncompleteOperator("&",
+                    "Use '&&' to join two conditions: a single '&' isn't an operator.");
 
-        if (c == ">") {
-            in_field_ref_context = False;
-            if (peekChar() == "=") {
-                advance(2);
-                return makeToken(DPQL_TOK_OP_GE, ">=", start_line, start_column);
-            }
-            advance();
-            return makeToken(DPQL_TOK_OP_GT, ">", start_line, start_column);
-        }
+            case DpqlByteBar:
+                if (input_bytes[pos + 1] == DpqlByteBar) {
+                    return takeOperator(DPQL_TOK_OP_OR, "||");
+                }
+                # Single | is invalid
+                return takeIncompleteOperator("|",
+                    "Use '||' to join two conditions: a single '|' isn't an operator.");
 
-        if (c == "&") {
-            in_field_ref_context = False;
-            if (peekChar() == "&") {
-                advance(2);
-                return makeToken(DPQL_TOK_OP_AND, "&&", start_line, start_column);
-            }
-            # Single & is invalid
-            advance();
-            addError("Use '&&' to join two conditions: a single '&' isn't an operator.", "DPQL-E004",
-                start_line, start_column, line, column);
-            return makeToken(DPQL_TOK_ERROR, "&", start_line, start_column);
-        }
-
-        if (c == "|") {
-            in_field_ref_context = False;
-            if (peekChar() == "|") {
-                advance(2);
-                return makeToken(DPQL_TOK_OP_OR, "||", start_line, start_column);
-            }
-            # Single | is invalid
-            advance();
-            addError("Use '||' to join two conditions: a single '|' isn't an operator.", "DPQL-E004",
-                start_line, start_column, line, column);
-            return makeToken(DPQL_TOK_ERROR, "|", start_line, start_column);
-        }
-
-        # Punctuation
-        if (c == "(") {
-            in_field_ref_context = False;
-            string prev = prevNonWhitespaceChar();
-            # a byte of a multi-byte character can only end a name (an identifier may hold any letter), so a group after
-            # one is a call's, as after an ASCII letter; the word before the operand of an infix operator is the
-            # operator, not the name of a function
-            if ((after_infix_word || prev == "" || !(asc(prev) =~ /[a-zA-Z0-9_]/ || prev == "@" || prev == "."
-                    || prev == "'" || prev == '"' || prev == ")" || !prev.isDataAscii()))
-                && looksLikeListLiteral()) {
-                return scanListLiteral();
-            }
-            advance();
-            return makeToken(DPQL_TOK_LPAREN, "(", start_line, start_column);
-        }
-
-        if (c == ")") {
-            in_field_ref_context = False;
-            advance();
-            return makeToken(DPQL_TOK_RPAREN, ")", start_line, start_column);
-        }
-
-        if (c == ",") {
-            # Reset field ref context on comma so that subsequent { is a hash literal
-            # e.g., in "@a, {b=1}" the {b=1} should be a hash, not a key accessor
-            in_field_ref_context = False;
-            advance();
-            return makeToken(DPQL_TOK_COMMA, ",", start_line, start_column);
-        }
-
-        # Template reference ($context:value)
-        if (c == "$") {
-            in_field_ref_context = False;
-            return scanTemplateRef();
-        }
-
-        # Identifier (function names, keywords, and an accessor's key after a dot, which may be in any script)
-        if (asc(c) =~ /[a-zA-Z_]/ || isFieldStartChar(currentCodePoint())) {
-            # Only reset field-ref context if NOT in an accessor chain (i.e., not after a dot)
-            # This allows expressions like "@data[0].user.name" to keep context across "user"
-            string prev = prevNonWhitespaceChar();
-            if (prev != ".") {
+            case DpqlByteLess:
                 in_field_ref_context = False;
+                if (input_bytes[pos + 1] == DpqlByteEquals) {
+                    return takeToken(DPQL_TOK_OP_LE, "<=");
+                }
+                if (looksLikeBinaryLiteral()) {
+                    return scanBinaryLiteral();
+                }
+                return takeToken(DPQL_TOK_OP_LT, "<");
+
+            case DpqlByteGreater:
+                return input_bytes[pos + 1] == DpqlByteEquals
+                    ? takeOperator(DPQL_TOK_OP_GE, ">=")
+                    : takeOperator(DPQL_TOK_OP_GT, ">");
+
+            case DpqlByteParenOpen: {
+                in_field_ref_context = False;
+                # a byte of a multi-byte character can only end a name (an identifier may hold any letter), so a group
+                # after one is a call's, as after an ASCII letter; the word before the operand of an infix operator is
+                # the operator, not the name of a function
+                if ((after_infix_word || !followsCallName()) && looksLikeListLiteral()) {
+                    return scanListLiteral();
+                }
+                return takeToken(DPQL_TOK_LPAREN, "(");
             }
-            return scanIdentifier();
+
+            case DpqlByteParenClose:
+                return takeOperator(DPQL_TOK_RPAREN, ")");
+
+            # Left bracket - index/slice accessor; stay in field ref context until ] is found
+            case DpqlByteBracketOpen:
+                return takeToken(DPQL_TOK_LBRACKET, "[");
+
+            # Right bracket - end of index/slice accessor; after ], we can still have more accessors
+            case DpqlByteBracketClose:
+                in_field_ref_context = True;
+                return takeToken(DPQL_TOK_RBRACKET, "]");
+
+            # Brace handling - context sensitive: a key accessor or a hash literal
+            case DpqlByteBraceOpen:
+                return in_field_ref_context ? takeToken(DPQL_TOK_LBRACE, "{") : scanHashLiteral();
+
+            # Right brace - end of key accessor; after }, we can still have more accessors
+            case DpqlByteBraceClose:
+                in_field_ref_context = True;
+                return takeToken(DPQL_TOK_RBRACE, "}");
+
+            case DpqlByteDot:
+                # Range operator (..) - must check before dot
+                if (input_bytes[pos + 1] == DpqlByteDot) {
+                    return takeToken(DPQL_TOK_RANGE, "..");
+                }
+                # Dot - member access after accessor
+                if (in_field_ref_context) {
+                    return takeToken(DPQL_TOK_DOT, ".");
+                }
+                break;
+
+            # Arithmetic operators: +, -, *, /, %
+            # - and / are context-sensitive: after a value they are operators; otherwise - is a negative number prefix
+            # and / starts a regex
+            case DpqlByteStar:
+                # A '*' alone in an index or key accessor is a wildcard, as in @orders[*] or @prices{*}; the field
+                # reference context is kept, as after the other accessor tokens
+                if (in_field_ref_context) {
+                    int prev = previousByte();
+                    if (prev == DpqlByteBracketOpen || prev == DpqlByteBraceOpen) {
+                        return takeToken(DPQL_TOK_WILDCARD, "*");
+                    }
+                }
+                return takeOperator(DPQL_TOK_OP_MULTIPLY, "*");
+
+            case DpqlBytePlus:
+                return takeOperator(DPQL_TOK_OP_PLUS, "+");
+
+            case DpqlBytePercent:
+                return takeOperator(DPQL_TOK_OP_MOD, "%");
+
+            case DpqlByteSlash:
+                return followsValue() ? takeOperator(DPQL_TOK_OP_DIVIDE, "/") : scanRegex();
+
+            case DpqlByteMinus: {
+                if (followsValue()) {
+                    return takeOperator(DPQL_TOK_OP_MINUS, "-");
+                }
+                int b = input_bytes[pos + 1] ?? 0;
+                if (b >= DpqlByteZero && b <= DpqlByteNine) {
+                    return scanNumber();
+                }
+                break;
+            }
+
+            # Template reference ($context:value)
+            case DpqlByteDollar:
+                in_field_ref_context = False;
+                return scanTemplateRef();
+
+            default: {
+                int classes = c < 0x80 ? DpqlByteClasses[c] : 0;
+                if (classes & DpqlClassDigit) {
+                    # Date literal (YYYY-MM-DD with optional time)
+                    return looksLikeDateLiteral() ? scanDateLiteral() : scanNumber();
+                }
+                # Identifier (function names, keywords, and an accessor's key after a dot, which may be in any script)
+                if ((classes & DpqlClassWord) || (c >= 0x80 && isFieldStartChar(currentCodePoint()))) {
+                    # Only reset field-ref context if NOT in an accessor chain (i.e., not after a dot)
+                    # This allows expressions like "@data[0].user.name" to keep context across "user"
+                    if (in_field_ref_context && previousByte() != DpqlByteDot) {
+                        in_field_ref_context = False;
+                    }
+                    return scanIdentifier();
+                }
+            }
         }
 
         # Unknown character: the whole character, never one byte of it, so that the message is valid text; a
         # character that a diagnostic has named already, as one that cannot follow an @ or a $, is not reported again
-        string ch = currentCodePoint() ?? c;
+        int start_line = line;
+        int start_column = column;
+        string ch = currentCodePoint();
         bool named = pos == named_char_pos;
         advance(currentCodePointBytes());
         if (!named) {
@@ -1079,49 +1088,39 @@ public class DpqlTokenizer {
 
     #! Scans a field reference (\c \@field or <tt>\@\"quoted\"</tt>)
     private:internal hash<DpqlTokenInfo> scanFieldRef() {
+        int start = pos;
         int start_line = line;
         int start_column = column;
-        string value = "@";
-        advance();  # skip @
+        *int c = input_bytes[start + 1];
 
-        if (pos >= len) {
+        if (!exists c) {
+            advance();
             addError(DpqlLoneFieldMarkerMessage, "DPQL-E003",
                 start_line, start_column, line, column);
-            return makeToken(DPQL_TOK_ERROR, value, start_line, start_column);
+            return makeToken(DPQL_TOK_ERROR, "@", start_line, start_column);
         }
 
-        *string c = currentChar();
-
         # Quoted field name
-        if (c == '"') {
-            value += '"';
-            advance();
-            while (pos < len) {
-                c = currentChar();
-                if (c == '"') {
-                    value += c;
-                    advance();
-                    return makeToken(DPQL_TOK_FIELD, value, start_line, start_column);
+        if (c == DpqlByteDoubleQuote) {
+            int i = start + 2;
+            while (i < len) {
+                int b = input_bytes[i];
+                if (b == DpqlByteDoubleQuote) {
+                    return makeToken(DPQL_TOK_FIELD, take(i + 1), start_line, start_column);
                 }
-                if (c == "\\") {
-                    value += c;
-                    advance();
-                    if (pos < len) {
-                        value += currentChar();
-                        advance();
-                    }
-                } else if (c == "\n") {
+                if (b == DpqlByteNewline) {
+                    string value = take(i);
                     # Newline in field name is invalid
                     addError("A field name can't go on to the next line: add the closing '\"' before the line "
                         "ends.", "DPQL-E003",
                         start_line, start_column, line, column);
                     field_quote_open = True;
                     return makeToken(DPQL_TOK_ERROR, value, start_line, start_column);
-                } else {
-                    value += c;
-                    advance();
                 }
+                # an escaped character does not end the name
+                i += b == DpqlByteBackslash ? 2 : 1;
             }
+            string value = take(len);
             # Reached end without closing quote
             addError("This field name has no closing '\"': add one after the name.", "DPQL-E003",
                 start_line, start_column, line, column);
@@ -1130,31 +1129,41 @@ public class DpqlTokenizer {
 
         # Unquoted field name: letters of any script, combining marks, digits, _ and dots (isBareFieldName()),
         # read a whole character at a time
-        if (isFieldStartChar(currentCodePoint())) {
+        advance();  # skip @
+        if (c < 0x80 ? ((DpqlByteClasses[c] & DpqlClassWord) && !(DpqlByteClasses[c] & DpqlClassDigit))
+            : isFieldStartChar(currentCodePoint())) {
             while (pos < len) {
-                string ch = currentCodePoint();
-                if (ch != "." && !isFieldChar(ch)) {
-                    break;
+                int b = input_bytes[pos];
+                if (b == DpqlByteDot) {
+                    # Don't allow consecutive dots (e.g., @user..name)
+                    if (input_bytes[pos - 1] == DpqlByteDot) {
+                        break;
+                    }
+                    advanceAscii(pos + 1);
+                } else if (b < 0x80) {
+                    int end = skipClass(pos, DpqlClassWord);
+                    if (end == pos) {
+                        break;
+                    }
+                    advanceAscii(end);
+                } else {
+                    if (!isFieldChar(currentCodePoint())) {
+                        break;
+                    }
+                    advance(currentCodePointBytes());
                 }
-                # Don't allow consecutive dots (e.g., @user..name)
-                if (ch == "." && value.val() && value[-1] == ".") {
-                    break;
-                }
-                value += ch;
-                advance(currentCodePointBytes());
             }
-            # Strip trailing dots - they are not part of the field name
+            # Strip the trailing dot - it is not part of the field name
             # (e.g., "@user." should tokenize as field "@user" followed by dot)
-            while (value.length() > 1 && value[-1] == ".") {
-                value = substr(value, 0, value.length() - 1);
+            if (input_bytes[pos - 1] == DpqlByteDot) {
                 --pos;
                 --column;
             }
-            return makeToken(DPQL_TOK_FIELD, value, start_line, start_column);
+            return makeToken(DPQL_TOK_FIELD, getText(start, pos), start_line, start_column);
         }
 
         # Invalid field reference: an @ followed by a space is an @ on its own
-        string next = currentCodePoint() ?? c;
+        string next = currentCodePoint();
         if (!isSpaceChar(next)) {
             named_char_pos = pos;
         }
@@ -1162,7 +1171,7 @@ public class DpqlTokenizer {
                 ? DpqlLoneFieldMarkerMessage
                 : sprintf("'%s' can't follow an `@`: pick a field from the list, or remove the `@`.", next),
             "DPQL-E003", start_line, start_column, line, column);
-        return makeToken(DPQL_TOK_ERROR, value, start_line, start_column);
+        return makeToken(DPQL_TOK_ERROR, "@", start_line, start_column);
     }
 
     #! Scans a template reference ($context:value, $context:{bracketed}, $context:value::type)
@@ -1177,24 +1186,23 @@ public class DpqlTokenizer {
         @since DataProvider 3.3
     */
     private:internal hash<DpqlTokenInfo> scanTemplateRef() {
+        int start = pos;
         int start_line = line;
         int start_column = column;
-        string value = "$";
         advance();  # skip $
 
         if (pos >= len) {
             addError(DpqlLoneTemplateMarkerMessage, "DPQL-E030",
                 start_line, start_column, line, column);
-            return makeToken(DPQL_TOK_ERROR, value, start_line, start_column);
+            return makeToken(DPQL_TOK_ERROR, "$", start_line, start_column);
         }
 
-        *string c = currentChar();
-
         # Context identifier: letters, digits, underscores, hyphens (for qore-expr etc.)
-        if (asc(c) !~ /[a-zA-Z_]/) {
+        int c = input_bytes[pos];
+        if (c >= 0x80 || !(DpqlByteClasses[c] & DpqlClassWord) || (DpqlByteClasses[c] & DpqlClassDigit)) {
             # the whole character, never one byte of it, so that the message is valid text; a $ followed by a space
             # is a $ on its own
-            string next = currentCodePoint() ?? c;
+            string next = currentCodePoint();
             if (!isSpaceChar(next)) {
                 named_char_pos = pos;
             }
@@ -1202,21 +1210,13 @@ public class DpqlTokenizer {
                     ? DpqlLoneTemplateMarkerMessage
                     : sprintf("'%s' can't follow a `$`: pick a template from the list, or remove the `$`.", next),
                 "DPQL-E031", start_line, start_column, line, column);
-            return makeToken(DPQL_TOK_ERROR, value, start_line, start_column);
+            return makeToken(DPQL_TOK_ERROR, "$", start_line, start_column);
         }
-
-        # Scan context identifier
-        while (pos < len) {
-            c = currentChar();
-            if (asc(c) !~ /[a-zA-Z0-9_\-]/) {
-                break;
-            }
-            value += c;
-            advance();
-        }
+        advanceAscii(skipClass(pos, DpqlClassContext));
 
         # Expect ':' separator
-        if (pos >= len || currentChar() != ":") {
+        if (input_bytes[pos] != DpqlByteColon) {
+            string value = getText(start, pos);
             # the diagnostic covers the character written where the ':' is missing
             if (pos < len && !isSpaceChar(currentCodePoint())) {
                 named_char_pos = pos;
@@ -1226,133 +1226,48 @@ public class DpqlTokenizer {
                 "DPQL-E032", start_line, start_column, line, column);
             return makeToken(DPQL_TOK_ERROR, value, start_line, start_column);
         }
-        value += ":";
-        advance();  # skip ':'
+        int value_start = pos + 1;
 
-        if (pos >= len) {
-            addError(DpqlUnfinishedTemplateMessage, "DPQL-E033", start_line, start_column, line, column);
-            return makeToken(DPQL_TOK_ERROR, value, start_line, start_column);
-        }
-        # the length of the template up to its value
-        int value_start = value.size();
-
-        c = currentChar();
-
-        # Bracketed value: $context:{...}
-        if (c == "{") {
-            value += c;
-            advance();
-            int depth = 1;
-            while (pos < len && depth > 0) {
-                c = currentChar();
-                value += c;
-                advance();
-                if (c == "\\") {
-                    # Escaped character — consume next char without interpreting it
-                    if (pos < len) {
-                        value += currentChar();
-                        advance();
-                    }
-                } else if (c == '"' || c == "'") {
-                    # String literal inside brackets — scan until matching unescaped quote
-                    string quote = c;
-                    while (pos < len) {
-                        c = currentChar();
-                        value += c;
-                        advance();
-                        if (c == "\\") {
-                            if (pos < len) {
-                                value += currentChar();
-                                advance();
-                            }
-                        } else if (c == quote) {
-                            break;
-                        }
-                    }
-                } else if (c == "{") {
-                    ++depth;
-                } else if (c == "}") {
-                    --depth;
-                }
-            }
-            if (depth > 0) {
+        # the value of the template, and what starts with it
+        int end = value_start;
+        if (input_bytes[end] == DpqlByteBraceOpen) {
+            # Bracketed value: $context:{...}
+            *int close = findClosingByte(end, DpqlByteBraceClose, True);
+            if (!exists close) {
+                string value = getText(start, len);
+                advance(len - pos);
                 addError("This template's '{' isn't closed: add a '}' after what it refers to.", "DPQL-E034",
                     start_line, start_column, line, column);
                 return makeToken(DPQL_TOK_ERROR, value, start_line, start_column);
             }
+            end = close + 1;
         } else {
             # Unbracketed value: alphanumeric, dots, underscores, *, and ??{...} fallback
-            while (pos < len) {
-                c = currentChar();
-                if (asc(c) =~ /[a-zA-Z0-9_.*]/) {
-                    value += c;
-                    advance();
-                } else if (c == "?" && peekChar() == "?") {
-                    # Fallback syntax: ??{...}
-                    value += "??";
-                    advance(2);
-                    if (pos < len && currentChar() == "{") {
-                        value += "{";
-                        advance();
-                        int depth = 1;
-                        while (pos < len && depth > 0) {
-                            c = currentChar();
-                            value += c;
-                            advance();
-                            if (c == "\\") {
-                                if (pos < len) {
-                                    value += currentChar();
-                                    advance();
-                                }
-                            } else if (c == '"' || c == "'") {
-                                string quote = c;
-                                while (pos < len) {
-                                    c = currentChar();
-                                    value += c;
-                                    advance();
-                                    if (c == "\\") {
-                                        if (pos < len) {
-                                            value += currentChar();
-                                            advance();
-                                        }
-                                    } else if (c == quote) {
-                                        break;
-                                    }
-                                }
-                            } else if (c == "{") {
-                                ++depth;
-                            } else if (c == "}") {
-                                --depth;
-                            }
-                        }
-                    }
-                } else {
+            while (True) {
+                end = skipClass(end, DpqlClassTemplate);
+                if (input_bytes[end] != DpqlByteQuestion || input_bytes[end + 1] != DpqlByteQuestion) {
                     break;
+                }
+                end += 2;
+                if (input_bytes[end] == DpqlByteBraceOpen) {
+                    *int close = findClosingByte(end, DpqlByteBraceClose, True);
+                    end = exists close ? close + 1 : len;
                 }
             }
         }
-        # the length of the template with its value
-        int value_end = value.size();
+        bool empty = end == value_start;
 
-        # Check for optional ::type suffix
-        if (pos + 1 < len && currentChar() == ":" && peekChar() == ":") {
-            value += "::";
-            advance(2);
-            # Scan type identifier: alphanumeric, *, <, >
-            while (pos < len) {
-                c = currentChar();
-                if (asc(c) =~ /[a-zA-Z0-9_*<>]/) {
-                    value += c;
-                    advance();
-                } else {
-                    break;
-                }
-            }
+        # Check for optional ::type suffix: alphanumeric, *, <, >
+        if (value_start < len && input_bytes[end] == DpqlByteColon && input_bytes[end + 1] == DpqlByteColon) {
+            end = skipClass(end + 2, DpqlClassTemplateType);
         }
+
+        string value = getText(start, end);
+        advance(end - pos);
 
         # a template without what it refers to is not finished, wherever it is (ex: "$local: == 1"); a type written
         # after the missing value ("$local:::int") is part of the template that is reported
-        if (value_end == value_start) {
+        if (empty) {
             addError(DpqlUnfinishedTemplateMessage, "DPQL-E033", start_line, start_column, line, column);
             return makeToken(DPQL_TOK_ERROR, value, start_line, start_column);
         }
@@ -1360,41 +1275,65 @@ public class DpqlTokenizer {
         return makeToken(DPQL_TOK_TEMPLATE, value, start_line, start_column);
     }
 
+    #! Returns the offset of the byte that closes a group, or NOTHING if the group isn't closed
+    /** Strings in quotes are skipped, with backslash escapes inside them
+
+        @param start the byte offset of the byte that opens the group
+        @param closing the byte that closes it
+        @param escapes True if a backslash outside strings escapes the next character
+    */
+    private:internal *int findClosingByte(int start, int closing, bool escapes) {
+        int opening = input_bytes[start];
+        int depth = 1;
+        int i = start + 1;
+        while (i < len) {
+            int b = input_bytes[i];
+            if (b == DpqlByteSingleQuote || b == DpqlByteDoubleQuote) {
+                *int close = findQuote(i + 1, b);
+                if (!exists close) {
+                    return;
+                }
+                i = close;
+            } else if (b == closing) {
+                if (!--depth) {
+                    return i;
+                }
+            } else if (b == opening) {
+                ++depth;
+            } else if (escapes && b == DpqlByteBackslash) {
+                ++i;
+            }
+            ++i;
+        }
+    }
+
+    #! Returns the offset of the next quote that no backslash escapes, or NOTHING if there is none
+    private:internal *int findQuote(int start, int quote) {
+        int i = start;
+        while (i < len) {
+            int b = input_bytes[i];
+            if (b == quote) {
+                return i;
+            }
+            i += b == DpqlByteBackslash ? 2 : 1;
+        }
+    }
+
     #! Scans a string literal
-    private:internal hash<DpqlTokenInfo> scanString(string quote) {
+    private:internal hash<DpqlTokenInfo> scanString(int quote) {
         int start_line = line;
         int start_column = column;
-        string value = quote;
-        advance();  # skip opening quote
-
-        while (pos < len) {
-            *string c = currentChar();
-            if (c == quote) {
-                value += c;
-                advance();
-                return makeToken(DPQL_TOK_STRING, value, start_line, start_column);
-            }
-            if (c == "\\") {
-                value += c;
-                advance();
-                if (pos < len) {
-                    value += currentChar();
-                    advance();
-                }
-            } else if (c == "\n") {
-                # Allow multi-line strings
-                value += c;
-                advance();
-            } else {
-                value += c;
-                advance();
-            }
+        # a string can go on to the next line
+        *int close = findQuote(pos + 1, quote);
+        if (exists close) {
+            return makeToken(DPQL_TOK_STRING, take(close + 1), start_line, start_column);
         }
+        string value = take(len);
 
         # Reached end without closing quote; the closing quote of a field name written on the next line is not text
         # that is reported again
-        if (!(field_quote_open && quote == '"')) {
-            addError(sprintf("This text has no closing quote (%s): add one at its end.", quote), "DPQL-E002",
+        if (!(field_quote_open && quote == DpqlByteDoubleQuote)) {
+            addError(sprintf("This text has no closing quote (%s): add one at its end.", chr(quote)), "DPQL-E002",
                 start_line, start_column, line, column);
         }
         return makeToken(DPQL_TOK_ERROR, value, start_line, start_column);
@@ -1402,54 +1341,42 @@ public class DpqlTokenizer {
 
     #! Scans a numeric literal
     private:internal hash<DpqlTokenInfo> scanNumber() {
+        int start = pos;
         int start_line = line;
         int start_column = column;
-        string value = "";
 
-        # Handle negative sign
-        if (currentChar() == "-") {
-            value += "-";
-            advance();
-        }
-
-        # Integer part
-        while (pos < len && asc(currentChar()) =~ /[0-9]/) {
-            value += currentChar();
-            advance();
-        }
+        # the first byte is a digit or the sign
+        int end = skipClass(start + 1, DpqlClassDigit);
 
         # Decimal part
-        if (pos < len && currentChar() == "." && asc(peekChar()) =~ /[0-9]/) {
-            value += ".";
-            advance();
-            while (pos < len && asc(currentChar()) =~ /[0-9]/) {
-                value += currentChar();
-                advance();
+        if (input_bytes[end] == DpqlByteDot) {
+            int fraction_end = skipClass(end + 1, DpqlClassDigit);
+            if (fraction_end > end + 1) {
+                end = fraction_end;
             }
         }
 
         # Exponent part (optional)
-        if (pos < len && asc(currentChar()) =~ /[eE]/) {
-            string exp = currentChar();
-            advance();
-            if (pos < len && asc(currentChar()) =~ /[+\-]/) {
-                exp += currentChar();
-                advance();
+        *int b = input_bytes[end];
+        if (b == DpqlByteLowerE || b == DpqlByteUpperE) {
+            int exp_start = end + 1;
+            b = input_bytes[exp_start];
+            if (b == DpqlBytePlus || b == DpqlByteMinus) {
+                ++exp_start;
             }
-            if (pos < len && asc(currentChar()) =~ /[0-9]/) {
-                value += exp;
-                while (pos < len && asc(currentChar()) =~ /[0-9]/) {
-                    value += currentChar();
-                    advance();
-                }
-            } else {
-                # Invalid exponent - revert
+            int exp_end = skipClass(exp_start, DpqlClassDigit);
+            if (exp_end == exp_start) {
+                # Invalid exponent: it is read, but it is not part of the number
+                string value = getText(start, end);
+                string exp = getText(end, exp_end);
+                advanceAscii(exp_end);
                 addError(sprintf("This number isn't finished: write digits after the '%s', or remove the '%s'.",
                     exp, exp), "DPQL-E001", start_line, start_column, line, column);
+                return makeToken(DPQL_TOK_NUMBER, value, start_line, start_column);
             }
+            end = exp_end;
         }
-
-        return makeToken(DPQL_TOK_NUMBER, value, start_line, start_column);
+        return takeToken(DPQL_TOK_NUMBER, getText(start, end));
     }
 
     #! Scans an identifier (keyword or function name)
@@ -1458,27 +1385,31 @@ public class DpqlTokenizer {
         a digit or whitespace is left for the caller to handle as a minus operator.
     */
     private:internal hash<DpqlTokenInfo> scanIdentifier() {
+        int start = pos;
         int start_line = line;
         int start_column = column;
-        string value = "";
 
         while (pos < len) {
-            string c = currentChar();
-            if (asc(c) =~ /[a-zA-Z0-9_]/) {
-                value += c;
-                advance();
-            } else if (input.getByte(pos) >= 0x80 && isFieldChar(currentCodePoint())) {
+            int b = input_bytes[pos];
+            if (b >= 0x80) {
+                if (!isFieldChar(currentCodePoint())) {
+                    break;
+                }
                 # a letter of another script, read whole
-                value += currentCodePoint();
                 advance(currentCodePointBytes());
-            } else if (c == "-" && pos + 1 < len && asc(chr(input.getByte(pos + 1))) =~ /[a-zA-Z]/) {
-                # Hyphenated identifier: treat '-' followed by a letter as part of the name
-                value += c;
-                advance();
-            } else {
-                break;
+                continue;
             }
+            int end = skipClass(pos, DpqlClassWord);
+            if (end == pos) {
+                # Hyphenated identifier: treat '-' followed by a letter as part of the name
+                if (b != DpqlByteMinus || skipClass(pos + 1, DpqlClassLetter) == pos + 1) {
+                    break;
+                }
+                end = pos + 1;
+            }
+            advanceAscii(end);
         }
+        string value = getText(start, pos);
 
         # Check for keywords (DpqlKeywordIdentifiers)
         switch (value.lwr()) {
@@ -1499,39 +1430,25 @@ public class DpqlTokenizer {
     private:internal hash<DpqlTokenInfo> scanRegex() {
         int start_line = line;
         int start_column = column;
-        string value = "/";
-        advance();  # skip opening /
 
-        # Scan pattern
-        while (pos < len) {
-            *string c = currentChar();
-            if (c == "/") {
-                value += c;
-                advance();
-                # Scan optional flags
-                while (pos < len && asc(currentChar()) =~ /[gimsxuD]/) {
-                    value += currentChar();
-                    advance();
-                }
-                return makeToken(DPQL_TOK_REGEX, value, start_line, start_column);
+        int i = pos + 1;  # skip opening /
+        while (i < len) {
+            int b = input_bytes[i];
+            if (b == DpqlByteSlash) {
+                # with the optional flags
+                return makeToken(DPQL_TOK_REGEX, take(skipClass(i + 1, DpqlClassFlag)), start_line, start_column);
             }
-            if (c == "\\") {
-                value += c;
-                advance();
-                if (pos < len) {
-                    value += currentChar();
-                    advance();
-                }
-            } else if (c == "\n") {
+            if (b == DpqlByteNewline) {
+                string value = take(i);
                 # Newline in regex is invalid
                 addError("A pattern can't go on to the next line: add the closing '/' before the line ends.",
                     "DPQL-E009", start_line, start_column, line, column);
                 return makeToken(DPQL_TOK_ERROR, value, start_line, start_column);
-            } else {
-                value += c;
-                advance();
             }
+            # an escaped character does not end the pattern
+            i += b == DpqlByteBackslash ? 2 : 1;
         }
+        string value = take(len);
 
         # Reached end without closing /
         addError("This pattern has no closing '/': add one at its end, such as /abc/.", "DPQL-E009",
@@ -1545,16 +1462,13 @@ public class DpqlTokenizer {
         by commas, so the group is a grouped expression and is tokenized normally.
     */
     private bool looksLikeListLiteral() {
-        if (chr(input.getByte(pos)) != "(") {
-            return False;
-        }
         if (startsWithPrefixOperator(pos + 1)) {
             return False;
         }
 
         # "()" is the empty list, the only text that DPQL has for it; parse_to_qore_value() reads "()" as an empty list,
         # but a group with whitespace between its parentheses as nothing, so only "()" is a list literal
-        if ((pos + 1) < len && chr(input.getByte(pos + 1)) == ")") {
+        if (input_bytes[pos + 1] == DpqlByteParenClose) {
             return True;
         }
 
@@ -1899,16 +1813,22 @@ public class DpqlTokenizer {
         @return the offset after the closing \c "/", or \a offset if no complete regular expression starts there
     */
     private int skipRegex(int offset) {
-        int i = offset;
-        while (i < len && isWhitespaceByte(input_bytes[i])) {
-            ++i;
-            ++bytes_ahead;
-        }
-        if (i >= len || input_bytes[i] != DpqlByteSlash) {
+        int i = skipWhitespaceBytes(offset);
+        bytes_ahead += i - offset;
+        if (input_bytes[i] != DpqlByteSlash) {
             return offset;
         }
         int end = skipQuoted(i + 1, DpqlByteSlash);
         return end > len ? offset : end;
+    }
+
+    #! Returns the first byte offset from the given one on that isn't whitespace
+    private:internal int skipWhitespaceBytes(int offset) {
+        int i = offset;
+        while (i < len && isWhitespaceByte(input_bytes[i])) {
+            ++i;
+        }
+        return i;
     }
 
     #! Returns True if the input at the given offset starts with a prefix expression operator applied to an argument
@@ -1922,40 +1842,29 @@ public class DpqlTokenizer {
         @return True if the input at \a offset starts with a prefix expression operator followed by an argument
     */
     private bool startsWithPrefixOperator(int offset) {
-        int i = offset;
-        while (i < len && isWhitespaceByte(input.getByte(i))) {
-            ++i;
-        }
-        string word = "";
-        while (i < len) {
-            string c = chr(input.getByte(i));
-            if (asc(c) =~ /[a-zA-Z0-9_]/) {
-                word += c;
-                ++i;
-            } else if (c == "-" && (i + 1) < len && asc(chr(input.getByte(i + 1))) =~ /[a-zA-Z]/) {
-                word += c;
-                ++i;
-            } else {
+        int start = skipWhitespaceBytes(offset);
+        int i = start;
+        while (True) {
+            i = skipClass(i, DpqlClassWord);
+            if (input_bytes[i] != DpqlByteMinus || skipClass(i + 1, DpqlClassLetter) == i + 1) {
                 break;
             }
-        }
-        if (!word || !DpqlPrefixOperatorSpecs{word.lwr()}) {
-            return False;
-        }
-        while (i < len && isWhitespaceByte(input.getByte(i))) {
             ++i;
         }
+        if (i == start || !DpqlPrefixOperatorSpecs{getText(start, i).lwr()}) {
+            return False;
+        }
+        i = skipWhitespaceBytes(i);
         if (i >= len) {
             return False;
         }
-        string next = chr(input.getByte(i));
-        return next != "," && next != "=" && next != ")";
+        int next = input_bytes[i];
+        return next != DpqlByteComma && next != DpqlByteEquals && next != DpqlByteParenClose;
     }
 
     #! Returns True if the byte is an ASCII letter, a digit or \c _
     private:internal static bool isWordByte(int b) {
-        return (b >= DpqlByteLowerA && b <= DpqlByteLowerZ) || (b >= DpqlByteUpperA && b <= DpqlByteUpperZ)
-            || (b >= DpqlByteZero && b <= DpqlByteNine) || b == DpqlByteUnderscore;
+        return b < 0x80 && (DpqlByteClasses[b] & DpqlClassWord);
     }
 
     #! Returns True if the byte is a whitespace character
@@ -1967,70 +1876,11 @@ public class DpqlTokenizer {
     private:internal hash<DpqlTokenInfo> scanListLiteral() {
         int start_line = line;
         int start_column = column;
-        string value = "";
-        int depth = 0;
-        int brace_depth = 0;
-        bool in_single = False;
-        bool in_double = False;
-        bool escape = False;
-
-        while (pos < len) {
-            string c = currentChar();
-            value += c;
-            advance();
-
-            if (escape) {
-                escape = False;
-                continue;
-            }
-            if (in_single) {
-                if (c == "\\") {
-                    escape = True;
-                } else if (c == "'") {
-                    in_single = False;
-                }
-                continue;
-            }
-            if (in_double) {
-                if (c == "\\") {
-                    escape = True;
-                } else if (c == '"') {
-                    in_double = False;
-                }
-                continue;
-            }
-
-            if (c == "'") {
-                in_single = True;
-                continue;
-            }
-            if (c == '"') {
-                in_double = True;
-                continue;
-            }
-            if (c == "(") {
-                ++depth;
-                continue;
-            }
-            if (c == ")") {
-                --depth;
-                if (depth == 0) {
-                    return makeToken(DPQL_TOK_LIST, value, start_line, start_column);
-                }
-                continue;
-            }
-            if (c == "{") {
-                ++brace_depth;
-                continue;
-            }
-            if (c == "}") {
-                if (brace_depth > 0) {
-                    --brace_depth;
-                }
-                continue;
-            }
+        *int close = findClosingByte(pos, DpqlByteParenClose, False);
+        if (exists close) {
+            return makeToken(DPQL_TOK_LIST, take(close + 1), start_line, start_column);
         }
-
+        string value = take(len);
         addError("This list has no closing ')': add one after its last value, such as (1, 2).", "DPQL-E013",
             start_line, start_column, line, column);
         return makeToken(DPQL_TOK_ERROR, value, start_line, start_column);
@@ -2040,88 +1890,24 @@ public class DpqlTokenizer {
     private:internal hash<DpqlTokenInfo> scanHashLiteral() {
         int start_line = line;
         int start_column = column;
-        string value = "";
-        int depth = 0;
-        int paren_depth = 0;
-        bool in_single = False;
-        bool in_double = False;
-        bool escape = False;
-
-        while (pos < len) {
-            string c = currentChar();
-            value += c;
-            advance();
-
-            if (escape) {
-                escape = False;
-                continue;
-            }
-            if (in_single) {
-                if (c == "\\") {
-                    escape = True;
-                } else if (c == "'") {
-                    in_single = False;
-                }
-                continue;
-            }
-            if (in_double) {
-                if (c == "\\") {
-                    escape = True;
-                } else if (c == '"') {
-                    in_double = False;
-                }
-                continue;
-            }
-
-            if (c == "'") {
-                in_single = True;
-                continue;
-            }
-            if (c == '"') {
-                in_double = True;
-                continue;
-            }
-            if (c == "{") {
-                ++depth;
-                continue;
-            }
-            if (c == "}") {
-                --depth;
-                if (depth == 0) {
-                    return makeToken(DPQL_TOK_HASH, value, start_line, start_column);
-                }
-                continue;
-            }
-            if (c == "(") {
-                ++paren_depth;
-                continue;
-            }
-            if (c == ")") {
-                if (paren_depth > 0) {
-                    --paren_depth;
-                }
-                continue;
-            }
+        *int close = findClosingByte(pos, DpqlByteBraceClose, False);
+        if (exists close) {
+            return makeToken(DPQL_TOK_HASH, take(close + 1), start_line, start_column);
         }
-
+        string value = take(len);
         addError("These key-value pairs have no closing '}': add one after the last pair, such as {a=1, b=2}.",
-            "DPQL-E013", start_line, start_column, line, column);
+            "DPQL-E013",
+            start_line, start_column, line, column);
         return makeToken(DPQL_TOK_ERROR, value, start_line, start_column);
     }
 
     #! Returns True if the next token is a date literal
     private bool looksLikeDateLiteral() {
-        if (pos + 9 >= len) {
-            return False;
-        }
         # YYYY-MM-DD
-        foreach int i in (0, 1, 2, 3, 5, 6, 8, 9) {
-            int b = input.getByte(pos + i);
-            if (b < ord("0") || b > ord("9")) {
-                return False;
-            }
-        }
-        return chr(input.getByte(pos + 4)) == "-" && chr(input.getByte(pos + 7)) == "-";
+        return input_bytes[pos + 4] == DpqlByteMinus && input_bytes[pos + 7] == DpqlByteMinus
+            && skipClass(pos, DpqlClassDigit) == pos + 4
+            && skipClass(pos + 5, DpqlClassDigit) == pos + 7
+            && skipClass(pos + 8, DpqlClassDigit) >= pos + 10;
     }
 
     #! Scans a date literal in ISO-8601 format
@@ -2130,47 +1916,41 @@ public class DpqlTokenizer {
         int start_column = column;
         string value = "";
 
-        if (!readDigits(4, \value) || !expectChar("-", \value) || !readDigits(2, \value) || !expectChar("-", \value)
-            || !readDigits(2, \value)) {
+        if (!readDigits(4, \value) || !expectByte(DpqlByteMinus, \value) || !readDigits(2, \value)
+            || !expectByte(DpqlByteMinus, \value) || !readDigits(2, \value)) {
             addError("This date isn't complete: write it as 2026-10-23.", "DPQL-E011", start_line, start_column, line,
                 column);
             return makeToken(DPQL_TOK_ERROR, value, start_line, start_column);
         }
 
-        if (pos < len && (currentChar() == "T" || currentChar() == "t"
-            || (currentChar() == " " && asc(peekChar()) =~ /[0-9]/))) {
-            value += currentChar();
-            advance();
-            if (!readDigits(2, \value) || !expectChar(":", \value) || !readDigits(2, \value)) {
+        *int c = input_bytes[pos];
+        if (c == DpqlByteUpperT || c == DpqlByteLowerT
+            || (c == DpqlByteSpace && skipClass(pos + 1, DpqlClassDigit) > pos + 1)) {
+            value += getText(pos, pos + 1);
+            advanceAscii(pos + 1);
+            if (!readDigits(2, \value) || !expectByte(DpqlByteColon, \value) || !readDigits(2, \value)) {
                 addError("This date's time isn't complete: write hours and minutes after the T, such as "
                     "2026-10-23T14:30.", "DPQL-E011", start_line, start_column, line, column);
                 return makeToken(DPQL_TOK_ERROR, value, start_line, start_column);
             }
-            if (pos < len && currentChar() == ":") {
-                value += ":";
-                advance();
+            if (expectByte(DpqlByteColon, \value)) {
                 if (!readDigits(2, \value)) {
                     addError("This date's seconds aren't complete: write two digits after the ':', such as "
                         "2026-10-23T14:30:05.", "DPQL-E011", start_line, start_column, line, column);
                     return makeToken(DPQL_TOK_ERROR, value, start_line, start_column);
                 }
             }
-            if (pos < len && currentChar() == ".") {
-                value += ".";
-                advance();
+            if (expectByte(DpqlByteDot, \value)) {
                 if (!readDigits(1, \value, True)) {
                     addError("This date's fraction of a second isn't complete: write digits after the '.', such as "
                         "2026-10-23T14:30:05.250.", "DPQL-E011", start_line, start_column, line, column);
                     return makeToken(DPQL_TOK_ERROR, value, start_line, start_column);
                 }
             }
-            if (pos < len && (currentChar() == "Z" || currentChar() == "z")) {
-                value += currentChar();
-                advance();
-            } else if (pos < len && (currentChar() == "+" || currentChar() == "-")) {
-                value += currentChar();
-                advance();
-                if (!readDigits(2, \value) || !expectChar(":", \value) || !readDigits(2, \value)) {
+            if (expectByte(DpqlByteUpperZ, \value) || expectByte(DpqlByteLowerZ, \value)) {
+                # the time is in UTC
+            } else if (expectByte(DpqlBytePlus, \value) || expectByte(DpqlByteMinus, \value)) {
+                if (!readDigits(2, \value) || !expectByte(DpqlByteColon, \value) || !readDigits(2, \value)) {
                     addError("This date's time zone isn't complete: write hours and minutes after the + or -, such as "
                         "2026-10-23T14:30:00+02:00, or Z for UTC.", "DPQL-E011", start_line, start_column, line,
                         column);
@@ -2184,75 +1964,41 @@ public class DpqlTokenizer {
 
     #! Returns True if the next token is a binary literal
     private bool looksLikeBinaryLiteral() {
-        if (pos + 2 >= len || chr(input.getByte(pos)) != "<") {
-            return False;
-        }
-        if (asc(chr(input.getByte(pos + 1))) !~ /[0-9A-Fa-f]/) {
-            return False;
-        }
-        for (int i = pos + 1; i < len; ++i) {
-            if (chr(input.getByte(i)) == ">") {
-                return True;
-            }
-            if (asc(chr(input.getByte(i))) !~ /[0-9A-Fa-f]/) {
-                return False;
-            }
-        }
-        return False;
+        int end = skipClass(pos + 1, DpqlClassHex);
+        return end > pos + 1 && input_bytes[end] == DpqlByteGreater;
     }
 
-    #! Scans a binary literal (<tt>&lt;hex&gt;</tt>)
+    #! Scans a binary literal (<tt>&lt;hex&gt;</tt>); looksLikeBinaryLiteral() is True
     private:internal hash<DpqlTokenInfo> scanBinaryLiteral() {
-        int start_line = line;
-        int start_column = column;
-        string value = "<";
-        advance();
-
-        int hex_len = 0;
-        while (pos < len) {
-            string c = currentChar();
-            if (c == ">") {
-                value += c;
-                advance();
-                if (hex_len == 0 || (hex_len % 2) != 0) {
-                    addError("Binary data needs two hexadecimal digits for each byte, such as <0a1b>.", "DPQL-E012",
-                        start_line, start_column, line, column);
-                    return makeToken(DPQL_TOK_ERROR, value, start_line, start_column);
-                }
-                binary_end = pos;
-                return makeToken(DPQL_TOK_BINARY, value, start_line, start_column);
-            }
-            if (asc(c) !~ /[0-9A-Fa-f]/) {
-                addError("Binary data is written as hexadecimal digits between < and >, such as <0a1b>.",
-                    "DPQL-E012", start_line, start_column, line, column);
-                return makeToken(DPQL_TOK_ERROR, value, start_line, start_column);
-            }
-            value += c;
-            ++hex_len;
-            advance();
+        int digits = skipClass(pos + 1, DpqlClassHex) - pos - 1;
+        hash<DpqlTokenInfo> tok = takeToken(DPQL_TOK_BINARY, getText(pos, pos + digits + 2));
+        if (digits % 2) {
+            tok.type = DPQL_TOK_ERROR;
+            addError("Binary data needs two hexadecimal digits for each byte, such as <0a1b>.", "DPQL-E012",
+                tok.line, tok.column, line, column);
+        } else {
+            binary_end = pos;
         }
-
-        addError("This binary data has no closing '>': add one after its digits, such as <0a1b>.", "DPQL-E012",
-            start_line, start_column, line, column);
-        return makeToken(DPQL_TOK_ERROR, value, start_line, start_column);
+        return tok;
     }
 
     private bool readDigits(int count, reference<string> out, *bool allow_more) {
-        int read = 0;
-        while (pos < len && asc(currentChar()) =~ /[0-9]/ && (read < count || allow_more)) {
-            out += currentChar();
-            advance();
-            ++read;
+        int end = skipClass(pos, DpqlClassDigit);
+        bool ok = end >= pos + count;
+        if (ok && !allow_more) {
+            end = pos + count;
         }
-        return read >= count;
+        out += getText(pos, end);
+        advanceAscii(end);
+        return ok;
     }
 
-    private bool expectChar(string expected, reference<string> out) {
-        if (pos >= len || currentChar() != expected) {
+    private bool expectByte(int expected, reference<string> out) {
+        if (input_bytes[pos] != expected) {
             return False;
         }
-        out += expected;
-        advance();
+        out += chr(expected);
+        advanceAscii(pos + 1);
         return True;
     }
 }
