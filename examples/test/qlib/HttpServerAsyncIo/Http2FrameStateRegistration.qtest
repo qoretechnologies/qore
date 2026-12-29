@@ -359,7 +359,6 @@ class Http2FrameStateRegistrationTest inherits QUnit::Test {
         Tunnel t();
         on_exit t.end();
         t.registerStream();
-        t.op.continueReading();
         # more messages than the Queue gets: the decoding pauses
         int sent = MaxWaiting + 5;
         binary data = binary();
