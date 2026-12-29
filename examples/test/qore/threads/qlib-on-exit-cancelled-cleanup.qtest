@@ -1014,18 +1014,15 @@ class QlibOnExitCancelledCleanupTest inherits QUnit::Test {
 
         cancel_thread(client_tid);
 
-        # Wait briefly for serveClient()'s on_exit to finish
-        date deadline = now_us() + 5s;
-        while (getPrivateMember(listener, "MllpUtil::MllpListener", "client_threads").size() > 0
-                && now_us() < deadline) {
-            usleep(5ms);
-        }
+        # serveClient()'s on_exit first removes the thread and then the client, and counts the client down last: when
+        # the counter is 0, both are gone
+        Counter ac = getPrivateMember(listener, "MllpUtil::MllpListener", "active_clients");
+        assertEq(0, ac.waitForZero(30s), "serveClient()'s on_exit must finish");
 
         assertEq(0, getPrivateMember(listener, "MllpUtil::MllpListener", "client_threads").size(),
             "MllpListener client_threads must be empty after cancelled serveClient()");
         assertEq(0, getPrivateMember(listener, "MllpUtil::MllpListener", "clients").size(),
             "MllpListener clients must be empty after cancelled serveClient()");
-        Counter ac = getPrivateMember(listener, "MllpUtil::MllpListener", "active_clients");
         assertEq(0, ac.getCount(),
             "MllpListener active_clients must be 0 after cancelled serveClient()");
     }
