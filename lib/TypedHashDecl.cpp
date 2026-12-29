@@ -1162,6 +1162,10 @@ void typed_hash_decl_private::parseRecordUserCode(QoreParseContext& parse_contex
 
 int typed_hash_decl_private::parseInitHashDeclInitialization(const QoreProgramLocation* loc,
         QoreParseContext& parse_context, QoreParseListNode* args, bool& runtime_check) const {
+    // A constructor can be the first use of the declaration, before the parent has been resolved.
+    if (const_cast<typed_hash_decl_private*>(this)->parseInit()) {
+        return -1;
+    }
     // the member initializers that are code run when the hash is created (qore#9207)
     parseRecordUserCode(parse_context);
     runtime_check = false;
@@ -1196,6 +1200,10 @@ int typed_hash_decl_private::parseCheckHashDeclInitialization(const QoreProgramL
 // see if the assignment is valid
 int typed_hash_decl_private::parseCheckHashDeclAssignment(const QoreProgramLocation* loc,
         const typed_hash_decl_private& hd, const char* context, bool& needs_runtime_check, bool strict_check) const {
+    // The source can be a global whose declaration has not yet been initialized either.
+    if (const_cast<typed_hash_decl_private&>(hd).parseInit()) {
+        return -1;
+    }
     int err = 0;
     unsigned possible_matches = 0;
     // the members of the source hashdecl include its inherited members, as the target's findMember() does
@@ -1392,6 +1400,9 @@ int typed_hash_decl_private::parseCheckComplexHashAssignment(const QoreProgramLo
         const QoreTypeInfo* vti) const {
     if (!QoreTypeInfo::hasType(vti)) {
         return 0;
+    }
+    if (const_cast<typed_hash_decl_private*>(this)->parseInit()) {
+        return -1;
     }
     int err = 0;
     // inherited members are values of the hash too
