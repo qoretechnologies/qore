@@ -25885,12 +25885,38 @@ static void ut_foreign_code_counts_for_scopes(UnitTestCounters& c, QoreProgram* 
             // code that is restricted in a functional domain changes no shared object of other code (qore#9015)
             UT_ASSERT(c, qore_thread_sandboxed_entered_since(marker),
                 "foreign code: restricted code that is not sandboxed counts for an update scope (qore#9015)");
+            // process control counts restricted code only
+            UT_ASSERT(c, !qore_thread_sandboxed_entered_since(marker, QoreEnteredCode::RESTRICTED),
+                "foreign code: restricted code that is not sandboxed is not restricted code for process control");
+            UT_ASSERT(c, !qore_caller_restricts_process_control(),
+                "foreign code: restricted code that is not sandboxed keeps process control");
             UT_ASSERT(c, qore_get_calling_program() == restricted,
                 "foreign code: the calling Program is the restricted Program");
             RuntimeParseOptionsOverrideHelper cleared;
             cleared.setCleared();
             UT_ASSERT(c, !qore_caller_is_sandboxed() && !qore_scope_creator_is_sandboxed(),
                 "foreign code: code that restricted code that is not sandboxed calls is not sandboxed");
+            // the same under a grant (qore#9015), with the restricted code entered inside it
+            UT_ASSERT(c, !qore_push_sandbox_policy_barrier(), "foreign code: the policy barrier is pushed again");
+            {
+                ProgramThreadCountContextHelper granted_ctx(&xsink, host, true);
+                UT_ASSERT(c, !granted_ctx.holdForeignCodeProgram(restricted, &xsink),
+                    "foreign code: the restricted Program is held inside the grant");
+                RuntimeParseOptionsOverrideHelper granted_po(foreign_override(restricted));
+                UT_ASSERT(c, !qore_caller_restricts_process_control(),
+                    "foreign code: inside the grant, restricted code that is not sandboxed keeps process control");
+                RuntimeParseOptionsOverrideHelper granted_cleared;
+                granted_cleared.setCleared();
+                UT_ASSERT(c, !qore_caller_restricts_process_control(),
+                    "foreign code: inside the grant, code that it calls keeps process control");
+            }
+            {
+                // and as the code of the current Program
+                ProgramThreadCountContextHelper own_ctx(&xsink, restricted, true);
+                UT_ASSERT(c, !qore_caller_restricts_process_control(),
+                    "foreign code: inside the grant, a restricted Program that is not sandboxed keeps process control");
+            }
+            qore_pop_sandbox_policy_barrier();
         }
         UT_ASSERT(c, qore_get_calling_program() == host, "foreign code: the calling Program is the host again");
     }
