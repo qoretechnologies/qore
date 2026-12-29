@@ -41,6 +41,7 @@
 
 #include <sys/socket.h>
 #include <atomic>
+#include <cstdint>
 #include <functional>
 #include <mutex>
 #include <vector>
@@ -1384,6 +1385,39 @@ DLLEXPORT bool qore_sandbox_allows_uncontrolled_apis(QoreSandboxManagerHelper::P
     @since %Qore 3.0 (qore#8320)
 */
 DLLEXPORT bool qore_sandbox_allows_raw_datasources(QoreSandboxManagerHelper::Purpose purpose);
+
+//! Returns a number for each sandbox that governs the code running on the current thread
+/** For library code that counts something for each sandbox, such as the programs that it started for it: if more than
+    one sandbox governs the code, QoreSandboxManagerHelper gives a combination of them that is made for each lookup, so
+    neither its address nor anything that is kept for it stands for a sandbox.  A module that counts must count for each
+    number returned here, and apply its limit to each of them.
+
+    The number of a sandbox is the same in each call and on each thread, and is never given to another sandbox in the
+    process, also after the sandbox was deleted.  It has no other meaning; it is not one to show to sandboxed code.
+
+    Keep the numbers with what was counted, and give it back for exactly these; do not call the function again for that:
+    a destructor can run on another thread or in host code, for which the list is another one or empty.
+
+    The sandboxes are those that QoreSandboxManagerHelper gives for QoreSandboxManagerHelper::All.  There is no list for
+    a check of a policy, as library code can add a sandbox to the policy for one call.
+
+    A copy of a SandboxManager object is another sandbox, with a number of its own.  A Program that sandboxed code has
+    created keeps the sandbox of that code, so its code has the same numbers wherever it runs.  Whether code is
+    sandboxed at all is a question for QoreModuleCommandRestrictions::isSandboxed(), not for this list.
+
+    @return the numbers in ascending order, each once and none of them 0; empty if no sandbox governs the code, which
+    does not mean that the code is not restricted (see qore_caller_restricts_domain())
+
+    @throw std::bad_alloc if there is no memory for the list
+
+    @see @ref QORE_HAVE_SANDBOX_MEMBER_IDS
+
+    @since %Qore 3.0
+*/
+DLLEXPORT std::vector<uint64_t> qore_sandbox_member_ids();
+
+//! defined if qore_sandbox_member_ids() is available
+#define QORE_HAVE_SANDBOX_MEMBER_IDS 1
 
 //! Returns true if the code that the library acts for may give SQL text, as the sandboxes that govern its %Program
 //! decide (QoreSandboxManager::getRawSqlPolicy())

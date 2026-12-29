@@ -6,6 +6,7 @@
     modules do, and returns an object of it.  The object's method \c report() and its static method \c sreport(), and
     the module function <tt>CallSiteProbe::report()</tt>, return what libqore tells a builtin about the code that
     called it, as does the constructor of the module's class <tt>CallSiteProbe::CtorProbe</tt> (<tt>seen()</tt>);
+    <tt>CallSiteProbe::sandboxIds()</tt> returns what qore_sandbox_member_ids() gives for the code that calls it,
     <tt>CallSiteProbe::creatorSandbox()</tt> returns what qore_program_get_creator_sandbox() tells of a
     Program, and <tt>CallSiteProbe::watchTeardown()</tt> and <tt>CallSiteProbe::teardownSeen()</tt> what it tells in
     the Program's teardown, when the data that modules keep in the Program is released.  This module is built into
@@ -129,6 +130,24 @@ QoreValue f_unregistered_thread(const void* ptr, const QoreListNode* args, Runti
     }
 #endif
     return rv;
+}
+
+//! returns what qore_sandbox_member_ids() gives for the code that calls the function
+/** With a policy barrier if the argument is true
+*/
+QoreValue f_sandbox_ids(const void* ptr, const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
+#ifdef QORE_HAVE_SANDBOX_MEMBER_IDS
+    std::unique_ptr<QoreSandboxPolicyBarrierHelper> barrier(get_param_value(args, 0).getAsBool()
+        ? new QoreSandboxPolicyBarrierHelper : nullptr);
+    ReferenceHolder<QoreListNode> rv(new QoreListNode(bigIntTypeInfo), xsink);
+    for (uint64_t i : qore_sandbox_member_ids()) {
+        rv->push(static_cast<int64>(i), xsink);
+    }
+    return rv.release();
+#else
+    xsink->raiseException("CALL-SITE-PROBE-ERROR", "the Qore library has no qore_sandbox_member_ids()");
+    return QoreValue();
+#endif
 }
 
 //! returns what qore_program_get_creator_sandbox() gives for a Program (qore#7028)
@@ -314,6 +333,8 @@ void callsiteprobe_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsink)
     ProbeNs.addBuiltinVariant(nullptr, "report", f_report, QCF_NO_FLAGS, QDOM_DEFAULT, hashTypeInfo);
     ProbeNs.addBuiltinVariant(nullptr, "unregisteredThread", f_unregistered_thread, QCF_NO_FLAGS, QDOM_DEFAULT,
         bigIntTypeInfo);
+    ProbeNs.addBuiltinVariant(nullptr, "sandboxIds", f_sandbox_ids, QCF_NO_FLAGS, QDOM_DEFAULT, listTypeInfo, 1,
+        boolTypeInfo, QoreValue(false), "barrier");
     ProbeNs.addBuiltinVariant(nullptr, "creatorSandbox", f_creator_sandbox, QCF_NO_FLAGS, QDOM_DEFAULT, hashTypeInfo,
         2, QC_PROGRAM->getTypeInfo(), QORE_PARAM_NO_ARG, "pgm", boolTypeInfo, QORE_PARAM_NO_ARG, "no_policy");
     ProbeNs.addBuiltinVariant(nullptr, "watchTeardown", f_watch_teardown, QCF_NO_FLAGS, QDOM_DEFAULT, nothingTypeInfo,
