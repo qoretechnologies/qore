@@ -163,7 +163,8 @@ public class BaseLinkerWatchDataProviderBase inherits BaseLinkerDataProviderBase
     }
 
     #! Sets the cursor to the newest journal entry, so that only later ones are reported
-    /** An empty journal gives the position 0: every entry that comes later is reported
+    /** An empty journal gives the position 0: every entry that comes later is reported.  Entries that come before the
+        first poll that succeeds are not reported.
     */
     private skipJournal() {
         softint newest = 0;
@@ -184,7 +185,16 @@ public class BaseLinkerWatchDataProviderBase inherits BaseLinkerDataProviderBase
         if (exists since) {
             # the service has no parameter for a start date
             int start = get_epoch_seconds(since);
-            entries = select entries, !exists $1.date || int($1.date) >= start;
+            while (entries) {
+                list<auto> wanted = select entries, !exists $1.date || int($1.date) >= start;
+                if (wanted) {
+                    entries = wanted;
+                    break;
+                }
+                # one answer need not have all entries: go on after the older ones
+                commitCheckpoint(max(map int($1.log_id), entries));
+                entries = getJournal(last_log_id);
+            }
         }
         list<hash<WatchItemInfo>> items = ();
         foreach hash<auto> entry in (entries) {

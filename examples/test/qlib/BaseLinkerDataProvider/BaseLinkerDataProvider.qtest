@@ -435,6 +435,22 @@ public class BaseLinkerDataProviderTest inherits QUnit::Test {
         watch.look();
         watch.look();
         assertEq((31, 32, 33), obs.take());
+        # the first answers have only entries from before the date; an entry without a date is reported
+        handler.logs = ();
+        map handler.add($1, now - 2h), (41, 42, 43, 44, 45);
+        handler.add(46, now);
+        saved = NOTHING;
+        watch = start({"since": now - 1h});
+        watch.look();
+        assertEq((46,), obs.take());
+        map handler.add($1, now - 2h), (47, 48);
+        watch.look();
+        assertEq((), obs.take());
+        assertEq({"version": 1, "last_log_id": 48}, saved);
+        handler.add(49);
+        remove handler.logs[8].date;
+        watch.look();
+        assertEq((49,), obs.take());
     }
 
     #! Checks the records of a provider that adds the product ID to the values that a local server returns
