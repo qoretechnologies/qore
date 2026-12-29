@@ -34,6 +34,7 @@ class JsonLdCompactionTest inherits QUnit::Test {
         addTestCase("compact language test", \compactLanguageTest());
         addTestCase("compact list test", \compactListTest());
         addTestCase("arrays in a list are kept without compactArrays", \compactListKeepsArraysTest());
+        addTestCase("the values of a map are arrays with @set or without compactArrays", \compactMapArraysTest());
         addTestCase("compact reverse test", \compactReverseTest());
         addTestCase("compact reverse index test", \compactReverseIndexTest());
         addTestCase("an item of a reverse term with an index is compacted once", \compactReverseIndexCallsTest());
@@ -182,6 +183,59 @@ class JsonLdCompactionTest inherits QUnit::Test {
         # with compactArrays; the items stay in a list
         assertEq({P: {"@list": ({P: {"@list": ({Q: 1},)}}, {"@list": ({Q: 2},)})}}, doCompact(expanded, {}));
         assertEq({"list": ({"list": ({Q: 1},)}, ({Q: 2},))}, doCompact(expanded, {"list": term}));
+    }
+
+    # JSON-LD 1.1 API, 6.1.2, step 12.8: "as array" is the negation of compactArrays, or true with "@set"
+    private compactMapArraysTest() {
+        const string M = "http://example.org/m";
+        const string P = "http://example.org/p";
+        const string T = "http://example.org/T";
+        # for each container: the items with the same key and what is left of them, and the key in the map
+        hash<auto> one = {P: ({"@value": 1},)};
+        hash<auto> two = {P: ({"@value": 2},)};
+        hash<auto> rows = {
+            "@index": ((one + {"@index": "k"}, two + {"@index": "k"}), "k"),
+            "@id": ((one + {"@id": "http://example.org/k"}, two + {"@id": "http://example.org/k"}),
+                "http://example.org/k"),
+            "@type": ((one + {"@type": (T,)}, two + {"@type": (T,)}), T),
+        };
+        foreach hash<auto> row in (rows.pairIterator()) {
+            list<auto> items = row.value[0];
+            string key = row.value[1];
+            hash<auto> term = {"@id": M, "@container": row.key};
+            hash<auto> set_term = {"@id": M, "@container": (row.key, "@set")};
+
+            # one item and two
+            assertEq({"map": {key: {P: 1}}}, doCompact({M: (items[0],)}, {"map": term}), row.key);
+            assertEq({"map": {key: ({P: 1}, {P: 2})}}, doCompact({M: items}, {"map": term}), row.key);
+            assertEq({"map": {key: ({P: 1},)}}, doCompact({M: (items[0],)}, {"map": set_term}), row.key);
+            assertEq({"map": {key: ({P: 1}, {P: 2})}}, doCompact({M: items}, {"map": set_term}), row.key);
+            foreach hash<auto> t in (term, set_term) {
+                assertEq({"map": {key: ({P: (1,)},)}}, doCompact({M: (items[0],)}, {"map": t}, False), row.key);
+                assertEq({"map": {key: ({P: (1,)}, {P: (2,)})}}, doCompact({M: items}, {"map": t}, False), row.key);
+            }
+        }
+
+        # a language map
+        list<auto> texts = ({"@value": "a", "@language": "en"}, {"@value": "b", "@language": "en"});
+        hash<auto> ctx = {"map": {"@id": M, "@container": "@language"}};
+        assertEq({"map": {"en": "a"}}, doCompact({M: (texts[0],)}, ctx));
+        assertEq({"map": {"en": ("a",)}}, doCompact({M: (texts[0],)}, ctx, False));
+        assertEq({"map": {"en": ("a", "b")}}, doCompact({M: texts}, ctx));
+        assertEq({"map": {"en": ("a", "b")}}, doCompact({M: texts}, ctx, False));
+
+        # a reverse term with an index
+        list<auto> items = rows."@index"[0];
+        ctx = {"map": {"@reverse": M, "@container": "@index"}};
+        assertEq({"map": {"k": {P: 1}}}, doCompact({"@reverse": {M: (items[0],)}}, ctx));
+        assertEq({"map": {"k": ({P: (1,)},)}}, doCompact({"@reverse": {M: (items[0],)}}, ctx, False));
+        assertEq({"map": {"k": ({P: 1}, {P: 2})}}, doCompact({"@reverse": {M: items}}, ctx));
+        assertEq({"map": {"k": ({P: (1,)}, {P: (2,)})}}, doCompact({"@reverse": {M: items}}, ctx, False));
+
+        # graphs in a map
+        ctx = {"map": {"@id": M, "@container": ("@graph", "@index")}};
+        assertEq({"map": {"k": {P: 1}}}, doCompact({M: ({"@graph": (one,), "@index": "k"},)}, ctx));
+        assertEq({"map": {"k": ({P: (1,)},)}}, doCompact({M: ({"@graph": (one,), "@index": "k"},)}, ctx, False));
     }
 
     private compactReverseTest() {
