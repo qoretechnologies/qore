@@ -169,6 +169,17 @@ thread's `ThreadData` in place. `QoreThreadList::deleteData()` and its variants 
 list under `lck` before deleting its data; they used to delete it first, which left `getAllCallStacks()` a window in
 which it read freed memory.
 
+The frame tells the Program that compiled its code (`QoreInternalStackLocation::getCodeProgram()`), which decides who
+sees the call sites in it (see below).  AOT-compiled code has no block at runtime, so its frames hold the Program of
+the callee's variant instead (`QoreFrameCode` in lib/JITRuntime.cpp).  For a function of the unit that calls it (the
+compiler names only those frames, `emitPushAotInlineCallFrame()`) and for a closure that the calling function makes
+itself (`defineAOTClosureNativeDispatch()`) they hold `QoreFrameCode::sameAsCaller()`: the owner is the one of the
+calling code's frame.  Both are kept in the member of the block, as compiled code allocates the frame with the size
+that it was compiled with.  A call of a function or closure of another module pushes the frame before it enters that
+module's Program, so the running Program does not tell the owner.  A frame whose code owner is not known gives none, and
+its call sites are redacted for restricted code.  Test:
+examples/test/qore/classes/SandboxManager/exception-origin-compiled.qtest.
+
 ## What restricted code sees of call stacks
 
 Code with a restricted view of the process gets the locations in code that it does not see redacted, with every frame
