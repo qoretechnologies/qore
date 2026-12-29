@@ -53,6 +53,11 @@ class VscDebugAdapterLocal inherits VscDebugAdapter {
         return evaluate_command_line_value(str);
     }
 
+    #! The debugger is in this process and gives the end of the run (see DebugProgramControlLocal::programRunEnded())
+    private bool reportsRunEnd() {
+        return True;
+    }
+
     constructor(Logger logger, DebugProgramControlLocal n_dpc, hash<auto> opts) : VscDebugAdapter(logger) {
         dpc = n_dpc;
         dpc.vda = self;
@@ -100,6 +105,9 @@ class DebugProgramControlLocal inherits DebugProgramControl {
     public broadcastDataImpl(auto data) {
         logger.debug("broadcastDataImpl: %y", data);
         vda.pushEvent(data);
+    }
+    private nothing programRunEnded(int pgm_id) {
+        vda.pushEvent({"type": "vsc_run_ended", "pgmid": pgm_id});
     }
 }
 

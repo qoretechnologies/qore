@@ -35,7 +35,7 @@
 %allow-weak-references
 
 module VscDebugAdapter {
-    version = "0.4";
+    version = "0.4.1";
     desc = "Implements Visual Studio Code Debug Adapter protocol";
     author = "Tomas Mandys <tomas.mandys@qoretechnologies.com>";
     url = "http://qore.org";
@@ -111,6 +111,10 @@ module VscDebugAdapter {
       stops when it runs again; with \c stopAllThreads \c false, a breakpoint or a pause stops only the thread that
       reaches it
     - the client is not notified when another debugger client changes a breakpoint
+
+    @subsection vda_v0_4_1 VscDebugAdapter v0.4.1
+    - the exception that ends a launched program is sent to the IDE before the end of the session
+    - a debugging session does not end while a thread that was just started has not begun
 
     @subsection vda_v0_4
     - the errors that the adapter logs are masked, as they can carry credentials
@@ -534,6 +538,11 @@ vda.run();
                     processDebugEvent(msg);
                 } else if (msg.type == "vsc_output") {
                     sendVscEvent("output", {"category": msg.category, "output": msg.output});
+                } else if (msg.type == "vsc_run_ended") {
+                    # all threads of the program have ended; see reportsRunEnd()
+                    if (msg.pgmid == m_currentPgmId && m_programState{msg.pgmid}.startMethod == START_LAUNCH) {
+                        programEnded();
+                    }
                 } else if (msg.type == "vsc_server_closed") {
                     # the debug server cannot be reached any more; see serverClosed()
                     sendVscEvent("output", {"category": "important", "output": msg.reason + "\n"});
@@ -842,21 +851,13 @@ vda.run();
                 m_programState{event.pgmid}.detachedThreads{event.tid} = True;
                 # the end of the program is handled once: the events of other threads that had ended when the last one
                 # was looked for can still follow; a program that is launched again has a state of its own
+                # the end of the run of a program that was launched here follows with an event of its own (see
+                # reportsRunEnd())
                 if (event.pgmid == m_currentPgmId && (m_restartArgs || !m_programState{event.pgmid}.ended)
+                    && !(reportsRunEnd() && m_programState{event.pgmid}.startMethod == START_LAUNCH)
                     && !hasRunningThreads()) {
-                    # a program that is restarted is launched again; the IDE sets its breakpoints again after the
-                    # "initialized" event (see vsc_restart())
-                    if (m_restartArgs) {
-                        remove m_programState{event.pgmid};
-                        vsc_launch(remove m_restartArgs);
-                        break;
-                    }
-                    m_programState{event.pgmid}.ended = True;
-                    doCommand(("cmd": "shutdown"));
-                    # the program has ended: the IDE gets all of its output before the end of the session
-                    sendVscEventAfterOutput("terminated");
+                    programEnded();
                 }
-
             } else {
                 sendVscEvent("continued", ("threadId": event.tid, "allThreadsContinued": False));
             }
@@ -898,6 +899,32 @@ vda.run();
             }
             break;
         }
+    }
+
+    #! Handles the end of the current program: launches it again if a restart was requested, or ends the session
+    private:internal programEnded() {
+        # a program that is restarted is launched again; the IDE sets its breakpoints again after the "initialized"
+        # event (see vsc_restart())
+        if (m_restartArgs) {
+            remove m_programState{m_currentPgmId};
+            vsc_launch(remove m_restartArgs);
+            return;
+        }
+        m_programState{m_currentPgmId}.ended = True;
+        doCommand(("cmd": "shutdown"));
+        # the program has ended: the IDE gets all of its output before the end of the session
+        sendVscEventAfterOutput("terminated");
+    }
+
+    #! Returns True if the end of the run of a launched program is reported with a \c "vsc_run_ended" message
+    /** This message (see pushEvent()), with the ID of the program as \c pgmid, then ends the session: it comes when
+        all threads of the program have ended and the exception that ended it has been written.  Otherwise, as with a
+        remote debug server, the session ends when no thread of the program is left in the list of the debugger.
+
+        @since VscDebugAdapter 0.4.1
+    */
+    private bool reportsRunEnd() {
+        return False;
     }
 
     #! Returns the IDs of the source and function breakpoints of the given program on the given statement
@@ -1552,6 +1579,8 @@ vda.run();
             "cmd": "program/"+pgmId+"/add",
         ));
         m_currentPgmId = int(pgmId);
+        # the end of a program that is attached again is reported again
+        remove m_programState{pgmId}.ended;
         m_programState{pgmId} += (
             "startMethod": START_ATTACH,
             "attachArgs": args,

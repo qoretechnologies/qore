@@ -244,6 +244,23 @@ class LateThreadDebugProgramControl inherits DebugProgramControl {
     }
 }
 
+#! Records the ends of the runs of programs
+class RunEndDebugProgramControl inherits LateThreadDebugProgramControl {
+    public {
+        #! the ID of each program whose run has ended, and True if it was still debugged then
+        Queue ends();
+    }
+
+    #! Starts the program as the debugger starts it
+    int launch(Program pgm) {
+        return launchProgram(pgm);
+    }
+
+    private nothing programRunEnded(int pgm_id) {
+        ends.push((pgm_id, boolean(select getAllPrograms(), $1.getProgramId() == pgm_id)));
+    }
+}
+
 #! A debug control whose events and answers of stopped threads are kept in queues, for data breakpoints
 class DataBreakpointDebugProgramControl inherits DebugProgramControl {
     public {
@@ -292,6 +309,7 @@ public class DebugProgramControlTest inherits QUnit::Test {
         addTestCase("a created program is returned when its thread has entered it", \createEntersProgramTest());
         addTestCase("a program ended while the create command waits for its thread ends", \terminateWhileCreateTest());
         addTestCase("a program is debugged until its last thread has ended", \lateThreadTest());
+        addTestCase("the end of a run is reported at the end of its thread", \runEndTest());
         addTestCase("data breakpoints through the protocol", \dataBreakpointProtocolTest());
         addTestCase("data breakpoint targets and values", \dataBreakpointFormatTest());
         addTestCase("data breakpoint conditions, members and foreign writers", \dataBreakpointOptionsTest());
@@ -852,6 +870,25 @@ public class DebugProgramControlTest inherits QUnit::Test {
             assertTrue(inlist(tid, d.detached), sprintf("TID %d: %y", tid, d.detached));
             assertTrue(inlist(gettid(), d.detached), sprintf("TID %d: %y", gettid(), d.detached));
             assertEq((), d.getAllPrograms());
+        }
+    }
+
+    #! The end of a run is reported once, when all threads of the program have ended and it is no longer debugged
+    runEndTest() {
+        # the main code ends before a thread that it starts; a program without statements is not entered
+        foreach string text in ("%exec-class Main\n"
+            "class Main { constructor() { background gate.waitForZero(); } }\n", "") {
+            RunEndDebugProgramControl d();
+            Program pgm(PO_NEW_STYLE);
+            pgm.importGlobalVariable("gate");
+            pgm.parse(text, "run-end");
+            gate = d.gate;
+            ProgramControl pc = pgm.getProgram();
+            d.addProgram(pc);
+            thread_join(d.launch(pgm));
+            assertEq((pc.getProgramId(), False), d.ends.get());
+            assertEq(0, d.ends.size());
+            assertEq((), pc.getThreadList());
         }
     }
 
