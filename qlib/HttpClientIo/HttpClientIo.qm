@@ -339,7 +339,10 @@ if (state == HttpClientConnectionState::Draining) {
 
     @subsection httpclientio_v1_47 Version 1.47
     - a stream listener that sandboxed code registers is called on a worker for sandboxed code, so that a listener that
-      waits does not hold up the other streams of a shared connection
+      waits does not hold up the other streams of a shared connection; a listener that an object registers for its owner
+      (see @ref HttpClientIo::AbstractOwnedObjects "AbstractOwnedObjects") is called as code of the owner, also if
+      sandboxed code to which the object is lent makes the call or registered the listener that it replaces, unless
+      that code made the connection manager itself
     - a connection race goes on without its safety timer if the sandbox of its manager has too many timers
     - @ref HttpClientIo::Http3ClientStreamHandle::submitDatagramChannel() wakes a waiting reader when the
       server refuses an HTTP/3 datagram channel (qore#10309)
