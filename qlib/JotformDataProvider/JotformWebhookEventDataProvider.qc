@@ -33,10 +33,16 @@ public namespace JotformDataProvider {
     then read with the API and must belong to the form that the trigger watches.  A delivery that is sent again gives
     another event.
 
+    An infrastructure with a queue for deliveries answers JotForm at once and reads the submission then, again later if
+    it cannot be read for a moment.
+
     @since JotformDataProvider 1.7
 */
 public class JotformWebhookEventDataProvider inherits JotformDataProviderBase, DataProvider::DelayedObservable {
     private {
+        #! Why a delivery without the number of a submission is refused
+        const NoNumber = "it does not have the number of a submission";
+
         #! Form ID to watch
         *string formID;
 
@@ -113,6 +119,15 @@ public class JotformWebhookEventDataProvider inherits JotformDataProviderBase, D
             "method": "POST",
             # a delivery to the webhook of an earlier start has no event
             "callback": auto sub (auto payload) { handleWebhookEvent(payload, start); },
+            # for an infrastructure that answers the service at once; a delivery that waits belongs to the next start of
+            # the trigger, too, so only "accept" looks at the start
+            "delivery_queue": {
+                "accept": *string sub (auto payload) {
+                    return started.isCurrent(start) ? checkDelivery(payload) : "the trigger was stopped";
+                },
+                "read": auto sub (auto payload) { return readDelivery(payload); },
+                "process": sub (auto payload, auto data) { processDelivery(payload, data); },
+            },
         });
         # a delivery can come before the answer to the registration
         if (!started.setWebhook(start, webhook_info)) {
@@ -171,16 +186,9 @@ public class JotformWebhookEventDataProvider inherits JotformDataProviderBase, D
             return;
         }
 
-        *string id;
-        if (payload.typeCode() == NT_HASH) {
-            auto number = payload.submissionID ?? payload.submission_id;
-            if (number.typeCode() == NT_STRING && regex(number, "^[0-9]{1,32}\\z")) {
-                id = number;
-            }
-        }
+        *string id = getSubmissionId(payload);
         if (!exists id) {
-            log(LoggerLevel::ERROR, "%s: dropping a delivery for form %s: it does not have the number of a submission",
-                self.className(), formID);
+            log(LoggerLevel::ERROR, "%s: dropping a delivery for form %s: %s", self.className(), formID, NoNumber);
             return;
         }
 
@@ -193,30 +201,105 @@ public class JotformWebhookEventDataProvider inherits JotformDataProviderBase, D
             }
             # without anything of the answer
             log(LoggerLevel::ERROR, "%s: error reading submission %s of a delivery for form %s: %s", self.className(),
-                id, formID, ex.err == "JOTFORM-WEBHOOK-ERROR" ? log_get_masked_exception_desc(ex)
-                : log_get_masked_exception_code(ex));
+                id, formID, getReadError(ex));
             if (DataProvider::WebhookDelivery::isTemporaryError(ex)) {
                 # the service gets no success for the delivery, so that it can send it again
                 throw "JOTFORM-WEBHOOK-ERROR", "the submission of a delivery could not be read from the JotForm API";
             }
             return;
         }
-        if (getText(submission.id) !== id || getText(submission.form_id) !== formID) {
+        if (!isSubmission(submission, id)) {
             log(LoggerLevel::ERROR, "%s: dropping a delivery for form %s: submission %s is not one of form %s",
                 self.className(), formID, id, formID);
-            return;
-        }
-
-        *hash<auto> fields = getEventFields(submission);
-        if (!fields) {
-            log(LoggerLevel::DEBUG, "%s: there is no event for submission %s of form %s", self.className(), id,
-                formID);
             return;
         }
 
         if (!state.isCurrent(start)) {
             log(LoggerLevel::INFO, "%s: dropping a delivery for form %s: the trigger was stopped while submission %s "
                 "was read", self.className(), formID, id);
+            return;
+        }
+        raiseEvent(id, submission);
+    }
+
+    #! Returns the number of the submission of a delivery, if it has one
+    private static *string getSubmissionId(auto payload) {
+        if (payload.typeCode() == NT_HASH) {
+            auto number = payload.submissionID ?? payload.submission_id;
+            if (number.typeCode() == NT_STRING && regex(number, "^[0-9]{1,32}\\z")) {
+                return number;
+            }
+        }
+    }
+
+    #! Returns @ref True if this is the submission with the given number, and one of the form of the trigger
+    private bool isSubmission(*hash<auto> submission, string id) {
+        return getText(submission.id) === id && getText(submission.form_id) === formID;
+    }
+
+    #! Checks a delivery before it is stored in the queue of the infrastructure
+    /** @param payload the body of the delivery
+
+        @return the reason if it is refused
+    */
+    private *string checkDelivery(auto payload) {
+        return exists getSubmissionId(payload) ? NOTHING : NoNumber;
+    }
+
+    #! Reads the submission of a delivery from the queue of the infrastructure
+    /** This makes one request that reads, starts no thread and raises no event, so it can be called again.
+
+        @param payload the body of a delivery that checkDelivery() accepted
+
+        @return the submission
+
+        @throw WEBHOOK-READ-RETRY the submission could not be read, but can be there later
+        @throw WEBHOOK-READ-ERROR the submission cannot be read, or it is not one of the form of the trigger
+    */
+    private hash<auto> readDelivery(auto payload) {
+        *string id = getSubmissionId(payload);
+        if (!exists id) {
+            throw "WEBHOOK-READ-ERROR", sprintf("a delivery for form %s: %s", formID, NoNumber);
+        }
+        DataProvider::WebhookReadLimit limit();
+        *hash<auto> submission;
+        try {
+            submission = DataProvider::DataProviderRetryUtil::runWithoutRetries(*hash<auto> sub () {
+                return readSubmission(id, limit.getRequestOptions());
+            });
+        } catch (hash<ExceptionInfo> ex) {
+            DataProvider::WebhookDelivery::throwReadError(ex, sprintf("submission %s of a delivery for form %s could "
+                "not be read from the JotForm API: %s", id, formID, getReadError(ex)),
+                ex.arg.typeCode() == NT_HASH && ex.arg.hasKey("headers") && ex.arg.headers.typeCode() == NT_HASH
+                    ? ex.arg.headers
+                    : NOTHING);
+        }
+        if (!isSubmission(submission, id)) {
+            throw "WEBHOOK-READ-ERROR", sprintf("submission %s of a delivery is not one of form %s", id, formID);
+        }
+        return submission;
+    }
+
+    #! Raises the event of a delivery from the queue of the infrastructure
+    /** @param payload the body of the delivery
+        @param submission what readDelivery() returned
+    */
+    private processDelivery(auto payload, auto submission) {
+        raiseEvent(getSubmissionId(payload), submission);
+    }
+
+    #! Returns the error of the request for a submission without anything of the answer
+    private string getReadError(hash<ExceptionInfo> ex) {
+        return ex.err == "JOTFORM-WEBHOOK-ERROR" ? log_get_masked_exception_desc(ex)
+            : log_get_masked_exception_code(ex);
+    }
+
+    #! Raises the event for a submission, if there is one
+    private raiseEvent(string id, hash<auto> submission) {
+        *hash<auto> fields = getEventFields(submission);
+        if (!fields) {
+            log(LoggerLevel::DEBUG, "%s: there is no event for submission %s of form %s", self.className(), id,
+                formID);
             return;
         }
 
@@ -234,17 +317,18 @@ public class JotformWebhookEventDataProvider inherits JotformDataProviderBase, D
 
     #! Returns a submission from the API
     /** @param id the number of the submission
+        @param limits options for the request, from WebhookReadLimit::getRequestOptions()
 
         @return the submission, or @ref nothing if the answer has none
 
-        @throw JOTFORM-WEBHOOK-ERROR the answer is an error; the argument has the \c status_code
+        @throw JOTFORM-WEBHOOK-ERROR the answer is an error; the argument has the \c status_code and the \c headers
     */
-    private *hash<auto> readSubmission(string id) {
+    private *hash<auto> readSubmission(string id, *hash<auto> limits) {
         hash<auto> response = rest.restDoRequestWithOptions("GET", "/submission/" + id, NOTHING, NOTHING, {
             # the client would raise an error that is in the body of the answer, without the status
             "error_passthru": True,
             "allow_any_response": True,
-        });
+        } + limits);
         *hash<auto> body = getHash(response.body);
         int status = response.status_code;
         # the API also gives the status in the body
@@ -252,7 +336,8 @@ public class JotformWebhookEventDataProvider inherits JotformDataProviderBase, D
             status = code.toInt();
         }
         if (status >= 300) {
-            throw "JOTFORM-WEBHOOK-ERROR", sprintf("the answer has the status %d", status), {"status_code": status};
+            throw "JOTFORM-WEBHOOK-ERROR", sprintf("the answer has the status %d", status),
+                {"status_code": status, "headers": response.headers};
         }
         return getHash(body.content);
     }

@@ -437,6 +437,8 @@ map printf("Submission %s: %y\n", $1.id, $1.answers),
     @section jotformdataproviderrelnotes Release Notes
 
     @subsection jotformdataproviderv1_7 JotformDataProvider v1.7
+    - with a server that has a queue for deliveries, JotForm gets its answer before the submission is read; it is read
+      again later if it cannot be read for a moment
     - the description of the trigger for a new payment says that it fires for each submission with a payment: the
       payment does not have to be completed
     - fixed the triggers: the webhook of a form is registered as the JotForm API expects it, and it is looked up

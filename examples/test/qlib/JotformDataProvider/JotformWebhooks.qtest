@@ -44,6 +44,8 @@ class ApiHandler inherits AbstractHttpRequestHandler {
         *list<int> submission_error;
         #! the body of that answer, if it is not one of the API
         *data error_body;
+        #! more headers of that answer
+        *hash<auto> error_headers;
         #! called once with the next request for a submission
         *code on_read;
         #! called once with the next request for the form
@@ -110,6 +112,7 @@ class ApiHandler inherits AbstractHttpRequestHandler {
             if (*list<int> error = remove submission_error) {
                 hash<HttpResponseInfo> reply = makeReply(error[1], "note-4711");
                 reply.code = error[0];
+                reply.hdr += remove error_headers;
                 if (*data text = remove error_body) {
                     reply.body = text;
                 }
@@ -154,6 +157,8 @@ class JotformClient inherits JotformRestClientIo {
     public {
         #! True if the certificate is refused
         bool refused = False;
+        #! the options of each request that had some
+        list<auto> options = ();
     }
 
     constructor(hash<auto> opts) : JotformRestClientIo(opts) {
@@ -161,6 +166,7 @@ class JotformClient inherits JotformRestClientIo {
 
     hash<RestClient::RestResponseInfo> restDoRequestWithOptions(string method, string path, auto body,
             *hash<auto> hdr, *hash<auto> call_opts) {
+        options += call_opts;
         if (refused) {
             refused = False;
             throw "SOCKET-SSL-ERROR", "invented-4711: certificate has expired", {"arg": {"ssl_verify_error": 10}};
@@ -306,6 +312,10 @@ class JotformWebhooksTest inherits QUnit::Test {
             addTestCase(name + ": a delivery without a submission of the form is refused", \refusedTest(), (name,));
         }
         addTestCase("a submission that cannot be read for a moment", \temporaryErrorTest());
+        foreach string name in ((EVENT_NEW_SUBMISSION, EVENT_NEW_PAYMENT)) {
+            addTestCase(name + ": an infrastructure with a queue", \queueTest(), (name,));
+        }
+        addTestCase("errors of an infrastructure with a queue", \queueErrorTest());
         addTestCase("a thread that is cancelled", \cancelTest());
         addTestCase("a stop in a cancelled thread", \cancelledStopTest());
         foreach string limit in (("SANDBOX-TIMEOUT", "SANDBOX-MEMORY-LIMIT")) {
@@ -705,6 +715,116 @@ class JotformWebhooksTest inherits QUnit::Test {
                 assertEq(-1, log.text.find("4711"), log.text);
             }
         }
+    }
+
+    #! What an infrastructure with a queue calls: nothing is read before it stores the delivery, and no event is raised
+    #! while it is read
+    queueTest(string name) {
+        makeTrigger(name);
+        hash<auto> queue = webhook.config.delivery_queue;
+        assertEq(("accept", "read", "process"), keys queue);
+        hash<auto> delivery = {"submissionID": Submission, "note": "note-4711"};
+
+        api.requests = ();
+        assertNothing(queue.accept(delivery));
+        assertEq((), api.requests);
+        # it can be read again
+        foreach int i in (1, 2) {
+            auto data = queue.read(delivery);
+            assertEq(Submission, data.id);
+            assertEq(i, api.requests.size());
+            assertEq((), observer.events);
+            assertGt(0, client.options.last().timeout);
+            assertGe(client.options.last().timeout, 60000);
+        }
+        queue.process(delivery, queue.read(delivery));
+        webhook.config.callback(delivery);
+        assertEq(2, observer.events.size());
+        assertEq(observer.events[1], observer.events[0]);
+
+        # what has no number is refused, without its content in the reason
+        api.requests = ();
+        observer.events = ();
+        foreach auto value in (("note-4711", NOTHING, {}, {"submissionID": "note-4711"},
+                {"submissionID": "1/../4711"})) {
+            auto reason = queue.accept(value);
+            assertEq(NT_STRING, reason.typeCode());
+            assertEq(-1, reason.find("4711"), reason);
+            assertThrows("WEBHOOK-READ-ERROR", "number of a submission", queue.read, value);
+        }
+        assertEq((), api.requests);
+        # a submission of another form, one with another number, and one that is not there
+        foreach string id in (("2", "4", "9")) {
+            assertNothing(queue.accept({"submissionID": id}));
+            assertThrows("WEBHOOK-READ-ERROR", "submission " + id, queue.read, {"submissionID": id});
+        }
+
+        # a submission without a payment is no error
+        if (name == EVENT_NEW_PAYMENT) {
+            api.submissions."5" = {"id": "5", "form_id": Form, "answers": {}};
+            queue.process({"submissionID": "5"}, queue.read({"submissionID": "5"}));
+        }
+        assertEq((), observer.events);
+
+        # a delivery that waited while the trigger was started again is still processed, but no new one is accepted
+        provider.stopEvents();
+        assertRegex("the trigger was stopped", queue.accept(delivery));
+        queue.process(delivery, queue.read(delivery));
+        assertEq(1, observer.events.size());
+    }
+
+    queueErrorTest() {
+        makeTrigger(EVENT_NEW_SUBMISSION);
+        hash<auto> queue = webhook.config.delivery_queue;
+        hash<auto> delivery = {"submissionID": Submission};
+        foreach list<auto> i in ((
+            ((200, 408), "RETRY", {}, NOTHING),
+            ((429, 429), "RETRY", {}, NOTHING),
+            ((429, 429), "RETRY", {"Retry-After": "17"}, 17),
+            ((200, 429), "RETRY", {}, NOTHING),
+            ((500, 500), "RETRY", {}, NOTHING),
+            ((503, 200), "RETRY", {"Retry-After": "17"}, NOTHING),
+            ((200, 500), "RETRY", {}, NOTHING),
+            ((200, 700), "ERROR", {}, NOTHING),
+            ((400, 400), "ERROR", {}, NOTHING),
+            ((401, 401), "ERROR", {}, NOTHING),
+            ((200, 404), "ERROR", {}, NOTHING),
+        )) {
+            api.requests = ();
+            api.submission_error = i[0];
+            api.error_headers = i[2];
+            try {
+                queue.read(delivery);
+                fail(sprintf("no exception: %y", i));
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("WEBHOOK-READ-" + i[1], ex.err, sprintf("%y: %s", i, ex.desc));
+                assertRegex("submission " + Submission, ex.desc);
+                assertEq(-1, ex.desc.find("note-4711"), ex.desc);
+                assertEq(exists i[3] ? {"retry_after": i[3]} : NOTHING, ex.arg);
+            }
+            assertEq(1, api.requests.size(), sprintf("%y", i));
+        }
+
+        # a certificate does not become right by itself
+        client.refused = True;
+        assertThrows("WEBHOOK-READ-ERROR", "SOCKET-SSL-ERROR", queue.read, delivery);
+
+        # a cancelled thread is no error of the service
+        Queue tids();
+        Queue results();
+        api.on_read = sub () { cancel_thread(tids.get(60s), "test"); };
+        background sub () {
+            tids.push(gettid());
+            try {
+                queue.read(delivery);
+                results.push("returned");
+            } catch (hash<ExceptionInfo> ex) {
+                clear_thread_cancel();
+                results.push(ex.err);
+            }
+        }();
+        assertEq("THREAD-CANCELLED", results.get(60s));
+        assertEq((), observer.events);
     }
 
     #! A stopped trigger has no event, also for a delivery that is being read

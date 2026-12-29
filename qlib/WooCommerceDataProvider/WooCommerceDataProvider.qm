@@ -2323,6 +2323,8 @@ module WooCommerceDataProvider {
     @section woocommercedataproviderrelnotes Release Notes
 
     @subsection woocommercedataproviderv1_6 WooCommerceDataProvider v1.6
+    - with a server that has a queue for deliveries, WooCommerce gets its answer before the event is processed, and the
+      resource of a custom action is read again later if it cannot be read for a moment
     - a trigger that is stopped or deleted during its start deletes its webhook at WooCommerce, a delivery that comes
       while the trigger is stopped has no event, and starting a trigger that is active does nothing
     - the triggers check the signature of each delivery: a delivery that WooCommerce did not sign with the secret of the

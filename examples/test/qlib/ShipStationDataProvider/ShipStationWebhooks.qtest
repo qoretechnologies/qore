@@ -104,6 +104,10 @@ class ShipStationClient inherits ShipStationRestClientIo {
     public {
         #! True if the certificate is refused
         bool refused = False;
+        #! the options of each request that had some
+        list<auto> options = ();
+        #! True if the connection is lost
+        bool lost = False;
     }
 
     constructor(hash<auto> opts) : ShipStationRestClientIo(opts) {
@@ -111,9 +115,14 @@ class ShipStationClient inherits ShipStationRestClientIo {
 
     hash<RestClient::RestResponseInfo> restDoRequestWithOptions(string method, string path, auto body,
             *hash<auto> hdr, *hash<auto> call_opts) {
+        options += call_opts;
         if (refused) {
             refused = False;
             throw "SOCKET-SSL-ERROR", "invented-4711: certificate has expired", {"arg": {"ssl_verify_error": 10}};
+        }
+        if (lost) {
+            lost = False;
+            throw "SOCKET-CLOSED", "invented-4711: the connection was closed";
         }
         return ShipStationRestClientIo::restDoRequestWithOptions(method, path, body, hdr, call_opts);
     }
@@ -223,6 +232,8 @@ class ShipStationWebhooksTest inherits QUnit::Test {
             addTestCase(key + ": a date that cannot be read", \badDateTest(), (key,));
             addTestCase(key + ": a thread that is cancelled", \cancelTest(), (key,));
             addTestCase(key + ": a trigger that is stopped", \stopTest(), (key,));
+            addTestCase(key + ": an infrastructure with a queue", \queueTest(), (key,));
+            addTestCase(key + ": errors of an infrastructure with a queue", \queueErrorTest(), (key,));
         }
         set_return_value(main());
     }
@@ -936,6 +947,167 @@ class ShipStationWebhooksTest inherits QUnit::Test {
             tids.push(gettid());
             try {
                 callback({"resource_url": "https://ssapi.shipstation.com/" + resource});
+                results.push("returned");
+            } catch (hash<ExceptionInfo> ex) {
+                clear_thread_cancel();
+                results.push(ex.err);
+            }
+        }();
+        assertEq("THREAD-CANCELLED", results.get(60s));
+        assertEq((), getIds());
+    }
+
+    #! What an infrastructure with a queue calls: nothing is read before it stores the delivery, and no event is raised
+    #! while it is read
+    queueTest(string type) {
+        startTrigger(type);
+        on_exit provider.stopEvents();
+        hash<auto> queue = webhook.config.delivery_queue;
+        assertEq(("accept", "read", "process"), keys queue);
+
+        hash<auto> delivery = {
+            "resource_url": "https://ssapi.shipstation.com/" + resource + "?importBatch=note-4711",
+            "resource_type": type,
+        };
+        api.answer = hash<auto> sub (string path) {
+            int page = getPage(path);
+            if (page == 1) {
+                sleep(20ms);
+            }
+            return getAnswer((page * 10, page * 10 + 1), page, 2, 4);
+        };
+        assertNothing(queue.accept(delivery));
+        assertEq((), api.read);
+        # it can be read again
+        foreach int i in (1, 2) {
+            auto data = queue.read(delivery);
+            assertEq((10, 11, 20, 21), map $1{getIdKey()}, data);
+            assertEq(2 * i, api.read.size());
+            assertEq((), getIds());
+            # all pages share the time
+            list<auto> pages = client.options[client.options.size() - 2..];
+            assertGe(pages[0].timeout, 60000);
+            assertLt(pages[0].timeout, pages[1].timeout, sprintf("%y", pages));
+        }
+        queue.process(delivery, queue.read(delivery));
+        assertEq((10, 11, 20, 21), getIds());
+        assertEq(delivery.resource_url, observer.events[0].resource_url);
+
+        # what is no delivery of ShipStation is refused, without its content in the reason
+        startCount();
+        foreach auto value in (("note-4711", {}, {"resource_url": "https://note-4711.example.invalid/" + resource})) {
+            auto reason = queue.accept(value);
+            assertEq(NT_STRING, reason.typeCode());
+            assertEq(-1, reason.find("4711"), reason);
+            assertThrows("WEBHOOK-READ-ERROR", queue.read, value);
+        }
+        assertEq((), api.read);
+
+        # another type of event, and a list without a record: neither is an error, and there is no event
+        foreach hash<auto> value in ((delivery + {"resource_type": "OTHER_NOTIFY"},
+                {"resource_url": "https://ssapi.shipstation.com/" + resource + "?storeID=1&importBatch=unknown"})) {
+            assertNothing(queue.accept(value));
+            auto data = queue.read(value);
+            assertEq((), data);
+            queue.process(value, data);
+            api.answer = hash<auto> sub (string path) { return getAnswer((), 1, 0, 0); };
+        }
+        assertEq((), getIds());
+
+        # one event that fails: the others are raised, and the infrastructure gets the error
+        startCount();
+        api.answer = hash<auto> sub (string path) { return getAnswer((1, 2, 3), 1, 1, 3); };
+        observer.refused = 2;
+        auto data = queue.read(delivery);
+        try {
+            queue.process(delivery, data);
+            fail("no exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("OBSERVER-NOTIFICATION-ERROR", ex.err);
+            assertRegex("1 of the 3 .*: " + getIdKey() + " 2; the first error: TEST-ERROR$", ex.desc);
+            assertNothing(ex.arg);
+        }
+        assertEq((1, 2, 3), getIds());
+        remove observer.refused;
+
+        # a delivery that waited while the trigger was started again is still processed, but no new one is accepted
+        startCount();
+        provider.stopEvents();
+        assertRegex("the trigger was stopped", queue.accept(delivery));
+        queue.process(delivery, queue.read(delivery));
+        assertEq((1, 2, 3), getIds());
+    }
+
+    queueErrorTest(string type) {
+        startTrigger(type);
+        on_exit provider.stopEvents();
+        hash<auto> queue = webhook.config.delivery_queue;
+        hash<auto> delivery = {
+            "resource_url": "https://ssapi.shipstation.com/" + resource + "?importBatch=note-4711",
+            "resource_type": type,
+        };
+        logger.setLevel(LoggerLevel::getLevelInfo());
+        # the second page is an error; the request is made once, or, after a 408 on a connection that was used before,
+        # again on a new one: such an answer says that the server closed an idle connection
+        foreach list<auto> i in ((
+            (408, "RETRY", {}, NOTHING),
+            (429, "RETRY", {}, NOTHING),
+            (429, "RETRY", {"Retry-After": "17"}, 17),
+            (429, "RETRY", {"X-Rate-Limit-Reset": "23"}, 23),
+            (429, "RETRY", {"Retry-After": "17", "X-Rate-Limit-Reset": "23"}, 17),
+            (429, "RETRY", {"Retry-After": "soon"}, NOTHING),
+            (500, "RETRY", {}, NOTHING),
+            (503, "RETRY", {"Retry-After": "17"}, NOTHING),
+            (302, "ERROR", {"Location": other_url + "/note-4711"}, NOTHING),
+            (400, "ERROR", {}, NOTHING),
+            (401, "ERROR", {}, NOTHING),
+            (404, "ERROR", {}, NOTHING),
+        )) {
+            startCount();
+            api.answer = hash<auto> sub (string path) {
+                int page = getPage(path);
+                return page == 1 ? getAnswer((1,), 1, 2, 2) : {"reply": <HttpResponseInfo>{
+                    "code": i[0],
+                    "hdr": {"Content-Type": MimeTypeJson} + i[2],
+                    "body": "{\"err\": \"note-4711\", \"desc\": \"x\"}",
+                }};
+            };
+            try {
+                queue.read(delivery);
+                fail(sprintf("no exception: %y", i));
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("WEBHOOK-READ-" + i[1], ex.err, sprintf("%y: %s", i, ex.desc));
+                assertRegex("page 2 of the " + resource, ex.desc);
+                assertEq(-1, ex.desc.find("4711"), ex.desc);
+                assertEq(exists i[3] ? {"retry_after": i[3]} : NOTHING, ex.arg);
+            }
+            assertEq(i[0] == 408 ? 3 : 2, api.read.size(), sprintf("%y", i));
+        }
+        assertEq((), other.read);
+        assertEq(-1, log.text.find("4711"), log.text);
+
+        # a certificate does not become right by itself
+        client.refused = True;
+        assertThrows("WEBHOOK-READ-ERROR", "SOCKET-SSL-ERROR", queue.read, delivery);
+
+        # the connection is lost
+        client.lost = True;
+        assertThrows("WEBHOOK-READ-RETRY", "page 1 of .*SOCKET-CLOSED", queue.read, delivery);
+
+        # a cancelled thread is no error of the service
+        Queue tids();
+        Queue results();
+        api.answer = hash<auto> sub (string path) {
+            int page = getPage(path);
+            if (page == 2) {
+                cancel_thread(tids.get(60s), "test");
+            }
+            return getAnswer((page,), page, 3, 3);
+        };
+        background sub () {
+            tids.push(gettid());
+            try {
+                queue.read(delivery);
                 results.push("returned");
             } catch (hash<ExceptionInfo> ex) {
                 clear_thread_cancel();

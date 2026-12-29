@@ -1181,6 +1181,29 @@ private hash<auto> fetchResourceData(string resource_url) {
 
 **Reference implementation:** `ShipStationBaseEventDataProvider.qc` — receives only a `resource_url` in the webhook payload, fetches the full order/shipment via REST, then notifies observers with the enriched data.
 
+**With a queue for deliveries:** an infrastructure can store a delivery, answer the service at once, and process the delivery later. A trigger that reads from the service gives it the parts of its callback in the `delivery_queue` key beside `callback`, which stays for the others (see `DataProviderWebhook::createWebhook()`):
+
+```qore
+started.startWebhook({
+    "method": "POST",
+    "delivery_queue": {
+        # before the answer, without a request: NOTHING, or the reason why the delivery is refused
+        "accept": *string sub (auto payload) { return checkDelivery(payload); },
+        # later, maybe more than once: no event, no thread, and an empty value rather than NOTHING if there is no event
+        "read": auto sub (auto payload) { return readDelivery(payload); },
+        # in the order of the deliveries
+        "process": sub (auto payload, auto record) { notifyObservers(getEventType(), record); },
+    },
+}, \handleWebhookEvent(), ...);
+```
+
+- give each request the options of one `WebhookReadLimit` object, and turn off retries of the client that wait with `DataProviderRetryUtil::runWithoutRetries()`
+- ask for the answer as it is (`error_passthru`, `allow_any_response`), and hand an error with its `status_code` to `WebhookDelivery::throwReadError()`, which decides if the delivery is read again
+- no part has an address, a value of the delivery or an answer in its error
+- use `id_header` or `id_path` only if the service sends a delivery again with the same ID and never uses an ID twice
+
+**Reference implementations:** `ShipStationBaseEventDataProvider.qc`, `JotformWebhookEventDataProvider.qc`, `WooCommerceCustomActionEventDataProvider.qc` (signed deliveries).
+
 ### Signed Webhooks
 
 A service that signs its deliveries in a request header covers the bytes that it sent, so the callback needs that header and the unparsed body. Without `signature_headers`, the callback gets only the parsed body, and no signature can be checked.

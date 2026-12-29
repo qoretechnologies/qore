@@ -56,16 +56,8 @@ public class WooCommerceCustomActionEventDataProvider inherits WooCommerceBaseEv
         string event_type = getEventType();
         log(LoggerLevel::DEBUG, "handleVerifiedEvent: received %s custom action event", event_type);
 
-        # Custom action payloads: {"action": "...", "arg": <id>}
-        auto arg = payload.arg;
-        # only a number can be the ID of a resource; the argument itself is data of the shop, which must not be in the
-        # log
-        int id = arg.typeCode() == NT_INT || (arg.typeCode() == NT_STRING && regex(arg, "^[0-9]{1,18}\\z"))
-            ? arg.toInt()
-            : 0;
-        if (id <= 0) {
-            log(LoggerLevel::WARN, "handleVerifiedEvent: cannot enrich %s: the argument has the type %y and no ID",
-                event_type, arg.type());
+        *int id = getRecordId(payload);
+        if (!id) {
             return;
         }
 
@@ -85,6 +77,77 @@ public class WooCommerceCustomActionEventDataProvider inherits WooCommerceBaseEv
         }
 
         notifyObservers(event_type, full_data);
+    }
+
+    #! Returns the ID of the record of a delivery, or @ref nothing if the argument of the action is no ID
+    private *int getRecordId(hash<auto> payload) {
+        # Custom action payloads: {"action": "...", "arg": <id>}
+        auto arg = payload.arg;
+        # only a number can be the ID of a resource; the argument itself is data of the shop, which must not be in the
+        # log
+        int id = arg.typeCode() == NT_INT || (arg.typeCode() == NT_STRING && regex(arg, "^[0-9]{1,18}\\z"))
+            ? arg.toInt()
+            : 0;
+        if (id > 0) {
+            return id;
+        }
+        log(LoggerLevel::WARN, "getRecordId: cannot enrich %s: the argument has the type %y and no ID", getEventType(),
+            arg.type());
+    }
+
+    #! Returns the parts of the callback for an infrastructure with a queue for deliveries
+    /** The record is read before the event is raised.
+    */
+    private hash<auto> getDeliveryQueue(string secret) {
+        return WooCommerceBaseEventDataProvider::getDeliveryQueue(secret) + {
+            "read": hash<auto> sub (auto request) { return readDelivery(request); },
+            "process": sub (auto request, hash<auto> record) {
+                if (record) {
+                    notifyObservers(getEventType(), record);
+                }
+            },
+        };
+    }
+
+    #! Reads the record of a delivery from the queue of the infrastructure
+    /** This makes one request that reads, starts no thread and raises no event, so it can be called again.
+
+        @param request a delivery that was accepted
+
+        @return the record, or an empty hash if the delivery has no event
+
+        @throw WEBHOOK-READ-RETRY the record could not be read, but can be there later
+        @throw WEBHOOK-READ-ERROR the record cannot be read
+    */
+    private hash<auto> readDelivery(auto request) {
+        *hash<auto> payload = getAcceptedPayload(request);
+        *int id = payload ? getRecordId(payload) : NOTHING;
+        if (!id) {
+            return {};
+        }
+        string path = sprintf("%s/%d", getEnrichmentResource(), id);
+        DataProvider::WebhookReadLimit limit();
+        *int status;
+        try {
+            hash<auto> response = rest.restDoRequestWithOptions("GET", path, NOTHING, NOTHING, {
+                # the client would raise an error that is in the body of the answer, without the status
+                "error_passthru": True,
+                "allow_any_response": True,
+            } + limit.getRequestOptions());
+            status = response.status_code;
+            if (status < 300 && response.body.typeCode() == NT_HASH && response.body) {
+                return response.body;
+            }
+            throw "WOOCOMMERCE-WEBHOOK-ERROR", "the answer is no record", {
+                "status_code": status,
+                "headers": response.headers,
+            };
+        } catch (hash<ExceptionInfo> ex) {
+            DataProvider::WebhookDelivery::throwReadError(ex, sprintf("%s of a delivery could not be read from the "
+                "WooCommerce API: %s", path, exists status ? sprintf("the answer has the HTTP status %d%s", status,
+                    status < 300 ? " and no record" : "") : log_get_masked_exception_code(ex)),
+                exists status ? ex.arg.headers : NOTHING);
+        }
     }
 }
 
