@@ -483,18 +483,25 @@ class RestHandlerLateBodyWithheldTest inherits QUnit::Test {
         }
         HttpClientStreamHandle stream = mgr.acquireStream(url);
         stream.startStreaming("POST", path, hdr, True);
-        stream.sendData(body.substr(0, 3), False);
-        stream.sendData(body.substr(3), True);
+        # the server can refuse a request before it has the body, and the rest of the body cannot be sent then: the
+        # answer is read in any case, and a request without a complete answer is an error
+        string send_error = "none";
+        try {
+            stream.sendData(body.substr(0, 3), False);
+            stream.sendData(body.substr(3), True);
+        } catch (hash<ExceptionInfo> ex) {
+            send_error = ex.err + ": " + ex.desc;
+        }
         string text = "";
         date limit = now_us() + 30s;
         while (True) {
             if (now_us() > limit) {
-                throw "TEST-ERROR", "no complete response in 30 seconds";
+                throw "TEST-ERROR", "no complete response in 30 seconds; error of the body: " + send_error;
             }
             auto chunk = stream.readData(5s);
             if (chunk.typeCode() == NT_HASH) {
                 if (chunk.error) {
-                    throw "TEST-ERROR", sprintf("stream error: %y", chunk);
+                    throw "TEST-ERROR", sprintf("stream error: %y; error of the body: %s", chunk, send_error);
                 }
                 if (chunk.end_stream) {
                     break;
