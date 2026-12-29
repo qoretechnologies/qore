@@ -36,7 +36,7 @@
 # enable all warnings
 
 module XdbcFirebirdSqlUtilBase {
-    version = "0.5";
+    version = "0.6";
     desc = "user module for working with Firebird DBs using xDBC drivers";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -237,6 +237,11 @@ table.addForeignConstraint("fk_order_lines_order", "order_id", "orders", "id", {
 */
 /** @page xdbcfirebird_relnotes Release Notes
 
+
+    @section xdbcfirebirdsqlutilbasev_0_6 XdbcFirebirdSqlUtilBase Module v0.6
+    - the default value of a column is a value and not its SQL text
+      (see @ref sqlutilv3_36 "SqlUtil v3.36"; <a href="https://github.com/qoretechnologies/qore/issues/10274">issue
+      10274</a>)
 
     @section xdbcfirebirdsqlutilbasev_0_5 XdbcFirebirdSqlUtilBase Module v0.5
     - a list as a compared value of \c substr was not handled as one value and is refused with \c WHERE-ERROR; see
