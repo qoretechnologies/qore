@@ -30394,6 +30394,11 @@ QoreRuntimeLocationPids qore_get_runtime_location_pids() {
         return rv;
     }
     const QoreStackLocation* w = td->current_stack_location.load(std::memory_order_relaxed);
+    // code that runs in another Program than the one that compiled it (qore#7202: ThreadData::foreign_code_entries,
+    // QoreRuntimePoState::code_pgm) is not looked for here: a function, a method, a closure and a call reference enter
+    // the Program that compiled them, so no Qore code makes a call whose frame and current Program both name another
+    // one.  An entry alone would not tell either: it is there as well while other code runs that such code called.
+
     // while builtin code runs, the runtime location is the call site of its frame: the location is classified as that
     // of the frame (qore_get_call_stack_frame_pids())
     if (w && w->getCallType() == CT_BUILTIN) {

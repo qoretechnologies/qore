@@ -2999,6 +2999,9 @@ static code SandboxManager::createTrustedBuildCall(code call, bool caller_policy
       buffer in them, and every value of a type without a rule here, is left out (@ref nothing), also one of trusted
       code, as it can hold one of a restricted %Program: @p call cannot run code of a restricted %Program with a value
       of the error
+    - the lists and hashes of an error and of the errors chained to it are given up to 10,000 elements in all, counted
+      in the order \c err, \c desc and \c arg of each error; a value that would exceed the number is left out as a
+      whole.  An element that can be reached in several ways counts each time, and a text is not counted
     - a trusted place says who raised the error, not where the words of its text are from: an error of trusted code that
       quotes an argument has a trusted place, and its text holds what the caller gave
 

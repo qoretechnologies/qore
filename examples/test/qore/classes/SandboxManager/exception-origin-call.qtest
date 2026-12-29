@@ -77,6 +77,25 @@ hash<auto> sub origin_reads(hash<ExceptionInfo> ex) {
     return rv;
 }
 
+#! Returns how many elements a value has for who reads it, or nothing if there is no value
+*int sub count_all(auto v) {
+    switch (v.typeCode()) {
+        case NT_NOTHING:
+            return;
+        case NT_HASH:
+            return v.size() + ((foldl $1 + $2, (map count_all($1) ?? 0, v.iterator())) ?? 0);
+        case NT_LIST:
+            return v.size() + ((foldl $1 + $2, (map count_all($1) ?? 0, v)) ?? 0);
+    }
+    return 0;
+}
+
+#! a fixed callback that counts the elements of the values of each error
+hash<auto> sub origin_counts(hash<ExceptionInfo> ex) {
+    return {"err": count_all(ex.err), "desc": count_all(ex.desc), "arg": count_all(ex.arg)}
+        + (ex.next ? {"next": origin_counts(ex.next)} : {});
+}
+
 #! trusted code that restricted code calls
 class HostApi {
     public {
@@ -435,6 +454,38 @@ hash<auto> sub askCode(*code cap, string pos) {
         }
     });
 }
+# a value with the same value twice at each level
+auto sub shared(int levels, string kind, bool obj) {
+    auto v = obj ? new Evil() : 1;
+    for (int i = 0; i < levels; ++i) {
+        v = kind == 'hash' || (kind == 'mixed' && i % 2) ? {'a': v, 'b': v} : (v, v);
+    }
+    return v;
+}
+auto sub flat(int size, string kind) {
+    list<auto> l = map $1, xrange(size);
+    return kind == 'hash' ? (map {'k' + $1: $1}, l) : l;
+}
+hash<auto> sub askLarge(code cap, *hash<auto> outer, *hash<auto> chained) {
+    return HostApi::askWithCode(cap, sub () {
+        try { throw outer.err ?? 'E', outer.desc ?? 'd', outer.arg; } catch () {
+            if (!chained) { rethrow; }
+            set_exception_chain({'err': 'N', 'desc': 'd'} + chained);
+            rethrow;
+        }
+    }){'answer', 'ran'};
+}
+hash<auto> sub askShared(code cap, string pos, int levels, string kind, bool obj) {
+    auto v = shared(levels, kind, obj);
+    return pos == 'next' ? askLarge(cap, {}, {'arg': v}) : askLarge(cap, {pos: v});
+}
+hash<auto> sub askFlat(code cap, string pos, int size, string kind) {
+    return askLarge(cap, {pos: flat(size, kind)});
+}
+hash<auto> sub askTogether(code cap, list<auto> sizes) {
+    return askLarge(cap, {'desc': flat(sizes[0], 'list'), 'arg': (flat(sizes[1], 'hash'),)},
+        {'arg': flat(sizes[2], 'list')});
+}
 auto sub closureCaller(code c) { return HostApi::askWith(c); }
 code sub getCode() { return auto sub (hash<ExceptionInfo> ex) { return ex; }; }
 ";
@@ -492,6 +543,9 @@ code sub getCode() { return auto sub (hash<ExceptionInfo> ex) { return ex; }; }
         addTestCase("an error of the callback has no real place, and the first error is still handled",
             \callbackErrorTest());
         addTestCase("the callback runs no code of restricted Programs", \noRestrictedCodeTest());
+        addTestCase("a value that is small in memory and large to read is left out", \sharedValueTest());
+        addTestCase("the elements of all values of an error are bounded together", \elementBoundTest());
+        addTestCase("an error in a class that another Program imported has the place of the class", \importedTest());
         set_return_value(main());
     }
 
@@ -1032,5 +1086,118 @@ string sub ask() {
             # the error as it is caught is unchanged
             assertTrue(p.callFunction("askCode", reads, "arg").seen.arg.code.callp(), l);
         });
+    }
+
+    #! INVARIANT: the work for a value of restricted code does not grow with the number of ways to its elements
+    /** Never with more than 20 levels: without the bound, the time and the memory double with each
+    */
+    sharedValueTest() {
+        *code counts = makeOrigin(\origin_counts());
+        hash<auto> plain = {"err": 0, "desc": 0, "arg": NOTHING};
+        eachProgram(sub (Program p, string l) {
+            foreach string kind in ("list", "hash", "mixed") {
+                foreach bool obj in (False, True) {
+                    foreach string pos in ("arg", "desc", "err", "next") {
+                        foreach int levels in (1, 12, 13, 20) {
+                            # each level has two elements, and twice those of the level below
+                            *int expected = levels > 12 ? NOTHING : (2 << levels) - 2;
+                            hash<auto> r = p.callFunction("askShared", counts, pos, levels, kind, obj);
+                            assertEq(pos == "next" ? plain + {"next": plain + {"arg": expected}}
+                                : plain + {pos: expected}, r.answer, sprintf("%s: %d %s %y %s", l, levels, kind, obj,
+                                pos));
+                            assertEq((), r.ran, l + ": the code that ran");
+                        }
+                    }
+                }
+            }
+        });
+    }
+
+    #! INVARIANT: an honest value is given whole up to the bound, and the bound is for all values together
+    elementBoundTest() {
+        *code counts = makeOrigin(\origin_counts());
+        const int Max = 10000;
+        eachProgram(sub (Program p, string l) {
+            foreach string kind in ("list", "hash") {
+                foreach string pos in ("err", "desc", "arg") {
+                    foreach int size in (Max - 1, Max, Max + 1) {
+                        hash<auto> r = p.callFunction("askFlat", counts, pos, size, kind);
+                        assertEq(size > Max ? NOTHING : size, r.answer{pos}, sprintf("%s: %s %s %d", l, kind, pos,
+                            size));
+                    }
+                }
+            }
+            # the one element of "arg" is a hash
+            foreach hash<auto> i in (
+                {"sizes": (3000, 3000, 3999), "given": (3000, 3001, 3999)},
+                {"sizes": (3000, 3000, 4000), "given": (3000, 3001, NOTHING)},
+                {"sizes": (3000, 7000, 10), "given": (3000, NOTHING, 10)},
+                {"sizes": (Max + 1, 10, 10), "given": (NOTHING, 11, 10)},
+                {"sizes": (Max, 1, 1), "given": (Max, NOTHING, NOTHING)},
+            ) {
+                hash<auto> a = p.callFunction("askTogether", counts, i.sizes).answer;
+                assertEq(i.given, (a.desc, a.arg, a.next.arg), sprintf("%s: %y", l, i.sizes));
+            }
+        });
+        # the values are those of the error, and it is not changed
+        Program p = makeProgram("restricted.q", Modes.firstValue(), call_function(getKinds().firstValue()));
+        assertEq((map $1, xrange(Max)), p.callFunction("askFlat", makeOrigin(\origin_info()), "arg", Max,
+            "list").answer.arg);
+    }
+
+    #! INVARIANT: code of a restricted Program has no place, also in a class that a trusted Program imported
+    /** Such code runs in the Program that compiled it.  If code that runs in another Program is ever possible, the
+        Program that compiled it must be known here too (qore_get_runtime_location_pids())
+    */
+    importedTest() {
+        const string Source = "%modern
+public class Lent {
+    m() { throw 'T', 'CALL 555'; }
+    code get(string how, code host) {
+        switch (how) {
+            case 'closure': return sub () { throw 'T', 'CALL 555'; };
+            case 'runtime': return sub () { create_object('CALL 555'); };
+            case 'rethrow': return sub () { try { host(); } catch () { rethrow 'T', 'CALL 555'; } };
+            case 'parse': return sub () { Program p(); p.parse('CALL 555', 'x.q'); };
+        }
+        return \\self.m();
+    }
+}
+sub export_to(Program to) { to.importClass('Lent'); }
+";
+        code host = sub () { HostApi::fail("own reason"); };
+        foreach hash<auto> m in (Modes.pairIterator()) {
+            foreach hash<auto> k in (getKinds().pairIterator()) {
+                Program restricted(PO_NEW_STYLE);
+                restricted.setExecMode(m.value);
+                restricted.setSandboxManager(call_function(k.value));
+                restricted.parse(Source, file);
+                Program trusted(PO_NEW_STYLE);
+                trusted.setExecMode(m.value);
+                restricted.callFunction("export_to", trusted);
+                trusted.parse("%modern
+sub run(string how, code host) {
+    if (how == 'method') { new Lent().m(); return; }
+    Lent l(); code c = l.get(how, host);
+    c();
+}
+sub fails() { throw 'OWN', 'own'; }
+", "trusted.q");
+                foreach string how in ("method", "reference", "closure", "runtime", "rethrow", "parse") {
+                    string l = sprintf("%s %s %s", k.key, m.key, how);
+                    hash<auto> r = HostApi::ask(sub () { trusted.callFunction("run", how, host); });
+                    if (how == "rethrow") {
+                        assertPlace("HOST-THROW", r.origin, l);
+                        assertHidden(rethrows(r.origin)[0], l);
+                    } else {
+                        assertHidden(r.origin, l);
+                    }
+                    assertNothing(r.reason, l);
+                }
+                # control: the code of the Program that imported the class has its place
+                hash<auto> own = HostApi::ask(sub () { trusted.callFunction("fails"); });
+                assertEq(("trusted.q", 7), (own.origin.file, own.origin.line), k.key + " " + m.key);
+            }
+        }
     }
 }

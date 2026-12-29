@@ -1373,17 +1373,40 @@ QoreHashNode* QoreException::makeExceptionObjectFor(bool no_external_info, int l
 //! The greatest depth of the values of an exception that the callback of an origin capability is given
 static constexpr unsigned QORE_ORIGIN_MAX_DEPTH = 64;
 
+//! The greatest number of elements of lists and hashes in the values of an exception, with those chained to it, that
+//! the callback of an origin capability is given
+static constexpr size_t QORE_ORIGIN_MAX_ELEMENTS = 10000;
+
 //! Returns \a v without the values that could run code of a restricted Program
 /** Every object, every code value, and a value of a type that is not known here (or one that is nested too deeply)
     become NOTHING.  Reading a member of an object of a restricted Program, calling a method of it (also one with the
     name of a pseudo-method) or releasing it would run that Program's code, and an object or a closure of trusted code
     can hold such an object: who judges an error needs its text and its places, not its objects.
 
+    The elements are counted before they are visited or copied, and one that can be reached in several ways is counted
+    each time, as whoever reads the value visits it each time: a list that has the same list twice at each level has
+    few elements in memory and 2^depth to read, and restricted code can throw one.  So the work here is bounded, and so
+    is that of a callback that reads the value it is given, and the answer does not depend on how the value is shared.
+    Texts and binary values are not copied, whatever their size.
+
     @param v the value
     @param depth the depth of the value
+    @param left the elements that can still be visited; no further element is visited if they do not suffice
+    @param too_large set to true if they did not: the value returned is incomplete, and the whole value is to be
+    withheld
     @param changed set to true if the value returned is a new one; otherwise NOTHING is returned and \a v is kept
 */
-static QoreValue qore_without_restricted_code(const QoreValue& v, unsigned depth, bool& changed) {
+static QoreValue qore_without_restricted_code(const QoreValue& v, unsigned depth, size_t& left, bool& too_large,
+        bool& changed) {
+    // takes the elements of a list or hash
+    auto take = [&left, &too_large] (size_t n) {
+        if (n > left) {
+            too_large = true;
+            return false;
+        }
+        left -= n;
+        return true;
+    };
     auto withhold = [&changed] () {
         changed = true;
         return QoreValue();
@@ -1404,11 +1427,18 @@ static QoreValue qore_without_restricted_code(const QoreValue& v, unsigned depth
                 return withhold();
             }
             const QoreListNode* l = v.get<const QoreListNode>();
+            if (!take(l->size())) {
+                return QoreValue();
+            }
             ReferenceHolder<QoreListNode> rv(nullptr);
             ConstListIterator i(l);
             while (i.next()) {
                 bool elem_changed = false;
-                ValueHolder n(qore_without_restricted_code(i.getValue(), depth + 1, elem_changed), nullptr);
+                ValueHolder n(qore_without_restricted_code(i.getValue(), depth + 1, left, too_large,
+                    elem_changed), nullptr);
+                if (too_large) {
+                    return QoreValue();
+                }
                 if (!elem_changed) {
                     continue;
                 }
@@ -1433,11 +1463,18 @@ static QoreValue qore_without_restricted_code(const QoreValue& v, unsigned depth
                 return withhold();
             }
             const QoreHashNode* h = v.get<const QoreHashNode>();
+            if (!take(h->size())) {
+                return QoreValue();
+            }
             ReferenceHolder<QoreHashNode> rv(nullptr);
             ConstHashIterator i(h);
             while (i.next()) {
                 bool elem_changed = false;
-                ValueHolder n(qore_without_restricted_code(i.get(), depth + 1, elem_changed), nullptr);
+                ValueHolder n(qore_without_restricted_code(i.get(), depth + 1, left, too_large,
+                    elem_changed), nullptr);
+                if (too_large) {
+                    return QoreValue();
+                }
                 if (!elem_changed) {
                     continue;
                 }
@@ -1474,13 +1511,18 @@ QoreHashNode* QoreException::makeExceptionObjectForOrigin() const {
     ReferenceHolder<QoreHashNode> values(makeExceptionObject(), nullptr);
     QoreHashNode* to = *rv;
     const QoreHashNode* from = *values;
+    // for all values of the exception and of those chained to it together
+    size_t left = QORE_ORIGIN_MAX_ELEMENTS;
     while (to && from) {
         qore_hash_private* ph = qore_hash_private::get(*to);
         for (const char* key : {"err", "desc", "arg"}) {
             QoreValue v = from->getKeyValue(key);
             bool changed = false;
-            ValueHolder n(qore_without_restricted_code(v, 0, changed), nullptr);
-            if (!changed) {
+            bool too_large = false;
+            ValueHolder n(qore_without_restricted_code(v, 0, left, too_large, changed), nullptr);
+            // nothing is returned for a value that is too large
+            assert(!too_large || !n);
+            if (!too_large && !changed) {
                 n = v.refSelf();
             }
             // releases the value given if memory cannot be allocated
