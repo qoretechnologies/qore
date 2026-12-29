@@ -471,9 +471,9 @@ that:
   is decided before the lock is released (`qore_type_owner_release_last()`); every other reference is released without
   the lock (`QoreTypeOwnerReferenceCounter::derefShared()`).  Code that references a declaration again without having a
   reference to it (the maps of derived types, a member of its group) does so under the same lock, so the declaration is
-  either still referenced then or already decided.  The reflection API can take a reference without the lock: the count
-  is therefore read again before the declaration is decided, and the release of a reference to a declaration that is
-  already marked as retired decides nothing.
+  either still referenced then or already decided.  Some references are taken without the lock: the count is therefore
+  read again before the declaration is decided, and the release of a reference to a declaration that is already marked
+  as retired decides nothing.
   No code releases a reference that can be the last one while it holds the type lock (asserted in debug builds).
 - **Held members stay complete.**  A member of a group that is not retired can hold another one without a reference (a
   subclass holds its base classes).  Each declaration counts the members that hold it so

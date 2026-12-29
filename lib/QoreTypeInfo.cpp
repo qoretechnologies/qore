@@ -3158,9 +3158,10 @@ QoreTypeOwnerRelease qore_type_owner_release_last(QoreTypeOwner* owner, const Qo
     bool held = qore_type_dbg_retirement_hold(QTRH_RELEASE_LAST, dbg_type_decisions_start);
 #endif
     {
-        // the lock is held from before the release until the declaration is decided: the code that references a
-        // declaration again without having a reference to it holds the lock, so it finds the declaration either
-        // referenced or decided
+        // the lock is held from before the release until the declaration is decided: code that references a declaration
+        // again under the lock without having a reference to it (the maps of derived types, a member of its group)
+        // finds the declaration either referenced or decided.  Some references are taken without the lock: the count is
+        // read again below
         AutoLocker al(ctl);
 #ifdef DEBUG
         if (held && dbg_type_decisions.end(owner)) {
@@ -8993,7 +8994,7 @@ QoreExternalTypeDeclRefs::QoreExternalTypeDeclRefs(const QoreTypeInfo* ti) {
     }
     // nothing is allocated for a type without declarations, such as a builtin type
     std::unique_ptr<qore_type_decl_refs_private> p;
-    // the references are taken under the type lock: a declaration reached through a type can be a member of a group
+    // these references are taken under the type lock: a declaration reached through a type can be a member of a group
     // of declarations of a deleted Program, whose collection and sweeps read the references of its members under the
     // lock (issue #5790)
     AutoLocker al(ctl);
