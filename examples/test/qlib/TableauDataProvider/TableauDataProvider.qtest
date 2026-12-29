@@ -1924,7 +1924,7 @@ public class TableauDataProviderTest inherits QUnit::Test {
         assertEq(TableauDataProvider::MaxRetries + 1, rest.requests);
     }
 
-    #! A request that waited too long for the sign-in of another client is tried again
+    #! Which HTTP statuses the data providers take as errors
     errorResponseTests() {
         CheckingTableauDataProvider tableau(new TableauRestClient::TableauRestClientIo({
             "url": "http://127.0.0.1:1/api/3.27",
@@ -1951,6 +1951,7 @@ public class TableauDataProviderTest inherits QUnit::Test {
         }
     }
 
+    #! A request that waited too long for the sign-in of another client is tried again
     waitRetryTests() {
         checkJson();
         date orig_unit = DataProviderRetryUtil::getTransportRetryDelayUnit();

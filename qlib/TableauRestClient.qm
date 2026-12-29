@@ -100,11 +100,12 @@ printf("Projects: %y\n", result.body.projects);
     for its own %Program if it has no isolation domain.  If it uses a client that other restricted code created, the
     session is only for this client, and a session that a client with a class of a restricted %Program gets is only for
     this %Program, whoever uses the client.  A copy of a client that restricted code created counts as created by that
-    code too, whoever makes the copy.  A client that code of the host creates for restricted code counts as created by
-    the host, also if it has the connection manager of the restricted code.  Code that the host trusts shares its
-    sessions with the process, also if it runs in a sandbox, for example for its limits.  If two isolation domains use
-    the same token at the same time and the process has no session for it, nearly each of their requests ends the
-    session of the other one, so it is better to use a token of its own for each isolation domain.
+    code too, whoever makes the copy; a copy of a client of trusted code counts as created by the code that copies it.
+    A client that code of the host creates for restricted code counts as created by the host, also if it has the
+    connection manager of the restricted code.  Code that the host trusts shares its sessions with the process, also if
+    it runs in a sandbox, for example for its limits.  If two isolation domains use the same token at the same time and
+    the process has no session for it, nearly each of their requests ends the session of the other one, so it is better
+    to use a token of its own for each isolation domain.
 
     Another process or another system with the same token still ends this session.  Therefore a request that is refused
     with the HTTP status 401 is repeated with a new session, up to
@@ -201,19 +202,26 @@ public class TableauRestClientBase {
     }
 
     private {
-        #! The restricted code that created this client, if any; for a copy, the one that created the original
+        #! The restricted code that created this client, if any
+        /** For a copy, the one that created the original, or if trusted code did, the one that made the copy
+        */
         *string creator = TableauSessions::getCreator();
     }
 
     #! Gives a copy of this client the creator of this client, whose options and connection manager the copy has
-    /** @param copy the copy
+    /** A copy of a client of trusted code counts as created by the code that copies it
+
+        @param copy the copy
 
         @return the copy
     */
     private RestClient::AbstractRestClient keepCreator(RestClient::AbstractRestClient copy) {
         if (copy instanceof TableauRestClientBase) {
             TableauRestClientBase base = cast<TableauRestClientBase>(copy);
-            base.creator = creator;
+            # otherwise the copy keeps the code that makes it as its creator
+            if (exists creator) {
+                base.creator = creator;
+            }
         }
         return copy;
     }
@@ -736,7 +744,8 @@ TableauRestClient tableau({
     }
 
     #! Returns a copy of this client for another URL
-    /** If restricted code created this client, the copy counts as created by that code too, whoever makes the copy
+    /** If restricted code created this client, the copy counts as created by that code too, whoever makes the copy;
+        otherwise it counts as created by the code that makes the copy
 
         @param new_url the URL of the copy
 
@@ -1255,7 +1264,8 @@ public class TableauRestClientIo inherits RestClientIo::RestClientIo, TableauRes
     }
 
     #! Returns a copy of this client for another URL
-    /** If restricted code created this client, the copy counts as created by that code too, whoever makes the copy
+    /** If restricted code created this client, the copy counts as created by that code too, whoever makes the copy;
+        otherwise it counts as created by the code that makes the copy
 
         @param new_url the URL of the copy
 

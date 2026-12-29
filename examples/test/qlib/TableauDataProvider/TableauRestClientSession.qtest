@@ -1106,6 +1106,27 @@ auto sub request_in_thread(object rc, string method, string path) {
                 assertEq((SignIn, "GET sites/site-1/one 1", "GET sites/site-1/two 1", SignIn,
                     "GET sites/site-1/three 2", "GET sites/site-1/four 2"), peer.getLines(), label);
             }
+
+            # if other restricted code uses this copy, its session is only for the copy
+            foreach *string copier in ((NOTHING, "domain-2")) {
+                foreach *string domain in ((NOTHING, "domain-1")) {
+                    string label = sprintf("%s: %s() of a client of trusted code by a program with the domain %y, used "
+                        "by one with the domain %y", way, method, copier, domain);
+                    reset();
+                    peer.first_session = 1;
+                    Program user = getSandbox(domain);
+                    object rc = way == "io" ? new TableauRestClientIo(getOptions())
+                        : new TableauRestClient(getOptions(), True);
+                    object copy = getSandbox(copier).callFunction("get_copy", rc, method);
+                    foreach string path in ("one", "two") {
+                        assertEq({"ok": True}, sandboxRequest(user, copy, way, path).body, label);
+                    }
+                    assertEq({"ok": True}, sandboxRequest(user, getSandboxClient(user, way, False), way,
+                        "three").body, label);
+                    assertEq((SignIn, "GET sites/site-1/one 1", "GET sites/site-1/two 1", SignIn,
+                        "GET sites/site-1/three 2"), peer.getLines(), label);
+                }
+            }
         }
     }
 
