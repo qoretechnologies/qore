@@ -29,8 +29,8 @@
 %requires(reexport) HttpServerUtil >= 1.26
 %requires FileLocationHandler
 %requires Logger >= 1.12
-%requires AsyncSocketIo
-%requires HttpServerAsyncIo >= 1.22
+%requires AsyncSocketIo >= 3.11
+%requires HttpServerAsyncIo >= 1.24
 
 %try-module sysconf
 %define NO_SYSCONF
@@ -44,7 +44,7 @@
 %enable-debug
 
 module HttpServer {
-    version = "1.39";
+    version = "1.40";
     desc = "HttpServer module for a multi-threaded HTTP server";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -580,6 +580,9 @@ log("started listener on %s", lh.desc);
     See @subpage http_relnotes "HttpServer Module Release Notes" for the changes in each version.
 */
 /** @page http_relnotes HttpServer Module Release Notes
+
+    @section http1_40 HttpServer 1.40
+    - a stop of a server or a listener no longer waits for callbacks of sandboxed code that do not belong to it
 
     @section http1_39 HttpServer 1.39
     - a connection is closed when a request's body was not read
@@ -4828,8 +4831,8 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
 
         # Flush callbacks from the cancelByOwner above so that handler tasks
         # blocked in execAsyncPollOperation() are unblocked before we stop
-        # the handler pool
-        ctrl.flushCallbacks();
+        # the handler pool; the callback of a sandbox that has nothing to do with this server is not waited for
+        ctrl.flushHostCallbacks(ownerId);
 
         # Stop the callback-based async I/O controller
         # The new HttpAsyncSocketIoController.stop() cancels all HTTP operations it manages
@@ -4875,7 +4878,7 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         }
 
         # Flush any remaining async callbacks (from listener stops)
-        ctrl.flushCallbacks();
+        ctrl.flushHostCallbacks(ownerId);
 
         # no listener drains any more (qore#7692)
         {

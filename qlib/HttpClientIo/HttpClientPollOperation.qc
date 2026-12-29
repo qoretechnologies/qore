@@ -33,6 +33,10 @@ public namespace HttpClientIo {
 
     A call that could not be made stays recorded: the next notification or registration makes it.
 
+    The connection of a host's connection manager also carries the streams of sandboxed code, and its notifications
+    arrive on the callback workers of the host.  A listener that sandboxed code registered is called on those of
+    sandboxed code instead, so that a listener that takes long does not hold up the host's callbacks.
+
     For changes of this class: the state is changed only in \c synchronized methods without a loop, which return a
     listener that is to be called or released; no such method calls or releases one itself.
 */
@@ -43,6 +47,10 @@ class HttpClientStreamListeners {
 
         #! stream ID -> listener
         hash<string, object> listeners;
+
+        #! stream ID -> the call that has a task run by the callback workers of the sandboxed code that registered the
+        #! listener, see @ref makeSubmitter(); none for a listener of the host
+        hash<string, code<nothing(code<nothing()>, bool)>> submitters;
 
         #! the streams with a notification that no call has served
         hash<string, bool> pending;
@@ -74,7 +82,7 @@ class HttpClientStreamListeners {
         the async I/O controller makes the calls
     */
     set(string key, object listener) {
-        *object old = put(key, listener);
+        *object old = put(key, listener, SandboxManager::isSandboxed() ? makeSubmitter() : NOTHING);
         if (isPending(key)) {
             makeCalls(key, False);
         }
@@ -88,7 +96,33 @@ class HttpClientStreamListeners {
 
     #! Calls the listener of a stream, or records the notification until there is one
     notify(string key) {
+        if (getSubmitter(key) && !SandboxManager::isSandboxed()) {
+            # a callback worker of the host: the listener of sandboxed code is called by one of that code
+            if (begin(key) && !submitRest(key)) {
+                leave(key, True);
+            }
+            return;
+        }
         makeCalls(key, True);
+    }
+
+    #! Returns the call that has a task run by the callback workers of the calling code, which is sandboxed
+    /** The sandbox that governs the calling code governs the closure as well, also when the host calls it later: the
+        timer that it adds is one of the sandbox, whose callbacks have workers of their own (see
+        @ref Qore::AsyncIoController::setMaxCallbackWorkers() "AsyncIoController::setMaxCallbackWorkers()").  For the
+        same reason, this is no static method: what one of a module creates does not belong to the calling code.
+
+        With @ref True as its second argument, the closure makes the call itself, in the sandbox: for a task that
+        replaces a refused timer, see @ref HttpClientStreamTask
+    */
+    private code<nothing(code<nothing()>, bool)> makeSubmitter() {
+        return nothing sub (code<nothing()> task, bool direct) {
+            if (direct) {
+                task();
+            } else {
+                Qore::AsyncIoController::addTimerDelay(0ms, task);
+            }
+        };
     }
 
     #! Calls the listener of a stream as long as notifications arrive during the call
@@ -167,32 +201,54 @@ class HttpClientStreamListeners {
 
     #! Submits the task to the async I/O controller; runs outside any caller time budget when called through
     #! @ref submit_task_call, applying @p ctx so the follow-up runs in the kept notification's context
+    /** With @p submitter, the callback workers of the sandboxed code that registered the listener run the task, and
+        @ref HttpClientStreamTask gives the stream back if it does not begin the calls
+    */
     private:internal static bool submitTaskIntern(HttpClientStreamListeners me, string key, code run,
-            *CallContext ctx, *Counter entered) {
+            *CallContext ctx, Counter entered, *code<nothing(code<nothing()>, bool)> submitter) {
+        code<nothing()> task = nothing sub () {
+            try {
+                on_exit if (!submitter && entered.getCount()) {
+                    *CallContext better = me.takeBetterKept(key, ctx);
+                    if (!better || !HttpClientStreamListeners::submitTaskIntern(me, key, run, better, entered)) {
+                        me.leave(key, True);
+                    }
+                }
+                if (ctx) {
+                    # as if the kept notification had made the call: under its sandbox and in its time
+                    with_call_context(ctx, run);
+                } else {
+                    run();
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                if (!me.logger) {
+                    # the controller reports it
+                    rethrow;
+                }
+                me.logError(key, log_get_masked_exception_summary(ex));
+            }
+        };
+        if (submitter) {
+            # a task that replaces the timer makes the calls in the sandbox as well
+            HttpClientStreamTask timer(me, key, nothing sub () {
+                submitter(run, True);
+            }, entered);
+            try {
+                submitter(nothing sub () {
+                    # the timer's closure holds it
+                    timer.use();
+                    task();
+                }, False);
+                return True;
+            } catch (hash<ExceptionInfo> ex) {
+                # there is no timer: the caller still has the stream
+                timer.disarm();
+                return False;
+            }
+        }
         bool given_back = False;
         try {
-            Qore::AsyncIoController::submitTask(task: sub () {
-                try {
-                    on_exit if (entered && entered.getCount()) {
-                        *CallContext better = me.takeBetterKept(key, ctx);
-                        if (!better || !HttpClientStreamListeners::submitTaskIntern(me, key, run, better, entered)) {
-                            me.leave(key, True);
-                        }
-                    }
-                    if (ctx) {
-                        # as if the kept notification had made the call: under its sandbox and in its time
-                        with_call_context(ctx, run);
-                    } else {
-                        run();
-                    }
-                } catch (hash<ExceptionInfo> ex) {
-                    if (!me.logger) {
-                        # the controller reports it
-                        rethrow;
-                    }
-                    me.logError(key, log_get_masked_exception_summary(ex));
-                }
-            }, cancel_callback: sub () {
+            Qore::AsyncIoController::submitTask(task: task, cancel_callback: sub () {
                 given_back = True;
                 me.leave(key, True);
             });
@@ -201,6 +257,19 @@ class HttpClientStreamListeners {
             # the controller is stopping, or it cannot start a thread for the task
             return given_back;
         }
+    }
+
+    #! Has a task of the host's controller make the calls that a dropped timer was to make, or gives the stream back
+    /** For @ref HttpClientStreamTask: runs in the thread that drops the timer, outside of the sandbox and of the time
+        budget that ended it
+    */
+    static replaceTimer(HttpClientStreamListeners me, string key, code run, Counter entered) {
+        code submit = submit_task_call ?? \HttpClientStreamListeners::submitTaskIntern();
+        bool submitted = False;
+        on_exit if (!submitted) {
+            me.leave(key, True);
+        }
+        submitted = defer_thread_cancel(submit, me, key, run, NOTHING, entered);
     }
 
     #! Submits a task that makes the calls that are left; it takes over the stream from the caller
@@ -225,7 +294,10 @@ class HttpClientStreamListeners {
                 return False;
             }
         }
-        return defer_thread_cancel(\HttpClientStreamListeners::submitTaskIntern(), me, key, run, NOTHING, entered);
+        # after a notification of sandboxed code, the task keeps to the time that is left for that code: a timer that is
+        # refused as this time has passed must not be replaced by a task of the host
+        return defer_thread_cancel(\HttpClientStreamListeners::submitTaskIntern(), me, key, run, NOTHING, entered,
+            sandboxed ? NOTHING : getSubmitter(key));
     }
 
     #! Returns @ref True if @p candidate has more time left than @p current (no time limit beats any timed context)
@@ -249,9 +321,14 @@ class HttpClientStreamListeners {
     }
 
     #! Sets the listener of a stream and returns the one before
-    private synchronized *object put(string key, object listener) {
+    private synchronized *object put(string key, object listener, *code<nothing(code<nothing()>, bool)> submitter) {
         *object old = remove listeners{key};
         listeners{key} = listener;
+        if (submitter) {
+            submitters{key} = submitter;
+        } else {
+            remove submitters{key};
+        }
         remove released{key};
         return old;
     }
@@ -260,11 +337,17 @@ class HttpClientStreamListeners {
     private synchronized *object take(string key) {
         remove pending{key};
         remove kept{key};
+        remove submitters{key};
         released{key} = True;
         if (released.size() > MaxReleased) {
             remove released{released.firstKey()};
         }
         return remove listeners{key};
+    }
+
+    #! Returns the call that runs a task for the listener of a stream; see @ref makeSubmitter()
+    private synchronized *code<nothing(code<nothing()>, bool)> getSubmitter(string key) {
+        return submitters{key};
     }
 
     private synchronized bool isPending(string key) {
@@ -355,6 +438,48 @@ class HttpClientStreamListeners {
         if ((remove running{key} || unserved) && !released{key}) {
             pending{key} = True;
         }
+    }
+}
+
+#! The stream of a listener that a timer of sandboxed code is to call; see @ref HttpClientStreamListeners
+/** The timer's closure alone holds it.  A timer that does not begin the calls has no other way to tell this: it was
+    dropped when its sandbox ended, or it was refused when it was due, for example as the time limit of its sandbox had
+    passed while it waited for a worker.  The stream would stay taken, and no notification would be delivered any more
+
+    Its replacement is a task of the controller's task pool, not of the host's callback workers.  It makes the calls
+    inside the sandbox and with its limits, and sandboxed code can submit such tasks itself, so that a sandbox whose
+    workers are all busy does not move the calls to its listeners to the host
+*/
+class HttpClientStreamTask {
+    private {
+        HttpClientStreamListeners listeners;
+        string key;
+        code run;
+        #! not zero until the calls have begun, which take over the stream
+        Counter entered;
+        bool armed = True;
+    }
+
+    constructor(HttpClientStreamListeners listeners, string key, code run, Counter entered) {
+        self.listeners = listeners;
+        self.key = key;
+        self.run = run;
+        self.entered = entered;
+    }
+
+    destructor() {
+        if (armed && entered.getCount()) {
+            HttpClientStreamListeners::replaceTimer(listeners, key, run, entered);
+        }
+    }
+
+    #! Called by the closure, which holds the object by this
+    use() {
+    }
+
+    #! There is no timer: the stream stays with the caller
+    disarm() {
+        armed = False;
     }
 }
 

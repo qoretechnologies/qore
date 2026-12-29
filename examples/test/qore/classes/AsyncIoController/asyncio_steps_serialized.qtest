@@ -1,0 +1,120 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+/*  Tests that the Qore poll steps of the host run one at a time on the callback workers, also while a step of sandboxed
+    code runs (see "Two lanes" in design/async-socket-io.md)
+*/
+
+%modern
+%enable-all-warnings
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+
+%exec-class AsyncIoStepsSerializedTest
+
+#! Upper bound for any wait that a regression turns into a hang
+const HangTimeout = 30s;
+
+#! Counts the steps that run at the same time
+class StepCounter {
+    private {
+        Mutex m();
+        Condition cond();
+        int running = 0;
+        int most = 0;
+        int count = 0;
+    }
+
+    #! called by a step: gives another step the time to begin, which ends the wait at once
+    step() {
+        AutoLock al(m);
+        ++count;
+        if (++running > most) {
+            most = running;
+        }
+        if (running > 1) {
+            cond.broadcast();
+        } else {
+            cond.wait(m, 20ms);
+        }
+        --running;
+    }
+
+    int getMost() {
+        AutoLock al(m);
+        return most;
+    }
+
+    int getCount() {
+        AutoLock al(m);
+        return count;
+    }
+}
+
+class StepOperation inherits AbstractPollOperation<auto> {
+    private {
+        EventNotifier n;
+        StepCounter counter;
+        int left;
+    }
+
+    constructor(EventNotifier n, StepCounter counter, int steps) {
+        self.n = n;
+        self.counter = counter;
+        left = steps;
+    }
+
+    string getGoal() {
+        return "done";
+    }
+
+    string getState() {
+        return "running";
+    }
+
+    bool goalReached() {
+        return left <= 0;
+    }
+
+    *hash<SocketPollInfo> continuePoll() {
+        counter.step();
+        if (--left <= 0) {
+            return NOTHING;
+        }
+        n.notify();
+        return <SocketPollInfo>{"events": SOCK_POLLIN, "socket": n};
+    }
+}
+
+class AsyncIoStepsSerializedTest inherits QUnit::Test {
+    constructor() : Test("AsyncIoStepsSerializedTest", "1.0") {
+        addTestCase("the steps of the host run one at a time", \hostStepsTest());
+        set_return_value(main());
+    }
+
+    hostStepsTest() {
+        const int Operations = 6;
+        const int Steps = 5;
+        StepCounter counter();
+        list<Queue> results = ();
+        for (int i = 0; i < Operations; ++i) {
+            EventNotifier n();
+            string key = sprintf("steps-%d-%d", getpid(), i);
+            push results, AsyncIoController::submit(<SocketPollOperationInfo>{
+                "sock": n,
+                "spop": new StepOperation(n, counter, Steps),
+                "owner": key,
+                "key": key,
+                "to": 60s,
+            });
+        }
+        foreach Queue q in (results) {
+            assertFalse(q.get(HangTimeout).canceled ?? False, "the operation ends");
+        }
+        assertEq(Operations * Steps, counter.getCount(), "each step ran");
+        assertEq(1, counter.getMost(), "no two steps ran at the same time");
+    }
+}

@@ -2893,7 +2893,7 @@ void qore_sandbox_manager_record_creator(const QoreSandboxManager* sm) {
     untrusted_creators[sm] = id;
 }
 
-void qore_sandbox_manager_cap_limits(QoreSandboxManager* sm, const QoreSandboxLimitCaps& caps) {
+void qore_sandbox_manager_cap_limits(QoreSandboxManager* sm, QoreSandboxLimitCaps& caps) {
     assert(sm);
     // returns true if the limit (0 or less = none) is looser than the cap (0 = none)
     auto looser = [](int64 limit, int64 cap) -> bool {
@@ -2920,6 +2920,194 @@ void qore_sandbox_manager_cap_limits(QoreSandboxManager* sm, const QoreSandboxLi
     if (looser(sm->getMemoryLimit(), caps.memory_bytes)) {
         sm->setMemoryLimit(caps.memory_bytes);
     }
+    // no other thread uses the manager yet
+    QoreSandboxMemoryAccount* account = sm->getMemoryAccount();
+    uint64_t limits = account->async_limits.load(std::memory_order_relaxed);
+    uint32_t max_tasks = QoreSandboxMemoryAccount::asyncQueueLimit(limits, QAQK_TASK);
+    uint32_t max_timers = QoreSandboxMemoryAccount::asyncQueueLimit(limits, QAQK_TIMER);
+    if (looser(max_tasks, caps.async_tasks)) {
+        max_tasks = static_cast<uint32_t>(caps.async_tasks);
+    }
+    if (looser(max_timers, caps.async_timers)) {
+        max_timers = static_cast<uint32_t>(caps.async_timers);
+    }
+    account->async_limits.store(QoreSandboxMemoryAccount::asyncQueueLimits(max_tasks, max_timers),
+        std::memory_order_relaxed);
+    assert(account->creators.empty());
+    account->creators.swap(caps.creators.accounts);
+}
+
+QoreSandboxMemoryAccount::~QoreSandboxMemoryAccount() {
+    for (QoreSandboxMemoryAccount* account : creators) {
+        account->deref();
+    }
+}
+
+namespace {
+//! the count of async_counts, which is 0 if another fork generation counted
+uint32_t async_queue_count(uint64_t value, unsigned generation) {
+    return static_cast<uint32_t>(value >> 32) == generation ? static_cast<uint32_t>(value) : 0;
+}
+
+uint64_t async_queue_value(uint32_t count, unsigned generation) {
+    return (static_cast<uint64_t>(generation) << 32) | count;
+}
+}
+
+bool QoreSandboxMemoryAccount::takeAsyncQueueSlot(QoreAsyncQueueKind kind, unsigned generation) {
+    uint64_t value = async_counts[kind].load(std::memory_order_relaxed);
+    while (true) {
+        const uint32_t count = async_queue_count(value, generation);
+        const uint32_t max = asyncQueueLimit(async_limits.load(std::memory_order_relaxed), kind);
+        if ((max && count >= max) || count == UINT32_MAX) {
+            return false;
+        }
+        if (async_counts[kind].compare_exchange_weak(value, async_queue_value(count + 1, generation),
+                std::memory_order_relaxed)) {
+            return true;
+        }
+    }
+}
+
+void QoreSandboxMemoryAccount::giveAsyncQueueSlot(QoreAsyncQueueKind kind, unsigned generation) {
+    if (generation != qore_fork_get_generation()) {
+        return;
+    }
+    // the count is of this generation, as it includes the slot
+    [[maybe_unused]] uint64_t old = async_counts[kind].fetch_sub(1, std::memory_order_relaxed);
+    assert(async_queue_count(old, generation) > 0);
+}
+
+uint32_t QoreSandboxMemoryAccount::getAsyncQueueCount(QoreAsyncQueueKind kind) const {
+    return async_queue_count(async_counts[kind].load(std::memory_order_relaxed), qore_fork_get_generation());
+}
+
+void QoreSandboxAccountList::add(QoreSandboxMemoryAccount* account) {
+    if (std::find(accounts.begin(), accounts.end(), account) == accounts.end()) {
+        accounts.push_back(account);
+        account->ref();
+    }
+}
+
+void QoreSandboxAccountList::add(const QoreSandboxManager* sm) {
+    auto add_manager = [this](const QoreSandboxManager* m) {
+        QoreSandboxMemoryAccount* account = m->getMemoryAccount();
+        add(account);
+        for (QoreSandboxMemoryAccount* creator : account->creators) {
+            add(creator);
+        }
+    };
+    if (const std::vector<QoreSandboxManager*>* members = QoreSandboxComposition::members(sm)) {
+        for (const QoreSandboxManager* member : *members) {
+            add_manager(member);
+        }
+    } else if (sm) {
+        add_manager(sm);
+    }
+}
+
+bool QoreSandboxAccountList::operator==(const QoreSandboxAccountList& other) const {
+    return accounts.size() == other.accounts.size()
+        && std::is_permutation(accounts.begin(), accounts.end(), other.accounts.begin());
+}
+
+QoreAsyncQueueSlot::QoreAsyncQueueSlot(QoreSandboxAccountList&& accounts, QoreAsyncQueueKind kind)
+        : list(std::move(accounts)), kind(kind), generation(qore_fork_get_generation()) {
+}
+
+QoreAsyncQueueSlot::~QoreAsyncQueueSlot() {
+    for (size_t i = 0; i < counted; ++i) {
+        list.accounts[i]->giveAsyncQueueSlot(kind, generation);
+    }
+}
+
+QoreAsyncQueueSlotPtr QoreAsyncQueueSlot::take(const QoreSandboxManager* sm, QoreAsyncQueueKind kind,
+        const char* method, QoreAsyncQueueSlotPtr* reuse, ExceptionSink* xsink) {
+    if (!sm) {
+        return nullptr;
+    }
+    QoreSandboxAccountList accounts;
+    accounts.add(sm);
+    // a slot of the parent process counts nothing in a child
+    if (reuse && *reuse && (*reuse)->kind == kind && (*reuse)->generation == qore_fork_get_generation()
+            && (*reuse)->list == accounts) {
+        return std::move(*reuse);
+    }
+    // gives back what it has counted if an account refuses it
+    QoreAsyncQueueSlotPtr rv(new QoreAsyncQueueSlot(std::move(accounts), kind));
+    for (QoreSandboxMemoryAccount* account : rv->list.accounts) {
+        if (!account->takeAsyncQueueSlot(kind, rv->generation)) {
+            const uint32_t max = QoreSandboxMemoryAccount::asyncQueueLimit(
+                account->async_limits.load(std::memory_order_relaxed), kind);
+            xsink->raiseException("SANDBOX-QUEUE-LIMIT", "AsyncIoController::%s(): the sandbox has reached its limit "
+                "of %u waiting %s; see SandboxManager::setAsyncQueueLimits()", method, max,
+                kind == QAQK_TASK ? "tasks" : "timers");
+            return nullptr;
+        }
+        ++rv->counted;
+    }
+    return rv;
+}
+
+QoreAsyncQueueInfo qore_sandbox_get_async_queue_info(const QoreSandboxManager* sm) {
+    QoreAsyncQueueInfo rv;
+    auto add = [&rv](const QoreSandboxManager* m) {
+        const QoreSandboxMemoryAccount* account = m->getMemoryAccount();
+        const uint64_t limits = account->async_limits.load(std::memory_order_relaxed);
+        // 0 = none
+        auto strictest = [](int64_t& value, uint32_t limit) {
+            if (limit && (!value || limit < value)) {
+                value = limit;
+            }
+        };
+        strictest(rv.max_tasks, QoreSandboxMemoryAccount::asyncQueueLimit(limits, QAQK_TASK));
+        strictest(rv.max_timers, QoreSandboxMemoryAccount::asyncQueueLimit(limits, QAQK_TIMER));
+        rv.tasks = std::max<int64_t>(rv.tasks, account->getAsyncQueueCount(QAQK_TASK));
+        rv.timers = std::max<int64_t>(rv.timers, account->getAsyncQueueCount(QAQK_TIMER));
+    };
+    if (const std::vector<QoreSandboxManager*>* members = QoreSandboxComposition::members(sm)) {
+        for (const QoreSandboxManager* member : *members) {
+            add(member);
+        }
+    } else {
+        add(sm);
+    }
+    return rv;
+}
+
+int qore_sandbox_set_async_queue_limits(QoreSandboxManager* sm, int64_t max_tasks, int64_t max_timers,
+        ExceptionSink* xsink) {
+    assert(sm);
+    if (max_tasks < 0 || max_timers < 0 || max_tasks > INT32_MAX || max_timers > INT32_MAX) {
+        xsink->raiseException("SANDBOX-CONFIG-ERROR", "the async queue limits must be between 0 (no limit) and %d; "
+            "got: tasks " QLLD ", timers " QLLD, INT32_MAX, static_cast<long long>(max_tasks),
+            static_cast<long long>(max_timers));
+        return -1;
+    }
+    if (QoreSandboxComposition::members(sm)) {
+        xsink->raiseException("SANDBOX-CONFIG-ERROR", "a composite sandbox has no async queue limits of its own; the "
+            "limits of each of its sandboxes apply");
+        return -1;
+    }
+    // restricted code (also through the code of a module that acts for it) can only make a limit stricter
+    const bool untrusted = qore_caller_is_untrusted();
+    auto looser = [](int64_t value, uint32_t current) {
+        return current && (!value || value > current);
+    };
+    std::atomic<uint64_t>& limits = sm->getMemoryAccount()->async_limits;
+    const uint64_t value = QoreSandboxMemoryAccount::asyncQueueLimits(static_cast<uint32_t>(max_tasks),
+        static_cast<uint32_t>(max_timers));
+    // both are compared and set as one value: another thread that sets them does not come between
+    uint64_t current = limits.load(std::memory_order_relaxed);
+    do {
+        if (untrusted && (looser(max_tasks, QoreSandboxMemoryAccount::asyncQueueLimit(current, QAQK_TASK))
+                || looser(max_timers, QoreSandboxMemoryAccount::asyncQueueLimit(current, QAQK_TIMER)))) {
+            xsink->raiseException("SANDBOX-ACCESS-ERROR", "SandboxManager::setAsyncQueueLimits(): restricted code can "
+                "only lower the async queue limits of a sandbox, and not remove them");
+            return -1;
+        }
+    } while (!limits.compare_exchange_weak(current, value, std::memory_order_relaxed));
+    return 0;
 }
 
 int qore_sandbox_check_limit_cap(int64 value, int64 cap, const char* unit, const char* what, ExceptionSink* xsink) {
@@ -4378,6 +4566,12 @@ QoreSandboxManager* QoreSandboxManager::copy() const {
     result->max_stack_size = max_stack_size.load();
     result->mem_account->limit.store(mem_account->limit.load());
     result->mem_account->cpu_period.store(mem_account->cpu_period.load());
+    {
+        // of a composition, the strictest limits of its members
+        const QoreAsyncQueueInfo info = qore_sandbox_get_async_queue_info(this);
+        result->mem_account->async_limits.store(QoreSandboxMemoryAccount::asyncQueueLimits(
+            static_cast<uint32_t>(info.max_tasks), static_cast<uint32_t>(info.max_timers)));
+    }
     // the effective policy: a copy of a composition allows them only if every member does
     result->setUncontrolledApiPolicy(getUncontrolledApiPolicy());
     // the stored setting, never the effective policy: a manager that allows uncontrolled APIs and denies raw

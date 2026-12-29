@@ -773,6 +773,22 @@ hashdecl SandboxCallCpuInfo {
     *int period_cpu_time_us;
 }
 
+//! The limits of a sandbox for waiting tasks and timers, and what waits (see @ref sandbox_async_queue_limits)
+/** @see SandboxManager::getAsyncQueueLimits()
+
+    @since %Qore 3.0
+*/
+hashdecl SandboxAsyncQueueInfo {
+    //! the most tasks that can wait; 0 = no limit
+    int max_tasks = 0;
+    //! the most timers; 0 = no limit
+    int max_timers = 0;
+    //! the tasks that wait
+    int tasks = 0;
+    //! the timers, with those whose callback waits or runs
+    int timers = 0;
+}
+
 //! Full sandbox configuration
 /** @since %Qore 3.0
 */
@@ -1494,6 +1510,54 @@ hash<SandboxTimeZonePathInfo> SandboxManager::getTimeZonePathLimits() [flags=CON
     rv->setKeyValue("max_bytes", account->tz_max_bytes.load(), xsink);
     rv->setKeyValue("zones", account->tz_zones.load(), xsink);
     rv->setKeyValue("bytes", account->tz_bytes.load(), xsink);
+    return rv.release();
+}
+
+//! Sets the most tasks and timers of the async I/O controller that can wait for the code of the sandbox
+/** A new sandbox has a limit of 10000 for each.  When a limit is reached,
+    @ref Qore::AsyncIoController::submitTask() "AsyncIoController::submitTask()",
+    @ref Qore::AsyncIoController::addTimer(date, auto) "AsyncIoController::addTimer()" and
+    @ref Qore::AsyncIoController::addTimerDelay(date, auto) "AsyncIoController::addTimerDelay()" raise
+    \c SANDBOX-QUEUE-LIMIT in code that the sandbox governs; see @ref sandbox_async_queue_limits.  A limit below what
+    waits already drops nothing.
+
+    @param max_tasks the most tasks that can wait for a thread; 0 = no limit
+    @param max_timers the most timers; 0 = no limit
+
+    @par Example:
+    @code{.py}
+sm.setAsyncQueueLimits(100, 1000);
+    @endcode
+
+    @throw SANDBOX-CONFIG-ERROR a limit is negative or greater than 2147483647, or the sandbox is a composite of
+    sandboxes
+    @throw SANDBOX-ACCESS-ERROR restricted code tried to raise or remove a limit: only code that is not restricted can
+    do it, also for a sandbox that restricted code created; restricted code can lower them
+
+    @see getAsyncQueueLimits()
+
+    @since %Qore 3.0
+*/
+nothing SandboxManager::setAsyncQueueLimits(int max_tasks, int max_timers) [flags=NAMED_ARGS] {
+    qore_sandbox_set_async_queue_limits(sm, max_tasks, max_timers, xsink);
+}
+
+//! Returns the limits of the sandbox for waiting tasks and timers, and what waits
+/** @return the limits (0 = no limit) and the tasks and timers that wait for the code of the sandbox, with those of the
+    sandboxes that its code created; for a composite of sandboxes, the strictest limits and the highest numbers of its
+    sandboxes
+
+    @see setAsyncQueueLimits()
+
+    @since %Qore 3.0
+*/
+hash<SandboxAsyncQueueInfo> SandboxManager::getAsyncQueueLimits() [flags=CONSTANT] {
+    const QoreAsyncQueueInfo info = qore_sandbox_get_async_queue_info(sm);
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(hashdeclSandboxAsyncQueueInfo, xsink), xsink);
+    rv->setKeyValue("max_tasks", info.max_tasks, xsink);
+    rv->setKeyValue("max_timers", info.max_timers, xsink);
+    rv->setKeyValue("tasks", info.tasks, xsink);
+    rv->setKeyValue("timers", info.timers, xsink);
     return rv.release();
 }
 

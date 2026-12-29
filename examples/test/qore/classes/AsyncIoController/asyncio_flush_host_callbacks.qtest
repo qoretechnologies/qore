@@ -1,0 +1,434 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+/*  Tests that AsyncIoController::flushHostCallbacks() waits for the callbacks of the host and, of those of sandboxed
+    code, for the ones with one of the given owners only.  The controller has two workers for the work of the host and
+    two for that of sandboxes: a flush in a callback of the host holds one of them, and the work that is queued
+    meanwhile needs the other.
+*/
+
+%modern
+%enable-all-warnings
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires FsUtil
+%requires QUnit
+
+%exec-class AsyncIoFlushHostCallbacksTest
+
+#! Upper bound for any wait that a regression turns into a hang
+const HangTimeout = 30s;
+
+#! The code of a sandbox: it uses only the queues that the host gives it
+const SandboxCode = "
+nothing sub start_timer(Queue entered, Queue release, Queue ended, string owner) {
+    AsyncIoController::addTimerDelay(0s, sub () {
+        entered.push('entered');
+        release.get();
+        ended.push('ended');
+    }, owner);
+}
+nothing sub start_outside_timer(int tid, Queue entered, Queue release, string owner) {
+    FlushOwner::start_outside_timer(tid, entered, release, owner);
+}
+nothing sub start_module_timer(Queue entered, Queue release, Queue ended, string owner) {
+    FlushOwner::start_timer(entered, release, ended, owner);
+}
+class Held {
+    private {
+        Queue entered;
+        Queue release;
+        Queue ended;
+    }
+    constructor(Queue entered, Queue release, Queue ended) {
+        self.entered = entered;
+        self.release = release;
+        self.ended = ended;
+    }
+    destructor() {
+        entered.push('destructor');
+        release.get();
+        ended.push('ended');
+    }
+}
+# the callback releases the last reference to the object: it waits until the calling thread has none left
+nothing sub start_held_timer(Queue entered, Queue release, Queue ended, string owner) {
+    Counter added(1);
+    on_exit added.dec();
+    add_held(added, entered, release, ended, owner);
+}
+nothing sub add_held(Counter added, Queue entered, Queue release, Queue ended, string owner) {
+    Held held(entered, release, ended);
+    AsyncIoController::addTimerDelay(0s, sub () {
+        added.waitForZero();
+        held.className();
+    }, owner);
+}
+nothing sub start_held_outside_timer(int tid, Queue entered, Queue release, string owner) {
+    FlushOwner::start_held_outside_timer(tid, entered, release, owner);
+}
+";
+
+#! A module that adds a timer in a thread of its own: its callback has an owner, but runs for no application
+const ModuleCode = "%modern
+module FlushOwner {
+    version = \"1.0\";
+    desc = \"test module\";
+    author = \"Qore Technologies, s.r.o.\";
+    url = \"https://qore.org\";
+}
+public namespace FlushOwner {
+    public nothing sub start_timer(Queue entered, Queue release, Queue ended, string owner) {
+        background sub () {
+            AsyncIoController::addTimerDelay(0s, sub () {
+                entered.push('entered');
+                release.get();
+                ended.push('ended');
+            }, owner);
+        }();
+    }
+    # the callback waits outside the flushes of a thread
+    public nothing sub start_outside_timer(int tid, Queue entered, Queue release, string owner) {
+        background sub () {
+            AsyncIoController::addTimerDelay(0s, sub () {
+                AsyncIoController::waitOutsideCallback(tid, sub () {
+                    entered.push('entered');
+                    release.get();
+                });
+            }, owner);
+        }();
+    }
+    # an object whose destructor waits outside the flushes of a thread
+    class HeldOutside {
+        private {
+            int tid;
+            Queue entered;
+            Queue release;
+        }
+        constructor(int tid, Queue entered, Queue release) {
+            self.tid = tid;
+            self.entered = entered;
+            self.release = release;
+        }
+        destructor() {
+            # not a method or a closure: it would reference the object, which is being destroyed
+            AsyncIoController::waitOutsideCallback(tid, \\wait_released(), entered, release);
+        }
+    }
+    nothing sub wait_released(Queue entered, Queue release) {
+        entered.push('entered');
+        release.get();
+    }
+    # the callback has returned when the last reference to the object is released, with the references of the timer
+    public nothing sub start_held_outside_timer(int tid, Queue entered, Queue release, string owner) {
+        Counter added(1);
+        background sub () {
+            on_exit added.dec();
+            add_held(added, tid, entered, release, owner);
+        }();
+    }
+    # the callback waits until the thread that adds the timer has no reference to the object left
+    nothing sub add_held(Counter added, int tid, Queue entered, Queue release, string owner) {
+        HeldOutside held(tid, entered, release);
+        AsyncIoController::addTimerDelay(0s, sub () {
+            added.waitForZero();
+            held.className();
+        }, owner);
+    }
+}
+";
+
+#! The restrictions of a Program that runs a tenant's code, which may add timers of its own here
+const Restricted = (PO_LOCKDOWN & ~(PO_NO_MODULES | PO_NO_THREAD_CLASSES | PO_NO_THREAD_CONTROL | PO_NO_NETWORK
+        | PO_NO_DATABASE))
+    | PO_NO_UNCONTROLLED_APIS | PO_NO_EMBEDDED_LOGIC | PO_NO_PROCESS_CONTROL
+    | PO_NO_INHERIT_USER_CLASSES | PO_NO_INHERIT_USER_FUNC_VARIANTS | PO_NO_INHERIT_GLOBAL_VARS
+    | PO_NO_INHERIT_USER_HASHDECLS | PO_NO_INHERIT_PROGRAM_DATA;
+
+class AsyncIoFlushHostCallbacksTest inherits QUnit::Test {
+    private {
+        int serial;
+    }
+
+    constructor() : Test("AsyncIoFlushHostCallbacksTest", "1.0") {
+        {
+            # the host loads the module, which the Program of a sandbox cannot do by itself
+            TmpDir tmp("flush-host-callbacks-");
+            string path = tmp.path + DirSep + "FlushOwner.qm";
+            File f();
+            f.open2(path, O_WRONLY | O_CREAT | O_EXCL);
+            f.write(ModuleCode);
+            f.close();
+            load_module(path);
+        }
+        # before the first callback: the workers' limit is read when the controller starts them
+        AsyncIoController::setMaxCallbackWorkers(2);
+
+        addTestCase("the end of an object of the host waits for the host and for its own owners",
+            \flushHostCallbacksTest());
+        addTestCase("the same in a callback of the host", \flushHostCallbacksTest(), True);
+        foreach string func in ("start_module_timer", "start_held_timer") {
+            string what = func == "start_module_timer" ? "of a thread that a module started"
+                : "that has returned, until its references are released";
+            addTestCase("a callback " + what, \ownerCallbackTest(), func);
+            addTestCase("the same in a callback of the host: a callback " + what, \ownerCallbackTest(), (func, True));
+        }
+        addTestCase("a callback that waits outside the flush does not hide another one", \outsideCallbackTest());
+        foreach string func in ("flushHostCallbacks", "flushCallbacksByOwner") {
+            addTestCase("a destructor that waits outside the flush after its callback has returned: " + func,
+                \outsideDestructorTest(), func);
+            addTestCase("such a destructor does not hide another callback: " + func, \outsideDestructorTest(),
+                (func, True));
+        }
+        set_return_value(main());
+    }
+
+    private Program getSandbox() {
+        Program p(PO_MODERN | PO_NO_CHILD_PO_RESTRICTIONS | Restricted);
+        p.loadModule("FlushOwner");
+        SandboxManager sm();
+        sm.setEnforcementLevel(QSEL_TENANT_ISOLATION);
+        sm.setNetworkDefaultPolicy(True);
+        sm.setIsolationDomain("flush-host-callbacks-test");
+        p.setSandboxManager(sm);
+        p.setParseOptions(PO_NO_MODULES);
+        p.disableParseOptions(PO_NO_CHILD_PO_RESTRICTIONS);
+        p.parse(SandboxCode, "sandbox");
+        return p;
+    }
+
+    private string getName(string test) {
+        return sprintf("%s-%d-%d", test, getpid(), ++serial);
+    }
+
+    private skipIfNoDebugging() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library for dbg_async_io_wait_flush_blocked()");
+        }
+    }
+
+    #! flushHostCallbacks(): the callback of a sandbox is waited for only if its owner is named
+    flushHostCallbacksTest(bool in_callback = False) {
+        skipIfNoDebugging();
+        Program p = getSandbox();
+        string owner = getName("flush-host");
+        Queue entered();
+        Queue release();
+        Queue ended();
+        Counter flusher_done();
+        on_exit flusher_done.waitForZero(HangTimeout);
+        on_exit release.push(True);
+        p.callFunction("start_timer", entered, release, ended, owner);
+        assertEq("entered", entered.get(HangTimeout), "the sandbox's callback runs");
+
+        # runs a flush in a callback of the host or in a thread of its own
+        code run = sub (code<nothing()> flush) {
+            flusher_done.inc();
+            code<nothing()> call = nothing sub () {
+                on_exit flusher_done.dec();
+                flush();
+            };
+            if (in_callback) {
+                AsyncIoController::addTimerDelay(0s, call);
+            } else {
+                background call();
+            }
+        };
+        Queue flushed();
+        foreach auto owners in ((NOTHING, "", "other", ("other", owner + "x"))) {
+            run(nothing sub () {
+                AsyncIoController::flushHostCallbacks(owners);
+                flushed.push(ended.size());
+            });
+            assertEq(0, flushed.get(HangTimeout), sprintf("not waited for with the owners %y", owners));
+        }
+        run(nothing sub () {
+            AsyncIoController::flushHostCallbacks(("other", owner));
+            flushed.push(ended.size());
+        });
+        assertTrue(call_function("dbg_async_io_wait_flush_blocked", HangTimeout), "waited for with its owner");
+        assertEq(0, flushed.size(), "the flush has not returned");
+
+        # one that is only queued is waited for as well: the two others have the workers
+        Queue other_entered();
+        Queue other_release();
+        Queue other_ended();
+        on_exit other_release.push(True);
+        p.callFunction("start_timer", other_entered, other_release, other_ended, "other-owner");
+        assertEq("entered", other_entered.get(HangTimeout), "a callback of another owner runs");
+        Queue queued();
+        {
+            call_function("dbg_async_io_hold_timer_callbacks", True);
+            on_exit call_function("dbg_async_io_hold_timer_callbacks", False);
+            p.callFunction("start_timer", queued, release, queued, owner);
+            assertTrue(call_function("dbg_async_io_wait_held_timer_callbacks", 1, HangTimeout), "its timer fires");
+        }
+        # the call queues the callback and then waits for all callbacks: a second flush that waits
+        flusher_done.inc();
+        background sub () {
+            on_exit flusher_done.dec();
+            call_function("dbg_async_io_release_held_timer_callbacks");
+        }();
+        assertTrue(call_function("dbg_async_io_wait_flush_blocked", HangTimeout, 2), "the callback is queued");
+        release.push(True);
+        assertEq("ended", ended.get(HangTimeout), "the first callback ends");
+        assertEq("entered", queued.get(HangTimeout), "the second one runs");
+        assertEq(0, flushed.size(), "the flush has not returned");
+        release.push(True);
+        assertEq(0, flushed.get(HangTimeout), "the flush returns after both callbacks have ended");
+        assertEq("ended", queued.get(HangTimeout));
+        assertEq(0, other_ended.size(), "the callback of the other owner still waits");
+
+        if (!in_callback) {
+            # a callback of the host is waited for in any case
+            Queue host_entered();
+            AsyncIoController::addTimerDelay(0s, sub () {
+                host_entered.push(True);
+                release.get();
+                ended.push("host");
+            });
+            host_entered.get(HangTimeout);
+            run(nothing sub () {
+                AsyncIoController::flushHostCallbacks();
+                flushed.push(ended.size());
+            });
+            # the flush above still waits for the callback of the other owner
+            assertTrue(call_function("dbg_async_io_wait_flush_blocked", HangTimeout, 2), "the host's is waited for");
+            release.push(True);
+            assertEq(1, flushed.get(HangTimeout), "the flush returns after the host's callback has ended");
+        }
+    }
+
+    #! flushHostCallbacks(): each callback with a given owner is waited for, until its references have been released
+    /** @param func the function of the sandbox that adds the timer
+        @param in_callback if the flush runs in a callback of the host
+    */
+    ownerCallbackTest(string func, bool in_callback = False) {
+        skipIfNoDebugging();
+        Program p = getSandbox();
+        string owner = getName("flush-owner");
+        Queue entered();
+        Queue release();
+        Queue ended();
+        Counter flusher_done();
+        on_exit flusher_done.waitForZero(HangTimeout);
+        on_exit release.push(True);
+        p.callFunction(func, entered, release, ended, owner);
+        entered.get(HangTimeout);
+
+        Queue flushed();
+        flusher_done.inc();
+        code<nothing()> flush = nothing sub () {
+            on_exit flusher_done.dec();
+            AsyncIoController::flushHostCallbacks(owner);
+            flushed.push(ended.size());
+        };
+        if (in_callback) {
+            AsyncIoController::addTimerDelay(0s, flush);
+        } else {
+            background flush();
+        }
+        # a flush that does not wait has returned, or returns, with nothing ended
+        if (call_function("dbg_async_io_wait_flush_blocked", 5s)) {
+            assertEq(0, flushed.size(), "the flush has not returned");
+            release.push(True);
+        }
+        assertEq(1, flushed.get(HangTimeout), "the flush returns when the callback has ended");
+    }
+
+    #! flushHostCallbacks(): a callback that waits outside the flushes of the calling thread is not waited for, and the
+    #! others are, those of the same owner and those of another one
+    outsideCallbackTest() {
+        skipIfNoDebugging();
+        foreach bool same_owner in (True, False) {
+            Program p = getSandbox();
+            string owner = getName("flush-outside");
+            string other = same_owner ? owner : getName("flush-other");
+            Queue release();
+            Queue outside_release();
+            Queue ended();
+            Counter flusher_done(1);
+            on_exit flusher_done.waitForZero(HangTimeout);
+            on_exit {
+                release.push(True);
+                outside_release.push(True);
+            }
+            Queue go();
+            Queue flushed();
+            int tid = background sub () {
+                on_exit flusher_done.dec();
+                go.get(HangTimeout);
+                AsyncIoController::flushHostCallbacks((owner, other));
+                flushed.push(ended.size());
+            }();
+            Queue entered();
+            p.callFunction("start_outside_timer", tid, entered, outside_release, owner);
+            assertEq("entered", entered.get(HangTimeout), "a callback waits outside the flush");
+            p.callFunction("start_timer", entered, release, ended, other);
+            assertEq("entered", entered.get(HangTimeout), "another one runs");
+            go.push(True);
+            if (call_function("dbg_async_io_wait_flush_blocked", 5s)) {
+                assertEq(0, flushed.size(), "the flush has not returned");
+                release.push(True);
+            }
+            # the first callback still waits
+            assertEq(1, flushed.get(HangTimeout), sprintf("the other one is waited for, same owner %y", same_owner));
+        }
+    }
+
+    #! A callback that has returned counts for its owner until its references have been released: a destructor that waits
+    #! outside the flushes of the calling thread meanwhile is not waited for, and hides no other callback of the owner
+    /** @param func the method that flushes the callbacks of the owner
+        @param with_other if another callback of the owner runs
+    */
+    outsideDestructorTest(string func, bool with_other = False) {
+        skipIfNoDebugging();
+        Program p = getSandbox();
+        string owner = getName("flush-destructor");
+        Queue release();
+        Queue outside_release();
+        Queue ended();
+        Counter flusher_done(1);
+        on_exit flusher_done.waitForZero(HangTimeout);
+        on_exit {
+            release.push(True);
+            outside_release.push(True);
+        }
+        Queue go();
+        Queue flushed();
+        int tid = background sub () {
+            on_exit flusher_done.dec();
+            go.get(HangTimeout);
+            if (func == "flushHostCallbacks") {
+                AsyncIoController::flushHostCallbacks(owner);
+            } else {
+                AsyncIoController::flushCallbacksByOwner(owner);
+            }
+            flushed.push(ended.size());
+        }();
+        Queue entered();
+        p.callFunction("start_held_outside_timer", tid, entered, outside_release, owner);
+        assertEq("entered", entered.get(HangTimeout), "a destructor waits outside the flush");
+        if (with_other) {
+            p.callFunction("start_timer", entered, release, ended, owner);
+            assertEq("entered", entered.get(HangTimeout), "another callback runs");
+        }
+        go.push(True);
+        if (with_other) {
+            string wait = func == "flushHostCallbacks"
+                ? "dbg_async_io_wait_flush_blocked" : "dbg_async_io_wait_owner_flush_blocked";
+            if (call_function(wait, 5s)) {
+                assertEq(0, flushed.size(), "the flush has not returned");
+                release.push(True);
+            }
+        }
+        # the destructor still waits
+        assertEq(with_other ? 1 : 0, flushed.get(HangTimeout), "the flush returns while the destructor waits");
+        # and goes on afterwards: another thread's flush returns when its callback has ended
+        outside_release.push(True);
+        AsyncIoController::flushHostCallbacks(owner);
+        assertEq(0, outside_release.size(), "the destructor has gone on");
+    }
+}

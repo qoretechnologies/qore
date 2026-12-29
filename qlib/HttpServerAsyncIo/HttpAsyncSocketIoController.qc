@@ -2877,7 +2877,7 @@ public class HttpAsyncSocketIoController {
         # threads are blocked on done.waitForZero() until onComplete signals them.
         # Without this flush, handler_pool.stopWait() deadlocks.
         try {
-            controller.flushCallbacks();
+            flushStoppedOwners(listener_keys, conn_keys);
         } catch (hash<ExceptionInfo> ex) {
             HttpAsyncSocketIoController::logShutdownExceptionOf(self, "flushing cancellation callbacks", ex);
         }
@@ -3024,7 +3024,7 @@ public class HttpAsyncSocketIoController {
             callStopPhaseHook("last-flush");
         }
         try {
-            controller.flushCallbacks();
+            flushStoppedOwners(listener_keys, conn_keys);
         } catch (hash<ExceptionInfo> ex) {
             HttpAsyncSocketIoController::logShutdownExceptionOf(self, "flushing late cancellation callbacks", ex);
         }
@@ -3152,6 +3152,23 @@ public class HttpAsyncSocketIoController {
         return True;
     }
 
+    #! Waits for the callbacks of the operations and timers that a stop of the controller has canceled
+    /** All callbacks of the host are waited for, but of those of sandboxed code only the ones of the given listeners and
+        connections: the callback of a sandbox that has nothing to do with this controller can take any time, and must
+        not hold up its stop
+
+        @param listener_owners the owners of the operations of the listeners
+        @param conn_owners the owners of the operations of the connections
+    */
+    private:internal flushStoppedOwners(*list<string> listener_owners, *list<string> conn_owners) {
+        list<string> owners = listener_owners ?? cast<list<string>>(());
+        foreach string owner in (conn_owners) {
+            push owners, owner;
+            push owners, HttpAsyncSocketIoController::getDelayedResponseOwner(owner);
+        }
+        controller.flushHostCallbacks(owners);
+    }
+
     #! Cancels and closes the connections of a stopped controller (see stopIntern(), qore#8088)
     /** Called with no lock held; raises no exception
 
@@ -3178,7 +3195,7 @@ public class HttpAsyncSocketIoController {
         }
         # the completions of the cancelled operations have run when the stop returns
         try {
-            controller.flushCallbacks();
+            flushStoppedOwners(NOTHING, keys conns);
         } catch (hash<ExceptionInfo> ex) {
             HttpAsyncSocketIoController::logShutdownExceptionOf(self, "flushing left cancellation callbacks", ex);
         }
