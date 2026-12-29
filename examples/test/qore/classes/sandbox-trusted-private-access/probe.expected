@@ -36,9 +36,9 @@ selfFirstLast: OK ["pub", "own"]
 selfMethodAuto: METHOD-DOES-NOT-EXIST: no method T::helper() has been defined and no pseudo-method <object>::helper() is available (class lang: Qore)
 selfCallObjectMethod: METHOD-IS-PRIVATE: T::helper() is private and cannot be accessed externally
 selfKeys: OK ["pub", "own", "iown"]
-selfReflectionMember: REFLECTION-ACCESS-ERROR: member 'Trusted::secret' is private and cannot be used from class 'T' by code that a sandbox governs or whose functional domains are restricted
-selfReflectionMethod: REFLECTION-ACCESS-ERROR: method 'Trusted::helper' is private and cannot be used from class 'T' by code that a sandbox governs or whose functional domains are restricted
-selfReflectionConstant: REFLECTION-ACCESS-ERROR: constant 'Trusted::PC' is private and cannot be used from class 'T' by code that a sandbox governs or whose functional domains are restricted
+selfReflectionMember: REFLECTION-ACCESS-ERROR: member 'Trusted::secret' is private and cannot be used from class 'T' by code that a sandbox governs
+selfReflectionMethod: REFLECTION-ACCESS-ERROR: method 'Trusted::helper' is private and cannot be used from class 'T' by code that a sandbox governs
+selfReflectionConstant: REFLECTION-ACCESS-ERROR: constant 'Trusted::PC' is private and cannot be used from class 'T' by code that a sandbox governs
 selfReflectionPublicConstant: OK "pubc"
 selfClosure: PRIVATE-MEMBER: 'secret' is a private member of class 'T'
 ownMember: OK ["own", "own", "own"]

@@ -809,9 +809,12 @@ public class ConvertApiConverterCacheServerTest inherits QUnit::Test {
     #! No text of the server gets into the log of the provider, as the server may not be verified
     private renewalLogTest() {
         set_global_tls_verify_mode(TlsVerifyMode::Strict);
-        hash<auto> own = {"err": "FROM-SERVER\nsecond line", "desc": "FROM-SERVER"};
+        # the client raises a text with the form of a code as the code of the service, without the status
+        hash<auto> own = {"err": "FROM-SERVER", "desc": "FROM-SERVER\nsecond line"};
         foreach hash<auto> i in ((
-            # the client raises such an answer with the code of the service and without the status
+            # any other text is not a code: the client raises its own code, with the response and its status
+            {"answer": {"err": "FROM-SERVER\nsecond line", "desc": "FROM-SERVER"}, "text": "failed; HTTP status: 400",
+                "list": True},
             {"answer": own, "text": "failed", "list": True},
             {"answer": own, "text": "failed", "list": False},
             {"answer": own + {"arg": {"status_code": "400\nsecond line"}}, "text": "failed; HTTP status: 400",

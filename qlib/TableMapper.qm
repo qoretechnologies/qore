@@ -40,7 +40,7 @@
 %requires SqlUtil >= 3.38
 
 module TableMapper {
-    version = "1.12";
+    version = "1.13";
     # the module\'s code operates on the datasource of its caller
     domains = "DATABASE";
     desc = "user module providing data mapping infrastructure to an SQL Table target";
@@ -263,6 +263,10 @@ on_error table1.rollback();
 */
 /** @page tablemapperrelnotes Release Notes
 
+
+    @section tablemapperv1_13 TableMapper v1.13
+    - a column whose name in the database has capital letters is found by its exact name, and then by its name in
+      lower case (<a href="https://github.com/qoretechnologies/qore/issues/10444">issue 10444</a>)
 
     @section tablemapperv1_12 TableMapper v1.12
     - a column whose default value is an expression (ex: \c now()) is left out of the statement if the input does not
@@ -639,25 +643,28 @@ InboundTableMapper mapper(table, DbMapper);
         #! returns a description of the output record based on the @ref SqlUtil::AbstractTable "AbstractTable" target
         static *hash<string, AbstractDataField> getOutputRecord(string mapper_name, AbstractTable table, *hash<auto> opts, *hash<SqlUtilDataTypeOptionInfo> field_opts, *hash<auto> mapv) {
             hash<string, AbstractDataField> rv;
+            *hash<string, AbstractDataField> rtype = table.getRecordType();
             foreach AbstractColumn column in (table.describe().iterator()) {
-                # set any field options
+                # set any field options; check exact catalog name first, then lowercase (qore#10444)
                 *hash<SqlUtilDataTypeOptionInfo> this_field_opts = field_opts;
-                string cname = column.name.lwr();
-                this_field_opts += mapv{cname}{
+                string cname = rtype.hasKey(column.name) ? column.name : column.name.lwr();
+                string mkey = (mapv && mapv.hasKey(cname)) ? cname : cname.lwr();
+                this_field_opts += mapv{mkey}{
                     "maxlen",
                     "number_format",
                     "date_format",
                 };
-                if (mapv{cname}.mand) {
+                if (mapv{mkey}.mand) {
                     this_field_opts.mandatory = True;
                 }
+                string okey = (opts.output && opts.output.hasKey(cname)) ? cname : cname.lwr();
                 *string desc;
-                if (opts.output{cname} instanceof AbstractDataField) {
-                    desc = opts.output{cname}.getDescription();
-                } else if (opts.output{cname}.hasKey("desc") && opts.output{cname}.desc.typeCode() == NT_STRING) {
-                    desc = opts.output{cname}.desc;
+                if (opts.output{okey} instanceof AbstractDataField) {
+                    desc = opts.output{okey}.getDescription();
+                } else if (opts.output{okey}.hasKey("desc") && opts.output{okey}.desc.typeCode() == NT_STRING) {
+                    desc = opts.output{okey}.desc;
                 }
-                AbstractDataField field = table.getColumnDataField(cname, this_field_opts, desc);
+                AbstractDataField field = table.getColumnDataField(column, this_field_opts, desc);
                 rv{cname} = field;
             }
             return rv;
@@ -732,7 +739,7 @@ InboundTableMapper mapper(table, DbMapper);
         # default value that the database computes; the mapper gives a default value that is a literal
         private:internal nothing setComputedDefaults() {
             foreach AbstractColumn column in (table.describe().iterator()) {
-                string cname = column.name.lwr();
+                string cname = mapc.hasKey(column.name) ? column.name : column.name.lwr();
                 *hash<auto> m = mapc{cname};
                 if (!m || !exists column.def_val || exists column.getDefaultLiteral() || m{ComputedValueKeys}
                     || (runtime_keys_with_handler && m{keys runtime_keys_with_handler})) {
@@ -1759,8 +1766,10 @@ InboundIdentityTableMapper mapper(table, DbMapper);
 
         #! returns a description of the input record based on the @ref SqlUtil::AbstractTable "AbstractTable" source
         private hash<string, AbstractDataField> getInputRecord(SqlUtil::AbstractTable table, *hash<auto> opts) {
+            *hash<string, AbstractDataField> rtype = table.getRecordType();
             return map {
-                $1.name.lwr(): table.getColumnDataField($1, NOTHING, opts.input{$1.name}.desc),
+                (rtype.hasKey($1.name) ? $1.name : $1.name.lwr()): table.getColumnDataField($1, NOTHING,
+                    (opts.input.hasKey($1.name) ? opts.input{$1.name} : opts.input{$1.name.lwr()}).desc),
             }, table.describe().iterator();
         }
     }
@@ -2489,8 +2498,13 @@ InboundTableMapperIterator i(input, mapper);
                 fields = stmt.describe();
             }
             foreach hash<auto> i in (fields.pairIterator()) {
-                # get input column name
-                string key = i.key.lwr();
+                # get input column name: check exact name first when in input or mixed-case / colliding with a
+                # lowercase twin (e.g. PostgreSQL "Fee" and fee), otherwise fold to lowercase as before (qore#10444)
+                string key = (input.hasKey(i.key)
+                    || (i.key != i.key.lwr() && (i.key != i.key.upr() || fields.hasKey(i.key.lwr()))))
+                    ? i.key
+                    : i.key.lwr();
+                string ikey = input.hasKey(key) ? key : key.lwr();
 
                 string desc = i.value.native_type.lwr();
                 # add DB maximum size to desc
@@ -2498,13 +2512,13 @@ InboundTableMapperIterator i(input, mapper);
                     desc += sprintf("(%d)", i.value.maxsize);
                 }
                 # if there is any input description, then add it here
-                if (input{key} instanceof AbstractDataField) {
-                    *string fdesc = input{key}.getDescription();
+                if (input{ikey} instanceof AbstractDataField) {
+                    *string fdesc = input{ikey}.getDescription();
                     if (fdesc) {
                         desc += "; " + fdesc;
                     }
-                } else if (input{key}.hasKey("desc") && input{key}.desc.typeCode() == NT_STRING && input{key}.desc.val()) {
-                    desc += "; " + input{key}.desc;
+                } else if (input{ikey}.hasKey("desc") && input{ikey}.desc.typeCode() == NT_STRING && input{ikey}.desc.val()) {
+                    desc += "; " + input{ikey}.desc;
                 }
                 *string type = DataProvider::OptimalQoreDataTypeMap{TypeCodeMap{i.value.type}};
                 input_data{key} = new QoreDataField(key, desc, Mapper::getInputType(type));
