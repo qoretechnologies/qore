@@ -1975,8 +1975,9 @@
     well (see @ref dpql_missing_values "Missing Values in Conditions";
     <a href="https://github.com/qoretechnologies/qore/issues/10169">issue 10169</a>).
 
-    A list written as a condition is refused, where it was true for every record: combine its elements with \c && or
-    \c ||.  In a search that a database evaluates, a missing value in \c && was ignored and finds nothing now.
+    A list or a hash that is written as a condition is refused, where one with elements was true for every record:
+    write an expression, or combine the conditions with \c && or \c ||.  \c ! without an argument is an error, where
+    it was true.  In a search that a database evaluates, a missing value in \c && was ignored and finds nothing now.
     @endparblock
 
     @par A Mapper Applies the Limits of Integer Types

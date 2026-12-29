@@ -38,6 +38,9 @@
 /** The questions are counted in a copy of the filter's source in which each question adds one to a counter; the
     copy filters the same block as the module's filter, and both must find the same records.  The copy also counts the
     evaluations by record, as an expression that can be evaluated by column must not be evaluated by record.
+
+    A condition with an operation that can have no value although all its arguments have one is evaluated by record,
+    where a missing value is unknown; so is one with a part of a nested value.  No question is asked for them.
 */
 class ColumnarExpressionQuestionsTest inherits QUnit::Test {
     private {
@@ -58,6 +61,10 @@ class ColumnarExpressionQuestionsTest inherits QUnit::Test {
 
         #! The kinds that take turns in the kind "mixed"
         const MixedKinds = ("between", "ternary-value", "+", "nullif", "and", "not", "compare", "coalesce");
+
+        #! The operations that can have no value although all their arguments have one
+        const RecordOps = (DP_OP_LIST_CONTAINS, DP_OP_LIST_CONTAINS_ANY, DP_OP_EXISTS, DP_FUNC_NULLIF, DP_FUNC_INDEX,
+            DP_FUNC_SLICE, DP_FUNC_KEY);
 
         #! The kinds that nest one expression for each level
         const OneLevelKinds = {
@@ -134,7 +141,13 @@ public hash<auto> sub filter_frame(auto df, hash<DataProviderExpression> expr) {
         int end = lib.find("bool sub dp_eval_string_predicate(");
         assertGt(-1, start, "start of the private functions");
         assertGt(start, end, "end of the private functions");
-        src += "\npublic namespace Counting {\n" + lib.substr(start, end - start) + "\n}\n";
+        # the functions evaluate the arguments of an expression with another private one
+        int arg_start = lib.find("auto sub dp_eval_arg(");
+        int arg_end = lib.find("\n}\n", arg_start);
+        assertGt(-1, arg_start, "start of the evaluation of an argument");
+        assertGt(arg_start, arg_end, "end of the evaluation of an argument");
+        src += "\npublic namespace Counting {\n" + lib.substr(arg_start, arg_end - arg_start + 3)
+            + lib.substr(start, end - start) + "\n}\n";
 
         Program p(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
         p.loadModule("DataProvider");
@@ -288,10 +301,26 @@ public hash<auto> sub filter_frame(auto df, hash<DataProviderExpression> expr) {
         return count;
     }
 
+    #! Returns True if the expression has a part that is evaluated by record
+    private bool hasRecordPart(auto arg) {
+        if (arg instanceof hash<DataProviderFieldReference>) {
+            return arg.field.contains(".");
+        }
+        if (!(arg instanceof hash<DataProviderExpression>)) {
+            return False;
+        }
+        return inlist(arg.exp, RecordOps) || (any hasRecordPart($1), arg.args);
+    }
+
     #! Filters with an expression and checks the number of questions for each argument
-    private checkQuestions(string label, hash<DataProviderExpression> expr, bool by_column = True) {
+    private checkQuestions(string label, hash<DataProviderExpression> expr) {
         int count = countArguments(expr);
+        bool by_column = !hasRecordPart(expr);
         foreach int asked in (countQuestions(label, expr, by_column)) {
+            if (!by_column) {
+                assertEq(0, asked, label + ": no questions by record");
+                continue;
+            }
             assertGt(0, asked, label + ": questions were asked");
             assertLe(MaxQuestions * count, asked, sprintf("%s: %d questions for %d arguments", label, asked, count));
         }
@@ -315,7 +344,7 @@ public hash<auto> sub filter_frame(auto df, hash<DataProviderExpression> expr) {
         }
     }
 
-    #! An expression with a part that has no evaluation by column is evaluated by record as before
+    #! An expression with a part that has no evaluation by column is evaluated by record
     private byRecordTest() {
         foreach int levels in ((2, 4, 6, 120)) {
             # a part of a nested value is found in the record
@@ -323,7 +352,7 @@ public hash<auto> sub filter_frame(auto df, hash<DataProviderExpression> expr) {
             for (int i = 0; i < levels; ++i) {
                 arg = e("+", (arg, 1));
             }
-            checkQuestions(sprintf("by record %d", levels), e("==", (arg, levels + 5)), False);
+            checkQuestions(sprintf("by record %d", levels), e("==", (arg, levels + 5)));
         }
     }
 }
