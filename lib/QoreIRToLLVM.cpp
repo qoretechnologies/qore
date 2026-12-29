@@ -40923,7 +40923,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                     // is boxed (qore#8037)
                     const bool object_box_result = qore_ir_method_call_may_run_override(direct_inst->method,
                         direct_inst->variant) || qore_call_receiver_has_narrowed_type(direct_inst->expr)
-                        || qore_call_variant_may_change(direct_inst->expr);
+                        || qore_object_call_variant_may_change(direct_inst->expr, direct_inst->method, false);
                     call_result = emitAotBatchFastEntryOrFallback(module, llvm_func,
                         inst, slot, aot_object_batch_fn, *aot_object_batch_callee,
                         object_raw_args, object_raw_arg_ids, object_boxed_args,
@@ -41846,7 +41846,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                     // is boxed (qore#8037)
                     const bool object_box_result = qore_ir_method_call_may_run_override(invoke_inst->method,
                         invoke_inst->variant) || qore_call_receiver_has_narrowed_type(invoke_inst->expr)
-                        || qore_call_variant_may_change(invoke_inst->expr);
+                        || qore_object_call_variant_may_change(invoke_inst->expr, invoke_inst->method, false);
                     call_result = emitAotBatchFastEntryOrFallback(module, llvm_func,
                         inst, slot, aot_object_batch_fn, *aot_object_batch_callee,
                         object_raw_args, object_raw_arg_ids, object_boxed_args,

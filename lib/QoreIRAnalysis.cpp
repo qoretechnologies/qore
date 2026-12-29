@@ -2153,11 +2153,14 @@ static bool qore_ir_call_variant_may_change(const QoreIRInstruction* inst) {
             return qore_call_variant_may_change(static_cast<const QoreIRCallMethodDirectInstruction*>(inst)->expr);
         case QoreIROpcode::InvokeMethodDirect:
             return qore_call_variant_may_change(static_cast<const QoreIRInvokeMethodDirectInstruction*>(inst)->expr);
-        case QoreIROpcode::DotEvalMethodDirect:
-            return qore_call_variant_may_change(static_cast<const QoreIRDotEvalMethodDirectInstruction*>(inst)->expr);
-        case QoreIROpcode::InvokeDotEvalMethodDirect:
-            return qore_call_variant_may_change(
-                static_cast<const QoreIRInvokeDotEvalMethodDirectInstruction*>(inst)->expr);
+        case QoreIROpcode::DotEvalMethodDirect: {
+            const auto* call = static_cast<const QoreIRDotEvalMethodDirectInstruction*>(inst);
+            return qore_object_call_variant_may_change(call->expr, call->method, call->pseudo);
+        }
+        case QoreIROpcode::InvokeDotEvalMethodDirect: {
+            const auto* call = static_cast<const QoreIRInvokeDotEvalMethodDirectInstruction*>(inst);
+            return qore_object_call_variant_may_change(call->expr, call->method, call->pseudo);
+        }
         case QoreIROpcode::Invoke:
             return qore_call_variant_may_change(static_cast<const QoreIRInvokeInstruction*>(inst)->expr);
         default:

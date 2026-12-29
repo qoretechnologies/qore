@@ -41,6 +41,13 @@
 #include "qore/intern/FunctionCallNode.h"
 #include "qore/intern/typed_hash_decl_private.h"
 
+bool qore_object_call_variant_may_change(const QoreValue& expr, const QoreMethod* method, bool pseudo) {
+    if (expr.hasNode() || !method || pseudo) {
+        return qore_call_variant_may_change(expr);
+    }
+    return !qore_method_private::get(*method)->getFunction()->hasSingleCallVariant();
+}
+
 // never destroyed: code run at exit can use it (qore#8458)
 static QoreNeverDestroyed<QoreString> QoreDotEvalOperatorNode_name_storage("dot eval expression");
 QoreString& QoreDotEvalOperatorNode::name = QoreDotEvalOperatorNode_name_storage.value;

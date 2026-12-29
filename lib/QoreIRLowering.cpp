@@ -18115,7 +18115,7 @@ QoreIRValue QoreIRLowering::lowerDotEval(const QoreValue& expr, std::string& err
         resolved_target_dispatched_by_name = resolved_func
             && ((resolved_func->numVariants() != 1 && m->getVariant()->isUser())
                 || overloadedDirectCallNeedsRuntimeDispatch(resolved_func, m->getVariant(), m->getParseArgs(),
-                    m->getArgs()));
+                    m->getArgs(), true));
     }
     // arguments with side effects can delete the object of a method call: it is checked again after them; the check
     // of a call whose arguments have no side effects is made after them, directly before the call, which then makes
@@ -18350,7 +18350,7 @@ QoreIRValue QoreIRLowering::lowerDotEval(const QoreValue& expr, std::string& err
                             "QORE_DISABLE_IR_GENERIC_OBJECT_METHOD_TARGET"))
                     || (method_func->numVariants() != 1 && variant->isUser())
                     || overloadedDirectCallNeedsRuntimeDispatch(method_func, variant,
-                        m->getParseArgs(), m->getArgs()))) {
+                        m->getParseArgs(), m->getArgs(), true))) {
                 // a static method called through an object is bound to the receiver's declared class (qore#5990):
                 // the method and the variant resolved at parse time are kept, as the AST call keeps them; the call
                 // resolves the variant again if the arguments do not match it (see try_dispatch_method_fast())
@@ -19967,16 +19967,18 @@ const AbstractQoreFunctionVariant* QoreIRLowering::nothingGuardedSingleVariant(c
 
 bool QoreIRLowering::overloadedDirectCallNeedsRuntimeDispatch(const QoreFunction* func,
         const AbstractQoreFunctionVariant* variant, const QoreParseListNode* parse_args,
-        const QoreListNode* args) const {
+        const QoreListNode* args, bool tries_variant_first) const {
     if (qore_ir_call_args_have_named_holes(args)) {
         return true;
     }
     // the call can run another variant than the parser found: a user variant can be bound to the arguments directly,
-    // so the variant is found at run time.  A builtin variant is only used through CodeEvaluationHelper, which finds
-    // another one if the arguments do not match it, as an AST call does: it is kept, so that its functional domain is
-    // not checked against other parse options (see lowerDotEval()), and the builder takes no type of the result
-    // from it
-    if (func && variant && variant->isUser() && qore_call_args_may_change_variant(func, parse_args, args)) {
+    // so the call is made by the general path, which checks them and finds another variant if they do not match, unless
+    // the call itself does so (tries_variant_first).  A builtin variant is only used through CodeEvaluationHelper,
+    // which finds another one if the arguments do not match it, as an AST call does: it is kept, so that its
+    // functional domain is not checked against other parse options (see lowerDotEval()), and the builder takes no type
+    // of the result from it
+    if (!tries_variant_first && func && variant && variant->isUser()
+            && qore_call_args_may_change_variant(func, parse_args, args)) {
         return true;
     }
     return func && func->numVariants() > 1

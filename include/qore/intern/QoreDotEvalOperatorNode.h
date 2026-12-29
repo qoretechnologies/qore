@@ -353,4 +353,14 @@ static inline bool qore_call_variant_may_change(const QoreValue& expr) {
     return call && call->variantMayChange();
 }
 
+//! Returns true if a call of a method of an object can run another variant than the one that its instruction holds
+/** The instruction in a compiled program has no expression, and so nothing that says what the types of the arguments
+    were found by: such a call can run another variant if the method has one, own or inherited.
+
+    @param expr the expression of the call; empty in a compiled program
+    @param method the method of the instruction, if it has one
+    @param pseudo true if the method is a pseudo-method, whose variant is taken as it is
+*/
+DLLLOCAL bool qore_object_call_variant_may_change(const QoreValue& expr, const QoreMethod* method, bool pseudo);
+
 #endif

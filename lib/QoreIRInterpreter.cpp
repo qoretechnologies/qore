@@ -4955,22 +4955,26 @@ static bool qore_ir_call_known_to_take_no_arg_over(const QoreIRInstruction* inst
     const QoreMethod* method = nullptr;
     const QoreClass* qc = nullptr;
     const char* name = nullptr;
+    bool variant_may_change = false;
     switch (inst->opcode) {
         case QoreIROpcode::CallDirect: {
             const auto* call = static_cast<const QoreIRCallDirectInstruction*>(inst);
             variant = call->variant;
+            variant_may_change = qore_call_variant_may_change(call->expr);
             name = call->func ? call->func->getName() : nullptr;
             break;
         }
         case QoreIROpcode::CallStaticDirect: {
             const auto* call = static_cast<const QoreIRCallStaticDirectInstruction*>(inst);
             variant = call->variant;
+            variant_may_change = qore_call_variant_may_change(call->expr);
             name = call->method ? call->method->getName() : nullptr;
             break;
         }
         case QoreIROpcode::CallMethodDirect: {
             const auto* call = static_cast<const QoreIRCallMethodDirectInstruction*>(inst);
             variant = call->variant;
+            variant_may_change = qore_call_variant_may_change(call->expr);
             method = call->method;
             qc = call->qc;
             break;
@@ -4978,6 +4982,7 @@ static bool qore_ir_call_known_to_take_no_arg_over(const QoreIRInstruction* inst
         case QoreIROpcode::InvokeMethodDirect: {
             const auto* call = static_cast<const QoreIRInvokeMethodDirectInstruction*>(inst);
             variant = call->variant;
+            variant_may_change = qore_call_variant_may_change(call->expr);
             method = call->method;
             qc = call->qc;
             break;
@@ -4988,6 +4993,7 @@ static bool qore_ir_call_known_to_take_no_arg_over(const QoreIRInstruction* inst
                 return false;
             }
             variant = call->variant;
+            variant_may_change = qore_object_call_variant_may_change(call->expr, call->method, false);
             method = call->method;
             qc = call->qc;
             if (!method) {
@@ -5006,6 +5012,10 @@ static bool qore_ir_call_known_to_take_no_arg_over(const QoreIRInstruction* inst
         }
         default:
             return false;
+    }
+    // another variant than the parser found can take an argument over
+    if (variant_may_change) {
+        return false;
     }
     if (!variant) {
         // a call whose variant is resolved when it is made (an argument of an unknown type) calls the single
@@ -10008,6 +10018,13 @@ static bool tryExecuteInterpreterInlineIRDotEvalMethod(DotEvalInst* inst, QoreVa
             goto resolved_call;
         }
     } else {
+        // an inlined call has no other variant to run if the arguments do not match the one that the parser found
+        if (variant && qore_object_call_variant_may_change(inst->expr, method, false)
+                && qore_method_private::get(*method)->getFunction()->getSinglePositionalMethodVariant(nargs)
+                    != variant) {
+            inst->inline_ir_state.store(QORE_IR_INLINE_INELIGIBLE, std::memory_order_release);
+            return false;
+        }
         complete_resolved_call = false;
     }
 

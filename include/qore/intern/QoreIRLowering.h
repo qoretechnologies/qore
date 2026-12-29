@@ -868,9 +868,14 @@ private:
     const AbstractQoreFunctionVariant* nothingGuardedSingleVariant(const QoreFunction* func,
         const QoreParseListNode* parse_args, const QoreListNode* args, std::vector<size_t>& guarded) const;
 
+    //! Returns true if a call with the variant that the parser found is not made with this variant directly
+    /** @param tries_variant_first true for a call that checks its arguments against the variant and finds another one
+        if they do not match: such a call keeps a variant that the parser found by a type that is no fact about an
+        argument, as an AST call does (see FunctionCallBase::variantMayChange())
+    */
     bool overloadedDirectCallNeedsRuntimeDispatch(const QoreFunction* func,
         const AbstractQoreFunctionVariant* variant, const QoreParseListNode* parse_args,
-        const QoreListNode* args) const;
+        const QoreListNode* args, bool tries_variant_first = false) const;
     QoreIRValue findLoopInvariantListSize(LocalVar* local) const;
     QoreIRValue findLoopInvariantValue(const QoreValue& expr) const;
     QoreIRValue lowerExprOpOrInvoke(QoreIROpcode op, const QoreValue& expr, const std::vector<QoreIRValue>& operands,
