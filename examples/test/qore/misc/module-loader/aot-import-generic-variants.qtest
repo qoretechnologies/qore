@@ -1,0 +1,120 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires FsUtil
+%requires QUnit
+%requires ../../../TestInterpreter.qm
+%requires ../../../ExecModeHarness.qm
+
+%exec-class AotImportGenericVariantsTest
+
+#! an overloaded function of a compiled module, imported into a Program that does not know the module's classes
+/** The third variant follows two variants with different return types, and the bound and the default of its type
+    parameter are classes of the module that are not public.  They are resolved when the module is loaded, as for the
+    other variants, and not at the first use in the importing Program, which cannot find the classes by their names.
+*/
+class AotImportGenericVariantsTest inherits QUnit::Test {
+    public {
+        #! the module
+        const ModuleSource = "%modern
+module AotImportVariants {
+    version = \"1.0\";
+    desc = \"overloaded function with a bound type parameter\";
+    author = \"Qore Technologies, s.r.o.\";
+    url = \"https://qore.org\";
+    license = \"MIT\";
+}
+
+class HiddenBase {
+}
+
+class HiddenChild inherits HiddenBase {
+}
+
+public string sub pick(string s) {
+    return \"string\";
+}
+
+public int sub pick(int i) {
+    return i + 1;
+}
+
+public T sub pick<T: HiddenBase = HiddenChild>(T o, bool extra) {
+    return o;
+}
+
+public object sub make() {
+    return new HiddenChild();
+}
+
+public sub give(Program p) {
+    p.importFunction(\"pick\");
+}
+";
+
+        #! the child: an independent Program calls the variants of the imported function
+        const ChildSource = "%modern
+%requires AotImportVariants
+class Other {
+}
+Program p(PO_NEW_STYLE, True);
+give(p);
+p.parse(\"auto sub one(auto v) { return pick(v); } auto sub two(auto o) { return pick(o, True); }\", \"importer\");
+printf(\"%y\\n\", p.callFunction(\"one\", \"x\"));
+printf(\"%y\\n\", p.callFunction(\"one\", 1));
+object o = p.callFunction(\"two\", make());
+printf(\"%s\\n\", get_class_name(o));
+try {
+    p.callFunction(\"two\", new Other());
+    printf(\"accepted\\n\");
+} catch (hash<ExceptionInfo> ex) {
+    printf(\"refused\\n\");
+}
+printf(\"%s\\n\", basename(get_module_hash().AotImportVariants.filename));
+";
+
+        #! the output of the child
+        const Expected = ("\"string\"", "2", "HiddenChild", "refused", "AotImportVariants.qmod");
+    }
+
+    constructor() : QUnit::Test("AotImportGenericVariantsTest", "1.0", \ARGV) {
+        addTestCase("an imported variant with a class of the module as a bound", \importTest());
+        set_return_value(main());
+    }
+
+    private writeFile(string path, string contents) {
+        File f();
+        f.open2(path, O_WRONLY | O_CREAT | O_TRUNC);
+        f.write(contents);
+    }
+
+    importTest() {
+        TmpDir tmp("qore-aot-import-generic-variants-");
+        string src = tmp.path + DirSep + "AotImportVariants.qm";
+        string qmod = tmp.path + DirSep + "AotImportVariants.qmod";
+        writeFile(src, ModuleSource);
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        string out = backquote(sprintf("LD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_MODULE_DIR=%s %s --module "
+            "--strip-source -o %s %s 2>&1", libqore_dir, libqore_dir, tmp.path,
+            TestInterpreter::require_qcc_compiler(), qmod, src));
+        assertTrue(is_file(qmod), "qcc compiled the module: " + out);
+        # the child must load the compiled module: there is no source to fall back to
+        unlink(src);
+
+        string child = tmp.path + DirSep + "child.q";
+        writeFile(child, ChildSource);
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("LD_LIBRARY_PATH=%s "
+                "QORE_MODULE_DIR=%s %s --exec-mode=%s %s", libqore_dir, tmp.path, qore_bin, mode, child));
+            assertEq(0, r.rc, sprintf("%s: %s", mode, r.out));
+            assertEq("", r.stderr, mode);
+            assertEq(Expected, r.stdout.split("\n"), mode);
+        }
+    }
+}
