@@ -150,6 +150,11 @@ class LookFreshBooksNewClientWatchDataProvider inherits FreshBooksDataProvider::
     look() {
         pollOnce();
     }
+
+    #! Returns @ref True if IDs that are too many are forgotten from the lowest one on
+    bool forgetsLowestIds() {
+        return hasAscendingIds();
+    }
 }
 
 #! Watches new payments one look at a time
@@ -2191,6 +2196,27 @@ public class FreshBooksDataProviderTest inherits QUnit::Test {
             watch.look();
             assertEq((2,), (map $1.id, obs2.records), kind.key);
         }
+
+        # the position belongs to the chosen account: nothing of it is used for another one
+        code clients = sub (string account_id, list<auto> listed) {
+            server.handler.setAnswer(sprintf("GET /accounting/account/%s/users/clients?page=1", account_id),
+                {"response": {"result": {"clients": listed}}});
+        };
+        clients("a1", ({"id": 1}, {"id": 2, "created_at": "2026-04-03 10:00:00"}));
+        LookFreshBooksNewClientWatchDataProvider first(rest, opts);
+        first.setCheckpointPersistence(NOTHING, saver);
+        first.look();
+        assertEq(("1",), saved.last().undated_ids);
+        clients("a2", ({"id": 1}, {"id": 5}, {"id": 6, "created_at": "2026-04-02 10:00:00"}));
+        LookFreshBooksNewClientWatchDataProvider second(rest, opts + {"account_id": "a2"});
+        WatchObserver second_obs();
+        second.registerObserver(second_obs);
+        second.setCheckpointPersistence(saved.last(), saver);
+        server.handler.takeRequests();
+        second.look();
+        assertEq("1970-01-01", server.handler.takeRequests()[0].query."search[updated_min]");
+        assertEq((6,), (map $1.id, second_obs.records), "since the start date, without the old client 5");
+        assertTrue(second.forgetsLowestIds());
 
         # an invoice always has a date
         server.handler.setAnswer("GET /accounting/account/a1/invoices/invoices", {"response": {"result": {

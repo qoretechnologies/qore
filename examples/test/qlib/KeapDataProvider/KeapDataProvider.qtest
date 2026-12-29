@@ -137,6 +137,11 @@ class LookKeapWatchOrdersDataProvider inherits KeapDataProvider::KeapWatchOrders
         pollOnce();
     }
 
+    #! Returns @ref True if IDs that are too many are forgotten from the lowest one on
+    bool forgetsLowestIds() {
+        return hasAscendingIds();
+    }
+
     private bool isOlderThanLook(hash<auto> record, date start) {
         return KeapWatchOrdersDataProvider::isOlderThanLook(record, start + passed);
     }
@@ -154,6 +159,11 @@ class LookKeapWatchTasksDataProvider inherits KeapDataProvider::KeapWatchTasksDa
 
     look() {
         pollOnce();
+    }
+
+    #! Returns @ref True if IDs that are too many are forgotten from the lowest one on
+    bool forgetsLowestIds() {
+        return hasAscendingIds();
     }
 
     private bool isOlderThanLook(hash<auto> record, date start) {
@@ -786,6 +796,7 @@ public class KeapDataProviderTest inherits QUnit::Test {
             server.handler.setAnswer(request + "?offset=1000", {key: ({"id": 1101},), "count": 1001});
             watch.look();
             assertEq((3, 1101), (map $1.id, obs2.records));
+            assertTrue(watch.forgetsLowestIds(), key);
         }
 
         # the names of the dates in both versions of the API

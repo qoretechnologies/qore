@@ -78,12 +78,21 @@ class KatanaList {
 
         #! the position of the record that is deleted after the first page was read
         *int deleted;
+
+        #! the time of the last request for a first page
+        *date first_request;
+
+        #! the time that the watch takes for the start of its look
+        *date look;
     }
 
     #! Returns one page
     list<auto> get(hash<auto> params) {
         push requests, params;
         int page = params.page ?? 1;
+        if (page == 1) {
+            first_request = now_us();
+        }
         if (page == failing_page) {
             throw "TEST-ERROR", "page " + page;
         }
@@ -138,6 +147,7 @@ class LookKatanaWatchPurchaseOrderDeletedDataProvider inherits
     }
 
     private bool isOlderThanLook(hash<auto> record, date start) {
+        service.look = start;
         return KatanaWatchPurchaseOrderDeletedDataProvider::isOlderThanLook(record, start + service.passed);
     }
 }
@@ -162,6 +172,7 @@ class LookKatanaWatchPurchaseOrderRowDeletedDataProvider inherits
     }
 
     private bool isOlderThanLook(hash<auto> record, date start) {
+        service.look = start;
         return KatanaWatchPurchaseOrderRowDeletedDataProvider::isOlderThanLook(record, start + service.passed);
     }
 }
@@ -186,6 +197,7 @@ class LookKatanaWatchPurchaseOrderRowReceivedDataProvider inherits
     }
 
     private bool isOlderThanLook(hash<auto> record, date start) {
+        service.look = start;
         return KatanaWatchPurchaseOrderRowReceivedDataProvider::isOlderThanLook(record, start + service.passed);
     }
 }
@@ -210,6 +222,7 @@ class LookKatanaWatchSalesOrderDeletedDataProvider inherits
     }
 
     private bool isOlderThanLook(hash<auto> record, date start) {
+        service.look = start;
         return KatanaWatchSalesOrderDeletedDataProvider::isOlderThanLook(record, start + service.passed);
     }
 }
@@ -627,6 +640,8 @@ public class KatanaDataProviderTest inherits QUnit::Test {
             watch.look();
             assertEq((100,), (map $1.id, obs.records), i.key);
             assertEq((1, 2, 3), (map $1.page, service.takeRequests()), i.key);
+            # what comes while the pages are read is newer than the look
+            assertTrue(service.look <= service.first_request, i.key + ": the look starts before the first request");
 
             # the next look starts at the newest change, although it was not reported
             watch.look();
@@ -685,6 +700,22 @@ public class KatanaDataProviderTest inherits QUnit::Test {
             busy.passed = 2m;
             watch3.look();
             assertEq((10, 11, 12), (map $1.id, obs3.records), i.key + ": none is lost");
+
+            # a change has a date in the future: the next look does not start later than this one did
+            KatanaList ahead();
+            object watch5 = i.value(ahead);
+            watch5.registerObserver(new WatchObserver());
+            watch5.setCheckpointPersistence(OldCheckpoint, saver);
+            ahead.add(40, 300, now_us() - 1D);
+            ahead.records[299].updated_at = (now_us() + 1D).format("YYYY-MM-DDTHH:mm:SSZ");
+            date before = now_us();
+            watch5.look();
+            date after = now_us();
+            ahead.takeRequests();
+            watch5.look();
+            date next = date(ahead.takeRequests()[0].updated_at_min);
+            # the time is sent in seconds
+            assertTrue(next >= before - 5m - 1s && next <= after - 5m, sprintf("%s: %y", i.key, next));
 
             # one page is enough for the example
             KatanaList recent();

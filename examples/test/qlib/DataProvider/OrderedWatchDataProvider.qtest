@@ -224,6 +224,9 @@ class MockTimestampWatchProvider inherits DataProvider::AbstractTimestampWatchDa
         list<string> infos = ();
         *string fail_on;
 
+        #! polling is stopped when this record was reported
+        *string stop_on;
+
         list<string> errors = ();
 
         #! what is done with records without a date
@@ -231,6 +234,9 @@ class MockTimestampWatchProvider inherits DataProvider::AbstractTimestampWatchDa
 
         #! the next fetch fails after a part of the records was read
         bool fail_fetch;
+
+        #! polling is stopped while the records are read
+        bool stop_fetch;
 
         #! new records have higher IDs
         bool ascending_ids = False;
@@ -262,6 +268,11 @@ class MockTimestampWatchProvider inherits DataProvider::AbstractTimestampWatchDa
         pollOnce();
     }
 
+    #! Limits the number of records that a look reports
+    setLimit(int max_items) {
+        setWatchPolicy(False, NOTHING, max_items);
+    }
+
     private string getUndatedRecords() {
         return undated;
     }
@@ -280,6 +291,9 @@ class MockTimestampWatchProvider inherits DataProvider::AbstractTimestampWatchDa
             fail_fetch = False;
             throw "MOCK-FETCH-ERROR", "page 2 failed";
         }
+        if (stop_fetch) {
+            stopEvents();
+        }
         return records;
     }
 
@@ -292,6 +306,9 @@ class MockTimestampWatchProvider inherits DataProvider::AbstractTimestampWatchDa
             throw "MOCK-DISPATCH-ERROR", sprintf("dispatch of record %y failed", item.id);
         }
         AbstractTimestampWatchDataProvider::dispatchWatchItem(item, payload, superseded);
+        if (exists stop_on && stop_on == item.id) {
+            stopEvents();
+        }
     }
 
     private logPollError(hash<ExceptionInfo> ex) {
@@ -323,7 +340,9 @@ public class OrderedWatchDataProviderTest inherits QUnit::Test {
         addTestCase("records without a date are reported once by their ID", \undatedRecordsTest());
         addTestCase("a checkpoint without IDs of records without a date", \undatedOldCheckpointTest());
         addTestCase("failed looks and records without a date", \undatedFailureTest());
+        addTestCase("a look that is stopped while the list is read learns nothing", \undatedStoppedListTest());
         addTestCase("a list of changed records", \undatedChangedListTest());
+        addTestCase("a look that did not report all records starts at the old place", \undatedOldPlaceTest());
         addTestCase("a record without a date that fails for days stays in the list", \undatedFailsForDaysTest());
         addTestCase("the known IDs belong to the values that select the records", \undatedOtherChoiceTest());
         addTestCase("the number of remembered IDs is limited", \undatedLimitTest());
@@ -948,6 +967,68 @@ public class OrderedWatchDataProviderTest inherits QUnit::Test {
     }
 
     #! A list of changed records leaves out most IDs, and brings old ones back
+    undatedStoppedListTest() {
+        foreach string undated in ((WUR_FULL_LIST, WUR_CHANGED_LIST)) {
+            *hash<auto> saved;
+            code saver = sub (hash<auto> checkpoint) {
+                saved = checkpoint;
+            };
+            MockTimestampWatchProvider stopped(2026-07-29T10:00:00Z, undated);
+            stopped.setCheckpointPersistence(NOTHING, saver);
+            stopped.records = ({"id": "1"}, {"id": "2"});
+            stopped.stop_fetch = True;
+            stopped.look();
+
+            MockTimestampWatchProvider restarted(2026-07-29T10:00:00Z, undated);
+            RecordingObserver obs();
+            restarted.registerObserver(obs);
+            restarted.setCheckpointPersistence(saved, saver);
+            restarted.records = stopped.records;
+            restarted.look();
+            assertEq((), obs.getIds(), undated + ": the old records are not new after the next start");
+            restarted.records += {"id": "3"};
+            restarted.look();
+            assertEq(("3",), obs.getIds(), undated);
+        }
+    }
+
+    #! Kit and other providers only list the records that changed since the date of the last complete look
+    undatedOldPlaceTest() {
+        foreach string reason in (("deferred", "stopped")) {
+            *hash<auto> saved;
+            code saver = sub (hash<auto> checkpoint) {
+                saved = checkpoint;
+            };
+            MockTimestampWatchProvider provider(2026-07-29T10:00:00Z, WUR_CHANGED_LIST);
+            RecordingObserver obs();
+            provider.registerObserver(obs);
+            provider.setCheckpointPersistence(NOTHING, saver);
+            provider.records = ({"id": "old"},);
+            provider.look();
+            date place = provider.getScanDate();
+
+            provider.records = ({"id": "a"}, {"id": "b"});
+            if (reason == "deferred") {
+                provider.setLimit(1);
+            } else {
+                provider.stop_on = "a";
+            }
+            provider.look();
+            assertEq(("a",), obs.getIds(), reason);
+            assertEq(place, provider.getScanDate(), reason);
+
+            # the same after a restart
+            MockTimestampWatchProvider restarted(2026-07-29T10:00:00Z, WUR_CHANGED_LIST);
+            restarted.registerObserver(obs);
+            restarted.setCheckpointPersistence(saved, saver);
+            restarted.records = provider.records;
+            restarted.look();
+            assertEq(place, restarted.fetch_args[0].since, reason);
+            assertEq(("a", "b"), obs.getIds(), reason);
+            assertGt(place, restarted.getScanDate(), reason + ": all are reported, so the place moves on");
+        }
+    }
+
     undatedChangedListTest() {
         date base = 2026-07-29T10:00:00Z;
         list<hash<auto>> saved = ();

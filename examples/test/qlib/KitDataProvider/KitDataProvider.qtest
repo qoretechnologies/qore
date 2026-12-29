@@ -1507,5 +1507,32 @@ public class KitDataProviderTest inherits QUnit::Test {
             assertEq(1, example.getExampleEventData((keys example.getEventTypes())[0]).id);
             assertEq(1, server.handler.takeRequests().size(), cls);
         }
+
+        # more than 1,000 subscribers: none is left out, so none looks new later
+        code page = list<auto> sub (int first) {
+            list<auto> rv = ();
+            foreach int id in (xrange(first, first + KitDataProvider::DefaultPageSize)) {
+                push rv, {"id": id, "canceled_at": "2026-04-05T11:00:00Z"};
+            }
+            return rv;
+        };
+        server.handler.setAnswer(Request, getSubscribers(page(1), "c1"));
+        server.handler.setAnswer(Request + "?after=c1", getSubscribers(page(501), "c2"));
+        server.handler.setAnswer(Request + "?after=c2", getSubscribers((
+            {"id": 1001, "canceled_at": "2026-04-05T11:00:00Z"},
+        )));
+        foreach string cls in (("SubscriberUnsubscribe", "SubscriberBounce", "SubscriberComplain")) {
+            object all = create_object("LookKitWatch" + cls + "DataProvider", rest,
+                {"start_date": 2026-04-05T10:00:00Z});
+            WatchObserver all_obs();
+            all.registerObserver(all_obs);
+            *hash<auto> position;
+            all.setCheckpointPersistence(NOTHING, sub (hash<auto> checkpoint) {
+                position = checkpoint;
+            });
+            all.look();
+            # only an unsubscribe has a date
+            assertEq(1001, cls == "SubscriberUnsubscribe" ? all_obs.records.size() : position.undated_ids.size(), cls);
+        }
     }
 }

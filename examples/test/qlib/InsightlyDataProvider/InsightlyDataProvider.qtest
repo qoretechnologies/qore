@@ -79,16 +79,29 @@ class LookInsightlyWatchNewContactsDataProvider inherits InsightlyDataProvider::
     public {
         #! the time that has passed for the watch
         date passed = 0s;
+
+        #! the time of the first request of the last look
+        *date first_request;
+
+        #! the time that the watch takes for the start of its look
+        *date look_start;
     }
 
     constructor(object rest, *hash<auto> options) : InsightlyWatchNewContactsDataProvider(rest, options) {
     }
 
+    list<auto> doGetList(string path, *hash<auto> params) {
+        first_request = first_request ?? now_us();
+        return InsightlyWatchNewContactsDataProvider::doGetList(path, params);
+    }
+
     look() {
+        remove first_request;
         pollOnce();
     }
 
     private bool isOlderThanLook(hash<auto> record, date start) {
+        look_start = start;
         return InsightlyWatchNewContactsDataProvider::isOlderThanLook(record, start + passed);
     }
 }
@@ -865,6 +878,8 @@ public class InsightlyDataProviderTest inherits QUnit::Test {
         restarted.look();
         assertEq((2, 3, 4, 5), (map $1.CONTACT_ID, obs.records));
         assertEq(("0", "100", "200", "300", "400", "500"), (map $1.query.skip, server.handler.takeRequests()));
+        # what comes while the pages are read is newer than the look
+        assertTrue(restarted.look_start <= restarted.first_request, "the look starts before the first request");
 
         # one page is enough for the example
         assertEq(1000, restarted.getExampleEventData((keys restarted.getEventTypes())[0]).CONTACT_ID);

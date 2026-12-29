@@ -149,6 +149,12 @@ class LookSquareNewAppointmentDataProvider inherits SquareDataProvider::SquareNe
 
         #! the time that has passed for the watch
         date passed = 0s;
+
+        #! the time of the first request of the last look
+        *date first_request;
+
+        #! the time that the watch takes for the start of its look
+        *date look_start;
     }
 
     constructor(SquareRestClient::SquareRestClientIo rest, *hash<auto> options)
@@ -158,6 +164,7 @@ class LookSquareNewAppointmentDataProvider inherits SquareDataProvider::SquareNe
     #! Returns one page of the appointments that start between two times
     hash<auto> doGet(string path, *hash<auto> params) {
         push requests, params;
+        first_request = first_request ?? now_us();
         if (requests.size() == failing_request) {
             throw "TEST-ERROR", "request " + requests.size();
         }
@@ -177,10 +184,12 @@ class LookSquareNewAppointmentDataProvider inherits SquareDataProvider::SquareNe
     }
 
     look() {
+        remove first_request;
         pollOnce();
     }
 
     private bool isOlderThanLook(hash<auto> record, date start) {
+        look_start = start;
         return SquareNewAppointmentDataProvider::isOlderThanLook(record, start + passed);
     }
 }
@@ -1006,7 +1015,14 @@ public class SquareDataProviderTest inherits QUnit::Test {
         assertEq((), saved);
         watch.failing_request = NOTHING;
 
+        watch.requests = ();
         watch.look();
+        # what comes while the ranges are read is newer than the look
+        assertTrue(watch.look_start <= watch.first_request, "the look starts before the first request");
+        # each range starts at the end of the one before
+        assertGt(12, watch.requests.size());
+        assertEq((map $1.start_at_max, watch.requests[0..watch.requests.size() - 2]),
+            (map $1.start_at_min, watch.requests[1..]));
         assertEq(("between requests", "in 11 months", "in 45 days", "tomorrow"), (map $1.id, obs.records));
         watch.look();
         assertEq(4, obs.records.size());

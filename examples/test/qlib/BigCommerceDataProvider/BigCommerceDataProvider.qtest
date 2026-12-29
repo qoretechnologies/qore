@@ -1324,7 +1324,7 @@ public class BigCommerceDataProviderTest inherits QUnit::Test {
 
             # more addresses than can be remembered
             answer(((address,),), 10001);
-            assertThrows("WATCH-LIST-ERROR", "10001", \restarted.look());
+            assertThrows("WATCH-LIST-ERROR", "up to 10000 addresses", \restarted.look());
         }
     }
 }
