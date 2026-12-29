@@ -700,7 +700,7 @@ public *hash<CookieInfo> sub parse_cookie(string cookie_str, string default_doma
 }
 
 #! Formats a CookieInfo into a Set-Cookie header string
-/** @param cookie the cookie to format
+/** @param cookie the cookie to format; \c max_age is written if it is set, otherwise \c expires, in GMT
     @return the Set-Cookie header value string
 
     @throw COOKIE-ERROR if the cookie name is empty
@@ -728,7 +728,8 @@ public string sub format_set_cookie(hash<CookieInfo> cookie) {
     if (exists cookie.max_age) {
         hdr += sprintf("; Max-Age=%d", cookie.max_age);
     } else if (cookie.expires.typeCode() == NT_DATE) {
-        hdr += sprintf("; Expires=%s", cookie.expires.format("Dy, DD Mon YYYY HH:mm:SS GMT"));
+        # the letters of "GMT" cannot be in the mask, as "M" there is the month
+        hdr += sprintf("; Expires=%s GMT", gmtime(cookie.expires).format("Dy, DD Mon YYYY HH:mm:SS"));
     }
 
     return hdr;
