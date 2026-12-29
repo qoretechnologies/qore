@@ -2,7 +2,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 # test-platform: macos - FTP control and passive and active data connections over loopback sockets, FTPS
-# test-timeout: 120
+# test-timeout: 600 - the server checks the owner of each of the 124 connections, which starts lsof on macOS
 
 /** The maximum size of a file or a listing that an FtpClient receives into memory (qore#10296)
 */
