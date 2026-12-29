@@ -1,0 +1,510 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  DpqlReadAhead.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+
+%exec-class DpqlReadAheadTest
+
+#! A tokenizer that shows how many bytes it read ahead
+class CountingTokenizer inherits DpqlTokenizer {
+    constructor(string text) : DpqlTokenizer(text) {
+    }
+
+    int getBytesAhead() {
+        return bytes_ahead;
+    }
+}
+
+#! A parser that shows if the text was read by the same tokenizer from its start to its end
+class OneTokenizerParser inherits DpqlParser {
+    private {
+        #! The tokenizer that read the first token
+        *DpqlTokenizer first_tokenizer;
+    }
+
+    bool hasOneTokenizer() {
+        return tokenizer == first_tokenizer;
+    }
+
+    private hash<DpqlTokenInfo> readToken() {
+        if (!first_tokenizer) {
+            first_tokenizer = tokenizer;
+        }
+        return DpqlParser::readToken();
+    }
+}
+
+class DpqlReadAheadTest inherits QUnit::Test {
+    private {
+        #! The most often that a byte of a text is read ahead, on average, whatever its length is
+        const MaxReads = 6;
+
+        #! A memory limit in bytes that every text of the tests stays below
+        const MaxMemoryLimit = 256 * 1024 * 1024;
+
+        #! The sizes of the texts
+        const Sizes = (1000, 2000, 4000);
+
+        #! Texts in which groups are not closed, or in which the reading ahead starts again: start, repeated part, end
+        const Shapes = {
+            "only opening parentheses": ("@a == ", "(", ""),
+            "groups with a group": ("@a == ", "((1)", ""),
+            "lists": ("@a == 1", " == (1,", ""),
+            "fields with accessors": ("@a == ", "(@b[{", ""),
+            "groups after a pattern with a quote": ("@a == (", "=~/'/ (\\''", ""),
+            "groups after a pattern with a double quote": ("@a == (", "=~/\"/ (\\\"\"", ""),
+            "groups after a pattern with an escaped quote": ("@a == (", "=~/\\'/(", ""),
+            "groups after a pattern with an escaped quote, closed": ("@a == (", "=~/\\'/(", "')"),
+            "groups after a pattern with an escaped double quote": ("@a == (", "=~/\\\"/(", ""),
+            "lists after a pattern with an escaped quote": ("@a == (", "=~/\\'/ (1,", ""),
+            "groups after a pattern with both quotes": ("@a == (", "=~/\\'\\\"/(", ""),
+            "groups with a pattern with an escaped slash": ("@a == (", "'/(' =~ /\\/(", ""),
+            "groups after a pattern with a quote, closed": ("@a == (", "=~/'/ (\\''", "x)"),
+            "groups with braces after a pattern with a quote, closed": ("@a == (", "=~/'/ (\\''{", ",)"),
+            "patterns": ("@a == ", "(@b =~ /", ""),
+            "strings": ("@a == ", "('", ""),
+            "closed groups": ("@a == 1", " + ((1), 2)", ""),
+            "groups inside each other": ("@a == ", "(", ")"),
+        };
+
+        #! Pieces of the generated texts; none of them is an operator word or a number with an exponent
+        const Pieces = ("(", "(", "(", "(", ")", ")", ")", "{", "}", "[", "]", ",", ",", "=", "==", "=~ /", "=~/",
+            "!~ /", "/", "\\'", "\\\"", "'", "\"", "@a", "@b.c", "$local:x", " ", " ", "\n", "+", "&&", "||", "<",
+            ">=", "1", "23", "a=1", "b='x'", "{k=v}", "(1,2)", "()", "( )", "[0,1]", "\u00e4", "\u20ac", "!", "~ ");
+    }
+
+    constructor() : Test("DpqlReadAhead", "1.0", \ARGV) {
+        addTestCase("the bytes read ahead grow with the text", \bytesTest());
+        addTestCase("what is read ahead decides as the text of each group", \generatedTest());
+        addTestCase("separators inside braces, brackets and groups", \separatorTest());
+        addTestCase("a text is read once for its result", \oneReadingTest());
+        addTestCase("a text that is not valid", \invalidTextTest());
+        addTestCase("the limits of the calling code", \limitTest());
+        addTestCase("memory limits while a text is read", \memoryLimitTest());
+        addTestCase("a minus after a greater-than sign", \minusTest());
+        addTestCase("a cancelled thread", \cancelTest());
+
+        set_return_value(main());
+    }
+
+    #! Returns the start, the repeated part up to the given size, and the end, one for each repetition
+    private static string getText(list<string> shape, int size) {
+        int count = size / shape[1].size();
+        return shape[0] + strmul(shape[1], count) + strmul(shape[2], count);
+    }
+
+    private bytesTest() {
+        foreach string name in (keys Shapes) {
+            foreach int size in (Sizes) {
+                string text = getText(Shapes{name}, size);
+                CountingTokenizer tokenizer(text);
+                list<hash<DpqlTokenInfo>> tokens = tokenizer.getAllTokens();
+                assertGt(0, tokens.size(), name);
+                assertGt(0, tokenizer.getBytesAhead(), sprintf("%s: %d characters are read ahead", name, text.size()));
+                assertLe(MaxReads * text.size(), tokenizer.getBytesAhead(),
+                    sprintf("%s: %d characters are read at most %d times", name, text.size(), MaxReads));
+            }
+        }
+    }
+
+    #! Returns True if a group starts a list by its own text, read from its \c '(' without anything that is known of it
+    private static bool isList(string text, int start) {
+        if (chr(text.getByte(start + 1) ?? 0) == ")") {
+            return True;
+        }
+        int depth = 0;
+        int braces = 0;
+        int brackets = 0;
+        bool ref = False;
+        bool separator = False;
+        *string quote;
+        for (int i = start; i < text.size(); ++i) {
+            string c = chr(text.getByte(i));
+            string before = i ? chr(text.getByte(i - 1)) : "";
+            string after = chr(text.getByte(i + 1) ?? 0);
+            if (quote) {
+                if (c == "\\") {
+                    ++i;
+                } else if (c == quote) {
+                    remove quote;
+                }
+                continue;
+            }
+            switch (c) {
+                case "'":
+                case '"':
+                    quote = c;
+                    break;
+                case "(":
+                    ++depth;
+                    break;
+                case ")":
+                    if (!--depth) {
+                        return separator;
+                    }
+                    break;
+                case "{":
+                    ++braces;
+                    break;
+                case "}":
+                    braces = max(0, braces - 1);
+                    break;
+                case "@":
+                case "$":
+                    if (!before.isDataAscii() || before !~ /[a-zA-Z0-9_]/) {
+                        ref = True;
+                    }
+                    break;
+                case "[":
+                    if (ref) {
+                        ++brackets;
+                    }
+                    break;
+                case "]":
+                    brackets = max(0, brackets - 1);
+                    break;
+                case "~":
+                    if (inlist(after, (" ", "\n")) && inlist(before, ("=", "!"))) {
+                        int j = i + 1;
+                        while (inlist(chr(text.getByte(j) ?? 0), (" ", "\n"))) {
+                            ++j;
+                        }
+                        if (chr(text.getByte(j) ?? 0) == "/") {
+                            for (++j; j < text.size(); ++j) {
+                                string p = chr(text.getByte(j));
+                                if (p == "\\") {
+                                    ++j;
+                                } else if (p == "/") {
+                                    i = j;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    break;
+                case ",":
+                    if (depth == 1 && !braces && !brackets) {
+                        separator = True;
+                    }
+                    break;
+                case "=":
+                    if (depth == 1 && !braces && !brackets && !inlist(after, ("=", "~"))
+                        && !inlist(before, ("!", "=", "<", ">"))) {
+                        separator = True;
+                    }
+                    break;
+            }
+        }
+        return False;
+    }
+
+    private generatedTest() {
+        # always the same texts
+        int state = 7;
+        code<int(int)> next = int sub (int max) {
+            state = (state * 1103515245 + 12345) & 0x7fffffff;
+            return (state >> 8) % max;
+        };
+        int lists = 0;
+        int groups = 0;
+        for (int i = 0; i < 1500; ++i) {
+            string part = "";
+            map part += Pieces[next(Pieces.size())], xrange(0, 1 + next(i % 2 ? 9 : 40));
+            string text = i % 2
+                ? Pieces[next(Pieces.size())] + strmul(part, 1 + next(20)) + strmul(")", next(4))
+                : part;
+            DpqlTokenizer tokenizer(text);
+            int offset = 0;
+            string all = "";
+            foreach hash<DpqlTokenInfo> tok in (tokenizer.getAllTokens()) {
+                if (tok.value[0] == "(" && (tok.type == DPQL_TOK_LIST || tok.type == DPQL_TOK_LPAREN
+                    || tok.type == DPQL_TOK_ERROR)) {
+                    # a group after a value or a name is one of a call and never a list
+                    string before = rtrim(text.toBinary().substr(0, offset).toString("UTF-8"));
+                    string last = before[-1] ?? "";
+                    bool call = !last.isDataAscii() || last =~ /[a-zA-Z0-9_@.'"\)]/;
+                    bool list_expected = !call && isList(text, offset);
+                    if ((tok.type != DPQL_TOK_LPAREN) != list_expected) {
+                        fail(sprintf("%y: the group at %d is%s a list", text, offset, list_expected ? "" : " not"));
+                    }
+                    ++groups;
+                    if (list_expected) {
+                        ++lists;
+                    }
+                }
+                offset += tok.value.size();
+                all += tok.value;
+            }
+            if (all != text) {
+                assertEq(text, all, "the tokens have the whole text");
+            }
+        }
+        # the texts have enough of both kinds
+        assertGt(500, lists, "groups that are lists");
+        assertGt(500, groups - lists, "groups that are no lists");
+    }
+
+    private separatorTest() {
+        foreach list<auto> row in ((
+            ("== (1, 2)", True),
+            ("== (1)", False),
+            ("== ((1, 2))", False),
+            ("== ((1), 2)", True),
+            ("== ({a=1})", False),
+            ("== ({a=1}, 2)", True),
+            # a brace that is opened in an inner group is still open after it
+            ("== (({) , 2)", False),
+            ("== (({) } , 2)", True),
+            ("== (}{ , 2)", False),
+            ("== (} , 2)", True),
+            # brackets count after a reference only
+            ("== ([1, 2])", True),
+            ("== (@x[1, 2])", False),
+            ("== ((@x) [1, 2])", False),
+            ("== (([@x) ] , 2)", True),
+            ("== (([ @x[) , 2 )", False),
+            ("== (@x ([) , 2 )", False),
+            ("== (@x ([) ], 2 )", True),
+            ("== (a@x[1, 2])", True),
+            ("== (@y == 1)", False),
+            ("== (@y =~ /a,b/)", False),
+            ("== (@y =~ /a\\/,b/, 1)", True),
+            ("== (dir=~/a,log=~/b)", True),
+            ("== (',')", False),
+            ("== ('\\',')", False),
+            ("== (1, 2", False),
+            ("== (1, (2)", False),
+        )) {
+            DpqlTokenizer tokenizer(row[0]);
+            list<hash<DpqlTokenInfo>> tokens = tokenizer.getAllTokens();
+            assertEq(row[1] ? DPQL_TOK_LIST : DPQL_TOK_LPAREN, tokens[2].type, row[0]);
+        }
+    }
+
+    private oneReadingTest() {
+        # texts that are read to their end, texts whose parsing ends before their end, and a token that is not finished
+        foreach string text in (("@a == 1 && (@b in (1, 2) || @c =~ /x/i)", "", "  \n ", "@a == ",
+            "@a == 1 ) == (1, 2 'x",
+            "@a == 1 @b # ( 'x", "((@a == 1", "@a == (1, 2", "# @a", "@a == 'x", strmul("(", 300), "@a + 1 = 2 & 3")) {
+            hash<DpqlParseResult> result = DataProvider::parseDpqlExpressionWithInfo(text);
+            DpqlTokenizer tokenizer(text, DpqlParser::getOperatorWords(DataProviderGenericExpressions));
+            assertEq(tokenizer.getAllTokens(), result.tokens, sprintf("%y: tokens", text));
+            list<hash<DpqlDiagnostic>> errors = tokenizer.getErrors();
+            assertEq(errors, result.diagnostics.size() > errors.size()
+                ? extract_first(result.diagnostics, errors.size())
+                : result.diagnostics, sprintf("%y: errors", text));
+        }
+        foreach string text in ("@a == 1 && (@b in (1, 2) || @c =~ /x/i)", "@a == 1 ) == (1, 2") {
+            OneTokenizerParser parser();
+            parser.parseWithInfo(text);
+            assertTrue(parser.hasOneTokenizer(), sprintf("%y: read by one tokenizer", text));
+        }
+        # a parser can be used again
+        DpqlParser parser(DataProviderGenericExpressions);
+        parser.parseWithInfo("@a == (1");
+        assertEq(5, parser.parseWithInfo("@a == 1").tokens.size(), "the tokens are those of the last text");
+    }
+
+    #! Returns the first elements of a list
+    private static list<auto> extract_first(list<auto> l, int count) {
+        return count ? extract l, 0, count : ();
+    }
+
+    private invalidTextTest() {
+        # the first byte of a character of two bytes without the second one
+        string text = "/" + chr(0xc3) + chr(0x28);
+        DpqlTokenizer tokenizer(text);
+        assertThrows("INVALID-ENCODING", \tokenizer.next());
+        assertThrows("INVALID-ENCODING", \DataProvider::parseDpqlExpressionWithInfo(), text);
+        assertThrows("INVALID-ENCODING", \DataProvider::parseDpqlExpressionWithInfo(), "@a == 1 ) " + text, "later");
+        # a parser that could not read a text reads the next one
+        DpqlParser parser(DataProviderGenericExpressions);
+        assertThrows("INVALID-ENCODING", \parser.parseWithInfo(), text);
+        assertFalse(parser.parseWithInfo("@a == ").success);
+    }
+
+    private minusTest() {
+        # a ">" ends a value only as the end of a binary literal, whatever whitespace is after it
+        foreach list<auto> row in ((
+            ("<0a> \n -1", True),
+            ("<0a>-1", True),
+            ("1 > -1", False),
+            ("<0a> > -1", False),
+            ("<0a> \t > \n -1", False),
+        )) {
+            DpqlTokenizer tokenizer(row[0]);
+            *list<auto> minus = select tokenizer.getAllTokens(), $1.type == DPQL_TOK_OP_MINUS;
+            assertEq(row[1] ? 1 : 0, minus.lsize(), row[0]);
+        }
+    }
+
+    #! The code of a restricted Program that parses a text and compares its diagnostics with the expected ones
+    const LoopCode = "
+%modern
+%requires DataProvider
+class Seen {
+    public {
+        static bool wrong = False;
+    }
+}
+sub parse_one(string text, softlist<auto> expected) {
+    hash<DpqlParseResult> result = DataProvider::parseDpqlExpressionWithInfo(text);
+    list<auto> messages = map $1.message, result.diagnostics;
+    if (messages != expected) {
+        Seen::wrong = True;
+    }
+}
+sub parse_all(string text, softlist<auto> expected, *Queue started) {
+    while (True) {
+        parse_one(text, expected);
+        if (started) {
+            started.push(True);
+            remove started;
+        }
+    }
+}
+bool sub is_wrong() { return Seen::wrong; }
+";
+
+    #! Texts that are read in different parts of the code: groups that are not closed, literals, dates and a long chain
+    private static hash<string, string> getLimitTexts() {
+        return {
+            "groups": strmul("(", 4000),
+            "literal": "@a == (" + strmul("'x', ", 1000) + "1)",
+            "dates": "@a == 2026-10-23" + strmul(" || @a == 2026-10-23", 200),
+            "names": "@\u00e4 == 1" + strmul(" || @\u00e4\u00df == 1", 200),
+            "chain": "@a == 1" + strmul(" || @a == 1", 500),
+        };
+    }
+
+    private static list<auto> getMessages(string text) {
+        return map $1.message, DataProvider::parseDpqlExpressionWithInfo(text).diagnostics;
+    }
+
+    private Program getProgram(SandboxManager sm) {
+        Program p(PO_NEW_STYLE);
+        p.parse(LoopCode, "dpql-read-ahead");
+        sm.setEnforcementLevel(QSEL_TENANT_ISOLATION);
+        sm.setIsolationDomain("dpql-read-ahead");
+        p.setSandboxManager(sm);
+        return p;
+    }
+
+    private limitTest() {
+        hash<string, string> texts = getLimitTexts();
+        foreach string name in (keys texts) {
+            list<auto> expected = getMessages(texts{name});
+            SandboxManager sm();
+            Program p = getProgram(sm);
+            sm.setWallTimeLimit(400);
+            assertThrows("SANDBOX-TIMEOUT", \p.callFunction(), ("parse_all", texts{name}, expected),
+                name + ": wall time");
+            sm.setWallTimeLimit(0);
+            sm.setCPUTimeLimit(200);
+            assertThrows("SANDBOX-TIMEOUT", \p.callFunction(), ("parse_all", texts{name}, expected),
+                name + ": CPU time");
+            sm.setCPUTimeLimit(0);
+            Queue started();
+            Queue result();
+            background sub () {
+                try {
+                    p.callFunction("parse_all", texts{name}, expected, started);
+                    result.push("no error");
+                } catch (hash<ExceptionInfo> ex) {
+                    # also if the first text was not parsed
+                    started.push(False);
+                    result.push(ex.err);
+                }
+            }();
+            assertTrue(started.get(60s), name + ": started");
+            sm.requestInterrupt();
+            assertEq("PROGRAM-INTERRUPTED", result.get(60s), name + ": interruption");
+            sm.clearInterrupt();
+            assertFalse(p.callFunction("is_wrong"), name + ": no limit is an error of the text");
+        }
+    }
+
+    #! The memory that a text needs is not used up at once, so one parsing fails at any place, and only there
+    private memoryLimitTest() {
+        hash<string, string> texts = getLimitTexts();
+        foreach string name in (keys texts) {
+            list<auto> expected = getMessages(texts{name});
+            SandboxManager sm();
+            Program p = getProgram(sm);
+            int limited = 0;
+            int limit = 2000;
+            while (limit < MaxMemoryLimit) {
+                sm.setMemoryLimit(limit);
+                *string err;
+                try {
+                    p.callFunction("parse_one", texts{name}, expected);
+                } catch (hash<ExceptionInfo> ex) {
+                    err = ex.err;
+                }
+                sm.setMemoryLimit(0);
+                if (!err) {
+                    break;
+                }
+                if (err != "SANDBOX-MEMORY-LIMIT") {
+                    fail(sprintf("%s: %s with a limit of %d bytes", name, err, limit));
+                }
+                ++limited;
+                limit += limit / 12;
+            }
+            assertLt(MaxMemoryLimit, limit, name + ": a limit that is high enough");
+            assertGt(20, limited, name + ": limits that are too low");
+            assertFalse(p.callFunction("is_wrong"), name + ": the limit is no error of the text");
+        }
+    }
+
+    private cancelTest() {
+        hash<string, string> texts = getLimitTexts();
+        foreach string name in (keys texts) {
+            list<auto> expected = getMessages(texts{name});
+            Queue started();
+            Queue result();
+            int tid = background sub () {
+                bool wrong = False;
+                try {
+                    while (True) {
+                        if (DpqlReadAheadTest::getMessages(texts{name}) != expected) {
+                            wrong = True;
+                        }
+                        started.push(True);
+                    }
+                } catch (hash<ExceptionInfo> ex) {
+                    # a cancelled thread cannot wait for a lock
+                    background result.push((ex.err, wrong));
+                }
+            }();
+            assertTrue(started.get(60s), name + ": started");
+            cancel_thread(tid);
+            assertEq(("THREAD-CANCELLED", False), result.get(60s), name + ": cancelled while the text is read");
+        }
+    }
+}
