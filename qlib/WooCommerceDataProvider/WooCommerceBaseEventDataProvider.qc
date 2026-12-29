@@ -94,6 +94,9 @@ public class WooCommerceBaseEventDataProvider inherits WooCommerceDataProviderBa
 
     #! Called when all observers have been added to the object
     observersReady() {
+        # what the error of a registration must not have
+        list<auto> hidden = DataProvider::WebhookDelivery::getClientCredentials(rest);
+
         # Create local webhook endpoint
         webhook_info = DataProvider::DataProviderWebhook::createWebhook({
             "method": "POST",
@@ -103,7 +106,7 @@ public class WooCommerceBaseEventDataProvider inherits WooCommerceDataProviderBa
 
         # Register webhook with WooCommerce
         # kept here, as a stop at the same time removes them
-        list<auto> hidden = (webhook_info.url,);
+        push hidden, webhook_info.url;
 
         try {
             # WooCommerce decodes HTML entities in the secret before it signs: this one has none

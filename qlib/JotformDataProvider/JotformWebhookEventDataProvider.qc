@@ -99,7 +99,9 @@ public class JotformWebhookEventDataProvider inherits JotformDataProviderBase, D
         }
 
         # this one is still there if the trigger is deleted meanwhile
-        JotformFormWebhooks webhooks = getFormWebhooks();
+        JotformFormWebhooks webhooks(rest, formID, self.className(), getLogger());
+        # what the error of a registration must not have
+        list<auto> hidden = DataProvider::WebhookDelivery::getClientCredentials(rest);
 
         # Create local webhook endpoint
         hash<auto> webhook_info = DataProvider::DataProviderWebhook::createWebhook({
@@ -115,6 +117,7 @@ public class JotformWebhookEventDataProvider inherits JotformDataProviderBase, D
 
         # Register webhook with JotForm
         string url = webhook_info.url;
+        bool requested = False;
 
         try {
             *string title = getText(webhooks.getForm().title);
@@ -124,9 +127,11 @@ public class JotformWebhookEventDataProvider inherits JotformDataProviderBase, D
             }
 
             form_title = title;
+            requested = True;
             webhooks.registerWebhook(url);
         } catch (hash<ExceptionInfo> ex) {
-            DataProvider::WebhookDelivery::rethrowRegistrationError(ex, (url,), started.fail(start));
+            DataProvider::WebhookDelivery::rethrowRegistrationError(ex, hidden + url, started.fail(start),
+                requested);
         }
 
         if (!started.setRegistration(start, url)) {
@@ -265,26 +270,32 @@ public class JotformWebhookEventDataProvider inherits JotformDataProviderBase, D
         }
     }
 
-    #! Returns the object that deletes the webhook at the service
-    private JotformFormWebhooks getFormWebhooks() {
-        return new JotformFormWebhooks(rest, formID, self.className(), getLogger());
-    }
-
     #! Stops the webhook and cleans up
     /** @param last if @ref True, the trigger cannot be started again
     */
     private stopEventsIntern(bool last = False) {
-        # first of all, as deliveries can come until the webhook is deleted
-        hash<auto> stopped = state.stop(last);
+        # another thread can delete the trigger at any time: nothing is read from it once the state is empty, as only
+        # this call can delete the webhooks then
+        DataProvider::WebhookTriggerState stopping = state;
+        auto client = rest;
+        auto form = formID;
+        string owner = self.className();
+        *LoggerInterface webhook_logger = getLogger();
+
+        hash<auto> stopped = {};
+        # Delete local webhook endpoint last, and whatever happens at JotForm
+        on_exit {
+            if (stopped.webhook_info) {
+                DataProvider::DataProviderWebhook::deleteWebhook(stopped.webhook_info);
+            }
+        }
+
+        # before the deletion, as deliveries can come until the webhook is deleted
+        stopped = stopping.stop(last);
 
         # Delete webhook from JotForm first
         if (exists stopped.registration) {
-            getFormWebhooks().deleteWebhook(stopped.registration);
-        }
-
-        # Delete local webhook endpoint
-        if (stopped.webhook_info) {
-            DataProvider::DataProviderWebhook::deleteWebhook(stopped.webhook_info);
+            new JotformFormWebhooks(client, form, owner, webhook_logger).deleteWebhook(stopped.registration);
         }
     }
 
@@ -504,13 +515,18 @@ public class JotformFormWebhooks inherits Logger::LoggerWrapper {
             *string message = body.typeCode() == NT_HASH && body.message.typeCode() == NT_STRING
                 ? body.message
                 : NOTHING;
-            throw "JOTFORM-API-ERROR", message ?? "Unknown JotForm API error", {
-                "status_code": body.typeCode() == NT_HASH && body.responseCode.typeCode() == NT_INT
-                        && body.responseCode != 200
-                    ? body.responseCode
-                    : response.status_code,
-                "body": body,
-            };
+            hash<auto!> arg = {"body": body};
+            # the status in the body can be a text
+            *string status = body.typeCode() == NT_HASH && body.responseCode.typeCode() != NT_HASH
+                    && body.responseCode.typeCode() != NT_LIST
+                ? (body.responseCode.toString() =~ x/^([0-9]{3})\z/)[0]
+                : NOTHING;
+            if (status && status != "200") {
+                arg.status_code = status.toInt();
+            } else if (body.typeCode() != NT_HASH || response.status_code >= 300) {
+                arg.status_code = response.status_code;
+            }
+            throw "JOTFORM-API-ERROR", message ?? "Unknown JotForm API error", arg;
         }
         return body;
     }

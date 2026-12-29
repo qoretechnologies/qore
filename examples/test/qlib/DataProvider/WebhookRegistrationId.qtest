@@ -54,6 +54,8 @@ class ApiHandler inherits AbstractHttpRequestHandler {
         *string answer;
         #! True if a registration is refused with an answer that repeats the request
         bool refuse;
+        #! True if that answer also repeats the login of the request, as it is, decoded, and each part of it alone
+        bool repeat_login;
         #! the number of the registrations
         int registered = 0;
         #! called while a registration is processed
@@ -74,6 +76,16 @@ class ApiHandler inherits AbstractHttpRequestHandler {
         if (refuse) {
             # the values of the request are there as they are and as a part of a JSON text
             string text = body.toString();
+            if (repeat_login) {
+                string login = hdr.authorization;
+                if (*string encoded = (login =~ x/^Basic (.*)$/i)[0]) {
+                    string decoded = parse_base64_string_to_string(encoded);
+                    login += sprintf(" %s, user %s", decoded, (foldl $1 + ", password " + $2, decoded.split(":")));
+                }
+                hash<HttpResponseInfo> reply = makeReply({"message": "no access with " + login});
+                reply.code = 401;
+                return reply;
+            }
             hash<HttpResponseInfo> reply = makeReply({"message": "the service says no", "errors": (
                 {"message": text},
                 sprintf("%y", parse_json(text)),
@@ -111,6 +123,52 @@ class ApiHandler inherits AbstractHttpRequestHandler {
     }
 }
 
+#! The state of a trigger that lets the test do something once, right after a stop has emptied it
+class GatedState inherits WebhookTriggerState {
+    public {
+        *code after_stop;
+    }
+
+    hash<auto> stop(bool last = False) {
+        hash<auto> rv = WebhookTriggerState::stop(last);
+        if (*code call = remove after_stop) {
+            call(rv);
+        }
+        return rv;
+    }
+}
+
+#! A trigger whose stop can be halted before and after its state is emptied
+class GatedShipStationTrigger inherits ShipStationDataProvider::ShipStationOrderNotifyEventDataProvider {
+    public {
+        #! called once when the logger is read
+        *code on_logger;
+    }
+
+    constructor(ShipStationRestClient::ShipStationRestClientIo client, *hash<auto> options)
+            : ShipStationOrderNotifyEventDataProvider(client, options) {
+        state = new GatedState();
+    }
+
+    #! Sets what is called once right after a stop has emptied the state
+    setAfterStop(code call) {
+        cast<GatedState>(state).after_stop = call;
+    }
+
+    #! Deletes the client, as code that has it can
+    deleteClient() {
+        delete rest;
+    }
+
+    *LoggerInterface getLogger() {
+        *LoggerInterface rv = ShipStationOrderNotifyEventDataProvider::getLogger();
+        if (*code call = remove on_logger) {
+            call();
+        }
+        return rv;
+    }
+}
+
 #! A trigger can delete its webhook whatever form its ID has
 class WebhookRegistrationIdTest inherits QUnit::Test {
     private {
@@ -133,6 +191,8 @@ class WebhookRegistrationIdTest inherits QUnit::Test {
         int last = 0;
         #! the callback of the last webhook
         code callback;
+        #! the start of each credential of the clients
+        string login = "invented";
         #! called once with the next webhook that is made in the infrastructure
         *code on_create;
     }
@@ -160,12 +220,15 @@ class WebhookRegistrationIdTest inherits QUnit::Test {
             addTestCase(service + ": an answer that is no object", \otherAnswerTest(), (service,));
             addTestCase(service + ": a registration that is refused", \refusedTest(), (service,));
             addTestCase(service + ": a stop while a registration is refused", \refusedTest(), (service, True));
+            addTestCase(service + ": a service that repeats the login", \loginTest(), (service,));
         }
         addTestCase("ShipStation: a stop during the start", \stopTest());
         addTestCase("ShipStation: a stop before there is a webhook", \earlyStopTest());
         addTestCase("ShipStation: a stop and another start during the start", \restartTest());
         addTestCase("ShipStation: the infrastructure makes no webhook", \noWebhookTest());
         addTestCase("ShipStation: a trigger that is deleted during its start", \deletedTest());
+        addTestCase("ShipStation: a trigger that is deleted during its stop", \deletedDuringStopTest());
+        addTestCase("ShipStation: a deletion and a stop at any time", \deletionAndStopTest());
         addTestCase("ShipStation: a start while the trigger is deleted", \startInDestructorTest());
         addTestCase("ShipStation: a sandboxed caller and the logger of the host", \sandboxTest());
         addTestCase("ShipStation: a client that returns errors as answers", \passthruTest());
@@ -174,6 +237,7 @@ class WebhookRegistrationIdTest inherits QUnit::Test {
         addTestCase("the error of a registration", \errorTest());
         addTestCase("the reason that the service gives", \reasonTest());
         addTestCase("the forms of a value that is hidden", \maskTest());
+        addTestCase("the credentials of a client", \credentialsTest());
         set_return_value(main());
     }
 
@@ -185,36 +249,39 @@ class WebhookRegistrationIdTest inherits QUnit::Test {
         switch (service) {
             case "Customer.io":
                 return new CustomerIoDataProvider::CustomerIoEmailSentEventDataProvider(
-                    new CustomerIoRestClient::CustomerIoRestClientIo({"app_api_key": "invented", "url": url}));
+                    new CustomerIoRestClient::CustomerIoRestClientIo({"app_api_key": login + "-key", "url": url}));
             case "GitHub":
                 return new GitHubDataProvider::GitHubNewIssueDataProvider(
-                    new GitHubRestClient::GitHubRestClientIo({"token": "invented", "url": url}),
+                    new GitHubRestClient::GitHubRestClientIo({"token": login + "-key", "url": url}),
                     {"owner": "o", "repo": "r"});
             case "Instantly":
                 return new InstantlyDataProvider::InstantlyReplyReceivedEventDataProvider(
-                    new InstantlyRestClient::InstantlyRestClientIo({"apikey": "invented", "url": url}));
+                    new InstantlyRestClient::InstantlyRestClientIo({"apikey": login + "-key", "url": url}));
             case "Lemlist":
                 return new LemlistDataProvider::LemlistEmailRepliedEventDataProvider(
-                    new LemlistRestClient::LemlistRestClientIo({"apikey": "invented", "url": url}));
+                    new LemlistRestClient::LemlistRestClientIo({"apikey": login + "-key", "url": url}));
             case "Linear":
                 return new LinearDataProvider::LinearCommentEventDataProvider(
-                    new LinearRestClient::LinearRestClientIo({"token": "invented", "url": url + "/graphql"}));
+                    new LinearRestClient::LinearRestClientIo({"token": login + "-key", "url": url + "/graphql"}));
             case "ShipStation":
-                return new ShipStationDataProvider::ShipStationOrderNotifyEventDataProvider(
-                    new ShipStationRestClient::ShipStationRestClientIo({
-                        "api_key": "invented",
-                        "api_secret": "invented",
-                        "url": url,
-                    }));
+                return new ShipStationDataProvider::ShipStationOrderNotifyEventDataProvider(makeShipStationClient());
             case "WooCommerce":
                 return new WooCommerceDataProvider::WooCommerceOrderCreatedEventDataProvider(
                     new WooCommerceRestClient::WooCommerceRestClientIo({
                         "store_url": url,
-                        "consumer_key": "ck_invented",
-                        "consumer_secret": "cs_invented",
+                        "consumer_key": "ck_" + login,
+                        "consumer_secret": "cs_" + login,
                     }));
         }
         throw "TEST-ERROR", service;
+    }
+
+    private ShipStationRestClient::ShipStationRestClientIo makeShipStationClient() {
+        return new ShipStationRestClient::ShipStationRestClientIo({
+            "api_key": login + "-key",
+            "api_secret": login + "-secret",
+            "url": url,
+        });
     }
 
     idTest(string service) {
@@ -310,6 +377,60 @@ class WebhookRegistrationIdTest inherits QUnit::Test {
         assertEq(0, webhooks);
     }
 
+    #! The error has nothing of the login that the service repeats
+    loginTest(string service) {
+        login = "zq7x4711";
+        api.refuse = api.repeat_login = True;
+        on_exit {
+            login = "invented";
+            api.refuse = api.repeat_login = False;
+        }
+        DelayedObservable trigger = makeTrigger(service);
+        try {
+            trigger.observersReady();
+            fail("no exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertRegex("no access with", ex.desc);
+            string text = sprintf("%s %s %y", ex.err, ex.desc, ex.arg);
+            assertEq(-1, text.find("zq7x"), text);
+            # the encoded login: the start of the user name, of an empty one with the password, and of a WooCommerce key
+            foreach string part in (("zq7x:", ":zq7x", "ck_zq7x")) {
+                string encoded = part.toBase64();
+                assertEq(-1, text.find(encoded.substr(0, 5)), text);
+            }
+        }
+        assertEq(0, webhooks);
+    }
+
+    credentialsTest() {
+        code get = list<string> sub (hash<auto> client_options) {
+            return sort(WebhookDelivery::getClientCredentials(new RestClientIo::RestClientIo(client_options)));
+        };
+        assertEq((), get({"url": url}));
+        hash<auto> options = {"url": url, "username": "a-user", "password": "pwd"};
+        # the header has them, too; a short value can be a part of any text
+        string encoded = "a-user:pwd".toBase64();
+        assertEq(sort(("a-user", "Basic " + encoded, encoded)), get(options));
+        options = {"url": url, "headers": {
+            "Authorization": "Basic " + "some-user:a:password".toBase64(),
+            "X-Api-Key": "the-key",
+            "X-Shop": "a shop",
+        }};
+        assertEq(sort(("Basic " + "some-user:a:password".toBase64(), "some-user:a:password".toBase64(), "some-user",
+            "a:password", "the-key")), get(options));
+        # a login that is not valid in its encoding is no reason not to start
+        string invalid = binary("a-key").toString("UTF-8") + parse_hex_string("e97a").toString("UTF-8");
+        options.headers = {"X-Api-Key": invalid, "X-Auth-Token": "the-token"};
+        list<string> found = get(options);
+        assertTrue(inlist("the-token", found));
+        assertTrue(inlist(invalid, found));
+        # no login
+        options.headers = {"Authorization": "Basic ???"};
+        assertEq(("Basic ???",), get(options));
+        options.headers = {"Authorization": "Bearer  a-token"};
+        assertEq(sort(("Bearer  a-token", "a-token")), get(options));
+    }
+
     #! The stop does not know the webhook that is being registered; the start deletes it
     stopTest() {
         api.deleted = ();
@@ -400,6 +521,96 @@ class WebhookRegistrationIdTest inherits QUnit::Test {
             assertEq(refuse ? ("32",) : ("31", "32"), api.deleted);
             assertEq(0, webhooks);
         }
+    }
+
+    #! Another thread deletes the trigger while it is stopped: each webhook is deleted once, whoever has it
+    deletedDuringStopTest() {
+        # the thread that stops the trigger has the webhooks when the trigger is deleted
+        api.deleted = ();
+        api.id = 71;
+        GatedShipStationTrigger trigger(makeShipStationClient());
+        trigger.observersReady();
+        assertEq(1, webhooks);
+        *hash<auto> taken;
+        trigger.setAfterStop(sub (hash<auto> stopped) {
+            taken = stopped;
+            deleteInThread(trigger);
+        });
+        trigger.stopEvents();
+        assertEq("71", taken.registration.toString());
+        assertThrows("OBJECT-ALREADY-DELETED", sub () { trigger.stopEvents(); });
+        assertEq(("71",), api.deleted);
+        assertEq(0, webhooks);
+
+        # the trigger is deleted before that: its destructor has them, and nothing is left for the stop
+        api.deleted = ();
+        api.id = 72;
+        trigger = new GatedShipStationTrigger(makeShipStationClient());
+        trigger.observersReady();
+        trigger.on_logger = sub () {
+            deleteInThread(trigger);
+            assertEq(("72",), api.deleted);
+            assertEq(0, webhooks);
+        };
+        trigger.stopEvents();
+        assertThrows("OBJECT-ALREADY-DELETED", sub () { trigger.stopEvents(); });
+        assertEq(("72",), api.deleted);
+        assertEq(0, webhooks);
+
+        # what fails at the service does not keep the webhook of the infrastructure
+        api.id = 73;
+        trigger = new GatedShipStationTrigger(makeShipStationClient());
+        trigger.observersReady();
+        assertEq(1, webhooks);
+        trigger.deleteClient();
+        assertThrows("RUNTIME-OVERLOAD-ERROR", \trigger.stopEvents());
+        assertEq(0, webhooks);
+    }
+
+    #! Deletes the object in another thread and returns when this is done
+    private deleteInThread(object trigger) {
+        Counter done(1);
+        background sub () {
+            on_exit done.dec();
+            delete trigger;
+        }();
+        done.waitForZero();
+    }
+
+    #! In addition to the fixed orders: each webhook is deleted once in each order that happens
+    deletionAndStopTest() {
+        for (int i = 0; i < 100; ++i) {
+            api.deleted = ();
+            api.id = 1000 + i;
+            object trigger = makeTrigger("ShipStation");
+            # the variable of the thread that deletes the object has nothing any more then
+            object deleted = trigger;
+            trigger.observersReady();
+            Counter ready(2);
+            Counter done(2);
+            code run = sub (code call) {
+                on_exit done.dec();
+                ready.dec();
+                ready.waitForZero();
+                call();
+            };
+            background run(sub () {
+                try {
+                    trigger.stopEvents();
+                } catch (hash<ExceptionInfo> ex) {
+                    # the stop came too late
+                    if (ex.err != "OBJECT-ALREADY-DELETED") {
+                        rethrow;
+                    }
+                }
+            });
+            background run(sub () { delete deleted; });
+            done.waitForZero();
+            if (api.deleted != ((1000 + i).toString(),) || webhooks) {
+                fail(sprintf("round %d: %y, %d webhooks", i, api.deleted, webhooks));
+            }
+        }
+        assertEq(0, webhooks);
     }
 
     #! The deletion of a trigger stops it, also during its start
@@ -654,6 +865,34 @@ class WebhookRegistrationIdTest inherits QUnit::Test {
                 : "refused: https:\\/\\/hooks.example.invalid\\<masked>", raised.desc, form);
         }
 
+        # the service can have made the webhook if its answer is missing or an error of its own, not if it refuses it
+        hash<string, auto> lost = {
+            "HTTP-RECEIVE-ERROR": NOTHING,
+            "SOCKET-TIMEOUT": NOTHING,
+            "HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE": NOTHING,
+            "DESERIALIZATION-ERROR": NOTHING,
+            "INVALID-ENCODING": NOTHING,
+            "TEST-ERROR": {"status_code": 502},
+            "TEST-UNUSABLE": {"status_code": 200},
+            "TEST-REFUSED": {"status_code": 400},
+            "TEST-LIMIT-REFUSED": {"status_code": 429},
+            "HTTPCLIENT-CONNECT-ERROR": NOTHING,
+            "HTTP1-CONNECT-TIMEOUT": NOTHING,
+            "QUIC-CONNECT-REFUSED": NOTHING,
+            "QOREADDRINFO-GETINFO-ERROR": NOTHING,
+            "OTHER-ERROR": NOTHING,
+        };
+        foreach hash<auto> i in (lost.pairIterator()) {
+            try {
+                throw i.key, "text", i.value;
+            } catch (hash<ExceptionInfo> ex) {
+                raised = getRaised(ex);
+            }
+            assertEq(i.key, raised.err);
+            assertEq(!(i.key =~ /REFUSED|CONNECT|ADDRINFO|OTHER/),
+                raised.desc =~ /a webhook may be left at the service/, i.key + ": " + raised.desc);
+        }
+
         # the code of the error, which a service can make, too
         try {
             throw "BAD-" + Address, "text";
@@ -717,6 +956,9 @@ class WebhookRegistrationIdTest inherits QUnit::Test {
             {"body": {"errors": {"url": ("is not public", "is short"), "event": "is unknown", "n": 1, "o": {"a": "b"}}},
                 "text": "url: is not public; url: is short; event: is unknown"},
             {"body": {"errors": {"message": "bad", "url": "x"}}, "text": "bad; url: x"},
+            {"body": {"error": "invalid_token", "error_description": "it is old"}, "text": "invalid_token; it is old"},
+            {"body": {"title": "Bad Request", "detail": "no url"}, "text": "Bad Request; no url"},
+            {"body": {"errors": {"title": ("is required",)}}, "text": "is required"},
             # each text is judged alone
             {"body": {"message": "bad topic", "errors": (encode_url(Address, True), strmul("y", 5000), "why")},
                 "text": "bad topic; " + Unusable + "; why"},

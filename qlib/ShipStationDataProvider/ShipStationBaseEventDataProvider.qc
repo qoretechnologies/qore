@@ -41,6 +41,12 @@ public namespace ShipStationDataProvider {
     A delivery can stand for many orders or shipments, for example after an import: there is one event for each of
     them, in the order of the list, for all pages of the list up to a limit of 5,000 orders or shipments and 40
     pages; what is not read is logged as an error.
+
+    The events are raised one after the other in the thread of the delivery, and ShipStation gets its answer when all
+    of them have been processed, so it can stop waiting for the answer to a large import although there is no error.
+    Reading a page can wait up to 75 seconds if ShipStation's limit for requests is reached.
+    ShipStation gets an error only if no event of the delivery could be processed; an event that fails among others is
+    logged and not sent again, as ShipStation could only repeat the whole delivery with the events that were processed.
 */
 public class ShipStationBaseEventDataProvider inherits ShipStationDataProviderBase, DataProvider::DelayedObservable {
     public {
@@ -145,6 +151,8 @@ public class ShipStationBaseEventDataProvider inherits ShipStationDataProviderBa
 
         # this one is still there if the trigger is deleted meanwhile
         ShipStationWebhooks webhooks(rest, getLogger());
+        # what the error of a registration must not have
+        list<auto> hidden = DataProvider::WebhookDelivery::getClientCredentials(rest);
 
         # Create local webhook endpoint
         hash<auto> webhook_info = DataProvider::DataProviderWebhook::createWebhook({
@@ -174,7 +182,7 @@ public class ShipStationBaseEventDataProvider inherits ShipStationDataProviderBa
 
             webhook_id = webhooks.registerWebhook(body);
         } catch (hash<ExceptionInfo> ex) {
-            DataProvider::WebhookDelivery::rethrowRegistrationError(ex, (webhook_info.url,), started.fail(start));
+            DataProvider::WebhookDelivery::rethrowRegistrationError(ex, hidden + webhook_info.url, started.fail(start));
         }
 
         if (!started.setRegistration(start, webhook_id)) {
@@ -217,17 +225,26 @@ public class ShipStationBaseEventDataProvider inherits ShipStationDataProviderBa
     /** @param last if @ref True, the trigger cannot be started again
     */
     private stopEventsIntern(bool last = False) {
-        # first of all, as deliveries can come until the webhook is deleted
-        hash<auto> stopped = state.stop(last);
+        # another thread can delete the trigger at any time: nothing is read from it once the state is empty, as only
+        # this call can delete the webhooks then
+        DataProvider::WebhookTriggerState stopping = state;
+        auto client = rest;
+        *LoggerInterface webhook_logger = getLogger();
+
+        hash<auto> stopped = {};
+        # Delete local webhook endpoint last, and whatever happens at ShipStation
+        on_exit {
+            if (stopped.webhook_info) {
+                DataProvider::DataProviderWebhook::deleteWebhook(stopped.webhook_info);
+            }
+        }
+
+        # before the deletion, as deliveries can come until the webhook is deleted
+        stopped = stopping.stop(last);
 
         # Delete webhook from ShipStation first
         if (exists stopped.registration) {
-            new ShipStationWebhooks(rest, getLogger()).deleteWebhook(stopped.registration);
-        }
-
-        # Delete local webhook endpoint
-        if (stopped.webhook_info) {
-            DataProvider::DataProviderWebhook::deleteWebhook(stopped.webhook_info);
+            new ShipStationWebhooks(client, webhook_logger).deleteWebhook(stopped.registration);
         }
     }
 
@@ -280,6 +297,7 @@ public class ShipStationBaseEventDataProvider inherits ShipStationDataProviderBa
 
         # one event for each order or shipment
         int other_store = 0;
+        int processed = 0;
         int failed = 0;
         # the first errors of events that could not be processed
         list<hash<ExceptionInfo>> errors();
@@ -299,11 +317,15 @@ public class ShipStationBaseEventDataProvider inherits ShipStationDataProviderBa
                     "resource_url": payload.resource_url,
                     "resource_type": getWebhookEventType(),
                 } + getEventSpecificFields(record));
+                ++processed;
             } catch (hash<ExceptionInfo> ex) {
-                if (ex.err != "OBSERVER-NOTIFICATION-ERROR") {
+                # no other event after an observer whose thread or Program is stopped
+                if (ex.err != "OBSERVER-NOTIFICATION-ERROR"
+                    || (ex.arg.typeCode() == NT_LIST
+                        && (select ex.arg, $1.err == "THREAD-CANCELLED" || $1.err == "PROGRAM-INTERRUPTED"))) {
                     rethrow;
                 }
-                # an event that cannot be processed does not stop the others; the caller gets the error at the end
+                # an event that cannot be processed does not stop the others
                 if (++failed <= MaxErrors) {
                     push errors, ex;
                 }
@@ -313,7 +335,14 @@ public class ShipStationBaseEventDataProvider inherits ShipStationDataProviderBa
             log(LoggerLevel::ERROR, "handleWebhookEvent: dropping %d of the %d %s of a delivery for %s events: they "
                 "are not of the store of the trigger", other_store, records.size(), resource, event_type);
         }
-        if (failed) {
+        if (failed && processed) {
+            # the error of the first observer
+            auto error = errors[0].arg.typeCode() == NT_LIST && errors[0].arg ? errors[0].arg[0] : errors[0];
+            # an error would make ShipStation send the delivery again, with the events that were processed
+            log(LoggerLevel::ERROR, "handleWebhookEvent: %d of the %d %s of a delivery had a %s event that could not "
+                "be processed; they are not sent again; the first error: %s", failed, records.size(), resource,
+                event_type, log_get_masked_exception_code(error));
+        } else if (failed) {
             throw "OBSERVER-NOTIFICATION-ERROR", sprintf("%d of the %d %s of a delivery had an event that could not be "
                 "processed; the first error: %s", failed, records.size(), resource, errors[0].desc), errors;
         }
@@ -336,6 +365,8 @@ public class ShipStationBaseEventDataProvider inherits ShipStationDataProviderBa
         int count = 0;
         # the number that ShipStation has for the list
         int total = 0;
+        # the entries whose dates cannot be read on this host
+        int unread = 0;
         list<auto> records();
         # a list that changes while it is read can have an order or shipment twice
         hash<string, bool> seen();
@@ -382,7 +413,28 @@ public class ShipStationBaseEventDataProvider inherits ShipStationDataProviderBa
                     seen{id} = True;
                 }
                 ++count;
-                records += record;
+                try {
+                    # one by one, as a date that cannot be read is no reason to drop the others
+                    records += ShipStationDateType::convertReply(record);
+                } catch (hash<ExceptionInfo> ex) {
+                    if (ex.err == "THREAD-CANCELLED" || ex.err == "PROGRAM-INTERRUPTED") {
+                        rethrow;
+                    }
+                    if (ex.err != "TYPE-VALUE-ERROR") {
+                        # such as TZINFO-ERROR, if the host has no data for ShipStation's time zone
+                        if (++unread == 1) {
+                            log(LoggerLevel::ERROR, "readRecords: the dates of the %s of a delivery cannot be read on "
+                                "this host: %s; the %s with such dates have no %s event", resource,
+                                log_get_masked_exception_summary(ex), resource, event_type);
+                        }
+                        continue;
+                    }
+                    # the error starts with the name of the field, which is one of those known here
+                    log(LoggerLevel::ERROR, "readRecords: page %d of the %s of a delivery has an entry (%s %s) whose "
+                        "field %s is no date; it has no %s event", page, resource, id_key,
+                        id.typeCode() == NT_INT ? id.toString() : "unknown",
+                        (log_get_masked_exception_desc(ex) =~ x/^field "(\w+)"/)[0] ?? "?", event_type);
+                }
             }
 
             # without the number of pages, a full page can have another one after it
@@ -516,7 +568,8 @@ public class ShipStationBaseEventDataProvider inherits ShipStationDataProviderBa
             throw "SHIPSTATION-WEBHOOK-ERROR", sprintf("the answer has the HTTP status %d", status),
                 {"status_code": status};
         }
-        auto reply = ShipStationDateType::convertReply(response.body);
+        # the dates are texts here
+        auto reply = response.body;
         if (reply.typeCode() != NT_HASH) {
             throw "SHIPSTATION-WEBHOOK-ERROR", sprintf("the answer is not a JSON object (type %y)", reply.type());
         }

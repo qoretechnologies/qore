@@ -64,6 +64,9 @@ public class CustomerIoBaseEventDataProvider inherits CustomerIoDataProviderBase
 
     #! Called when all observers have been added to the object
     observersReady() {
+        # what the error of a registration must not have
+        list<auto> hidden = DataProvider::WebhookDelivery::getClientCredentials(rest);
+
         # Create local webhook endpoint
         webhook_info = DataProvider::DataProviderWebhook::createWebhook({
             "method": "POST",
@@ -72,7 +75,7 @@ public class CustomerIoBaseEventDataProvider inherits CustomerIoDataProviderBase
 
         # Register reporting webhook with Customer.io
         # kept here, as a stop at the same time removes them
-        list<auto> hidden = (webhook_info.url,);
+        push hidden, webhook_info.url;
 
         try {
             hash<auto> body = {

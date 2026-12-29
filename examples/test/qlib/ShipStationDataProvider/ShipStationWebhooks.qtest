@@ -9,6 +9,7 @@
 %requires DataProvider
 %requires HttpServer
 %requires HttpServerUtil
+%requires FsUtil
 %requires ShipStationRestClient
 %requires ShipStationDataProvider
 %requires Logger
@@ -176,6 +177,8 @@ class ShipStationWebhooksTest inherits QUnit::Test {
         }, sub (hash<auto> info) {
             remove webhook.config;
         });
+        # the first case, as a time zone that was read is kept
+        addTestCase("a host without the data of ShipStation's time zone", \noZoneDataTest());
         foreach string key in (keys Triggers) {
             addTestCase(key + ": the resource of a delivery is read", \readTest(), (key,));
             addTestCase(key + ": any other address is refused", \refusedTest(), (key,));
@@ -189,6 +192,8 @@ class ShipStationWebhooksTest inherits QUnit::Test {
             addTestCase(key + ": the limit of the pages", \pageLimitTest(), (key,));
             addTestCase(key + ": the limit of the orders or shipments", \recordLimitTest(), (key,));
             addTestCase(key + ": an event that is not processed", \observerErrorTest(), (key,));
+            addTestCase(key + ": an observer whose thread is stopped", \observerStopTest(), (key,));
+            addTestCase(key + ": a date that cannot be read", \badDateTest(), (key,));
             addTestCase(key + ": a thread that is cancelled", \cancelTest(), (key,));
             addTestCase(key + ": a trigger that is stopped", \stopTest(), (key,));
         }
@@ -730,10 +735,20 @@ class ShipStationWebhooksTest inherits QUnit::Test {
             int page = getPage(path);
             return getAnswer((page * 10, page * 10 + 1), page, 2, 4);
         };
+        # one event among others: ShipStation must not send the others again
         observer.refused = 11;
-        assertThrows("OBSERVER-NOTIFICATION-ERROR", "1 of the 4 " + resource + ".*this event is not processed",
-            webhook.config.callback, ({"resource_url": "https://ssapi.shipstation.com/" + resource},));
+        string text = deliverForText("?importBatch=note-4711");
         assertEq((10, 11, 20, 21), getIds());
+        assertRegex("1 of the 4 " + resource + " of a delivery had a .* event that could not be processed; they are "
+            "not sent again; the first error: TEST-ERROR", text);
+        assertEq(-1, text.find("4711"), text);
+
+        # the only one that has an event: ShipStation can send the delivery again
+        observer.events = ();
+        api.answer = hash<auto> sub (string path) { return getAnswer((11,), 1, 1, 1); };
+        assertThrows("OBSERVER-NOTIFICATION-ERROR", "1 of the 1 " + resource + ".*this event is not processed",
+            webhook.config.callback, ({"resource_url": "https://ssapi.shipstation.com/" + resource},));
+        assertEq((11,), getIds());
 
         # the exception has only the first errors
         observer.events = ();
@@ -747,6 +762,75 @@ class ShipStationWebhooksTest inherits QUnit::Test {
             assertEq(10, ex.arg.size());
         }
         assertEq(range(1, 13), getIds());
+    }
+
+    #! An order whose dates have no offset has no event on a host without the data of ShipStation's time zone
+    noZoneDataTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING || PlatformOS == "Windows") {
+            testSkip("dbg_tz_set_zoneinfo_root() is not available");
+        }
+        TmpDir empty("shipstation-webhooks-no-zone-");
+        call_function("dbg_tz_set_zoneinfo_root", empty.path);
+        on_exit call_function("dbg_tz_set_zoneinfo_root", NOTHING);
+        startTrigger("ORDER_NOTIFY");
+        on_exit provider.stopEvents();
+        api.answer = hash<auto> sub (string path) {
+            return getAnswer(({"orderId": 1, "orderDate": "2026-12-29T03:00:00.0000000"},
+                {"orderId": 2, "orderDate": "2026-12-29T03:00:00.0000000"},
+                {"orderId": 3, "orderDate": "2026-12-29T03:00:00Z"}), 1, 1, 3);
+        };
+        startCount();
+        string text = deliverForText("?importBatch=1");
+        assertEq((3,), getIds(), text);
+        assertEq(1, text.split("TZINFO-ERROR").size() - 1, text);
+    }
+
+    #! No other event is raised after an observer whose thread or Program is stopped
+    observerStopTest(string type) {
+        startTrigger(type);
+        on_exit provider.stopEvents();
+        api.answer = hash<auto> sub (string path) { return getAnswer((1, 2, 3), 1, 1, 3); };
+        foreach string err in (("THREAD-CANCELLED", "PROGRAM-INTERRUPTED")) {
+            observer.events = ();
+            # the second event
+            observer.action = sub () {
+                observer.action = sub () { throw err, "stopped"; };
+            };
+            assertThrows("OBSERVER-NOTIFICATION-ERROR", err + ": stopped", webhook.config.callback,
+                ({"resource_url": "https://ssapi.shipstation.com/" + resource},));
+            assertEq((1, 2), getIds());
+        }
+    }
+
+    #! An order or shipment with a date that cannot be read does not stop the others
+    badDateTest(string type) {
+        startTrigger(type);
+        on_exit provider.stopEvents();
+        string key = resource == "orders" ? "orderId" : "shipmentId";
+        foreach string value in (("", "note-4711")) {
+            startCount();
+            api.answer = auto sub (string path) {
+                int page = getPage(path);
+                return getAnswer(page == 1
+                    ? ({key: 1, "createDate": "2026-12-29T03:00:00.0000000"}, {key: 2, "createDate": value}, 3)
+                    : (4,), page, 2, 4);
+            };
+            string text = deliverForText("?importBatch=1");
+            assertEq((1, 3, 4), getIds(), text);
+            assertRegex("page 1 of the " + resource + " of a delivery has an entry \\(" + key + " 2\\) whose field "
+                "createDate is no date", text);
+            assertEq(-1, text.find("4711"), text);
+            # it is there, so none is missing
+            assertEq(-1, text.find("gave only"), text);
+        }
+        # the other dates are dates in the event
+        string date_key = resource == "orders" ? "orderDate" : "createDate";
+        api.answer = hash<auto> sub (string path) {
+            return getAnswer(({key: 1, date_key: "2026-12-29T03:00:00.0000000"},), 1, 1, 1);
+        };
+        startCount();
+        deliver("https://ssapi.shipstation.com/" + resource);
+        assertEq(NT_DATE, observer.events[0]{date_key}.typeCode(), sprintf("%y", observer.events[0]));
     }
 
     #! The caller gets the cancellation, so that ShipStation is not told that the delivery was processed

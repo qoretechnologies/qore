@@ -224,13 +224,15 @@ public class GitHubBaseEventDataProvider inherits AbstractDataProvider, DataProv
             throw "GITHUB-EVENT-ERROR", sprintf("cannot register a webhook for %y: no REST client is "
                 "available", getEventId());
         }
+        # what the error of a registration must not have
+        list<auto> hidden = DataProvider::WebhookDelivery::getClientCredentials(rest);
         webhook_info = DataProvider::DataProviderWebhook::createWebhook({
             "method": "POST",
             "callback": \handleWebhookEvent(),
             "signature_headers": (SignatureHeader, EventHeader, DeliveryHeader),
         });
         # kept here, as a stop at the same time removes them
-        list<auto> hidden = (webhook_info.url,);
+        push hidden, webhook_info.url;
 
         try {
             webhook_secret = get_random_bytes(SecretBytes).toHex();

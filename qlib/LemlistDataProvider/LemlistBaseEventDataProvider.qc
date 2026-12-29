@@ -99,6 +99,9 @@ public class LemlistBaseEventDataProvider inherits LemlistDataProviderBase, Data
 
     #! Called when all observers have been added to the object
     observersReady() {
+        # what the error of a registration must not have
+        list<auto> hidden = DataProvider::WebhookDelivery::getClientCredentials(rest);
+
         # Create local webhook endpoint
         webhook_info = DataProvider::DataProviderWebhook::createWebhook({
             "method": "POST",
@@ -107,7 +110,7 @@ public class LemlistBaseEventDataProvider inherits LemlistDataProviderBase, Data
 
         # Register webhook with Lemlist
         # kept here, as a stop at the same time removes them
-        list<auto> hidden = (webhook_info.url,);
+        push hidden, webhook_info.url;
 
         try {
             webhook_secret = DataProvider::WebhookDelivery::makeSecret();

@@ -177,6 +177,51 @@ class MemoryAppender inherits Logger::LoggerAppenderWithLayout {
     }
 }
 
+#! The state of a trigger that lets the test do something once, right after a stop has emptied it
+class GatedState inherits WebhookTriggerState {
+    public {
+        *code after_stop;
+    }
+
+    hash<auto> stop(bool last = False) {
+        hash<auto> rv = WebhookTriggerState::stop(last);
+        if (*code call = remove after_stop) {
+            call(rv);
+        }
+        return rv;
+    }
+}
+
+#! A trigger whose stop can be halted before and after its state is emptied
+class GatedJotformTrigger inherits JotformSubmissionEventDataProvider {
+    public {
+        #! called once when the logger is read
+        *code on_logger;
+    }
+
+    constructor(JotformRestClientIo client, *hash<auto> options) : JotformSubmissionEventDataProvider(client, options) {
+        state = new GatedState();
+    }
+
+    #! Sets what is called once right after a stop has emptied the state
+    setAfterStop(code call) {
+        cast<GatedState>(state).after_stop = call;
+    }
+
+    #! Deletes the client, as code that has it can
+    deleteClient() {
+        delete rest;
+    }
+
+    *LoggerInterface getLogger() {
+        *LoggerInterface rv = JotformSubmissionEventDataProvider::getLogger();
+        if (*code call = remove on_logger) {
+            call();
+        }
+        return rv;
+    }
+}
+
 #! The triggers of forms: the registration of the webhook, and what is taken from a delivery
 class JotformWebhooksTest inherits QUnit::Test {
     public {
@@ -240,6 +285,9 @@ class JotformWebhooksTest inherits QUnit::Test {
         addTestCase("a trigger that is stopped or deleted before there is a webhook", \earlyStopTest());
         addTestCase("a trigger that is stopped and started again during its start", \restartTest());
         addTestCase("a trigger that is deleted during its start", \deletedTest());
+        addTestCase("a trigger that is deleted during its stop", \deletedDuringStopTest());
+        addTestCase("a deletion and a stop at any time", \deletionAndStopTest());
+        addTestCase("a service that repeats the API key", \loginTest());
         addTestCase("a start while the trigger is deleted", \startInDestructorTest());
         addTestCase("a sandboxed caller and the logger of the host", \sandboxTest());
         addTestCase("a client that returns errors as answers", \passthruTest());
@@ -506,7 +554,7 @@ class JotformWebhooksTest inherits QUnit::Test {
             }, event{"paymentType", "paymentAmount", "paymentCurrency", "paymentStatus", "transactionID"});
         }
         # the event has the type that the action declares
-        AbstractDataProviderType type = provider.getEventTypes(){name}.type;
+        AbstractDataProviderType type = cast<AbstractDataProvider>(provider).getEventTypes(){name}.type;
         assertEq(event.submissionID, type.acceptsValue(event).submissionID);
 
         # the other name of the field
@@ -784,6 +832,116 @@ class JotformWebhooksTest inherits QUnit::Test {
         assertEq((OtherAddress,), api.hooks);
     }
 
+    private GatedJotformTrigger startGated() {
+        api.hooks = (OtherAddress,);
+        deleted = ();
+        GatedJotformTrigger rv(new JotformRestClientIo({"apikey": "invented-key", "url": api_url}), {"formID": Form});
+        rv.observersReady();
+        assertEq((OtherAddress, Address), api.hooks);
+        assertTrue(exists webhook.config);
+        return rv;
+    }
+
+    #! Another thread deletes the trigger while it is stopped: each webhook is deleted once, whoever has it
+    deletedDuringStopTest() {
+        # the thread that stops the trigger has the webhooks when the trigger is deleted
+        GatedJotformTrigger trigger = startGated();
+        *hash<auto> taken;
+        trigger.setAfterStop(sub (hash<auto> stopped) {
+            taken = stopped;
+            deleteInThread(trigger);
+        });
+        trigger.stopEvents();
+        assertEq(Address, taken.registration);
+        assertThrows("OBJECT-ALREADY-DELETED", sub () { trigger.stopEvents(); });
+        assertEq((OtherAddress,), api.hooks);
+        assertEq((Address,), deleted);
+        assertNothing(webhook.config);
+
+        # the trigger is deleted before that: its destructor has them, and nothing is left for the stop
+        trigger = startGated();
+        trigger.on_logger = sub () {
+            deleteInThread(trigger);
+            assertEq((OtherAddress,), api.hooks);
+            assertEq((Address,), deleted);
+        };
+        trigger.stopEvents();
+        assertThrows("OBJECT-ALREADY-DELETED", sub () { trigger.stopEvents(); });
+        assertEq((OtherAddress,), api.hooks);
+        assertEq((Address,), deleted);
+
+        # what fails at the service does not keep the webhook of the infrastructure
+        trigger = startGated();
+        trigger.deleteClient();
+        assertThrows("RUNTIME-OVERLOAD-ERROR", \trigger.stopEvents());
+        assertEq((Address,), deleted);
+        assertNothing(webhook.config);
+    }
+
+    #! Deletes the object in another thread and returns when this is done
+    private deleteInThread(object trigger) {
+        Counter done(1);
+        background sub () {
+            on_exit done.dec();
+            delete trigger;
+        }();
+        done.waitForZero();
+    }
+
+    #! In addition to the fixed orders: each webhook is deleted once in each order that happens
+    deletionAndStopTest() {
+        for (int i = 0; i < 100; ++i) {
+            object trigger = startGated();
+            # the variable of the thread that deletes the object has nothing any more then
+            object other = trigger;
+            Counter ready(2);
+            Counter done(2);
+            code run = sub (code call) {
+                on_exit done.dec();
+                ready.dec();
+                ready.waitForZero();
+                call();
+            };
+            background run(sub () {
+                try {
+                    trigger.stopEvents();
+                } catch (hash<ExceptionInfo> ex) {
+                    # the stop came too late
+                    if (ex.err != "OBJECT-ALREADY-DELETED") {
+                        rethrow;
+                    }
+                }
+            });
+            background run(sub () { delete other; });
+            done.waitForZero();
+            if (api.hooks != (OtherAddress,) || deleted != (Address,)) {
+                fail(sprintf("round %d: %y, %y", i, api.hooks, deleted));
+            }
+        }
+    }
+
+    #! The error has nothing of the API key that the service repeats
+    loginTest() {
+        api.hooks = (OtherAddress,);
+        JotformSubmissionEventDataProvider trigger(new JotformRestClientIo({"apikey": "zq7x4711-key", "url": api_url}),
+            {"formID": Form});
+        api.on_register = hash<HttpResponseInfo> sub () {
+            hash<HttpResponseInfo> reply = api.makeReply(401, "no access with zq7x4711-key");
+            reply.code = 401;
+            return reply;
+        };
+        try {
+            trigger.observersReady();
+            fail("no exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertRegex("no access with", ex.desc);
+            string text = sprintf("%s %s %y", ex.err, ex.desc, ex.arg);
+            assertEq(-1, text.find("zq7x"), text);
+        }
+        assertEq((OtherAddress,), api.hooks);
+        assertNothing(webhook.config);
+    }
+
     #! A sandboxed caller can start and stop a trigger that has the logger of the host
     sandboxTest() {
         foreach *bool tenant in ((NOTHING, False, True)) {
@@ -859,8 +1017,47 @@ class JotformWebhooksTest inherits QUnit::Test {
         } catch (hash<ExceptionInfo> ex) {
             assertEq("JOTFORM-API-ERROR", ex.err);
             assertEq(401, ex.arg.status_code);
+            assertEq(-1, ex.desc.find("may be left"), ex.desc);
         }
         assertNothing(webhook.config);
+        # an answer that is not one of the API can come after JotForm made the webhook
+        api.on_register = hash<HttpResponseInfo> sub () {
+            return <HttpResponseInfo>{"code": 200, "hdr": {"Content-Type": MimeTypeJson}, "body": "[1]"};
+        };
+        try {
+            provider.observersReady();
+            fail("no exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertRegex("a webhook may be left at the service", ex.desc);
+        }
+        assertNothing(webhook.config);
+        # there is no webhook before JotForm was asked for one
+        api.on_form = hash<HttpResponseInfo> sub () {
+            return <HttpResponseInfo>{"code": 502, "hdr": {"Content-Type": MimeTypeJson}, "body": "{}"};
+        };
+        try {
+            provider.observersReady();
+            fail("no exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq(502, ex.arg.status_code);
+            assertEq(-1, ex.desc.find("may be left"), ex.desc);
+        }
+        assertNothing(webhook.config);
+        # the status is a text, or none
+        hash<string, *int> texts = {"401": 401, "no status": NOTHING};
+        foreach hash<auto> i in (texts.pairIterator()) {
+            api.on_register = hash<HttpResponseInfo> sub () {
+                return getReply({"responseCode": i.key, "message": "not allowed here"});
+            };
+            try {
+                provider.observersReady();
+                fail("no exception");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("JOTFORM-API-ERROR", ex.err);
+                assertEq(i.value, ex.arg.status_code);
+            }
+            assertNothing(webhook.config);
+        }
 
         # the title is not needed for the webhook
         foreach auto content in ((), "", "text", NOTHING) {

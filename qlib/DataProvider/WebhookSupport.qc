@@ -392,6 +392,8 @@ observersReady() {
         # started already
         return;
     }
+    # the service can repeat them in its error
+    list<auto> credentials = WebhookDelivery::getClientCredentials(rest);
     hash<auto> info;
     try {
         # the callback drops a delivery if isCurrent(start) is False: it came for an earlier webhook, or too late
@@ -412,11 +414,30 @@ observersReady() {
     try {
         id = register(info.url);
     } catch (hash<ExceptionInfo> ex) {
-        WebhookDelivery::rethrowRegistrationError(ex, (info.url,), state.fail(start));
+        WebhookDelivery::rethrowRegistrationError(ex, credentials + info.url, state.fail(start));
     }
     if (!state.setRegistration(start, id)) {
         # stopped meanwhile: the stop could not know the ID
         unregister(id);
+    }
+}
+
+# also called by the destructor, with True
+private stopTrigger(bool last = False) {
+    # everything that is needed later is read first: another thread can delete the trigger at any time, and only the
+    # caller of stop() can delete the webhooks then
+    WebhookTriggerState stopping = state;
+    auto client = rest;
+    hash<auto> stopped = {};
+    # done last, and whatever the service does
+    on_exit {
+        if (stopped.webhook_info) {
+            DataProviderWebhook::deleteWebhook(stopped.webhook_info);
+        }
+    }
+    stopped = stopping.stop(last);
+    if (exists stopped.registration) {
+        OrderWebhooks::unregister(client, stopped.registration);
     }
 }
     @endcode
@@ -504,7 +525,9 @@ public class WebhookTriggerState {
     /** @param last @ref True in a destructor: the trigger cannot be started again
 
         @return what the caller must delete: \c registration, the webhook at the service, and \c webhook_info, the one
-        of the infrastructure, each only if there is one
+        of the infrastructure, each only if there is one; nothing else has them any more, so nothing that can fail, such
+        as reading a member of the trigger, which another thread can delete, may come before the caller deletes them,
+        and an error of the service must not keep the one of the infrastructure
     */
     synchronized hash<auto> stop(bool last = False) {
         started = False;
@@ -576,6 +599,9 @@ public class WebhookDelivery {
         #! The number of characters of a run of a value without a digit, which can be words, that a text must not have
         const WordRunLength = 16;
 
+        #! The smallest number of characters of a credential of a client that is hidden
+        const MinCredentialLength = 4;
+
         #! How often a text can be encoded; one that is encoded more often is not used
         const MaxDecodings = 6;
     }
@@ -631,8 +657,10 @@ webhook_id = WebhookDelivery::getRegistrationId(rest.restPost("webhooks", body).
     #! Raises the exception of a registration that failed again, without the address and the secret of the webhook
     /** The \c arg value of the exception of a REST client has the body of the request and the answer of the service,
         which can repeat it.  The new exception has only the status of the answer there, and the description has the
-        reason that the service gives in \c message, \c error, \c errors or \c detail of its answer, cut to 300
-        characters.  The webhook is deleted before the texts of the service are used.
+        reason that the service gives in \c message, \c error, \c error_description, \c errors, \c title or \c detail
+        of its answer, cut to 300 characters.  If the service can have made the webhook all the same, as its answer is
+        missing, cannot be used or is an error of the service itself, the description says that a webhook may be left
+        there.  The webhook of the infrastructure is deleted before the texts of the service are used.
 
         @par Example:
         @code{.py}
@@ -655,6 +683,8 @@ webhook_id = WebhookDelivery::getRegistrationId(rest.restPost("webhooks", body).
 
         @param webhook_info the webhook that was made for the registration, if it must be deleted; if that fails, the
         description says so
+        @param requested @ref False if the error was raised before the service was asked to make the webhook, so that
+        none can be left there
 
         @throw ex.err the exception with the description and with the keys \c status and \c status_code of the
         \c arg value, if they are integers there, and \c status_message, if it is a string
@@ -663,7 +693,8 @@ webhook_id = WebhookDelivery::getRegistrationId(rest.restPost("webhooks", body).
 
         @since %DataProvider 3.71
     */
-    static rethrowRegistrationError(hash<ExceptionInfo> ex, list<auto> values, *hash<auto> webhook_info) {
+    static rethrowRegistrationError(hash<ExceptionInfo> ex, list<auto> values, *hash<auto> webhook_info,
+            bool requested = True) {
         # first of all, as nothing in the texts of the service can prevent it then
         *hash<ExceptionInfo> ex0;
         if (webhook_info) {
@@ -682,6 +713,9 @@ webhook_id = WebhookDelivery::getRegistrationId(rest.restPost("webhooks", body).
             # the error of the registration is the one to report
             desc += sprintf("; in addition, the webhook could not be deleted: %s: %s",
                 WebhookDelivery::maskValues(ex0.err, values), WebhookDelivery::maskValues(ex0.desc, values));
+        }
+        if (requested && WebhookDelivery::canBeRegistered(ex)) {
+            desc += "; a webhook may be left at the service: delete it in its settings if it is there";
         }
         # the argument can be a hash with a declared type that does not have the keys, and the service can have made it
         hash<auto!> arg = {};
@@ -702,6 +736,72 @@ webhook_id = WebhookDelivery::getRegistrationId(rest.restPost("webhooks", body).
         throw err == ex.err ? err : "WEBHOOK-REGISTRATION-ERROR", desc, arg ? arg : NOTHING;
     }
 
+    #! Returns True if a registration that raised an error can have made a webhook at the service all the same
+    private static bool canBeRegistered(hash<ExceptionInfo> ex) {
+        if (ex.arg.typeCode() == NT_HASH && ex.arg.hasKey("status_code") && ex.arg.status_code.typeCode() == NT_INT) {
+            int status = ex.arg.status_code;
+            # an answer that cannot be used, or an error of the service itself; every other status is a refusal
+            return (status >= 200 && status < 300) || status == 408 || status >= 500;
+        }
+        # there was no connection, so no request
+        if (ex.err =~ /^QOREADDRINFO-|-CONNECT-(ERROR|TIMEOUT|REFUSED|UNSUPPORTED)$/) {
+            return False;
+        }
+        # the answer is missing, or cannot be read
+        return WebhookDelivery::isTemporaryError(ex)
+            || ex.err =~ /^(DESERIALIZATION-ERROR|INVALID-ENCODING|.*-TOO-LARGE)$/;
+    }
+
+    #! Returns the credentials that a REST client sends with its requests, for rethrowRegistrationError()
+    /** A service can repeat them in its error.
+
+        @param client the REST client, such as a @ref RestClientIo::RestClientIo "RestClientIo" object
+
+        @return the user name, the password and the token of the client, and the values of its default headers that have
+        credentials, each also without the name of its method, such as \c "Bearer", and the user name and the password
+        in a \c "Basic" value; values of less than four bytes are left out, as they can be parts of any text, and so are
+        the parts of a value that is not valid in its encoding
+
+        @since %DataProvider 3.71
+    */
+    static list<string> getClientCredentials(object client) {
+        hash<string, bool> rv = {};
+        code add = sub (auto value) {
+            if (value.typeCode() == NT_STRING && value.size() >= MinCredentialLength) {
+                rv{value} = True;
+            }
+        };
+        map add($1), (client.getOAuth2Options(){"username", "password", "token"}).iterator();
+        foreach hash<auto> i in (client.getDefaultHeaders().pairIterator()) {
+            if (!Qore::HttpCredentialHeaders{i.key.lwr()}
+                && !regex(i.key, Qore::HttpCredentialHeaderPattern, RE_Caseless)) {
+                continue;
+            }
+            foreach auto value in (i.value) {
+                add(value);
+                try {
+                    *list<*string> parts = value.typeCode() == NT_STRING
+                        ? (value =~ x/^\s*([^\s]+)\s+([^\s].*?)\s*$/)
+                        : NOTHING;
+                    if (!parts) {
+                        continue;
+                    }
+                    add(parts[1]);
+                    if (parts[0].lwr() == "basic") {
+                        *list<*string> login = (parse_base64_string_to_string(parts[1]) =~ x/^([^:]*):(.*)$/s);
+                        map add($1), login;
+                    }
+                } catch (hash<ExceptionInfo> ex) {
+                    if (WebhookDelivery::isStop(ex)) {
+                        rethrow;
+                    }
+                    # the value is not valid in its encoding, or no login
+                }
+            }
+        }
+        return keys rv;
+    }
+
     #! Returns @ref True if a request that failed can succeed when it is made again later
     /** Some services send only the number of a record, which the callback then reads.  If this fails for a moment, the
         callback raises an error, so that the service gets no success for the delivery and can send it again; an error
@@ -719,6 +819,10 @@ try {
     }
     order = response.body;
 } catch (hash<ExceptionInfo> ex) {
+    # the end of the thread is no error of the service
+    if (ex.err == "THREAD-CANCELLED" || ex.err == "PROGRAM-INTERRUPTED") {
+        rethrow;
+    }
     if (WebhookDelivery::isTemporaryError(ex)) {
         throw "ORDER-WEBHOOK-ERROR", "the order of a delivery could not be read; the service can send it again";
     }
@@ -976,7 +1080,7 @@ try {
             case NT_HASH:
                 if (level < MaxReasonLevels) {
                     foreach string key in (keys value) {
-                        if (key =~ /^(message|errors?|detail)$/i) {
+                        if (key =~ /^(message|errors?|error_description|title|detail)$/i) {
                             WebhookDelivery::addErrorTexts(value{key}, \texts, level + 1);
                             # an error for each field of the request, with the name of the field as the key
                             if (key =~ /^errors$/i && value{key}.typeCode() == NT_HASH) {
@@ -993,7 +1097,7 @@ try {
     private static addFieldErrors(hash<auto> errors, reference<list<string>> texts) {
         foreach hash<auto> i in (errors.pairIterator()) {
             # these are added already
-            if (i.key =~ /^(message|errors?|detail)$/i) {
+            if (i.key =~ /^(message|errors?|error_description|title|detail)$/i) {
                 continue;
             }
             foreach auto text in (i.value) {

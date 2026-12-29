@@ -31,7 +31,7 @@
 # enable all warnings
 
 %requires(reexport) DataProvider >= 3.71
-%requires(reexport) ShipStationRestClient
+%requires(reexport) ShipStationRestClient >= 1.2
 # masks the request and response data in debug output
 %requires HttpServerUtil >= 1.6
 %requires json
@@ -1089,12 +1089,16 @@ printf("Created order: %d\n", result.orderId);
     @subsection shipstationdataproviderv1_5 ShipStationDataProvider v1.5
     - the triggers read only orders and shipments of the API that the connection uses; a delivery for which ShipStation
       has no order or shipment gives no event
-    - the triggers raise one event for each order or shipment of a delivery, up to 5,000; before, only the first one
-      of an import with several orders had an event
+    - the triggers raise one event for each order or shipment of a delivery, up to 5,000 on 40 pages; before, only the
+      first one of an import with several orders had an event
+    - ShipStation gets an error for a delivery only if none of its events could be processed; an event that fails among
+      others is logged and not sent again
+    - ShipStation gets the answer to a delivery when all of its events have been processed; reading its orders or
+      shipments can wait up to 75 seconds for each page if ShipStation's limit for requests is reached
     - if the orders or shipments of a delivery cannot be read for a moment, there is no event, and ShipStation gets an
       error instead of a success, so that it can send the delivery again
     - a delivery that comes while the trigger is stopped has no event, and a trigger that is stopped during its start
-      leaves no webhook at ShipStation
+      deletes its webhook at ShipStation; starting a trigger that is active does nothing
     - a redirect of the API is not followed when the data of an event are read
     - a trigger for one store drops the orders and shipments of any other store, and the events have the number of the
       store; an order or shipment for which ShipStation gives no store has an event
