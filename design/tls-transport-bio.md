@@ -39,6 +39,8 @@ read, peek and write (`ssl_reset_error_state()`) and refuses all of them after a
   the answer that fails, that write raises the error, the answer is dropped at the next read, and the read returns what
   the peer sent.  A TLS 1.2 renegotiation that the peer starts is answered inside a read: that read raises the recorded
   error, and the next one drops the message and goes on reading.
+  The error does not say that the connection ended "during the TLS handshake": that is said of the first handshake only
+  (`handshake_done`), as `SSL_is_init_finished()` is false again while OpenSSL answers one of these requests.
 - Only a flush can set the retry flags of a control call; every other control call leaves the flags of the last read
   or write, which `SSL_get_error()` reads, as they are.
 
