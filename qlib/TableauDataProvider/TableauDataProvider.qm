@@ -493,7 +493,8 @@ module TableauDataProvider {
             "short_desc": "Trigger when a datasource is created",
             "desc": "Fires when a new datasource is created in Tableau. "
                 "Needs a connection of a site or server administrator; Tableau sends the events to this server with "
-                "HTTPS.",
+                "HTTPS. The trigger uses the access token only when it starts and stops, and Tableau ends a token that "
+                "is not used for 15 days.",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_DATASOURCE_CREATED,
         };
@@ -508,7 +509,8 @@ module TableauDataProvider {
             "short_desc": "Trigger when a datasource is deleted",
             "desc": "Fires when a datasource is deleted in Tableau. "
                 "Needs a connection of a site or server administrator; Tableau sends the events to this server with "
-                "HTTPS.",
+                "HTTPS. The trigger uses the access token only when it starts and stops, and Tableau ends a token that "
+                "is not used for 15 days.",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_DATASOURCE_DELETED,
         };
@@ -523,7 +525,8 @@ module TableauDataProvider {
             "short_desc": "Trigger when a datasource is updated",
             "desc": "Fires when a datasource is updated in Tableau. "
                 "Needs a connection of a site or server administrator; Tableau sends the events to this server with "
-                "HTTPS.",
+                "HTTPS. The trigger uses the access token only when it starts and stops, and Tableau ends a token that "
+                "is not used for 15 days.",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_DATASOURCE_UPDATED,
         };
@@ -538,7 +541,8 @@ module TableauDataProvider {
             "short_desc": "Trigger when a datasource refresh starts",
             "desc": "Fires when a datasource extract refresh starts in Tableau. "
                 "Needs a connection of a site or server administrator; Tableau sends the events to this server with "
-                "HTTPS.",
+                "HTTPS. The trigger uses the access token only when it starts and stops, and Tableau ends a token that "
+                "is not used for 15 days.",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_DATASOURCE_REFRESH_STARTED,
         };
@@ -553,7 +557,8 @@ module TableauDataProvider {
             "short_desc": "Trigger when a datasource refresh succeeds",
             "desc": "Fires when a datasource extract refresh succeeds in Tableau. "
                 "Needs a connection of a site or server administrator; Tableau sends the events to this server with "
-                "HTTPS.",
+                "HTTPS. The trigger uses the access token only when it starts and stops, and Tableau ends a token that "
+                "is not used for 15 days.",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_DATASOURCE_REFRESH_SUCCEEDED,
         };
@@ -568,7 +573,8 @@ module TableauDataProvider {
             "short_desc": "Trigger when a datasource refresh fails",
             "desc": "Fires when a datasource extract refresh fails in Tableau. "
                 "Needs a connection of a site or server administrator; Tableau sends the events to this server with "
-                "HTTPS.",
+                "HTTPS. The trigger uses the access token only when it starts and stops, and Tableau ends a token that "
+                "is not used for 15 days.",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_DATASOURCE_REFRESH_FAILED,
         };
@@ -647,6 +653,16 @@ module TableauDataProvider {
       delete it when they stop; before, no webhook was created, and they never reported an event. The user of the
       connection must be a site or server administrator, and Tableau sends events only to an address with HTTPS and a
       valid certificate; if Tableau refuses the webhook, the trigger does not start, and the error has Tableau's reason
+    - this also holds for automations that have such a trigger already: they could be started before and never got an
+      event; now their trigger does not start if one of these conditions is missing.  The reason is in the log of the
+      service, not in the alert
+    - an event whose handling fails is refused, and Tableau sends it again, up to four times in all; so an automation
+      that fails in the middle can be started up to four times for one event
+    - Tableau ends an access token that is not used for 15 days, and these triggers use it only when they start and
+      stop; a token that nothing else uses must be renewed before the trigger is started again
+    - all steps and triggers of a process with the same connection use one session (see
+      @ref tableaurestclientsessions); before, steps that ran at the same time ended the sessions of each other and
+      failed with the HTTP status 401
     - these triggers have no poll interval anymore, as it had no effect
     - the example data of the triggers for extract refreshes has the resource type that Tableau sends
 

@@ -167,6 +167,36 @@ class NestedRequestValidator inherits RestSchemaValidator::NullRestSchemaValidat
     }
 }
 
+#! A client that counts its waits for a new session instead of waiting
+class CountingClient inherits TableauRestClient {
+    public {
+        #! how often the client waited
+        int waits = 0;
+    }
+
+    constructor(hash<auto> opts) : TableauRestClient(opts, True) {
+    }
+
+    private waitForSession(date delay) {
+        ++waits;
+    }
+}
+
+#! An asynchronous client that counts its waits for a new session instead of waiting
+class CountingClientIo inherits TableauRestClientIo {
+    public {
+        #! how often the client waited
+        int waits = 0;
+    }
+
+    constructor(hash<auto> opts) : TableauRestClientIo(opts) {
+    }
+
+    private waitForSession(date delay) {
+        ++waits;
+    }
+}
+
 #! A client that gets its sessions in a way of its own
 class OwnSessionClient inherits TableauRestClient {
     public {
@@ -245,9 +275,11 @@ public class TableauRestClientSessionTest inherits QUnit::Test {
         HttpServer other_server(<HttpServerOptionInfo>{"logger": new Logger("test", LoggerLevel::getLevelFatal())});
         string url;
         string other_url;
+        #! part of the token name: the clients of a process with the same token have one session
+        int token_number = 0;
     }
 
-    constructor() : Test("TableauRestClientSession", "1.0", \ARGV) {
+    constructor() : Test("TableauRestClientSession", "1.1", \ARGV) {
         foreach string way in (Ways) {
             addTestCase(way + ": a request with an expired session", \expiredTest(), way);
             addTestCase(way + ": a request that was answered with a 303 redirect", \seeOtherTest(), way);
@@ -262,6 +294,7 @@ public class TableauRestClientSessionTest inherits QUnit::Test {
             addTestCase(way + ": requests without the session of the client", \otherRequestTest(), way);
             addTestCase(way + ": a request made while another client makes one", \nestedTest(), way);
             addTestCase(way + ": two clients with their own sessions", \nestedSessionTest(), way);
+            addTestCase(way + ": two clients with one session", \sharedSessionTest(), way);
             addTestCase(way + ": a session header of the caller", \callerHeaderTest(), way);
             addTestCase(way + ": refused requests at the same time", \concurrentTest(), way);
             addTestCase(way + ": a client that provides its sessions itself", \ownSessionTest(), way);
@@ -281,6 +314,7 @@ public class TableauRestClientSessionTest inherits QUnit::Test {
     }
 
     private reset(*hash<string, hash<auto>> redirects) {
+        ++token_number;
         peer = new SessionPeer();
         other = new SessionPeer();
         peer.redirects = redirects ?? {};
@@ -291,10 +325,10 @@ public class TableauRestClientSessionTest inherits QUnit::Test {
     private object getClient(string way, *hash<auto> opts) {
         opts = {
             "url": url + "/api/3.27",
-            "token_name": "name",
+            "token_name": "name-" + token_number,
             "token_secret": "made-up-secret",
         } + opts;
-        return way == "io" ? new TableauRestClientIo(opts) : new TableauRestClient(opts, True);
+        return way == "io" ? new CountingClientIo(opts) : new CountingClient(opts);
     }
 
     private hash<auto> request(object rc, string way, string method, string path, *hash<auto> body, *hash<auto> hdr) {
@@ -417,12 +451,15 @@ public class TableauRestClientSessionTest inherits QUnit::Test {
         foreach int status in (0, 303) {
             reset(status ? {Orders: {"status": status, "location": "/result"}} : NOTHING);
             peer.first_session = 100;
-            hash<ExceptionInfo> ex = requestError(getClient(way), way, "POST", "orders", {"a": 1});
+            object rc = getClient(way);
+            hash<ExceptionInfo> ex = requestError(rc, way, "POST", "orders", {"a": 1});
             assertEq(401, ex.arg.status_code, way);
+            # a request that a redirect already answered gets one new session, any other one more after a wait each
             assertEq(status
                 ? (SignIn, "POST sites/site-1/orders 1", "GET /result 1", SignIn, "GET /result 2")
-                : (SignIn, "POST sites/site-1/orders 1", SignIn, "POST sites/site-1/orders 2"),
-                peer.getLines(), way + ": one new session");
+                : (foldl $1 + $2, (map (SignIn, "POST sites/site-1/orders " + $1), xrange(1, 8))),
+                peer.getLines(), way + ": new sessions");
+            assertEq(status ? 0 : 5, rc.waits, way + ": waits");
             if (status) {
                 checkNote(ex, way, status);
             }
@@ -538,6 +575,18 @@ public class TableauRestClientSessionTest inherits QUnit::Test {
         assertEq("401002", request(getClient(way, opts), way, "POST", "orders", {"a": 1}).body.error.code,
             way + ": the refused response");
         assertEq((SignIn, "POST sites/site-1/orders 1", "GET /result 1", SignIn), peer.getLines(), way + ": 302");
+
+        # each response with the status 401 asks for one more session
+        reset();
+        peer.first_session = 4;
+        object rc = getClient(way, opts);
+        assertEq({"ok": True}, request(rc, way, "GET", "result").body, way + ": the fourth session");
+        assertEq(2, rc.waits, way + ": waits for the third and the fourth session");
+        reset();
+        peer.first_session = 100;
+        rc = getClient(way, opts);
+        assertEq("401002", request(rc, way, "GET", "result").body.error.code, way + ": the last refused response");
+        assertEq((7, 5), ((map $1, peer.getLines(), $1 == SignIn).size(), rc.waits), way + ": sign-ins and waits");
     }
 
     otherRequestTest(string way) {
@@ -587,7 +636,7 @@ public class TableauRestClientSessionTest inherits QUnit::Test {
         # a request that another client makes with its own session in the meantime does not change the session of a
         # request, also when the server refuses this session and the client signs in again
         reset();
-        object inner = getClient(way);
+        object inner = getClient(way, {"token_name": "another-" + way});
         object rc = getClient(way, {"validator": new NestedRequestValidator(nothing sub () {
             request(inner, way, "GET", "inner");
         })});
@@ -596,6 +645,25 @@ public class TableauRestClientSessionTest inherits QUnit::Test {
         assertEq((SignIn, SignIn, "GET sites/site-1/inner 2", "GET sites/site-1/outer 1", SignIn)
             + (way == "io" ? ("GET sites/site-1/inner 2",) : ()) + ("GET sites/site-1/outer 3",), peer.getLines(),
             way + ": each client uses its session");
+    }
+
+    sharedSessionTest(string way) {
+        # clients with the same credentials use one session: a client that finds its session refused takes the one that
+        # another client got in the meantime
+        reset();
+        object first = getClient(way);
+        object second = getClient(way == "io" ? "sync" : "io");
+        peer.first_session = 1;
+        assertEq({"ok": True}, request(first, way, "GET", "one").body, way);
+        assertEq({"ok": True}, request(second, way == "io" ? "sync" : "io", "GET", "two").body, way);
+        assertEq((SignIn, "GET sites/site-1/one 1", "GET sites/site-1/two 1"), peer.getLines(), way + ": one sign-in");
+        peer.clear();
+        peer.first_session = 2;
+        assertEq({"ok": True}, request(second, way == "io" ? "sync" : "io", "GET", "two").body, way);
+        assertEq({"ok": True}, request(first, way, "GET", "one").body, way);
+        assertEq(("GET sites/site-1/two 1", SignIn, "GET sites/site-1/two 2", "GET sites/site-1/one 2"),
+            peer.getLines(), way + ": one new sign-in");
+        assertEq((0, 0), (first.waits, second.waits), way + ": no waits");
     }
 
     callerHeaderTest(string way) {

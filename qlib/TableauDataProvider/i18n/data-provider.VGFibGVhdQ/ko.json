@@ -1276,8 +1276,8 @@
           "message": "데이터 원본이 생성될 때 트리거"
         },
         "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1jcmVhdGVk.desc": {
-          "source": "Fires when a new datasource is created in Tableau. Needs a connection of a site or server administrator; Tableau sends the events to this server with HTTPS.",
-          "message": "Tableau에서 새 데이터 원본이 생성될 때 실행됩니다. 사이트 관리자 또는 서버 관리자의 연결이 필요합니다. Tableau는 HTTPS로 이 서버에 이벤트를 보냅니다."
+          "source": "Fires when a new datasource is created in Tableau. Needs a connection of a site or server administrator; Tableau sends the events to this server with HTTPS. The trigger uses the access token only when it starts and stops, and Tableau ends a token that is not used for 15 days.",
+          "message": "Tableau에서 새 데이터 원본이 생성될 때 실행됩니다. 사이트 관리자 또는 서버 관리자의 연결이 필요합니다. Tableau는 HTTPS로 이 서버에 이벤트를 보냅니다. 트리거는 시작할 때와 중지할 때만 액세스 토큰을 사용하며, Tableau는 15일 동안 사용되지 않은 토큰을 만료시킵니다."
         },
         "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1kZWxldGVk.display_name": {
           "source": "Datasource deleted",
@@ -1288,8 +1288,8 @@
           "message": "데이터 원본이 삭제될 때 트리거"
         },
         "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1kZWxldGVk.desc": {
-          "source": "Fires when a datasource is deleted in Tableau. Needs a connection of a site or server administrator; Tableau sends the events to this server with HTTPS.",
-          "message": "Tableau에서 데이터 원본이 삭제될 때 실행됩니다. 사이트 관리자 또는 서버 관리자의 연결이 필요합니다. Tableau는 HTTPS로 이 서버에 이벤트를 보냅니다."
+          "source": "Fires when a datasource is deleted in Tableau. Needs a connection of a site or server administrator; Tableau sends the events to this server with HTTPS. The trigger uses the access token only when it starts and stops, and Tableau ends a token that is not used for 15 days.",
+          "message": "Tableau에서 데이터 원본이 삭제될 때 실행됩니다. 사이트 관리자 또는 서버 관리자의 연결이 필요합니다. Tableau는 HTTPS로 이 서버에 이벤트를 보냅니다. 트리거는 시작할 때와 중지할 때만 액세스 토큰을 사용하며, Tableau는 15일 동안 사용되지 않은 토큰을 만료시킵니다."
         },
         "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS11cGRhdGVk.display_name": {
           "source": "Datasource updated",
@@ -1300,8 +1300,8 @@
           "message": "데이터 원본이 업데이트될 때 트리거"
         },
         "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS11cGRhdGVk.desc": {
-          "source": "Fires when a datasource is updated in Tableau. Needs a connection of a site or server administrator; Tableau sends the events to this server with HTTPS.",
-          "message": "Tableau에서 데이터 원본이 업데이트될 때 실행됩니다. 사이트 관리자 또는 서버 관리자의 연결이 필요합니다. Tableau는 HTTPS로 이 서버에 이벤트를 보냅니다."
+          "source": "Fires when a datasource is updated in Tableau. Needs a connection of a site or server administrator; Tableau sends the events to this server with HTTPS. The trigger uses the access token only when it starts and stops, and Tableau ends a token that is not used for 15 days.",
+          "message": "Tableau에서 데이터 원본이 업데이트될 때 실행됩니다. 사이트 관리자 또는 서버 관리자의 연결이 필요합니다. Tableau는 HTTPS로 이 서버에 이벤트를 보냅니다. 트리거는 시작할 때와 중지할 때만 액세스 토큰을 사용하며, Tableau는 15일 동안 사용되지 않은 토큰을 만료시킵니다."
         },
         "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1yZWZyZXNoLXN0YXJ0ZWQ.display_name": {
           "source": "Datasource refresh started",
@@ -1312,8 +1312,8 @@
           "message": "데이터 원본 새로 고침이 시작될 때 트리거"
         },
         "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1yZWZyZXNoLXN0YXJ0ZWQ.desc": {
-          "source": "Fires when a datasource extract refresh starts in Tableau. Needs a connection of a site or server administrator; Tableau sends the events to this server with HTTPS.",
-          "message": "Tableau에서 데이터 원본 추출 새로 고침이 시작될 때 실행됩니다. 사이트 관리자 또는 서버 관리자의 연결이 필요합니다. Tableau는 HTTPS로 이 서버에 이벤트를 보냅니다."
+          "source": "Fires when a datasource extract refresh starts in Tableau. Needs a connection of a site or server administrator; Tableau sends the events to this server with HTTPS. The trigger uses the access token only when it starts and stops, and Tableau ends a token that is not used for 15 days.",
+          "message": "Tableau에서 데이터 원본 추출 새로 고침이 시작될 때 실행됩니다. 사이트 관리자 또는 서버 관리자의 연결이 필요합니다. Tableau는 HTTPS로 이 서버에 이벤트를 보냅니다. 트리거는 시작할 때와 중지할 때만 액세스 토큰을 사용하며, Tableau는 15일 동안 사용되지 않은 토큰을 만료시킵니다."
         },
         "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1yZWZyZXNoLXN1Y2NlZWRlZA.display_name": {
           "source": "Datasource refresh succeeded",
@@ -1324,8 +1324,8 @@
           "message": "데이터 원본 새로 고침이 성공할 때 트리거"
         },
         "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1yZWZyZXNoLXN1Y2NlZWRlZA.desc": {
-          "source": "Fires when a datasource extract refresh succeeds in Tableau. Needs a connection of a site or server administrator; Tableau sends the events to this server with HTTPS.",
-          "message": "Tableau에서 데이터 원본 추출 새로 고침이 성공할 때 실행됩니다. 사이트 관리자 또는 서버 관리자의 연결이 필요합니다. Tableau는 HTTPS로 이 서버에 이벤트를 보냅니다."
+          "source": "Fires when a datasource extract refresh succeeds in Tableau. Needs a connection of a site or server administrator; Tableau sends the events to this server with HTTPS. The trigger uses the access token only when it starts and stops, and Tableau ends a token that is not used for 15 days.",
+          "message": "Tableau에서 데이터 원본 추출 새로 고침이 성공할 때 실행됩니다. 사이트 관리자 또는 서버 관리자의 연결이 필요합니다. Tableau는 HTTPS로 이 서버에 이벤트를 보냅니다. 트리거는 시작할 때와 중지할 때만 액세스 토큰을 사용하며, Tableau는 15일 동안 사용되지 않은 토큰을 만료시킵니다."
         },
         "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1yZWZyZXNoLWZhaWxlZA.display_name": {
           "source": "Datasource refresh failed",
@@ -1336,8 +1336,8 @@
           "message": "데이터 원본 새로 고침이 실패할 때 트리거"
         },
         "app.VGFibGVhdQ.action.ZGF0YXNvdXJjZS1yZWZyZXNoLWZhaWxlZA.desc": {
-          "source": "Fires when a datasource extract refresh fails in Tableau. Needs a connection of a site or server administrator; Tableau sends the events to this server with HTTPS.",
-          "message": "Tableau에서 데이터 원본 추출 새로 고침이 실패할 때 실행됩니다. 사이트 관리자 또는 서버 관리자의 연결이 필요합니다. Tableau는 HTTPS로 이 서버에 이벤트를 보냅니다."
+          "source": "Fires when a datasource extract refresh fails in Tableau. Needs a connection of a site or server administrator; Tableau sends the events to this server with HTTPS. The trigger uses the access token only when it starts and stops, and Tableau ends a token that is not used for 15 days.",
+          "message": "Tableau에서 데이터 원본 추출 새로 고침이 실패할 때 실행됩니다. 사이트 관리자 또는 서버 관리자의 연결이 필요합니다. Tableau는 HTTPS로 이 서버에 이벤트를 보냅니다. 트리거는 시작할 때와 중지할 때만 액세스 토큰을 사용하며, Tableau는 15일 동안 사용되지 않은 토큰을 만료시킵니다."
         },
         "app.VGFibGVhdQ.action.d2F0Y2gtZGF0YXNvdXJjZXM.display_name": {
           "source": "New datasource",

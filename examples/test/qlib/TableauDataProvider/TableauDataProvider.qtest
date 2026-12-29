@@ -26,6 +26,7 @@
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires ../../TestConnectionCount.qm
+%requires ../../TestCertificates.qm
 %requires Util
 %requires QUnit
 %requires ../../LiveProviderTest.qm
@@ -56,6 +57,12 @@ class FakeTableauHandler inherits AbstractHttpRequestHandler {
         int expire_session;
         #! the number of requests still to be answered with 429 Too Many Requests
         int rate_limited;
+        #! with @ref True, a sign-in ends the session before it, as with an access token of Tableau
+        bool one_session;
+        #! with @ref True, sign-ins are refused
+        bool refuse_sign_in;
+        #! how long a sign-in takes
+        date sign_in_time = 0s;
         #! the answer to a request for a new webhook, if it is not a new webhook
         *hash<HttpResponseInfo> webhook_response;
         #! the IDs of the webhooks that exist
@@ -75,15 +82,27 @@ class FakeTableauHandler inherits AbstractHttpRequestHandler {
             "body": body ? parse_json(body.toString()) : NOTHING,
         };
         if (hdr.path =~ /auth\/signin$/) {
-            ++sign_ins;
+            usleep(sign_in_time);
+            int session = ++sign_ins;
+            if (refuse_sign_in) {
+                return <HttpResponseInfo>{
+                    "code": 401,
+                    "hdr": {"Content-Type": MimeTypeJson},
+                    "body": make_json({"error": {"summary": "Signin Error", "code": "401001"}}),
+                };
+            }
             return <HttpResponseInfo>{
                 "code": 200,
                 "hdr": {"Content-Type": MimeTypeJson},
-                "body": make_json({"credentials": {"token": "session-" + sign_ins, "site": {"id": "site-1"}}}),
+                "body": make_json({"credentials": {"token": "session-" + session, "site": {"id": "site-1"}}}),
             };
         }
+        bool ended = one_session && hdr."x-tableau-auth" != "session-" + sign_ins;
         if (expire_session > 0) {
             --expire_session;
+            ended = True;
+        }
+        if (ended) {
             return <HttpResponseInfo>{
                 "code": 401,
                 "hdr": {"Content-Type": MimeTypeJson},
@@ -150,10 +169,70 @@ class EventObserver inherits DataProvider::Observer {
     public {
         #! the events received
         list<hash<auto>> events = ();
+        #! how many of the next events cannot be handled
+        int failures = 0;
+        #! the number of times that the observer was called
+        int calls = 0;
+        #! how long the observer needs for an event
+        date duration = 0s;
     }
 
     update(string event_id, hash<auto> data_) {
+        ++calls;
+        usleep(duration);
+        if (failures > 0) {
+            --failures;
+            throw "TEST-ERROR", "the event cannot be handled";
+        }
         events += {"id": event_id, "data": data_};
+    }
+}
+
+#! A Tableau REST client that records its waits for a new session instead of waiting
+class RecordingTableauRestClientIo inherits TableauRestClient::TableauRestClientIo {
+    public {
+        #! the waits before a request is repeated
+        list<date> waits = ();
+    }
+
+    constructor(hash<auto> opts) : TableauRestClient::TableauRestClientIo(opts) {
+    }
+
+    private waitForSession(date delay) {
+        waits += delay;
+    }
+}
+
+#! A synchronous Tableau REST client that records its waits for a new session instead of waiting
+class RecordingTableauRestClient inherits TableauRestClient::TableauRestClient {
+    public {
+        #! the waits before a request is repeated
+        list<date> waits = ();
+    }
+
+    constructor(hash<auto> opts) : TableauRestClient::TableauRestClient(opts, True) {
+    }
+
+    private waitForSession(date delay) {
+        waits += delay;
+    }
+}
+
+#! A log appender that keeps the messages, each with its level
+class MessageAppender inherits Logger::LoggerAppenderWithLayout {
+    public {
+        #! the messages, in order
+        list<string> messages = ();
+    }
+
+    constructor() : LoggerAppenderWithLayout("messages", new LoggerLayoutPattern("%p %m")) {
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == LoggerAppender::EVENT_LOG) {
+            messages += params.toString();
+        }
     }
 }
 
@@ -231,6 +310,9 @@ public class TableauDataProviderTest inherits QUnit::Test {
         addTestCase("trigger example data tests", \triggerExampleDataTests());
         addTestCase("webhook trigger tests", \webhookTriggerTests());
         addTestCase("refused webhook tests", \refusedWebhookTests());
+        addTestCase("failed delivery tests", \failedDeliveryTests());
+        addTestCase("session tests", \sessionTests());
+        addTestCase("session owner tests", \ownerTests());
         addTestCase("negative tests", \negativeTests());
         addTestCase("connection tests", \connectionTests());
         addTestCase("local server tests", \localServerTests());
@@ -851,7 +933,7 @@ public class TableauDataProviderTest inherits QUnit::Test {
         }
     }
 
-    #! Starts a local Tableau server and returns its handler, a data provider for it, and the server
+    #! Starts a local Tableau server and returns its handler, a data provider for it, its options, and the server
     private hash<auto> startTableau() {
         HttpServer server(<HttpServerOptionInfo>{
             "logger": new Logger("server", LoggerLevel::getLevelError()),
@@ -860,14 +942,16 @@ public class TableauDataProviderTest inherits QUnit::Test {
         FakeTableauHandler handler();
         server.setHandler("tableau", "", NOTHING, handler);
         server.setDefaultHandler("tableau", handler);
+        hash<auto> opts = {
+            "url": "http://127.0.0.1:" + port + "/api/3.27",
+            "token_name": "pat-name",
+            "token_secret": "pat-secret",
+        };
         return {
             "server": server,
             "handler": handler,
-            "provider": new TableauDataProvider::TableauDataProvider(new TableauRestClient::TableauRestClientIo({
-                "url": "http://127.0.0.1:" + port + "/api/3.27",
-                "token_name": "pat-name",
-                "token_secret": "pat-secret",
-            })),
+            "opts": opts,
+            "provider": new TableauDataProvider::TableauDataProvider(new TableauRestClient::TableauRestClientIo(opts)),
         };
     }
 
@@ -1060,6 +1144,322 @@ public class TableauDataProviderTest inherits QUnit::Test {
         assertEq(0, tableau.handler.webhooks.size());
     }
 
+    #! An event whose handling fails is refused, so that Tableau sends it again
+    failedDeliveryTests() {
+        checkJson();
+        registerWebhookFunctions();
+        hash<auto> tableau = startTableau();
+        on_exit tableau.server.stop();
+        MessageAppender appender();
+        Logger log("tableau", LoggerLevel::getLevelInfo());
+        log.addAppender(appender);
+
+        foreach string name in (("datasource-created", "datasource-updated")) {
+            object trigger = tableau.provider.getChildProviderEx("events").getChildProviderEx(name);
+            trigger.setLogger(log);
+            EventObserver observer();
+            trigger.registerObserver(observer);
+            trigger.observersReady();
+            # the address is the only protection of a trigger, so the log does not have it
+            assertRegex("Created the webhook", appender.messages.last(), name);
+            assertNRegex("hooks/1", appender.messages.last(), name);
+            appender.messages = ();
+
+            hash<auto> payload = {
+                "event_type": EventNameToTableauType{name},
+                "site_luid": "site-1",
+                "created_at": "2018-11-15T17:14:45Z",
+            };
+            # Tableau sends an event up to four times
+            foreach int failures in ((1, 2, 3)) {
+                string label = sprintf("%s: %d failures", name, failures);
+                hash<auto> event = payload + {"resource_luid": "ds-" + failures};
+                observer.failures = failures;
+                observer.calls = 0;
+                observer.events = ();
+                map assertThrows("OBSERVER-NOTIFICATION-ERROR", endpoint.callback, (event,), label),
+                    xrange(0, failures);
+                endpoint.callback(event);
+                assertEq(failures + 1, observer.calls, label);
+                assertEq(("ds-" + failures,), (map $1.data.resource_luid, observer.events), label);
+                if (name == "datasource-created") {
+                    endpoint.callback(event);
+                    assertEq(failures + 1, observer.calls, label + ": the event is known now");
+                }
+            }
+            assertEq((), appender.messages, name);
+
+            # the last failure does not refuse the event, as Tableau switches a webhook off after four refused events
+            foreach int i in (xrange(0, 6)) {
+                hash<auto> event = payload + {"resource_luid": "lost-" + i};
+                observer.failures = 4;
+                observer.calls = 0;
+                appender.messages = ();
+                map assertThrows("OBSERVER-NOTIFICATION-ERROR", endpoint.callback, (event,), name), xrange(0, 3);
+                assertEq((), appender.messages, name);
+                endpoint.callback(event);
+                assertEq(4, observer.calls, name);
+                assertEq(1, appender.messages.size(), name);
+                assertRegex("^ERROR .*was not handled in 4 deliveries and is lost: .*TEST-ERROR", appender.messages[0],
+                    name);
+                assertNRegex("lost-", appender.messages[0], name);
+            }
+
+            # an event that arrives twice at the same time is handled once if the times tell events apart
+            observer.calls = 0;
+            observer.duration = 200ms;
+            code send = sub () {
+                endpoint.callback(payload + {"resource_luid": "twice"});
+            };
+            assertEq((), runAtOnce((send, send)), name);
+            assertEq(name == "datasource-created" ? 1 : 2, observer.calls, name);
+            observer.duration = 0s;
+
+            # only the last failures are remembered: the first event starts anew and is refused three times again
+            int max = TableauWebhookEventDataProviderBase::MaxSeenEvents;
+            observer.failures = max + 5;
+            int refused = 0;
+            foreach int i in (xrange(0, max + 1)) {
+                try {
+                    endpoint.callback(payload + {"resource_luid": "many-" + i});
+                } catch (hash<ExceptionInfo> ex) {
+                    ++refused;
+                }
+            }
+            assertEq(max + 1, refused, name);
+            appender.messages = ();
+            map assertThrows("OBSERVER-NOTIFICATION-ERROR", endpoint.callback,
+                (payload + {"resource_luid": "many-0"},), name), xrange(0, 3);
+            assertEq((), appender.messages, name);
+            endpoint.callback(payload + {"resource_luid": "many-0"});
+            assertEq(1, appender.messages.size(), name);
+            trigger.stopEvents();
+        }
+    }
+
+    #! Tableau ends the session of an access token when the token signs in again, so clients share one
+    sessionTests() {
+        checkJson();
+        registerWebhookFunctions();
+        hash<auto> tableau = startTableau();
+        on_exit tableau.server.stop();
+        FakeTableauHandler handler = tableau.handler;
+        handler.one_session = True;
+        handler.sign_in_time = 100ms;
+        hash<auto> opts = tableau.opts;
+
+        # ten clients of both kinds start at the same time, and there is no session yet
+        list<object> clients = (map new RecordingTableauRestClientIo(opts), xrange(0, 5))
+            + (map new RecordingTableauRestClient(opts), xrange(0, 5));
+        assertEq((), runAtOnce(map getCall($1, "restGet", "projects"), clients));
+        assertEq(1, handler.sign_ins, "one sign-in for all clients");
+        assertEq(11, handler.requests.size(), "no request is repeated");
+
+        # ten triggers of one connection start and stop at the same time
+        list<object> triggers = map
+            new TableauDataProvider::TableauDataProvider(new TableauRestClient::TableauRestClientIo(opts))
+                .getChildProviderEx("events").getChildProviderEx("datasource-created"), xrange(0, 10);
+        assertEq((), runAtOnce(map getCall($1, "observersReady"), triggers));
+        assertEq(10, handler.webhooks.size());
+        assertEq((), runAtOnce(map getCall($1, "stopEvents"), triggers));
+        assertEq(0, handler.webhooks.size());
+        assertEq(1, handler.sign_ins);
+
+        # an event is taken while another client gets a new session
+        object trigger = triggers[0];
+        EventObserver observer();
+        trigger.registerObserver(observer);
+        trigger.observersReady();
+        handler.sign_in_time = 300ms;
+        handler.expire_session = 1;
+        Counter ready(1);
+        Counter done(1);
+        Queue errors();
+        background callWhenReady(getCall(clients[0], "restGet", "projects"), ready, done, errors);
+        for (int i = 0; i < 20; ++i) {
+            endpoint.callback({"event_type": "DatasourceCreated", "site_luid": "site-1", "resource_luid": "ds-" + i});
+            usleep(20ms);
+        }
+        done.waitForZero();
+        assertEq(0, errors.size());
+        assertEq(20, observer.events.size());
+        assertEq(2, handler.sign_ins);
+        trigger.stopEvents();
+        handler.sign_in_time = 0s;
+
+        # other credentials have a session of their own, and also other rules for the server's certificate
+        SSLTrustStore store(new SSLCertificate(TestCertificates::CertPem));
+        foreach hash<auto> other in ((
+            {"token_secret": "other"},
+            {"token_name": "other"},
+            {"content_url": "other"},
+            {"ssl_verify_cert": False},
+            {"ssl_verify_cert": True},
+            {"ssl_ca_file": "/no-such-dir/ca-1.pem"},
+            {"ssl_ca_file": "/no-such-dir/ca-2.pem"},
+            {"ssl_trust_store": store},
+            # the parts of the key cannot be mixed up
+            {"token_name": "pat-namep", "token_secret": "at-secret"},
+        )) {
+            int count = handler.sign_ins;
+            new RecordingTableauRestClientIo(opts + other).restGet("projects");
+            assertEq(count + 1, handler.sign_ins, sprintf("%y", other));
+            new RecordingTableauRestClientIo(opts + other).restGet("projects");
+            assertEq(count + 1, handler.sign_ins, sprintf("%y, the second client", other));
+        }
+        # the same value in another form; the session of the first one is still in use
+        handler.one_session = False;
+        int count = handler.sign_ins;
+        new RecordingTableauRestClientIo(opts + {"ssl_verify_cert": "true"}).restGet("projects");
+        assertEq(count, handler.sign_ins);
+
+        # a client with a new address signs in there
+        hash<auto> other_server = startTableau();
+        on_exit other_server.server.stop();
+        RecordingTableauRestClient moved(opts);
+        moved.restGet("projects");
+        moved.setURL(other_server.opts.url);
+        moved.restGet("projects");
+        assertEq(1, other_server.handler.sign_ins);
+        assertEq("session-1", other_server.handler.requests.last().auth);
+
+        # another process with the same access token ends the session again and again: the first repetition does not
+        # wait, the others wait longer and longer
+        foreach object rest in ((new RecordingTableauRestClientIo(opts), new RecordingTableauRestClient(opts))) {
+            string label = rest.className();
+            # each class has its own code for an error response
+            string err = rest instanceof RecordingTableauRestClient
+                ? "HTTP-CLIENT-RECEIVE-ERROR"
+                : "REST-RESPONSE-ERROR";
+            handler.expire_session = 1;
+            rest.restGet("projects");
+            assertEq((), rest.waits, label);
+
+            handler.expire_session = 6;
+            handler.requests = ();
+            rest.restGet("projects");
+            checkWaits(rest.waits, label);
+            assertEq(7, (select handler.requests, $1.method == "GET").size(), label);
+            assertEq(6, (select handler.requests, $1.method == "POST").size(), label);
+
+            # the request is refused in the end
+            handler.expire_session = 7;
+            rest.waits = ();
+            assertThrows(err, "401", \rest.restGet(), "projects", label);
+            checkWaits(rest.waits, label);
+            assertEq(0, handler.expire_session, label);
+
+            # code that only wants example data does not wait
+            handler.expire_session = 7;
+            rest.waits = ();
+            assertThrows(err, "401", sub () {
+                DataProviderRetryUtil::runWithoutRetries(sub () { rest.restGet("projects"); });
+            }, NOTHING, label);
+            assertEq((), rest.waits, label);
+            assertEq(5, handler.expire_session, label);
+            handler.expire_session = 0;
+
+            # a refused sign-in is not repeated
+            rest.restGet("projects");
+            handler.expire_session = 1;
+            handler.refuse_sign_in = True;
+            count = handler.sign_ins;
+            assertThrows(err, "401", \rest.restGet(), "projects", label);
+            assertEq(count + 1, handler.sign_ins, label);
+            assertEq((), rest.waits, label);
+            handler.refuse_sign_in = False;
+
+            # another error is not repeated either
+            handler.requests = ();
+            assertThrows(err, "404", \rest.restGet(), "users/missing", label);
+            assertEq(1, (select handler.requests, $1.method == "GET").size(), label);
+        }
+    }
+
+    #! A session does not end with the code that got it
+    ownerTests() {
+        checkJson();
+        hash<auto> tableau = startTableau();
+        on_exit tableau.server.stop();
+        FakeTableauHandler handler = tableau.handler;
+        handler.one_session = True;
+
+        Program tenant(PO_NEW_STYLE | PO_NO_USER_API);
+        tenant.parse("auto sub go(code c) { return c(); }", "tenant");
+        SandboxManager sm();
+        sm.setEnforcementLevel(QSEL_TENANT_ISOLATION);
+        sm.setIsolationDomain("tenant");
+        sm.setNetworkDefaultPolicy(True);
+        tenant.setSandboxManager(sm);
+        tenant.callFunction("go", sub () {
+            new TableauRestClient::TableauRestClientIo(tableau.opts).restGet("projects");
+        });
+        assertEq(1, handler.sign_ins);
+        delete tenant;
+
+        new TableauRestClient::TableauRestClientIo(tableau.opts).restGet("projects");
+        new TableauRestClient::TableauRestClient(tableau.opts, True).restGet("projects");
+        assertEq(1, handler.sign_ins, "the session is still used");
+        assertEq(("session-1", "session-1", "session-1"), (map $1.auth, handler.requests, $1.method == "GET"));
+
+        # a client that signs in and fails does not keep the others waiting
+        handler.expire_session = 5;
+        handler.refuse_sign_in = True;
+        handler.sign_in_time = 100ms;
+        list<string> errors = runAtOnce(map getCall(new TableauRestClient::TableauRestClientIo(tableau.opts),
+            "restGet", "projects"), xrange(0, 5));
+        assertEq(5, errors.size());
+        map assertRegex("^REST-RESPONSE-ERROR: .*401", $1), errors;
+        assertLe(6, handler.sign_ins, "each client signs in at most once");
+        handler.refuse_sign_in = False;
+        handler.expire_session = 0;
+        new TableauRestClient::TableauRestClientIo(tableau.opts).restGet("projects");
+    }
+
+    #! Checks the waits of a request that was refused six times
+    private checkWaits(list<date> waits, string label) {
+        assertEq(5, waits.size(), label);
+        foreach date wait in (waits) {
+            int ms = get_duration_milliseconds(wait);
+            assertTrue(ms >= 1 && ms <= (500 << $#), sprintf("%s: wait %d: %d ms", label, $# + 1, ms));
+        }
+    }
+
+    #! Returns a function that calls a method of an object
+    private code getCall(object obj, string method, *softlist<auto> args) {
+        return sub () {
+            callObjectMethodArgs(obj, method, args);
+        };
+    }
+
+    #! Calls all functions at the same time and returns the errors
+    private list<string> runAtOnce(list<code> calls) {
+        Counter ready(calls.size());
+        Counter done(calls.size());
+        Queue errors();
+        foreach code call in (calls) {
+            background callWhenReady(call, ready, done, errors);
+        }
+        done.waitForZero();
+        list<string> rv = ();
+        while (errors.size()) {
+            rv += errors.get();
+        }
+        return rv;
+    }
+
+    #! Calls a function when all threads are ready
+    private callWhenReady(code call, Counter ready, Counter done, Queue errors) {
+        on_exit done.dec();
+        ready.dec();
+        ready.waitForZero();
+        try {
+            call();
+        } catch (hash<ExceptionInfo> ex) {
+            errors.push(sprintf("%s: %s", ex.err, ex.desc));
+        }
+    }
+
     #! An explicit url option is honored, and copyWithUrl() keeps the credentials
     urlOptionTests() {
         HttpServer server(<HttpServerOptionInfo>{
@@ -1090,7 +1490,7 @@ public class TableauDataProviderTest inherits QUnit::Test {
         assertEq(url, io.getUrl());
         handler.requests = ();
         io.restGet("projects");
-        checkSignIn(handler);
+        checkSharedSession(handler);
 
         # the processed options are processed again without change
         hash<auto> processed = TableauRestClient::TableauRestClientBase::getOptions(opts);
@@ -1109,7 +1509,7 @@ public class TableauDataProviderTest inherits QUnit::Test {
         assertEq(default_url, orig.getUrl());
         handler.requests = ();
         copy.restGet("projects");
-        checkSignIn(handler);
+        checkSharedSession(handler);
 
         # a copy of the async client keeps the credentials and uses the new URL
         TableauRestClient::TableauRestClientIo orig_io(opts);
@@ -1119,7 +1519,7 @@ public class TableauDataProviderTest inherits QUnit::Test {
         assertEq(url, copy_io.getUrl());
         handler.requests = ();
         copy_io.restGet("projects");
-        checkSignIn(handler);
+        checkSharedSession(handler);
 
         # the subdomain is not required with an explicit URL
         rest = new TableauRestClient::TableauRestClient(opts - "subdomain" + {"url": url}, True);
@@ -1145,6 +1545,13 @@ public class TableauDataProviderTest inherits QUnit::Test {
             "site": {"contentUrl": "my-site"},
         }, handler.requests[0].body.credentials);
         assertEq("session-" + handler.sign_ins, handler.requests[1].auth);
+    }
+
+    #! Checks that a client with the same credentials used the session of the clients before it
+    private checkSharedSession(FakeTableauHandler handler) {
+        assertEq(("api/3.27/sites/site-1/projects",), (map $1.path, handler.requests));
+        assertEq("session-1", handler.requests[0].auth);
+        assertEq(1, handler.sign_ins);
     }
 
     #! Connections produce the URL that the client would derive from the options
@@ -1336,7 +1743,7 @@ public class TableauDataProviderTest inherits QUnit::Test {
         assertEq("session-1", handler.requests[0].auth);
         assertEq({"project": {"name": "New"}}, handler.requests[0].body);
 
-        # an expired session is renewed and the request is retried once
+        # an expired session is renewed and the request is repeated
         handler.requests = ();
         handler.expire_session = 1;
         recs = map $1, projects.searchRecords();
@@ -1366,16 +1773,18 @@ public class TableauDataProviderTest inherits QUnit::Test {
             assertEq("404002", ex.arg.body.error.code);
         }
 
-        # a session that cannot be renewed raises the authentication error
+        # a sign-in that is refused raises the authentication error at once
         handler.requests = ();
-        handler.expire_session = 2;
+        handler.expire_session = 1;
+        handler.refuse_sign_in = True;
         try {
             projects.searchRecords();
             assertTrue(False, "no exception");
         } catch (hash<ExceptionInfo> ex) {
             assertEq("REST-RESPONSE-ERROR", ex.err);
             assertEq(401, ex.arg.status_code);
+            assertEq("401001", ex.arg.body.error.code);
         }
-        assertEq(("GET", "POST", "GET"), (map $1.method, handler.requests));
+        assertEq(("GET", "POST"), (map $1.method, handler.requests));
     }
 }

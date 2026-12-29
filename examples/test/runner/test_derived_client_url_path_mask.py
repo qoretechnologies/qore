@@ -101,6 +101,7 @@ CONSTRUCTOR_CALLS = {
     "LinkedInRestClientBase::setLinkedInVersion": "sets an option",
     "SalesforceRestClientIo::setHeaders": "sets the default headers",
     "OptionHelper::getString": "reads an option",
+    "TableauSessions::getClientKey": "computes a digest of the options",
     "DataStreamClientIo::addDefaultHeaders": "sets an option",
     "DataStreamClientIo::setProtocol": "sets an option",
     "RestClientIo::getDefaultHeaders": "returns options",

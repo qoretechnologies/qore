@@ -26,8 +26,10 @@
 public namespace TableauDataProvider {
 
 #! Base class for Tableau webhook event data providers
-/** When there is an observer, a webhook for the event is created on the site of the connection; it is deleted again
-    when the provider is stopped.
+/** When there is an observer, a webhook for the event is created on the site of the connection.  When the provider is
+    stopped, it asks Tableau to delete the webhook.  The webhook stays in Tableau if the process ends without a stop, or
+    if Tableau refuses to delete it, for example because the access token has ended or was replaced; it then can be
+    deleted by hand: the names of these webhooks begin with \c "Qore".
 
     - Tableau lets only site and server administrators manage webhooks, and sends events only to an HTTPS address with
       a valid certificate.  If it refuses the webhook, the provider cannot be started, and the error has Tableau's
@@ -35,6 +37,10 @@ public namespace TableauDataProvider {
     - Events are not sent again later: the ones that occur while the provider is stopped are lost.
     - Tableau can send the same event more than once.  Repeated events are left out, except for updates of datasources:
       Tableau does not say if the time in such an event is the one of the update, so two updates can look alike.
+    - If an observer fails, the event is refused, and Tableau sends it again: @ref MaxDeliveries times in all.  The last
+      failure is only logged, as Tableau switches a webhook off after several events that were refused each time.
+    - The access token of the connection is used only at the start and at the stop, and Tableau ends a token that is not
+      used for 15 days.
     - Tableau does not sign events.  Only events with the ID of the site of the connection are reported.
 */
 public class TableauWebhookEventDataProviderBase inherits TableauDataProviderBase,
@@ -48,6 +54,11 @@ public class TableauWebhookEventDataProviderBase inherits TableauDataProviderBas
 
         #! The number of events that are remembered to find repeated ones
         const MaxSeenEvents = 1000;
+
+        #! How often Tableau sends an event in all if it is refused
+        /** @since TableauDataProvider 1.5
+        */
+        const MaxDeliveries = 4;
     }
 
     private {
@@ -66,7 +77,10 @@ public class TableauWebhookEventDataProviderBase inherits TableauDataProviderBas
         #! The events that were reported, from the oldest to the newest one
         hash<string, bool> seen = {};
 
-        #! Protects @ref seen, as events can arrive at the same time
+        #! The number of failed deliveries of events that Tableau sends again, from the oldest to the newest one
+        hash<string, int> failures = {};
+
+        #! Protects @ref seen and @ref failures, as events can arrive at the same time
         Mutex seen_lock();
     }
 
@@ -180,7 +194,23 @@ public class TableauWebhookEventDataProviderBase inherits TableauDataProviderBas
                 remove event.created_at;
             }
         }
-        notifyObservers(event_name, event);
+        try {
+            notifyObservers(event_name, event);
+        } catch (hash<ExceptionInfo> ex) {
+            # the error refuses the event, so that Tableau sends it again
+            if (countFailure(payload)) {
+                rethrow;
+            }
+            log(LoggerLevel::ERROR, "A Tableau event of type %y was not handled in %d deliveries and is lost: %s",
+                tableau_event_type, MaxDeliveries, log_get_masked_exception_summary(ex));
+            return;
+        }
+        forgetFailures(payload);
+    }
+
+    #! Returns the key of an event; the deliveries of one event have the same key
+    private static string getEventKey(hash<auto> payload) {
+        return sprintf("%y/%y", payload.resource_luid, payload.created_at);
     }
 
     #! Returns @ref True if the event was already reported, and remembers it otherwise
@@ -190,7 +220,7 @@ public class TableauWebhookEventDataProviderBase inherits TableauDataProviderBas
         if (tableau_event_type == TABLEAU_EVENT_DATASOURCE_UPDATED) {
             return False;
         }
-        string key = sprintf("%y/%y", payload.resource_luid, payload.created_at);
+        string key = getEventKey(payload);
         AutoLock al(seen_lock);
         if (seen{key}) {
             return True;
@@ -200,6 +230,32 @@ public class TableauWebhookEventDataProviderBase inherits TableauDataProviderBas
             remove seen{seen.firstKey()};
         }
         return False;
+    }
+
+    #! Counts a failed delivery and returns @ref True if Tableau sends the event again
+    /** The event is not known as reported then, so that the next delivery is not left out
+    */
+    private bool countFailure(hash<auto> payload) {
+        string key = getEventKey(payload);
+        AutoLock al(seen_lock);
+        int count = (failures{key} ?? 0) + 1;
+        # the event becomes the newest entry
+        remove failures{key};
+        if (count >= MaxDeliveries) {
+            return False;
+        }
+        failures{key} = count;
+        if (failures.size() > MaxSeenEvents) {
+            remove failures{failures.firstKey()};
+        }
+        remove seen{key};
+        return True;
+    }
+
+    #! Forgets the failed deliveries of an event that was handled
+    private forgetFailures(hash<auto> payload) {
+        AutoLock al(seen_lock);
+        remove failures{getEventKey(payload)};
     }
 
     #! Returns a hash of all supported event types
