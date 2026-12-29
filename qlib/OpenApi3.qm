@@ -39,7 +39,7 @@
 %requires(reexport) Mime >= 1.8
 %requires(reexport) Util >= 3.13
 %requires(reexport) HttpServerUtil >= 0.3.12
-%requires(reexport) RestSchemaValidator >= 2.20
+%requires(reexport) RestSchemaValidator >= 2.22
 %requires(reexport) FileLocationHandler
 %requires(reexport) DataProvider >= 3.68
 
@@ -52,7 +52,7 @@ module OpenApi3 {
     # OpenApi3Schema::setTimeZoneLocaleImpl() and getTimeZoneLocaleImpl() call set_thread_tz() and get_thread_tz();
     # the public entry points on AbstractRestSchemaValidator declare [dom=LOCALE_CONTROL]
     domains = "LOCALE_CONTROL";
-    version = "1.17";
+    version = "1.18";
     desc = "OpenApi3 module providing functionality for OpenApi 3 schema definitions";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -473,6 +473,11 @@ OpenApi3Schema doc = OpenApi3Loader::fromFile(path, {
 */
 /** @page openapi3_relnotes OpenApi3 Module Release Notes
 
+
+    @section openapi3_1_18 OpenApi3 v1.18
+    - code with an @ref sandbox_isolation_domains "isolation domain" that may use uncontrolled APIs can use the
+      response types of published schemas (it got \c SANDBOX-REGISTRATION-ERROR); these types are frozen for every
+      caller
 
     @section openapi3_1_17 OpenApi3 v1.17
     - added the \c sensitive_schemas option of schemas and the \c x-qore-sensitive extension, which declare that the
@@ -2720,7 +2725,15 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
         @since OpenApi3 1.0
     */
     AbstractDataProviderType getResponseDataType(AbstractDataProviderType type) {
-        return directional_properties ? OpenApi3HashDataType::forResponse(type) : type;
+        if (!directional_properties) {
+            return type;
+        }
+        if (!SandboxManager::isSandboxed()) {
+            return OpenApi3HashDataType::forResponse(type);
+        }
+        # the copies that code with a tenant gets of the types of a published document are completed here, and nobody
+        # changes them afterwards, as the types themselves (qore#8245)
+        return runCallerBuild(AbstractDataProviderType sub () { return OpenApi3HashDataType::forResponse(type); });
     }
 
     #! Returns the data type for the given type specification
@@ -2819,7 +2832,7 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
             # with no tenant, buildsForCallerTenant() and takeForCallerTenant() decide with the same walk, so
             # suspending a tenant build scope here is defence in depth for that walk; the freeze below is required
             # (qore#6843)
-            rv = runNonTenantBuild(build);
+            rv = runNonTenantBuild(build, self);
             # a value of a per-Program cache can be given to other code of the Program, also to trusted code that
             # sandboxed code calls, so it cannot be changed (qore#6843)
             rv.freeze();

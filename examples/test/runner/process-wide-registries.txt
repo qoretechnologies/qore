@@ -303,6 +303,7 @@ helper - qlib/DataProvider/AbstractDataProviderType.qc AbstractDataProviderType:
 helper - qlib/DataProvider/AbstractDataProviderType.qc AbstractDataProviderType::freezeHeldList
 gate - qlib/DataProvider/AbstractDataProviderType.qc AbstractDataProviderType::get
 gate - qlib/DataProvider/AbstractDataProviderType.qc AbstractDataProviderType::getFromGraph
+gate - qlib/DataProvider/AbstractDataProviderType.qc AbstractDataProviderType::needsImmutableTypeBuild  # decides only whether the build of a type runs in a scope of its own, whose types are never published
 gate - qlib/DataProvider/AbstractDataProviderType.qc get_data_type
 entry data-only qlib/DataProvider/DataProvider.qc DataProvider::addOptions data-provider-options
 helper - qlib/DataProvider/DataProvider.qc DataProvider::checkNotRestricted
@@ -513,6 +514,7 @@ helper - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState:
 helper - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::mayRegisterSharedValue
 helper - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::publish
 gate - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::openFactoryScope
+gate - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::runImmutableTypeBuild  # opens the scope in which only the build that creates a type completes it; publication stays refused
 gate - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::runTenantTypeBuild
 helper - qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::attachPathEntry
 helper - qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::checkChange
@@ -777,6 +779,7 @@ entry never-handed-out+code qlib/MistralDataProvider/MistralDataProvider.qc Mist
 entry never-handed-out+code qlib/OllamaDataProvider/OllamaDataProvider.qc OllamaDataProvider::registerChild
 entry never-handed-out+code qlib/OneDriveDataProvider/OneDriveDataProvider.qc OneDriveDataProvider::registerChild
 entry never-handed-out+code qlib/OpenAiDataProvider/OpenAiDataProvider.qc OpenAiDataProvider::registerChild
+gate - qlib/OpenApi3.qm OpenApi3Schema::getResponseDataType  # decides only whether the copy of a type is made in a scope of its own, whose types are never published
 entry frozen-on-publish qlib/OpenApi3DataProvider/OpenApi3RequestDataProvider.qc OpenApi3RequestDataProvider::constructor rest-schema-types
 entry frozen-on-publish qlib/OpenApi3DataProvider/OpenApi3RequestDataProvider.qc OpenApi3RequestDataProvider::copy rest-schema-types
 getter frozen-on-publish qlib/OpenApi3DataProvider/OpenApi3RequestDataProvider.qc OpenApi3RequestDataProvider::getRecordTypeImpl rest-schema-types
@@ -950,6 +953,7 @@ getter frozen-on-publish qlib/RestSchemaValidator.qm AbstractRestSchemaValidator
 gate - qlib/RestSchemaValidator.qm AbstractRestSchemaValidator::getCallerTypes  # returns to the schema's own build the types that the caller built earlier, kept in the caller's per-Program cache; they are never published, and trusted code that may publish gets none
 gate - qlib/RestSchemaValidator.qm AbstractRestSchemaValidator::getCallerTypesKey  # decides only under which key the types that a caller built, which are never published, are kept in the caller's per-Program cache, or that they are not kept
 getter frozen-on-publish qlib/RestSchemaValidator.qm AbstractRestSchemaValidator::getTypeForReference rest-schema-types
+gate - qlib/RestSchemaValidator.qm AbstractRestSchemaValidator::runCallerBuild  # decides only whether the build of a type runs in a scope of its own, whose types are never published
 entry frozen-on-publish qlib/RestSchemaValidator.qm AbstractRestSchemaValidator::runLockedTypeBuild rest-schema-types
 entry frozen-on-publish qlib/RestSchemaValidator.qm AbstractRestSchemaValidator::runTypeBuildIntern rest-schema-types
 entry never-handed-out+code qlib/SGLangDataProvider/SGLangDataProvider.qc SGLangDataProvider::registerChild

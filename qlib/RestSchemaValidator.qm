@@ -40,7 +40,7 @@
 %requires(reexport) Mime >= 1.9
 
 # supports using the DataProvider module to describe input and output records
-%requires(reexport) DataProvider >= 3.49
+%requires(reexport) DataProvider >= 3.71
 
 # supports loading files from URLs
 %requires(reexport) FileLocationHandler >= 3.13
@@ -117,7 +117,11 @@ module RestSchemaValidator {
     @subsection restschemavalidator_2_22 RestSchemaValidator v2.22
     - the types that sandboxed code builds from published schemas are kept for its %Program, up to 20,000 types and
       fields and about one tenth of its memory limit: they were built again for each data provider until trusted code
-      had asked for them; they are frozen as the types that trusted code asks for are: change a copy
+      had asked for them; they are frozen as the types that trusted code asks for are
+    - code with an @ref sandbox_isolation_domains "isolation domain" that may use uncontrolled APIs can use the types
+      of published schemas (it got \c SANDBOX-REGISTRATION-ERROR); these types are frozen for every caller
+    - added
+      @ref RestSchemaValidator::AbstractRestSchemaValidator::runCallerBuild() "AbstractRestSchemaValidator::runCallerBuild()"
 
     @subsection restschemavalidator_2_21 RestSchemaValidator v2.21
     - the request body defaults of a REST client are checked without a call of a method of them
@@ -572,6 +576,9 @@ public namespace RestSchemaValidator {
         AbstractRestSchemaValidator::keepCallerTypes()
     */
     thread_local *hash<string, CallerTypes> _rsv_caller_types;
+
+    #! @ref True while a nested type build that needsTypeBuild() asked for starts; see runTypeBuild()
+    thread_local *bool _rsv_nested_build_started;
 
     #! The types and fields that a published schema keeps for one caller that cannot publish
     /** The schema keeps the object in the per-%Program cache of the caller, whose code never gets it.  Its members are
@@ -3043,7 +3050,7 @@ public namespace RestSchemaValidator {
             # and the freeze below is required (qore#6843)
             HashDataType rv = tenant
                 ? AbstractRestSchemaValidator::runCallerTenantBuild(make)
-                : AbstractRestSchemaValidator::runNonTenantBuild(make);
+                : AbstractRestSchemaValidator::runNonTenantBuild(make, getTypeBuildSchema());
             if (key) {
                 # a value of a per-Program cache can be given to other code of the Program, also to trusted code
                 # that sandboxed code calls, so it cannot be changed (qore#6843); only a variant kept under keys of
@@ -3774,7 +3781,7 @@ public namespace RestSchemaValidator {
                 # with no tenant, buildsForCallerTenant() and takeForCallerTenant() decide with the same walk, so
                 # suspending a tenant build scope here is defence in depth for that walk; the freeze below is required
                 # (qore#6843)
-                rv = AbstractRestSchemaValidator::runNonTenantBuild(build);
+                rv = AbstractRestSchemaValidator::runNonTenantBuild(build, getTypeBuildSchema());
                 # a value of a per-Program cache cannot be changed (see getRestDefaultsType())
                 rv.freeze();
             }
@@ -4680,6 +4687,9 @@ public namespace RestSchemaValidator {
             #! True while runLockedTypeBuild() is actively running a type build on the calling thread
             transient bool in_type_build = False;
 
+            #! True if the active type build is for a caller that cannot publish its types; see runLockedTypeBuild()
+            transient bool type_build_private = False;
+
             #! True if the active type build hit a value staged earlier in the same catalog publication batch
             transient bool type_build_stage_hit = False;
 
@@ -4752,6 +4762,7 @@ public namespace RestSchemaValidator {
             type_build_committing = False;
             type_build_commit_id = 0;
             in_type_build = False;
+            type_build_private = False;
             type_build_stage_hit = False;
             type_publications = 0;
             caller_types_owner = new CallerTypesOwner();
@@ -4772,6 +4783,7 @@ public namespace RestSchemaValidator {
             type_build_committing = False;
             type_build_commit_id = 0;
             in_type_build = False;
+            type_build_private = False;
             type_build_stage_hit = False;
             type_publications = 0;
             caller_types_owner = new CallerTypesOwner();
@@ -4871,7 +4883,22 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
                 # a nested build of a schema that does not build types for the calling tenant runs outside of the
                 # tenant build scope of a build that encloses it, such as the build of a schema of the tenant's that
                 # a callback of this schema's build ran (qore#8966)
-                return tenant ? nested() : AbstractDataProviderType::runNonTenantTypeBuild(nested);
+                # (no call where no such scope is open: a frame of the DataProvider module between the frames of the
+                # schema modules would end the build of runImmutableTypeBuild() for the code above it)
+                if (tenant) {
+                    return nested();
+                }
+                if (type_build_private && AbstractDataProviderType::needsImmutableTypeBuild()) {
+                    # the code of another module, which the build of a published schema runs, called the schema's code
+                    # (see needsTypeBuild())
+                    *bool started = _rsv_nested_build_started;
+                    _rsv_nested_build_started = True;
+                    on_exit _rsv_nested_build_started = started;
+                    return AbstractDataProviderType::runImmutableTypeBuild(nested);
+                }
+                return AbstractDataProviderType::inTenantTypeBuild()
+                    ? AbstractDataProviderType::runNonTenantTypeBuild(nested)
+                    : nested();
             }
             if (tenant) {
                 return AbstractDataProviderType::runTenantTypeBuild(auto sub () {
@@ -4899,8 +4926,11 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
             @ref Qore::SandboxManager::isObjectOwnedByCaller() "SandboxManager::isObjectOwnedByCaller()": a schema
             that its own code constructs).  The caches of the schema, which every caller of the schema reads, never
             keep the tenant's types: the tenant's build undoes its cache writes when it ends, and the types are kept in
-            the per-%Program cache under a key of the tenant (see runTypeBuild() and getTenantCacheKey()).  The types that such code builds from
-            any other schema, such as one that a
+            the per-%Program cache under a key of the tenant (see runTypeBuild() and getTenantCacheKey()).  The types
+            that such code builds in a type build of any other schema that is published process-wide belong to nobody:
+            the build completes them, and neither the tenant nor any other code changes them afterwards (see
+            @ref DataProvider::AbstractDataProviderType::runImmutableTypeBuild() "AbstractDataProviderType::runImmutableTypeBuild()").
+            Those of a schema that is not published, such as one that a
             loader (@ref RestSchemaValidator::RestSchemaLoader "RestSchemaLoader", \c OpenApi3Loader or
             \c SwaggerLoader) created for it or that trusted code shares, are classified as before, and a build of
             such a type that needs to complete a shared type fails closed with \c SANDBOX-REGISTRATION-ERROR; a build of
@@ -4908,8 +4938,7 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
             schema that the tenant put into its own schema) runs outside of the tenant's build scope
             (@ref DataProvider::AbstractDataProviderType::runNonTenantTypeBuild() "AbstractDataProviderType::runNonTenantTypeBuild()"),
             and its caches never hold the tenant's types
-            (qore#8966; a later version builds them in a copy of the schema that is private to the calling %Program,
-            <a href="https://github.com/qoretechnologies/qore/issues/8245">issue 8245</a>).
+            (qore#8966).
 
             @return @ref True if the types that the calling code builds from this schema belong to its tenant
 
@@ -4958,16 +4987,21 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
             are then frozen (qore#8966)
 
             @param build the code that builds the types or fields
+            @param schema the schema, if known (since RestSchemaValidator 2.22): code with a tenant can complete the
+            types that it builds from a schema that is published process-wide (see runCallerBuild())
 
             @return the value that \a build returns
 
             @since RestSchemaValidator 2.6
         */
-        static auto runNonTenantBuild(code build) {
+        static auto runNonTenantBuild(code build, *AbstractRestSchemaValidator schema) {
             # no suspension where no scope is open (the cost of the common path)
-            return AbstractDataProviderType::inTenantTypeBuild()
-                ? AbstractDataProviderType::runNonTenantTypeBuild(build)
-                : build();
+            if (!AbstractDataProviderType::inTenantTypeBuild()) {
+                return schema ? schema.runCallerBuild(build) : build();
+            }
+            return AbstractDataProviderType::runNonTenantTypeBuild(schema
+                ? auto sub () { return schema.runCallerBuild(build); }
+                : build);
         }
 
         #! Runs code that builds types or fields that the schema keeps for the tenant of the calling code under keys of the tenant
@@ -4990,11 +5024,35 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
                 : AbstractDataProviderType::runTenantTypeBuild(build);
         }
 
+        #! Runs code that builds a type for the calling code from types of this schema, outside of its type builds
+        /** For the code of a tenant that uses a schema that every %Program shares (published process-wide), so that the
+            code of the schema and of its data providers can complete the type; neither the tenant nor any other code
+            changes it afterwards (see
+            @ref DataProvider::AbstractDataProviderType::runImmutableTypeBuild() "AbstractDataProviderType::runImmutableTypeBuild()").
+            For any other schema or caller, the build runs directly.  It needs no type build of the schema (see
+            runTypeBuild())
+
+            @param build the code that builds the type
+
+            @return the value that \a build returns
+
+            @since RestSchemaValidator 2.22
+        */
+        auto runCallerBuild(code build) {
+            return SandboxManager::isSandboxed() && SandboxManager::isRegisteredObject(self)
+                && SandboxManager::isSharedObject(self)
+                ? AbstractDataProviderType::runImmutableTypeBuild(build)
+                : build();
+        }
+
         #! Returns @ref True if a build of this schema's types must start a type build with runTypeBuild() first
         /** It must if no type build of this schema is in progress in the calling thread (see isTypeBuildActive()),
             and also if one is, but a tenant build scope of a build of another schema is open (see
             @ref DataProvider::AbstractDataProviderType::inTenantTypeBuild() "AbstractDataProviderType::inTenantTypeBuild()")
-            and this schema does not build the types of the calling tenant (see buildsTenantTypes()): the code of the
+            and this schema does not build the types of the calling tenant (see buildsTenantTypes()), or if other code
+            that the build of a published schema for a tenant runs called this schema's code (see
+            @ref DataProvider::AbstractDataProviderType::needsImmutableTypeBuild() "AbstractDataProviderType::needsImmutableTypeBuild()").
+            In the first case, the code of the
             tenant's build in a schema that it owns reached this schema's code in this schema's build in progress,
             such as through a schema object of this schema that the tenant put into its own schema; the nested build
             then runs outside of that scope, so that the types that this schema caches never belong to that tenant
@@ -5008,7 +5066,19 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
             if (!isTypeBuildActive()) {
                 return True;
             }
-            return AbstractDataProviderType::inTenantTypeBuild() && !buildsTenantTypes();
+            if (AbstractDataProviderType::inTenantTypeBuild()) {
+                return !buildsTenantTypes();
+            }
+            # the code of another module, which the build of a published schema for a tenant runs, called this code
+            if (!type_build_private || !AbstractDataProviderType::needsImmutableTypeBuild()) {
+                return False;
+            }
+            # the nested build was started for it already: a subclass of other code has a frame of its own in each call
+            if (_rsv_nested_build_started) {
+                _rsv_nested_build_started = False;
+                return False;
+            }
+            return True;
         }
 
         #! Runs the outermost type build of this schema in the calling thread; see runTypeBuild()
@@ -5080,9 +5150,11 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
                 rv = update_shared_cache(self, auto sub () {
                     ++type_build_id;
                     in_type_build = True;
+                    type_build_private = private_build;
                     type_build_stage_hit = False;
                     on_exit {
                         in_type_build = False;
+                        type_build_private = False;
                         type_build_stage_hit = False;
                     }
                     on_exit type_build_cached = ();
@@ -5091,7 +5163,11 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
                         release_opaque_type_caches = False;
                         releaseOpaqueTypeCacheHolders();
                     }
-                    auto built = build();
+                    # the types that code with a tenant builds here are completed by this build and changed by nobody
+                    # afterwards (qore#8245)
+                    auto built = private_build && !tenant
+                        ? AbstractDataProviderType::runImmutableTypeBuild(build)
+                        : build();
                     if (private_build) {
                         # other code of the caller can get the types from now on, so nothing changes them any more
                         if (type_build_cached) {

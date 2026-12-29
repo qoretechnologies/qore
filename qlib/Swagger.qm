@@ -39,7 +39,7 @@
 %requires(reexport) Mime >= 1.11
 %requires(reexport) Util >= 3.13
 %requires(reexport) HttpServerUtil >= 0.3.12
-%requires(reexport) RestSchemaValidator >= 2.20
+%requires(reexport) RestSchemaValidator >= 2.22
 %requires(reexport) FileLocationHandler
 %requires(reexport) DataProvider >= 3.33
 
@@ -49,7 +49,7 @@ module Swagger {
     # SwaggerSchema::setTimeZoneLocaleImpl() and getTimeZoneLocaleImpl() call set_thread_tz() and get_thread_tz();
     # the public entry points on AbstractRestSchemaValidator declare [dom=LOCALE_CONTROL]
     domains = "LOCALE_CONTROL";
-    version = "2.26";
+    version = "2.27";
     desc = "Swagger module providing functionality for Swagger 2.0 schema definitions";
     author = "Ondrej Musil <ondrej.musil@qoretechnologies.com>, David Nichols <david.nichols@qoretechnologies.com>";
     url = "http://qore.org";
@@ -148,6 +148,10 @@ RestHandler handler(NOTHING, swagger);
 */
 /** @page swagger_relnotes Swagger Module Release Notes
 
+
+    @section swagger_2_27 Swagger v2.27
+    - code with an @ref sandbox_isolation_domains "isolation domain" that may use uncontrolled APIs can use the types of
+      published schemas (it got \c SANDBOX-REGISTRATION-ERROR); these types are frozen for every caller
 
     @section swagger_2_26 Swagger v2.26
     - if sandboxed code is the first to ask for a response type of a published document (one that every %Program in the
@@ -1737,7 +1741,7 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
                 # with no tenant, buildsForCallerTenant() and takeForCallerTenant() decide with the same walk, so
                 # suspending a tenant build scope here is defence in depth for that walk; the freeze below is required
                 # (qore#6843)
-                rv = runNonTenantBuild(build);
+                rv = runNonTenantBuild(build, self);
                 # a value of a per-Program cache can be given to other code of the Program, also to trusted code
                 # that sandboxed code calls, so it cannot be changed (qore#6843)
                 rv.freeze();
@@ -2050,7 +2054,7 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
                 # with no tenant, buildsForCallerTenant() and takeForCallerTenant() decide with the same walk, so
                 # suspending a tenant build scope here is defence in depth for that walk; the freeze below is required
                 # (qore#6843)
-                rv = runNonTenantBuild(make);
+                rv = runNonTenantBuild(make, self);
                 # a value of a per-Program cache cannot be changed (see getType())
                 rv.freeze();
             }
