@@ -199,7 +199,7 @@ public enum Color {
     #! The destructor
     destructor() {
     }
-    # copy methods are not returned by astparser
+    #! The copy method
     copy() {
     }
     private int get(
@@ -217,13 +217,14 @@ int sub f() { return 1; }
             ("constructor", 1),
             ("constructor", 6),
             ("destructor", 9),
+            ("copy", 12),
             ("get", 14),
             ("get", 18),
             ("later", 20),
         ), (map ($1.name, $1.source_line), c.instance_methods));
         assertEq((("text", 19),), (map ($1.name, $1.source_line), c.static_methods));
-        assertEq((NOTHING, "With documentation\n\nin two parts", "The destructor"),
-            (map $1.description ? $1.description : NOTHING, c.instance_methods[0..2]));
+        assertEq((NOTHING, "With documentation\n\nin two parts", "The destructor", "The copy method"),
+            (map $1.description ? $1.description : NOTHING, c.instance_methods[0..3]));
         assertEq(22, ns.functions[0].source_line);
     }
 
