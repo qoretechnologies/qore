@@ -64,6 +64,11 @@ public hashdecl GroupByAggSpec {
     <tt>order\\.id</tt>), a group-by field and an aggregate with its name, or two aggregates with the same name are
     refused when the processor is created.
 
+    Number keys use their round-trip decimal digits, so that values that print alike can form separate
+    groups. The sum and average of number values use decimal arithmetic. Minimum and maximum retain the
+    selected number. For mixed float and number inputs see @ref DataProvider::DataProvider::floatToNumber()
+    "numeric conversion".
+
     @par Example
     @code{.qore}
     # Group sales by region, computing total and average
@@ -151,6 +156,9 @@ public class QoreGroupByProcessor inherits AbstractDataProvider {
 
         #! Flag indicating if the processor has been configured
         bool configured = False;
+
+        #! A native partial must not coerce a previous number sum or extremum to a float
+        bool decimal_state = False;
     }
 
     #! Creates the object with no options (for data provider navigation)
@@ -206,6 +214,41 @@ public class QoreGroupByProcessor inherits AbstractDataProvider {
         }
     }
 
+    #! Keeps decimal keys distinct even when their display strings are identical
+    private static string groupKey(hash<auto> gv) {
+        hash<string, string> numbers;
+        foreach string field in (keys gv) {
+            auto value = gv{field};
+            if (value.typeCode() == NT_NUMBER) {
+                numbers{field} = value == 0 ? "0" : value.toStringRoundTrip(True);
+            }
+        }
+        if (!numbers) {
+            return sprintf("%y", gv);
+        }
+        # The separate map distinguishes a number from the string with the same digits.
+        return sprintf("n%y%y", gv - (keys numbers), numbers);
+    }
+
+    #! Accumulates one numeric input, retaining number values across subsequent blocks
+    private hash<auto!> accumulateNumeric(hash<auto!> acc, string op, auto value) {
+        auto v = coerceNumeric(value);
+        if (!exists v) {
+            return acc;
+        }
+        if (v.typeCode() == NT_NUMBER) {
+            decimal_state = True;
+        }
+        if (op == "sum" || op == "avg") {
+            acc.sum = dp_add(acc.sum, v);
+            acc.count = acc.count.toInt() + 1;
+        } else if (!acc.initialized || (op == "min" ? dp_lt(v, acc.val) : dp_gt(v, acc.val))) {
+            acc.val = v;
+            acc.initialized = True;
+        }
+        return acc;
+    }
+
     #! Accumulates one logical record into the appropriate group
     private accumulateRecord(auto record) {
         if (!configured) {
@@ -221,7 +264,7 @@ public class QoreGroupByProcessor inherits AbstractDataProvider {
             }
             gv{group_by_output_names[$#]} = val;
         }
-        string key = group_by_fields ? sprintf("%y", gv) : "";
+        string key = group_by_fields ? groupKey(gv) : "";
 
         # create group if new
         if (!groups.hasKey(key)) {
@@ -257,24 +300,7 @@ public class QoreGroupByProcessor inherits AbstractDataProvider {
                 }
             } else {
                 # numeric operations: sum, avg, min, max
-                *float fval = coerceNumeric(AbstractDataProvider::getFieldValue(record, spec.field));
-                if (!exists fval) {
-                    continue;
-                }
-                if (spec.op == "sum" || spec.op == "avg") {
-                    acc.sum = acc.sum.toFloat() + fval;
-                    acc.count = acc.count.toInt() + 1;
-                } else if (spec.op == "min") {
-                    if (!acc.initialized || fval < acc.val.toFloat()) {
-                        acc.val = fval;
-                        acc.initialized = True;
-                    }
-                } else if (spec.op == "max") {
-                    if (!acc.initialized || fval > acc.val.toFloat()) {
-                        acc.val = fval;
-                        acc.initialized = True;
-                    }
-                }
+                acc = accumulateNumeric(acc, spec.op, AbstractDataProvider::getFieldValue(record, spec.field));
             }
             agg{agg_key} = acc;
         }
@@ -345,7 +371,7 @@ public class QoreGroupByProcessor inherits AbstractDataProvider {
                 continue;
             }
 
-            string key = group_by_fields ? sprintf("%y", gv) : "";
+            string key = group_by_fields ? groupKey(gv) : "";
             if (!groups.hasKey(key)) {
                 groups{key} = {
                     "group_values": gv,
@@ -381,24 +407,7 @@ public class QoreGroupByProcessor inherits AbstractDataProvider {
                         acc.set = True;
                     }
                 } else {
-                    *float fval = coerceNumeric(value);
-                    if (!exists fval) {
-                        continue;
-                    }
-                    if (spec.op == "sum" || spec.op == "avg") {
-                        acc.sum = acc.sum.toFloat() + fval;
-                        acc.count = acc.count.toInt() + 1;
-                    } else if (spec.op == "min") {
-                        if (!acc.initialized || fval < acc.val.toFloat()) {
-                            acc.val = fval;
-                            acc.initialized = True;
-                        }
-                    } else if (spec.op == "max") {
-                        if (!acc.initialized || fval > acc.val.toFloat()) {
-                            acc.val = fval;
-                            acc.initialized = True;
-                        }
-                    }
+                    acc = accumulateNumeric(acc, spec.op, value);
                 }
                 agg{agg_key} = acc;
             }
@@ -435,7 +444,7 @@ public class QoreGroupByProcessor inherits AbstractDataProvider {
                 } else if (spec.op == "avg") {
                     int cnt = agg{agg_key}.count.toInt();
                     result{agg_key} = cnt > 0
-                        ? agg{agg_key}.sum.toFloat() / cnt
+                        ? dp_div(agg{agg_key}.sum, cnt)
                         : 0.0;
                 } else if (spec.op == "min" || spec.op == "max") {
                     result{agg_key} = agg{agg_key}.initialized
@@ -456,6 +465,7 @@ public class QoreGroupByProcessor inherits AbstractDataProvider {
     #! Clears accumulated group and shape state after a flush
     private clearAccumulatedState() {
         remove groups;
+        decimal_state = False;
         pending_output_shape = cast<enum<DataProviderShape>>(DataProviderShape::RowRecords);
         pending_output_shape_set = False;
         remove pending_dataframe_native_input;
@@ -593,14 +603,13 @@ public class QoreGroupByProcessor inherits AbstractDataProvider {
                 updatePendingOutputShape(DataProviderShape::BufferColumns);
                 if (AbstractDataProcessor::isColumnarResult(records)) {
                     if (!groups.size() && !exists pending_dataframe_native_input && canUseNativeDataFrameAggregate()) {
-                        auto df = AbstractDataProcessor::getDataFrameClass().newObject(records.toColumnHash());
+                        auto df = AbstractDataProcessor::columnarResultToDataFrame(records);
                         pending_dataframe_native_input = df;
                         return;
                     }
                     materializePendingNativeInput();
                     if (canUseNativePartialAggregate()) {
-                        accumulateDataFrameBlock(AbstractDataProcessor::getDataFrameClass().newObject(
-                            records.toColumnHash()));
+                        accumulateDataFrameBlock(AbstractDataProcessor::columnarResultToDataFrame(records));
                     } else if (!accumulateColumnarResult(records)) {
                         accumulateHashOfLists(AbstractDataProcessor::recordsToHashList(records.toRows()));
                     }
@@ -715,7 +724,7 @@ public class QoreGroupByProcessor inherits AbstractDataProvider {
 
     #! Attempts a native DataFrame group-by aggregate for simple aggregate specs
     private *auto tryNativeDataFrameAggregate(auto records) {
-        if (!canUseNativeDataFrameAggregate()) {
+        if (!canUseNativeDataFrameAggregate() || inlist("auto", records.dtypes())) {
             return;
         }
 
@@ -787,7 +796,7 @@ public class QoreGroupByProcessor inherits AbstractDataProvider {
         raises one of @ref NativeFallbackErrors; nothing is merged before the whole block has been aggregated
     */
     private *list<hash<auto>> tryNativePartialAggregate(auto df) {
-        if (!canUseNativePartialAggregate()) {
+        if (decimal_state || !canUseNativePartialAggregate()) {
             return;
         }
         # the type of each column of the block
@@ -1129,10 +1138,13 @@ public class QoreGroupByProcessor inherits AbstractDataProvider {
         return agg;
     }
 
-    #! Coerces a value to float if numeric, returns NOTHING otherwise
-    static *float coerceNumeric(auto value) {
+    #! Keeps numbers, converts other numeric inputs to floats and skips nonnumeric inputs
+    static auto coerceNumeric(auto value) {
         int tc = value.typeCode();
-        if (tc == NT_INT || tc == NT_FLOAT || tc == NT_NUMBER) {
+        if (tc == NT_NUMBER) {
+            return value;
+        }
+        if (tc == NT_INT || tc == NT_FLOAT) {
             return value.toFloat();
         }
         if (tc == NT_STRING && regex(value, "^-?\\d+(\\.\\d+)?([eE][+-]?\\d+)?$")) {
