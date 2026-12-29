@@ -298,6 +298,9 @@ module HttpServerAsyncIo {
 
     @subsection httpserverasyncio_v1_23 Version 1.23
     - internal changes in resuming HTTP/2 and HTTP/3 requests
+    - an exception of the code that processes a message of an HTTP/1.1 WebSocket closes the connection with the code
+      1011, and the messages that wait are not processed
+      (<a href="https://github.com/qoretechnologies/qore/issues/10424">issue 10424</a>)
 
     @subsection httpserverasyncio_v1_22 Version 1.22
     - added @ref HttpServerAsyncIo::HttpAsyncSocketIoController::submitStreamMessages() "submitStreamMessages()", with

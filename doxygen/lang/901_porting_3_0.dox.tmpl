@@ -1246,6 +1246,11 @@
     with its return value ignored, and once per reassembled fragmented message with \c fin set, where 2.x called it per
     frame before handling and honored its return value (@ref websockethandler_v2_8 "WebSocketHandler 2.8"; issue #9048).
 
+    @par The Close Reason of a WebSocket No Longer Has the Text of an Exception
+    If @ref WebSocketHandler::WebSocketConnection::gotMessage() "WebSocketConnection::gotMessage()" raises an
+    exception, the client gets the code 1011 as before, but a fixed reason instead of the text of the exception, which
+    is not logged either (@ref websockethandler_v2_26 "WebSocketHandler 2.26"; issue #10424).
+
     @par Accepted Sockets Do Not Resolve the Peer's Hostname by Default
     Socket::accept() and Socket::acceptSSL() no longer look up the peer's hostname, so the accepted Socket's
     \c source_host member is @ref nothing unless the listening socket was set with Socket::setSourceHostLookup(); the

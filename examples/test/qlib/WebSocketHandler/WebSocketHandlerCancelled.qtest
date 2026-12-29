@@ -295,7 +295,8 @@ class WebSocketHandlerCancelledTest inherits QUnit::Test {
     constructor() : QUnit::Test("WebSocketHandlerCancelled", "1.0") {
         foreach string msg in ("wait", "wait and return") {
             string how = msg == "wait" ? "raises the error" : "handles the error";
-            addTestCase(sprintf("HTTP/1.1: the messages that follow are processed, the handler %s", how),
+            addTestCase(sprintf("HTTP/1.1: %s, the handler %s",
+                msg == "wait" ? "the connection ends" : "the messages that follow are processed", how),
                 \testNextMessages(), msg);
             addTestCase(sprintf("HTTP/1.1: the client leaves meanwhile, the handler %s", how), \testLeave(),
                 ("1.1", msg));
@@ -410,6 +411,15 @@ class WebSocketHandlerCancelledTest inherits QUnit::Test {
         list<string> next = map "next " + $1, xrange(5);
         map client.send($1), next;
         cancel_thread(tid);
+        if (msg == "wait") {
+            # an exception that the handler does not catch fails the connection (qore#10424)
+            assertEq(NOTHING, msgs.get(HangGuard), "the messages that waited were not processed");
+            assertEq(WSCC_InternalServerError, client.getCloseCode(), "the client was told");
+            assertEq(WSCC_InternalServerError, conn.ended.get(HangGuard), "the connection ended in the server");
+            client.disconnect();
+            checkOtherClient();
+            return;
+        }
         assertEq(next, (map msgs.get(HangGuard), next), "the messages that waited were processed in their order");
         client.send("last");
         assertEq("last", msgs.get(HangGuard), "the connection goes on");
