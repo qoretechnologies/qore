@@ -360,6 +360,16 @@ module that is built with the new headers and reads from a stream with these fun
 module must be paired with a library that has the export.  The header record (`cmake/module-api-headers.txt`) is updated
 without an API increment.
 
+`QoreReflectionCaller` (`qore/QoreReflection.h`, #7938) checks reading and writing separately under API 2.4.  The existing
+names (`Access::Value`, `appliesMemberAccess()`, `checkClassElementAccess()`, `canUseObjectElementClass()`,
+`appliesModuleExports()`, `canSeeNamespace()`, `canSeeDeclaration()`, `canSeeClass()` and `canSeeVariant()`) answer for
+reading and navigation only; `Access::Write` and the added functions with `Write` in their names answer for writes, calls
+and the creation of objects.  The meaning of exported functions changes with that; the change is recorded without an API
+increment because no released module uses the interface: only the reflection module does, which is built and installed
+with the library.  A reflection module built with earlier 2.4 headers must be rebuilt together with the library.  The
+added private member is in the padding at the end of the class, whose size (56 bytes on 64-bit platforms) is unchanged.
+`QoreSandboxCapture` has a new friend class, which changes no layout.
+
 ## Guard
 
 `tools/qore-module-api-headers.py` hashes the installed public header set: the files that
