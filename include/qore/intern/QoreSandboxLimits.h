@@ -810,6 +810,16 @@ DLLLOCAL void qore_sandbox_dbg_age_cpu_period(QoreSandboxCallBudget* budget, int
 */
 DLLLOCAL bool qore_sandbox_dbg_age_cpu_period(int64 ms);
 
+//! Lets the present CPU period of a budget end in \a ms; the time of the watchdog's next look does not change
+DLLLOCAL void qore_sandbox_dbg_end_cpu_period_in(QoreSandboxCallBudget* budget, int64 ms);
+
+//! Lets the present CPU period of the current thread's innermost call with a CPU-time limit end in \a ms
+/** Defined in thread.cpp (debug builds, for tests)
+
+    @return true if there is such a call
+*/
+DLLLOCAL bool qore_sandbox_dbg_end_cpu_period_in(int64 ms);
+
 //! Returns true if a call has used up its CPU time for each period, for the given values of a look
 /** @param limit_ms the limit
     @param period_ms the length of a period
@@ -819,6 +829,17 @@ DLLLOCAL bool qore_sandbox_dbg_age_cpu_period(int64 ms);
 */
 DLLLOCAL bool qore_sandbox_dbg_cpu_period_used_up(int64 limit_ms, int64 period_ms, int64 threads, int64 used_us,
     int64 elapsed_us);
+
+//! Returns the time in microseconds until the next look at a call with a limit for each period, for the given values
+/** @param limit_ms the limit
+    @param period_ms the length of a period
+    @param threads the number of threads that run the call
+    @param used_us the CPU time used since the period started
+    @param elapsed_us the time since the period started
+    @param idle true if the call waited since the last look
+*/
+DLLLOCAL int64 qore_sandbox_dbg_cpu_next_look(int64 limit_ms, int64 period_ms, int64 threads, int64 used_us,
+    int64 elapsed_us, bool idle);
 
 //! Returns the number of times that the watchdog has looked at the CPU time of a call (debug builds, for tests)
 DLLLOCAL int64 qore_sandbox_dbg_cpu_looks();

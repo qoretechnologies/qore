@@ -319,14 +319,16 @@ that a call started with.
 - **Periods** follow each other from the start of the call. `lookAtCpu()` reads the monotonic time before and after the
   thread clocks: a period starts before and ends after what is counted in it. If the period has ended, the look begins
   the next one, with the CPU time of the call as its start value.
-- **Late looks.** A look can come long after the end of a period (a busy host, a suspended process, a call that
-  waited). `isPeriodUsedUp()` then ends the call only if more than the limit was certainly used in one period: the
-  threads cannot have used the surplus since the period ended, or the average over the periods is above the limit. A
-  call is never ended for work that could have been within its limit.
+- **Late looks.** A look can come long after the end of a period (a busy host, a suspended process).
+  `isPeriodUsedUp()` then ends the call only if more than the limit was certainly used in one period: the threads
+  cannot have used the surplus since the period ended, or the average over the periods is above the limit. A call is
+  never ended for work that could have been within its limit.
 - **Looks:** at the earliest point at which either limit could be used up, as for the CPU-time limit. A call that only
   has the limit for each period and that used less than 1% of the time since the last look is looked at after 100 ms
-  at the earliest (`QSB_IDLE_CPU_CHECK_US`), as such calls live long and mostly wait. The setter takes at least 10 ms
-  in at least 100 ms, which bounds the looks at a busy call.
+  at the earliest (`QSB_IDLE_CPU_CHECK_US`), as such calls live long and mostly wait. No look is planned after the end
+  of the present period (`nextCpuLook()`): otherwise a call that waits, works just before the end and waits again could
+  use nearly twice its limit in every period, as the time could belong to two periods at the late look. The setter
+  takes at least 10 ms in at least 100 ms, which bounds the looks at a busy call.
 - **`fork()`**: the clock of a thread is found by the thread's system ID, so a child cannot read any clock of the
   parent, not even that of the forking thread, which has another ID there (before qore#10150, no CPU-time limit ended
   a call in a child). `QoreTimedEvent::beforeFork()` records the CPU time of each call under the watchdog lock, which
@@ -339,7 +341,8 @@ that a call started with.
   than a cap if it allows more time or has a shorter period; several caps combine to the lowest time with the longest
   period. A composition has a budget for each member; its getter gives the member with the smallest share of the time.
 - **Tests:** `sandbox-cpu-period-limit.qtest`; `dbg_sandbox_age_cpu_period()` moves the present period back, so that no
-  test waits for one, `dbg_sandbox_cpu_looks()` counts the looks, and `dbg_sandbox_cpu_period_used_up()` gives the
+  test waits for one, `dbg_sandbox_end_cpu_period_in()` lets it end soon, `dbg_sandbox_cpu_looks()` counts the looks,
+  `dbg_sandbox_cpu_next_look()` gives the time of the next one, and `dbg_sandbox_cpu_period_used_up()` gives the
   answer of `isPeriodUsedUp()` for given values, as a test cannot make the watchdog late by an exact time.
 
 ### Tests

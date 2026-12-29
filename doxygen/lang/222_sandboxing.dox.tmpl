@@ -6156,8 +6156,9 @@ sm.setCPUPeriodLimit(5000, 10000);
     - A running call keeps the limit that it started with, also if the limit of the sandbox is changed or removed or if
       the sandbox is deleted.
     - A call that only has this limit and that waited is looked at less often: if it then uses up its time, it can be
-      ended up to 100 ms later than another call.  The limit is measured at the end of each period at the latest, so
-      that no more than the limit is used in any later period without ending the call.
+      ended up to 100 ms later than another call, but at the end of the period at the latest.  The limit is measured at
+      the end of each period, so that a call that used more than it in one period is ended.  If the process or the host
+      is too busy to measure in time, a call is ended only if it certainly used more than the limit in one period.
     - With nested sandboxes, the limits of every enclosing call apply, each with its own periods.
 
     @subsection sandbox_call_cpu_times CPU Time of Running Calls

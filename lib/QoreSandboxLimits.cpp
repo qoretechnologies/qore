@@ -72,7 +72,8 @@ static constexpr int64 QSB_MIN_CPU_CHECK_US = 1000;
 //! The shortest time between two looks at a call that only has a CPU-time limit for each period and that waited since
 //! the last look
 /** A call that sleeps would be looked at each time that its limit could be used up, for as long as it lives, although
-    it uses nothing.  A limit that a call uses up after it waited is found at most this much later.
+    it uses nothing.  A limit that a call uses up after it waited is found at most this much later, and at the end of
+    the period at the latest (see QoreSandboxBudgetTimer::nextCpuLook()).
 */
 static constexpr int64 QSB_IDLE_CPU_CHECK_US = 100000;
 
@@ -454,6 +455,12 @@ public:
         budget->period_start_us -= ms * 1000;
     }
 
+    //! Lets the present period of a budget end after the given time (debug builds, for tests)
+    DLLLOCAL static void dbgEndPeriodIn(QoreSandboxCallBudget* budget, int64 ms) {
+        AutoLocker al(qore_watchdog.lck);
+        budget->period_start_us = q_get_monotonic_us() + (ms - budget->limits.cpu_period_ms) * 1000;
+    }
+
     //! the number of looks at the CPU time of a call
     static std::atomic<int64> dbg_looks;
 #endif
@@ -550,9 +557,36 @@ public:
         return used;
     }
 
+    //! Returns the time of the next look at the CPU time of a call
+    /** The look is at the earliest point at which a limit could be used up; a call that waited is looked at less often.
+        With a limit for each period, it is never after the end of the present period: at a later look, the CPU time
+        could belong to two periods, and a call that waits, works at the end of its period and waits again could use
+        nearly twice its limit in each period (see isPeriodUsedUp())
+
+        @param limits the limits of the call, at least one of which is a CPU-time limit
+        @param threads the number of threads that run the call
+        @param now the current monotonic time
+        @param used the CPU time in nanoseconds that the call used
+        @param period_start_us the start of the present period
+        @param period_used the CPU time in nanoseconds that the call used in the present period
+        @param idle true if the call waited since the last look: it used less than 1% of the time
+    */
+    static int64 nextCpuLook(const QoreSandboxCallLimits& limits, size_t threads, int64 now, int64 used,
+            int64 period_start_us, int64 period_used, bool idle) {
+        const bool period = limits.cpu_period_limit_ms > 0;
+        int64 remaining_ns = limits.cpu_time_ms > 0 ? limits.cpu_time_ms * 1000000LL - used : INT64_MAX;
+        if (period) {
+            remaining_ns = std::min<int64>(remaining_ns, limits.cpu_period_limit_ms * 1000000LL - period_used);
+        }
+        int64 interval = std::max<int64>(remaining_ns / 1000 / static_cast<int64>(threads), QSB_MIN_CPU_CHECK_US);
+        if (idle && limits.cpu_time_ms <= 0) {
+            interval = std::max<int64>(interval, QSB_IDLE_CPU_CHECK_US);
+        }
+        return period ? std::min<int64>(now + interval, period_start_us + limits.cpu_period_ms * 1000) : now + interval;
+    }
+
     //! Returns the time of the budget's next event, or 0 if it has none; the watchdog lock must be held
-    /** The next look at the CPU time is at the earliest point at which a limit could be used up, so that no period in
-        which it is used up is missed
+    /** This is the end of its wall-clock time or the next look at its CPU time (see nextCpuLook())
 
         @param now the current monotonic time
         @param used the CPU time used by the budget's threads in nanoseconds
@@ -561,19 +595,10 @@ public:
         const QoreSandboxCallLimits& limits = budget->limits;
         int64 next = limits.wall_time_ms > 0 ? budget->deadline_us : 0;
         if (limits.hasCpuLimit() && !budget->attachments.empty()) {
-            int64 remaining_ns = limits.cpu_time_ms > 0 ? limits.cpu_time_ms * 1000000LL - used : INT64_MAX;
-            if (limits.cpu_period_limit_ms > 0) {
-                remaining_ns = std::min<int64>(remaining_ns,
-                    limits.cpu_period_limit_ms * 1000000LL - (used - budget->period_start_used_ns));
-            }
-            int64 interval = std::max<int64>(remaining_ns / 1000 / static_cast<int64>(budget->attachments.size()),
-                QSB_MIN_CPU_CHECK_US);
-            // a call that waited since the last look (it used less than 1% of the time) is looked at less often
             const QoreSandboxCallBudget::CpuLook& look = budget->last_look;
-            if (limits.cpu_time_ms <= 0 && !look.joined && (used - look.used_ns) / 10 < now - look.time_us) {
-                interval = std::max<int64>(interval, QSB_IDLE_CPU_CHECK_US);
-            }
-            int64 check = now + interval;
+            int64 check = nextCpuLook(limits, budget->attachments.size(), now, used, budget->period_start_us,
+                used - budget->period_start_used_ns, !look.joined
+                    && (used - look.used_ns) / 10 < now - look.time_us);
             if (!next || check < next) {
                 next = check;
             }
@@ -618,8 +643,8 @@ public:
     }
 
     //! Returns true if a call has used up its CPU time for the present period
-    /** The look can be late (a call that waited, a busy host, a suspended process): the CPU time can then belong to
-        more than one period, and the limit is used up only if it was in one of them for certain
+    /** The look can be late (a busy host, a suspended process): the CPU time can then belong to more than one period,
+        and the limit is used up only if it was in one of them for certain
 
         @param limits the limits of the call
         @param max_threads the most threads that ran the call at once since the last look
@@ -792,6 +817,19 @@ bool qore_sandbox_dbg_cpu_period_used_up(int64 limit_ms, int64 period_ms, int64 
     limits.cpu_period_limit_ms = limit_ms;
     limits.cpu_period_ms = period_ms;
     return QoreSandboxBudgetTimer::isPeriodUsedUp(limits, static_cast<size_t>(threads), used_us * 1000, elapsed_us);
+}
+
+void qore_sandbox_dbg_end_cpu_period_in(QoreSandboxCallBudget* budget, int64 ms) {
+    QoreSandboxBudgetTimer::dbgEndPeriodIn(budget, ms);
+}
+
+int64 qore_sandbox_dbg_cpu_next_look(int64 limit_ms, int64 period_ms, int64 threads, int64 used_us, int64 elapsed_us,
+    bool idle) {
+    QoreSandboxCallLimits limits;
+    limits.cpu_period_limit_ms = limit_ms;
+    limits.cpu_period_ms = period_ms;
+    return QoreSandboxBudgetTimer::nextCpuLook(limits, static_cast<size_t>(threads), elapsed_us, used_us * 1000, 0,
+        used_us * 1000, idle) - elapsed_us;
 }
 
 int64 qore_sandbox_dbg_cpu_looks() {

@@ -81,6 +81,41 @@ sub idle_then_spin(code work, code next_period, code much) {
     steps(1, work, next_period);
     spin_until(much);
 }
+# in each round, the call waits, its threads use CPU time until work() returns True, and it waits again
+string sub wait_work_wait(int rounds, int threads, code wait, code work, code wait_again) {
+    Queue go();
+    Queue done();
+    on_exit {
+        for (int i = 1; i < threads; ++i) {
+            go.push(False);
+        }
+    }
+    # the threads run already when the call waits: a thread that starts makes the watchdog look at the call
+    for (int i = 1; i < threads; ++i) {
+        background sub () {
+            try {
+                while (go.get()) {
+                    spin_until(work);
+                    done.push(True);
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                # the call has been ended
+            }
+        }();
+    }
+    for (int i = 0; i < rounds; ++i) {
+        wait();
+        for (int j = 1; j < threads; ++j) {
+            go.push(True);
+        }
+        spin_until(work);
+        for (int j = 1; j < threads; ++j) {
+            done.get();
+        }
+        wait_again();
+    }
+    return 'done';
+}
 # each thread uses the CPU time that done() allows it, and then waits; the calling thread only waits
 sub threads_and_wait(int count, code done) {
     Queue q();
@@ -113,12 +148,11 @@ sub pool_and_wait(Qore::Thread::ThreadPool pool, int count, code done) {
 }
 # a thread that uses CPU time and ends, while the call goes on
 sub thread_ends(code work, Queue ready, Queue go) {
-    Counter c(1);
-    background sub () {
-        on_exit c.dec();
+    int tid = background sub () {
         spin_until(work);
     }();
-    c.waitForZero();
+    # the thread counts for the call until it is gone, which is after its on_exit code
+    thread_join(tid);
     ready.push(True);
     go.get();
 }
@@ -207,6 +241,8 @@ string sub read_times(SandboxManager sm) {
         addTestCase("a call that stays below the limit in each period goes on", \periodsTest());
         addTestCase("a period lasts for its whole length", \wholePeriodTest());
         addTestCase("a look at the CPU time after the end of a period", \lateLookTest());
+        addTestCase("the time of the next look at the CPU time", \nextLookTest());
+        addTestCase("a call that waits, works before the end of a period, and waits again", \idleLookTest());
         addTestCase("time that was not used is not saved up", \notSavedTest());
         addTestCase("the CPU time of all threads of a call counts", \threadsTest());
         addTestCase("nested sandboxes and compositions", \nestedTest());
@@ -432,6 +468,87 @@ string sub read_times(SandboxManager sm) {
         }
     }
 
+    #! no look is planned after the end of the period, also for a call that waited
+    nextLookTest() {
+        needDebug();
+        const hash<string, list<auto>> Looks = {
+            # limit and period in milliseconds, threads, CPU time and time gone by in milliseconds, waited, next look
+            "a new period, waited": (10, 1000, 1, 0, 0, True, 100),
+            "a new period, did not wait": (10, 1000, 1, 0, 0, False, 10),
+            "waited, 100 ms before the end": (10, 1000, 1, 0, 900, True, 100),
+            "waited, 10 ms before the end": (10, 1000, 1, 0, 990, True, 10),
+            "waited, 10 ms before the end, 20 threads": (200, 1000, 20, 0, 990, True, 10),
+            "waited, a long time left": (500, 1000, 1, 0, 0, True, 500),
+            "waited, a long time left, near the end": (500, 1000, 1, 0, 950, True, 50),
+            "the shortest period, waited": (10, 100, 1, 0, 0, True, 100),
+            "some time used": (10, 1000, 1, 4, 100, False, 6),
+            "some time used, two threads": (10, 1000, 2, 4, 100, False, 3),
+            "nearly used up": (10, 1000, 1, 9.9, 100, False, 1),
+            "nearly used up at the end": (10, 1000, 1, 9.9, 999.5, False, 0.5),
+            "a limit longer than the period": (5000, 1000, 1, 0, 0, False, 1000),
+        };
+        foreach string look in (keys Looks) {
+            list<auto> l = Looks{look};
+            assertEq((l[6] * 1000).toInt(), call_function("dbg_sandbox_cpu_next_look", l[0], l[1], l[2],
+                (l[3] * 1000).toInt(), (l[4] * 1000).toInt(), l[5]), look);
+        }
+    }
+
+    #! returns after the watchdog has looked at the only call with a CPU time limit; uses hardly any CPU time
+    private static waitForLook(date interval = 10ms) {
+        int looks = call_function("dbg_sandbox_cpu_looks");
+        while (call_function("dbg_sandbox_cpu_looks") == looks) {
+            usleep(interval);
+        }
+    }
+
+    idleLookTest() {
+        needDebug();
+        const int Short = 25;
+        foreach int threads in ((1, 2)) {
+            SandboxManager sm = limited(Short);
+            int start;
+            code wait = SandboxManager::createSystemPolicyCall(sub () {
+                # the period ends 60 ms after a look that comes 100 ms after the last one, as the call waited; the look
+                # after it would come after the end of the period if it did not depend on the period
+                while (True) {
+                    SandboxCpuPeriodLimitTest::waitForLook();
+                    call_function("dbg_sandbox_end_cpu_period_in", 160);
+                    int looks = call_function("dbg_sandbox_cpu_looks");
+                    usleep(90ms);
+                    if (call_function("dbg_sandbox_cpu_looks") == looks) {
+                        SandboxCpuPeriodLimitTest::waitForLook(2ms);
+                        break;
+                    }
+                    # an earlier look: the call used too much CPU time before to count as waiting
+                }
+                start = SandboxCpuPeriodLimitTest::theCall(sm).cpu_time_us;
+            });
+            # 1.6 times the limit before the end of the period; at a look after it, no more than half of that counts for each
+            # of the two periods
+            code work = SandboxManager::createSystemPolicyCall(bool sub () {
+                return SandboxCpuPeriodLimitTest::theCall(sm).cpu_time_us - start >= Short * 1600;
+            });
+            code wait_again = SandboxManager::createSystemPolicyCall(sub () {
+                usleep(150ms);
+            });
+            string label = sprintf("%d thread(s)", threads);
+            try {
+                # on a busy host, the work of a round can go on after the end of the period, so there are some rounds
+                sandboxed(sm).callFunction("wait_work_wait", 20, threads, wait, work, wait_again);
+                fail(label + ": the call was not ended");
+            } catch (hash<ExceptionInfo> ex) {
+                checkTimeout(ex, label, Short);
+            }
+
+            # nine tenths of the limit in each period
+            sm = limited();
+            assertEq("done", sandboxed(sm).callFunction("wait_work_wait", 4, threads,
+                SandboxManager::createSystemPolicyCall(sub () { SandboxCpuPeriodLimitTest::waitForLook(); }),
+                usedInPeriod(sm, Limit * 9 / 10), nextPeriod(sm)), label);
+        }
+    }
+
     notSavedTest() {
         needDebug();
         SandboxManager sm = limited();
@@ -638,14 +755,19 @@ string sub read_times(SandboxManager sm) {
             on_exit ended.dec();
             p.callFunction("thread_ends", usedInPeriod(sm, 50), ready, go);
         }();
-        ready.get();
-        hash<SandboxCallCpuInfo> call = SandboxCpuPeriodLimitTest::theCall(sm);
-        assertEq(tid, call.tid, "the thread that entered the sandbox");
-        assertEq(1, call.threads, "the other thread has ended");
-        assertGe(50000, call.cpu_time_us, "the CPU time of the thread that ended counts");
-        assertGe(50000, call.period_cpu_time_us, "also in the period");
-        go.push(True);
-        ended.waitForZero();
+        hash<SandboxCallCpuInfo> call;
+        {
+            on_exit {
+                go.push(True);
+                ended.waitForZero();
+            }
+            ready.get();
+            call = SandboxCpuPeriodLimitTest::theCall(sm);
+            assertEq(tid, call.tid, "the thread that entered the sandbox");
+            assertEq(1, call.threads, "the other thread has ended");
+            assertGe(50000, call.cpu_time_us, "the CPU time of the thread that ended counts");
+            assertGe(50000, call.period_cpu_time_us, "also in the period");
+        }
         assertEq((), sm.getCallCPUTimes(), "the call has ended");
 
         # a call that only has a limit of its whole CPU time has no period; its threads are counted
@@ -657,16 +779,20 @@ string sub read_times(SandboxManager sm) {
             on_exit ended.dec();
             p.callFunction("wait_threads", 3, ready, go);
         }();
-        map ready.get(), xrange(0, 3);
-        call = SandboxCpuPeriodLimitTest::theCall(sm);
-        assertEq(tid, call.tid);
-        assertEq(4, call.threads);
-        assertNothing(call.period_cpu_time_us, "no limit for each period");
-        # sandboxed code cannot read the calls of a sandbox that it may not change
-        assertEq("SANDBOX-ACCESS-ERROR", sandboxed(limited()).callFunction("read_times", sm), "another sandbox");
-        assertEq("SANDBOX-ACCESS-ERROR", p.callFunction("read_times", sm), "its own sandbox");
-        map go.push(True), xrange(0, 3);
-        ended.waitForZero();
+        {
+            on_exit {
+                map go.push(True), xrange(0, 3);
+                ended.waitForZero();
+            }
+            map ready.get(), xrange(0, 3);
+            call = SandboxCpuPeriodLimitTest::theCall(sm);
+            assertEq(tid, call.tid);
+            assertEq(4, call.threads);
+            assertNothing(call.period_cpu_time_us, "no limit for each period");
+            # sandboxed code cannot read the calls of a sandbox that it may not change
+            assertEq("SANDBOX-ACCESS-ERROR", sandboxed(limited()).callFunction("read_times", sm), "another sandbox");
+            assertEq("SANDBOX-ACCESS-ERROR", p.callFunction("read_times", sm), "its own sandbox");
+        }
 
         # a call into a sandbox without a CPU time limit is not measured
         sm = new SandboxManager();
@@ -691,6 +817,11 @@ string sub read_times(SandboxManager sm) {
                 p.callFunction("signal_wait", ready, go);
             }();
         }
+        on_exit {
+            map go.push(True), xrange(0, Calls);
+            ended.waitForZero();
+            assertEq((), sm.getCallCPUTimes(), "no call is left");
+        }
         int count = 0;
         int most = 0;
         while (ready.size() < Calls) {
@@ -703,9 +834,6 @@ string sub read_times(SandboxManager sm) {
         assertEq(Calls, calls.size(), sprintf("all calls, after %d reads", count));
         assertEq(Calls, (map {$1.tid.toString(): True}, calls).size(), "each by its own thread");
         assertEq((map 1, xrange(0, Calls)), (map $1.threads, calls), "the threads of each call");
-        map go.push(True), xrange(0, Calls);
-        ended.waitForZero();
-        assertEq((), sm.getCallCPUTimes());
     }
 
     startedThreadTest() {

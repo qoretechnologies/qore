@@ -6039,6 +6039,16 @@ bool qore_sandbox_dbg_age_cpu_period(int64 ms) {
     return true;
 }
 
+bool qore_sandbox_dbg_end_cpu_period_in(int64 ms) {
+    ThreadData* td = thread_data.get();
+    QoreSandboxCallBudget* budget = td ? td->sandbox_budgets.findCPUBudget() : nullptr;
+    if (!budget) {
+        return false;
+    }
+    qore_sandbox_dbg_end_cpu_period_in(budget, ms);
+    return true;
+}
+
 int64 qore_sandbox_dbg_budget_frames() {
     ThreadData* td = thread_data.get();
     return td ? static_cast<int64>(td->sandbox_budgets.frameCount()) : 0;

@@ -66588,6 +66588,23 @@ static QoreValue f_dbg_sandbox_cpu_period_used_up(const QoreListNode* params, Ru
         get_param_value(params, 3).getAsBigInt(), get_param_value(params, 4).getAsBigInt());
 }
 
+//! Returns the time in microseconds until the next look at a call with a CPU time limit for each period
+/** The parameters are the limit and the length of a period in ms, the number of threads, the CPU time used and the
+    time gone by since the period started in microseconds, and if the call waited since the last look
+*/
+static QoreValue f_dbg_sandbox_cpu_next_look(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return qore_sandbox_dbg_cpu_next_look(get_param_value(params, 0).getAsBigInt(),
+        get_param_value(params, 1).getAsBigInt(), get_param_value(params, 2).getAsBigInt(),
+        get_param_value(params, 3).getAsBigInt(), get_param_value(params, 4).getAsBigInt(),
+        get_param_value(params, 5).getAsBool());
+}
+
+//! Lets the CPU time period of the innermost call with a CPU time limit end in the given time
+static QoreValue f_dbg_sandbox_end_cpu_period_in(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return qore_sandbox_dbg_end_cpu_period_in(get_param_value(params, 0).getAsBigInt());
+}
+
 //! Returns the number of times that the sandbox watchdog has looked at the CPU time of a call
 static QoreValue f_dbg_sandbox_cpu_looks(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     return qore_sandbox_dbg_cpu_looks();
@@ -68526,6 +68543,13 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, boolTypeInfo, 5, bigIntTypeInfo, QORE_PARAM_NO_ARG, "limit_ms", bigIntTypeInfo,
         QORE_PARAM_NO_ARG, "period_ms", bigIntTypeInfo, QORE_PARAM_NO_ARG, "threads", bigIntTypeInfo,
         QORE_PARAM_NO_ARG, "used_us", bigIntTypeInfo, QORE_PARAM_NO_ARG, "elapsed_us");
+    qns.addBuiltinVariant("dbg_sandbox_cpu_next_look", f_dbg_sandbox_cpu_next_look, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, bigIntTypeInfo, 6, bigIntTypeInfo, QORE_PARAM_NO_ARG, "limit_ms", bigIntTypeInfo,
+        QORE_PARAM_NO_ARG, "period_ms", bigIntTypeInfo, QORE_PARAM_NO_ARG, "threads", bigIntTypeInfo,
+        QORE_PARAM_NO_ARG, "used_us", bigIntTypeInfo, QORE_PARAM_NO_ARG, "elapsed_us", boolTypeInfo,
+        QORE_PARAM_NO_ARG, "idle");
+    qns.addBuiltinVariant("dbg_sandbox_end_cpu_period_in", f_dbg_sandbox_end_cpu_period_in, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, boolTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "ms");
     qns.addBuiltinVariant("dbg_sandbox_cpu_looks", f_dbg_sandbox_cpu_looks, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_sandbox_budget_frames", f_dbg_sandbox_budget_frames, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,

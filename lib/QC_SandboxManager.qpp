@@ -1366,6 +1366,9 @@ nothing SandboxManager::setCPUPeriodLimit(int max_cpu_time_ms, int period_ms) [f
     observe calls without limiting them, set a limit that is never reached. A call that has returned is listed until the
     threads that it started have ended too, as its limits apply to them.
 
+    This method is for an observation from time to time: it reads the clocks of all threads of the calls under one lock,
+    which the enforcement of the time limits of all sandboxes needs as well.
+
     @return one entry for each such call that runs now, in no particular order; for a composition of sandboxes, one for
     each call and sandbox of the composition with a limit
 
