@@ -725,9 +725,14 @@ public class Cin7CoreDataProviderTest inherits QUnit::Test {
         assertLt(next, position.since);
         assertNothing(position.start_date);
 
-        # a date that is not from a form is part of the identity
+        # a date that is not from a form is waited for as well, and it is part of the identity
         {
-            LookCin7CoreCustomerUpdatedWatchDataProvider watch(rest, {"since": d});
+            LookCin7CoreCustomerUpdatedWatchDataProvider watch(rest, {"since": next});
+            watch.registerObserver(obs);
+            watch.setCheckpointPersistence(NOTHING, saver);
+            watch.look();
+            assertEq((next, NOTHING), (position.since, position.start_date));
+            watch = new LookCin7CoreCustomerUpdatedWatchDataProvider(rest, {"since": d});
             assertEq({"since": d}, watch.getWatchStreamIdentity());
             DataProviderDataContextHelper dch({"since": d + 1D});
             assertEq({"since": d},

@@ -229,7 +229,8 @@ public class AbstractTimestampWatchDataProvider inherits AbstractOrderedWatchDat
 
         The start date of an action decides where the feed is entered for the first time.  Afterwards the trigger goes
         on at its checkpoint, unless the action gets an earlier start date, or one for the first time: then it goes
-        back to that date once.
+        back to that date once.  As long as the trigger waits for a start date that is still to come, it takes another
+        date, also a later one, and starts from now without a date.
 
         @param options the options that the provider was created with
         @param default_interval_secs the polling interval in seconds if neither the options nor the action have one
@@ -475,8 +476,9 @@ constructor(RestClientIo::RestClientIo rest, *hash<auto> options)
     }
 
     #! Restores a timestamp cursor
-    /** A valid checkpoint is not used if it belongs to other records or if the action has an earlier start date now;
-        see @ref continuesCheckpoint()
+    /** A valid checkpoint is not used if it belongs to other records, if the action has an earlier start date now, or
+        if the action has another start date or none while the provider still waits for the stored one; see
+        @ref continuesCheckpoint()
     */
     private restoreCheckpoint(hash<auto> checkpoint) {
         if (checkpoint.version.typeCode() != NT_INT || checkpoint.version != 1

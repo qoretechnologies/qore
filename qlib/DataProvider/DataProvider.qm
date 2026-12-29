@@ -2442,10 +2442,11 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
     - a trigger keeps its stored position when it uses the values of its form.  The start date and the choice of the
       form are stored in the checkpoint of
       @ref DataProvider::AbstractTimestampWatchDataProvider "AbstractTimestampWatchDataProvider": the trigger goes on
-      there unless the form has another choice or an earlier start date.  A provider names its choice in
-      @ref DataProvider::AbstractTimestampWatchDataProvider::getWatchChoiceImpl() "getWatchChoiceImpl()".  This
-      applies to a start date that is given to the constructor as well, if it is the \c start_date or \c since of the
-      form
+      there unless the form has another choice or an earlier start date.  As long as it waits for a start date that is
+      still to come, it takes another date, also a later one, and starts from now without a date.  A provider names
+      its choice in @ref DataProvider::AbstractTimestampWatchDataProvider::getWatchChoiceImpl() "getWatchChoiceImpl()".
+      This applies to a start date that is given to the constructor as well, if it is the \c start_date or \c since of
+      the form
     - a text that is no date is refused as the start date of a trigger instead of counting as 1970
     - added
       @ref DataProvider::DataProviderDataContextHelper::getOptions() "DataProviderDataContextHelper::getOptions()",

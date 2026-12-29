@@ -306,8 +306,9 @@ public class UnleashedWatchDataProviderBase inherits UnleashedDataProviderBase,
         @return @ref False if the provider has gone on from the start date, or there is none, or no time of the last
         change
 
-        @note If the first poll ended early and the trigger is started again with a later date or without one, what was
-        changed on the day of the first start date, but before it, is reported
+        @note If the first poll ended early, or the start date was reached while the service was stopped, and the
+        trigger is then started with a later date or without one, what was changed on the day of the first start date,
+        but before it, is reported
 
         @since UnleashedDataProvider 1.4
     */
