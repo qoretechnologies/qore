@@ -1504,6 +1504,11 @@ AbstractDataProviderType output_type = action.output_type;
     application wait until the publication finishes, except when waiting would risk deadlock (an enclosing catalog-lock
     owner, a nested publication, or a module load context), in which case \c SANDBOX-REGISTRATION-BUSY is thrown and
     can be retried.  registerPendingAppAction() does not wait when it defers the registration.
+    A reader can need a deferred registration that would have to wait like this (since %DataProvider 3.75): a list read
+    while a module is loading can lack actions whose initialization has to wait; read again after the load.  A reader
+    that asks for one application or action gets \c SANDBOX-REGISTRATION-BUSY.  In both cases the registration stays
+    pending for the next reader.  A module whose initialization ends with this error cannot be loaded again in the
+    process, so an initialization that asks for one application or action catches it.
     Every decision on where the code of a registration runs uses Qore::SandboxManager::isSandboxed(), so a
     registration that code restricted with parse options (ex: @ref Qore::PO_NO_UNCONTROLLED_APIS
     "PO_NO_UNCONTROLLED_APIS") makes is deferred as for any code that no sandbox governs, and its callbacks, which run
@@ -2321,6 +2326,9 @@ public class DataProviderActionCatalog {
         const InitLazyActions = (1 << 3);
         #! Deferred initialization of an app: everything deferred
         const InitAll = InitPendingApp | InitPendingActions | InitLazyActions;
+        #! initPending(): the caller asks for one app or action, and gets the error of a registration that has to wait
+        #! for a publication where this thread cannot; a reader of a list gets the list without it
+        const InitNamed = (1 << 4);
 
         #! runGated(): run every deferred registration
         const RunAll = 0;
@@ -2417,6 +2425,11 @@ public class DataProviderActionCatalog {
         stack of the thread that runs \a init has no room for the record (\c STACK-LIMIT-EXCEEDED, see
         @ref reportInitializationFailure()), is raised to that reader only, and \a init is not run again (qore#9682)
 
+        If \a init has to wait for a publication of the app by another thread and its thread cannot wait, as it loads a
+        module, \a init runs again for the next reader, unless it registered the app before; the actions of the app that
+        it deferred with registerPendingAppAction() stay pending, and it can defer them again (since
+        %DataProvider 3.75; see @ref dataprovider_lazy_actions)
+
         If the initialization of the module that registers the pending app fails, the pending app is dropped: \a init is
         not run any more, and the name can be registered again.  What \a init registered for the app and the module, if
         it ran before, is removed by the rollback of the module load, or when \a init ends after the failure.  The app
@@ -2510,6 +2523,15 @@ public class DataProviderActionCatalog {
         that thread registers the same action, its action is the one in the catalog, and \a init is not run after that
         (since %DataProvider 3.75)
 
+        A module that calls this method and reads the application's actions in the same load can get them without this
+        action if another thread registers the application or an action of it at that time; the registration stays
+        pending, and the action is there when it is read after the load.  \a init then runs again, so it should
+        register nothing else before the action: that is not taken back, and is refused as registered already
+
+        The same applies to a module that starts a pending application by such a read: if the application's
+        initialization defers its actions with this method, the application can be registered while single actions of it
+        stay pending, as each action is registered on its own
+
         @throw APP-ERROR the action is already registered or pending
         @throw DATA-PROVIDER-REGISTRATION-DENIED the calling code is restricted or acts for restricted code, also
         through a policy barrier or a system-policy capability, or a sandbox governs it and the registered value records
@@ -2557,7 +2579,10 @@ public class DataProviderActionCatalog {
         if (app_actionmap{app}{action}) {
             throw "APP-ERROR", sprintf("Application %y action %y is already registered", app, action);
         }
-        if (DataProviderActionCatalog::isPending(initactionmap{app}{action})) {
+        # an initialization of the app that had to wait runs again, and replaces what its earlier run made pending
+        bool own_app = Priv::_app_init.app === app;
+        if (DataProviderActionCatalog::isPending(initactionmap{app}{action})
+                && !(own_app && Priv::_app_init.again && initactionmap{app}{action}.by_app_init)) {
             throw "APP-ERROR", sprintf("Application %y action %y is already pending", app, action);
         }
 
@@ -2571,6 +2596,7 @@ public class DataProviderActionCatalog {
             "module_owner": owner.firstValue(),
             "governed": DataProviderActionCatalog::isGoverned(),
             "registrant": DataProviderActionCatalog::addPendingRegistrant(app),
+            "by_app_init": own_app,
         };
         string registrant_name = initactionmap{app}{action}.registrant.firstValue() ?? "";
         expected_initialization_map{app}{action} = registrant_name;
@@ -6666,6 +6692,8 @@ foreach string app in (DataProviderActionCatalog::getAppNamesNoInit()) {
         @return all applications in the cache
         @note application getters do not resolve the deferred output types of actions; see
         @ref dataprovider_deferred_output_types
+        @note a list read while a module is loading can lack actions whose initialization has to wait; read again after
+        the load (since %DataProvider 3.75; see @ref dataprovider_lazy_actions)
     */
     static *list<hash<DataProviderAppInfo>> getAllApps() {
         DataProviderActionCatalog::initAllPending();
@@ -6688,7 +6716,7 @@ foreach string app in (DataProviderActionCatalog::getAppNamesNoInit()) {
     static initLoadedApps(list<string> apps) {
         foreach string app in (apps) {
             try {
-                DataProviderActionCatalog::initApp(app);
+                DataProviderActionCatalog::initPending(app, InitAll | InitNamed);
             } catch (hash<ExceptionInfo> ex) {
                 # a stopped thread stops here too, and so does a reader whose catalog worker ended before it ran the
                 # job: its failure is not recorded with the app
@@ -6711,6 +6739,9 @@ foreach string app in (DataProviderActionCatalog::getAppNamesNoInit()) {
         @throw ACTION-ERROR unknown action
 
         @since %DataProvider 3.12
+        @throw SANDBOX-REGISTRATION-BUSY the calling thread is loading a module, and the registration of the action,
+        or a lazy one of the application, has to wait for another thread; it stays pending: read again after the load
+        (since %DataProvider 3.75; see @ref dataprovider_lazy_actions)
     */
     static *hash<DataProviderProcessingInfo> getActionProcessing(string app, string action) {
         hash<DataProviderAppInfo> app_info = DataProviderActionCatalog::getAppEx(app);
@@ -6736,6 +6767,9 @@ foreach string app in (DataProviderActionCatalog::getAppNamesNoInit()) {
         @throw ACTION-ERROR unknown action
 
         @since %DataProvider 3.12
+        @throw SANDBOX-REGISTRATION-BUSY the calling thread is loading a module, and the registration of the action,
+        or a lazy one of the application, has to wait for another thread; it stays pending: read again after the load
+        (since %DataProvider 3.75; see @ref dataprovider_lazy_actions)
     */
     static *hash<DataProviderBillingInfo> getActionBilling(string app, string action) {
         hash<DataProviderAppInfo> app_info = DataProviderActionCatalog::getAppEx(app);
@@ -6841,6 +6875,9 @@ foreach string app in (DataProviderActionCatalog::getAppNamesNoInit()) {
         records its metadata, the indexed @ref DataProviderAppInfo is returned without loading any module (qore#9062).
         Application getters do not resolve the deferred output types of actions; see
         @ref dataprovider_deferred_output_types
+        @throw SANDBOX-REGISTRATION-BUSY the calling thread is loading a module, and the registration of the application
+        has to wait for another thread; it stays pending: read again after the load (since %DataProvider 3.75; see
+        @ref dataprovider_lazy_actions)
     */
     static *hash<DataProviderAppInfo> getApp(string app) {
         if (!DataProviderActionCatalog::isAppKnownLocally(app)) {
@@ -6854,7 +6891,7 @@ foreach string app in (DataProviderActionCatalog::getAppNamesNoInit()) {
         }
 
         # complete the app's deferred initialization: a pending app, its pending actions and its lazy actions
-        DataProviderActionCatalog::initApp(app);
+        DataProviderActionCatalog::initNamedApp(app);
         return appcache{app};
     }
 
@@ -6872,6 +6909,9 @@ foreach string app in (DataProviderActionCatalog::getAppNamesNoInit()) {
         records its metadata, the indexed @ref DataProviderAppInfo is returned without loading any module (qore#9062).
         Application getters do not resolve the deferred output types of actions; see
         @ref dataprovider_deferred_output_types
+        @throw SANDBOX-REGISTRATION-BUSY the calling thread is loading a module, and the registration of the application
+        has to wait for another thread; it stays pending: read again after the load (since %DataProvider 3.75; see
+        @ref dataprovider_lazy_actions)
     */
     static hash<DataProviderAppInfo> getAppEx(string app) {
         if (*hash<DataProviderAppInfo> rv = DataProviderActionCatalog::getApp(app)) {
@@ -7259,6 +7299,8 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         @return All applications that match the regular expression pattern in the \c name or \c desc fields
         @note application getters do not resolve the deferred output types of actions; see
         @ref dataprovider_deferred_output_types
+        @note a list read while a module is loading can lack actions whose initialization has to wait; read again after
+        the load (since %DataProvider 3.75; see @ref dataprovider_lazy_actions)
     */
     static *list<hash<DataProviderAppInfo>> searchAppRegex(string regex_pattern, int regex_options = RE_Caseless) {
         # initialize matching pending apps, and the pending and lazy actions of matching apps to ensure that their
@@ -7280,6 +7322,8 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         @return All applications that match the substring argument in the \c name or \c desc fields
         @note application getters do not resolve the deferred output types of actions; see
         @ref dataprovider_deferred_output_types
+        @note a list read while a module is loading can lack actions whose initialization has to wait; read again after
+        the load (since %DataProvider 3.75; see @ref dataprovider_lazy_actions)
     */
     static *list<hash<DataProviderAppInfo>> searchAppSubstr(string substr, bool ignore_case = True) {
         if (ignore_case) {
@@ -7312,6 +7356,8 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         @ref dataprovider_deferred_output_types; the argument is the list of the retained failure records
         (@ref DataProviderInitializationFailureInfo), whose arguments are plain data for all that get them, the host
         included: code and objects are replaced by text that names them
+        @note a list read while a module is loading can lack actions whose initialization has to wait; read again after
+        the load (since %DataProvider 3.75; see @ref dataprovider_lazy_actions)
     */
     static *list<hash<DataProviderActionInfo>> getActionsForScheme(string scheme) {
         # the lazy actions of the applications with this scheme are part of their registered actions
@@ -7341,6 +7387,8 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         included: code and objects are replaced by text that names them
         @note A sandboxed caller's lookup of an app that is not loaded is answered from the provider index without
         loading any module: the actions are restored from their indexed metadata, without output types (qore#9062)
+        @note a list read while a module is loading can lack actions whose initialization has to wait; read again after
+        the load (since %DataProvider 3.75; see @ref dataprovider_lazy_actions)
     */
     static *hash<string, hash<DataProviderActionInfo>> getActionHash(string app) {
         # a sandboxed caller's lookup of an app that is not loaded is answered from the provider index (qore#9062)
@@ -7377,6 +7425,11 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         included: code and objects are replaced by text that names them
         @note A sandboxed caller's lookup of an app that is not loaded is answered from the provider index without
         loading any module: the actions are restored from their indexed metadata, without output types (qore#9062)
+        @note a list read while a module is loading can lack actions whose initialization has to wait; read again after
+        the load (since %DataProvider 3.75; see @ref dataprovider_lazy_actions)
+        @throw SANDBOX-REGISTRATION-BUSY the calling thread is loading a module, and the registration of the application
+        has to wait for another thread; it stays pending: read again after the load (since %DataProvider 3.75; see
+        @ref dataprovider_lazy_actions)
     */
     static *hash<string, hash<DataProviderActionInfo>> getActionHashEx(string app) {
         # a sandboxed caller's lookup of an app that is not loaded is answered from the provider index (qore#9062)
@@ -7391,7 +7444,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         ProviderIndexUtil::checkAppModule(app);
 
         # complete the app's deferred initialization: a pending app, its pending actions and its lazy actions
-        DataProviderActionCatalog::initApp(app);
+        DataProviderActionCatalog::initNamedApp(app);
         if (exists resolve_output_types{app}) {
             DataProviderActionCatalog::resolveOutputTypes(app, NOTHING, True);
         }
@@ -7413,6 +7466,8 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         @return the number of applications added to the cache; 0 for code that may not change the cache of the data
         provider index (sandboxed code and code restricted from external information, see
         @ref providerindexutil_published_index), for which the refusal of each app is logged
+        @note a list read while a module is loading can lack actions whose initialization has to wait; read again after
+        the load (since %DataProvider 3.75; see @ref dataprovider_lazy_actions)
     */
     static int cacheAllRegisteredApps() [dom=PROCESS_CONTROL] {
         int count = 0;
@@ -7469,6 +7524,8 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         included: code and objects are replaced by text that names them
         @note A sandboxed caller's lookup of an app that is not loaded is answered from the provider index without
         loading any module: the actions are restored from their indexed metadata, without output types (qore#9062)
+        @note a list read while a module is loading can lack actions whose initialization has to wait; read again after
+        the load (since %DataProvider 3.75; see @ref dataprovider_lazy_actions)
     */
     static *list<hash<DataProviderActionInfo>> getActions(string app, bool check_index = True) {
         # a sandboxed caller's lookup of an app that is not loaded is answered from the provider index (qore#9062)
@@ -7524,6 +7581,11 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         included: code and objects are replaced by text that names them
         @note A sandboxed caller's lookup of an app that is not loaded is answered from the provider index without
         loading any module: the actions are restored from their indexed metadata, without output types (qore#9062)
+        @note a list read while a module is loading can lack actions whose initialization has to wait; read again after
+        the load (since %DataProvider 3.75; see @ref dataprovider_lazy_actions)
+        @throw SANDBOX-REGISTRATION-BUSY the calling thread is loading a module, and the registration of the application
+        has to wait for another thread; it stays pending: read again after the load (since %DataProvider 3.75; see
+        @ref dataprovider_lazy_actions)
     */
     static list<hash<DataProviderActionInfo>> getActionsEx(string app) {
         # a sandboxed caller's lookup of an app that is not loaded is answered from the provider index (qore#9062)
@@ -7538,7 +7600,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         ProviderIndexUtil::checkAppModule(app);
 
         # complete the app's deferred initialization: a pending app, its pending actions and its lazy actions
-        DataProviderActionCatalog::initApp(app);
+        DataProviderActionCatalog::initNamedApp(app);
         if (exists resolve_output_types{app}) {
             DataProviderActionCatalog::resolveOutputTypes(app, NOTHING, True);
         }
@@ -7555,6 +7617,8 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         \c get_output_type and no \c output_type; see @ref dataprovider_deferred_output_types; the failure is
         retained (@ref getInitializationFailures()) with its argument as plain data for all that get them, the host
         included: code and objects are replaced by text that names them
+        @note a list read while a module is loading can lack actions whose initialization has to wait; read again after
+        the load (since %DataProvider 3.75; see @ref dataprovider_lazy_actions)
     */
     static *list<hash<DataProviderActionInfo>> getAllActions() {
         # initialize all pending apps, all pending actions and all lazy actions
@@ -7581,6 +7645,9 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         included
         @note A sandboxed caller's lookup of an app that is not loaded is answered from the provider index without
         loading any module: the actions are restored from their indexed metadata, without output types (qore#9062)
+        @throw SANDBOX-REGISTRATION-BUSY the calling thread is loading a module, and the registration of the action,
+        or a lazy one of the application, has to wait for another thread; it stays pending: read again after the load
+        (since %DataProvider 3.75; see @ref dataprovider_lazy_actions)
     */
     static *hash<DataProviderActionInfo> getAppAction(string app, string action,
             bool resolve_output_type = True) {
@@ -7621,6 +7688,9 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         included
         @note A sandboxed caller's lookup of an app that is not loaded is answered from the provider index without
         loading any module: the actions are restored from their indexed metadata, without output types (qore#9062)
+        @throw SANDBOX-REGISTRATION-BUSY the calling thread is loading a module, and the registration of the action,
+        or a lazy one of the application, has to wait for another thread; it stays pending: read again after the load
+        (since %DataProvider 3.75; see @ref dataprovider_lazy_actions)
     */
     static hash<DataProviderActionInfo> getAppActionEx(string app, string action,
             bool resolve_output_type = True) {
@@ -7898,6 +7968,8 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         included: code and objects are replaced by text that names them
         @note A sandboxed caller's lookup of an app that is not loaded is answered from the provider index without
         loading any module: the actions are restored from their indexed metadata, without output types (qore#9062)
+        @note a list read while a module is loading can lack actions whose initialization has to wait; read again after
+        the load (since %DataProvider 3.75; see @ref dataprovider_lazy_actions)
     */
     static *list<hash<DataProviderActionInfo>> searchAppActionRegex(string app, string regex_pattern,
             int regex_options = RE_Caseless) {
@@ -7934,6 +8006,8 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         included: code and objects are replaced by text that names them
         @note A sandboxed caller's lookup of an app that is not loaded is answered from the provider index without
         loading any module: the actions are restored from their indexed metadata, without output types (qore#9062)
+        @note a list read while a module is loading can lack actions whose initialization has to wait; read again after
+        the load (since %DataProvider 3.75; see @ref dataprovider_lazy_actions)
     */
     static *list<hash<DataProviderActionInfo>> searchAppActionSubstr(string app, string substr,
             bool ignore_case = True) {
@@ -7976,6 +8050,11 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         included: code and objects are replaced by text that names them
         @note A sandboxed caller's lookup of an app that is not loaded is answered from the provider index without
         loading any module: the actions are restored from their indexed metadata, without output types (qore#9062)
+        @note a list read while a module is loading can lack actions whose initialization has to wait; read again after
+        the load (since %DataProvider 3.75; see @ref dataprovider_lazy_actions)
+        @throw SANDBOX-REGISTRATION-BUSY the calling thread is loading a module, and the registration of the application
+        has to wait for another thread; it stays pending: read again after the load (since %DataProvider 3.75; see
+        @ref dataprovider_lazy_actions)
     */
     static *list<hash<DataProviderActionInfo>> searchAppActionRegexEx(string app, string regex_pattern,
             int regex_options = RE_Caseless) {
@@ -7990,7 +8069,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         ProviderIndexUtil::checkAppModule(app);
 
         # complete the app's deferred initialization: a pending app, its pending actions and its lazy actions
-        DataProviderActionCatalog::initApp(app);
+        DataProviderActionCatalog::initNamedApp(app);
         if (exists resolve_output_types{app}) {
             DataProviderActionCatalog::resolveOutputTypes(app, NOTHING, True);
         }
@@ -8019,6 +8098,11 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         included: code and objects are replaced by text that names them
         @note A sandboxed caller's lookup of an app that is not loaded is answered from the provider index without
         loading any module: the actions are restored from their indexed metadata, without output types (qore#9062)
+        @note a list read while a module is loading can lack actions whose initialization has to wait; read again after
+        the load (since %DataProvider 3.75; see @ref dataprovider_lazy_actions)
+        @throw SANDBOX-REGISTRATION-BUSY the calling thread is loading a module, and the registration of the application
+        has to wait for another thread; it stays pending: read again after the load (since %DataProvider 3.75; see
+        @ref dataprovider_lazy_actions)
     */
     static *list<hash<DataProviderActionInfo>> searchAppActionSubstrEx(string app, string substr,
             bool ignore_case = True) {
@@ -8032,7 +8116,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         ProviderIndexUtil::checkAppModule(app);
 
         # complete the app's deferred initialization: a pending app, its pending actions and its lazy actions
-        DataProviderActionCatalog::initApp(app);
+        DataProviderActionCatalog::initNamedApp(app);
         if (exists resolve_output_types{app}) {
             DataProviderActionCatalog::resolveOutputTypes(app, NOTHING, True);
         }
@@ -8057,6 +8141,8 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         @return All actions that match the regular expression pattern in the \c short_desc or \c desc fields
         @note an output type whose callback failed is not attempted again, and its action is returned with
         \c get_output_type and no \c output_type; see @ref dataprovider_deferred_output_types
+        @note a list read while a module is loading can lack actions whose initialization has to wait; read again after
+        the load (since %DataProvider 3.75; see @ref dataprovider_lazy_actions)
     */
     static *list<hash<DataProviderActionInfo>> searchActionRegex(string regex_pattern,
             int regex_options = RE_Caseless) {
@@ -8077,6 +8163,8 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         @return All actions that match the substring argument in the \c short_desc or \c desc fields
         @note an output type whose callback failed is not attempted again, and its action is returned with
         \c get_output_type and no \c output_type; see @ref dataprovider_deferred_output_types
+        @note a list read while a module is loading can lack actions whose initialization has to wait; read again after
+        the load (since %DataProvider 3.75; see @ref dataprovider_lazy_actions)
     */
     static *list<hash<DataProviderActionInfo>> searchActionSubstr(string substr, bool ignore_case = True) {
         # lazy actions are part of the registered actions searched
@@ -10334,7 +10422,8 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         }
         foreach string app in (DataProviderActionCatalog::getInitApps(lazyactionmap)) {
             if (!scope || scope{app}) {
-                DataProviderActionCatalog::initPending(app, InitLazyActions);
+                # a discovery is not complete without what has to wait: the caller gets the error
+                DataProviderActionCatalog::initPending(app, InitLazyActions | InitNamed);
             }
         }
     }
@@ -10432,21 +10521,35 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
     */
     private:internal static initPendingForRegistration(string app) {
         if (!appcache{app}) {
-            DataProviderActionCatalog::initPending(app, InitPendingApp);
+            DataProviderActionCatalog::initPending(app, InitPendingApp | InitNamed);
         }
     }
 
     #! Runs the deferred registrations of an app that a filter selects, in their order: the pending app, the lazy
     #! actions, the pending actions
     private:internal static runPending(string app, int what, *string action, int filter) {
+        bool named = exists action || (what & InitNamed);
+        # what is left out is recorded until the outermost read of this thread ends; see leaveOut()
+        bool outermost = !exists Priv::_left_out;
+        if (outermost) {
+            Priv::_left_out = {};
+        }
+        on_exit if (outermost) {
+            Priv::_left_out = NOTHING;
+        }
         if (what & InitPendingApp) {
-            DataProviderActionCatalog::runGated(app, InitPendingApp, NOTHING, filter);
+            DataProviderActionCatalog::runGated(app, InitPendingApp, NOTHING, filter, named);
+        }
+        # the app has to wait for a publication: its actions, each of which would run its registration again, wait too
+        if (initmap{app}.left_out && DataProviderActionCatalog::isWaitRefused()) {
+            return;
         }
         if (what & InitLazyActions) {
-            DataProviderActionCatalog::runGated(app, InitLazyActions, NOTHING, filter);
+            DataProviderActionCatalog::runGated(app, InitLazyActions, NOTHING, filter, named);
         }
         if (what & (InitPendingActions | InitPendingAction)) {
-            DataProviderActionCatalog::runGated(app, what & (InitPendingActions | InitPendingAction), action, filter);
+            DataProviderActionCatalog::runGated(app, what & (InitPendingActions | InitPendingAction), action, filter,
+                named);
         }
     }
 
@@ -10475,7 +10578,13 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
     }
 
     #! Runs deferred registrations of an app as the thread that initializes it; see initPending()
-    private:internal static runGated(string app, int what, *string action, int filter = RunAll) {
+    /** @param app the app
+        @param what what is run
+        @param action the action, for @ref InitPendingAction
+        @param filter the registrations that are run
+        @param named the caller asked for one app or action; see @ref InitNamed
+    */
+    private:internal static runGated(string app, int what, *string action, int filter, bool named) {
         if (!DataProviderActionCatalog::isInitPending(app, what, action)) {
             return;
         }
@@ -10491,14 +10600,14 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         if (what & InitPendingApp) {
             if (initmap{app} && DataProviderActionCatalog::selects(filter, initmap{app})) {
                 if (*hash<auto> h = remove initmap{app}) {
-                    DataProviderActionCatalog::doInit(h);
+                    DataProviderActionCatalog::doInit(h, False, named);
                 }
             }
         }
         if (what & InitPendingActions) {
             foreach string act in (keys initactionmap{app}) {
                 if (*hash<auto> h = DataProviderActionCatalog::takePendingAction(app, act, filter)) {
-                    DataProviderActionCatalog::doInit(h);
+                    DataProviderActionCatalog::doInit(h, False, named);
                 }
             }
             DataProviderActionCatalog::removeEmptyPendingActions(app);
@@ -10536,7 +10645,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
                 while (next < lazy.size()) {
                     hash<auto> h = lazy[next];
                     ++next;
-                    DataProviderActionCatalog::doLazyInit(h);
+                    DataProviderActionCatalog::doLazyInit(h, named);
                 }
             }
         }
@@ -11931,6 +12040,12 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         DataProviderActionCatalog::initPending(app, InitAll);
     }
 
+    #! As initApp(), for a caller that needs the app itself: its registration is not left out; see @ref InitNamed
+    private:internal static initNamedApp(string app) {
+        DataProviderActionCatalog::initPending(app, InitPendingApp | InitNamed);
+        DataProviderActionCatalog::initApp(app);
+    }
+
     #! Completes the deferred initialization of an action: a pending app, the pending action and lazy actions
     private:internal static initAppAction(string app, string action) {
         DataProviderActionCatalog::initPending(app, InitPendingApp | InitPendingAction | InitLazyActions, action);
@@ -12176,7 +12291,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         released: it is not run again.  The restore and the end run with the cancellation of the thread deferred (see
         restoreLazy())
     */
-    private:internal static doLazyInit(hash<auto> h) {
+    private:internal static doLazyInit(hash<auto> h, bool named) {
         bool settled;
         on_exit {
             if (!settled) {
@@ -12185,6 +12300,18 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
                 # the registration has ended: what it registered is no longer replaced
                 DataProviderActionCatalog::endLazyActionRegs(h.app, h.reg_id);
             }
+        }
+        # restored when this function ends
+        code leave = sub () {
+            bool log = !named && !h.left_out_logged;
+            if (log) {
+                h.left_out_logged = True;
+            }
+            DataProviderActionCatalog::leaveOut(h, named, log);
+        };
+        if (DataProviderActionCatalog::isLeftOut(h)) {
+            leave();
+            return;
         }
         # the failure as plain data, with the original released (see runForFailure())
         *hash<ExceptionInfo> ex = DataProviderActionCatalog::runForFailure(sub () {
@@ -12195,6 +12322,10 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
             return;
         }
         if (DataProviderActionCatalog::isTransientFailure(ex)) {
+            if (DataProviderActionCatalog::cannotWait(ex.err)) {
+                leave();
+                return;
+            }
             throw ex.err, ex.desc, ex.arg;
         }
         # nothing is retained for an app that is no longer the one registered
@@ -12230,6 +12361,75 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         }
     }
 
+    #! Returns @ref True if an error says that a registration has to wait for a publication and this thread cannot
+    private:internal static bool cannotWait(auto err) {
+        return type(err) == Qore::Type::String && err == "SANDBOX-REGISTRATION-BUSY"
+            && DataProviderActionCatalog::isWaitRefused();
+    }
+
+    #! Returns @ref True if this thread loads a module or publishes a value itself; see waitForPublication()
+    private:internal static bool isWaitRefused() {
+        return get_module_context_path() || Priv::_publishing_catalog_entry;
+    }
+
+    #! Ends the read of a registration that stays pending, as this thread cannot wait for a publication
+    /** An initialization can read the catalog too: until the outermost read of the thread ends, a registration that is
+        left out is not run again (see isLeftOut())
+
+        @param h the registration
+        @param named @ref True if the reader asked for one app or action, which gets the error
+        @param log @ref True if the reader of a list is the first one to read it without the registration, which is
+        reported to the log at the debug level
+
+        @throw SANDBOX-REGISTRATION-BUSY the reader asked for one app or action
+    */
+    private:internal static leaveOut(hash<auto> h, bool named, bool log) {
+        Priv::_left_out{DataProviderActionCatalog::leftOutKey(h)} = True;
+        string what = exists h.action ? sprintf("action %y of application %y", h.action, h.app)
+            : sprintf("application %y", h.app);
+        if (named) {
+            # the text is not that of the host's code, which the reader may not see
+            throw "SANDBOX-REGISTRATION-BUSY", sprintf("the registration of %s has to wait for another thread, and %s",
+                what,
+                get_module_context_path()
+                    ? "a thread that loads a module cannot wait for it; the registration stays pending: read again "
+                        "after the load"
+                    : "a thread that publishes a value cannot wait for it; the registration stays pending: read again "
+                        "after the publication");
+        }
+        if (log) {
+            DataProviderActionCatalog::reportModuleDiagnostic(LoggerLevel::LevelDebug, "a list comes without %s: its "
+                "registration has to wait for a publication of another thread, for which the reader cannot wait, and "
+                "stays pending", what);
+        }
+    }
+
+    #! Returns the key of a registration in the registrations that a read left out
+    private:internal static string leftOutKey(hash<auto> h) {
+        return sprintf("%s:%s/%s", h.kind, h.app, h.action ?? (h.reg_id ?? "").toString());
+    }
+
+    #! Returns @ref True if the current read of this thread left a registration out, and the thread still cannot wait
+    private:internal static bool isLeftOut(hash<auto> h) {
+        return Priv::_left_out{DataProviderActionCatalog::leftOutKey(h)} && DataProviderActionCatalog::isWaitRefused();
+    }
+
+    #! Makes a registration pending again that has to wait, and ends the read of it; see leaveOut()
+    /** @return @ref False if it is not pending again, as what it registers is registered or pending
+    */
+    private:internal static bool leavePending(hash<auto> h, bool named) {
+        bool log = !named && !h.left_out_logged;
+        if (log) {
+            h.left_out_logged = True;
+        }
+        h.left_out = True;
+        if (!defer_thread_cancel(\DataProviderActionCatalog::restorePending(), h)) {
+            return False;
+        }
+        DataProviderActionCatalog::leaveOut(h, named, log);
+        return True;
+    }
+
     #! Runs a pending registration, and retains its failure as an initialization failure
     /** A stop of the thread that ended the registration (one that is pending, see stopPending()) is not its failure:
         nothing is recorded, and the exception is raised to the reader.  A registration that was pending is restored,
@@ -12238,11 +12438,20 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         A registration that runs at once (\a now, see runRegistrationNow()) is not restored: it was never pending, and
         it runs only where it was registered, under the sandbox that governs its registrant, if any (qore#9682)
 
+        A registration that has to wait for a publication where this thread cannot wait (see cannotWait()) has not
+        failed either, and is restored in the same way, once for each read: a reader of a list reads it without what
+        the registration makes, and a reader that asked for one app or action gets the error
+
         @param h the registration
         @param now @ref True if the registration runs at once, on the registrant's thread
+        @param named @ref True if the reader asked for one app or action
     */
-    private:internal static doInit(hash<auto> h, bool now = False) {
+    private:internal static doInit(hash<auto> h, bool now = False, bool named = True) {
         if (DataProviderActionCatalog::dropFailed(h)) {
+            return;
+        }
+        if (!now && DataProviderActionCatalog::isLeftOut(h)) {
+            DataProviderActionCatalog::leavePending(h, named);
             return;
         }
         # the failure as plain data, with the original released (see runForFailure())
@@ -12259,6 +12468,10 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
                     defer_thread_cancel(\DataProviderActionCatalog::restorePending(), h);
                 }
                 throw ex.err, ex.desc, ex.arg;
+            }
+            if (!now && DataProviderActionCatalog::cannotWait(ex.err)
+                    && DataProviderActionCatalog::leavePending(h, named)) {
+                return;
             }
             # a copy as plain data already
             DataProviderActionCatalog::recordFailure(h.kind, h.app, h.action, ex,
@@ -12339,9 +12552,11 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
     #! pending
     /** Runs with the cancellation of the thread deferred (one lock, no loop and no code of a caller), as a stop is
         pending; it is raised at the next cancellation point.  The catalog lock is released without a delivery of
-        changes, as none is made here
+        changes: a declaration that is restored here is delivered at the next release of the lock with a delivery
+
+        @return @ref True if the registration is pending again
     */
-    private:internal static restorePending(hash<auto> h) {
+    private:internal static bool restorePending(hash<auto> h) {
         bool needs_lock = !lck.lockOwner();
         if (needs_lock) {
             lck.lock();
@@ -12352,10 +12567,22 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         if (h.kind == "app") {
             if (!appcache{h.app} && !initmap{h.app}) {
                 initmap{h.app} = h;
+                # the initialization can have removed the app itself: it is expected and pending again, for a sandboxed
+                # caller of an object of its module too (see DataProviderSandboxCheck)
+                if (!exists expected_initialization_map{h.app}{""}) {
+                    expected_initialization_map{h.app}{""} = h.registrant.firstValue() ?? "";
+                    ++catalog_revision;
+                }
+                if (h.module_context.val()) {
+                    DataProviderSandboxState::setAppPending(h.module_owner, h.app, True);
+                }
+                return True;
             }
         } else if (!app_actionmap{h.app}{h.action} && !initactionmap{h.app}{h.action}) {
             initactionmap{h.app}{h.action} = h;
+            return True;
         }
+        return False;
     }
 
 %ifdef QoreDebug
@@ -12374,7 +12601,9 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         *string save_name = _mod_init_name;
         *int save_reg = _lazy_reg_id;
         *bool save_deferred = _trusted_deferred_init;
+        *hash<auto> save_app = _app_init;
         on_exit {
+            _app_init = save_app;
             _mod_init_ctx = save;
             _mod_init_owner = save_owner;
             _mod_init_load_ctx = save_load;
@@ -12387,6 +12616,10 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         # one is trusted code's or library code's, which may register also when a sandboxed reader runs it (see
         # DataProviderSandboxState::checkRegistrationOf())
         _trusted_deferred_init = True;
+        # see registerPendingAppAction()
+        if (h.kind == "app") {
+            _app_init = {"app": h.app, "again": h.left_out ?? False};
+        }
         # set only for lazy action registrations; see replaceAction()
         _lazy_reg_id = h.reg_id;
         _mod_init_ctx = h.module_context;
@@ -12502,6 +12735,14 @@ thread_local *list<string> _lazy_frames;
 
 #! True while this thread publishes a catalog value outside the catalog mutex
 thread_local *bool _publishing_catalog_entry;
+
+#! The pending application whose initialization the current thread runs (\c app), and if it runs again after it had to
+#! wait for a publication (\c again); see DataProviderActionCatalog::registerPendingAppAction()
+thread_local *hash<auto> _app_init;
+
+#! The deferred registrations that the current read of this thread left out, while it runs any; see
+#! DataProviderActionCatalog::leaveOut()
+thread_local *hash<string, bool> _left_out;
 
 #! The values that the catalog removed or replaced while this thread held its lock, released when it releases it
 #! (see DataProviderActionCatalog::keepUntilUnlocked())
