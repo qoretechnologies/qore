@@ -109,12 +109,12 @@ public class KeapWatchContactsUpdatedDataProvider inherits KeapWatchDataProvider
         return fetchAllPages("contacts", "contacts", params, 1000);
     }
 
-    #! Returns the record timestamp (use last_updated for updated contacts)
+    #! Returns the date of the last change, or the one of the creation if there is none
+    /** The versions of the API have different names for it
+    */
     private *date getRecordTimestamp(hash<auto> record) {
-        *string ts = record.last_updated ?? record.date_created;
-        if (ts) {
-            return date(ts);
-        }
+        *string ts = record.last_updated ?? record.update_time;
+        return ts ? date(ts) : KeapWatchDataProviderBase::getRecordTimestamp(record);
     }
 
     #! Returns the event name
@@ -285,7 +285,7 @@ public class KeapWatchOrdersDataProvider inherits KeapWatchDataProviderBase {
         hash<auto> params = {
             "since": since_str,
         };
-        return fetchAllPages("orders", "orders", params);
+        return fetchAllPages("orders", "orders", params, isExampleRequest() ? DefaultPageSize : NOTHING);
     }
 
     #! An order without a creation date is reported by its ID
@@ -342,7 +342,7 @@ public class KeapWatchTasksDataProvider inherits KeapWatchDataProviderBase {
         hash<auto> params = {
             "since": since_str,
         };
-        return fetchAllPages("tasks", "tasks", params);
+        return fetchAllPages("tasks", "tasks", params, isExampleRequest() ? DefaultPageSize : NOTHING);
     }
 
     #! A task without a creation date is reported by its ID

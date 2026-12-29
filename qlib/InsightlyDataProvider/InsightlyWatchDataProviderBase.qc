@@ -83,9 +83,10 @@ public class InsightlyWatchDataProviderBase inherits InsightlyDataProviderBase,
         look starts at the newest change.  The list can take several requests, so a record that is created in the
         meantime is left to the next look
     */
-    list<hash<auto>> fetchRecordsUpdatedAfter(string resource, date since) {
+    list<hash<auto>> fetchRecordsUpdatedAfter(string resource, date since, *int limit) {
         date look = now_us();
-        list<hash<auto>> records = InsightlyDataProviderBase::fetchRecordsUpdatedAfter(resource, since);
+        list<hash<auto>> records = InsightlyDataProviderBase::fetchRecordsUpdatedAfter(resource, since,
+            limit ?? (isExampleRequest() ? DefaultPageSize : NOTHING));
         *date newest;
         foreach hash<auto> record in (records) {
             # both dates have the same format

@@ -45,11 +45,7 @@ public class KitWatchSubscriberActivateDataProvider inherits KitWatchDataProvide
 
     private list<hash<auto>> fetchRecords(date since) {
         string since_str = since.format("YYYY-MM-DDTHH:mm:SSZ");
-        return fetchAllPages("subscribers", "subscribers", {
-            "created_after": since_str,
-            "sort_field": "created_at",
-            "sort_order": "asc",
-        }, 1000);
+        return fetchSubscribersByDate("created_at", {"created_after": since_str}, 1000);
     }
 
     private string getEventName() { return EVENT_SUBSCRIBER_ACTIVATE; }
@@ -88,13 +84,11 @@ public class KitWatchSubscriberUnsubscribeDataProvider inherits KitWatchDataProv
 
     private list<hash<auto>> fetchRecords(date since) {
         # by the day, as the limit; the day can be applied in another time zone
-        return fetchAllPages("subscribers", "subscribers", {
+        return fetchSubscribersByDate("canceled_at", {
             "updated_after": (since - UndatedOverlap).format("YYYY-MM-DD"),
             "status": "cancelled",
             "include": "canceled_at",
-            "sort_field": "canceled_at",
-            "sort_order": "asc",
-        });
+        }, isExampleRequest() ? DefaultPageSize : NOTHING);
     }
 
     private string getEventName() { return EVENT_SUBSCRIBER_UNSUBSCRIBE; }
@@ -223,11 +217,7 @@ public class KitWatchFormSubscribeDataProvider inherits KitWatchDataProviderBase
 
     private list<hash<auto>> fetchRecords(date since) {
         string since_str = since.format("YYYY-MM-DDTHH:mm:SSZ");
-        return fetchAllPages("subscribers", "subscribers", {
-            "created_after": since_str,
-            "sort_field": "created_at",
-            "sort_order": "asc",
-        }, 1000);
+        return fetchSubscribersByDate("created_at", {"created_after": since_str}, 1000);
     }
 
     private string getEventName() { return EVENT_FORM_SUBSCRIBE; }
@@ -266,11 +256,7 @@ public class KitWatchCourseSubscribeDataProvider inherits KitWatchDataProviderBa
 
     private list<hash<auto>> fetchRecords(date since) {
         string since_str = since.format("YYYY-MM-DDTHH:mm:SSZ");
-        return fetchAllPages("subscribers", "subscribers", {
-            "created_after": since_str,
-            "sort_field": "created_at",
-            "sort_order": "asc",
-        }, 1000);
+        return fetchSubscribersByDate("created_at", {"created_after": since_str}, 1000);
     }
 
     private string getEventName() { return EVENT_COURSE_SUBSCRIBE; }

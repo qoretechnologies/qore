@@ -445,19 +445,23 @@ public class InsightlyDataProviderBase inherits DataProvider::AbstractDataProvid
     /** Used by polling watch providers; returns all of the records in Insightly's default
         ordering. Falls back to the plain list endpoint if the \c /Search endpoint returns an
         error.
+
+        @param resource the resource path
+        @param since the date and time from which changed records are listed
+        @param limit the maximum number of records to return
     */
-    list<hash<auto>> fetchRecordsUpdatedAfter(string resource, date since) {
+    list<hash<auto>> fetchRecordsUpdatedAfter(string resource, date since, *int limit) {
         try {
             return fetchAllPages(resource + "/Search", {
                 "updated_after_utc": InsightlyDataProviderBase::formatUtcIso8601(since),
-            });
+            }, limit);
         } catch (hash<ExceptionInfo> ex) {
             log(LoggerLevel::WARN,
                 "Failed to fetch %s/Search?updated_after_utc=%s: %s -- "
                 "falling back to plain list",
                 resource, InsightlyDataProviderBase::formatUtcIso8601(since),
                 log_get_masked_exception_summary(ex));
-            return fetchAllPages(resource);
+            return fetchAllPages(resource, NOTHING, limit);
         }
     }
 

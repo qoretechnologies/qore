@@ -149,11 +149,77 @@ class LookKitWatchSubscriberComplainDataProvider inherits KitDataProvider::KitWa
 #! Watches unsubscribes one look at a time
 class LookKitWatchSubscriberUnsubscribeDataProvider inherits
         KitDataProvider::KitWatchSubscriberUnsubscribeDataProvider {
+    public {
+        #! the time that has passed for the watch
+        date passed = 0s;
+    }
+
     constructor(object rest, *hash<auto> options) : KitWatchSubscriberUnsubscribeDataProvider(rest, options) {
     }
 
     look() {
         pollOnce();
+    }
+
+    private bool isOlderThanLook(hash<auto> record, date start) {
+        return KitWatchSubscriberUnsubscribeDataProvider::isOlderThanLook(record, start + passed);
+    }
+}
+
+#! Watches new subscribers one look at a time
+class LookKitWatchSubscriberActivateDataProvider inherits KitDataProvider::KitWatchSubscriberActivateDataProvider {
+    public {
+        #! the time that has passed for the watch
+        date passed = 0s;
+    }
+
+    constructor(object rest, *hash<auto> options) : KitWatchSubscriberActivateDataProvider(rest, options) {
+    }
+
+    look() {
+        pollOnce();
+    }
+
+    private bool isOlderThanLook(hash<auto> record, date start) {
+        return KitWatchSubscriberActivateDataProvider::isOlderThanLook(record, start + passed);
+    }
+}
+
+#! Watches new subscribers one look at a time
+class LookKitWatchFormSubscribeDataProvider inherits KitDataProvider::KitWatchFormSubscribeDataProvider {
+    public {
+        #! the time that has passed for the watch
+        date passed = 0s;
+    }
+
+    constructor(object rest, *hash<auto> options) : KitWatchFormSubscribeDataProvider(rest, options) {
+    }
+
+    look() {
+        pollOnce();
+    }
+
+    private bool isOlderThanLook(hash<auto> record, date start) {
+        return KitWatchFormSubscribeDataProvider::isOlderThanLook(record, start + passed);
+    }
+}
+
+#! Watches new subscribers one look at a time
+class LookKitWatchCourseSubscribeDataProvider inherits KitDataProvider::KitWatchCourseSubscribeDataProvider {
+    public {
+        #! the time that has passed for the watch
+        date passed = 0s;
+    }
+
+    constructor(object rest, *hash<auto> options) : KitWatchCourseSubscribeDataProvider(rest, options) {
+    }
+
+    look() {
+        pollOnce();
+    }
+
+    private bool isOlderThanLook(hash<auto> record, date start) {
+        return KitWatchCourseSubscribeDataProvider::isOlderThanLook(record, start + passed);
     }
 }
 
@@ -1393,5 +1459,53 @@ public class KitDataProviderTest inherits QUnit::Test {
         )));
         watch.look();
         assertEq((2, 2), (map $1.id, obs.records));
+
+        # Kit can list a subscriber up to five minutes late, and a later one is there already
+        foreach hash<auto> kind in ((
+            {"cls": "SubscriberUnsubscribe", "field": "canceled_at"},
+            {"cls": "SubscriberActivate", "field": "created_at"},
+            {"cls": "FormSubscribe", "field": "created_at"},
+            {"cls": "CourseSubscribe", "field": "created_at"},
+        )) {
+            date moment = now_us();
+            code subscriber = hash<auto> sub (int id, date time) {
+                return {"id": id, kind.field: gmtime(time).format("YYYY-MM-DDTHH:mm:SS") + "Z"};
+            };
+            object late = create_object("LookKitWatch" + kind.cls + "DataProvider", rest,
+                {"start_date": moment - 1D});
+            WatchObserver obs2();
+            late.registerObserver(obs2);
+            server.handler.setAnswer(Request, getSubscribers((
+                subscriber(1, moment - 10m),
+                subscriber(3, moment - 2m),
+            )));
+            late.look();
+            assertEq((1,), (map $1.id, obs2.records), kind.cls + ": the last minutes wait for a later look");
+            server.handler.setAnswer(Request, getSubscribers((
+                subscriber(1, moment - 10m),
+                subscriber(2, moment - 4m),
+                subscriber(3, moment - 2m),
+            )));
+            late.passed = 5m;
+            late.look();
+            assertEq((1, 2, 3), (map $1.id, obs2.records), kind.cls + ": none is lost");
+        }
+
+        # one page is enough for the example
+        list<auto> full_page = ();
+        foreach int id in (xrange(1, KitDataProvider::DefaultPageSize + 1)) {
+            # a subscriber of this moment is an example too
+            push full_page, {"id": id, "canceled_at": gmtime(now_us()).format("YYYY-MM-DDTHH:mm:SS") + "Z"};
+        }
+        server.handler.setAnswer(Request, getSubscribers(full_page, "c1"));
+        server.handler.setAnswer(Request + "?after=c1", getSubscribers((
+            {"id": 2, "canceled_at": "2026-04-05T12:00:00Z"},
+        )));
+        foreach string cls in (("SubscriberUnsubscribe", "SubscriberBounce", "SubscriberComplain")) {
+            object example = create_object("LookKitWatch" + cls + "DataProvider", rest);
+            server.handler.takeRequests();
+            assertEq(1, example.getExampleEventData((keys example.getEventTypes())[0]).id);
+            assertEq(1, server.handler.takeRequests().size(), cls);
+        }
     }
 }

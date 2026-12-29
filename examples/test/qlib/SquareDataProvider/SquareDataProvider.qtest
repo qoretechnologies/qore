@@ -1020,6 +1020,11 @@ public class SquareDataProviderTest inherits QUnit::Test {
         hash<string, bool> ids = map {$1.id: True}, obs.records;
         assertEq(obs.records.size(), ids.size());
 
+        # the first range is enough for the example
+        watch.requests = ();
+        watch.getExampleEventData((keys watch.getEventTypes())[0]);
+        assertEq(1, watch.requests.size());
+
         # after a restart nothing is reported again
         LookSquareNewAppointmentDataProvider restarted(rest);
         WatchObserver obs2();

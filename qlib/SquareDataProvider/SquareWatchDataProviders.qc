@@ -247,8 +247,7 @@ public class SquareNewAppointmentDataProvider inherits SquareWatchDataProviderBa
         const MaxLeadTime = 366D;
 
         #! The time between the first and the last start of one request
-        /** This is what the API uses if a request has no end; it does not document if it accepts more.  These are 31
-            days in hours, because a day can have 25 hours.
+        /** The API accepts at most 31 days.  They are given in hours, because a day can have 25 hours.
         */
         const RequestRange = 744h;
     }
@@ -271,13 +270,14 @@ public class SquareNewAppointmentDataProvider inherits SquareWatchDataProviderBa
     private list<hash<auto>> fetchRecords(date since) {
         list<hash<auto>> rv = ();
         date look = now_us();
-        date end = look + MaxLeadTime;
+        # one range is enough for the example data
+        date end = isExampleRequest() ? since + RequestRange : look + MaxLeadTime;
         for (date start = since; start < end; start += RequestRange) {
             rv += fetchAllPages("bookings", "bookings", {
                 "start_at_min": formatDateTimeSquare(start),
                 "start_at_max": formatDateTimeSquare(start + RequestRange),
                 "limit": DefaultPageSize,
-            });
+            }, isExampleRequest() ? DefaultPageSize : NOTHING);
         }
         return select rv, isOlderThanLook($1, look);
     }

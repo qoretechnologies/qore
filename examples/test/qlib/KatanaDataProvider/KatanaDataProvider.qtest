@@ -75,6 +75,9 @@ class KatanaList {
 
         #! the time that has passed for the watch
         date passed = 0s;
+
+        #! the position of the record that is deleted after the first page was read
+        *int deleted;
     }
 
     #! Returns one page
@@ -86,6 +89,14 @@ class KatanaList {
         }
         date since = date(params.updated_at_min);
         list<auto> rv = select reverse(records), date($1.updated_at) >= since;
+        # deleted records are in the list only if they are asked for
+        if (params.include_deleted != "true") {
+            rv = select rv, !$1.deleted_at.val();
+        }
+        if (exists deleted) {
+            int pos = remove deleted;
+            records[pos].deleted_at = records[pos].updated_at;
+        }
         int start = (page - 1) * params.limit;
         return start < rv.size() ? rv[start..(start + params.limit - 1)] : ();
     }
@@ -674,7 +685,51 @@ public class KatanaDataProviderTest inherits QUnit::Test {
             busy.passed = 2m;
             watch3.look();
             assertEq((10, 11, 12), (map $1.id, obs3.records), i.key + ": none is lost");
+
+            # one page is enough for the example
+            KatanaList recent();
+            recent.add(1, 600, now_us() - 1D);
+            map recent.records[$1]{field} = recent.records[$1].updated_at, xrange(600);
+            object example = i.value(recent);
+            assertEq(600, example.getExampleEventData((keys example.getEventTypes())[0]).id, i.key);
+            assertEq(1, recent.takeRequests().size(), i.key);
+
+            # an event of an earlier changed record that does not count as a change: a list of one page goes on
+            # from the last event
+            KatanaList quiet();
+            object watch4 = i.value(quiet);
+            WatchObserver obs4();
+            watch4.registerObserver(obs4);
+            watch4.setCheckpointPersistence(OldCheckpoint, saver);
+            quiet.add(30, 1, 2026-04-01T11:00:00Z);
+            quiet.add(31, 1, 2026-04-02T11:00:00Z);
+            watch4.look();
+            assertEq((), obs4.records, i.key);
+            quiet.records[0]{field} = "2026-04-03T11:00:00Z";
+            watch4.look();
+            assertEq((30,), (map $1.id, obs4.records), i.key);
         }
+
+        # a received row is deleted while the pages are read: the later ones do not move to the page before
+        KatanaList service();
+        LookKatanaWatchPurchaseOrderRowReceivedDataProvider watch(service);
+        WatchObserver obs();
+        watch.registerObserver(obs);
+        watch.setCheckpointPersistence(OldCheckpoint, saver);
+        service.add(100, 300, 2026-04-01T11:00:00Z);
+        map service.records[$1].received_date = service.records[$1].updated_at, xrange(300);
+        service.deleted = 299;
+        watch.look();
+        assertEq(300, obs.records.size());
+        hash<string, bool> ids = map {$1.id: True}, obs.records;
+        assertEq(300, ids.size());
+        # a deleted row is not reported as received
+        service.add(500, 2, 2026-04-02T11:00:00Z);
+        map service.records[$1].received_date = service.records[$1].updated_at, (300, 301);
+        service.records[300].deleted_at = service.records[300].updated_at;
+        watch.look();
+        assertEq(301, obs.records.size());
+        assertEq(501, obs.records.last().id);
     }
 
     ########################################################################

@@ -2149,6 +2149,9 @@ public class FreshBooksDataProviderTest inherits QUnit::Test {
             # a payment can be entered long after its date, so only the date of the last change is a limit
             hash<auto> query = server.handler.takeRequests()[0].query;
             assertEq("1970-01-01", query."search[updated_min]");
+            # one page is enough for the example
+            assertEq(1, watch.getExampleEventData((keys watch.getEventTypes())[0]).id);
+            assertEq(1, server.handler.takeRequests().size());
             assertEq((), (map $1, keys query, $1 =~ /date_from|updated_since/));
             assertEq(("1", "2"), saved.last().undated_ids, "all pages are read");
             server.handler.setAnswer(request + "?page=2", {"response": {"errors": ({"message": "bad"},)}}, 400);

@@ -1215,6 +1215,8 @@ public class BigCommerceDataProviderTest inherits QUnit::Test {
             assertEq((), obs.records, "what is there at the first look is not reported");
             assertEq(2, server.handler.takeRequests().size(), "both pages are read");
             assertFalse((foldl $1 + $2, saved.last().undated_ids) =~ /Austin|Jane/, "no content is stored");
+            assertEq(1, watch.getExampleEventData((keys watch.getEventTypes())[0]).id);
+            assertEq(1, server.handler.takeRequests().size(), "one page is enough for the example");
 
             # page 2 fails: the address on it is not forgotten
             server.handler.setAnswer(Request + "?page=2", {"title": "bad request"}, 400);

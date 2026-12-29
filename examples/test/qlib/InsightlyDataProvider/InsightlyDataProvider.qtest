@@ -847,6 +847,10 @@ public class InsightlyDataProviderTest inherits QUnit::Test {
         assertEq((2, 3, 4, 5), (map $1.CONTACT_ID, obs.records));
         assertEq(("0", "100", "200", "300", "400", "500"), (map $1.query.skip, server.handler.takeRequests()));
 
+        # one page is enough for the example
+        assertEq(1000, restarted.getExampleEventData((keys restarted.getEventTypes())[0]).CONTACT_ID);
+        assertEq(1, server.handler.takeRequests().size());
+
         # changes of older contacts do not make the list of the next looks longer
         list_contacts(({"CONTACT_ID": 1000, "DATE_CREATED_UTC": "2026-03-01 08:00:00",
             "DATE_UPDATED_UTC": "2026-04-03 08:00:00"},));

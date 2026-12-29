@@ -164,6 +164,9 @@ public class BigCommerceWatchDataProviderBase inherits BigCommerceDataProviderBa
                 throw "WATCH-LIST-ERROR", sprintf("BigCommerce returned no list of customer addresses with their "
                     "number on page %d", page);
             }
+            if (isExampleRequest()) {
+                return response.data;
+            }
             if (pagination.total < total) {
                 # a deleted address moves another one to a page that was read already
                 throw "WATCH-LIST-ERROR", "the number of customer addresses changed while they were read; the next "

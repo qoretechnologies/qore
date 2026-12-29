@@ -110,6 +110,22 @@ public class KitWatchDataProviderBase inherits KitDataProviderBase,
         return "created_at";
     }
 
+    #! Fetches subscribers in the order of the given date field, the oldest one first
+    /** Kit can list a subscriber late, when a later one is there already.  If the later one was reported, the position
+        of the feed would be behind the other one, so the subscribers of the last minutes are left to a later look
+
+        @param field the field with the date of the event
+        @param params more query parameters
+        @param limit the maximum number of subscribers to return
+    */
+    private list<hash<auto>> fetchSubscribersByDate(string field, hash<auto> params, *int limit) {
+        date look = now_us() - MaxListDelay;
+        return select fetchAllPages("subscribers", "subscribers", params + {
+            "sort_field": field,
+            "sort_order": "asc",
+        }, limit), isOlderThanLook($1, look);
+    }
+
     #! Fetches all subscribers with the given status that changed since the given date, the last change last
     /** @param status the status of the subscribers
         @param since the date; Kit documents the parameter by the day
@@ -120,7 +136,7 @@ public class KitWatchDataProviderBase inherits KitDataProviderBase,
             "status": status,
             "sort_field": "updated_at",
             "sort_order": "asc",
-        });
+        }, isExampleRequest() ? DefaultPageSize : NOTHING);
     }
 
     #! Fetches records since the given date

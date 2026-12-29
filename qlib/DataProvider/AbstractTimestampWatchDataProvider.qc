@@ -28,7 +28,7 @@ public namespace DataProvider {
 #! What a timestamp watch does with a record that has no usable date
 /** @see @ref AbstractTimestampWatchDataProvider::getUndatedRecords() "getUndatedRecords()"
 
-    @since DataProvider 3.62
+    @since DataProvider 3.63
 */
 public enum WatchUndatedRecords : string {
     #! the record is left out and logged: every record of the feed is expected to have a date
@@ -123,7 +123,7 @@ public class AbstractTimestampWatchDataProvider inherits AbstractOrderedWatchDat
             list; an ID that is still in the list is not forgotten. If a forgotten record changes later, it is reported
             as a new one; an error is logged once when the limit is reached.
 
-            @since DataProvider 3.62
+            @since DataProvider 3.63
         */
         const MaxUndatedIds = 10000;
 
@@ -131,14 +131,14 @@ public class AbstractTimestampWatchDataProvider inherits AbstractOrderedWatchDat
         /** A service can apply the date by the day, in another time zone, leave that day out, or list a change with
             a delay
 
-            @since DataProvider 3.62
+            @since DataProvider 3.63
         */
         const UndatedOverlap = 2D;
 
         #! How far a look goes back behind the date that was set with @ref setScanDate()
         /** A record can change while the pages of the list are read, and the clocks can differ
 
-            @since DataProvider 3.62
+            @since DataProvider 3.63
         */
         const ScanOverlap = 5m;
 
@@ -146,7 +146,7 @@ public class AbstractTimestampWatchDataProvider inherits AbstractOrderedWatchDat
         /** The clocks can differ, and a service can list a record a moment after the date that it gives it.  It is less
             than @ref ScanOverlap, so that the next look lists the record again
 
-            @since DataProvider 3.62
+            @since DataProvider 3.63
         */
         const LookMargin = 1m;
     }
@@ -358,7 +358,7 @@ constructor(RestClientIo::RestClientIo rest, *hash<auto> options)
         If @ref getUndatedRecords() returns @ref WUR_CHANGED_LIST, the first look asks for all records, because an old
         one can come into the list later, and the others go back by @ref UndatedOverlap.
 
-        @since DataProvider 3.62
+        @since DataProvider 3.63
     */
     date getScanDate() {
         if (getUndatedRecords() != WUR_CHANGED_LIST) {
@@ -718,10 +718,21 @@ constructor(RestClientIo::RestClientIo rest, *hash<auto> options)
 
         @param newest the newest date of all records in the list, by which the service selects them
 
-        @since DataProvider 3.62
+        @since DataProvider 3.63
     */
     private setScanDate(date newest) {
         look_scan_date = newest;
+    }
+
+    #! Returns @ref True if records are requested for the example data and not for a look
+    /** A look needs the complete list, but the example data is one record, so a provider that reads several pages can
+        stop after the first one. Example data is requested without retries, a look never is; see
+        @ref DataProviderRetryUtil::runWithoutRetries()
+
+        @since DataProvider 3.63
+    */
+    private static bool isExampleRequest() {
+        return DataProviderRetryUtil::retriesSuppressed();
     }
 
     #! Returns @ref False if the record is so new that the next look has to report it
@@ -733,11 +744,15 @@ constructor(RestClientIo::RestClientIo rest, *hash<auto> options)
         @param record the record as returned by the service
         @param start the time before the first request
 
-        @return @ref False if the date of the record is later than \a start minus @ref LookMargin
+        @return @ref False if the date of the record is later than \a start minus @ref LookMargin; always @ref True for
+        the example data, which has no next look
 
-        @since DataProvider 3.62
+        @since DataProvider 3.63
     */
     private bool isOlderThanLook(hash<auto> record, date start) {
+        if (isExampleRequest()) {
+            return True;
+        }
         *date record_date = getWatchRecordTimestamp(record);
         return !exists record_date || record_date <= start - LookMargin;
     }
@@ -748,7 +763,7 @@ constructor(RestClientIo::RestClientIo rest, *hash<auto> options)
         @param fmt the format string for the message
         @param ... the arguments of the format string
 
-        @since DataProvider 3.62
+        @since DataProvider 3.63
     */
     private logWatchError(string fmt, ...) {
         if (self instanceof Logger::LoggerWrapper) {
@@ -764,7 +779,7 @@ constructor(RestClientIo::RestClientIo rest, *hash<auto> options)
 
         @return one of @ref WatchUndatedRecords
 
-        @since DataProvider 3.62
+        @since DataProvider 3.63
     */
     private string getUndatedRecords() {
         return WUR_IGNORE;
@@ -777,7 +792,7 @@ constructor(RestClientIo::RestClientIo rest, *hash<auto> options)
 
         @return @ref False by default
 
-        @since DataProvider 3.62
+        @since DataProvider 3.63
     */
     private bool hasAscendingIds() {
         return False;

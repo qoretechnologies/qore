@@ -143,6 +143,56 @@ class LookKeapWatchTasksDataProvider inherits KeapDataProvider::KeapWatchTasksDa
     }
 }
 
+#! Watches one look at a time
+class LookKeapWatchContactsAddedDataProvider inherits KeapDataProvider::KeapWatchContactsAddedDataProvider {
+    constructor(object rest, *hash<auto> options) : KeapWatchContactsAddedDataProvider(rest, options) {
+    }
+
+    look() {
+        pollOnce();
+    }
+}
+
+#! Watches one look at a time
+class LookKeapWatchContactsUpdatedDataProvider inherits KeapDataProvider::KeapWatchContactsUpdatedDataProvider {
+    constructor(object rest, *hash<auto> options) : KeapWatchContactsUpdatedDataProvider(rest, options) {
+    }
+
+    look() {
+        pollOnce();
+    }
+}
+
+#! Watches one look at a time
+class LookKeapWatchTagAppliedDataProvider inherits KeapDataProvider::KeapWatchTagAppliedDataProvider {
+    constructor(object rest, *hash<auto> options) : KeapWatchTagAppliedDataProvider(rest, options) {
+    }
+
+    look() {
+        pollOnce();
+    }
+}
+
+#! Watches one look at a time
+class LookKeapWatchOpportunitiesDataProvider inherits KeapDataProvider::KeapWatchOpportunitiesDataProvider {
+    constructor(object rest, *hash<auto> options) : KeapWatchOpportunitiesDataProvider(rest, options) {
+    }
+
+    look() {
+        pollOnce();
+    }
+}
+
+#! Watches one look at a time
+class LookKeapWatchNotesDataProvider inherits KeapDataProvider::KeapWatchNotesDataProvider {
+    constructor(object rest, *hash<auto> options) : KeapWatchNotesDataProvider(rest, options) {
+    }
+
+    look() {
+        pollOnce();
+    }
+}
+
 public class KeapDataProviderTest inherits QUnit::Test {
     private {
         #! Keap REST client for integration tests
@@ -660,6 +710,15 @@ public class KeapDataProviderTest inherits QUnit::Test {
             restarted.setCheckpointPersistence(saved.last(), saver);
             restarted.look();
             assertEq(1, obs.records.size(), "nothing is reported again after a restart");
+            # version 2 of the API has other names
+            string field = key == "orders" ? "creation_time" : "create_time";
+            answer((
+                {"id": 1, field: "2026-04-01T09:00:00.000Z"},
+                {"id": 2, field: "2026-04-01T10:30:00.000Z"},
+                {"id": 3, field: "2026-04-01T11:00:00.000Z"},
+            ));
+            restarted.look();
+            assertEq((2, 3), (map $1.id, obs.records));
 
             # without a date
             answer(({"id": 1}, {"id": 2}));
@@ -690,10 +749,43 @@ public class KeapDataProviderTest inherits QUnit::Test {
             server.handler.takeRequests();
             watch.look();
             assertEq(11, server.handler.takeRequests().size());
+            assertEq(True, exists watch.getExampleEventData((keys watch.getEventTypes())[0]));
+            assertEq(1, server.handler.takeRequests().size(), "one page is enough for the example");
             assertEq(1100, saved.last().undated_ids.size());
             server.handler.setAnswer(request + "?offset=1000", {key: ({"id": 1101},), "count": 1001});
             watch.look();
             assertEq((3, 1101), (map $1.id, obs2.records));
         }
+
+        # the names of the dates in both versions of the API
+        foreach hash<auto> kind in ((
+            {"cls": "ContactsAdded", "key": "contacts", "fields": ("date_created", "create_time")},
+            {"cls": "ContactsUpdated", "key": "contacts", "fields": ("last_updated", "update_time")},
+            {"cls": "TagApplied", "key": "contacts", "fields": ("date_created", "create_time")},
+            {"cls": "Opportunities", "key": "opportunities", "fields": ("date_created", "created_time")},
+            {"cls": "Notes", "key": "notes", "path": "contacts/5/notes", "fields": ("date_created", "create_time")},
+        )) {
+            foreach string field in (kind.fields) {
+                server.handler.setAnswer("GET /" + (kind.path ?? kind.key), {"count": 2, kind.key: (
+                    {"id": 1, field: "2026-04-01T09:00:00.000Z"},
+                    {"id": 2, field: "2026-04-01T10:30:00.000Z"},
+                )});
+                object watch = create_object("LookKeapWatch" + kind.cls + "DataProvider", rest,
+                    {"start_date": start} + (kind.cls == "Notes" ? {"contact_id": "5"} : NOTHING));
+                WatchObserver obs();
+                watch.registerObserver(obs);
+                watch.look();
+                assertEq((2,), (map $1.id, obs.records), kind.cls + ": " + field);
+            }
+        }
+        # the date of the last change goes before the one of the creation
+        server.handler.setAnswer("GET /contacts", {"count": 1, "contacts": (
+            {"id": 1, "create_time": "2026-04-01T09:00:00.000Z", "update_time": "2026-04-01T10:30:00.000Z"},
+        )});
+        LookKeapWatchContactsUpdatedDataProvider watch(rest, {"start_date": start});
+        WatchObserver obs();
+        watch.registerObserver(obs);
+        watch.look();
+        assertEq(1, obs.records.size());
     }
 }

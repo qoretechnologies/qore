@@ -109,9 +109,10 @@ public class KatanaWatchDataProviderBase inherits KatanaDataProviderBase,
     }
 
     #! Returns the records changed since the given date that have a value in the given field
-    /** The service cannot select records by such a field, so all changed records are read, and the next look starts at
-        the newest of them, whether it has a value in the field or not.  An event that comes while the pages are read is
-        left to the next look
+    /** The service cannot select records by such a field, so all changed records are read.  If they need more than one
+        page, the next look starts at the newest of them, whether it has a value in the field or not; otherwise it
+        starts at the last event, because the service does not document that every event counts as a change.  An event
+        that comes while the pages are read is left to the next look
 
         @param field the field that has a value if the event has happened
         @param since the date and time from which changed records are listed
@@ -121,15 +122,15 @@ public class KatanaWatchDataProviderBase inherits KatanaDataProviderBase,
         date look = now_us();
         list<hash<auto>> records = fetchAllPages(getEndpoint(), {
             "updated_at_min": KatanaDataProviderBase::formatUtcIso8601(since),
-        } + params);
-        *date newest;
-        foreach hash<auto> record in (records) {
-            date updated = date(record.updated_at);
-            if (!newest || updated > newest) {
-                newest = updated;
+        } + params, isExampleRequest() ? MaxPageSize : NOTHING);
+        if (records.size() > MaxPageSize) {
+            date newest = date(records[0].updated_at);
+            foreach hash<auto> record in (records) {
+                date updated = date(record.updated_at);
+                if (updated > newest) {
+                    newest = updated;
+                }
             }
-        }
-        if (newest) {
             setScanDate(newest);
         }
         return select records, $1{field}.val() && isOlderThanLook($1, look);
