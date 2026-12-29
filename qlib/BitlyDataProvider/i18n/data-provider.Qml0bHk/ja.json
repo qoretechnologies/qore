@@ -1650,6 +1650,42 @@
         "app.Qml0bHk.action.Yml0bGluay1jbGljaw.desc": {
           "source": "Fires when a bitlink receives new click activity in a group",
           "message": "グループ内のBitlinkが新しいクリックアクティビティを受け取ったときにトリガーされます"
+        },
+        "app.Qml0bHk.action.Yml0bGluay1jbGljaw.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "ポーリング間隔"
+        },
+        "app.Qml0bHk.action.Yml0bGluay1jbGljaw.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "新しいレコードをポーリングする間隔 (秒)"
+        },
+        "app.Qml0bHk.action.Yml0bGluay1jbGljaw.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 60)",
+          "message": "ポーリング間隔(秒、最小 60)"
+        },
+        "app.Qml0bHk.action.Yml0bGluay1jbGljaw.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "開始日"
+        },
+        "app.Qml0bHk.action.Yml0bGluay1jbGljaw.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "この日付より後に作成されたレコードのみを検出します"
+        },
+        "app.Qml0bHk.action.Yml0bGluay1jbGljaw.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "この日時より後に作成されたレコードのみを検出します"
+        },
+        "app.Qml0bHk.action.Yml0bGluay1jbGljaw.option.Z3JvdXBfZ3VpZA.display_name": {
+          "source": "Group GUID",
+          "message": "グループGUID"
+        },
+        "app.Qml0bHk.action.Yml0bGluay1jbGljaw.option.Z3JvdXBfZ3VpZA.short_desc": {
+          "source": "Group to watch for new clicks",
+          "message": "新しいクリックを監視するグループ"
+        },
+        "app.Qml0bHk.action.Yml0bGluay1jbGljaw.option.Z3JvdXBfZ3VpZA.desc": {
+          "source": "The group GUID to watch for bitlink click events. If not provided, uses the default group",
+          "message": "bitlink のクリックを監視するグループの GUID。指定しない場合は既定のグループを使用します"
         }
       }
     }

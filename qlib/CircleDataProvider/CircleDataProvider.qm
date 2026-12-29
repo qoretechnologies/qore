@@ -27,7 +27,7 @@
 # assume local scope for variables, do not use "$" signs
 %modern
 
-%requires(reexport) DataProvider >= 3.67
+%requires(reexport) DataProvider >= 3.70
 %requires(reexport) CircleRestClient
 %requires RestClientIo
 %requires Logger >= 1.12
@@ -35,7 +35,7 @@
 module CircleDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.4";
+    version = "1.5";
     desc = "User module providing a data provider API for Circle community platform";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -672,6 +672,9 @@ module CircleDataProvider {
             "desc": "Fires when new comments are posted in the Circle community",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_NEW_COMMENT,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                CircleEventsContainerDataProvider::ChildMap{EVENT_NEW_COMMENT},
+                CircleEventsContainerDataProvider::ConnectionOptions),
         };
 
         # New Community
@@ -685,6 +688,9 @@ module CircleDataProvider {
             "desc": "Fires when new communities are created in Circle",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_NEW_COMMUNITY,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                CircleEventsContainerDataProvider::ChildMap{EVENT_NEW_COMMUNITY},
+                CircleEventsContainerDataProvider::ConnectionOptions),
         };
 
         # Member Accepted Invitation
@@ -698,6 +704,9 @@ module CircleDataProvider {
             "desc": "Fires when a member accepts an invitation to the Circle community",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_MEMBER_ACCEPTED,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                CircleEventsContainerDataProvider::ChildMap{EVENT_MEMBER_ACCEPTED},
+                CircleEventsContainerDataProvider::ConnectionOptions),
         };
 
         # New Post
@@ -711,6 +720,9 @@ module CircleDataProvider {
             "desc": "Fires when new posts are created in the Circle community",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_NEW_POST,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                CircleEventsContainerDataProvider::ChildMap{EVENT_NEW_POST},
+                CircleEventsContainerDataProvider::ConnectionOptions),
         };
 
         # New Space
@@ -724,6 +736,9 @@ module CircleDataProvider {
             "desc": "Fires when new spaces are created in the Circle community",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_NEW_SPACE,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                CircleEventsContainerDataProvider::ChildMap{EVENT_NEW_SPACE},
+                CircleEventsContainerDataProvider::ConnectionOptions),
         };
 
         # Member Tagged
@@ -737,6 +752,9 @@ module CircleDataProvider {
             "desc": "Fires when a member is tagged in the Circle community",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_MEMBER_TAGGED,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                CircleEventsContainerDataProvider::ChildMap{EVENT_MEMBER_TAGGED},
+                CircleEventsContainerDataProvider::ConnectionOptions),
         };
         DataProviderActionCatalog::registerActions(actions);
     };
@@ -754,6 +772,12 @@ module CircleDataProvider {
     To use this module, use \c "%requires CircleDataProvider" in your code.
 
     @section circledataproviderrelnotes Release Notes
+
+    @subsection circledataproviderv1_5 CircleDataProvider v1.5
+    - the event actions declare the options of their events, and the values that are set on an action reach its event
+      (<a href="https://github.com/qoretechnologies/qore/issues/10313">issue 10313</a>); before, the events always
+      started from the time of their start with the default poll interval
+    - the events have the option \c start_date, which they read before but did not declare
 
     @subsection circledataproviderv1_4 CircleDataProvider v1.4
     - calling \c setLogger() on a data provider now also forwards the logger to the underlying REST client(s)

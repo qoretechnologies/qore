@@ -38,6 +38,12 @@ public class InsightlyWatchDataProviderBase inherits InsightlyDataProviderBase,
                 "desc": "Polling interval in seconds (minimum " + MinPollInterval + ")",
                 "default_value": DefaultPollInterval,
             },
+            "start_date": <DataProviderOptionInfo>{
+                "display_name": "Start date",
+                "short_desc": "Only report events from this date/time on",
+                "type": AbstractDataProviderType::get(SoftDateOrNothingType),
+                "desc": "Only report events from this date/time on. If not provided, starts from now.",
+            },
         };
     }
 
@@ -95,6 +101,28 @@ public class InsightlyWatchDataProviderBase inherits InsightlyDataProviderBase,
         } catch () {
         }
         return getFakeExampleData();
+    }
+
+    #! Returns the name of the field with the time when the record was created
+    private string getTimestampField() {
+        return "DATE_CREATED_UTC";
+    }
+
+    #! Returns the time when the record was created
+    /** Insightly's dates are in UTC and can come without a time zone
+    */
+    *date getWatchRecordTimestamp(hash<auto> record) {
+        auto val = record{getTimestampField()};
+        if (val.typeCode() == NT_STRING && val.val()) {
+            try {
+                TimeZone utc("UTC");
+                record{getTimestampField()} = utc.date(val);
+            } catch (hash<ExceptionInfo> ex) {
+                # ex: INVALID-DATE; the record has no position in the feed
+                return;
+            }
+        }
+        return AbstractTimestampWatchDataProvider::getWatchRecordTimestamp(record);
     }
 
     #! Returns fake example data specific to the resource type

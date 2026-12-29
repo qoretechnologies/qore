@@ -2931,6 +2931,30 @@
           "source": "Fires when a new ticket is created in Gorgias",
           "message": "在 Gorgias 中建立新工單時觸發"
         },
+        "app.R29yZ2lhcw.action.bmV3LXRpY2tldA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "輪詢間隔"
+        },
+        "app.R29yZ2lhcw.action.bmV3LXRpY2tldA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "輪詢新記錄的頻率（秒）"
+        },
+        "app.R29yZ2lhcw.action.bmV3LXRpY2tldA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "輪詢間隔，以秒為單位（最少 30）"
+        },
+        "app.R29yZ2lhcw.action.bmV3LXRpY2tldA.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "開始日期"
+        },
+        "app.R29yZ2lhcw.action.bmV3LXRpY2tldA.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events from this date/time on",
+          "message": "僅回報此日期/時間起的事件"
+        },
+        "app.R29yZ2lhcw.action.bmV3LXRpY2tldA.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "僅回報此日期/時間起的事件。若未提供,則從現在開始。"
+        },
         "app.R29yZ2lhcw.action.dGlja2V0LXVwZGF0ZQ.display_name": {
           "source": "Ticket updated",
           "message": "工單已更新"
@@ -2942,6 +2966,30 @@
         "app.R29yZ2lhcw.action.dGlja2V0LXVwZGF0ZQ.desc": {
           "source": "Fires when a ticket is modified in Gorgias",
           "message": "在 Gorgias 中修改工單時觸發"
+        },
+        "app.R29yZ2lhcw.action.dGlja2V0LXVwZGF0ZQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "輪詢間隔"
+        },
+        "app.R29yZ2lhcw.action.dGlja2V0LXVwZGF0ZQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "輪詢新記錄的頻率（秒）"
+        },
+        "app.R29yZ2lhcw.action.dGlja2V0LXVwZGF0ZQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "輪詢間隔，以秒為單位（最少 30）"
+        },
+        "app.R29yZ2lhcw.action.dGlja2V0LXVwZGF0ZQ.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "開始日期"
+        },
+        "app.R29yZ2lhcw.action.dGlja2V0LXVwZGF0ZQ.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events from this date/time on",
+          "message": "僅回報此日期/時間起的事件"
+        },
+        "app.R29yZ2lhcw.action.dGlja2V0LXVwZGF0ZQ.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "僅回報此日期/時間起的事件。若未提供,則從現在開始。"
         }
       }
     }

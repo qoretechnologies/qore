@@ -41,6 +41,7 @@
 %requires BigCommerceDataProvider
 %requires HttpServerUtil
 %requires HttpServer
+%requires reflection
 
 %exec-class BigCommerceDataProviderTest
 
@@ -93,6 +94,87 @@ class FakeBigCommerceHandler inherits AbstractHttpRequestHandler {
             "hdr": {"Content-Type": MimeTypeJson},
             "body": make_json({"data": ({"id": 5, "email": "jane@example.com"},)}),
         };
+    }
+}
+
+#! A local service that filters, orders and pages its records like the lists of the V2 and V3 APIs
+/** The V2 API has times such as "Fri, 02 Jan 2026 12:00:00 +0000" and answers with the list itself; the V3 API has ISO
+    8601 times and answers with the list and the number of pages.  The minimum times include the given time, and a page
+    has at most 250 records
+*/
+class LocalBigCommerceLists inherits AbstractHttpRequestHandler {
+    public {
+        #! the time of the oldest record; each later record is one second newer
+        date oldest;
+        #! the number of records
+        int count;
+        #! the status of all orders
+        int status_id = 1;
+        #! the minimum times of the requests, as sent
+        list<string> bounds = ();
+        #! the page that is refused, if any
+        *int refused;
+        #! the order whose shipments are refused, and the status code
+        *int refused_order;
+        int refused_code;
+    }
+
+    constructor(date oldest, int count) {
+        self.oldest = oldest;
+        self.count = count;
+    }
+
+    #! Returns the time of a record as the API writes it
+    string getTime(int i, bool v2) {
+        date time = gmtime(oldest + seconds(i));
+        return v2
+            ? time.format("Dy, DD Mon YYYY HH:mm:SS") + " +0000"
+            : time.format("YYYY-MM-DDTHH:mm:SS") + "Z";
+    }
+
+    private static hash<HttpResponseInfo> answer(auto body) {
+        return <HttpResponseInfo>{"code": 200, "hdr": {"Content-Type": MimeTypeJson}, "body": make_json(body)};
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
+        bool v2 = hdr.path =~ /v2\//;
+        # each order has a shipment made at the time of the order, and an old one
+        if (*string order = (hdr.path =~ x/orders\/([0-9]+)\/shipments/)[0]) {
+            if (refused_order && order == refused_order.toString()) {
+                return <HttpResponseInfo>{"code": refused_code, "hdr": {"Content-Type": MimeTypeJson}, "body": "{}"};
+            }
+            return LocalBigCommerceLists::answer(({"id": int(order), "date_created": getTime(int(order), True)},
+                {"id": -int(order), "date_created": getTime(-3600, True)}));
+        }
+        hash<auto> params = parse_uri_query(hdr.path).params;
+        if (refused && params.page == refused.toString()) {
+            return <HttpResponseInfo>{"code": 400, "hdr": {"Content-Type": MimeTypeJson}, "body": "{}"};
+        }
+        *string from = params.min_date_created ?? params.min_date_modified ?? params."date_created:min"
+            ?? params."date_modified:min";
+        push bounds, from;
+        date bound = date(from);
+        list<hash<auto>> found = ();
+        for (int i = count - 1; i >= 0; --i) {
+            if (oldest + seconds(i) >= bound) {
+                push found, {"id": i, "status_id": status_id} + {"date_created": getTime(i, v2),
+                    "date_modified": getTime(i, v2)};
+            }
+        }
+        int limit = min(int(params.limit ?? 50), 250);
+        int page = int(params.page ?? 1);
+        int start = (page - 1) * limit;
+        list<auto> records = found.size() > start ? found[start..(start + limit - 1)] : ();
+        if (v2) {
+            return records ? LocalBigCommerceLists::answer(records) : <HttpResponseInfo>{"code": 204};
+        }
+        return LocalBigCommerceLists::answer({
+            "data": records,
+            "meta": {"pagination": {"current_page": page, "total_pages": (found.size() + limit - 1) / limit}},
+        });
     }
 }
 
@@ -160,6 +242,7 @@ public class BigCommerceDataProviderTest inherits QUnit::Test {
         addTestCase("connection tests", \connectionTests());
         addTestCase("OAuth2 option tests", \oAuth2OptionTests());
         addTestCase("local server tests", \localServerTests());
+        addTestCase("times in the requests of events", \eventRequestTests());
         addTestCase("client option tests", \clientOptionTests());
 
         # Integration tests (require BigCommerce credentials)
@@ -820,6 +903,62 @@ public class BigCommerceDataProviderTest inherits QUnit::Test {
     }
 
     #! Requests against a local server
+    #! The events ask for the records from their start on, in UTC with the V2 API, and read all pages
+    eventRequestTests() {
+        # one record before the start, one at the start, and 250 later ones
+        LocalBigCommerceLists lists(2026-01-02T11:59:59Z, 252);
+        HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("server", LoggerLevel::getLevelError())});
+        on_exit server.stop();
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        server.setDefaultHandler("bigcommerce", lists);
+        RestClientIo::RestClientIo rest = new BigCommerceRestClient::BigCommerceRestClientIo({
+            "url": "http://127.0.0.1:" + port + "/stores/abc", "token": "x"});
+
+        # the service's address lists have no times
+        hash<string, Class> events = BigCommerceEventsDataProvider::ChildMap
+            - ("customer-address-created", "customer-address-updated");
+        assertEq(9, events.size());
+        # the same time in time zones east and west of UTC
+        foreach date start_date in ((2026-01-02T14:00:00+02:00, 2026-01-02T07:00:00-05:00)) {
+            foreach hash<auto> i in (events.pairIterator()) {
+                lists.bounds = ();
+                object event = i.value.newObject(rest, {"start_date": start_date});
+                NormalMethod fetch = cast<NormalMethod>(Class::getClass(event).findMethod("fetchWatchItems").method);
+                # nothing of a list that cannot be read to its end is reported, so the position does not move
+                lists.refused = 2;
+                assertThrows("REST-RESPONSE-ERROR", \fetch.call(), event);
+                delete lists.refused;
+                if (i.key == "shipment-created") {
+                    lists += {"refused_order": 100, "refused_code": 400};
+                    assertThrows("REST-RESPONSE-ERROR", \fetch.call(), event);
+                    # an order that was deleted in the meantime has no shipments
+                    lists.refused_code = 404;
+                    assertEq(250, fetch.call(event).size());
+                    delete lists.refused_order;
+                }
+                auto items = fetch.call(event);
+                if (i.key == "order-status-updated") {
+                    # the first look only learns the status of the orders
+                    assertEq((), items);
+                    ++lists.status_id;
+                    items = fetch.call(event);
+                }
+                list<int> ids = map int($1.id), items;
+                assertEq({"count": 251, "first": 1, "last": 251},
+                    {"count": ids.size(), "first": min(ids), "last": max(ids)},
+                    sprintf("%s: the records from %y on", i.key, start_date));
+                foreach string bound in (lists.bounds) {
+                    if (bound =~ /,/) {
+                        assertEq("Fri, 02 Jan 2026 12:00:00 +0000", bound, i.key);
+                    } else {
+                        assertEq(2026-01-02T12:00:00Z, date(bound), i.key);
+                    }
+                }
+            }
+            assertEq("Fri, 02 Jan 2026 12:00:00 +0000", BigCommerceDataProviderBase::formatDateTimeV2(start_date));
+        }
+    }
+
     localServerTests() {
         HttpServer server(<HttpServerOptionInfo>{
             "logger": new Logger("server", LoggerLevel::getLevelError()),

@@ -86,19 +86,46 @@ public class KitWatchSubscriberUnsubscribeDataProvider inherits KitWatchDataProv
 
     *string getDesc() { return "Watch for subscriber unsubscribes in Kit"; }
 
+    #! Returns the subscribers that were cancelled at or after the given time
+    /** They are read from the last one back, as the service has no filter for the time of the cancellation
+    */
     private list<hash<auto>> fetchRecords(date since) {
-        string since_str = since.format("YYYY-MM-DDTHH:mm:SSZ");
-        return fetchAllPages("subscribers", "subscribers", {
-            "updated_after": since_str,
-            "state": "cancelled",
-            "sort_field": "updated_at",
-            "sort_order": "asc",
-        }, 1000);
+        hash<auto!> params = {
+            "status": "cancelled",
+            "include": "canceled_at",
+            "sort_field": "canceled_at",
+            "sort_order": "desc",
+            "per_page": DefaultPageSize,
+        };
+        list<hash<auto>> rv = ();
+        hash<string, bool> seen_tokens = {};
+        int page_num = 0;
+        while (!isStopping()) {
+            hash<auto> response = doGet("subscribers", params);
+            foreach hash<auto> record in (response.subscribers ?? ()) {
+                *date canceled = getWatchRecordTimestamp(record);
+                if (exists canceled && canceled < since) {
+                    return rv;
+                }
+                push rv, record;
+            }
+            if (!response.pagination.has_next_page) {
+                break;
+            }
+            *string after = response.pagination.end_cursor;
+            if (!after.val()) {
+                throw "PAGINATION-ERROR", "Kit API returned has_next_page=True for subscribers without a usable "
+                    "end_cursor";
+            }
+            AbstractDataProvider::checkPaginationProgress(\seen_tokens, after, ++page_num);
+            params.after = after;
+        }
+        return rv;
     }
 
     private string getEventName() { return EVENT_SUBSCRIBER_UNSUBSCRIBE; }
 
-    private string getTimestampField() { return "updated_at"; }
+    private string getTimestampField() { return "canceled_at"; }
 
     private hash<DataProviderInfo> getStaticInfoImpl() { return ProviderInfo; }
 
@@ -109,6 +136,7 @@ public class KitWatchSubscriberUnsubscribeDataProvider inherits KitWatchDataProv
             "first_name": "John",
             "email_address": "john@example.com",
             "state": "cancelled",
+            "canceled_at": "2026-01-31T08:15:00Z",
         };
     }
 }

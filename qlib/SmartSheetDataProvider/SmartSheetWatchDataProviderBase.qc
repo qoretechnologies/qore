@@ -44,8 +44,8 @@ public class SmartSheetWatchDataProviderBase inherits SmartSheetDataProviderBase
                 "display_name": "Sheet ID",
                 "short_desc": "Sheet to watch for events",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
-                "desc": "The ID of the sheet to watch for events. Required for row-level "
-                    "event providers",
+                "desc": "The ID of the sheet to watch for events; the events of all sheets are "
+                    "reported if it is not set",
                 "ref_data": "sheets",
             },
         };

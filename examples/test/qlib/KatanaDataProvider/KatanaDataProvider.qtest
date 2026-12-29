@@ -29,6 +29,7 @@
 %requires Util
 %requires QUnit
 %requires ../../ProviderExampleServer.qm
+%requires ../../TestConnectionCount.qm
 %requires ../../LiveProviderTest.qm
 %requires Logger
 %requires DataProvider
@@ -36,6 +37,9 @@
 %requires RestClient
 %requires RestClientIo
 %requires Mime
+%requires HttpServerUtil
+%requires HttpServer
+%requires reflection
 
 %requires json
 
@@ -43,6 +47,56 @@
 %requires KatanaDataProvider
 
 %exec-class KatanaDataProviderTest
+
+#! A local service that answers lists as documented (see testRequestTimes())
+/** The minimum times include the given time, a time without a zone is in UTC, the newest records come first, and a page
+    has at most 250 records (developer.katanamrp.com/reference/list-all-sales-orders, read on 2026-12-29)
+*/
+class LocalKatanaHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! the records, from the oldest to the newest
+        list<hash<auto>> records = ();
+        #! the parameters of the requests
+        list<hash<auto>> requests = ();
+        #! the page that is refused, if any
+        *int refused;
+        #! a record that is added after the first page was read, if any
+        *hash<auto> arrival;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
+        hash<auto> params = parse_uri_query(hdr.path).params ?? {};
+        push requests, params;
+        if (refused && params.page == refused.toString()) {
+            return <HttpResponseInfo>{"code": 400, "hdr": {"Content-Type": MimeTypeJson}, "body": "{}"};
+        }
+        TimeZone utc("UTC");
+        list<hash<auto>> found = records;
+        foreach string field in (("created_at", "updated_at")) {
+            if (*string min = params{field + "_min"}) {
+                date bound = utc.date(min);
+                found = select found, utc.date($1{field}) >= bound;
+            }
+        }
+        found = reverse(found);
+        int limit = min(int(params.limit ?? 50), 250);
+        int start = (int(params.page ?? 1) - 1) * limit;
+        if (arrival && !start) {
+            on_exit {
+                push records, arrival;
+                delete arrival;
+            }
+        }
+        return <HttpResponseInfo>{
+            "code": 200,
+            "hdr": {"Content-Type": MimeTypeJson},
+            "body": make_json({"data": found.size() > start ? found[start..(start + limit - 1)] : ()}),
+        };
+    }
+}
 
 public class KatanaDataProviderTest inherits QUnit::Test {
     private {
@@ -111,6 +165,7 @@ public class KatanaDataProviderTest inherits QUnit::Test {
         addTestCase("child map structure", \testChildMapStructure());
         addTestCase("events container", \testEventsContainer());
         addTestCase("example event data", \testExampleEventData());
+        addTestCase("times in requests", \testRequestTimes());
 
         # Integration tests (require -c <connection> or -k <apikey>)
         addTestCase("integration: ping", \testPing());
@@ -358,6 +413,74 @@ public class KatanaDataProviderTest inherits QUnit::Test {
     }
 
     #! Walks every watch provider and verifies its example event data is well-formed
+    #! Every event, search and request sends its times in UTC, and the events read all pages
+    testRequestTimes() {
+        HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("server", LoggerLevel::getLevelError())});
+        on_exit server.stop();
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        LocalKatanaHandler handler();
+        server.setDefaultHandler("katana", handler);
+        RestClientIo::RestClientIo rest = new KatanaRestClient::KatanaRestClientIo({
+            "url": "http://127.0.0.1:" + port, "apikey": "x"});
+
+        # one record before the start, one at the start, and 250 later ones
+        date start = 2026-01-02T12:00:00Z;
+        for (int i = 0; i < 252; ++i) {
+            string time = gmtime(start + seconds(i - 1)).format("YYYY-MM-DDTHH:mm:SS.000") + "Z";
+            push handler.records, {"id": i, "created_at": time, "updated_at": time, "deleted_at": time,
+                "received_date": time};
+        }
+        # the same time in time zones east and west of UTC
+        list<date> starts = (2026-01-02T14:00:00+02:00, 2026-01-02T07:00:00-05:00);
+        assertEq(30, KatanaEventsDataProvider::ChildMap.size());
+        foreach hash<auto> i in (KatanaEventsDataProvider::ChildMap.pairIterator()) {
+            foreach date start_date in (starts) {
+                handler.requests = ();
+                object event = i.value.newObject(rest, {"start_date": start_date});
+                NormalMethod fetch = cast<NormalMethod>(Class::getClass(event).findMethod("fetchWatchItems").method);
+                # nothing of a list that cannot be read to its end is reported, so the position does not move
+                handler.refused = 2;
+                assertEq((), fetch.call(event), sprintf("%s: the second page is refused", i.key));
+                delete handler.refused;
+                handler.requests = ();
+                auto items = fetch.call(event);
+                list<int> ids = map int($1.id), items;
+                assertEq({"count": 251, "first": 1, "last": 251},
+                    {"count": ids.size(), "first": min(ids), "last": max(ids)},
+                    sprintf("%s: the records from %y on", i.key, start_date));
+                assertEq(("2026-01-02T12:00:00Z", "2026-01-02T12:00:00Z"),
+                    (map $1.created_at_min ?? $1.updated_at_min, handler.requests),
+                    sprintf("%s: the time of the requests from %y on", i.key, start_date));
+            }
+        }
+
+        # a record that is added while the pages are read moves the last one of the first page to the second page
+        {
+            object event = KatanaEventsDataProvider::ChildMap."sales-order-created".newObject(rest,
+                {"start_date": start});
+            NormalMethod fetch = cast<NormalMethod>(Class::getClass(event).findMethod("fetchWatchItems").method);
+            handler.arrival = {"id": 252, "created_at": "2026-01-02T13:00:00.000Z"};
+            handler.requests = ();
+            list<int> ids = map int($1.id), fetch.call(event);
+            assertEq(2, handler.requests.size());
+            assertEq({"count": 251, "first": 1, "last": 251},
+                {"count": ids.size(), "first": min(ids), "last": max(ids)}, "each record once");
+            assertEq(252, max(map int($1.id), fetch.call(event)), "the added record is in the next list");
+            pop handler.records;
+        }
+
+        # a search, and a request with a date in its body
+        KatanaDataProvider::KatanaDataProvider provider(rest);
+        foreach date start_date in (starts) {
+            handler.requests = ();
+            assertEq(251, (map $1.id, provider.getChildProvider("sales-orders").searchRecords(NOTHING,
+                {"created_at_min": start_date})).size());
+            assertEq("2026-01-02T12:00:00Z", handler.requests[0].created_at_min);
+            assertEq({"a": ({"b": "2026-01-02T12:00:00Z"},)},
+                KatanaDataProviderBase::serializeDates({"a": ({"b": start_date},)}));
+        }
+    }
+
     testExampleEventData() {
         ProviderExampleServer::ProviderExampleServer server();
         on_exit server.stop();

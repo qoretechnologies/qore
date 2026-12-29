@@ -2582,6 +2582,9 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
     - @ref DataProvider::Observable::handoverObservers() "Observable::handoverObservers()" refuses sandboxed code that
       did not create both objects
       (<a href="https://github.com/qoretechnologies/qore/issues/10065">issue 10065</a>)
+    - @ref DataProvider::AbstractTimestampWatchDataProvider "AbstractTimestampWatchDataProvider" reports a record once
+      if the list of one poll has it twice, as a list that is read in pages can
+      (<a href="https://github.com/qoretechnologies/qore/issues/10313">issue 10313</a>)
 
     @section dataprovider_v3_69 DataProvider v3.69
     - a list argument of an expression that holds only values can have up to 224 lists inside each other

@@ -43,6 +43,77 @@
 
 %exec-class KitDataProviderTest
 
+#! An event for unsubscribes that reads local subscribers and is polled by the test
+/** The subscribers are answered as the service documents it: without \c status only the active ones, and the time of
+    the cancellation only on request
+*/
+class LocalUnsubscribeWatch inherits KitWatchSubscriberUnsubscribeDataProvider {
+    public {
+        #! the subscribers of the service
+        list<hash<auto>> subscribers = ();
+        #! entries in a page
+        int page_size = 100;
+        #! the parameters of the requests
+        list<hash<auto>> requests = ();
+        #! the IDs of the reported subscribers
+        list<int> reported = ();
+        #! the errors of the polls
+        list<string> errors = ();
+    }
+
+    constructor(list<hash<auto>> subscribers, *hash<auto> options)
+            : KitWatchSubscriberUnsubscribeDataProvider(new KitRestClient::KitRestClientIo({
+                "url": "http://127.0.0.1:1", "apikey": "x"}), options) {
+        self.subscribers = subscribers;
+    }
+
+    #! Answers each request of the event; nothing is sent
+    private hash<auto> doRestRequest(string method, string path, auto body = NOTHING) {
+        hash<auto> params = parse_uri_query(path).params;
+        push requests, params;
+        string status = params.status ?? "active";
+        list<hash<auto>> all = select subscribers, $1.state == status;
+        if (params.sort_field == "canceled_at") {
+            all = sort(all, int sub (hash<auto> l, hash<auto> r) { return l.canceled_at <=> r.canceled_at; });
+        }
+        if (params.sort_order == "desc") {
+            all = reverse(all);
+        }
+        int first = int(params.after ?? 0);
+        list<hash<auto>> page = all.size() > first ? all[first..(first + page_size - 1)] : ();
+        if (params.include != "canceled_at") {
+            page = map $1 - "canceled_at", page;
+        }
+        # as parsed from the answer of the service
+        return parse_json(make_json({
+            "subscribers": page,
+            "pagination": {
+                "has_next_page": first + page_size < all.size(),
+                "end_cursor": string(first + page_size),
+            },
+        }));
+    }
+
+    notifyObservers(string event_id, hash<auto> data_) {
+        push reported, data_.id;
+    }
+
+    private logPollError(hash<ExceptionInfo> ex) {
+        push errors, sprintf("%s: %s", ex.err, ex.desc);
+    }
+
+    #! Polls once, and returns the IDs of the subscribers that this poll reported
+    list<int> look() {
+        reported = ();
+        pollOnce();
+        # an error of a poll is only logged
+        if (errors) {
+            throw "POLL-ERROR", errors[0];
+        }
+        return reported;
+    }
+}
+
 #! A local Kit API server that records requests
 class FakeKitHandler inherits AbstractHttpRequestHandler {
     public {
@@ -142,6 +213,7 @@ public class KitDataProviderTest inherits QUnit::Test {
         addTestCase("semantic string type tests", \semanticStringTypeTests());
         addTestCase("connection tests", \connectionTests());
         addTestCase("local server tests", \localServerTests());
+        addTestCase("the event for unsubscribes", \unsubscribeEventTests());
 
         # Integration tests (require Kit credentials)
         addTestCase("tag CRUD tests", \tagCrudTests());
@@ -1200,6 +1272,40 @@ public class KitDataProviderTest inherits QUnit::Test {
             }
         }
         assertEq(True, found, "subscriber found in sequence subscribers list");
+    }
+
+    #! The event reports the subscribers that unsubscribed from its start on
+    unsubscribeEventTests() {
+        list<hash<auto>> subscribers = (
+            {"id": 1, "state": "active", "created_at": "2026-01-02T12:00:05Z"},
+            {"id": 2, "state": "cancelled", "created_at": "2025-01-01T00:00:00Z",
+                "canceled_at": "2026-01-02T12:00:02Z"},
+            {"id": 3, "state": "cancelled", "created_at": "2025-01-01T00:00:00Z",
+                "canceled_at": "2026-01-02T11:59:59Z"},
+            {"id": 4, "state": "cancelled", "created_at": "2025-01-01T00:00:00Z",
+                "canceled_at": "2026-01-02T12:00:00Z"},
+            {"id": 5, "state": "bounced", "created_at": "2026-01-02T12:00:05Z"},
+        );
+        hash<auto> options = {"start_date": 2026-01-02T12:00:00Z};
+        LocalUnsubscribeWatch watch(subscribers, options);
+        assertEq((4, 2), watch.look(), "the unsubscribes from the start on are reported in their order");
+        assertEq((), watch.look(), "no unsubscribe is reported twice");
+        push watch.subscribers, {"id": 6, "state": "cancelled", "canceled_at": "2026-01-02T12:00:09Z"};
+        assertEq((6,), watch.look(), "a later unsubscribe is reported");
+        # a subscriber who came back and unsubscribed again
+        watch.subscribers[3].canceled_at = "2026-01-02T12:01:00Z";
+        assertEq((4,), watch.look(), "a second unsubscribe is reported");
+
+        # the pages are read until the start and not further
+        LocalUnsubscribeWatch paged((map {"id": $1} + {"state": "cancelled",
+            "canceled_at": sprintf("2026-01-02T12:00:%02dZ", $1)}, xrange(0, 20)),
+            {"start_date": 2026-01-02T12:00:15Z});
+        paged.page_size = 3;
+        assertEq((15, 16, 17, 18, 19), paged.look(), "the unsubscribes of all pages are reported");
+        assertEq((NOTHING, "3"), (map $1.after, paged.requests), "older pages are not read");
+
+        # the first poll with nobody
+        assertEq((), (new LocalUnsubscribeWatch((), options)).look(), "no subscribers");
     }
 
     #! Trigger example data: verify each event provider returns valid example data

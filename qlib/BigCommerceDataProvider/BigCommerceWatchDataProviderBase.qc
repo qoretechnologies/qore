@@ -40,9 +40,9 @@ public class BigCommerceWatchDataProviderBase inherits BigCommerceDataProviderBa
             },
             "start_date": <DataProviderOptionInfo>{
                 "display_name": "Start date",
-                "short_desc": "Only detect records created after this date",
+                "short_desc": "Only report events from this date/time on",
                 "type": AbstractDataProviderType::get(SoftDateOrNothingType),
-                "desc": "Only detect records created after this date/time",
+                "desc": "Only report events from this date/time on. If not provided, starts from now.",
             },
         };
     }
@@ -112,11 +112,14 @@ public class BigCommerceWatchDataProviderBase inherits BigCommerceDataProviderBa
         # Try to get a real record from the API
         try {
             # the example data is requested once, without retries
-            list<hash<auto>> records = DataProviderRetryUtil::runWithoutRetries(list<hash<auto>> sub () {
-                return fetchRecords(now_us() - 30D);
-            });
-            if (records) {
-                return records[0];
+            # all pages are read, so the longer time is asked for only if the last day has no record
+            foreach date period in ((1D, 30D)) {
+                list<hash<auto>> records = DataProviderRetryUtil::runWithoutRetries(list<hash<auto>> sub () {
+                    return fetchRecords(now_us() - period);
+                });
+                if (records) {
+                    return records[0];
+                }
             }
         } catch () {
             # Fall through to fake data if API call fails

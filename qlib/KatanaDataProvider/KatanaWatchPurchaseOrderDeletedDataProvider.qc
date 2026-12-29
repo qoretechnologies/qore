@@ -38,10 +38,9 @@ public class KatanaWatchPurchaseOrderDeletedDataProvider inherits KatanaWebhookE
         hash<auto> params = {
             "updated_at_min": KatanaDataProviderBase::formatUtcIso8601(since),
             "include_deleted": "true",
-            "limit": MaxPageSize,
         };
         try {
-            list<hash<auto>> all_records = doGetList(getEndpoint(), params);
+            list<hash<auto>> all_records = fetchAllPages(getEndpoint(), params);
             list<hash<auto>> deleted = ();
             foreach hash<auto> r in (all_records) {
                 if (r.deleted_at) {

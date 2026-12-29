@@ -53,25 +53,39 @@ public class GoHighLevelWatchNewContactDataProvider inherits GoHighLevelWatchDat
         return "Watch for new contacts created in GoHighLevel";
     }
 
-    #! Fetches new contacts since the given date
+    #! Fetches the contacts that were added at or after the given date
+    /** The service filters and sorts the contacts by the time when they were added, and is asked for all pages
+    */
     private list<hash<auto>> fetchRecords(date since) {
-        hash<auto> body = {
-            "query": "",
+        hash<auto!> body = {
             "pageLimit": DefaultPageSize,
+            "filters": ({
+                "field": "dateAdded",
+                "operator": "range",
+                "value": {"gte": formatDateTimeGHL(since)},
+            },),
+            "sort": ({"field": "dateAdded", "direction": "asc"},),
         };
-        list<hash<auto>> all_contacts = fetchAllPagesPost("contacts/search", "contacts", body, 1000);
-
-        # Client-side filtering by dateAdded
-        list<hash<auto>> new_contacts = ();
-        foreach hash<auto> contact in (all_contacts) {
-            if (contact.dateAdded) {
-                date added = date(contact.dateAdded);
-                if (added >= since) {
-                    new_contacts += contact;
-                }
+        list<hash<auto>> rv = ();
+        hash<string, bool> seen = {};
+        int page = 0;
+        while (True) {
+            hash<auto> response = doPost("contacts/search", body);
+            *list<auto> contacts = response.contacts;
+            # the position in the list for the service is no part of the contact
+            map rv += $1 - "searchAfter", contacts;
+            if (contacts.size() < DefaultPageSize) {
+                break;
             }
+            *list<auto> last = contacts.last().searchAfter;
+            if (!last) {
+                throw "GOHIGHLEVEL-API-ERROR", "the last contact of a full page has no \"searchAfter\" value, so that "
+                    "the next page cannot be requested";
+            }
+            AbstractDataProvider::checkPaginationProgress(\seen, make_json(last), ++page);
+            body.searchAfter = last;
         }
-        return new_contacts;
+        return rv;
     }
 
     #! Returns the event name

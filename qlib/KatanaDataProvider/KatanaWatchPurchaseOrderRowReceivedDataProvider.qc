@@ -41,10 +41,9 @@ public class KatanaWatchPurchaseOrderRowReceivedDataProvider
     list<hash<auto>> fetchRecords(date since) {
         hash<auto> params = {
             "updated_at_min": KatanaDataProviderBase::formatUtcIso8601(since),
-            "limit": MaxPageSize,
         };
         try {
-            list<hash<auto>> all_rows = doGetList(getEndpoint(), params);
+            list<hash<auto>> all_rows = fetchAllPages(getEndpoint(), params);
             list<hash<auto>> received = ();
             foreach hash<auto> r in (all_rows) {
                 if (r.received_date) {
