@@ -35,7 +35,7 @@
 module KatanaDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.1";
+    version = "1.2";
     desc = "User module providing a data provider API for Katana MRP";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -2280,6 +2280,15 @@ module KatanaDataProvider {
     All the public symbols in the module are defined in the KatanaDataProvider namespace.
 
     @section katanadataproviderrelnotes Release Notes
+
+    @subsection katanadataproviderv1_2 KatanaDataProvider v1.2
+    - the triggers for deleted sales orders, deleted purchase orders, and deleted and received purchase order rows read
+      all pages of the list; before, they stopped for good after 250 other changes.  An event is reported a minute after
+      its date at the earliest.
+      A trigger goes on from its stored position, so its first look after the update can report many older records at
+      once
+    - dates are sent to Katana in UTC; before, a date of another time zone was sent without a conversion.  A date
+      without a time zone is a date of the server's time zone
 
     @subsection katanadataproviderv1_1 KatanaDataProvider v1.1
     - the errors and values that the module logs from exceptions are masked with the masking functions of the

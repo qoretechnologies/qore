@@ -1947,6 +1947,10 @@ module FreshBooksDataProvider {
     - the triggers use the poll interval of their form; before, they always used the default interval
     - the triggers watch the account of their form; before, they always watched the account of the connection.  They go
       on where they are if it is the same account, and start at the current time if it is another one
+    - the triggers report records without a \c created_at date by their ID; before, they never reported them.  All pages
+      of the list are read
+    - the start date of the triggers is compared with the dates of FreshBooks in New York time; before, records from the
+      first hours after the start were not reported.  The host needs the time zone data for New York
 
     @subsection freshbooksdataproviderv1_6 FreshBooksDataProvider v1.6
     - the types of the replies accept fields that they do not name, in nested records as well, as the service can add

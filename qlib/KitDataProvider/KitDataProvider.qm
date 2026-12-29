@@ -34,7 +34,7 @@
 module KitDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.4";
+    version = "1.5";
     desc = "User module providing a data provider API for Kit email marketing";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -919,6 +919,15 @@ module KitDataProvider {
       the factory class for creating Kit data providers
 
     @section kitdataproviderrelnotes Release Notes
+
+    @subsection kitdataproviderv1_5 KitDataProvider v1.5
+    - the trigger for unsubscribes reads the date from \c canceled_at, and the ones for bounces and complaints report
+      subscribers by their ID, as the API gives no date for them; before, they reported nothing.
+      A trigger goes on from its stored position, so its first look after the update can report many older records at
+      once
+    - the triggers for new subscribers, forms, courses, and unsubscribes report a subscriber six minutes after the event
+      at the earliest, because Kit can list it up to five minutes late; before, it was not reported if a later one was
+      listed first
 
     @subsection kitdataproviderv1_4 KitDataProvider v1.4
     - paginated searches now apply \c limit and \c offset after local filtering, stop fetching pages once enough matching
