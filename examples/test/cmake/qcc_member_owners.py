@@ -1,6 +1,9 @@
 """Compare qcc emission with a separate preload of each member.
 
 Capture stderr alone from one batch with QORE_AOT_TRACE_MEMBER_OWNERS=1.
+Set this variable only for qcc. Any Qore process that inherits it can also
+write trace lines to stderr. Source and object paths must be valid UTF-8
+for the JSON trace.
 Use the same qcc, include and module paths here. Give the directory containing
 only the member .qo files, and the canonical main source as seen by qcc.
 This check writes observations. It never changes the compiled objects.
