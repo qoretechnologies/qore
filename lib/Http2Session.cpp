@@ -1936,8 +1936,41 @@ int Http2Session::submitPriority(int32_t stream_id, int32_t dependency, int32_t 
     return 0;
 }
 
+void Http2Session::recordDeferredIoError(ExceptionSink* xsink) {
+    if (!xsink || !*xsink) {
+        return;
+    }
+    std::lock_guard<std::recursive_mutex> lg(m);
+    if (!deferred_io_err.empty()) {
+        return;
+    }
+    const QoreValue err_val = xsink->getExceptionErr();
+    if (err_val.getType() == NT_STRING) {
+        QoreStringNodeValueHelper err(err_val);
+        deferred_io_err = err->c_str();
+    } else {
+        deferred_io_err = "HTTP2-ERROR";
+    }
+    const QoreValue desc_val = xsink->getExceptionDesc();
+    if (desc_val.getType() == NT_STRING) {
+        QoreStringNodeValueHelper desc(desc_val);
+        deferred_io_desc = desc->c_str();
+    } else {
+        deferred_io_desc = "deferred HTTP/2 I/O error";
+    }
+}
+
+void Http2Session::recordDeferredPeerEof() {
+    std::lock_guard<std::recursive_mutex> lg(m);
+    deferred_peer_eof = true;
+}
+
 int Http2Session::sendPendingData(int timeout_ms, ExceptionSink* xsink) {
     std::lock_guard<std::recursive_mutex> lg(m);
+    if (!deferred_io_err.empty()) {
+        xsink->raiseException(deferred_io_err.c_str(), "%s", deferred_io_desc.c_str());
+        return -1;
+    }
     // report watched responses whose END_STREAM frame has been written on every exit, after the lock is acquired
     // and before it is released
     struct ResponseSendWatchUpdater {
@@ -2262,6 +2295,16 @@ int Http2Session::receiveData(int timeout_ms, ExceptionSink* xsink, int* poll_ev
     }
     if (session_closed_.load(std::memory_order_acquire)) {
         return 1;  // connection closed — matches the EOF return value
+    }
+    {
+        std::lock_guard<std::recursive_mutex> lg(m);
+        if (!deferred_io_err.empty()) {
+            xsink->raiseException(deferred_io_err.c_str(), "%s", deferred_io_desc.c_str());
+            return -1;
+        }
+        if (deferred_peer_eof) {
+            return 1;
+        }
     }
 
     // Do NOT hold Http2Session::m during the blocking controller receive.

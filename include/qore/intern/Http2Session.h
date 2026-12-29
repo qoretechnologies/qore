@@ -1391,6 +1391,12 @@ public:
     //! Returns the last stream ID from GOAWAY
     DLLLOCAL int32_t getLastStreamId() const { return last_stream_id; }
 
+    //! Records a fatal I/O or protocol error seen by a background flush helper so the owning poll operation reports it
+    DLLLOCAL void recordDeferredIoError(ExceptionSink* xsink);
+
+    //! Records peer EOF seen by a background flush helper so the owning poll operation reports closure without hanging
+    DLLLOCAL void recordDeferredPeerEof();
+
     //! Returns true if the session wants to read
     DLLLOCAL bool wantRead() const;
 
@@ -1697,6 +1703,12 @@ private:
     //! true once startDrain() was called; set under m, read without it by isDraining()
     std::atomic<bool> draining{false};
     int32_t last_stream_id = 0;
+
+    //! Deferred error or peer EOF observed by QoreSocketObjectHttp2SessionFlushPollOperation while the owning
+    //! Http2PollOperationPriv was paused at REQUEST_READY; protected by m (qore#9967)
+    std::string deferred_io_err;
+    std::string deferred_io_desc;
+    bool deferred_peer_eof = false;
 
     // Request body data for callbacks - owns the data
     struct BodyData {

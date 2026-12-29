@@ -39,6 +39,16 @@ class HttpServerH2FlushOnRequestReadyTest inherits QUnit::Test {
     constructor() : QUnit::Test("HttpServerH2FlushOnRequestReadyTest", "1.0", \ARGV) {
         addTestCase("HTTP/2 server flushes pending stream 1 response while paused at REQUEST_READY for stream 2",
             \testFlushWhilePausedAtRequestReady());
+        addTestCase("HTTP/2 server flushes pending stream 1 with small SO_RCVBUF while client sends WINDOW_UPDATEs",
+            \testFlushWithSmallRecvBuffer());
+        addTestCase("third request sent while paused at REQUEST_READY is delivered immediately on continueReading()",
+            \testThirdRequestQueuedWhilePaused());
+        addTestCase("MAX_CONCURRENT_STREAMS limit holds when client floods requests while paused at REQUEST_READY",
+            \testMaxConcurrentStreamsEnforcedWhilePaused());
+        addTestCase("protocol error during flush is surfaced when main op resumes without hanging",
+            \testProtocolErrorDuringFlushResumesCleanly());
+        addTestCase("peer close during flush is surfaced when main op resumes without hanging",
+            \testPeerCloseDuringFlushResumesCleanly());
         addTestCase("abort() by trusted code stops pending flush op",
             \testAbortByTrustedCodeStopsFlush());
         addTestCase("abort() by sandboxed code stops pending flush op",
@@ -81,7 +91,7 @@ class HttpServerH2FlushOnRequestReadyTest inherits QUnit::Test {
         }
     }
 
-    private hash<auto> setupPausedWithPendingFlush(bool base_abort_only = False) {
+    private hash<auto> setupPausedWithPendingFlush(bool base_abort_only = False, *int rcvbuf_bytes) {
         list<string> before_flush_keys = flushCacheKeys();
 
         Socket listener();
@@ -90,6 +100,9 @@ class HttpServerH2FlushOnRequestReadyTest inherits QUnit::Test {
         listener.setPrivateKey(new SSLPrivateKey(TestCertificates::KeyPem));
         listener.setAlpnProtocols(("h2",));
         listener.bind("127.0.0.1:0");
+        if (exists rcvbuf_bytes && Option::HAVE_LIBRARY_DEBUGGING) {
+            call_function("dbg_socket_set_rcvbuf", listener, rcvbuf_bytes);
+        }
         listener.listen();
         int port = listener.getSocketInfo().port;
 
@@ -97,6 +110,9 @@ class HttpServerH2FlushOnRequestReadyTest inherits QUnit::Test {
         background sub () {
             try {
                 Socket s = listener.acceptSSL(15s);
+                if (exists rcvbuf_bytes && Option::HAVE_LIBRARY_DEBUGGING) {
+                    call_function("dbg_socket_set_rcvbuf", s, rcvbuf_bytes);
+                }
                 accepted_q.push({"sock": s});
             } catch (hash<ExceptionInfo> ex) {
                 accepted_q.push({"ex": ex});
@@ -168,6 +184,7 @@ class HttpServerH2FlushOnRequestReadyTest inherits QUnit::Test {
             "srv_sock": srv_sock,
             "h2op": h2op,
             "ctl": ctl,
+            "res_q": res_q,
             "submit_h2": submit_h2,
             "s1": s1,
             "s2": s2,
@@ -202,6 +219,162 @@ class HttpServerH2FlushOnRequestReadyTest inherits QUnit::Test {
         hash<RawHttp2StreamResult> r2 = ctx.client.readStream(ctx.s2, 10s);
         assertTrue(r2.ended, "stream 2 ended cleanly");
         assertNothing(r2.reset_code, "stream 2 was not reset");
+    }
+
+    testFlushWithSmallRecvBuffer() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_socket_set_rcvbuf() requires a debug build");
+        }
+        # Shrink SO_RCVBUF to 16 KiB so unread client WINDOW_UPDATE frames (~250 KiB of TLS records across 4096
+        # DATA frames) deterministically fill the server's receive buffer on x86_64 just as on ARM64 Linux (qore#9967).
+        hash<auto> ctx = setupPausedWithPendingFlush(False, 16384);
+        on_exit teardown(ctx);
+
+        hash<RawHttp2StreamResult> r1 = ctx.client.readStream(ctx.s1, 10s);
+        assertEq(BodySize, r1.data_bytes,
+            "entire 64 MB body on stream 1 arrived with 16 KiB SO_RCVBUF while paused at REQUEST_READY");
+        assertTrue(r1.ended, "stream 1 ended cleanly with small SO_RCVBUF");
+        assertNothing(r1.reset_code, "stream 1 was not reset");
+        assertTrue(waitForCacheKeyAbsent(ctx.flush_key, 5s), "flush op exited once all pending output was taken");
+
+        ctx.srv_sock.submitHttp2Response(ctx.s2, 200, {"content-type": "text/plain"}, binary("ok"));
+        ctx.h2op.continueReading();
+        ctx.submit_h2();
+        hash<RawHttp2StreamResult> r2 = ctx.client.readStream(ctx.s2, 10s);
+        assertTrue(r2.ended, "stream 2 ended cleanly after small-SO_RCVBUF flush");
+        assertNothing(r2.reset_code, "stream 2 was not reset");
+    }
+
+    testThirdRequestQueuedWhilePaused() {
+        hash<auto> ctx = setupPausedWithPendingFlush();
+        on_exit teardown(ctx);
+
+        # Send stream 3 while h2op is paused at REQUEST_READY and the flush op is actively draining stream 1;
+        # send NOTHING more after stream 3 so continueReading() must deliver it from completed_streams without
+        # waiting for a new POLLIN event.
+        int s3 = ctx.client.get("/third");
+
+        hash<RawHttp2StreamResult> r1 = ctx.client.readStream(ctx.s1, 10s);
+        assertEq(BodySize, r1.data_bytes, "stream 1 flushed completely while stream 3 arrived during pause");
+        assertTrue(r1.ended, "stream 1 ended cleanly");
+        assertTrue(waitForCacheKeyAbsent(ctx.flush_key, 5s), "flush op exited after flushing stream 1");
+
+        # Answer stream 2 and resume h2op; stream 3 must arrive immediately with no further client traffic.
+        ctx.srv_sock.submitHttp2Response(ctx.s2, 200, {"content-type": "text/plain"}, binary("ok2"));
+        ctx.h2op.continueReading();
+        ctx.submit_h2();
+        hash<SocketPollResultInfo> r_req3 = ctx.res_q.get(5s);
+        assertNothing(r_req3.ex, sprintf("stream 3 delivered on resume (ex=%y)", r_req3.ex));
+        hash<auto> req3 = ctx.h2op.getOutput();
+        assertEq(s3, req3.stream_id, "stream 3 delivered immediately from session queue");
+
+        ctx.srv_sock.submitHttp2Response(s3, 200, {"content-type": "text/plain"}, binary("ok3"));
+        ctx.h2op.continueReading();
+        ctx.submit_h2();
+        hash<RawHttp2StreamResult> r2 = ctx.client.readStream(ctx.s2, 5s);
+        assertTrue(r2.ended, "stream 2 ended cleanly");
+        hash<RawHttp2StreamResult> r3 = ctx.client.readStream(s3, 5s);
+        assertTrue(r3.ended, "stream 3 ended cleanly");
+    }
+
+    testMaxConcurrentStreamsEnforcedWhilePaused() {
+        hash<auto> ctx = setupPausedWithPendingFlush();
+        on_exit teardown(ctx);
+
+        # Server default SETTINGS_MAX_CONCURRENT_STREAMS is 100; streams 1 and 2 are already open (stream 1 is
+        # flushing, stream 2 is paused at REQUEST_READY). Send 105 more requests + a PING while paused: nghttp2 must
+        # enforce SETTINGS_MAX_CONCURRENT_STREAMS, refuse streams past the limit with RST_STREAM (REFUSED_STREAM = 7),
+        # and acknowledge the PING in order while the flush op drains input.
+        list<int> extra_streams = ();
+        for (int i = 0; i < 105; ++i) {
+            extra_streams += ctx.client.get(sprintf("/extra-%d", i));
+        }
+        ctx.client.sendPing();
+
+        hash<RawHttp2StreamResult> r1 = ctx.client.readStream(ctx.s1, 10s);
+        assertEq(BodySize, r1.data_bytes, "stream 1 flushed completely during request burst");
+        assertTrue(r1.ended, "stream 1 ended cleanly");
+        assertTrue(waitForCacheKeyAbsent(ctx.flush_key, 5s), "flush op exited");
+
+        int limit = ctx.client.max_concurrent_streams ?? 100;
+        assertGt(0, limit, "server advertised positive SETTINGS_MAX_CONCURRENT_STREAMS");
+
+        # Drain any remaining RST_STREAM frames queued after stream 1's END_STREAM (the PING ACK may already have
+        # arrived during readStream(), so read any immediately available frames without waiting for new server reads).
+        while (ctx.client.isDataAvailable(200ms)) {
+            *hash<auto> f = ctx.client.readUntil(bool sub (hash<auto> frame) { return True; }, 1s);
+            if (!f) {
+                break;
+            }
+        }
+
+        int refused = 0;
+        foreach int sid in (extra_streams) {
+            if (exists ctx.client.resets{sid}) {
+                assertTrue(inlist(ctx.client.resets{sid}, (1, 7)),
+                    sprintf("excess stream %d refused with PROTOCOL_ERROR or REFUSED_STREAM (got %d)",
+                        sid, ctx.client.resets{sid}));
+                ++refused;
+            }
+        }
+        # Streams 1 and 2 were open when the burst arrived; at least (105 - (limit - 2)) streams must be refused
+        # (stream 1 may finish during the burst, freeing 1 slot, so at least 105 - (limit - 1) are refused).
+        assertGe(105 - (limit - 1), refused,
+            sprintf("excess streams refused under MAX_CONCURRENT_STREAMS=%d (refused=%d)", limit, refused));
+
+        # Resume h2op and verify an accepted extra stream (not one of the refused streams) is delivered immediately
+        ctx.srv_sock.submitHttp2Response(ctx.s2, 200, {"content-type": "text/plain"}, binary("ok2"));
+        ctx.h2op.continueReading();
+        ctx.submit_h2();
+        hash<SocketPollResultInfo> r_next = ctx.res_q.get(5s);
+        assertNothing(r_next.ex, sprintf("first queued stream delivered (ex=%y)", r_next.ex));
+        hash<auto> req_next = ctx.h2op.getOutput();
+        assertTrue(inlist(req_next.stream_id, extra_streams),
+            sprintf("queued stream %y belongs to the extra request burst", req_next.stream_id));
+        assertNothing(ctx.client.resets{req_next.stream_id},
+            sprintf("delivered stream %y was accepted, not refused", req_next.stream_id));
+    }
+
+    testProtocolErrorDuringFlushResumesCleanly() {
+        hash<auto> ctx = setupPausedWithPendingFlush();
+        on_exit teardown(ctx);
+
+        # Send a malformed SETTINGS ACK with non-empty payload (RFC 9113 §6.5 FRAME_SIZE_ERROR) while h2op is paused
+        # and the flush op is active, then send nothing more.
+        ctx.client.sendRaw(RawHttp2Client::frame(FrameSettings, FlagAck, 0, <000100000001>));
+
+        # Read until GOAWAY (or connection close) so the flush op can write GOAWAY and exit.
+        *hash<auto> goaway = ctx.client.readUntil(bool sub (hash<auto> f) {
+            return f.type == FrameGoaway;
+        }, 5s);
+        assertTrue(exists goaway || exists ctx.client.goaway_code,
+            "server sent GOAWAY for malformed SETTINGS ACK during flush");
+        assertTrue(waitForCacheKeyAbsent(ctx.flush_key, 5s), "flush op exited after protocol error");
+
+        # Resuming h2op must NOT hang: it must close/report the connection termination promptly.
+        ctx.h2op.continueReading();
+        ctx.submit_h2();
+        hash<SocketPollResultInfo> r_end = ctx.res_q.get(5s);
+        assertTrue(exists r_end.ex || ctx.h2op.isClosed() || ctx.h2op.hasError(),
+            sprintf("h2op terminated cleanly on resume after flush protocol error (ex=%y closed=%y hasError=%y)",
+                r_end.ex, ctx.h2op.isClosed(), ctx.h2op.hasError()));
+    }
+
+    testPeerCloseDuringFlushResumesCleanly() {
+        hash<auto> ctx = setupPausedWithPendingFlush();
+        on_exit teardown(ctx);
+
+        # Close the client socket while h2op is paused and the flush op is active.
+        ctx.client.close();
+        assertTrue(waitForCacheKeyAbsent(ctx.flush_key, 5s), "flush op exited after peer close");
+
+        # Resuming h2op must NOT hang: deferred peer EOF/error must close h2op promptly.
+        ctx.h2op.continueReading();
+        ctx.submit_h2();
+        hash<SocketPollResultInfo> r_end = ctx.res_q.get(5s);
+        assertTrue(exists r_end.ex || ctx.h2op.isClosed() || ctx.h2op.hasError(),
+            sprintf("h2op terminated cleanly on resume after peer close during flush (ex=%y closed=%y hasError=%y)",
+                r_end.ex, ctx.h2op.isClosed(), ctx.h2op.hasError()));
     }
 
     testAbortByTrustedCodeStopsFlush() {

@@ -6687,7 +6687,7 @@ public:
             return nullptr;
         }
         if (initial_events) {
-            int ev = initial_events;
+            int ev = initial_events | SOCK_POLLIN;
             initial_events = 0;
             return getSocketPollInfoHash(xsink, ev);
         }
@@ -6697,26 +6697,78 @@ public:
             return nullptr;
         }
         int srv = h2->sendPendingData(0, xsink);
-        if (*xsink) {
-            // The connection's main Http2PollOperation owns connection error reporting; end this helper cleanly.
-            xsink->clear();
-            done = true;
-            return nullptr;
-        }
-        if (srv < 0) {
+        if (*xsink || srv < 0) {
+            // The connection's main Http2PollOperation owns connection error reporting; record the error on the
+            // session so resuming the main operation surfaces it immediately without hanging (qore#9967).
+            if (*xsink) {
+                h2->recordDeferredIoError(xsink);
+                xsink->clear();
+            }
             done = true;
             return nullptr;
         }
         if (srv > 0) {
-            int ev = srv & (SOCK_POLLIN | SOCK_POLLOUT);
-            if (ev) {
-                return getSocketPollInfoHash(xsink, ev);
+            int write_events = srv & (SOCK_POLLIN | SOCK_POLLOUT);
+            // Drain incoming HTTP/2 frames (WINDOW_UPDATE, PING, RST_STREAM, GOAWAY, etc.) until the socket and
+            // OpenSSL's decrypted buffer would block, so unread peer traffic cannot fill the TCP receive buffer and
+            // stall writes (qore#9967).
+            int read_events = 0;
+            constexpr int max_drain_reads = 64;
+            for (int reads = 0; reads < max_drain_reads || h2->hasSocketBufferedData(); ++reads) {
+                if (cancelled && cancelled->load(std::memory_order_acquire)) {
+                    done = true;
+                    return nullptr;
+                }
+                read_events = 0;
+                int rrv = h2->receiveData(0, xsink, &read_events);
+                if (*xsink || rrv < 0) {
+                    if (*xsink) {
+                        h2->recordDeferredIoError(xsink);
+                        xsink->clear();
+                    }
+                    done = true;
+                    return nullptr;
+                }
+                if (rrv == 1) {
+                    h2->recordDeferredPeerEof();
+                    done = true;
+                    return nullptr;
+                }
+                if (read_events) {
+                    break;
+                }
+            }
+            // Output whose TLS write waited for a TLS read (SOCK_POLLIN) is retried now that the read has run
+            // (qore#8058).
+            if (write_events == SOCK_POLLIN) {
+                if (cancelled && cancelled->load(std::memory_order_acquire)) {
+                    done = true;
+                    return nullptr;
+                }
+                srv = h2->sendPendingData(0, xsink);
+                if (*xsink || srv < 0) {
+                    if (*xsink) {
+                        h2->recordDeferredIoError(xsink);
+                        xsink->clear();
+                    }
+                    done = true;
+                    return nullptr;
+                }
+                write_events = srv > 0 ? (srv & (SOCK_POLLIN | SOCK_POLLOUT)) : 0;
+            }
+            if (!h2->hasPendingData() && !h2->wantWrite()) {
+                done = true;
+                return nullptr;
+            }
+            if (write_events) {
+                return getSocketPollInfoHash(xsink, write_events | (read_events ? read_events : SOCK_POLLIN));
             }
         }
         // sendPendingData() may return 0 after writing a bounded batch while more output remains in send_buffer
-        // or nghttp2 (e.g., streaming responses); keep waiting for writability until all pending output is taken.
+        // or nghttp2 (e.g., streaming responses); keep waiting for writability (and input) until all pending
+        // output is taken.
         if (h2->hasPendingData() || h2->wantWrite()) {
-            return getSocketPollInfoHash(xsink, SOCK_POLLOUT);
+            return getSocketPollInfoHash(xsink, SOCK_POLLOUT | SOCK_POLLIN);
         }
         done = true;
         return nullptr;

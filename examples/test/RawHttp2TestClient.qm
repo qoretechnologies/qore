@@ -206,6 +206,11 @@ public class RawHttp2Client {
         sock.send(frame(FrameData, end_stream ? FlagEndStream : 0, stream_id, data), io_timeout);
     }
 
+    #! Sends raw bytes on the connection (for malformed-frame tests)
+    sendRaw(binary data) {
+        sock.send(data, io_timeout);
+    }
+
     #! Reads frames until the stream ends (END_STREAM or RST_STREAM) or the connection is closed
     /** SETTINGS and PING frames are acknowledged; the data of other streams is read and not counted; each DATA frame
         of the stream is credited back (WINDOW_UPDATE for the stream and the connection; the connection only for the
