@@ -27,6 +27,8 @@
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
+%requires FsUtil
+%requires json
 %requires Swagger
 %requires MewsRestClient
 %requires MewsRestDataProvider
@@ -76,6 +78,10 @@ nothing sub set_base_path(hash<auto> opts) {
         addTestCase("code without access to files creates a client", \clientTest());
         addTestCase("the shared schema cannot be changed by the code of a sandbox", \changeTest());
         addTestCase("a client with other accepted errors has a schema of its own", \ownSchemaTest());
+        addTestCase("MewsRestClient uses a schema given with the openapi3 option", \openApi3Test(),
+            MewsRestClient sub (hash<auto> opts) { return new MewsRestClient(opts, True); });
+        addTestCase("MewsRestClientIo uses a schema given with the openapi3 option", \openApi3Test(),
+            MewsRestClientIo sub (hash<auto> opts) { return new MewsRestClientIo(opts); });
         set_return_value(main());
     }
 
@@ -154,6 +160,41 @@ nothing sub set_base_path(hash<auto> opts) {
         }
         # the shared one is still the one of all others
         assertEq(shared, tenant.callFunction("client_schema", ClientOptions));
+    }
+
+    #! A schema given with the openapi3 option is used and not replaced by the shared one
+    openApi3Test(code make) {
+        TmpDir dir();
+        string path = dir.path + "/api.json";
+        File f();
+        f.open2(path, O_CREAT | O_TRUNC | O_WRONLY);
+        f.write(make_json({
+            "openapi": "3.0.3",
+            "info": {"title": "own", "version": "1"},
+            "paths": {
+                "/own": {
+                    "get": {
+                        "responses": {
+                            "200": {
+                                "description": "ok",
+                                "content": {
+                                    "application/json": {
+                                        "schema": {"type": "object", "properties": {"a": {"type": "string"}}},
+                                    },
+                                },
+                            },
+                        },
+                    },
+                },
+            },
+        }));
+        f.close();
+        hash<auto> opts = ClientOptions + {"openapi3": "file://" + path};
+        assertEq("OpenApi3Schema", make(opts).getValidator().className());
+        # a validator object is taken before it, as in the other clients
+        AbstractRestSchemaValidator own = make(ClientOptions).getValidator();
+        assertEq("SwaggerSchema", own.className());
+        assertEq(own.uniqueHash(), make(opts + {"validator": own}).getValidator().uniqueHash());
     }
 
     #! Returns a Program without access to the file system, with a sandbox of an isolation domain of its own

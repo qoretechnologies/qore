@@ -39,7 +39,8 @@
 %requires(reexport) RestClientIo >= 1.23
 %requires(reexport) ConnectionProvider >= 3.1
 %requires DataProvider >= 3.11
-%requires Swagger
+# with a shared schema (see MewsRestClientBase::getOptions())
+%requires Swagger >= 2.26
 
 module MewsRestClient {
     version = "1.2";
@@ -94,6 +95,9 @@ printf("%Y\n", ans.body);
     - the schema document is read once, when a client first needs it, and all clients share the schema, so that code
       without access to the file system can create a client and use the data provider of a connection; before, that
       failed with a \c PERMISSION-DENIED exception
+    - the shared schema that \c getValidator() returns cannot be changed, for example with \c setBasePath() or
+      \c setTimeZoneLocale(); the \c swagger_base_path option still sets the base path of one client
+    - @ref MewsRestClient::MewsRestClientIo "MewsRestClientIo" accepts a schema given with the \c openapi3 option
 
     @subsection Mewsrestclientv1_1_2 MewsRestClient v1.1.2
     - a value given for the \c swagger_lax_parsing option is used; without one, only properties given by a reference
@@ -199,10 +203,10 @@ public class MewsRestClientBase {
     }
 
     #! returns options for @ref MewsRestClient::MewsRestClient::constructor()
-    /** @param given_opts the options given; without \c swagger and \c validator, the schema of the
-        \c MewsRestDataProvider module is added, and \c swagger_lax_parsing is set, unless the options have a value for
-        it, so that properties given by a reference can be missing and properties that the schema does not have are
-        accepted
+    /** @param given_opts the options given; without \c swagger, \c openapi3 and \c validator, the
+        schema of the \c MewsRestDataProvider module is added, and \c swagger_lax_parsing is set, unless the options
+        have a value for it, so that properties given by a reference can be missing and properties that the schema does
+        not have are accepted
 
         @return the options for the client; the hash given is not changed
 
@@ -217,7 +221,7 @@ public class MewsRestClientBase {
         # a copy that holds any values: the options given can be a hash of strings only, which the flags below,
         # integers, cannot be added to
         hash<auto> opts = {} + given_opts;
-        if (!opts.swagger && !opts.validator) {
+        if (!opts.swagger && !opts.openapi3 && !opts.validator) {
             if (!exists opts.swagger_lax_parsing || opts.swagger_lax_parsing === DefaultLaxParsing) {
                 if (*SwaggerSchema schema = DataProvider::DataProviderActionCatalog::getLazyValue(schema_value_id)) {
                     opts.validator = schema;
