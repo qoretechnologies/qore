@@ -11454,6 +11454,299 @@ static size_t qore_ir_specialize_bounded_typed_list_reads(QoreIRFunction& func,
             return local && local != index_local && local != list_local
                 && !local->closureUse() && !QoreTypeInfo::isReference(local->getTypeInfo());
         };
+        // the body of a loop whose reads have no index check may only contain instructions that run no Qore code of
+        // this thread and release no value that can be or hold an object (whose destructor runs code): such code could
+        // change the list in place through a weak reference held elsewhere, and the AST interpreter reads the size and
+        // the entries at each step.  Every opcode is listed, without a default, so that a new opcode is a compiler
+        // warning (-Wswitch) and refused until it is classified here
+        auto body_instruction_allowed = [&](const QoreIRInstruction* inst) -> bool {
+            // a local of no type or of a reference type can hold a reference: its read and its store go to the
+            // referenced lvalue, whose read can run code (qore_ir_local_may_hold_reference())
+            auto plain_local = [](const LocalVar* local) {
+                return local && !qore_ir_local_may_hold_reference(local);
+            };
+            auto local_holds_no_object = [&](const LocalVar* local) {
+                return plain_local(local) && !qore_ir_type_may_hold_object(local->getTypeInfo());
+            };
+            auto known_hash_local = [&](QoreIRValue value) {
+                LocalVar* local = inst->operands.empty() ? nullptr : get_raw_loaded_local(value);
+                return local && !local->closureUse()
+                    && QoreTypeInfo::parseReturns(local->getTypeInfo(), NT_HASH) == QTI_IDENT;
+            };
+            switch (inst->opcode) {
+                // values and control flow: no code, no release
+                case QoreIROpcode::ConstInt: case QoreIROpcode::ConstFloat: case QoreIROpcode::ConstBool:
+                case QoreIROpcode::ConstBoolBoxed: case QoreIROpcode::ConstNothing: case QoreIROpcode::ConstNull:
+                case QoreIROpcode::ConstString: case QoreIROpcode::ConstChar: case QoreIROpcode::ConstDate:
+                case QoreIROpcode::ConstEnum: case QoreIROpcode::Phi: case QoreIROpcode::Br: case QoreIROpcode::BrIf:
+                case QoreIROpcode::SwitchInt: case QoreIROpcode::BranchIfLtLocalInt: case QoreIROpcode::Return:
+                case QoreIROpcode::ReturnNothing:
+                    return true;
+                // arithmetic and comparisons of native ints, floats and numbers and of strings, and the boolean tests:
+                // no code (no plugin or object operand), the results are scalars or new strings; the lowering makes
+                // AddString and StringConcat only from string operands that cannot be NOTHING (the helper of
+                // StringConcat would add other values generically)
+                case QoreIROpcode::AddInt: case QoreIROpcode::AddFloat: case QoreIROpcode::SubInt:
+                case QoreIROpcode::SubFloat: case QoreIROpcode::MulInt: case QoreIROpcode::MulFloat:
+                case QoreIROpcode::DivInt: case QoreIROpcode::DivFloat: case QoreIROpcode::ModInt:
+                case QoreIROpcode::AndInt: case QoreIROpcode::OrInt: case QoreIROpcode::XorInt:
+                case QoreIROpcode::ShlInt: case QoreIROpcode::ShrInt: case QoreIROpcode::ShlAssignInt:
+                case QoreIROpcode::ShrAssignInt: case QoreIROpcode::AddAssignInt: case QoreIROpcode::AddAssignFloat:
+                case QoreIROpcode::SubAssignInt: case QoreIROpcode::SubAssignFloat: case QoreIROpcode::MulAssignInt:
+                case QoreIROpcode::MulAssignFloat: case QoreIROpcode::DivAssignInt: case QoreIROpcode::DivAssignFloat:
+                case QoreIROpcode::ModAssignInt: case QoreIROpcode::AndAssignInt: case QoreIROpcode::OrAssignInt:
+                case QoreIROpcode::XorAssignInt: case QoreIROpcode::EqInt: case QoreIROpcode::EqFloat:
+                case QoreIROpcode::NeInt: case QoreIROpcode::NeFloat: case QoreIROpcode::LtInt:
+                case QoreIROpcode::LtFloat: case QoreIROpcode::LeInt: case QoreIROpcode::LeFloat:
+                case QoreIROpcode::GtInt: case QoreIROpcode::GtFloat: case QoreIROpcode::GeInt:
+                case QoreIROpcode::GeFloat: case QoreIROpcode::CmpInt: case QoreIROpcode::CmpFloat:
+                case QoreIROpcode::UnaryMinusInt: case QoreIROpcode::UnaryMinusFloat: case QoreIROpcode::AddNumber:
+                case QoreIROpcode::SubNumber: case QoreIROpcode::MulNumber: case QoreIROpcode::DivNumber:
+                case QoreIROpcode::EqString: case QoreIROpcode::NeString: case QoreIROpcode::LtString:
+                case QoreIROpcode::LeString: case QoreIROpcode::GtString: case QoreIROpcode::GeString:
+                case QoreIROpcode::CmpString: case QoreIROpcode::AddString: case QoreIROpcode::StringConcat:
+                case QoreIROpcode::ToBool: case QoreIROpcode::Not: case QoreIROpcode::IsNullOrNothing:
+                    return true;
+                // the start of a local's scope: no code, no release
+                case QoreIROpcode::InstantiateLocal:
+                    return true;
+                // the read of a local of a known type that is no reference: no code (a read through a reference can
+                // run code, and an owned value that it gives can run a destructor when it is released)
+                case QoreIROpcode::LoadLocal: {
+                    const auto* load = static_cast<const QoreIRLocalInstruction*>(inst);
+                    return !load->is_ref && plain_local(load->local);
+                }
+                // the fused += of an int local reads its source local first: the same condition
+                case QoreIROpcode::AddAssignLocalInt: {
+                    const auto* add = static_cast<const QoreIRAddAssignLocalIntInstruction*>(inst);
+                    return plain_local(add->target) && plain_local(add->source);
+                }
+                case QoreIROpcode::IncrementLocalInt:
+                    return plain_local(static_cast<const QoreIRIncrementLocalIntInstruction*>(inst)->local);
+                // reads of typed list entries (the opcodes are only made for lists): no code; the entries of int,
+                // float, bool and string lists hold no object
+                case QoreIROpcode::ListSize: case QoreIROpcode::ListGetInt: case QoreIROpcode::ListGetFloat:
+                case QoreIROpcode::ListGetValue: case QoreIROpcode::ListGetValueNoRef:
+                case QoreIROpcode::ListGetValueNoRefUnchecked: case QoreIROpcode::TypedForeachNextInt:
+                case QoreIROpcode::TypedForeachNextFloat: case QoreIROpcode::TypedForeachNextBool:
+                case QoreIROpcode::TypedForeachNextString:
+                    return true;
+                // temporaries and references: the values of an allowed body are reads of values that their owners
+                // (locals, lists, hashes) keep, as no allowed store replaces a value that can hold an object, so a
+                // release drops a reference that is not the last one
+                case QoreIROpcode::DiscardTemps: case QoreIROpcode::DiscardTempsKeep: case QoreIROpcode::PushTempMark:
+                case QoreIROpcode::PushTempMarkPair: case QoreIROpcode::UnwindTemps: case QoreIROpcode::RefSelf:
+                case QoreIROpcode::Incref: case QoreIROpcode::Decref: case QoreIROpcode::DecrefNoThrow:
+                case QoreIROpcode::ReleasePlainLocalRead: case QoreIROpcode::ReleaseOwnedTemp:
+                    return true;
+                // checks: they raise an exception (which leaves the loop) or leave native code, and run no Qore code
+                case QoreIROpcode::CheckCancelEvery: case QoreIROpcode::CheckException:
+                case QoreIROpcode::CheckRangeBound: case QoreIROpcode::GuardInt: case QoreIROpcode::GuardFloat:
+                case QoreIROpcode::GuardType: case QoreIROpcode::GuardNotNothing:
+                    return true;
+                // a store into a local or the end of its scope releases the old value: only a value of a type that
+                // cannot hold an object (the list and index locals are refused above)
+                case QoreIROpcode::StoreLocal: case QoreIROpcode::UninstantiateLocal:
+                    return local_holds_no_object(static_cast<const QoreIRLocalInstruction*>(inst)->local);
+                // an index read of the loop's own list, or of another plain local list whose elements are declared
+                // exactly int or float, which keeps its index check (a read of another value could give an object,
+                // which a release would destroy)
+                case QoreIROpcode::ListIndexDynamic: {
+                    if (inst->operands.empty()) {
+                        return false;
+                    }
+                    LocalVar* local = get_raw_loaded_local(inst->operands[0]);
+                    if (local == list_local) {
+                        return true;
+                    }
+                    if (!local || local->closureUse() || !plain_local(local)) {
+                        return false;
+                    }
+                    const QoreTypeInfo* elem = QoreTypeInfo::getUniqueReturnComplexList(local->getTypeInfo());
+                    return elem == bigIntTypeInfo || elem == floatTypeInfo;
+                }
+                // a key read of a value known to be a hash by the type of its local: the key read of an object runs
+                // memberGate()
+                case QoreIROpcode::HashKeyAccess: case QoreIROpcode::HashKeyAccessInt:
+                case QoreIROpcode::HashKeyAccessHash: case QoreIROpcode::HashKeyAccessHashGuarded:
+                    return !inst->operands.empty() && known_hash_local(inst->operands[0]);
+                // an assignment to a path in another plain local whose type cannot hold an object (the old value
+                // released is none)
+                case QoreIROpcode::LValuePathAssign: {
+                    if (!is_unrelated_local_lvalue_path(inst)) {
+                        return false;
+                    }
+                    const auto* path = static_cast<const QoreIRLValuePathInstruction*>(inst);
+                    return local_holds_no_object(reinterpret_cast<const LocalVar*>(path->path.front().ref_ptr));
+                }
+                // the += of another plain local declared exactly int or float (a path of one step), the form that
+                // a float total += element takes: the old value released is a native number; any other compound
+                // assignment to a path is refused
+                case QoreIROpcode::LValuePathCompound: {
+                    if (!is_unrelated_local_lvalue_path(inst)) {
+                        return false;
+                    }
+                    const auto* path = static_cast<const QoreIRLValuePathInstruction*>(inst);
+                    const LocalVar* local = reinterpret_cast<const LocalVar*>(path->path.front().ref_ptr);
+                    const QoreTypeInfo* ti = local->getTypeInfo();
+                    return path->path.size() == 1 && path->compound_op == LVCompoundOp::AddAssign
+                        && plain_local(local) && (ti == bigIntTypeInfo || ti == floatTypeInfo);
+                }
+                // a query of a string that runs no code (qore_ir_is_read_only_string_use())
+                case QoreIROpcode::DotEvalMethodDirect: case QoreIROpcode::InvokeDotEvalMethodDirect:
+                    return is_read_only_string_candidate(inst);
+                // the debugger's statement and block markers, which the lowering makes in every block and before every
+                // statement; the other loop analyses of this file allow them
+                case QoreIROpcode::DebugStatement: case QoreIROpcode::DebugBlock:
+                    return true;
+                // refused: calls, methods, closures, operators over values of any type (which can dispatch to a plugin
+                // or release an object), compound assignments other than the one above, stores into containers,
+                // globals and closures, removals, iterators, contexts, handlers, scope ends (on_exit code), exceptions
+                // and every other opcode that is not shown above to run no code
+                // the reads of arguments: an argument can be a reference, whose read can run code
+                case QoreIROpcode::LoadArg: case QoreIROpcode::LoadImplicitArg: case QoreIROpcode::LoadImplicitElement:
+                case QoreIROpcode::MakeList: case QoreIROpcode::MakeHash: case QoreIROpcode::CreateEmptyList:
+                case QoreIROpcode::CreateSizedList: case QoreIROpcode::ListAppend: case QoreIROpcode::ListSetInt:
+                case QoreIROpcode::ListSetFloat: case QoreIROpcode::ListSetValue: case QoreIROpcode::AddAny:
+                case QoreIROpcode::SubAny: case QoreIROpcode::MulAny: case QoreIROpcode::DivAny:
+                case QoreIROpcode::ModAny: case QoreIROpcode::AndAny: case QoreIROpcode::OrAny:
+                case QoreIROpcode::XorAny: case QoreIROpcode::ShlAny: case QoreIROpcode::ShrAny:
+                case QoreIROpcode::ShlAssignAny: case QoreIROpcode::ShrAssignAny: case QoreIROpcode::AddAssignAny:
+                case QoreIROpcode::SubAssignAny: case QoreIROpcode::MulAssignAny: case QoreIROpcode::DivAssignAny:
+                case QoreIROpcode::ModAssignAny: case QoreIROpcode::AndAssignAny: case QoreIROpcode::OrAssignAny:
+                case QoreIROpcode::XorAssignAny: case QoreIROpcode::LoadLValue: case QoreIROpcode::StoreLValue:
+                case QoreIROpcode::PreIncLValue: case QoreIROpcode::PreDecLValue: case QoreIROpcode::PostIncLValue:
+                case QoreIROpcode::PostDecLValue: case QoreIROpcode::AddAssignLValue:
+                case QoreIROpcode::SubAssignLValue: case QoreIROpcode::MulAssignLValue:
+                case QoreIROpcode::DivAssignLValue: case QoreIROpcode::ModAssignLValue:
+                case QoreIROpcode::AndAssignLValue: case QoreIROpcode::OrAssignLValue:
+                case QoreIROpcode::XorAssignLValue: case QoreIROpcode::ShlAssignLValue:
+                case QoreIROpcode::ShrAssignLValue: case QoreIROpcode::ShiftLValue: case QoreIROpcode::UnshiftLValue:
+                case QoreIROpcode::PopAny: case QoreIROpcode::PushAny: case QoreIROpcode::SpliceLValue:
+                case QoreIROpcode::ExtractAny: case QoreIROpcode::ExtractList: case QoreIROpcode::ExtractString:
+                case QoreIROpcode::ExtractBinary: case QoreIROpcode::RemoveAny: case QoreIROpcode::RemoveList:
+                case QoreIROpcode::RemoveHash: case QoreIROpcode::RemoveObject: case QoreIROpcode::RemoveString:
+                case QoreIROpcode::RemoveBinary: case QoreIROpcode::KeysAny: case QoreIROpcode::KeysList:
+                case QoreIROpcode::KeysHash: case QoreIROpcode::RegexMatchAny: case QoreIROpcode::RegexMatchBool:
+                case QoreIROpcode::RegexNMatchBool: case QoreIROpcode::RegexExtractAny:
+                case QoreIROpcode::RegexExtractList: case QoreIROpcode::RegexSubstAny:
+                case QoreIROpcode::RegexSubstString: case QoreIROpcode::InstanceOfBool: case QoreIROpcode::TrimAny:
+                case QoreIROpcode::TrimString: case QoreIROpcode::ChompAny: case QoreIROpcode::ChompString:
+                case QoreIROpcode::TransliterateAny: case QoreIROpcode::TransliterateString:
+                case QoreIROpcode::BackgroundInt: case QoreIROpcode::ListAssignAny: case QoreIROpcode::ExistsAny:
+                case QoreIROpcode::ExistsBool: case QoreIROpcode::ElementsAny: case QoreIROpcode::ElementsInt:
+                case QoreIROpcode::DotEvalAny: case QoreIROpcode::DotEvalInt: case QoreIROpcode::DotEvalFloat:
+                case QoreIROpcode::DotEvalString: case QoreIROpcode::DotEvalDate: case QoreIROpcode::DotEvalList:
+                case QoreIROpcode::DotEvalHash: case QoreIROpcode::DotEvalObject: case QoreIROpcode::MapSelectList:
+                case QoreIROpcode::HashMap: case QoreIROpcode::HashMapSelect: case QoreIROpcode::IteratorCreate:
+                case QoreIROpcode::IteratorNext: case QoreIROpcode::OnBlockExit: case QoreIROpcode::ScopeEnter:
+                case QoreIROpcode::ScopeExit: case QoreIROpcode::ThreadExit: case QoreIROpcode::Context:
+                case QoreIROpcode::Summarize: case QoreIROpcode::EqAny: case QoreIROpcode::NeAny:
+                case QoreIROpcode::EqHard: case QoreIROpcode::NeHard: case QoreIROpcode::LtAny:
+                case QoreIROpcode::LeAny: case QoreIROpcode::GtAny: case QoreIROpcode::GeAny:
+                case QoreIROpcode::CmpAny: case QoreIROpcode::UnaryPlusAny: case QoreIROpcode::UnaryMinusAny:
+                case QoreIROpcode::FoldlAny: case QoreIROpcode::FoldlInt: case QoreIROpcode::FoldlFloat:
+                case QoreIROpcode::FoldrAny: case QoreIROpcode::FoldrInt: case QoreIROpcode::FoldrFloat:
+                case QoreIROpcode::FoldlSumInt: case QoreIROpcode::FoldlSumFloat: case QoreIROpcode::FoldlProdInt:
+                case QoreIROpcode::FoldlProdFloat: case QoreIROpcode::FoldlDiffInt: case QoreIROpcode::FoldlDiffFloat:
+                case QoreIROpcode::FoldlMinInt: case QoreIROpcode::FoldlMinFloat: case QoreIROpcode::FoldlMaxInt:
+                case QoreIROpcode::FoldlMaxFloat: case QoreIROpcode::FoldrSumInt: case QoreIROpcode::FoldrSumFloat:
+                case QoreIROpcode::FoldrProdInt: case QoreIROpcode::FoldrProdFloat: case QoreIROpcode::FoldrDiffInt:
+                case QoreIROpcode::FoldrDiffFloat: case QoreIROpcode::FoldrMinInt: case QoreIROpcode::FoldrMinFloat:
+                case QoreIROpcode::FoldrMaxInt: case QoreIROpcode::FoldrMaxFloat: case QoreIROpcode::MapAny:
+                case QoreIROpcode::MapInt: case QoreIROpcode::MapFloat: case QoreIROpcode::MapScaleInt:
+                case QoreIROpcode::MapScaleFloat: case QoreIROpcode::MapOffsetInt: case QoreIROpcode::MapOffsetFloat:
+                case QoreIROpcode::MapSquareInt: case QoreIROpcode::MapSquareFloat:
+                case QoreIROpcode::MapHashKeyValue: case QoreIROpcode::MapHashKeyInt:
+                case QoreIROpcode::MapHashKeyOffsetInt: case QoreIROpcode::MapHashKeyScaleInt:
+                case QoreIROpcode::HashMapTwoKeys: case QoreIROpcode::SelectAny: case QoreIROpcode::SelectInt:
+                case QoreIROpcode::SelectFloat: case QoreIROpcode::SelectPositiveInt:
+                case QoreIROpcode::SelectPositiveFloat: case QoreIROpcode::SelectNonZeroInt:
+                case QoreIROpcode::SelectNonZeroFloat: case QoreIROpcode::FusedMapSelectScalePositiveInt:
+                case QoreIROpcode::FusedMapSelectScalePositiveFloat:
+                case QoreIROpcode::FusedMapSelectOffsetPositiveInt:
+                case QoreIROpcode::FusedMapSelectOffsetPositiveFloat:
+                case QoreIROpcode::FusedMapSelectSquarePositiveInt:
+                case QoreIROpcode::FusedMapSelectSquarePositiveFloat: case QoreIROpcode::FusedMapFoldlSumScaleInt:
+                case QoreIROpcode::FusedMapFoldlSumScaleFloat: case QoreIROpcode::FusedMapFoldlSumSquareInt:
+                case QoreIROpcode::FusedMapFoldlSumSquareFloat: case QoreIROpcode::FusedMapFoldlProdScaleInt:
+                case QoreIROpcode::FusedMapFoldlProdScaleFloat: case QoreIROpcode::MapSelectAny:
+                case QoreIROpcode::HashMapAny: case QoreIROpcode::HashMapSelectAny: case QoreIROpcode::RangeAny:
+                case QoreIROpcode::RangeInt: case QoreIROpcode::RangeFloat: case QoreIROpcode::RangeDate:
+                case QoreIROpcode::RangeSliceAny: case QoreIROpcode::RangeSliceInt:
+                case QoreIROpcode::RangeSliceFloat: case QoreIROpcode::CastAny: case QoreIROpcode::CastList:
+                case QoreIROpcode::CastHash: case QoreIROpcode::CastObject: case QoreIROpcode::CastEnum:
+                case QoreIROpcode::CastComplexHash: case QoreIROpcode::SwitchString: case QoreIROpcode::LoadClosure:
+                case QoreIROpcode::StoreClosure: case QoreIROpcode::LoadGlobal: case QoreIROpcode::StoreGlobal:
+                case QoreIROpcode::LoadThreadLocal: case QoreIROpcode::StoreThreadLocal:
+                case QoreIROpcode::LoadImplicitArgv: case QoreIROpcode::PushImplicitArg:
+                case QoreIROpcode::SetImplicitArgv: case QoreIROpcode::PopImplicitArg:
+                case QoreIROpcode::PushImplicitElement: case QoreIROpcode::PopImplicitElement:
+                case QoreIROpcode::LoadSelfMember: case QoreIROpcode::LoadStaticVar: case QoreIROpcode::NewObject:
+                case QoreIROpcode::LoadConstant: case QoreIROpcode::CreateClosure: case QoreIROpcode::CreateCallRef:
+                case QoreIROpcode::CreateMethodRef: case QoreIROpcode::CreateParseRef: case QoreIROpcode::NewHashDecl:
+                case QoreIROpcode::NewComplexHash: case QoreIROpcode::NewComplexList: case QoreIROpcode::VrnConstruct:
+                case QoreIROpcode::HashSetKeyValue: case QoreIROpcode::IteratorCreateReverse: case QoreIROpcode::Call:
+                case QoreIROpcode::CallDirect: case QoreIROpcode::CallIndirect: case QoreIROpcode::CallMethod:
+                case QoreIROpcode::CallMethodDirect: case QoreIROpcode::InvokeMethodDirect:
+                case QoreIROpcode::CallStatic: case QoreIROpcode::CallStaticDirect:
+                case QoreIROpcode::CallClosureDirect: case QoreIROpcode::Invoke: case QoreIROpcode::GetObjectClass:
+                case QoreIROpcode::LandingPad: case QoreIROpcode::CatchException: case QoreIROpcode::CatchCleanup:
+                case QoreIROpcode::Rethrow: case QoreIROpcode::Throw: case QoreIROpcode::InvokeSimError:
+                case QoreIROpcode::SwitchRegexMatch: case QoreIROpcode::ListPush: case QoreIROpcode::RefForeachInit:
+                case QoreIROpcode::RefForeachSize: case QoreIROpcode::RefForeachGetEntry:
+                case QoreIROpcode::RefForeachRecord: case QoreIROpcode::RefForeachFinalize:
+                case QoreIROpcode::RefForeachCleanup: case QoreIROpcode::HashKeyStore:
+                case QoreIROpcode::ListIndexAccess: case QoreIROpcode::ListIndexStore:
+                case QoreIROpcode::SwitchCaseMatch: case QoreIROpcode::IsCollectionType:
+                case QoreIROpcode::MakeHashConstKeys: case QoreIROpcode::ToString: case QoreIROpcode::Sprintf:
+                case QoreIROpcode::NewHashDeclFromHash: case QoreIROpcode::AddTimeout: case QoreIROpcode::SubTimeout:
+                case QoreIROpcode::HashDerefDynamic: case QoreIROpcode::HashKeyStoreDynamic:
+                case QoreIROpcode::LValuePathUnary:
+                case QoreIROpcode::LValuePathBinaryMut: case QoreIROpcode::LValuePathTernary:
+                case QoreIROpcode::CallAOTHelper: case QoreIROpcode::ContextMaxPos: case QoreIROpcode::ContextSetPos:
+                case QoreIROpcode::ContextDestroy: case QoreIROpcode::Backquote: case QoreIROpcode::Find:
+                case QoreIROpcode::ContextRef: case QoreIROpcode::ContextRow:
+                case QoreIROpcode::NewComplexBuffer: case QoreIROpcode::PluginUnary: case QoreIROpcode::PluginBinary:
+                case QoreIROpcode::PluginCall: case QoreIROpcode::PluginSubscript: case QoreIROpcode::PluginConstruct:
+                case QoreIROpcode::PluginDenseBufferUnary: case QoreIROpcode::PluginDenseBufferBinary:
+                case QoreIROpcode::IteratorCreateIterate: case QoreIROpcode::IterateValue: case QoreIROpcode::ToInt:
+                case QoreIROpcode::ToFloat: case QoreIROpcode::SelectHashKeyPositiveInt:
+                case QoreIROpcode::FusedMapFoldlSumOffsetInt: case QoreIROpcode::FusedMapFoldlSumOffsetFloat:
+                case QoreIROpcode::FoldlStringJoin: case QoreIROpcode::StringJoinStart:
+                case QoreIROpcode::StringJoinAppend: case QoreIROpcode::SprintfIntFixed:
+                case QoreIROpcode::AppendStringCow: case QoreIROpcode::MapHashKeyOffsetAny:
+                case QoreIROpcode::ListSetLength: case QoreIROpcode::ListStringJoin:
+                case QoreIROpcode::FoldrStringJoin: case QoreIROpcode::ListStringJoinIdentityMap:
+                case QoreIROpcode::StringMethodJoinStart: case QoreIROpcode::ListIntSprintfJoin:
+                case QoreIROpcode::CheckReturnValue: case QoreIROpcode::IteratorRelease:
+                case QoreIROpcode::ListSetCommonType:
+                case QoreIROpcode::HashSetKeyValueFold: case QoreIROpcode::HashSetCommonType:
+                case QoreIROpcode::ListSetScannedType: case QoreIROpcode::ListAppendElement:
+                case QoreIROpcode::ListSelectorStep: case QoreIROpcode::IteratorCreateSelectors:
+                case QoreIROpcode::SelectorIteratorPending: case QoreIROpcode::SelectorIteratorFeed:
+                case QoreIROpcode::ExceptionSuspend: case QoreIROpcode::ExceptionResume:
+                case QoreIROpcode::IteratorNextSelectors: case QoreIROpcode::ToStringChecked:
+                case QoreIROpcode::ToIntChecked: case QoreIROpcode::ToFloatChecked:
+                case QoreIROpcode::IteratorCreateSource: case QoreIROpcode::CheckCallTarget:
+                case QoreIROpcode::EqPlugin: case QoreIROpcode::NePlugin: case QoreIROpcode::LtPlugin:
+                case QoreIROpcode::LePlugin: case QoreIROpcode::GtPlugin: case QoreIROpcode::GePlugin:
+                case QoreIROpcode::HandlerReturn: case QoreIROpcode::SetCodeParseOptions:
+                case QoreIROpcode::TakeHandedOverReturn: case QoreIROpcode::ReleaseHandedOverReturn:
+                case QoreIROpcode::CopyCallArg: case QoreIROpcode::ReleaseCallArgSource:
+                case QoreIROpcode::ReadReferenceThrough: case QoreIROpcode::HandlerAbandonReturn:
+                case QoreIROpcode::PushImplicitLoopContext: case QoreIROpcode::SetImplicitLoopElement:
+                case QoreIROpcode::ClearImplicitLoopElement: case QoreIROpcode::PopImplicitLoopContext:
+                case QoreIROpcode::PinCallTarget: case QoreIROpcode::PinMemberCallTarget:
+                case QoreIROpcode::IteratorElementType:
+                    return false;
+            }
+#ifdef DEBUG
+            // an opcode value outside of the enumeration
+            assert(false);
+#endif
+            return false;
+        };
         size_t loop_specializations = 0;
         size_t induction_block = cfg.blocks.size();
         size_t induction_offset = 0;
@@ -11467,7 +11760,8 @@ static size_t qore_ir_specialize_bounded_typed_list_reads(QoreIRFunction& func,
                 if ((qore_ir_may_mutate_unknown_local(*inst)
                         && !is_unrelated_local_lvalue_path(inst)
                         && !is_read_only_string_candidate(inst))
-                        || qore_ir_may_mutate_list(inst->opcode)) {
+                        || qore_ir_may_mutate_list(inst->opcode)
+                        || !body_instruction_allowed(inst)) {
                     invalidated = true;
                     break;
                 }
@@ -11608,6 +11902,10 @@ static size_t qore_ir_specialize_bounded_typed_list_reads(QoreIRFunction& func,
                     }
                 }
                 inst.opcode = candidate_opcode;
+                // the list local is stored once before the loop (or is a parameter that is never stored), so the
+                // read's load gives the list of the size read's load: native code reads the entries from that list,
+                // which is a copy of a list that a weak reference designates (qore_rt_list_loop_source())
+                inst.bounded_list_source_id = list_size_load_inst ? list_size_load_inst->result.id : UINT32_MAX;
                 QoreIRValueFacts result_facts;
                 result_facts.type_info = element_type;
                 result_facts.representation = representation;

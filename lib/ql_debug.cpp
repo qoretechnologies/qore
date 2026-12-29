@@ -54446,6 +54446,14 @@ static QoreValue f_dbg_force_finalize_cancel(const QoreListNode* params, Runtime
     return QoreValue();
 }
 
+//! Returns the number of unchecked list reads in native code that were emitted as checked reads in this process
+/** an unchecked read of a list's entries reads the list that its loop reads (a copy of a list that a weak reference
+    designates); a read that does not find it is emitted with a check of the index
+*/
+static QoreValue f_dbg_loop_source_fallbacks(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return qore_dbg_loop_source_fallbacks();
+}
+
 //! stops the next background JIT compile at the given point (\c "lowering", \c "llvm", \c "commit", \c "install",
 //! \c "finish", at the end of the compile, or \c "done", after the compile in progress is cleared)
 /** The compile thread holds the compile lock while it is stopped, as a compile that takes a long time does, and the
@@ -69515,6 +69523,8 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_ir_guard_profile_type_count", f_dbg_ir_guard_profile_type_count, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, bigIntTypeInfo, 1, codeTypeInfo, QORE_PARAM_NO_ARG, "code");
+    qns.addBuiltinVariant("dbg_loop_source_fallbacks", f_dbg_loop_source_fallbacks, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_force_finalize_cancel", f_dbg_force_finalize_cancel, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         nothingTypeInfo, 2, stringTypeInfo, QORE_PARAM_NO_ARG, "loop", bigIntTypeInfo, QORE_PARAM_NO_ARG, "index");
     qns.addBuiltinVariant("dbg_hold_bg_compile", f_dbg_hold_bg_compile, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,

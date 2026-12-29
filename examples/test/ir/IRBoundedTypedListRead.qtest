@@ -165,6 +165,28 @@ int sub parameterInt(list<int> values) {
     return total;
 }
 
+int sub otherListRead() {
+    list<int> values = (1, 2, 3);
+    list<int> others = (10, 20, 30);
+    int total = 0;
+    int other_total = 0;
+    for (int i = 0; i < values.size(); ++i) {
+        total += values[i];
+        other_total += others[i];
+    }
+    return total * 100 + other_total;
+}
+
+int sub otherListSize() {
+    list<int> values = (1, 2, 3);
+    list<int> others = (7, 8);
+    int total = 0;
+    for (int i = 0; i < values.size(); ++i) {
+        total += values[i] + others.size();
+    }
+    return total;
+}
+
 int sub parameterBigInt(list<int> values) {
     int total = 0;
     for (int i = 0; i < values.size(); ++i) {
@@ -568,6 +590,7 @@ printf(\"string-pseudo:%d:%d:%d:%s:%d:%d:%d\\n\", boundedStringSizePseudo(),
     sparseStringPseudoError(sparse_string),
     parameterStringPseudo((\"a\", \"bb\", \"ccc\")), mutatedStringPseudo(),
     aliasedStringPseudo());
+printf(\"other:%d:%d\\n\", otherListRead(), otherListSize());
 ";
 
 string script_path = tmp.path + "/bounded-typed-list-read.qr";
@@ -594,7 +617,8 @@ string sub runAot() {
 
 string expected = "10:7.5:15:4.0:6:6:15:0:0:0:null:null:null:null:6:4.0:0:9:0:281474976710659:7:2.5:2:3:2:2:last:1:1\n"
     + "broader:9:6:6:6:3:null:3:null:null:6:9:2:9:9\n"
-    + "string-pseudo:6:1:15:PSEUDO-METHOD-DOES-NOT-EXIST:7:6:6\n";
+    + "string-pseudo:6:1:15:PSEUDO-METHOD-DOES-NOT-EXIST:7:6:6\n"
+    + "other:660:12\n";
 foreach string mode in (("ast", "ir", "tiered", "jit")) {
     string actual = runMode(mode);
     if (actual != expected) {
@@ -615,7 +639,9 @@ if (stats !~ /IR-OPT: boundedInt:.*bounded-list=1/
         || stats !~ /IR-OPT: swappedBoundInt:.*bounded-list=1/
         || stats !~ /IR-OPT: parameterInt:.*bounded-list=1/
         || stats !~ /IR-OPT: parameterBigInt:.*bounded-list=1/
-        || stats !~ /IR-OPT: parameterFloat:.*bounded-list=1/) {
+        || stats !~ /IR-OPT: parameterFloat:.*bounded-list=1/
+        || stats !~ /IR-OPT: otherListRead:.*bounded-list=1/
+        || stats !~ /IR-OPT: otherListSize:.*bounded-list=1/) {
     printf("missing bounded typed-list optimization:\n%s", stats);
     test_exit(2);
 }

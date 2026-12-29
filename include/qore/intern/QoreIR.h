@@ -2017,6 +2017,11 @@ public:
                                        // borrows the local's slot-cache reference so the node stays unique at the
                                        // mutation site (native code borrows via alloca loads already)
     bool typed_value_prevalidated = false;  // Transient: a dominating typed store validated this scalar value
+    // Transient: the value of the list whose size bounds the loop of an unchecked list read (ListGetInt, ListGetFloat,
+    // ListGetValueNoRefUnchecked) that qore_ir_specialize_bounded_typed_list_reads() made, a load of the same local as
+    // the read's own; native code reads the entries from the list that that size read read (UINT32_MAX: the read's
+    // own operand)
+    uint32_t bounded_list_source_id = UINT32_MAX;
     bool list_reserve_only = false;  // Transient: CreateSizedList capacity is not the final list length
     bool redundant_store = false;  // Transient: store-back paired with an in-place mutation
     bool aot_int_to_string_measure = false;  // Transient: ToString returns the native decimal width
