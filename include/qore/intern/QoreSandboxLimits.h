@@ -210,10 +210,10 @@ public:
         return is_cleanup;
     }
 
-    //! Returns the Rule 3 cleanup budget this frame represents (itself if is_cleanup, or the cleanup budget it
-    //! accompanies if a companion memory-only budget), or nullptr for ordinary frames (qore#9788)
-    DLLLOCAL const QoreSandboxCallBudget* cleanupBudget() const {
-        return is_cleanup ? this : cleanup_for;
+    //! Returns the process-unique ID of the Rule 3 cleanup budget this frame represents (its own id if is_cleanup,
+    //! or the cleanup budget's id if a companion memory-only budget), or 0 for ordinary frames (qore#9788)
+    DLLLOCAL uint64_t cleanupBudgetId() const {
+        return is_cleanup ? id : cleanup_for_id;
     }
 
     //! Returns the one-time cleanup budget for this budget if already created, or nullptr (qore#9788)
@@ -290,9 +290,9 @@ private:
     mutable std::atomic<bool> cleanup_alloc_failed{false};
     //! true if this budget is itself a one-time cleanup budget (qore#9788)
     bool is_cleanup = false;
-    //! non-null on the companion memory-only budget installed alongside a Rule 3 cleanup budget; pointer-identity
-    //! only (never dereferenced), tying the companion to its cleanup budget b2 (qore#9788)
-    const QoreSandboxCallBudget* cleanup_for = nullptr;
+    //! non-zero on the companion memory-only budget installed alongside a Rule 3 cleanup budget: stores b2->getId()
+    //! (process-unique and never reused), so the identity stays sound even if b2 is later freed (qore#9788)
+    uint64_t cleanup_for_id = 0;
     //! true for the budget that carries the charge of an entry into a sandbox in a trusted build (see
     //! QoreSandboxBudgetStack::enterInBuild()); set before the budget is shared
     bool carrier = false;

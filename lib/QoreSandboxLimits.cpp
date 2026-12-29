@@ -1783,7 +1783,7 @@ bool QoreSandboxBudgetStack::attachCleanupOrCheckRefuse(int tid, const QoreSandb
                     return false;
                 }
                 if (frames.size() > before) {
-                    frames.back().budget->cleanup_for = b2;
+                    frames.back().budget->cleanup_for_id = b2->getId();
                 }
             }
             continue;
@@ -1827,7 +1827,7 @@ bool QoreSandboxBudgetStack::attachCleanupOrCheckRefuse(int tid, const QoreSandb
                 return false;
             }
             if (frames.size() > before) {
-                frames.back().budget->cleanup_for = b2;
+                frames.back().budget->cleanup_for_id = b2->getId();
             }
         }
     }
@@ -2145,13 +2145,14 @@ size_t QoreSandboxBudgetStack::findTopEffectiveFrame(size_t first) const {
     // budget b1 that it belongs to is on a frame below it (at index >= first); otherwise it stands as an entry of
     // its own (qore#9788).
     while (top > first) {
-        const QoreSandboxCallBudget* cb = frames[top].budget->cleanupBudget();
-        if (!cb) {
+        uint64_t cb_id = frames[top].budget->cleanupBudgetId();
+        if (!cb_id) {
             break;
         }
         bool has_parent = false;
         for (size_t i = first; i < top; ++i) {
-            if (frames[i].budget->getCleanupBudget() == cb) {
+            const QoreSandboxCallBudget* cb = frames[i].budget->getCleanupBudget();
+            if (cb && cb->getId() == cb_id) {
                 has_parent = true;
                 break;
             }
