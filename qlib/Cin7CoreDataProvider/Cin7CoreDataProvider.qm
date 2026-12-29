@@ -837,7 +837,8 @@ printf("Created customer: %s\n", new_customer.ID);
 
     @subsection cin7coredataproviderv1_4 Cin7CoreDataProvider v1.4
     - the triggers for updated customers and updated suppliers report each change of a record; before, only the first
-      change of each record was reported
+      change of each record was reported.  An automation that changes the record that started it is therefore started
+      again by its own change
     - a trigger that is stopped while it reports records does not report the same records again when it is started
 
     @subsection cin7coredataproviderv1_3_1 Cin7CoreDataProvider v1.3.1

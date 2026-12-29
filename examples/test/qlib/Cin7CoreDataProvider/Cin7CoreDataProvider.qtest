@@ -694,6 +694,32 @@ public class Cin7CoreDataProviderTest inherits QUnit::Test {
             answer(record("g1", 5));
             watch.look();
             assertEq((record("g1", 5),), obs.take(), i.key + ": change after an old checkpoint");
+
+            # the first look does not find all known records: the first change of the others is reported as well
+            watch = i.value.watch();
+            watch.registerObserver(obs);
+            watch.setCheckpointPersistence(old_checkpoint + {"seen_ids": ("g1", "g2", "g3")}, saver);
+            answer(record("g2", 1), record("g4", 1), record("g5", 1));
+            # it fails first: the changes are still learned after a restart
+            obs.refused = "g5";
+            assertThrows("OBSERVER-NOTIFICATION-ERROR", \watch.look(), NOTHING, i.key);
+            assertEq((record("g4", 1),), obs.take(), i.key);
+            assertNothing(saved.last().seen_changes, i.key);
+            obs.refused = NOTHING;
+            watch = i.value.watch();
+            watch.registerObserver(obs);
+            watch.setCheckpointPersistence(saved.last(), saver);
+            watch.look();
+            assertEq((record("g5", 1),), obs.take(), i.key + ": first look with an old checkpoint");
+            answer(record("g1", 2));
+            watch.look();
+            assertEq((record("g1", 2),), obs.take(), i.key + ": a record that the first look did not find");
+            watch = i.value.watch();
+            watch.registerObserver(obs);
+            watch.setCheckpointPersistence(saved.last(), saver);
+            answer(record("g1", 2), record("g3", 2));
+            watch.look();
+            assertEq((record("g3", 2),), obs.take(), i.key + ": the same after a restart");
         }
 
         # the other triggers report a record once
@@ -728,6 +754,7 @@ public class Cin7CoreDataProviderTest inherits QUnit::Test {
             watch = i.value.watch();
             watch.registerObserver(obs);
             watch.setCheckpointPersistence(old_checkpoint, saver);
+            watch.look();
             watch.look();
             assertEq((), obs.take(), i.key + ": old checkpoint");
         }

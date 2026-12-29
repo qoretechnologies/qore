@@ -74,6 +74,12 @@ public class Cin7CoreWatchDataProviderBase inherits Cin7CoreDataProviderBase,
             of an earlier version, which did not store it
         */
         hash<string, string> seen_ids = {};
+
+        #! True if the position comes from an earlier version and no poll has succeeded since
+        /** The first poll that succeeds learns the changes of the known records that it finds; after it, each change of
+            a known record is reported, also of one that it did not find
+        */
+        bool learn_changes = False;
     }
 
     #! Creates the object with a REST client
@@ -162,13 +168,19 @@ public class Cin7CoreWatchDataProviderBase inherits Cin7CoreDataProviderBase,
         }
         since = checkpoint.since;
         seen_ids = restored;
+        learn_changes = !exists changes;
     }
 
     #! Durably advances the poll-boundary cursor
     /** The IDs delivered and their changes are stored with the boundary, because a wall-clock cursor alone cannot
         tell a record that has already been delivered from one that arrived in the same instant.
+
+        @param poll_start the new boundary
+        @param delivered the IDs delivered and their changes
+        @param learning True if the changes of the IDs are not all known yet (see @ref learn_changes); they are not
+        stored then, so that a restart does not end the learning
     */
-    private commitCheckpoint(date poll_start, hash<string, string> delivered) {
+    private commitCheckpoint(date poll_start, hash<string, string> delivered, bool learning) {
         if (!poll_start.absolute()) {
             throw "WATCH-CHECKPOINT-ERROR", "cannot persist a relative date/time value as a watch cursor";
         }
@@ -182,10 +194,10 @@ public class Cin7CoreWatchDataProviderBase inherits Cin7CoreDataProviderBase,
             "version": 1,
             "since": poll_start,
             "seen_ids": keys delivered,
-            "seen_changes": delivered.values(),
-        });
+        } + (learning ? {} : {"seen_changes": delivered.values()}));
         since = poll_start;
         seen_ids = delivered;
+        learn_changes = learning;
     }
 
     #! Polls once, advancing the cursor only after every record has been delivered
@@ -198,9 +210,10 @@ public class Cin7CoreWatchDataProviderBase inherits Cin7CoreDataProviderBase,
 
         hash<string, string> delivered = seen_ids;
         date boundary = since;
+        bool learning = learn_changes;
         # also when the sweep ends early: the records delivered so far are not delivered again, and the boundary stays
         # where it is, so that the remaining records are swept again
-        on_exit commitCheckpoint(boundary, delivered);
+        on_exit commitCheckpoint(boundary, delivered, learning);
         foreach hash<auto> record in (records) {
             if (isStopping()) {
                 return;
@@ -209,8 +222,8 @@ public class Cin7CoreWatchDataProviderBase inherits Cin7CoreDataProviderBase,
             string id = getRecordId(record) ?* getRecordDigest(record);
             string change = getRecordChange(record);
             *string last = delivered{id};
-            # with an ID of an earlier version, the change that it was delivered with is not known: it is learned
-            if (!exists last || (last && last != change)) {
+            # the change that an ID of an earlier version was delivered with is not known
+            if (!exists last || (last != change && (last || !learning))) {
                 notifyObservers(getEventName(), record);
             }
             # moved to the end: the first IDs are the ones that commitCheckpoint() drops
@@ -218,6 +231,7 @@ public class Cin7CoreWatchDataProviderBase inherits Cin7CoreDataProviderBase,
             delivered{id} = change;
         }
         boundary = poll_start;
+        learning = False;
     }
 
     #! Called when a polling error occurs
