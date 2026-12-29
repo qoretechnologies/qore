@@ -124,8 +124,7 @@ public class JotformPaymentEventDataProvider inherits JotformWebhookEventDataPro
     /** @param submission the submission as the API has it
 
         @return the data of the first payment, or @ref nothing if the submission has none.  A value that JotForm does
-        not give is not set; the status is \c COMPLETED if there is a transaction ID, because JotForm has one only for
-        completed payments
+        not give, such as the status, is not set
     */
     private *hash<auto> getEventFields(hash<auto> submission) {
         foreach auto answer in (getHash(submission.answers).values()) {
@@ -155,7 +154,7 @@ public class JotformPaymentEventDataProvider inherits JotformWebhookEventDataPro
                 "paymentType": type ? regex_subst(type, "^control_", "") : NOTHING,
                 "paymentAmount": getText(payment.total),
                 "paymentCurrency": getText(payment.currency),
-                "paymentStatus": getText(payment.status) ?? (id.val() ? "COMPLETED" : NOTHING),
+                "paymentStatus": getText(payment.status),
                 "transactionID": id,
             };
         }

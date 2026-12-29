@@ -501,7 +501,7 @@ class JotformWebhooksTest inherits QUnit::Test {
                 "paymentType": "paypal",
                 "paymentAmount": "12.50",
                 "paymentCurrency": "EUR",
-                "paymentStatus": "COMPLETED",
+                "paymentStatus": NOTHING,
                 "transactionID": "TX-1",
             }, event{"paymentType", "paymentAmount", "paymentCurrency", "paymentStatus", "transactionID"});
         }
@@ -974,7 +974,7 @@ class JotformWebhooksTest inherits QUnit::Test {
             ({"paymentArray": "{\"total\":\"3.00\",\"currency\":\"USD\"}"}, "3.00", "USD", NOTHING, NOTHING),
             ({"paymentArray": {"total": 3}}, "3", NOTHING, NOTHING, NOTHING),
             ({"paymentArray": "no JSON", "total": "4.00"}, "4.00", NOTHING, NOTHING, NOTHING),
-            ({"transactionid": "TX-3"}, NOTHING, NOTHING, "COMPLETED", "TX-3"),
+            ({"transactionid": "TX-3"}, NOTHING, NOTHING, NOTHING, "TX-3"),
         );
         foreach list<auto> i in (payments) {
             observer.events = ();

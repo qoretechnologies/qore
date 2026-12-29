@@ -450,7 +450,9 @@ map printf("Submission %s: %y\n", $1.id, $1.answers),
       leaves no webhook at JotForm
     - \c answers and \c rawRequest of an event have the form of the API: the answers with their names and types, and the
       whole submission; an event for a payment has no currency if JotForm does not give it (before, it was \c "USD"),
-      and no status without a transaction
+      and no status if JotForm does not give it (before, it was \c "COMPLETED")
+    - a trigger that failed to start with an earlier version may have left a webhook in the settings of the form; delete
+      it there
     - the address of a webhook is not logged when it is registered
 
     @subsection jotformdataproviderv1_6 JotformDataProvider v1.6
