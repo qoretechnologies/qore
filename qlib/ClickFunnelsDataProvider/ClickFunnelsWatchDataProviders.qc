@@ -42,8 +42,7 @@ public class ClickFunnelsWatchNewContactDataProvider inherits ClickFunnelsWatchD
     *string getDesc() { return "Watch for new contacts created in ClickFunnels"; }
 
     private list<hash<auto>> fetchRecords(date since) {
-        return fetchAllPages(getWorkspacePath("contacts"),
-            {"sort_order": "asc"}, 1000);
+        return fetchNewest(getWorkspacePath("contacts"));
     }
     private string getEventName() { return EVENT_CONTACT_CREATED; }
     private hash<DataProviderInfo> getStaticInfoImpl() { return ProviderInfo; }
@@ -74,8 +73,7 @@ public class ClickFunnelsWatchUpdatedContactDataProvider inherits ClickFunnelsWa
     *string getDesc() { return "Watch for updated contacts in ClickFunnels"; }
 
     private list<hash<auto>> fetchRecords(date since) {
-        return fetchAllPages(getWorkspacePath("contacts"),
-            {"sort_order": "desc"}, 1000);
+        return fetchNewest(getWorkspacePath("contacts"), True);
     }
     private *date getRecordTimestamp(hash<auto> record) {
         *string ts = record.updated_at ?? record.created_at;
@@ -110,8 +108,7 @@ public class ClickFunnelsWatchNewOrderDataProvider inherits ClickFunnelsWatchDat
     *string getDesc() { return "Watch for new orders created in ClickFunnels"; }
 
     private list<hash<auto>> fetchRecords(date since) {
-        return fetchAllPages(getWorkspacePath("orders"),
-            {"sort_order": "asc"}, 1000);
+        return fetchNewest(getWorkspacePath("orders"));
     }
     private string getEventName() { return EVENT_ORDER_CREATED; }
     private hash<DataProviderInfo> getStaticInfoImpl() { return ProviderInfo; }
@@ -141,8 +138,7 @@ public class ClickFunnelsWatchUpdatedOrderDataProvider inherits ClickFunnelsWatc
     *string getDesc() { return "Watch for updated orders in ClickFunnels"; }
 
     private list<hash<auto>> fetchRecords(date since) {
-        return fetchAllPages(getWorkspacePath("orders"),
-            {"sort_order": "desc"}, 1000);
+        return fetchNewest(getWorkspacePath("orders"), True);
     }
     private *date getRecordTimestamp(hash<auto> record) {
         *string ts = record.updated_at ?? record.created_at;
@@ -177,8 +173,7 @@ public class ClickFunnelsWatchCompletedOrderDataProvider inherits ClickFunnelsWa
     *string getDesc() { return "Watch for completed orders in ClickFunnels"; }
 
     private list<hash<auto>> fetchRecords(date since) {
-        return fetchAllPages(getWorkspacePath("orders"),
-            {"sort_order": "desc"}, 1000);
+        return fetchNewest(getWorkspacePath("orders"));
     }
     private string getEventName() { return EVENT_ORDER_COMPLETED; }
     private hash<DataProviderInfo> getStaticInfoImpl() { return ProviderInfo; }
@@ -234,7 +229,7 @@ public class ClickFunnelsWatchNewFormSubmissionDataProvider inherits ClickFunnel
         if (!form_id.val()) {
             throw "CLICKFUNNELS-ERROR", "the \"form_id\" option is required; it names the form to watch";
         }
-        return fetchAllPages("forms/" + form_id + "/submissions", NOTHING, 1000);
+        return fetchNewest("forms/" + form_id + "/submissions");
     }
     private string getEventName() { return EVENT_FORM_SUBMISSION_CREATED; }
     private hash<DataProviderInfo> getStaticInfoImpl() { return ProviderInfo; }
@@ -289,7 +284,7 @@ public class ClickFunnelsWatchNewEnrollmentDataProvider inherits ClickFunnelsWat
         if (!course_id.val()) {
             throw "CLICKFUNNELS-ERROR", "the \"course_id\" option is required; it names the course to watch";
         }
-        return fetchAllPages("courses/" + course_id + "/enrollments", NOTHING, 1000);
+        return fetchNewest("courses/" + course_id + "/enrollments");
     }
     private string getEventName() { return EVENT_ENROLLMENT_CREATED; }
     private hash<DataProviderInfo> getStaticInfoImpl() { return ProviderInfo; }
@@ -320,8 +315,7 @@ public class ClickFunnelsWatchNewFulfillmentDataProvider inherits ClickFunnelsWa
     *string getDesc() { return "Watch for new fulfillments in ClickFunnels"; }
 
     private list<hash<auto>> fetchRecords(date since) {
-        return fetchAllPages(getWorkspacePath("fulfillments"),
-            {"sort_order": "asc"}, 1000);
+        return fetchNewest(getWorkspacePath("fulfillments"));
     }
     private string getEventName() { return EVENT_FULFILLMENT_CREATED; }
     private hash<DataProviderInfo> getStaticInfoImpl() { return ProviderInfo; }
