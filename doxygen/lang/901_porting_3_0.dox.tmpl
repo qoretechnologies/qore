@@ -24,6 +24,10 @@
 
     @section porting_3_0_language Language and Parsing
 
+    @par Comparisons After Built-in Type Names
+    In a call such as <tt>f(list &lt; b, c &gt; d)</tt>, leave a space before <tt>&lt;</tt> so that the parser
+    reads two comparisons even across lines (see @ref data_type_declarations "complex types").
+
     @par \%modern Is Now the Default for Non-.q Files
     Source files with any extension other than <tt>.q</tt>, or with none, are parsed in @ref modern "%modern" mode
     with all non-strict warnings, so legacy code in such files must be renamed to <tt>.q</tt>, get explicit parse
