@@ -801,7 +801,7 @@ list<auto> l = v.getDefaultArgs();
 */
 list<auto> AbstractVariant::getDefaultArgs() [flags=RET_VALUE_ONLY] {
     QoreReflectionCaller caller;
-    if (reflection_check_program_access(caller, v->pgm, "read parameter defaults in", xsink)) {
+    if (reflection_check_program_write_access(caller, v->pgm, "read parameter defaults in", xsink)) {
         return QoreValue();
     }
     // get read access to program object

@@ -50,7 +50,7 @@ static QORE_LEXICAL_REFLECTION_INLINE QoreValue ConstructorMethod_call_VV_impl(L
         return QoreValue();
     }
     // a class that a user module does not export cannot be used by a caller its export boundary applies to
-    if (reflection_check_class_export(caller, cls, m->pgm, xsink)) {
+    if (reflection_check_class_export(caller, cls, m->pgm, xsink, true)) {
         return QoreValue();
     }
     // the access of the constructor's variants, for code that a sandbox governs or that is restricted
@@ -86,7 +86,7 @@ static QORE_LEXICAL_REFLECTION_INLINE QoreValue ConstructorMethod_callArgs_C15_s
         return QoreValue();
     }
     // a class that a user module does not export cannot be used by a caller its export boundary applies to
-    if (reflection_check_class_export(caller, cls, m->pgm, xsink)) {
+    if (reflection_check_class_export(caller, cls, m->pgm, xsink, true)) {
         return QoreValue();
     }
     // the access of the constructor's variants, for code that a sandbox governs or that is restricted

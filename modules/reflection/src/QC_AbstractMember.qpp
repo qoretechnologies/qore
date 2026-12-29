@@ -176,20 +176,21 @@ auto AbstractMember::getDefaultValue() {
     if (*xsink) {
         return QoreValue();
     }
-    // the default value of a class member is its value before the constructor runs: the member's access applies
+    // the default value of a class member evaluates its initializer (code of the declaring class's Program):
+    // the write/call member access and export rules apply (qore#7938)
     if (const QoreReflectionClassMember* cm = dynamic_cast<const QoreReflectionClassMember*>(m)) {
-        if (caller.checkClassElementAccess(cm->cls, cm->getAccess(), cm->is_static ? "static member" : "member",
+        if (caller.checkClassElementWriteAccess(cm->cls, cm->getAccess(), cm->is_static ? "static member" : "member",
                 cm->name.c_str(), xsink)) {
             return QoreValue();
         }
-        // the initializers of a class that a user module does not export cannot be evaluated by a caller its export
-        // boundary applies to
-        if (reflection_check_class_export(caller, cm->cls, m->pgm, xsink)) {
+        // the initializers of a class that a user module does not export cannot be evaluated by a caller its write
+        // export boundary applies to
+        if (reflection_check_class_export(caller, cm->cls, m->pgm, xsink, true)) {
             return QoreValue();
         }
     } else if (const QoreReflectionHashDeclMember* hm = dynamic_cast<const QoreReflectionHashDeclMember*>(m)) {
         // nor can those of a typed hash that a user module does not export
-        if (reflection_check_typed_hash_init(caller, m->pgm, hm->th, xsink)) {
+        if (reflection_check_typed_hash_init(caller, m->pgm, hm->th, xsink, true)) {
             return QoreValue();
         }
     }

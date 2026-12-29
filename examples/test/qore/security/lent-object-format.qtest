@@ -201,7 +201,7 @@ class LentObjectFormatTest inherits QUnit::Test {
             "serialize": "SERIALIZATION-ERROR",
             "serialize_nested": "SERIALIZATION-ERROR",
             "serialize_method": "SERIALIZATION-ERROR",
-            "reflection": "REFLECTION-ACCESS-ERROR",
+            "reflection": sandboxed ? "REFLECTION-ACCESS-ERROR" : "secret",
             "copy": "public",
             "copy_serialize": "SERIALIZATION-ERROR",
             "other_module": "public",
@@ -263,8 +263,8 @@ class LentObjectFormatTest inherits QUnit::Test {
         }
         # sandboxed code was withheld the state before (qore#7146)
         assertEq(withheld(True), borrow(mode, 0, True), mode + ": a sandboxed borrower");
-        # a domain that the objects are not lent for
-        assertEq(full(True), borrow(mode, PO_NO_PROCESS_CONTROL),
+        # a domain that the objects are not lent for (qore#7938: reflection member access applies only under a sandbox for reads)
+        assertEq(full(False), borrow(mode, PO_NO_PROCESS_CONTROL),
             mode + ": a borrower restricted from another domain");
         assertEq(full(False), borrow(mode, 0), mode + ": an unrestricted borrower");
     }
