@@ -2895,6 +2895,9 @@ struct qore_socket_private : public QoreReferenceCounter {
     //! True to keep the socket open on a clean peer read-EOF (plain FIN or TLS close_notify) so a response can still
     //! be written before closing (opt-in for HTTP/1.1 body reads, qore#10277)
     std::atomic<bool> keep_open_on_eof{false};
+    //! True when a read kept this socket open on clean peer read-EOF; reset whenever keep_open_on_eof is changed or
+    //! the socket is closed (qore#10277)
+    std::atomic<bool> peer_eof_kept_open{false};
     bool del = false,
         http_exp_chunked_body = false,
         //! True while the read of a chunked body has started and has not reached the end of the body
@@ -4944,11 +4947,21 @@ public:
 
     DLLLOCAL void setKeepOpenOnPeerEof(bool enabled) {
         keep_open_on_eof.store(enabled, std::memory_order_release);
+        peer_eof_kept_open.store(false, std::memory_order_release);
+    }
+
+    DLLLOCAL void markPeerEofKeptOpen() {
+        peer_eof_kept_open.store(true, std::memory_order_release);
+    }
+
+    DLLLOCAL bool wasPeerEofKeptOpen() const {
+        return peer_eof_kept_open.load(std::memory_order_acquire);
     }
 
     DLLLOCAL void resetCloseInterrupt() {
         pre_close_interrupt_fired.store(false, std::memory_order_release);
         keep_open_on_eof.store(false, std::memory_order_release);
+        peer_eof_kept_open.store(false, std::memory_order_release);
 #ifdef DEBUG
         // a reset requested for the previous connection does not apply to the new one
         dbg_abortive_close.store(false, std::memory_order_release);

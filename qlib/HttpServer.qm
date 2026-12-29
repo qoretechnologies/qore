@@ -8474,8 +8474,9 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         binary body = pending ? pending.take() : binary();
         # keep the socket open on a clean peer read-EOF so the server can answer a half-closed incomplete body with
         # 400 Bad Request before closing (qore#10277)
+        bool prev_keep_open = s.getKeepOpenOnPeerEof();
         s.setKeepOpenOnPeerEof(True);
-        on_exit s.setKeepOpenOnPeerEof(False);
+        on_exit s.setKeepOpenOnPeerEof(prev_keep_open);
         # counted here: with body.size() in the arguments of the call, another reference to the body exists during the
         # call, which then copies all data received so far instead of taking the memory of the body
         int have = body.size();
@@ -9152,6 +9153,9 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         # restricted code only: code that a sandbox governs only for its resource limits, interrupts or I/O policy,
         # and that may use uncontrolled APIs, is trusted and gets the connection's socket (qore#7577)
         # decided once for the request: it also bounds the sends of the socket of the request (qore#9253)
+        # Reset per-request raw HTTP/1.1 tracking on reused RequestHelper (e.g. persistent connections; qore#10277)
+        remove request_helper.h1_raw_bytes_sent_before;
+        request_helper.h1_raw_body_peer_eof = False;
         bool hosts_sandboxed = hosts_code && handler && handler.hostsSandboxedCode();
         if (!handler_socket_view && handler && !is_multiplexed) {
             handler_socket_view = SandboxManager::isFromRestrictedProgram(handler)
@@ -9789,11 +9793,16 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             if (!is_multiplexed && !request_helper.h1_view) {
                 request_helper.h1_raw_bytes_sent_before = s.getUsageInfo().bytes_sent;
             }
+            bool h1_raw_prev_keep_open = False;
             if (h1_raw_keep_open) {
+                h1_raw_prev_keep_open = s.getKeepOpenOnPeerEof();
                 s.setKeepOpenOnPeerEof(True);
             }
             on_exit if (h1_raw_keep_open) {
-                s.setKeepOpenOnPeerEof(False);
+                if (s.wasPeerEofKeptOpen()) {
+                    request_helper.h1_raw_body_peer_eof = True;
+                }
+                s.setKeepOpenOnPeerEof(h1_raw_prev_keep_open);
             }
             if (restricted_handler) {
                 hash<HttpFilteredRequestInfo> filtered = handler.withholdCredentialsForDispatch(cx, hdr,
@@ -10173,12 +10182,12 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             # section that is not valid; the connection is closed
             case "READ-HTTP-CHUNK-ERROR": err_code = 400; break;
             # the client ended an HTTP/1.1 request body cleanly (half-closed TCP or TLS close_notify) while the socket
-            # stayed open (qore#10277)
+            # stayed open (qore#10277); only errors from this request's own body read qualify (never a backend socket
+            # error thrown by the handler)
             case "SOCKET-CLOSED":
             case "SOCKET-HTTP-ERROR":
                 if (!is_multiplexed && ((request_helper.hs_state && request_helper.hs_state.h1_body_peer_eof)
-                        || (!request_helper.handler_sock && s.isOpen()
-                            && (ex.err == "SOCKET-CLOSED" || ex.desc =~ /remote end closed connection/)))) {
+                        || (!request_helper.handler_sock && request_helper.h1_raw_body_peer_eof && s.isOpen()))) {
                     err_code = 400;
                 } else {
                     err_code = 500;
@@ -10196,8 +10205,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             return;
         }
         bool h1_peer_eof = !is_multiplexed && ((request_helper.hs_state && request_helper.hs_state.h1_body_peer_eof)
-            || (!request_helper.handler_sock && err_code == 400
-                && (ex.err == "SOCKET-CLOSED" || ex.err == "SOCKET-HTTP-ERROR")));
+            || (!request_helper.handler_sock && request_helper.h1_raw_body_peer_eof && err_code == 400));
         # the response gives the client the error and its description; the location of the exception in the
         # server's code and its call stack only with debugging enabled; the log message has them (qore#6780)
         string body = debug ? str : sprintf("%s: %s", ex.err, ex.desc);
@@ -20603,18 +20611,15 @@ class Http1HandlerSocket inherits Qore::Socket {
 
     #! Runs an HTTP/1.1 body read with keep-open-on-peer-EOF enabled and records clean peer EOF on rh (qore#10277)
     private:internal auto runBodyRead(code<auto()> fn) {
+        bool prev_keep_open = real.getKeepOpenOnPeerEof();
         real.setKeepOpenOnPeerEof(True);
-        on_exit real.setKeepOpenOnPeerEof(False);
-        try {
-            return fn();
-        } catch (hash<ExceptionInfo> ex) {
-            if ((ex.err == "SOCKET-CLOSED"
-                    || (ex.err == "SOCKET-HTTP-ERROR" && ex.desc =~ /remote end closed connection/))
-                    && real.isOpen()) {
+        on_exit {
+            if (real.wasPeerEofKeptOpen()) {
                 rh.h1_body_peer_eof = True;
             }
-            rethrow;
+            real.setKeepOpenOnPeerEof(prev_keep_open);
         }
+        return fn();
     }
 
     # the reads of the request's own body: the rest of a body with a Content-Length that the server did not read
@@ -20638,12 +20643,15 @@ class Http1HandlerSocket inherits Qore::Socket {
         # the bytes that the read does not take are left for the next one
         int got = 0;
         on_exit rh.h1ReturnBody(n - got);
+        bool prev_keep_open = real.getKeepOpenOnPeerEof();
         real.setKeepOpenOnPeerEof(True);
-        on_exit real.setKeepOpenOnPeerEof(False);
-        got = real.recvAvailableBinary(\data, n, recvTimeout(timeout_ms));
-        if (!got && real.isOpen()) {
-            rh.h1_body_peer_eof = True;
+        on_exit {
+            if (real.wasPeerEofKeptOpen()) {
+                rh.h1_body_peer_eof = True;
+            }
+            real.setKeepOpenOnPeerEof(prev_keep_open);
         }
+        got = real.recvAvailableBinary(\data, n, recvTimeout(timeout_ms));
         return got;
     }
 
@@ -21798,7 +21806,8 @@ class HttpServerNativeAsyncTarget inherits HttpServerAsyncIo::HttpAsyncTarget {
     */
     onError(Socket sock, hash<ExceptionInfo> ex, *HttpServer::HttpListenerInterface listener, *hash<auto> cx) {
         # an abrupt TLS peer disconnect (TCP FIN without close_notify) during a keep-open body read is a client
-        # disconnect, not a server error (qore#10277)
+        # disconnect, not a server error (qore#10277); note that this relies on OpenSSL's "unexpected eof while
+        # reading" error text (another wording falls back to ERROR logging)
         if (ex.err == "SOCKET-SSL-ERROR" && ex.desc =~ /unexpected eof while reading/i) {
             log(LoggerLevel::DEBUG, "async I/O peer closed abruptly for %y: %s", get_object_unique_hash(sock),
                 log_get_masked_exception_summary(ex));
@@ -22790,6 +22799,8 @@ class RequestHelper {
         bool h1_view = False;
         #! Bytes sent on the raw HTTP/1.1 socket before handler.handleRequest() ran (qore#10277)
         *int h1_raw_bytes_sent_before;
+        #! True if the raw HTTP/1.1 socket kept open on clean peer read-EOF during this request's body read (qore#10277)
+        bool h1_raw_body_peer_eof = False;
 
         #! The state of the response that the handler of the current HTTP/1.x request sent through the socket of its
         #! request, when the socket ended (an Http1ResponseState value; qore#7305)

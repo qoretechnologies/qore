@@ -7229,6 +7229,21 @@ bool Socket::getKeepOpenOnPeerEof() [guard=none; flags=CONSTANT] {
     return my_socket_priv::getPriv(*s)->getKeepOpenOnPeerEof();
 }
 
+//! Returns @ref True if a read kept this socket open on a clean peer read-EOF
+/** Set when a read encounters a clean peer read-EOF (TCP FIN or TLS \c close_notify) while
+    @ref setKeepOpenOnPeerEof() is @ref True; reset whenever @ref setKeepOpenOnPeerEof() is called or the socket is
+    closed.
+
+    @return @ref True if clean peer read-EOF was observed while keep-open-on-EOF was enabled
+
+    @see @ref setKeepOpenOnPeerEof()
+
+    @since %Qore 3.0
+*/
+bool Socket::wasPeerEofKeptOpen() [guard=none; flags=CONSTANT] {
+    return my_socket_priv::getPriv(*s)->wasPeerEofKeptOpen();
+}
+
 //! Returns the name of the cipher for an encrypted connection or @ref nothing if a secure connection has not been established
 /** @par Example:
     @code{.py}

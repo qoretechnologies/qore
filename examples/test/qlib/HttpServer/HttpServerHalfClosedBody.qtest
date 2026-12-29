@@ -388,6 +388,10 @@ class HttpServerHalfClosedBodyTest inherits QUnit::Test {
         addTestCase("Stream handler already-started response", \streamAlreadyStartedResponseTest());
         addTestCase("Between-requests keep-alive close (no 400, no log)", \keepAliveBetweenRequestsTest());
         addTestCase("Waiting-request limits (batch IG): client ends while waiting", \waitingRequestsLimitTest());
+        addTestCase("H1: backend SOCKET-CLOSED in GET and chunked handlers returns 500 and logs ERROR",
+            \backendSocketClosedReturns500Test());
+        addTestCase("H2: persistent connection resets raw bytes_sent before next request (415 with Accept-Encoding)",
+            \persistentSecondRequest415Test());
         set_return_value(main());
     }
 
@@ -969,5 +973,106 @@ class HttpServerHalfClosedBodyTest inherits QUnit::Test {
             c2.close();
             blocker.close();
         }
+    }
+
+    #! H1: a backend SOCKET-CLOSED raised by a handler (GET or after reading chunked body) must return 500 and log ERROR
+    backendSocketClosedReturns500Test() {
+        Socket backend_srv();
+        backend_srv.bindINET("127.0.0.1", "0");
+        backend_srv.listen();
+        int backend_port = backend_srv.getSocketInfo().port;
+        Counter backend_done(1);
+        background sub () {
+            on_exit backend_done.dec();
+            for (int i = 0; i < 2; ++i) {
+                try {
+                    Socket acc = backend_srv.accept(Guard);
+                    acc.close();
+                } catch () {
+                    break;
+                }
+            }
+        }();
+        on_exit {
+            backend_srv.close();
+            backend_done.waitForZero(5s);
+        }
+
+        BackendFailHandler bh(backend_port);
+        server.setHandler("backend-fail", "^backend-fail", NOTHING, bh);
+
+        # Row 1: GET handler without body -> backend SOCKET-CLOSED -> 500 + ERROR logged
+        {
+            appender.reset();
+            Socket s = connectPlain();
+            s.send("GET /backend-fail/get HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n");
+            hash<auto> resp = readHttpResponse(s);
+            assertEq(500, resp.code, "GET handler backend SOCKET-CLOSED must return 500, not 400");
+            s.close();
+            assertGt(0, appender.getErrors().size(), "GET handler backend SOCKET-CLOSED logs ERROR");
+        }
+
+        # Row 2: POST chunked handler that reads body to end, then hits backend SOCKET-CLOSED -> 500 + ERROR logged
+        {
+            appender.reset();
+            Socket s = connectPlain();
+            s.send("POST /backend-fail/chunked HTTP/1.1\r\nHost: 127.0.0.1\r\nTransfer-Encoding: chunked\r\n"
+                "Connection: close\r\n\r\n5\r\nhello\r\n0\r\n\r\n");
+            hash<auto> resp = readHttpResponse(s);
+            assertEq(500, resp.code, "chunked handler backend SOCKET-CLOSED after full body must return 500, not 400");
+            s.close();
+            assertGt(0, appender.getErrors().size(), "chunked handler backend SOCKET-CLOSED logs ERROR");
+        }
+    }
+
+    #! H2: persistent connection resets h1_raw_bytes_sent_before so a second request failing pre-handler gets 415 + Accept-Encoding
+    persistentSecondRequest415Test() {
+        PersistentTestHandler ph();
+        server.setHandler("persist-415", "^persist-415", NOTHING, ph);
+
+        Socket s = connectPlain();
+        on_exit s.close();
+        # First request: 200 OK (sets persistent session, writes response bytes on raw socket)
+        s.send("GET /persist-415/one HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
+        hash<auto> r1 = readHttpResponse(s);
+        assertEq(200, r1.code, "persistent first request returns 200");
+
+        # Second request on same persistent connection: unknown Content-Encoding -> fails before handler -> 415 + Accept-Encoding
+        s.send("POST /persist-415/two HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Encoding: bogus-enc\r\n"
+            "Content-Length: 4\r\n\r\ndata");
+        hash<auto> h2 = s.readHTTPHeader(Guard);
+        assertEq(415, h2.status_code, "persistent second request with unknown Content-Encoding returns 415");
+        assertTrue(exists h2."accept-encoding" && h2."accept-encoding".val(),
+            "persistent second request 415 includes Accept-Encoding header");
+    }
+}
+
+class BackendFailHandler inherits AbstractHttpRequestHandler {
+    private {
+        int backend_port;
+    }
+
+    constructor(int port) {
+        backend_port = port;
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        if (hdr."transfer-encoding" =~ /chunked/i) {
+            s.readHTTPChunkedBodyBinaryWithCallback(sub (hash<auto> h) {}, 5s);
+        }
+        Socket backend();
+        backend.connectINET("127.0.0.1", backend_port, 5s);
+        on_exit backend.close();
+        # Backend closes immediately -> raises SOCKET-CLOSED from this second socket
+        backend.recv(16, 5s);
+        return makeResponse(200, "unexpected");
+    }
+}
+
+class PersistentTestHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        setPersistent();
+        return makeResponse(200, "ok", {"Content-Type": "text/plain"});
     }
 }

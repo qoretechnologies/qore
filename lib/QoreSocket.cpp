@@ -7457,6 +7457,10 @@ bool my_socket_priv::getKeepOpenOnPeerEof() const {
     return socket->priv->getKeepOpenOnPeerEof();
 }
 
+bool my_socket_priv::wasPeerEofKeptOpen() const {
+    return socket->priv->wasPeerEofKeptOpen();
+}
+
 const QoreEncoding* qore_socket_resolve_text_encoding(const QoreEncoding* target_enc, bool& started,
         const QoreEncoding*& resolved_enc, const char* data, size_t len) {
     if (!target_enc) {
@@ -12273,6 +12277,8 @@ int SocketRecvPacketPollState::continuePollIntern(ExceptionSink* xsink) {
                 if (!rc) {
                     if (!keep_open) {
                         qore_socket_close_private_from_controller(sock);
+                    } else {
+                        sock->markPeerEofKeptOpen();
                     }
                     io = true;
                     return 0;
@@ -12486,6 +12492,9 @@ int SocketRecvPollState::continuePollIntern(ExceptionSink* xsink) {
                 return -1;
             }
             if (rc == 0) {
+                if (sock->getKeepOpenOnPeerEof()) {
+                    sock->markPeerEofKeptOpen();
+                }
                 // EOF — peer closed the connection before we got the requested size.
                 // Returning 0 here would be misinterpreted as "success, done"; returning
                 // SOCK_POLLIN would spin in a tight re-poll loop (poll wakes immediately
@@ -12630,6 +12639,8 @@ int SocketRecvSomePollState::continuePollIntern(ExceptionSink* xsink) {
         if (rc == 0) {
             if (!keep_open) {
                 qore_socket_close_private_from_controller(sock);
+            } else {
+                sock->markPeerEofKeptOpen();
             }
             io = true;
             return 0;
@@ -12845,6 +12856,9 @@ int SocketRecvUntilBytesPollState::doRecv(ExceptionSink* xsink) {
         } else {
             rc = ::recv(io_use.getDescriptor(), sock->rbuf, DEFAULT_SOCKET_BUFSIZE, 0);
             if (!rc) {
+                if (sock->getKeepOpenOnPeerEof()) {
+                    sock->markPeerEofKeptOpen();
+                }
                 return 0;
             }
             if (rc > 0) {
@@ -14673,12 +14687,14 @@ int SSLSocketHelper::doNonBlockingIo(ExceptionSink* xsink, const char* mname, vo
                 rc = QSE_SSL_ERR;
             }
             // close the local socket unless HTTP/2 manages lifecycle or the caller opted into keeping the socket open
-            // on a genuine peer TLS close_notify (SSL_RECEIVED_SHUTDOWN); a bare TCP FIN without close_notify
-            // (which SSL_OP_IGNORE_UNEXPECTED_EOF also maps to SSL_ERROR_ZERO_RETURN) has SSL_RECEIVED_SHUTDOWN == 0
-            // and closes as a lost connection (qore#10277)
-            bool got_close_notify = (SSL_get_shutdown(ssl) & SSL_RECEIVED_SHUTDOWN) != 0;
-            if (!qs.h2_session && !(action == READ && keep_open_on_eof && got_close_notify)) {
+            // on a genuine peer TLS close_notify.  With SSL_OP_IGNORE_UNEXPECTED_EOF set, OpenSSL itself sets
+            // SSL_RECEIVED_SHUTDOWN on a bare TCP FIN; only temporarily clearing SSL_OP_IGNORE_UNEXPECTED_EOF around
+            // SSL_read_ex() above distinguishes a genuine close_notify (SSL_ERROR_ZERO_RETURN here) from an abrupt TCP
+            // FIN (SSL_ERROR_SSL below) (qore#10277).
+            if (!qs.h2_session && !(action == READ && keep_open_on_eof)) {
                 qore_socket_close_private_from_controller(&qs);
+            } else if (action == READ && keep_open_on_eof) {
+                qs.markPeerEofKeptOpen();
             }
             break;
         } else if (err == SSL_ERROR_SYSCALL) {

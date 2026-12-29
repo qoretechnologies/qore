@@ -4739,15 +4739,21 @@ public class Http1BodyReader {
                 buffered_offset = 0;
             }
         } else {
+            bool prev_keep_open = False;
             bool own_keep_open = False;
             try {
-                s.setKeepOpenOnPeerEof(True);
-                own_keep_open = True;
-            } catch () {
-                # Http1HandlerSocket manages keep-open itself
+                prev_keep_open = s.getKeepOpenOnPeerEof();
+                if (!prev_keep_open) {
+                    s.setKeepOpenOnPeerEof(True);
+                    own_keep_open = True;
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err != "HTTP-HANDLER-SOCKET-ERROR") {
+                    rethrow;
+                }
             }
             on_exit if (own_keep_open) {
-                try { s.setKeepOpenOnPeerEof(False); } catch () {}
+                s.setKeepOpenOnPeerEof(prev_keep_open);
             }
             part = s.recvBinary(size, timeout_ms);
             if (part.size() != size) {
@@ -12084,16 +12090,22 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
             http_whole_body_read = True;
             on_exit http_whole_body_read = old_whole;
             # keep the socket open on clean peer read-EOF for raw Socket callers (Http1HandlerSocket manages this
-            # itself in runBodyRead() and refuses setKeepOpenOnPeerEof(); qore#10277)
+            # itself in runBodyRead() and refuses setKeepOpenOnPeerEof() with HTTP-HANDLER-SOCKET-ERROR; qore#10277)
+            bool prev_keep_open = False;
             bool own_keep_open = False;
             try {
-                s.setKeepOpenOnPeerEof(True);
-                own_keep_open = True;
-            } catch () {
-                # Http1HandlerSocket or mock socket without keep-open opt-in
+                prev_keep_open = s.getKeepOpenOnPeerEof();
+                if (!prev_keep_open) {
+                    s.setKeepOpenOnPeerEof(True);
+                    own_keep_open = True;
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err != "HTTP-HANDLER-SOCKET-ERROR") {
+                    rethrow;
+                }
             }
             on_exit if (own_keep_open) {
-                try { s.setKeepOpenOnPeerEof(False); } catch () {}
+                s.setKeepOpenOnPeerEof(prev_keep_open);
             }
             try {
                 # a wait without data is not longer than the time for a part
