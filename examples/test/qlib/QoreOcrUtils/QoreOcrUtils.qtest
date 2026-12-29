@@ -97,7 +97,7 @@ public class QoreOcrUtilsTest inherits QUnit::Test {
         # Should construct without error (no connection until extractText)
         OcrEngine engine(<OcrConfig>{
             "mode": "http",
-            "url": "http://localhost:1",
+            "url": "http://127.0.0.1:1",
         });
         assertEq("OcrEngine", engine.className());
         # an HTTP service has no pages
@@ -155,7 +155,7 @@ public class QoreOcrUtilsTest inherits QUnit::Test {
 
     #! An engine that needs no language data: its service cannot be reached
     private DocumentOcrEngine makeHttpEngine(hash<auto> options = {}) {
-        return new DocumentOcrEngine(cast<hash<DocumentOcrConfig>>({"ocr_mode": "http", "ocr_url": "http://localhost:1"}
+        return new DocumentOcrEngine(cast<hash<DocumentOcrConfig>>({"ocr_mode": "http", "ocr_url": "http://127.0.0.1:1"}
             + options));
     }
 
@@ -176,7 +176,7 @@ public class QoreOcrUtilsTest inherits QUnit::Test {
             foreach int value in (i.value) {
                 assertThrows("OCR-CONFIG-ERROR", i.key + " must be from 1", \makeHttpEngine(), {i.key: value});
                 assertThrows("OCR-CONFIG-ERROR", i.key + " must be from 1", sub () {
-                    new PdfOcrEngine(cast<hash<PdfOcrConfig>>({"ocr_mode": "http", "ocr_url": "http://localhost:1",
+                    new PdfOcrEngine(cast<hash<PdfOcrConfig>>({"ocr_mode": "http", "ocr_url": "http://127.0.0.1:1",
                         i.key: value}));
                 });
             }

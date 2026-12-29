@@ -29,8 +29,8 @@ only to the async I/O controller or kept in a private member, and a new one fail
 modules a dynamic call of a static method (call_static_method(), call_static_method_args(),
 Program::callStaticMethod()) and a class lookup by a name that is not a string literal (Class::forName()) fail, as a
 name built at run time (for example by concatenation) is not visible to the check; only the calls of
-SandboxManager::createTrustedBuildCall() and createSystemThreadCall() by string literals pass (LITERAL_CALLS).  Comments
-are not code and are
+SandboxManager::createTrustedBuildCall(), createSystemThreadCall() and createSystemPolicyCall() by string literals pass
+(LITERAL_CALLS): each takes a closure, whose code is scanned as well.  Comments are not code and are
 skipped, as are the contents of strings and of regular expression literals; what this test covers is the Qore source
 in qlib (the test suite calls enter() on purpose, to check that its markers never pass).
 qlib/HttpServerUtil.qm, which defines the class, is scanned like any other source: it is not one of
@@ -153,7 +153,8 @@ DYNAMIC_CALL_RE = re.compile(r"\b(call_static_method(?:_args)?|callStaticMethod(
 #! the arguments of a call that names the class and the method with string literals
 LITERAL_NAMES_RE = re.compile(r"""\s*(["'])[^"']*\1\s*,\s*(["'])[^"']*\2\s*[,)]""")
 #! the static methods that a dynamic call can name with string literals: they call no method by a name that they get
-LITERAL_CALLS = {("SandboxManager", "createTrustedBuildCall"), ("SandboxManager", "createSystemThreadCall")}
+LITERAL_CALLS = {("SandboxManager", "createTrustedBuildCall"), ("SandboxManager", "createSystemThreadCall"),
+    ("SandboxManager", "createSystemPolicyCall")}
 #! a class lookup by name; its argument must be a string literal
 FOR_NAME_RE = re.compile(r"\bforName\s*\(\s*(\S)")
 
@@ -687,7 +688,7 @@ class ServerFrameMarkerSitesTest(unittest.TestCase):
             self.assertIn("dynamic call of a static method", problems[0])
 
     def test_a_static_call_by_literals_passes(self):
-        for name in ("createTrustedBuildCall", "createSystemThreadCall"):
+        for name in ("createTrustedBuildCall", "createSystemThreadCall", "createSystemPolicyCall"):
             self.assertEqual([], check_sources(expected_sources(
                 "        call_static_method(\"SandboxManager\", \"%s\", c);\n" % name)), name)
 

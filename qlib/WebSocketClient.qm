@@ -6338,7 +6338,7 @@ ws.setEventQueue();
             closer();
         } catch (hash<ExceptionInfo> ex) {
             # without the description, which can name the server
-            logError("error closing the connection manager of a connection: %s", ex.err);
+            logError("error closing the connection manager of a connection: %s", log_get_masked_exception_code(ex));
         }
     }
 

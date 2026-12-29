@@ -248,9 +248,9 @@ class ActionSensitiveFieldsBase inherits QUnit::Test {
     }
 
     #! adds a case if it is in the part that this test runs: each case is in one part, and each part is a test
-    private addPartCase(int case_part, string name, code call) {
+    private addPartCase(int case_part, string name, code call, *softlist<auto> args) {
         if (case_part == part) {
-            addTestCase(name, call);
+            addTestCase(name, call, args);
         }
     }
 
