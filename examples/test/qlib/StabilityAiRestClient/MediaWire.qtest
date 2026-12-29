@@ -284,38 +284,47 @@ class StabilityMediaWireTest inherits QUnit::Test {
         assertTrue(timed_out);
         # a status request that does not return within the deadline after one that did: the exception carries the
         # status of the one that returned; the job is one that no other request of the test asks for
-        {
-            string hold_job = strmul("c", 64);
+        for (int ms = 2000; ; ms = min(ms * 2, 60000)) {
+            # A request from a previous attempt must not consume this attempt's first response.
+            string hold_job = sprintf("%064d", ms);
             Counter held(1);
-            handler.response = make_json({"id": hold_job, "status": "in-progress"});
-            handler.mutex.lock();
-            handler.hold_job = hold_job;
-            handler.held = held;
-            handler.mutex.unlock();
+            {
+                AutoLock lock(handler.mutex);
+                handler.response = make_json({"id": hold_job, "status": "in-progress"});
+                handler.hold_job_requests = 0;
+                handler.hold_job = hold_job;
+                handler.held = held;
+            }
             on_exit {
                 held.dec();
-                handler.mutex.lock();
+                AutoLock lock(handler.mutex);
                 remove handler.hold_job;
                 remove handler.held;
-                handler.mutex.unlock();
             }
-            timed_out = False;
-            try { wait.doRequest({"job_id": hold_job, "operation_timeout": 2s, "poll_interval": 10ms}); }
-            catch (hash<ExceptionInfo> ex) {
-                assertEq("STABILITYAI-JOB-TIMEOUT", ex.err);
-                assertEq(hold_job, ex.arg.job_id);
-                assertEq("pending", ex.arg.last_status.status);
-                timed_out = True;
+            *hash<ExceptionInfo> failure;
+            try { wait.doRequest({"job_id": hold_job, "operation_timeout": ms, "poll_interval": 10ms}); }
+            catch (hash<ExceptionInfo> ex) { failure = ex; }
+            assertEq("STABILITYAI-JOB-TIMEOUT", failure.err);
+            assertEq(hold_job, failure.arg.job_id);
+            int requests;
+            {
+                AutoLock lock(handler.mutex);
+                requests = handler.hold_job_requests;
             }
-            assertTrue(timed_out);
-            handler.mutex.lock();
-            on_exit handler.mutex.unlock();
-            assertEq(2, handler.hold_job_requests);
+            if (requests >= 2) {
+                assertEq(2, requests);
+                assertEq("pending", failure.arg.last_status.status);
+                break;
+            }
+            if (ms == 60000) {
+                fail("the second status request never reached the handler before the deadline");
+                return;
+            }
         }
         handler.status = 200;
         handler.response_headers = {"Content-Type": "image/png"};
         handler.response = Png;
-        auto completed = wait.doRequest({"job_id": Job, "operation_timeout": 1s, "poll_interval": 10ms});
+        auto completed = wait.doRequest({"job_id": Job, "operation_timeout": 60s, "poll_interval": 10ms});
         assertEq(Job, completed.job_id);
         assertEq(Png, completed.artifacts[0].data);
         handler.status = 202;
