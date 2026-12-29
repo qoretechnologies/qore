@@ -695,8 +695,8 @@ class ColumnarExpressionFilterTest inherits QUnit::Test {
     }
 
     #! A comparison finds the same records, or raises the same error, however its constant is written
-    /** A constant in a hash with the key "value" is compared after all other kinds of conditions have been ruled out; a
-        constant without it is compared at once
+    /** A constant written as the expression "value" is compared after all other kinds of conditions have been ruled
+        out; the constant itself is compared at once
     */
     constantTypeFilters() {
         hash<auto> columns = {
@@ -721,7 +721,8 @@ class ColumnarExpressionFilterTest inherits QUnit::Test {
                     foreach bool field_first in ((True, False)) {
                         hash<DataProviderExpression> plain = <DataProviderExpression>{"exp": op,
                             "args": field_first ? (ref, constant) : (constant, ref)};
-                        auto written = {"value": constant};
+                        hash<DataProviderExpression> written = <DataProviderExpression>{"exp": DP_EXPR_VALUE,
+                            "args": (constant,)};
                         hash<DataProviderExpression> other = <DataProviderExpression>{"exp": op,
                             "args": field_first ? (ref, written) : (written, ref)};
                         string label = sprintf("%s %s %y, field first: %y", field, op, constant, field_first);
