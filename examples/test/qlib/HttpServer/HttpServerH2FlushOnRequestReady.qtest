@@ -49,6 +49,8 @@ class HttpServerH2FlushOnRequestReadyTest inherits QUnit::Test {
             \testProtocolErrorDuringFlushResumesCleanly());
         addTestCase("peer close during flush is surfaced when main op resumes without hanging",
             \testPeerCloseDuringFlushResumesCleanly());
+        addTestCase("Socket::startPollSendHttp2Response drains WINDOW_UPDATEs with small SO_RCVBUF",
+            \testSendResponsePollOpDrainsInputWithSmallRecvBuffer());
         addTestCase("abort() by trusted code stops pending flush op",
             \testAbortByTrustedCodeStopsFlush());
         addTestCase("abort() by sandboxed code stops pending flush op",
@@ -375,6 +377,81 @@ class HttpServerH2FlushOnRequestReadyTest inherits QUnit::Test {
         assertTrue(exists r_end.ex || ctx.h2op.isClosed() || ctx.h2op.hasError(),
             sprintf("h2op terminated cleanly on resume after peer close during flush (ex=%y closed=%y hasError=%y)",
                 r_end.ex, ctx.h2op.isClosed(), ctx.h2op.hasError()));
+    }
+
+    testSendResponsePollOpDrainsInputWithSmallRecvBuffer() {
+        Socket listener();
+        on_exit try { listener.close(); } catch () {}
+        listener.setCertificate(new SSLCertificate(TestCertificates::CertPem));
+        listener.setPrivateKey(new SSLPrivateKey(TestCertificates::KeyPem));
+        listener.setAlpnProtocols(("h2",));
+        listener.bind("127.0.0.1:0");
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            call_function("dbg_socket_set_rcvbuf", listener, 16384);
+        }
+        listener.listen();
+        int port = listener.getSocketInfo().port;
+
+        Queue accepted_q();
+        background sub () {
+            try {
+                Socket s = listener.acceptSSL(15s);
+                if (Option::HAVE_LIBRARY_DEBUGGING) {
+                    call_function("dbg_socket_set_rcvbuf", s, 16384);
+                }
+                accepted_q.push({"sock": s});
+            } catch (hash<ExceptionInfo> ex) {
+                accepted_q.push({"ex": ex});
+            }
+        }();
+
+        RawHttp2Client c(port);
+        on_exit try { c.close(); } catch () {}
+        hash<auto> acc = accepted_q.get(15s);
+        assertNothing(acc.ex, sprintf("server accepted TLS HTTP/2 connection (ex=%y)", acc.ex));
+        Socket srv_sock = acc.sock;
+        AsyncSocketIo::AsyncSocketIoController ctl = AsyncSocketIo::getGlobalAsyncIoController();
+        on_exit {
+            try { ctl.cancel(srv_sock); } catch () {}
+            try { srv_sock.close(); } catch () {}
+        }
+
+        HttpServerAsyncIo::Http2PollOperation h2op(srv_sock, True);
+        Queue<hash<SocketPollResultInfo>> res_q();
+        ctl.submit(<SocketPollOperationInfo>{
+            "sock": srv_sock,
+            "spop": h2op,
+            "owner": "h2-send-resp-9967",
+            "resultQueue": res_q,
+            "to": 30s,
+        });
+
+        int s1 = c.get("/big-send-op");
+        hash<SocketPollResultInfo> r_req1 = res_q.get(15s);
+        assertNothing(r_req1.ex, sprintf("stream 1 request received (ex=%y)", r_req1.ex));
+        assertEq(s1, h2op.getOutput().stream_id, "received stream 1 request");
+
+        # Drive SocketHttp2SendResponsePollOperation directly while no reader is active on srv_sock.
+        # With 16 KiB SO_RCVBUF, unread client WINDOW_UPDATE frames stall TCP writes unless
+        # SocketHttp2SendResponsePollOperation drains incoming frames via http2_flush_with_input() (qore#9967).
+        AbstractPollOperation<auto> send_op = srv_sock.startPollSendHttp2Response(s1, 200,
+            {"content-type": "application/octet-stream"}, big_body);
+        Queue<hash<SocketPollResultInfo>> send_q();
+        ctl.submit(<SocketPollOperationInfo>{
+            "sock": srv_sock,
+            "spop": send_op,
+            "owner": "h2-send-resp-9967",
+            "resultQueue": send_q,
+            "to": 180s,
+        });
+
+        hash<RawHttp2StreamResult> r1 = c.readStream(s1, 10s);
+        assertEq(BodySize, r1.data_bytes,
+            "SocketHttp2SendResponsePollOperation delivered full 64 MB body with small SO_RCVBUF");
+        assertTrue(r1.ended, "stream 1 ended cleanly");
+        assertNothing(r1.reset_code, "stream 1 was not reset");
+        hash<SocketPollResultInfo> r_send = send_q.get(30s);
+        assertNothing(r_send.ex, sprintf("send_op completed without error (ex=%y)", r_send.ex));
     }
 
     testAbortByTrustedCodeStopsFlush() {
