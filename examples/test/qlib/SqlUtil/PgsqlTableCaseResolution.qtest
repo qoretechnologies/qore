@@ -167,6 +167,9 @@ public class PgsqlTableCaseResolutionTest inherits QUnit::Test {
         addTestCase("statement directly after rollback() without checkExistence()", \directAfterRollbackTest());
         addTestCase("create non-foldable names: My Table, User, and foldable Ledger", \createNonFoldableNamesTest());
         addTestCase("rename to uppercase name does not jump to existing mixed-case table", \renameNoJumpTest());
+        addTestCase("program-described table survives rollback(), drop(), and dropCommit()",
+            \programDescribedRollbackDropTest());
+        addTestCase("refused rename preserves exact catalog name state", \refusedRenamePreservesStateTest());
         addTestCase("sequences, views, indexes, and foreign keys", \otherObjectsTest());
         set_return_value(main());
     }
@@ -734,5 +737,95 @@ public class PgsqlTableCaseResolutionTest inherits QUnit::Test {
         d.commit();
         assertEq(1, d.selectRow('select count(*) as c from foo').c, "row inserted into foo");
         assertEq(0, d.selectRow('select count(*) as c from "Foo"').c, '"Foo" untouched');
+    }
+
+    #! Round 3 Blocker 1: program-described table keeps columns across rollback(), drop(), and dropCommit()
+    programDescribedRollbackDropTest() {
+        Datasource d = getDs();
+        const hash<auto> D = {"columns": {"id": {"native_type": "integer", "notnull": True}}};
+
+        foreach hash<auto> row in ((
+            {"name": "Ledger", "rel": "ledger", "drop": 'drop table if exists ledger cascade'},
+            {"name": "plain", "rel": "plain", "drop": 'drop table if exists plain cascade'},
+            {"name": '"Ledger"', "rel": "Ledger", "drop": 'drop table if exists "Ledger" cascade'},
+        )) {
+            on_exit cleanupTables(d, (row.drop,));
+
+            # (a) rollback() before create() must keep program-supplied columns
+            {
+                Table tb(d, D, row.name);
+                tb.rollback();
+                tb.create();
+                d.commit();
+                Table check_t(d, row.name);
+                assertTrue(check_t.describe().hasKey("id"),
+                    sprintf("%s: rollback() + create() created column id", row.name));
+                d.execRaw(row.drop);
+                d.commit();
+            }
+
+            # (b) drop() + getCreateSql() and dropCommit() + create() must keep program-supplied columns
+            {
+                Table tb(d, D, row.name);
+                tb.create();
+                d.commit();
+                tb.drop();
+                d.commit();
+                list<auto> sql = tb.getCreateSql();
+                assertTrue(sql.size() > 0, sprintf("%s: getCreateSql() after drop() returns DDL", row.name));
+                assertRegex("\\bid\\b", sql[0], sprintf("%s: getCreateSql() after drop() includes column id", row.name));
+
+                tb.create();
+                d.commit();
+                tb.dropCommit();
+                tb.create();
+                d.commit();
+                Table check_t(d, row.name);
+                assertTrue(check_t.describe().hasKey("id"),
+                    sprintf("%s: dropCommit() + create() recreated column id", row.name));
+            }
+        }
+    }
+
+    #! Round 3 Blocker 2: refused rename restores original/resolved catalog name state without folding
+    refusedRenamePreservesStateTest() {
+        Datasource d = getDs();
+        on_exit cleanupTables(d, (
+            'drop table if exists "Ledger" cascade',
+            'drop table if exists ledger cascade',
+            'drop table if exists moved cascade',
+        ));
+        d.execRaw('create table "Ledger" (id integer primary key, v text)');
+        d.execRaw('create table ledger (id integer primary key, v text)');
+        d.commit();
+
+        Table l(d, "Ledger");
+        l.describe();
+        assertEq(run_schema + '."Ledger"', l.getSqlName(), 'described "Ledger" resolves to public."Ledger"');
+
+        RejectingTables cache();
+        assertThrows("CACHE-REFUSED", sub () {
+            l.rename("moved", NOTHING, cache);
+        });
+        # execSql() committed the ALTER TABLE before table_cache.tableRenamed() threw; restore the DB table name
+        # so we can verify l still targets "Ledger" (not folded ledger) on checkExistence() and insert()
+        d.execRaw('alter table moved rename to "Ledger"');
+        d.commit();
+
+        assertEq(run_schema + '."Ledger"', l.getSqlName(), 'getSqlName() stays on "Ledger" after refused rename');
+        assertTrue(l.checkExistence(), 'checkExistence() succeeds on "Ledger"');
+        assertEq(run_schema + '."Ledger"', l.getSqlName(), 'getSqlName() stays on "Ledger" after checkExistence()');
+        l.insert({"id": 77, "v": "after-refused-rename"});
+        d.commit();
+        assertEq(1, d.selectRow('select count(*) as c from "Ledger" where id = 77').c,
+            'insert after refused rename lands in "Ledger"');
+        assertEq(0, d.selectRow('select count(*) as c from ledger').c,
+            'lowercase ledger untouched after refused rename');
+    }
+}
+
+class RejectingTables inherits Tables {
+    bool tableRenamed(string old_name, string new_name, string old_sql_name) {
+        throw "CACHE-REFUSED", sprintf("refusing rename %s -> %s", old_name, new_name);
     }
 }

@@ -8371,36 +8371,21 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
     }
 
     #! Rolls back the transaction and marks catalog name resolution open (qore#10432)
-    /** For unquoted foldable mixed-case names, clears cached column metadata too so that a subsequent statement
-        directly after rollback() (without checkExistence() or describe()) re-resolves against the catalog.
-    */
     rollback() {
         AbstractTable::rollback();
-        if (hasFoldableUpper()) {
-            clear();
-        } else {
-            resetResolvedName();
-        }
+        resetResolvedName();
     }
 
     #! Drops the table and marks catalog name resolution open (qore#10432)
     drop(*hash<auto> opt) {
         AbstractTable::drop(opt);
-        if (hasFoldableUpper()) {
-            clear();
-        } else {
-            resetResolvedName();
-        }
+        resetResolvedName();
     }
 
     #! Drops and commits the table and marks catalog name resolution open (qore#10432)
     dropCommit(*hash<auto> opt) {
         AbstractTable::dropCommit(opt);
-        if (hasFoldableUpper()) {
-            clear();
-        } else {
-            resetResolvedName();
-        }
+        resetResolvedName();
     }
 
     #! Updates original/resolved catalog name state whenever AbstractTable renames this table (qore#10432)
@@ -8416,6 +8401,26 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
             ? exact : pgsql_fold_ascii_lower(exact);
         name = name_is_quoted ? orig_name : relname;
         name_resolved = True;
+    }
+
+    #! Captures original/resolved catalog name state before an in-memory rename (qore#10432)
+    private hash<auto> saveTableNameState() {
+        return {
+            "name": name,
+            "orig_name": orig_name,
+            "name_is_quoted": name_is_quoted,
+            "relname": relname,
+            "name_resolved": name_resolved,
+        };
+    }
+
+    #! Restores original/resolved catalog name state if a rename fails (qore#10432)
+    private restoreTableNameState(hash<auto> state) {
+        name = state.name;
+        orig_name = state.orig_name;
+        name_is_quoted = state.name_is_quoted;
+        relname = state.relname;
+        name_resolved = state.name_resolved;
     }
 
     #! copies the object with a fresh state mutex (qore#9364)
@@ -12873,8 +12878,10 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
         delete datasource_tz;
     }
 
-    private final prepareCatalogNameForTruncate() {
-        ensureCatalogNameResolved();
+    private final prepareCatalogName() {
+        if (!name_resolved && hasFoldableUpper()) {
+            ensureCatalogNameResolved();
+        }
     }
 
     private softlist getDropSqlImpl(*hash<auto> opt) {

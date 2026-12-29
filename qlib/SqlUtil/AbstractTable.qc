@@ -2004,6 +2004,16 @@ table.rename("new_name");
         name = new_name;
     }
 
+    #! Captures table name state before an in-memory rename so doRenameIntern() can restore it on error (qore#10432)
+    private hash<auto> saveTableNameState() {
+        return {"name": name};
+    }
+
+    #! Restores table name state captured by saveTableNameState() if a rename fails (qore#10432)
+    private restoreTableNameState(hash<auto> state) {
+        name = state.name;
+    }
+
     # renames the object without the database; private:internal: it is not part of the drivers' contract, and a subclass
     # that code declared itself (also code without a sandbox that may not access a database) does not call it on an
     # object that it was lent (qore#8947)
@@ -2016,8 +2026,9 @@ table.rename("new_name");
         # table its new name and its new SQL name; the old name is restored if the cache refuses the rename
         string old_name = name;
         string old_sql_name = getSqlName();
+        hash<auto> old_state = saveTableNameState();
         onTableRenamed(new_name);
-        on_error onTableRenamed(old_name);
+        on_error restoreTableNameState(old_state);
         table_cache.tableRenamed(old_name, new_name, old_sql_name);
     }
 
@@ -5547,6 +5558,8 @@ table.insert(row);
             on_exit l.unlock();
 
             getColumnsUnlocked();
+        } else {
+            prepareCatalogName();
         }
         foreach string k in (keys row) {
             if (!columns.hasKey(k))
@@ -5913,6 +5926,8 @@ string sql = target.getInsertFromSelectSql(("id", "name"), source,
             on_exit l.unlock();
 
             getColumnsUnlocked();
+        } else {
+            prepareCatalogName();
         }
 
         if (!cols) {
@@ -7763,6 +7778,7 @@ int cnt = table.rowCount();
         @see emptyData()
     */
     softint rowCount() {
+        prepareCatalogName();
         return ds.selectRow("select count(1) cnt from %s", getSqlName()).cnt;
     }
 
@@ -8502,6 +8518,8 @@ string sql = table.getSelectSql(sh, \args);
             l.lock();
             on_exit l.unlock();
             getColumnsUnlocked();
+        } else {
+            prepareCatalogName();
         }
 
         # issue #3544: a recursive query selects from its common table expression
@@ -10766,6 +10784,8 @@ string sql = table.getSelectSql(sh, \args);
             l.lock();
             on_exit l.unlock();
             getColumnsUnlocked();
+        } else {
+            prepareCatalogName();
         }
         if (cond instanceof hash<DataProviderExpression>) {
             return getWhereExpressionConditionIntern(\info, cast<hash<DataProviderExpression>>(cond), cprefix);
@@ -11533,6 +11553,7 @@ int dcnt = table.delDpql('@status == "inactive"');
 
     private int delIntern(*hash<auto> cond, *reference<string> sql, *hash<auto> opt, *reference<softlist<auto>> args) {
         validateDataOptionsIntern("delete", \opt);
+        prepareCatalogName();
         # make query
         sql = sprintf("delete from %s", getSqlName());
         if (cond) {
@@ -11957,6 +11978,7 @@ int ucnt = table.updateDpql({"counter": "@counter + 1"}, '@status == "active"');
             throw "UPDATE-ERROR", sprintf("%s: the set hash is empty", getDesc());
         }
 
+        prepareCatalogName();
         # make query
         string sql = sprintf("update %s set ", getSqlName());
 
@@ -12397,6 +12419,8 @@ int ucnt = table.updateDpql({"counter": "@counter + 1"}, '@status == "active"');
             l.lock();
             on_exit l.unlock();
             getColumnsUnlocked();
+        } else {
+            prepareCatalogName();
         }
         if (!primaryKey) {
             getPrimaryKeyIntern();
@@ -12498,6 +12522,7 @@ int ucnt = table.updateDpql({"counter": "@counter + 1"}, '@status == "active"');
         }
 
         # make sql
+        prepareCatalogName();
         string sql = sprintf("update %s set ", getSqlName());
         sql += foldl $1 + ", " + $2, (map getColumnSqlName($1) + " = " + getColumnValuePlaceholder($1), updc);
         sql += " where ";
@@ -14386,6 +14411,8 @@ bool has_id = table.hasColumn("id");
             l.lock();
             on_exit l.unlock();
             getColumnsUnlocked();
+        } else {
+            prepareCatalogName();
         }
         return columns;
     }
@@ -18644,12 +18671,12 @@ on_exit printf("SQL> %s\n", sql);
             getDesc(), ds.getDriverName());
     }
 
-    #! Hook called before getTruncateSqlImpl() builds SQL with getSqlName()
-    private prepareCatalogNameForTruncate() {
+    #! Hook called before SQL generation uses getSqlName() when metadata is already cached (qore#10432)
+    private prepareCatalogName() {
     }
 
     private string getTruncateSqlImpl() {
-        prepareCatalogNameForTruncate();
+        prepareCatalogName();
         return sprintf("truncate table %s", getSqlName());
     }
 
