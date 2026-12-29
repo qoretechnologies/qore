@@ -58,6 +58,7 @@
 #include "qore/intern/qore_aot_deps.h"
 
 class AbstractStatement;
+struct QoreAOTContext;
 
 // Phase 4 slice 11e: strip `%include` lines from a source buffer.
 // In batch-compile mode every target file is listed explicitly on
@@ -1514,6 +1515,9 @@ DLLLOCAL QoreProgram* qore_aot_get_module_pgm(const char* name);
     Returns 0 on success and -1 on error.
  */
 DLLLOCAL int qore_aot_initialize_module(const char* name, ExceptionSink& xsink);
+
+//! Reports a resolved module owner during member emission or isolated preload when tracing is enabled.
+DLLLOCAL void qore_aot_trace_member_owner(const char* module, const char* kind, const char* source = nullptr);
 
 //! Encodes a class reference for AOT metadata.
 /** Module-originated classes include the owning module name so runtime

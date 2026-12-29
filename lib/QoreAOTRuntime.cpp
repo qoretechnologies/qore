@@ -1277,11 +1277,19 @@ static const FunctionEntry* resolveAOTFunctionEntryForSlot(QoreProgram* pgm, con
 }
 
 const FunctionEntry* qore_aot_resolve_function_entry_for_slot(QoreProgram* pgm, const char* name) {
-    return resolveAOTFunctionEntryForSlot(pgm, name, false);
+    const FunctionEntry* fe = resolveAOTFunctionEntryForSlot(pgm, name, false);
+    if (fe && fe->getFunction()) {
+        qore_aot_trace_member_owner(fe->getFunction()->getModuleName(), "resolved function slot");
+    }
+    return fe;
 }
 
 const FunctionEntry* qore_aot_resolve_deferred_source_function_entry(QoreProgram* pgm, const char* name) {
-    return resolveAOTFunctionEntryForSlot(pgm, name, true);
+    const FunctionEntry* fe = resolveAOTFunctionEntryForSlot(pgm, name, true);
+    if (fe && fe->getFunction()) {
+        qore_aot_trace_member_owner(fe->getFunction()->getModuleName(), "resolved function slot");
+    }
+    return fe;
 }
 
 QoreValue qore_aot_make_deferred_function_call(QoreProgram* pgm, const char* name, QoreParseListNode* args) {
@@ -2472,6 +2480,7 @@ const QoreClass* qore_aot_resolve_class_ref(QoreProgram* pgm,
         cache_key.append(class_ref);
         auto i = cache->classes.find(cache_key);
         if (i != cache->classes.end()) {
+            qore_aot_trace_member_owner(i->second->getModuleName(), "resolved class slot");
             return i->second;
         }
     }
@@ -2506,6 +2515,9 @@ const QoreClass* qore_aot_resolve_class_ref(QoreProgram* pgm,
     }
     if (qc && cache && cache->pgm == pgm) {
         cache->classes.emplace(std::move(cache_key), qc);
+    }
+    if (qc) {
+        qore_aot_trace_member_owner(qc->getModuleName(), "resolved class slot");
     }
     return qc;
 }

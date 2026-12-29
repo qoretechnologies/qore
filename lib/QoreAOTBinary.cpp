@@ -1559,6 +1559,7 @@ static void qore_aot_bind_default_function_call_variant(FunctionCallNode* fcn, c
     // qore_aot_bind_constructor_variant())
     bool content_dependent = false;
     const QoreFunction* func = fe->getFunction();
+    qore_aot_trace_member_owner(func->getModuleName(), "function default");
     const AbstractQoreFunctionVariant* variant = func->runtimeFindVariant(&xsink, nullptr, false, nullptr, nullptr,
         nullptr, nullptr, &content_dependent);
     if (xsink) {
@@ -3361,6 +3362,7 @@ static std::string getAOTSerializableTypePath(const QoreTypeInfo* ti, bool no_na
     if (const TypedHashDecl* hd = QoreTypeInfo::getTypedHash(ti)) {
         bool or_nothing = aotSerializableTypePathIsOrNothing(ti);
         const typed_hash_decl_private* hp = typed_hash_decl_private::get(*hd);
+        qore_aot_trace_member_owner(hp->getModuleName(), "hash signature");
         std::string rv = or_nothing ? "*hash<" : "hash<";
         if (hp->isParameterizedHashDecl()) {
             const TypedHashDecl* base = hp->getParameterizedBase();
@@ -6727,6 +6729,7 @@ const QoreTypeInfo* QoreAOTTypeResolver::resolveHashDeclType(const char* path) {
             }
             type_args.push_back(arg);
         }
+        qore_aot_trace_member_owner(hp->getModuleName(), "parameterized hash type");
         return hp->getParameterizedTypeInfo(type_args, or_nothing);
     }
 
@@ -6740,6 +6743,7 @@ const QoreTypeInfo* QoreAOTTypeResolver::resolveHashDeclType(const char* path) {
         if (typed_hash_decl_private::get(*thd)->hasTypeParams()) {
             return nullptr;
         }
+        qore_aot_trace_member_owner(typed_hash_decl_private::get(*thd)->getModuleName(), "hash type");
         return thd->getTypeInfo(or_nothing);
     }
     return nullptr;
@@ -12500,6 +12504,7 @@ static bool writeClassesSection(QoreAOTBinaryWriter& writer, const AOTSerializeS
                 // base class path: where the class is, not the path that a builtin class was given (qore#8648)
                 if (bcn->sclass) {
                     const qore_class_private* bp = qore_class_private::get(*bcn->sclass);
+                    qore_aot_trace_member_owner(bp->getModuleName(), "base");
                     std::string base_path = qoreAOTClassLocationPath(state, *bp);
 #ifdef DEBUG
                     qoreAOTTestRewriteClassPath(base_path);
@@ -19542,6 +19547,9 @@ bool QoreAOTBinaryDeserializer::resolveClassBases(std::string& error) {
 
         for (auto& pbc : pending_bases[idx]) {
             const QoreClass* base = resolveClassRefForSession(pbc.base_path.c_str());
+            if (base) {
+                qore_aot_trace_member_owner(base->getModuleName(), "base");
+            }
             // a path that names a namespace or another class does not name the class that it was resolved to
             // (qore#8648); the lookup in the Program already skips such a class, while the lookup in the classes of
             // the images loaded together (the script objects of an executable) returns one for an image whose class

@@ -2448,6 +2448,9 @@ int FunctionCallNode::parseInitFinalizedCall(QoreValue& val, QoreParseContext& p
     assert(!parse_context.typeInfo);
     assert(fe);
     QoreFunction* func = fe->getFunction();
+    if (loc && func) {
+        qore_aot_trace_member_owner(func->getModuleName(), "function call", loc->getFile());
+    }
     // a function call binds named arguments at run time when the variants that could be selected name their
     // parameters differently (see FunctionCallNode::evalImpl())
     allow_runtime_arg_names = true;

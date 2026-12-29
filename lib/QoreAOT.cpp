@@ -263,6 +263,29 @@ static thread_local QoreAOTSourceDependencyMap* aot_dep_map = nullptr;
 static thread_local QoreAOTBodyContractDependencyMap*
     aot_body_contract_dep_sink = nullptr;
 static thread_local const char* aot_dep_consumer_file = nullptr;
+static thread_local const char* aot_trace_member_source = nullptr;
+static thread_local bool aot_trace_member_read = false;
+
+static bool aotTraceMemberOwners() {
+    static constinit QoreEnvFlag trace_env("QORE_AOT_TRACE_MEMBER_OWNERS");
+    return trace_env.get();
+}
+
+namespace {
+struct AOTMemberTraceScope {
+    const char* old_source = aot_trace_member_source;
+    bool old_read = aot_trace_member_read;
+    explicit AOTMemberTraceScope(const char* source = nullptr) {
+        aot_trace_member_source = source;
+        aot_trace_member_read = !source;
+    }
+    ~AOTMemberTraceScope() {
+        aot_trace_member_source = old_source;
+        aot_trace_member_read = old_read;
+    }
+};
+}
+
 static thread_local bool aot_source_parse_active = false;
 // Records imports for expressions that resolve against another source already
 // parsed in the same batch.  This is deliberately separate from
@@ -647,6 +670,7 @@ void qore_aot_record_resolved_source_parse_class_import(QoreProgram* pgm,
         return;
     }
 
+    qore_aot_trace_member_owner(resolved_class->getModuleName(), "resolved class", loc->getFile());
     const QoreProgramLocation* provider_loc = qore_class_private::get(*resolved_class)->loc;
     const char* consumer_file = loc->getFile();
     const char* provider_file = provider_loc ? provider_loc->getFile() : nullptr;
@@ -682,6 +706,7 @@ void qore_aot_record_folded_constant_import(const QoreProgramLocation* consumer_
     }
     QoreProgram* pgm = getProgram();
     const char* consumer_file = consumer_loc->getFile();
+    qore_aot_trace_member_owner(ce->getModuleName(), "folded constant", consumer_file);
     const char* provider_file = ce->getLocation() ? ce->getLocation()->getFile() : nullptr;
     if (!pgm || !consumer_file || !*consumer_file || *consumer_file == '<' || !provider_file || !*provider_file
             || *provider_file == '<' || !strcmp(consumer_file, provider_file)) {
@@ -1086,6 +1111,7 @@ std::string qore_aot_encode_class_ref(const QoreClass* qc, bool pseudo) {
         return path;
     }
 
+    qore_aot_trace_member_owner(module, "class reference");
     std::string rv(AOT_CLASS_REF_MODULE_PREFIX);
     rv += module;
     rv += '\n';
@@ -1626,6 +1652,26 @@ static void collectEmbeddedUserModules(std::unordered_set<std::string>& local_mo
 // `.qoa` archives are written by LLVM's archive writer (see createStaticArchive())
 #include <llvm/Object/ArchiveWriter.h>
 #include <llvm/Support/Path.h>
+#include <llvm/Support/JSON.h>
+#include <llvm/Support/FormatVariadic.h>
+
+static void aotReportMemberOwner(const char* event, const char* module, const char* kind,
+        const char* source, const char* object = "") {
+    llvm::json::Object row{{"event", event}, {"module", module}, {"kind", kind},
+        {"source", source ? source : ""}, {"object", object}};
+    std::string line = llvm::formatv("{0}", llvm::json::Value(std::move(row))).str();
+    fprintf(stderr, "qcc-owner %s\n", line.c_str());
+}
+
+void qore_aot_trace_member_owner(const char* module, const char* kind, const char* source) {
+    if (!module || !*module || (!source && !aot_trace_member_source && !aot_trace_member_read)
+            || !aotTraceMemberOwners()) {
+        return;
+    }
+    aotReportMemberOwner(aot_trace_member_read ? "read" : "use", module, kind,
+        source ? source : aot_trace_member_source);
+}
+
 // Phase 4 slice 10: llvm::object::ObjectFile for reading fragment
 // metadata out of `.qo` ELF symbol tables at compile time (`-L<dir>`
 // preload path).
@@ -32467,6 +32513,10 @@ static bool emitScriptQoFromParsedProgram(QoreProgram* qpgm,
         const AOTStatementLocIndex* shared_statement_locs = nullptr,
         AOTBatchEmitTiming* batch_timing = nullptr,
         const std::function<void(const llvm::Module&)>* after_lowering = nullptr) {
+    AOTMemberTraceScope trace_scope(target_canon.c_str());
+    if (aotTraceMemberOwners()) {
+        aotReportMemberOwner("member", "", "emit", target_canon.c_str(), output_path.c_str());
+    }
     // LLVM target registration is process-wide and not safe to run concurrently; the helper runs it once, so this
     // emit can be invoked from a batch worker-thread pool (compileScriptFilesBatch parallel codegen)
     qore_llvm_initialize_targets();
@@ -33414,6 +33464,9 @@ struct QoreAOTSiblingPreload {
                     continue;
                 }
                 for (const std::string& dep : deps) {
+                    if (aotTraceMemberOwners()) {
+                        aotReportMemberOwner("request", dep.c_str(), "preload", nullptr);
+                    }
                     if (!requested_deps.insert(dep).second) {
                         continue;
                     }
@@ -33834,6 +33887,7 @@ bool QoreAOT::compileScriptFilesBatch(
             &sibling_preload.source_labels);
         AOTParseSourceGuard parse_source_guard(&batch_target_set);
         std::string resolve_error;
+        AOTMemberTraceScope trace_scope;
         if (!sibling_preload.mdes->resolveForSourceParse(resolve_error)) {
             error = "sibling .qo cross-resolution failed: " + resolve_error;
             sibling_preload.addDependencyLoadErrors(error);
@@ -33872,6 +33926,7 @@ bool QoreAOT::compileScriptFilesBatch(
             &sibling_preload.source_labels);
         AOTParseSourceGuard parse_source_guard(&batch_target_set);
         std::string resolve_error;
+        AOTMemberTraceScope trace_scope;
         if (!sibling_preload.mdes->finalizeAfterSourceParse(resolve_error)) {
             error = "sibling .qo finalization failed: " + resolve_error;
             aot_compile_failed_in_preload = true;
@@ -35179,6 +35234,7 @@ bool QoreAOT::compileScriptFile(const char* target_file,
         AOTPreloadedSourceGuard preloaded_source_guard(&sibling_source_labels);
         AOTParseSourceGuard parse_source_guard(&parsed_decl_files_canon);
         std::string resolve_error;
+        AOTMemberTraceScope trace_scope;
         if (!sibling_mdes->resolveForSourceParse(resolve_error)) {
             error = "sibling .qo cross-resolution failed: " + resolve_error;
             sibling_preload.addDependencyLoadErrors(error);
@@ -35221,6 +35277,7 @@ bool QoreAOT::compileScriptFile(const char* target_file,
         AOTPreloadedSourceGuard preloaded_source_guard(&sibling_source_labels);
         AOTParseSourceGuard parse_source_guard(&parsed_decl_files_canon);
         std::string resolve_error;
+        AOTMemberTraceScope trace_scope;
         if (!sibling_mdes->finalizeAfterSourceParse(resolve_error)) {
             error = "sibling .qo finalization failed: " + resolve_error;
             aot_compile_failed_in_preload = true;
