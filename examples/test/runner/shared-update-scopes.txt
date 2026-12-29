@@ -55,6 +55,8 @@ self-derived qlib/Swagger.qm PathComponent::add  # the Regex of a path template 
 self-derived qlib/Swagger.qm SwaggerSchema::getType
 derived-state qlib/Swagger.qm SwaggerSchema::applyCachedType
 derived-state qlib/Swagger.qm SwaggerSchema::undoCachedType
+derived-state qlib/Swagger.qm SwaggerSchema::applyResponseType
+derived-state qlib/Swagger.qm SwaggerSchema::undoResponseType
 caller-input qlib/Swagger.qm SwaggerSchema::getResponseDataType  # the type: a shared document caches the response copy of a shared type only, keyed by its identity; another type takes the per-Program cache
 caller-input qlib/HttpClientIo/HttpClientCreatorProof.qc HttpClientCreatorProofRegistry::issue  # the proof that records itself from its private:internal constructor: stores only the proof's unique hash (a string) and the register's own serial number, no object, code or other value of the caller
 caller-input qlib/HttpClientIo/HttpClientCreatorProof.qc HttpClientCreatorProofRegistry::withdraw  # the proof and its serial number, from the proof's destructor: only removes the record of that hash, and only if it holds that serial number; stores nothing
