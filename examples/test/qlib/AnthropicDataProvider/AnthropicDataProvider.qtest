@@ -1497,6 +1497,19 @@ public class AnthropicDataProviderTest inherits QUnit::Test {
         assertEq(True, AnthropicMessageRequestDataType::Fields.hasKey("output_config"));
         assertEq(True, AnthropicMessageRequestDataType::Fields.hasKey("container"));
 
+        # each request of a batch needs its messages: the form shows them as required
+        AbstractDataProviderType batch_type = DataProviderActionCatalog::getAppActionEx("Anthropic", "create-batch")
+            .options.requests.type;
+        hash<auto> batch_params = {"model": "claude-test", "max_tokens": 10};
+        assertEq("Hi", batch_type.acceptsValue(({
+            "custom_id": "r1",
+            "params": batch_params + {"messages": ({"role": "user", "content": "Hi"},)},
+        },))[0].params.messages[0].content);
+        assertThrows("TYPE-VALUE-ERROR", "MISSING-VALUE-ERROR.*\"messages\"", \batch_type.acceptsValue(),
+            (({"custom_id": "r1", "params": batch_params},),));
+        assertEq(True, cast<ListDataType>(batch_type).getElementType().getFields().params.getType().getFields()
+            .messages.getType().isMandatory());
+
         # verify thinking config has adaptive option
         hash<auto> thinking_field = AnthropicMessageRequestDataType::Fields.thinking;
         assertEq(True, thinking_field instanceof hash);
