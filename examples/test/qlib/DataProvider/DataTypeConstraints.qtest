@@ -12,6 +12,7 @@
 
 public class DataTypeConstraintsTest inherits QUnit::Test {
     constructor() : Test("DataProvider type constraints", "1.0") {
+        addTestCase("decimal limits after float conversion", \floatLimitTest());
         addTestCase("computed float multiples", \floatMultipleTest());
         addTestCase("decimal and large integer multiples", \multipleTest());
         addTestCase("numeric constraints", \numericTest());
@@ -34,6 +35,38 @@ public class DataTypeConstraintsTest inherits QUnit::Test {
         return AbstractDataProviderType::get(name).copyWithConstraints(constraints);
     }
 
+    floatLimitTest() {
+        foreach string kind in (("float", "number", "softnumber")) {
+            foreach auto limit in ((0.1n, 0.1, -0.1n, -0.1, 0.3n, 0.3)) {
+                float v = limit.toFloat();
+                foreach string key in (("minimum", "maximum", "exclusive_minimum", "exclusive_maximum")) {
+                    AbstractDataProviderType t = constrained(kind, <DataTypeConstraintInfo>{key: limit});
+                    if (key == "minimum" || key == "maximum") {
+                        t.acceptsValue(v);
+                    } else {
+                        assertThrows("TYPE-VALUE-ERROR", \t.acceptsValue(), v);
+                    }
+                }
+            }
+        }
+        # These adjacent integers would coincide if converted through a double.
+        foreach string kind in (("number", "softnumber")) {
+            foreach string key in (("minimum", "maximum", "exclusive_minimum", "exclusive_maximum")) {
+                AbstractDataProviderType t = constrained(kind, <DataTypeConstraintInfo>{key: 9007199254740993n});
+                if (key == "minimum" || key == "maximum") {
+                    t.acceptsValue(9007199254740993n);
+                } else {
+                    assertThrows("TYPE-VALUE-ERROR", \t.acceptsValue(), 9007199254740993n);
+                }
+                if (key == "minimum" || key == "exclusive_minimum") {
+                    assertThrows("TYPE-VALUE-ERROR", \t.acceptsValue(), 9007199254740992n);
+                } else {
+                    t.acceptsValue(9007199254740992n);
+                }
+            }
+        }
+    }
+
     floatMultipleTest() {
         float total = 0.0;
         for (int i = 0; i < 100; ++i) {
@@ -44,6 +77,8 @@ public class DataTypeConstraintsTest inherits QUnit::Test {
             many += 0.01;
         }
         assertFalse(AbstractDataProviderType::isMultipleOf(0.1 + 0.2, 0.1n));
+        assertTrue(AbstractDataProviderType::isMultipleOf(0.1 + 0.2, 0.1n, True));
+        assertFalse(AbstractDataProviderType::isMultipleOf(0.35, 0.1n, True));
         foreach string kind in (("float", "number", "softnumber")) {
             AbstractDataProviderType t = constrained(kind, <DataTypeConstraintInfo>{"multiple_of": 0.1n});
             t.acceptsValue(0.1 + 0.2);

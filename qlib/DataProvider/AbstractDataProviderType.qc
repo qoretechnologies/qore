@@ -798,24 +798,24 @@ public class AbstractDataProviderType inherits Qore::Serializable {
     #! Checks a numeric value against the numeric constraints of the type
     private checkNumericConstraints(auto value) {
         # compare decimal values: a float converted directly to a number carries its binary rounding error
-        number n = value.typeCode() == NT_FLOAT ? number(value.toStringRoundTrip()) : number(value);
-        if (exists constraints.minimum && n < constraints.minimum) {
+        number n = decimalOperand(value);
+        if (exists constraints.minimum && n < decimalOperand(constraints.minimum)) {
             throw "TYPE-VALUE-ERROR", sprintf("type %y requires a value of at least %s; got %s", getName(),
                 constraints.minimum.toString(), n.toString());
         }
-        if (exists constraints.maximum && n > constraints.maximum) {
+        if (exists constraints.maximum && n > decimalOperand(constraints.maximum)) {
             throw "TYPE-VALUE-ERROR", sprintf("type %y requires a value of at most %s; got %s", getName(),
                 constraints.maximum.toString(), n.toString());
         }
-        if (exists constraints.exclusive_minimum && n <= constraints.exclusive_minimum) {
+        if (exists constraints.exclusive_minimum && n <= decimalOperand(constraints.exclusive_minimum)) {
             throw "TYPE-VALUE-ERROR", sprintf("type %y requires a value greater than %s; got %s", getName(),
                 constraints.exclusive_minimum.toString(), n.toString());
         }
-        if (exists constraints.exclusive_maximum && n >= constraints.exclusive_maximum) {
+        if (exists constraints.exclusive_maximum && n >= decimalOperand(constraints.exclusive_maximum)) {
             throw "TYPE-VALUE-ERROR", sprintf("type %y requires a value less than %s; got %s", getName(),
                 constraints.exclusive_maximum.toString(), n.toString());
         }
-        if (constraints.multiple_of && !checkMultiple(value, constraints.multiple_of, True)) {
+        if (constraints.multiple_of && !isMultipleOf(value, constraints.multiple_of, True)) {
             throw "TYPE-VALUE-ERROR", sprintf("type %y requires a multiple of %s; got %s", getName(),
                 constraints.multiple_of.toString(), n.toString());
         }
@@ -825,19 +825,18 @@ public class AbstractDataProviderType inherits Qore::Serializable {
     /** Missing operands and a zero divisor return False. The sign of either operand is immaterial.
         An operand too large for its precision to distinguish consecutive integers also returns False.
 
+        Set \a allow_float_error to True to apply the same bounded rounding allowance for calculated
+        floats as the \c multiple_of data type constraint. The default is False.
+
         @since DataProvider 3.69
     */
-    static bool isMultipleOf(auto value, auto divisor) {
-        return checkMultiple(value, divisor, False);
-    }
-
-    private static bool checkMultiple(auto value, auto divisor, bool allow_float_error) {
+    static bool isMultipleOf(auto value, auto divisor, bool allow_float_error = False) {
         if (!inlist(value.typeCode(), (NT_INT, NT_FLOAT, NT_NUMBER))
                 || !inlist(divisor.typeCode(), (NT_INT, NT_FLOAT, NT_NUMBER))) {
             return False;
         }
-        number n = multipleOperand(value);
-        number d = multipleOperand(divisor);
+        number n = abs(decimalOperand(value));
+        number d = abs(decimalOperand(divisor));
         if (!d || n.nanp() || d.nanp() || n.infp() || d.infp()) {
             return False;
         }
@@ -876,8 +875,8 @@ public class AbstractDataProviderType inherits Qore::Serializable {
         }
         number q = n / d;
         # Sums of many float amounts accumulate more than a single rounding error.
-        # Only data type checks allow this, and never more than a millionth of a step.
-        if (allow_float_error && isFloatOperand(value, abs(number(value)))) {
+        # The optional allowance never exceeds a millionth of a step.
+        if (allow_float_error && isFloatOperand(value, number(value))) {
             return !q.infp() && q && abs(q - round(q)) <= min(q * 0.000000000001n, 0.000001n);
         }
         # MPFR rounds each input and the division to within 2^-p relative error at p bits.
@@ -893,8 +892,8 @@ public class AbstractDataProviderType inherits Qore::Serializable {
         return value.typeCode() == NT_FLOAT || (n != round(n) && number(n.toFloat()) == n);
     }
 
-    private static number multipleOperand(auto value) {
-        number n = abs(number(value));
+    private static number decimalOperand(auto value) {
+        number n = number(value);
         if (isFloatOperand(value, n)) {
             return number(n.toFloat().toStringRoundTrip());
         }
