@@ -49,7 +49,7 @@ module Swagger {
     # SwaggerSchema::setTimeZoneLocaleImpl() and getTimeZoneLocaleImpl() call set_thread_tz() and get_thread_tz();
     # the public entry points on AbstractRestSchemaValidator declare [dom=LOCALE_CONTROL]
     domains = "LOCALE_CONTROL";
-    version = "2.25";
+    version = "2.26";
     desc = "Swagger module providing functionality for Swagger 2.0 schema definitions";
     author = "Ondrej Musil <ondrej.musil@qoretechnologies.com>, David Nichols <david.nichols@qoretechnologies.com>";
     url = "http://qore.org";
@@ -148,6 +148,13 @@ RestHandler handler(NOTHING, swagger);
 */
 /** @page swagger_relnotes Swagger Module Release Notes
 
+
+    @section swagger_2_26 Swagger v2.26
+    - the limits of numbers and \c multipleOf are compared with all digits of a float, so that 1234567890.4 is refused
+      with a \c maximum of 1234567890
+    - a date given as text is sent as a date, not as a time in the local time zone, and is checked against the
+      \c enum, \c pattern and length limits of the schema; a value that breaks them is refused instead of being sent
+      (<a href="https://github.com/qoretechnologies/qore/issues/10257">issue 10257</a>)
 
     @section swagger_2_25 Swagger v2.25
     - a message body of binary data, or a string for a \c text type, is sent as it is, with the type that the operation

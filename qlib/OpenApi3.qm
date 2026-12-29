@@ -52,7 +52,7 @@ module OpenApi3 {
     # OpenApi3Schema::setTimeZoneLocaleImpl() and getTimeZoneLocaleImpl() call set_thread_tz() and get_thread_tz();
     # the public entry points on AbstractRestSchemaValidator declare [dom=LOCALE_CONTROL]
     domains = "LOCALE_CONTROL";
-    version = "1.17";
+    version = "1.18";
     desc = "OpenApi3 module providing functionality for OpenApi 3 schema definitions";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -518,6 +518,18 @@ OpenApi3Schema doc = OpenApi3Loader::fromFile(path, {
 */
 /** @page openapi3_relnotes OpenApi3 Module Release Notes
 
+
+    @section openapi3_1_18 OpenApi3 v1.18
+    - a \c not is applied to all values, not only to objects, and is evaluated by the text of its schema; a value for
+      which it cannot be decided is refused with an error that names the reason (see @ref openapi3_not)
+    - the limits of numbers and \c multipleOf are compared with all digits of a float, so that 1234567890.4 is refused
+      with a \c maximum of 1234567890
+    - a date given as text is sent as a date, not as a time in the local time zone, and is checked against the
+      \c const, \c enum, \c pattern and length limits of the schema; a value that breaks them is refused instead of
+      being sent
+      (<a href="https://github.com/qoretechnologies/qore/issues/10257">issue 10257</a>)
+    - a value for the format \c byte is encoded only once if more than one schema of a composition has the format
+      (<a href="https://github.com/qoretechnologies/qore/issues/10255">issue 10255</a>)
 
     @section openapi3_1_17 OpenApi3 v1.17
     - added the \c sensitive_schemas option of schemas and the \c x-qore-sensitive extension, which declare that the

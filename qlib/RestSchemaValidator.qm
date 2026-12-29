@@ -40,7 +40,7 @@
 %requires(reexport) Mime >= 1.9
 
 # supports using the DataProvider module to describe input and output records
-%requires(reexport) DataProvider >= 3.49
+%requires(reexport) DataProvider >= 3.70
 
 # supports loading files from URLs
 %requires(reexport) FileLocationHandler >= 3.13
@@ -113,6 +113,19 @@ module RestSchemaValidator {
       registering it
 
     @section restschemavalidator_relnotes RestSchemaValidator Module Release Notes
+
+    @subsection restschemavalidator_2_22 RestSchemaValidator v2.22
+    - the limits of numbers and \c multipleOf are compared with all digits of a float; before, a float was rounded to
+      nine digits, so that a value just above a limit was accepted
+    - a date given as text is sent as a date, not as a time in the local time zone, and is checked against the
+      \c enum, \c pattern and length limits of the schema; a value that breaks them is refused instead of being sent
+      (<a href="https://github.com/qoretechnologies/qore/issues/10257">issue 10257</a>)
+    - a value for the format \c byte is encoded only once if more than one schema of a composition has the format
+      (<a href="https://github.com/qoretechnologies/qore/issues/10255">issue 10255</a>)
+    - added @ref RestSchemaValidator::NotSchemaCheck "NotSchemaCheck",
+      @ref RestSchemaValidator::NotSchemaValue "NotSchemaValue" and
+      @ref RestSchemaValidator::NotSchemaAlternatives "NotSchemaAlternatives", with which the OpenApi3 and AsyncApi
+      modules evaluate a \c not by the text of its schema
 
     @subsection restschemavalidator_2_21 RestSchemaValidator v2.21
     - the request body defaults of a REST client are checked without a call of a method of them

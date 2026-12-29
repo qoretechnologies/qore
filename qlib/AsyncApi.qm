@@ -42,7 +42,7 @@
 %allow-weak-references
 
 module AsyncApi {
-    version = "1.9";
+    version = "1.10";
     desc = "AsyncApi module providing functionality for AsyncAPI 3.0 schema definitions";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -93,6 +93,13 @@ module AsyncApi {
 */
 /** @page asyncapi_relnotes AsyncApi Module Release Notes
 
+
+    @section asyncapi_1_10 AsyncApi v1.10
+    - a \c not is applied to values and is evaluated by the text of its schema; before, it had no effect.  A value for
+      which it cannot be decided is refused with an error that names the reason (see @ref asyncapi_not)
+    - the limits of numbers are compared as decimal numbers with all digits: a \c minimum of 0.1 accepts 0.1
+    - a value for the format \c byte is encoded only once if more than one schema of a composition has the format
+      (<a href="https://github.com/qoretechnologies/qore/issues/10255">issue 10255</a>)
 
     @section asyncapi_1_9 AsyncApi v1.9
     - @ref AsyncApi::AsyncApiSchemaGenerator::generate() "AsyncApiSchemaGenerator::generate()" only emits the generic
@@ -1834,7 +1841,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
     /** This is the case if it says nothing but <tt>"type": "string"</tt>; any other keyword that is not only an
         annotation can allow some texts.
 
-        @since AsyncApi 1.9
+        @since AsyncApi 1.10
     */
     bool excludesTexts() {
         return not_source.type === "string" && !(not_source - ("type", "title", "description", "default", "example",
@@ -1868,7 +1875,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
 
         @return the value
 
-        @since AsyncApi 1.8
+        @since AsyncApi 1.10
     */
     auto getNotValue(bool serialize, auto value, hash<auto> before) {
         *ValueCheckAccess budget;
