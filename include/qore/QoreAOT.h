@@ -242,6 +242,37 @@ DLLEXPORT void qore_aot_script_begin_batch(QoreProgram* tpgm);
 //!         are printed to stderr.
 DLLEXPORT int qore_aot_script_end_batch(QoreProgram* tpgm);
 
+//! The generated function of a script object that registers its code in a program.
+typedef void (*qore_aot_script_register_t)(QoreProgram* pgm);
+
+//! Runs an executable linked from script objects, from the command line to the exit status.
+/** The <tt>main()</tt> that <tt>qcc</tt> generates for an executable built from several sources or linked from
+    <tt>.qo</tt> objects calls this function and nothing else.  It treats the process as an executable compiled from
+    a single script is treated: it reads the options of the executable, gives the remaining arguments to the program
+    in \c ARGV, initializes the library, registers the objects as one batch, runs the program, and cleans the library
+    up.  It must not be called in a process that has already initialized the library.
+
+    @param argc the number of command-line arguments
+    @param argv the command-line arguments
+    @param parse_options_lo the low 64 bits of the parse options of the program
+    @param parse_options_hi the high 64 bits of the parse options of the program
+    @param register_fns the registration functions of the objects, in link order
+    @param num_register_fns the number of registration functions
+    @param label the path of the source that starts the program, for <tt>get_script_name()</tt> and the related
+            functions; may be NULL
+    @param exec_class the class to create to run the program (<tt>%exec-class</tt>), or NULL to call @p entry
+    @param entry the function to call without arguments if @p exec_class is NULL
+
+    @return the exit status of the process: 0 on success (the value returned by the entry function is ignored), 2 if
+            the program could not be loaded, 3 if it ended with an unhandled exception; as for a script run with
+            <tt>qore</tt>, <tt>exit()</tt> and <tt>set_return_value()</tt> give other values
+
+    @since %Qore 3.0
+*/
+DLLEXPORT int qore_aot_run_script_objects(int argc, char** argv, int64_t parse_options_lo, int64_t parse_options_hi,
+        const qore_aot_script_register_t* register_fns, int num_register_fns, const char* label,
+        const char* exec_class, const char* entry);
+
 //! Call a Qore function by name.
 /** Looks up @a fn_name at the program's top-level namespace and
     invokes it with @a args (which may be NULL for a zero-arg call).

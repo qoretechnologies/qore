@@ -8904,8 +8904,14 @@ void QoreProgram::printIRFallbackReport() const {
 
 void QoreProgram::runClass(const char* classname, ExceptionSink* xsink) {
     printd(5, "QoreProgram::runClass('%s') entered\n", classname);
-    // find class
-    const QoreClass* qc = qore_root_ns_private::runtimeFindClass(*priv->RootNS, classname);
+    // find class; the name can have a namespace path
+    const QoreClass* qc;
+    if (strstr(classname, "::")) {
+        const qore_ns_private* ns = nullptr;
+        qc = qore_root_ns_private::runtimeFindClass(*priv->RootNS, classname, ns);
+    } else {
+        qc = qore_root_ns_private::runtimeFindClass(*priv->RootNS, classname);
+    }
     if (!qc) {
         xsink->raiseException("CLASS-NOT-FOUND", "cannot find any class '%s' in any namespace", classname);
         return;

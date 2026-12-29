@@ -362,6 +362,8 @@
       @ref member_initialization; issue #6411)
     - a module blacklisted with @ref Qore::qore_add_module_to_blacklist() "qore_add_module_to_blacklist()" is also
       refused when it is a @ref separated_modules "separated module", however it is loaded (issue #6450)
+    - @ref exec-class "%exec-class" accepts the name of a class with its namespace path, which raised
+      \c CLASS-NOT-FOUND (issue #10439)
     - a line that starts with an unknown parse directive, such as <tt>%%require mymod</tt>, gives an error that names it
       and suggests the closest parse directive, instead of "syntax error, unexpected identifier", and a directive name
       with more after it (<tt>%%requires-x</tt>) is an unknown directive, not a directive with an argument (see
