@@ -205,6 +205,39 @@ class AddingHandler inherits RestHandler {
     }
 }
 
+#! a REST handler of the host that sends a response itself, before a REST class is chosen
+class SendingHandler inherits RestHandler {
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        try {
+            call_object_method(s, "sendErrorResponse", 418, {"content-type": "text/plain"}, OwnBody);
+        } catch (hash<ExceptionInfo> ex) {
+            return <HttpResponseInfo>{"code": 200, "body": ex.err + ": " + ex.desc};
+        }
+        return <HttpResponseInfo>{"code": 200, "reply_sent": True};
+    }
+}
+
+class OtherHandler inherits AbstractHttpRequestHandler {
+}
+
+class OtherFirstHandler inherits OtherHandler, SendingHandler {
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        return SendingHandler::handleRequest(listener, s, cx, hdr, body);
+    }
+}
+
+class OtherLastHandler inherits SendingHandler, OtherHandler {
+}
+
+#! the class has a hostedObjects() method of its own
+class OwnListHandler inherits SendingHandler {
+    private list<object> hostedObjects() {
+        return ();
+    }
+}
+
 #! a stream handler of the host that creates the stream request of another Program
 class RequestHandler inherits AbstractHttpRequestHandler {
     private {
@@ -279,6 +312,11 @@ class RestHandlerChosenClassSocketTest inherits QUnit::Test {
             addTestCase("without a response filter " + proto, \noFilterTest(), proto);
         }
         foreach string proto in ("h2", "h3") {
+            addTestCase("a handler with a registered class " + proto, \handlerTest(), (proto, "SendingHandler"));
+            addTestCase("another handler first " + proto, \handlerTest(), (proto, "OtherFirstHandler"));
+            addTestCase("another handler last " + proto, \handlerTest(), (proto, "OtherLastHandler"));
+            addTestCase("a handler with its own list of objects " + proto, \handlerTest(),
+                (proto, "OwnListHandler"));
             addTestCase("the class of the host that handed the request on " + proto, \afterTest(), proto);
             addTestCase("the next request " + proto, \nextTest(), proto);
         }
@@ -439,6 +477,17 @@ class RestHandlerChosenClassSocketTest inherits QUnit::Test {
         assertBound(request(proto, handler, "/host/chosen"));
         assertRegex("-HANDLER-SOCKET-ERROR$", top.after.get(HangGuard),
             "the class of the host returns its response as well");
+    }
+
+    #! the server prepares the socket when a class of the owner is registered at the handler, whatever the parent
+    #! classes of the handler are
+    handlerTest(string proto, string handler_class) {
+        RestHandler handler = create_object(handler_class);
+        handler.addClass(getClass(host, "other"));
+        assertSent(request(proto, handler, "/other").answers[0]);
+        handler = create_object(handler_class);
+        handler.addClass(getClass(owner, "chosen"));
+        assertBound(request(proto, handler, "/chosen"));
     }
 
     #! the socket of each request is prepared for this request only

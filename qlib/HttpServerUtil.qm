@@ -12543,6 +12543,10 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
     }
 
     #! returns the AbstractStreamRequest object for handling chunked requests
+    /** @note The constructor of @ref HttpServer::AbstractStreamRequest "AbstractStreamRequest" prepares the socket of
+        the request for a class of a restricted %Program.  A method of the host that runs code of such a %Program with
+        the request before that prepares the socket itself with restrictRequestSocket().
+    */
     private AbstractStreamRequest getStreamRequestImpl(HttpListenerInterface listener, Socket s, hash<auto> cx,
             hash<auto> hdr, *data body) {
         return new AbstractStreamRequest(listener, self, s, cx, hdr, body);

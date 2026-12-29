@@ -382,7 +382,12 @@ REST DBG: no REST action: the return type of method MyRestClass::putReset() can 
     request is handed to a REST class or a stream handler of a restricted Program, the socket sends no response while
     the server has a response filter (see
     @ref HttpServer::HttpServer::setResponseFilter() "HttpServer::setResponseFilter()"), as for a handler of such a
-    Program.  This holds until the request ends: a REST class of the host that handed the request on returns its
+    Program.  The handler prepares the socket when a method, also a stream method such as \c streamGet(), has returned
+    the object; a method of the host that runs code of a restricted Program with the request before it returns prepares
+    the socket itself with
+    @ref HttpServer::AbstractHttpRequestHandler::restrictRequestSocket()
+    "AbstractHttpRequestHandler::restrictRequestSocket()".
+    The socket stays so until the request ends: a REST class of the host that handed the request on returns its
     response then, and cannot send it through the socket either while the server has a filter.
 */
 /** @page resthierarchy Implementing Object Hierarchies
@@ -2301,6 +2306,11 @@ public namespace RestHandler {
             - A class that is returned runs under the sandbox of the object that returns it and under that of its own
               object.  Code that must know the %Program that it runs for must not rely on
               @ref Qore::SandboxManager::isCallingCodeSandboxed() "SandboxManager::isCallingCodeSandboxed()" there.
+            - The handler prepares the socket of the request for the class that this method returns (see
+              @ref rest_context_argument).  A method of the host that runs code of a restricted %Program with the
+              request before it returns prepares the socket itself with
+              @ref HttpServer::AbstractHttpRequestHandler::restrictRequestSocket()
+              "AbstractHttpRequestHandler::restrictRequestSocket()".
             - see the note of subClass() about classes of different owners and the thread of a persistent session
          */
         *AbstractRestClass subClassImpl(string name, hash<auto> cx, *hash<auto> args) {
