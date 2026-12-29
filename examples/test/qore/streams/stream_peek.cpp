@@ -796,6 +796,9 @@ InputStream sub create_input(string path) {
 OutputStream sub create_output(string path) {
     return new FileOutputStream(path);
 }
+OutputStream sub standard_output(string name) {
+    return name == "stdout_stream" ? stdout_stream : stderr_stream;
+}
 )";
 
 //! returns the stream that a function of the program creates; the caller owns the reference
@@ -810,6 +813,53 @@ static Stream* create_file_stream(QoreProgramHelper& pgm, const char* func, qore
     Stream* s = static_cast<Stream*>(rv->get<const QoreObject>()->getReferencedPrivateData(cid, &xsink));
     require(!xsink && s, std::string(func) + "(): the stream");
     return s;
+}
+
+//! checks that the calls of a standard stream are not refused while another one runs
+/** The descriptor of the stream is one of a file for the length of the test and is given back in every case
+*/
+static void check_standard_stream(QoreProgramHelper& pgm, const std::string& name, int std_fd,
+        const std::string& path) {
+    struct output_file {
+        std::string path;
+        int std_fd;
+        int saved = -1;
+
+        ~output_file() {
+            if (saved >= 0) {
+                dup2(saved, std_fd);
+                ::close(saved);
+            }
+            unlink(path.c_str());
+        }
+    } out{path, std_fd};
+    std::fflush(stdout);
+    int fd = ::open(path.c_str(), O_RDWR | O_CREAT | O_TRUNC, 0600);
+    require(fd >= 0, name + ": the file");
+    out.saved = dup(std_fd);
+    int rc = dup2(fd, std_fd);
+    ::close(fd);
+    require(out.saved >= 0 && rc == std_fd, name + ": the descriptor");
+
+    ExceptionSink xsink;
+    ReferenceHolder<OutputStream> s(create_file_stream<OutputStream>(pgm, "standard_output",
+        QC_OUTPUTSTREAM->getID(), name), &xsink);
+    {
+        QoreInUseHelper running(MarkOf<FileOutputStream>::get(static_cast<FileOutputStream&>(**s)), "TEST-ERROR",
+            "test", &xsink);
+        require(static_cast<bool>(running), name + ": the mark is not free");
+        s->write("ab", 2, &xsink);
+        require(!xsink, name + "::write() was refused");
+        require(s->writeNonBlock("cd", 2, &xsink) == 2 && !xsink, name + "::writeNonBlock() was refused");
+        require(s->writeWithTimeout("ef", 2, 30000, &xsink) == 2 && !xsink,
+            name + "::writeWithTimeout() was refused");
+        // the stream does not own its descriptor: it is not closed
+        s->close(&xsink);
+        require_closed(xsink, name + "::close()", "FILE-CLOSE-ERROR");
+        require(!s->isClosed() && fcntl(std_fd, F_GETFD) >= 0, name + "::close() has closed the descriptor");
+    }
+    char data[8];
+    require(::pread(std_fd, data, sizeof(data), 0) == 6 && !memcmp(data, "abcdef", 6), name + ": wrong data");
 }
 
 //! checks the marks of the streams of files
@@ -852,6 +902,8 @@ static void check_file_streams() {
             {"close", [&](ExceptionSink& x) { s->close(&x); return s->isClosed(); }},
         });
     }
+    check_standard_stream(pgm, "stdout_stream", 1, dir + "/stdout");
+    check_standard_stream(pgm, "stderr_stream", 2, dir + "/stderr");
     // a refused call writes nothing
     char data[8];
     int fd = ::open(path.c_str(), O_RDONLY);

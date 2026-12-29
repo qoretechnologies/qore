@@ -62,7 +62,9 @@ static void FILEOUTPUTSTREAM_system_constructor(QoreObject* self, int fd, va_lis
     that another writer takes between the check and the write makes the write wait for the pipe.
 
     @note an object of this class can be used by one call at a time: a call while another one runs, for example by a
-    stream that writes to this object in another thread, raises \c STREAM-IN-USE-ERROR; the first call goes on
+    stream that writes to this object in another thread, raises \c STREAM-IN-USE-ERROR; the first call goes on.  This
+    does not apply to @ref Qore::stdout_stream "stdout_stream" and @ref Qore::stderr_stream "stderr_stream", whose
+    descriptors are never closed.
 
     @see @ref Qore::StreamWriter "StreamWriter" for a class that can be used to write various kinds of data to an @ref Qore::OutputStream "OutputStream"
 

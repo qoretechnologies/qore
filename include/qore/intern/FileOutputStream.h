@@ -85,7 +85,8 @@ public:
    }
 
    DLLLOCAL void close(ExceptionSink* xsink) override {
-      QoreInUseHelper call(mark, "STREAM-IN-USE-ERROR", getName(), xsink);
+      QoreInUseMark standard;
+      QoreInUseHelper call(standard_fd < 0 ? mark : standard, "STREAM-IN-USE-ERROR", getName(), xsink);
       if (!call) {
          return;
       }
@@ -100,7 +101,8 @@ public:
    }
 
    DLLLOCAL void write(const void *ptr, int64 count, ExceptionSink *xsink) override {
-      QoreInUseHelper call(mark, "STREAM-IN-USE-ERROR", getName(), xsink);
+      QoreInUseMark standard;
+      QoreInUseHelper call(standard_fd < 0 ? mark : standard, "STREAM-IN-USE-ERROR", getName(), xsink);
       if (!call) {
          return;
       }
@@ -134,7 +136,8 @@ public:
        between the check and the write makes the write wait for the reader, also on the async I/O thread.
    */
    DLLLOCAL int64 writeNonBlock(const void* ptr, int64 count, ExceptionSink* xsink) override {
-      QoreInUseHelper call(mark, "STREAM-IN-USE-ERROR", getName(), xsink);
+      QoreInUseMark standard;
+      QoreInUseHelper call(standard_fd < 0 ? mark : standard, "STREAM-IN-USE-ERROR", getName(), xsink);
       if (!call) {
          return -1;
       }
@@ -165,7 +168,8 @@ public:
       if (timeout_ms < 0) {
          return OutputStream::writeWithTimeout(ptr, count, timeout_ms, xsink);
       }
-      QoreInUseHelper call(mark, "STREAM-IN-USE-ERROR", getName(), xsink);
+      QoreInUseMark standard;
+      QoreInUseHelper call(standard_fd < 0 ? mark : standard, "STREAM-IN-USE-ERROR", getName(), xsink);
       if (!call) {
          return -1;
       }
@@ -216,6 +220,9 @@ public:
 
 protected:
    //! held by each call that uses the descriptor, so that it is not closed, and given to another file, during a write
+   /** Not by a call of a standard stream, which has a mark of its own: the descriptor of such a stream is never closed,
+       and the stream is one for the whole process, where writes from different threads are ordinary use
+   */
    QoreInUseMark mark;
 
 private:

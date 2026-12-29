@@ -942,7 +942,8 @@
     - the line iterators give their current line only in the thread that created them, as documented
     - an output stream that has been closed is refused with \c OUTPUT-STREAM-CLOSED-ERROR by each method that writes the
       data that it receives to a stream, such as those of @ref Qore::HTTPClient "HTTPClient",
-      @ref Qore::Socket "Socket" and @ref Qore::FtpClient "FtpClient"
+      @ref Qore::Socket "Socket" and @ref Qore::FtpClient "FtpClient"; a transform stream that has been closed also
+      refuses a write of no data
     - the \c write() method of the stream of a transfer of an @ref Qore::FtpClient "FtpClient" object can use the methods
       of that object that do not need its connection; the others raise \c FTP-IN-USE-ERROR
     - the @ref yamlintro "yaml" module's @ref Qore::YAML::parse_yaml() "parse_yaml()" parsed a string in another
