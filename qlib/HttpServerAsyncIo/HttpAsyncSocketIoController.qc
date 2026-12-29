@@ -7933,22 +7933,12 @@ public class HttpAsyncSocketIoController {
                 });
             };
         }
-        # also called for a request that has waited for a handler thread
-        code<bool()> to_session = bool sub () {
-            return pushPersistentQueue(persistent_uh, hdr, {
-                "type": "request",
-                "conn_info": conn_info,
-                "stream_id": stream_id,
-                "body_streaming": body_streaming,
-                "resume_reading": resume_reading,
-            }, sub () {
-                logIntern(LoggerLevel::DEBUG, "HTTP/3 request routed to persistent queue: %y "
-                    "session=%d stream=%d %s %s",
-                    persistent_uh, session_id, stream_id, request.method,
-                    getLogRequestPath(request.path));
-            });
-        };
-        if (to_session()) {
+        # asked without the mutex first, as few connections have such a session; one that starts after this is not
+        # missed: a request that waits asks again under the mutex (see HttpRequestPlace::prepare()), and
+        # sessionStarted() asks for those that wait already; one that has a free handler thread is handled as if it had
+        # come before the session
+        if (persistent_queues{persistent_uh}
+                && pushMultiplexedRequest(persistent_uh, conn_info, stream_id, resume_reading)) {
             return;
         }
 
@@ -7990,7 +7980,7 @@ public class HttpAsyncSocketIoController {
             body.start();
             return;
         }
-        dispatchHttp3Request(new_cinfo, conn_info, listener, uh, session_id, stream_id, to_session);
+        dispatchHttp3Request(new_cinfo, conn_info, listener, uh, session_id, stream_id, True, resume_reading);
     }
 
     #! Prepares an HTTP/3 request and submits it to the handler pool
@@ -8000,13 +7990,14 @@ public class HttpAsyncSocketIoController {
         @param uh the key of the listener's entry in \c connections
         @param session_id the request's QUIC session
         @param stream_id the request's stream
-        @param to_session gives the request to the connection's persistent session, if there is one now; not for a
-        request whose body was collected
+        @param to_session True if a request that waits is given to the connection's persistent session when there is
+        one; not for a request whose body was collected
+        @param resume_reading the call that resumes the connection's reads, for the persistent session
         @param place the request's place among the handler threads of its connection, if it has waited for one
     */
     private:internal dispatchHttp3Request(hash<HttpActiveConnectionInfo> new_cinfo, hash<HttpConnectionInfo> conn_info,
-            Socket listener, string uh, int session_id, int stream_id, *code<bool()> to_session,
-            *Priv::HttpRequestPlace place) {
+            Socket listener, string uh, int session_id, int stream_id, bool to_session = False,
+            *code<nothing()> resume_reading, *Priv::HttpRequestPlace place) {
         string base_uh = get_object_unique_hash(listener);
         *HttpServer::DeferredRequestBody deferred = conn_info.header_info.deferred_body;
         if (!place) {
@@ -8029,10 +8020,11 @@ public class HttpAsyncSocketIoController {
                     HttpAsyncSocketIoController ctrl @= self;
                     Http3ServerPollOperation h3op = cast<Http3ServerPollOperation>(new_cinfo.stream_op);
                     waitForPlace(conn, max, listener,
-                            new Priv::Http3WaitingStream(h3op, listener, session_id, stream_id), deferred, to_session,
+                            new Priv::Http3WaitingStream(h3op, listener, session_id, stream_id), deferred,
+                            to_session ? getSessionCode(conn, conn_info, stream_id, resume_reading) : NOTHING,
                             sub (Priv::HttpRequestPlace p) {
                         ctrl.dispatchHttp3Request(new_cinfo, conn_info, listener, uh, session_id, stream_id,
-                            NOTHING, p);
+                            False, NOTHING, p);
                     }, connect);
                     return;
                 }
@@ -8333,9 +8325,7 @@ public class HttpAsyncSocketIoController {
     */
     private handleHttp3MultiplexedResult(string uh, hash<HttpActiveConnectionInfo> cinfo,
             int session_id, int stream_id, hash<HttpRequestResultInfo> result, *Priv::HttpRequestPlace place) {
-        defer_thread_cancel(sub () {
-            sendHttp3MultiplexedResult(uh, cinfo, session_id, stream_id, result, place);
-        });
+        defer_thread_cancel(\sendHttp3MultiplexedResult(), uh, cinfo, session_id, stream_id, result, place);
     }
 
     #! Implements handleHttp3MultiplexedResult(), which defers the cancellation of the thread
@@ -12624,22 +12614,9 @@ public class HttpAsyncSocketIoController {
         # Check for persistent queue — if a dedicated thread is waiting for this
         # connection and the request matches the session filter, route the request
         # to the dedicated thread instead of the pool
-        *code<nothing()> resume_reading = resume_body_once;
-        # also called for a request that has waited for a handler thread
-        code<bool()> to_session = bool sub () {
-            return pushPersistentQueue(dispatch_uh, hdr, {
-                "type": "request",
-                "conn_info": conn_info,
-                "stream_id": dispatch_stream_id,
-                "body_streaming": body_streaming,
-                "resume_reading": resume_reading,
-            }, sub () {
-                logIntern(LoggerLevel::DEBUG, "HTTP/2 request routed to persistent queue: %y stream=%d %s %s",
-                    dispatch_uh, dispatch_stream_id, request.method,
-                    getLogRequestPath(request.path));
-            });
-        };
-        if (to_session()) {
+        # asked without the mutex first: see the same question for HTTP/3
+        if (persistent_queues{dispatch_uh}
+                && pushMultiplexedRequest(dispatch_uh, conn_info, dispatch_stream_id, resume_body_once)) {
             return;
         }
 
@@ -12665,7 +12642,7 @@ public class HttpAsyncSocketIoController {
             return;
         }
         dispatchHttp2Request(dispatch_cinfo, conn_info, dispatch_uh, dispatch_stream_id, claim_body_resume,
-            resume_body_once, to_session);
+            resume_body_once, True);
     }
 
     #! Returns True if the body of the request can be collected before the request is dispatched
@@ -12742,6 +12719,39 @@ public class HttpAsyncSocketIoController {
         return (listener ? listener.getMaxConnectionHandlerThreads() : NOTHING) ?? max_connection_handler_threads;
     }
 
+    #! Gives an HTTP/2 or HTTP/3 request to the persistent session of its connection
+    /** @param key the key of the connection or QUIC session
+        @param conn_info the request
+        @param stream_id the stream of the request
+        @param resume_reading resumes the connection's reads; only for a request with a body
+
+        @return False if there is no such session, or the request is not for it
+    */
+    private:internal bool pushMultiplexedRequest(string key, hash<HttpConnectionInfo> conn_info, int stream_id,
+            *code<nothing()> resume_reading) {
+        return pushPersistentQueue(key, conn_info.hdr, {
+            "type": "request",
+            "conn_info": conn_info,
+            "stream_id": stream_id,
+            "body_streaming": conn_info.header_info.body_streaming,
+            "resume_reading": resume_reading,
+        }, sub () {
+            logIntern(LoggerLevel::DEBUG, "%s request routed to persistent queue: %y stream=%d %s %s",
+                conn_info.hdr.http_version, key, stream_id, conn_info.hdr.method,
+                getLogRequestPath(conn_info.hdr.path));
+        });
+    }
+
+    #! Returns the call that gives a request that waits to the persistent session of its connection
+    /** Made only for a request that waits, as each request would pay for it otherwise
+    */
+    private:internal code<bool()> getSessionCode(string key, hash<HttpConnectionInfo> conn_info, int stream_id,
+            *code<nothing()> resume_reading) {
+        return bool sub () {
+            return pushMultiplexedRequest(key, conn_info, stream_id, resume_reading);
+        };
+    }
+
     #! Lets a request wait until its connection has a handler thread for it
     /** The caller returns after this call: the request is dispatched when its turn comes, in the context of this call,
         or its stream is ended without it
@@ -12773,13 +12783,13 @@ public class HttpAsyncSocketIoController {
         @param claim_body_resume returns True for the first resume of the connection's reads; only for a request with a
         body
         @param resume_body_once resumes the connection's reads once; only for a request with a body
-        @param to_session gives the request to the connection's persistent session, if there is one now; not for a
-        request whose body was collected
+        @param to_session True if a request that waits is given to the connection's persistent session when there is
+        one; not for a request whose body was collected
         @param place the request's place among the handler threads of its connection, if it has waited for one
     */
     private:internal dispatchHttp2Request(hash<HttpActiveConnectionInfo> dispatch_cinfo,
             hash<HttpConnectionInfo> conn_info, string dispatch_uh, int dispatch_stream_id,
-            *code<bool()> claim_body_resume, *code<nothing()> resume_body_once, *code<bool()> to_session,
+            *code<bool()> claim_body_resume, *code<nothing()> resume_body_once, bool to_session = False,
             *Priv::HttpRequestPlace place) {
         # pinned for the method: see @ref httpasyncio_lock_pin
         RWLock m_pin = m;
@@ -12800,7 +12810,9 @@ public class HttpAsyncSocketIoController {
                     HttpAsyncSocketIoController ctrl @= self;
                     waitForPlace(dispatch_uh, max, dispatch_sock,
                             new Priv::Http2WaitingStream(dispatch_h2op, dispatch_sock, dispatch_stream_id), deferred,
-                            to_session, sub (Priv::HttpRequestPlace p) {
+                            to_session
+                                ? getSessionCode(dispatch_uh, conn_info, dispatch_stream_id, resume_body_once)
+                                : NOTHING, sub (Priv::HttpRequestPlace p) {
                         # a target that was deleted while the request waited (no value) refuses it (qore#8091)
                         if (!dispatch_cinfo.target) {
                             p.release();
@@ -12821,7 +12833,7 @@ public class HttpAsyncSocketIoController {
                             return;
                         }
                         ctrl.dispatchHttp2Request(dispatch_cinfo, conn_info, dispatch_uh, dispatch_stream_id,
-                            claim_body_resume, resume_body_once, NOTHING, p);
+                            claim_body_resume, resume_body_once, False, p);
                     });
                     return;
                 }
@@ -12852,19 +12864,17 @@ public class HttpAsyncSocketIoController {
         # keeps a stream that was dispatched with its headers for the handler until then, and the record of a reset by
         # the client for every stream, so without this a long-lived connection would keep one record for every request
         # it served
+        # The caller defers the cancellation of the thread: this must also run in a canceled thread
         code<nothing()> cleanup_stream = sub () {
-            # also in a canceled thread
-            defer_thread_cancel(sub () {
-                if (deferred) {
-                    deferred.release();
-                }
-                if (end_body_queue) {
-                    end_body_queue();
-                }
-                try {
-                    dispatch_sock.cleanupHttp2Stream(dispatch_stream_id);
-                } catch () {}
-            });
+            if (deferred) {
+                deferred.release();
+            }
+            if (end_body_queue) {
+                end_body_queue();
+            }
+            try {
+                dispatch_sock.cleanupHttp2Stream(dispatch_stream_id);
+            } catch () {}
         };
 
         # the place of the request while it waits for a thread, if their number has a limit
@@ -12878,7 +12888,7 @@ public class HttpAsyncSocketIoController {
                 prepared_result = dispatch_target.prepareHttpRequest(conn_info);
             }
             if (prepared_result) {
-                on_exit cleanup_stream();
+                on_exit defer_thread_cancel(cleanup_stream);
                 if (body_streaming) {
                     resume_body_once();
                 }
@@ -12949,7 +12959,7 @@ public class HttpAsyncSocketIoController {
                 on_exit {
                     # the connection is cleared last, also when the cleanup or the release of the hold raise an error
                     on_exit Priv::running_stream_conn = NOTHING;
-                    cleanup_stream();
+                    defer_thread_cancel(cleanup_stream);
                     remove request_hold;
                 }
                 if (Priv::aborting_task) {
@@ -13579,9 +13589,7 @@ public class HttpAsyncSocketIoController {
     */
     private handleHttp2MultiplexedResult(string uh, hash<HttpActiveConnectionInfo> cinfo,
             int stream_id, hash<HttpRequestResultInfo> result, *Priv::HttpRequestPlace place) {
-        defer_thread_cancel(sub () {
-            sendHttp2MultiplexedResult(uh, cinfo, stream_id, result, place);
-        });
+        defer_thread_cancel(\sendHttp2MultiplexedResult(), uh, cinfo, stream_id, result, place);
     }
 
     #! Implements handleHttp2MultiplexedResult(), which defers the cancellation of the thread
@@ -14751,14 +14759,16 @@ class Http3WaitingStream inherits HttpWaitingStream {
 }
 
 #! The place of a request among the handler threads of its connection
+/** Nearly every request gets its place at once: what only a request that waits needs is made when it waits
+*/
 class HttpRequestPlace {
     public {
         #! the key of the connection
         string conn;
         #! the most handler threads of the connection
         int max;
-        #! the key among the waiting requests of the connection
-        string id;
+        #! the key among the waiting requests of the connection; only for a request that waits
+        *string id;
         #! changed only with the lock of the HttpConnectionPlaces object
         HttpRequestPlaceState state = HttpRequestPlaceState::Waiting;
         #! the number of requests with a place on the connection when this one got its place at its arrival
@@ -14801,8 +14811,8 @@ class HttpRequestPlace {
         self.conn = conn;
         self.conn_obj = conn_obj;
         self.max = max;
-        id = get_object_unique_hash(self);
         if (stream) {
+            id = get_object_unique_hash(self);
             self.stream = stream;
             self.deferred = deferred;
             self.to_session = to_session;
@@ -14816,9 +14826,7 @@ class HttpRequestPlace {
         given back is lost for the life of the connection
     */
     release() {
-        defer_thread_cancel(sub () {
-            places.release(self);
-        });
+        defer_thread_cancel(\places.release(), self);
     }
 
     #! Gives the place back when the request has been handled, unless a thread that reads the body of its answer does so
@@ -15081,12 +15089,13 @@ class HttpConnectionPlaces {
         HttpRequestPlace rv(self, conn, conn_obj, max);
         AutoLock al(lck);
         int n = taken{conn} ?? 0;
-        if (!canStart(conn, max, connect)) {
+        # nothing waits on any connection in most cases
+        if ((n >= max || waiting) && !canStart(conn, max, connect)) {
             return;
         }
-        taken{conn} = n + 1;
+        taken{conn} = ++n;
         rv.state = HttpRequestPlaceState::Taken;
-        rv.number = n + 1;
+        rv.number = n;
         return rv;
     }
 
