@@ -1,0 +1,1003 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+/*  The server records whose code serves the request that opens a persistent session, when the REST handler chooses
+    each class, and compares the classes of the requests on the thread of the session with it before any code of a
+    class runs.  The path of a request alone does not decide it: a class can be removed or replaced at any time, and a
+    class can give another one than the registered one.
+
+    See RestHandlerPersistentSessionOwner.qtest for the paths of the requests, where the classes do not change.
+*/
+
+%modern
+%allow-weak-references
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestCertificates.qm
+%requires QUnit
+%requires Logger
+%requires HttpServer
+%requires HttpServerUtil
+%requires RestSchemaValidator
+%requires RestHandler
+
+%exec-class RestHandlerSessionRecordTest
+
+#! a hang guard only, never a timing assertion
+const HangGuard = 30s;
+
+#! the limit of the first request, which takes the code into use before the test cases
+const FirstUseLimit = 300s;
+
+#! the text of the response to a request that is refused on the thread of a session
+const RefusedText = "the request was not executed; send it again on another connection";
+
+#! The calls that the test gives to the REST classes; the handler is held weakly, as it holds the classes with them
+class Api {
+    public {
+        #! the thread of each close notification
+        Queue closed();
+        #! an entry for each method of a class that answers with its name, thread and persistence
+        Queue answered();
+        #! code of the test that a class runs in its method; it can answer with a text
+        *code inner;
+    }
+
+    private {
+        *AbstractHttpRequestHandler handler;
+    }
+
+    setHandler(AbstractHttpRequestHandler handler) {
+        self.handler := handler;
+    }
+
+    hash<string, code> get() {
+        return {
+            "persist": sub () {
+                Queue q = closed;
+                handler.notifyClosed(sub () { q.push(gettid()); });
+                handler.setPersistent(True);
+            },
+            "stop": sub () { handler.setPersistent(False); },
+            "persistent": bool sub () {
+                answered.push(gettid());
+                return handler.isPersistent();
+            },
+            "inner": auto sub (hash<auto> cx) { return inner(cx); },
+        };
+    }
+}
+
+#! The host's REST handler, which runs code of the test between the server's decision about the thread and the dispatch
+class HostHandler inherits RestHandler {
+    public {
+        #! run once before the next request is dispatched
+        *code before;
+        #! the arguments of the current request
+        *HttpListenerInterface listener;
+        *Socket sock;
+        *hash<auto> hdr;
+    }
+
+    private {
+        bool keep_dedicated;
+    }
+
+    constructor(bool keep_dedicated = False, *AbstractRestSchemaValidator validator)
+            : RestHandler(NOTHING, validator ?? new NullRestSchemaValidator()) {
+        # the handler hands its requests to code that is not trusted
+        setHandlerSocketView();
+        self.keep_dedicated = keep_dedicated;
+    }
+
+    *hash<HttpResponseInfo> preprocessRequest(HttpListenerInterface listener, reference<hash<auto>> hdr,
+            reference<hash<auto>> cx) {
+        *code c = remove before;
+        if (c) {
+            c();
+        }
+        return NOTHING;
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data b) {
+        self.listener = listener;
+        sock = s;
+        self.hdr = hdr;
+        on_exit {
+            remove self.listener;
+            remove sock;
+        }
+        if (hdr."x-plain") {
+            # an answer without the method of the base class
+            if (hdr."x-plain" == "begin") {
+                setPersistent(True);
+            }
+            return <HttpResponseInfo>{"code": 200, "body": sprintf("plain %d %y", gettid(), isPersistent())};
+        }
+        *string second = hdr."x-second";
+        hash<HttpResponseInfo> rv = RestHandler::handleRequest(listener, s, cx, hdr, b);
+        if (second) {
+            # another call of the same request, with another path and another ID
+            rv = RestHandler::handleRequest(listener, s, cx + {"raw_path": "/" + second, "id": -1}, hdr, b);
+        }
+        return rv;
+    }
+
+    #! the handler's own answer to a request without a class in its path
+    hash<auto> get(hash<auto> cx, *hash<auto> ah) {
+        return RestHandler::makeResponse(200, sprintf("root %d %y", gettid(), isPersistent()));
+    }
+
+    #! the same, and makes the connection persistent
+    hash<auto> getBegin(hash<auto> cx, *hash<auto> ah) {
+        setPersistent(True);
+        return get(cx, ah);
+    }
+
+    #! the handler's own answer to a path with the name \c "item", if it has no class for it
+    hash<auto> getItem(hash<auto> cx, *hash<auto> ah) {
+        return get(cx, ah);
+    }
+
+    bool keepPersistentConnectionDedicated() {
+        return keep_dedicated;
+    }
+}
+
+#! A handler of the host that sets persistence and sends its response with a callback
+class CallbackHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! the thread of each step of the request by name
+        Queue steps();
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        Queue q = steps;
+        q.push({"step": "request", "tid": gettid()});
+        notifyClosed(sub () { q.push({"step": "closed", "tid": gettid()}); });
+        setPersistent(True);
+        list<string> chunks = ("one,", "two");
+        return <HttpResponseInfo>{
+            "code": 200,
+            "hdr": {"Content-Type": "text/plain"},
+            "send_callback": auto sub () {
+                q.push({"step": chunks ? "chunk" : "end", "tid": gettid()});
+                return shift chunks;
+            },
+        };
+    }
+}
+
+#! The host's REST class with the streams of a transaction, which another owner's stream handlers serve
+class TransactionClass inherits AbstractRestClass {
+    private {
+        Program owner;
+        hash<string, code> api;
+        Queue closed;
+    }
+
+    constructor(Program owner, hash<string, code> api, Queue closed) {
+        self.owner = owner;
+        self.api = api;
+        self.closed = closed;
+    }
+
+    string name() {
+        return "tx";
+    }
+
+    #! opens the transaction
+    AbstractRestStreamRequestHandler streamPostStream(hash<auto> cx, *hash<auto> ah) {
+        Queue q = closed;
+        return owner.callFunction("make_stream", cx, ah, sub () { q.push(gettid()); });
+    }
+
+    #! ends the transaction
+    AbstractRestStreamRequestHandler streamPostEnd(hash<auto> cx, *hash<auto> ah) {
+        Queue q = closed;
+        return owner.callFunction("make_end_stream", cx, ah, sub () { q.push(gettid()); });
+    }
+
+    hash<HttpHandlerResponseInfo> get(hash<auto> cx, *hash<auto> ah) {
+        return RestHandler::makeResponse(200, sprintf("tx %d %y", gettid(), api.persistent()));
+    }
+
+    #! ends the transaction with an ordinary method
+    hash<HttpHandlerResponseInfo> getEnd(hash<auto> cx, *hash<auto> ah) {
+        api.stop();
+        return get(cx, ah);
+    }
+}
+
+#! Runs the code of the test in the server's thread when the server logs a line, before the server goes on
+class HoldingAppender inherits LoggerAppenderWithLayout {
+    private {
+        string wanted;
+        code action;
+        Mutex m();
+        list<string> lines = ();
+    }
+
+    constructor(string wanted, code action) : LoggerAppenderWithLayout("holding", new LoggerLayoutPattern("%m")) {
+        self.wanted = wanted;
+        self.action = action;
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type != EVENT_LOG) {
+            return;
+        }
+        {
+            AutoLock al(m);
+            push lines, params;
+        }
+        if (params.find(wanted) >= 0) {
+            action();
+        }
+    }
+
+    int count(string text) {
+        AutoLock al(m);
+        return (map $1, lines, $1.find(text) >= 0).size();
+    }
+}
+
+#! A server that can shorten the time that a session waits for its next request
+class SessionTtlServer inherits HttpServer {
+    private {
+        *date session_ttl;
+    }
+
+    constructor(hash<HttpServerOptionInfo> opts) : HttpServer(opts) {
+    }
+
+    date getTtl() {
+        return session_ttl ?? HttpServer::getTtl();
+    }
+
+    setSessionTtl(date session_ttl) {
+        self.session_ttl = session_ttl;
+    }
+}
+
+#! An answer of the server
+hashdecl Answer {
+    int status;
+    #! the name, the thread and the persistence of the class that answered
+    *string name;
+    *int tid;
+    *bool persistent;
+    string body;
+}
+
+#! A server with the handler of a test
+hashdecl RecordSetup {
+    SessionTtlServer server;
+    int port;
+    Api api;
+    HostHandler handler;
+    #! the classes by path; the test holds each of them as long as the process runs
+    hash<string, AbstractRestClass> classes;
+}
+
+class RestHandlerSessionRecordTest inherits QUnit::Test {
+    private {
+        list<string> sources;
+        #! the Programs of the owners by name, which all test cases share; they are never deleted
+        hash<string, Program> owners;
+        #! every REST class of the test, so that none is deleted when it is removed or replaced
+        list<AbstractRestClass> held = ();
+    }
+
+    constructor() : Test("RestHandlerSessionRecord", "1.0", \ARGV) {
+        sources = map ReadOnlyFile::readTextFile(get_script_dir() + $1),
+            ("RestHandlerPersistentSessionOwner.q", "RestHandlerSessionRecord.q");
+
+        addTestCase("the class of the first request is removed while it answers", \removedWhileOpeningTest(), False);
+        addTestCase("the class of the first request is replaced while it answers", \removedWhileOpeningTest(), True);
+        foreach string parent_path in ("", "h/") {
+            foreach auto row in (("b", 503, "another owner's class"), ("h", 503, "a class of the host"),
+                    (NOTHING, 503, "a method of the host")) {
+                addTestCase(sprintf("%y is replaced after the choice of the thread: %s", parent_path + "item", row[2]),
+                    \replacedTest(), (parent_path, "item", row[0], row[1]));
+            }
+            addTestCase(sprintf("%y is removed after the choice of the thread", parent_path + "gone"), \replacedTest(),
+                (parent_path, "gone", NOTHING, 404));
+        }
+        addTestCase("a class of the host is removed in a session of the host", \removedHostClassTest());
+        addTestCase("a class is replaced before a request that is taken from the queue after the session",
+            \drainTest());
+        addTestCase("subClassImpl() gives a class of its own Program", \foundOwnTest());
+        addTestCase("subClassImpl() gives a class of another owner", \foundOtherTest());
+        addTestCase("a restricted handler with a class of the host", \restrictedHandlerTest());
+        addTestCase("a class calls handleExternalRequest() for another owner's class", \externalTest());
+        addTestCase("a class has the handler called with a record of its own", \innerRecordTest());
+        addTestCase("a class notes the class of another owner for its session", \notedByOwnerTest());
+        addTestCase("a class that the host's class calls notes itself for the host's session", \notedByInnerTest(),
+            "h");
+        addTestCase("the same on a path that names its class", \notedByInnerTest(), "self/b");
+        addTestCase("a handler that dispatches a request twice", \twiceTest());
+        addTestCase("a handler that answers a request itself", \plainTest());
+        addTestCase("a transaction with streams and ordinary methods", \transactionTest());
+        addTestCase("restricted handlers that are not REST handlers", \plainHandlerTest());
+        addTestCase("the schema validator of a restricted Program", \restrictedValidatorTest(), False);
+        addTestCase("the same on a dedicated connection", \restrictedValidatorTest(), True);
+        addTestCase("the same with a handler without registered classes", \classlessTest());
+        addTestCase("HTTP/2: persistence and a response that a callback sends", \h2CallbackTest());
+        addTestCase("HTTP/2: the persistence of a REST class", \h2ClassTest());
+        addTestCase("subClass() gives nothing for a registered name", \choosingNothingTest());
+        addTestCase("subClass() gives a class of the host for another owner's name", \choosingHostTest());
+        addTestCase("the owners of a session are compared as a whole", \equalOwnersTest());
+
+        # the threads of a server can still release objects of the owners' classes when its test case has ended, and no
+        # Program may be deleted before them: exit() ends the process without deleting the Programs, also after a
+        # failure or an exception
+        int rc = 1;
+        try {
+            rc = main();
+        } catch (hash<ExceptionInfo> ex) {
+            stderr.printf("%s: %s\n", ex.err, ex.desc);
+        }
+        flush();
+        exit(rc);
+    }
+
+    #! the first requests of the process, which are not checked: they take the code into use, which can take long
+    globalSetUp() {
+        hash<RecordSetup> env = start();
+        on_exit env.server.stop();
+        Socket s = connect(env.port, FirstUseLimit);
+        on_exit s.close();
+        get(s, "a?action=begin", NOTHING, FirstUseLimit);
+        get(s, "b", NOTHING, FirstUseLimit);
+    }
+
+    #! returns the Program of an owner; a sandbox governs it unless it is the host's
+    private Program owner(string name) {
+        if (*Program known = owners{name}) {
+            return known;
+        }
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, True);
+        # a Program is parsed only once: the sources are added first and committed together
+        foreach string source in (sources) {
+            p.parsePending(source, name + "-" + $#);
+        }
+        p.parseCommit();
+        if (name != "h") {
+            p.setSandboxManager(new SandboxManager());
+        }
+        owners{name} = p;
+        return p;
+    }
+
+    #! makes a REST class of an owner
+    private AbstractRestClass make(string owner_name, string name, Api api, *code choose) {
+        Program p = owner(owner_name);
+        AbstractRestClass rv = choose
+            ? p.callFunction("make_choosing_class", name, api.get(), choose)
+            : p.callFunction("make_record_class", name, api.get());
+        push held, rv;
+        return rv;
+    }
+
+    #! starts a server with the classes of the host (h) and of two owners (a and b)
+    private hash<RecordSetup> start(bool keep_dedicated = False, *hash<HttpServerOptionInfo> opts,
+            *AbstractRestSchemaValidator validator) {
+        Api api();
+        HostHandler handler(keep_dedicated, validator);
+        api.setHandler(handler);
+        hash<string, AbstractRestClass> classes = {};
+        foreach auto row in (("h", "h"), ("h2", "h"), ("a", "a"), ("a2", "a"), ("b", "b"), ("item", "a"),
+                ("gone", "a")) {
+            classes{row[0]} = make(row[1], row[0], api);
+            handler.addClass(classes{row[0]});
+        }
+        foreach auto row in (("h", "item", "a"), ("h", "gone", "a"), ("a", "ab", "b")) {
+            AbstractRestClass c = make(row[2], row[1], api);
+            classes{row[0]}.addClass(c);
+            classes{row[0] + "/" + row[1]} = c;
+        }
+        return serve(api, handler, classes, opts);
+    }
+
+    private hash<RecordSetup> serve(Api api, HostHandler handler, hash<string, AbstractRestClass> classes,
+            *hash<HttpServerOptionInfo> opts) {
+        SessionTtlServer server(opts ?? <HttpServerOptionInfo>{});
+        on_error server.stop();
+        return <RecordSetup>{
+            "server": server,
+            "port": listen(server, handler),
+            "api": api,
+            "handler": handler,
+            "classes": classes,
+        };
+    }
+
+    private int listen(HttpServer server, AbstractHttpRequestHandler handler) {
+        # the handler has the root path "/", so it has nothing to remove from the path of a request
+        server.setHandler("rest", "/", NOTHING, handler);
+        server.setDefaultHandler("rest", handler);
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        server.waitForAsyncIo();
+        return port;
+    }
+
+    private Socket connect(int port, date limit = HangGuard) {
+        Socket s();
+        s.connect("127.0.0.1:" + port, limit);
+        return s;
+    }
+
+    private request(Socket s, string path, *hash<string, string> hdr, string method = "GET", string body = "") {
+        string fields = (foldl $1 + $2, (map sprintf("%s: %s\r\n", $1.key, $1.value), hdr.pairIterator())) ?? "";
+        s.send(sprintf("%s /%s HTTP/1.1\r\nHost: 127.0.0.1\r\nAccept: application/x-yaml\r\n%sContent-Length: "
+            "%d\r\n\r\n%s", method, path, fields, body.size(), body));
+    }
+
+    private hash<Answer> read(Socket s, date limit = HangGuard) {
+        hash<auto> hdr = s.readHTTPHeader(limit);
+        int size = hdr."content-length".toInt();
+        string body = size ? s.recv(size, limit) : "";
+        *list<*string> l = (body =~ x/([a-z0-9]+) ([0-9]+) (True|False)/);
+        return <Answer>{
+            "status": hdr.status_code,
+            "name": l ? l[0] : NOTHING,
+            "tid": l ? l[1].toInt() : NOTHING,
+            "persistent": l ? l[2] == "True" : NOTHING,
+            "body": body,
+        };
+    }
+
+    private hash<Answer> get(Socket s, string path, *hash<string, string> hdr, date limit = HangGuard) {
+        request(s, path, hdr);
+        return read(s, limit);
+    }
+
+    #! opens a session; returns its thread
+    private int begin(Socket s, string path) {
+        hash<Answer> r = get(s, path + "?action=begin");
+        assertEq((200, path.split("/").last(), True), (r.status, r.name, r.persistent), path + " opens a session");
+        return r.tid;
+    }
+
+    #! checks a request that is answered on the thread of the session, or on another one
+    private checkThread(Socket s, string path, string name, int tid, bool same) {
+        hash<Answer> r = get(s, path);
+        assertEq((200, name, same), (r.status, r.name, r.tid == tid), sprintf("%s answers on %s thread", path,
+            same ? "the session's" : "another"));
+    }
+
+    private list<auto> fields(hash<Answer> r) {
+        return (r.status, r.name, r.persistent);
+    }
+
+    private checkRefused(hash<Answer> r, string label) {
+        assertEq((503, True), (r.status, r.body.find(RefusedText) != -1), label + ": the request is refused");
+    }
+
+    #! checks that the persistence of the first request ended after its response
+    private checkNotGranted(hash<RecordSetup> env, hash<Answer> r) {
+        assertEq((200, True), (r.status, r.persistent), "the call for the persistence raises no exception");
+        assertEq(r.tid, env.api.closed.get(HangGuard), "it ends after the response, on its thread");
+    }
+
+    #! checks that the session ends with its connection
+    private checkEnd(Socket s, hash<RecordSetup> env, int tid) {
+        assertEq(0, env.api.closed.size(), "the session has not ended");
+        s.close();
+        assertEq(tid, env.api.closed.get(HangGuard), "the session ends with its connection, on its thread");
+        assertEq(0, env.api.closed.size(), "the close notification ran once");
+    }
+
+    #! the request's method waits while the test changes the list of the classes, which only the host's thread can do
+    removedWhileOpeningTest(bool replace) {
+        hash<RecordSetup> env = start();
+        on_exit env.server.stop();
+        Socket s = connect(env.port);
+        on_exit s.close();
+        Queue reached();
+        Queue go();
+        env.api.inner = sub (hash<auto> cx) {
+            reached.push(True);
+            go.get(HangGuard);
+        };
+        request(s, "a?action=beginInner");
+        reached.get(HangGuard);
+        remove env.handler.class_hash.a;
+        if (replace) {
+            env.handler.addClass(make("b", "a", env.api));
+        }
+        go.push(True);
+        checkNotGranted(env, read(s));
+        hash<Answer> r = get(s, replace ? "a" : "h");
+        assertEq((200, replace ? "a" : "h", False), (r.status, r.name, r.persistent),
+            "the next request has no persistence");
+        assertEq(0, env.api.closed.size(), "the close notification ran once");
+    }
+
+    #! a class of the first owner is replaced or removed when the server has decided that it serves the next request
+    replacedTest(string parent_path, string name, *string other, int status) {
+        hash<RecordSetup> env = start();
+        on_exit env.server.stop();
+        Socket s = connect(env.port);
+        on_exit s.close();
+        int tid = begin(s, parent_path + name);
+        object parent = parent_path ? env.classes.h : env.handler;
+        *AbstractRestClass n = other ? make(other, name, env.api) : NOTHING;
+        env.handler.before = sub () {
+            remove parent.class_hash{name};
+            if (n) {
+                parent.addClass(n);
+            }
+        };
+        int answers = env.api.answered.size();
+        hash<Answer> r = get(s, parent_path + name);
+        if (status == 503) {
+            checkRefused(r, parent_path + name);
+        } else {
+            assertEq(status, r.status, "no class answers");
+        }
+        assertEq(answers, env.api.answered.size(), "no method of a class was called");
+        # the session goes on for the classes of its owner
+        checkThread(s, "a", "a", tid, True);
+        checkThread(s, "h", "h", tid, False);
+        # the class that is there now serves the request on a thread of its own
+        r = get(s, parent_path + name);
+        if (status == 503) {
+            assertEq((200, False), (r.status, r.tid == tid), "the same request runs on another thread");
+        } else {
+            assertEq(404, r.status, "the class is gone");
+        }
+        checkEnd(s, env, tid);
+    }
+
+    removedHostClassTest() {
+        hash<RecordSetup> env = start();
+        on_exit env.server.stop();
+        Socket s = connect(env.port);
+        on_exit s.close();
+        int tid = begin(s, "h");
+        env.handler.before = sub () {
+            remove env.handler.class_hash.h2;
+        };
+        assertEq(404, get(s, "h2").status, "a class of the host that was removed does not answer");
+        # a class of the host with the name of a method of the handler
+        remove env.handler.class_hash.item;
+        env.handler.addClass(make("h", "item", env.api));
+        checkThread(s, "item", "item", tid, True);
+        env.handler.before = sub () {
+            remove env.handler.class_hash.item;
+        };
+        checkThread(s, "item", "root", tid, True);
+        checkEnd(s, env, tid);
+    }
+
+    #! the connection's thread is held between the end of its wait and the deregistration of its queue
+    drainTest() {
+        Queue idle();
+        Queue go();
+        HoldingAppender appender("queued persistent idle timeout", sub () {
+            idle.push(True);
+            go.get(HangGuard);
+        });
+        Logger logger("server", LoggerLevel::getLevelAll());
+        logger.addAppender(appender);
+        hash<RecordSetup> env = start(True, <HttpServerOptionInfo>{"logger": logger});
+        on_exit env.server.stop();
+        Socket s = connect(env.port);
+        on_exit s.close();
+        begin(s, "a");
+        env.server.setSessionTtl(1s);
+        get(s, "a?action=stop");
+        idle.get(HangGuard);
+        request(s, "item");
+        # the server's I/O thread has read the request when it has answered later ones on other connections
+        for (int i = 0; i < 2; ++i) {
+            Socket s1 = connect(env.port);
+            on_exit s1.close();
+            assertEq(200, get(s1, "h").status, "a request on another connection is answered");
+        }
+        AbstractRestClass n = make("b", "item", env.api);
+        env.handler.before = sub () {
+            remove env.handler.class_hash.item;
+            env.handler.addClass(n);
+        };
+        go.push(True);
+        checkRefused(read(s), "item");
+        assertEq(1, appender.count("processing orphaned request"), "the request was taken from the queue");
+    }
+
+    foundOwnTest() {
+        hash<RecordSetup> env = start();
+        on_exit env.server.stop();
+        AbstractRestClass found = make("a", "found", env.api);
+        AbstractRestClass dyn = owner("a").callFunction("make_dynamic", "dyn", env.api.get(), found);
+        push held, dyn;
+        env.handler.addClass(dyn);
+        Socket s = connect(env.port);
+        on_exit s.close();
+        int tid = begin(s, "dyn/found");
+        checkThread(s, "dyn/found", "found", tid, True);
+        checkThread(s, "a", "a", tid, True);
+        checkEnd(s, env, tid);
+    }
+
+    #! a class of the host gives out a class of an owner, which no path names
+    foundOtherTest() {
+        hash<RecordSetup> env = start();
+        on_exit env.server.stop();
+        AbstractRestClass found = make("a", "found", env.api);
+        AbstractRestClass dyn = owner("h").callFunction("make_dynamic", "dyn", env.api.get(), found);
+        push held, dyn;
+        env.handler.addClass(dyn);
+        {
+            Socket s = connect(env.port);
+            on_exit s.close();
+            checkNotGranted(env, get(s, "dyn/found?action=begin"));
+        }
+        Socket s = connect(env.port);
+        on_exit s.close();
+        int tid = begin(s, "h");
+        checkRefused(get(s, "dyn/found"), "dyn/found");
+        checkThread(s, "h2", "h2", tid, True);
+        checkEnd(s, env, tid);
+    }
+
+    #! the code of the handler's Program is one owner, and the code of the host another one
+    restrictedHandlerTest() {
+        Api api();
+        AbstractHttpRequestHandler handler = owner("a").callFunction("make_record_handler", api.closed);
+        api.setHandler(handler);
+        cast<RestHandler>(handler).addClass(make("h", "h", api));
+        HttpServer server(<HttpServerOptionInfo>{});
+        on_exit server.stop();
+        Socket s = connect(listen(server, handler));
+        on_exit s.close();
+        int tid = begin(s, "own");
+        checkThread(s, "", "root", tid, True);
+        checkThread(s, "own", "own", tid, True);
+        checkThread(s, "h", "h", tid, False);
+        checkThread(s, "own", "own", tid, True);
+        s.close();
+        assertEq(tid, api.closed.get(HangGuard), "the session ends with its connection");
+    }
+
+    #! code that a class calls runs for the class, on its thread, and changes nothing about the session
+    externalTest() {
+        hash<RecordSetup> env = start();
+        on_exit env.server.stop();
+        Socket s = connect(env.port);
+        on_exit s.close();
+        env.api.inner = auto sub (hash<auto> cx) {
+            return "inner: " + env.handler.handleExternalRequest("GET", "b");
+        };
+        hash<Answer> r = get(s, "a?action=beginInner");
+        assertEq((200, "a", True), (r.status, r.name, r.persistent), "the class opens a session");
+        int tid = r.tid;
+        r = get(s, "a?action=inner");
+        assertEq((200, True, "b", tid), (r.status, r.body.find("inner: b") != -1, r.name, r.tid),
+            "the other owner's class answers the call on the thread of the session");
+        checkThread(s, "a", "a", tid, True);
+        checkThread(s, "b", "b", tid, False);
+        checkEnd(s, env, tid);
+    }
+
+    innerRecordTest() {
+        hash<RecordSetup> env = start();
+        on_exit env.server.stop();
+        Socket s = connect(env.port);
+        on_exit s.close();
+        int tid = begin(s, "a");
+        Queue result();
+        env.api.inner = auto sub (hash<auto> cx) {
+            hash<auto> rv = AbstractHttpRequestHandler::runRecorded(env.handler, "", env.handler.listener,
+                env.handler.sock, cx + {"raw_path": "/b", "id": -1}, env.handler.hdr);
+            result.push({"key": exists rv.key, "code": rv.response.code});
+            return "done";
+        };
+        assertEq(200, get(s, "a?action=inner").status, "the class answers");
+        assertEq({"key": False, "code": 200}, result.get(HangGuard), "the inner call is answered and gets no key");
+        checkThread(s, "a", "a", tid, True);
+        checkThread(s, "b", "b", tid, False);
+        checkEnd(s, env, tid);
+    }
+
+    notedByOwnerTest() {
+        hash<RecordSetup> env = start();
+        on_exit env.server.stop();
+        Socket s = connect(env.port);
+        on_exit s.close();
+        env.api.inner = auto sub (hash<auto> cx) {
+            return AbstractHttpRequestHandler::allowSessionCode(env.handler, (env.classes.b,));
+        };
+        hash<Answer> r = get(s, "a?action=beginInner");
+        checkNotGranted(env, r);
+        assertEq((200, "b", False), fields(get(s, "b")),
+            "a request for the other owner has no persistence");
+        assertEq(0, env.api.closed.size(), "the close notification ran once");
+    }
+
+    #! the class that is called can end the persistence of the host's request, but not make the session its own
+    notedByInnerTest(string path) {
+        hash<RecordSetup> env = start();
+        on_exit env.server.stop();
+        # a class of the host that answers itself for the name of the other owner's class
+        AbstractRestClass me = make("h", "self", env.api, auto sub (object me) { return me; });
+        me.addClass(make("b", "b", env.api));
+        env.handler.addClass(me);
+        Socket s = connect(env.port);
+        on_exit s.close();
+        env.api.inner = auto sub (hash<auto> cx) {
+            return AbstractHttpRequestHandler::allowSessionCode(env.handler, (env.classes.b,), True);
+        };
+        checkNotGranted(env, get(s, path + "?action=beginInner"));
+        assertEq((200, "b", False), fields(get(s, "b")),
+            "a request for the other owner has no persistence");
+        assertEq(0, env.api.closed.size(), "the close notification ran once");
+    }
+
+    twiceTest() {
+        hash<RecordSetup> env = start();
+        on_exit env.server.stop();
+        {
+            Socket s = connect(env.port);
+            on_exit s.close();
+            checkNotGranted(env, get(s, "a?action=begin", {"X-Second": "b"}));
+        }
+        Socket s = connect(env.port);
+        on_exit s.close();
+        int tid = begin(s, "a");
+        foreach auto row in (("a2", NOTHING), ("b", 503), ("h", 503), ("", 503)) {
+            hash<Answer> r = get(s, "a", {"X-Second": row[0] ? row[0] : "?none=1"});
+            if (row[1]) {
+                checkRefused(r, "second call: " + row[0]);
+            } else {
+                assertEq((200, row[0], tid), (r.status, r.name, r.tid), "a class of the owner answers the second call");
+            }
+        }
+        checkEnd(s, env, tid);
+    }
+
+    plainTest() {
+        hash<RecordSetup> env = start();
+        on_exit env.server.stop();
+        Socket s = connect(env.port);
+        on_exit s.close();
+        hash<Answer> r = get(s, "none", {"X-Plain": "begin"});
+        assertEq((200, "plain", True), (r.status, r.name, r.persistent), "the handler opens a session itself");
+        int tid = r.tid;
+        r = get(s, "none", {"X-Plain": "next"});
+        assertEq((200, "plain", tid, True), (r.status, r.name, r.tid, r.persistent),
+            "the next request is in the session");
+        checkThread(s, "h", "h", tid, True);
+        checkThread(s, "a", "a", tid, False);
+    }
+
+    #! the stream of an owner opens the transaction, and ordinary methods of the host's classes take part in it
+    transactionTest() {
+        hash<RecordSetup> env = start();
+        on_exit env.server.stop();
+        TransactionClass tx(owner("a"), env.api.get(), env.api.closed);
+        push held, tx;
+        foreach string name in ("insert", "select") {
+            tx.addClass(make("h", name, env.api));
+        }
+        env.handler.addClass(tx);
+        # how the transaction ends: by a stream, which removes the close notification, by an ordinary method, or with
+        # the connection
+        foreach string end in ("stream", "method", "connection") {
+            Socket s = connect(env.port);
+            on_exit s.close();
+            hash<Answer> r = stream(s, "stream");
+            assertEq((200, "stream", True), (r.status, r.name, r.persistent), end + ": a stream opens the transaction");
+            int tid = r.tid;
+            checkThread(s, "tx/insert", "insert", tid, True);
+            checkThread(s, "tx/select", "select", tid, True);
+            checkThread(s, "tx", "tx", tid, True);
+            checkThread(s, "b", "b", tid, False);
+            assertEq(0, env.api.closed.size(), end + ": the transaction has not ended");
+            switch (end) {
+                case "stream":
+                    r = stream(s, "end");
+                    assertEq((200, "stream", tid), (r.status, r.name, r.tid), "the last stream runs on the thread");
+                    assertFalse(get(s, "tx").persistent, "the transaction has ended");
+                    assertEq(0, env.api.closed.size(), "without the close notification");
+                    continue;
+                case "method":
+                    r = get(s, "tx?action=end");
+                    assertEq((200, "tx", tid, False), (r.status, r.name, r.tid, r.persistent),
+                        "the last request runs on the thread and ends the transaction");
+                    break;
+                default:
+                    s.close();
+                    break;
+            }
+            assertEq(tid, env.api.closed.get(HangGuard), end + ": the close notification runs on the thread");
+            assertEq(0, env.api.closed.size(), end + ": it ran once");
+        }
+    }
+
+    private hash<Answer> stream(Socket s, string name) {
+        request(s, "tx?action=" + name, {"Content-Type": "application/x-yaml"}, "POST", "{a: 1}\n");
+        return read(s);
+    }
+
+    plainHandlerTest() {
+        foreach bool asks in (False, True) {
+            Queue closed();
+            Queue asked();
+            HttpServer server(<HttpServerOptionInfo>{});
+            on_exit server.stop();
+            Socket s = connect(listen(server, owner("a").callFunction("make_plain_handler", closed,
+                asks ? asked : NOTHING)));
+            on_exit s.close();
+            hash<Answer> r = get(s, "x");
+            assertEq((200, "plain", True), (r.status, r.name, r.persistent), "the handler opens a session");
+            int tid = r.tid;
+            r = get(s, "y");
+            assertEq((200, "plain", tid, True), (r.status, r.name, r.tid, r.persistent),
+                "the next request is in the session");
+            s.close();
+            assertEq(tid, closed.get(HangGuard), "the session ends with its connection");
+            if (asks) {
+                assertEq(("", ""), (asked.get(HangGuard), asked.get(HangGuard)), "the method gets the empty key");
+            }
+        }
+    }
+
+    #! the validator gives the path that is dispatched, so the server cannot tell before whose class serves a request
+    restrictedValidatorTest(bool keep_dedicated) {
+        HoldingAppender appender("is not granted and ends after the response", sub () {});
+        Logger logger("server", LoggerLevel::getLevelAll());
+        logger.addAppender(appender);
+        hash<RecordSetup> env = start(keep_dedicated, <HttpServerOptionInfo>{"logger": logger},
+            owner("c").callFunction("make_validator"));
+        on_exit env.server.stop();
+        Socket s = connect(env.port);
+        on_exit s.close();
+        checkNotGranted(env, get(s, "a?action=begin"));
+        assertEq(1, appender.count("is not granted and ends after the response"), "it is logged");
+        assertEq((200, "a", False), fields(get(s, "a")), "the next request on the connection has no persistence");
+        assertEq(0, env.api.closed.size(), "the close notification ran once");
+    }
+
+    #! only the handler's own code can serve a request, whatever path the validator gives
+    classlessTest() {
+        Api api();
+        HostHandler handler(False, owner("c").callFunction("make_validator"));
+        api.setHandler(handler);
+        hash<RecordSetup> env = serve(api, handler, {});
+        on_exit env.server.stop();
+        Socket s = connect(env.port);
+        on_exit s.close();
+        hash<Answer> r = get(s, "?action=begin");
+        assertEq((200, "root", True), fields(r), "the handler opens a session");
+        checkThread(s, "", "root", r.tid, True);
+    }
+
+    private int listenH2(HttpServer server) {
+        int port = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+        }).port;
+        server.waitForAsyncIo();
+        return port;
+    }
+
+    private HTTPClient h2Client(int port) {
+        HTTPClient c({
+            "url": "https://127.0.0.1:" + port,
+            "ssl_verify_cert": False,
+            "http_version": "2.0",
+            "timeout": HangGuard,
+            "headers": {"Accept": "application/x-yaml"},
+        });
+        c.setHttp2Mode("required");
+        return c;
+    }
+
+    #! a session on a multiplexed connection only lasts for its request, which one thread serves to its end
+    h2CallbackTest() {
+        CallbackHandler handler();
+        HttpServer server(<HttpServerOptionInfo>{});
+        on_exit server.stop();
+        server.setHandler("callback", "/", NOTHING, handler);
+        server.setDefaultHandler("callback", handler);
+        HTTPClient c = h2Client(listenH2(server));
+        on_exit c.disconnect();
+        foreach string label in ("first request", "second request on the connection") {
+            hash<auto> r = c.send(NOTHING, "GET", "/x");
+            assertEq(("2", 200, "one,two"), (r.http_version, r.status_code, r.body), label + ": the response");
+            list<string> steps = ();
+            hash<string, bool> tids = {};
+            # the close notification is the last step
+            while (True) {
+                hash<auto> step = handler.steps.get(HangGuard);
+                push steps, step.step;
+                tids{step.tid.toString()} = True;
+                if (step.step == "closed") {
+                    break;
+                }
+            }
+            assertEq(("request", "chunk", "chunk", "end", "closed"), steps,
+                label + ": the notification runs once, after the response");
+            assertEq(1, tids.size(), label + ": on one thread");
+        }
+        assertEq(0, handler.steps.size(), "nothing else ran");
+    }
+
+    #! the classes of different owners on one connection: nothing is refused, and no request is in a session
+    h2ClassTest() {
+        hash<RecordSetup> env = start();
+        on_exit env.server.stop();
+        HTTPClient c = h2Client(listenH2(env.server));
+        on_exit c.disconnect();
+        foreach string name in ("a", "b", "h") {
+            hash<auto> r = c.send(NOTHING, "GET", "/" + name + "?action=begin");
+            *list<*string> l = (r.body =~ x/([a-z0-9]+) ([0-9]+) (True|False)/);
+            assertEq(("2", 200, name, "True"), (r.http_version, r.status_code, l[0], l[2]), name + ": the answer");
+            assertEq(l[1].toInt(), env.api.closed.get(HangGuard), name + ": the persistence ends on its thread");
+            hash<auto> next = c.send(NOTHING, "GET", "/" + name);
+            # the answer is one line, which YAML can put in quotes and after the start of the document
+            l = (next.body =~ x/^(?:--- )?"?([a-z0-9]+) ([0-9]+) (True|False)"?$/m);
+            assertEq((200, name, "False"), (next.status_code, l[0], l[2]),
+                name + ": the next request has no persistence");
+        }
+        assertEq(0, env.api.closed.size(), "each close notification ran once");
+    }
+
+    choosingNothingTest() {
+        hash<RecordSetup> env = start();
+        on_exit env.server.stop();
+        AbstractRestClass c = make("h", "none", env.api, auto sub (object me) { return NOTHING; });
+        c.addClass(make("a", "a", env.api));
+        env.handler.addClass(c);
+        Socket s = connect(env.port);
+        on_exit s.close();
+        int tid = begin(s, "a");
+        assertEq(404, get(s, "none/a").status, "no class answers");
+        checkThread(s, "a", "a", tid, True);
+        checkEnd(s, env, tid);
+    }
+
+    choosingHostTest() {
+        hash<RecordSetup> env = start();
+        on_exit env.server.stop();
+        AbstractRestClass other = make("h", "other", env.api);
+        AbstractRestClass c = make("h", "choose", env.api, auto sub (object me) { return other; });
+        c.addClass(make("a", "a", env.api));
+        env.handler.addClass(c);
+        {
+            Socket s = connect(env.port);
+            on_exit s.close();
+            assertEq((200, "other", False), fields(get(s, "choose/a")), "without a session it answers");
+            checkNotGranted(env, get(s, "choose/a?action=begin"));
+        }
+        Socket s = connect(env.port);
+        on_exit s.close();
+        int tid = begin(s, "a");
+        checkRefused(get(s, "choose/a"), "choose/a");
+        checkThread(s, "a", "a", tid, True);
+        checkEnd(s, env, tid);
+    }
+
+    #! a session of two owners is not one of each of them
+    equalOwnersTest() {
+        hash<RecordSetup> env = start();
+        on_exit env.server.stop();
+        Socket s = connect(env.port);
+        on_exit s.close();
+        int tid = begin(s, "a/ab");
+        checkThread(s, "a", "a", tid, False);
+        checkThread(s, "b", "b", tid, False);
+        checkThread(s, "a/ab", "ab", tid, True);
+        checkEnd(s, env, tid);
+    }
+}

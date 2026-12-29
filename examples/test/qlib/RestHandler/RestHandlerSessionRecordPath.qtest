@@ -1,0 +1,233 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+/*  The path that decides whose code serves a request on the thread of a persistent session: the server asks the handler
+    for it without the credentials of the request if the handler is of a restricted Program, and a path that
+    preprocessRequest() changes later does not bring the code of another owner onto the thread.
+
+    See RestHandlerSessionRecord.qtest for the other cases.
+*/
+
+%modern
+%allow-weak-references
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires HttpServer
+%requires HttpServerUtil
+%requires RestSchemaValidator
+%requires RestHandler
+
+%exec-class RestHandlerSessionRecordPathTest
+
+#! a hang guard only, never a timing assertion
+const HangGuard = 30s;
+
+#! the limit of the first request, which takes the code into use before the test cases
+const FirstUseLimit = 300s;
+
+#! the handler of an owner that notes if a call of removeRootPath() gets a credential: only if, never the value
+/** The credentials of the test's requests all have the text "SECRET"; the handler has the root path "/"
+*/
+const WatchingSource = "%modern
+class WatchingHandler inherits RestHandler {
+    private {
+        Queue seen;
+    }
+
+    constructor(Queue seen, AbstractAuthenticator auth) : RestHandler(auth, new OwnerValidator()) {
+        self.seen = seen;
+    }
+
+    removeRootPath(reference<string> path) {
+        string p = path;
+        seen.push(p.find('SECRET') != -1);
+    }
+}
+
+AbstractHttpRequestHandler sub make_watching_handler(Queue seen, AbstractAuthenticator auth) {
+    return new WatchingHandler(seen, auth);
+}
+";
+
+#! The host's authenticator, which reads a query parameter that it declares
+class PlatformAuthenticator inherits AbstractAuthenticator {
+    *list<string> getPlatformCredentialQueryParams() {
+        return ("token",);
+    }
+
+    bool requiresAuthentication() {
+        return True;
+    }
+
+    *hash<HttpResponseInfo> authenticateRequest(HttpListenerInterface listener, hash<auto> hdr,
+            reference<hash<auto>> cx) {
+        return NOTHING;
+    }
+}
+
+#! The host's REST handler, which sends a request to the path in its header field "X-Path"
+class SendingHandler inherits RestHandler {
+    constructor() : RestHandler(NOTHING, new NullRestSchemaValidator()) {
+        setHandlerSocketView();
+    }
+
+    *hash<HttpResponseInfo> preprocessRequest(HttpListenerInterface listener, reference<hash<auto>> hdr,
+            reference<hash<auto>> cx) {
+        if (hdr."x-path") {
+            cx.raw_path = "/" + hdr."x-path";
+        }
+        return NOTHING;
+    }
+}
+
+class RestHandlerSessionRecordPathTest inherits QUnit::Test {
+    private {
+        string owner_source;
+        #! the Programs of the owners by name, which all test cases share; they are never deleted
+        hash<string, Program> owners;
+    }
+
+    constructor() : Test("RestHandlerSessionRecordPath", "1.0", \ARGV) {
+        owner_source = ReadOnlyFile::readTextFile(get_script_dir() + "RestHandlerPersistentSessionOwner.q");
+
+        addTestCase("a restricted handler gets no credentials with the path", \credentialsTest(), True);
+        addTestCase("a handler of the host gets the path as it is", \credentialsTest(), False);
+        addTestCase("a request that preprocessRequest() sends to another owner's class", \sentTest());
+
+        # no Program may be deleted before the server's threads have released the objects of its classes: exit() ends
+        # the process without deleting the Programs, also after a failure or an exception
+        int rc = 1;
+        try {
+            rc = main();
+        } catch (hash<ExceptionInfo> ex) {
+            stderr.printf("%s: %s\n", ex.err, ex.desc);
+        }
+        flush();
+        exit(rc);
+    }
+
+    #! returns the Program of an owner; a sandbox governs it unless it is the host's
+    private Program owner(string name) {
+        if (*Program known = owners{name}) {
+            return known;
+        }
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, True);
+        # a Program is parsed only once: the sources are added first and committed together
+        p.parsePending(owner_source, name);
+        p.parsePending(WatchingSource, name + "-watching");
+        p.parseCommit();
+        if (name != "h") {
+            p.setSandboxManager(new SandboxManager());
+        }
+        owners{name} = p;
+        return p;
+    }
+
+    #! returns the calls of a handler's classes; the handler is held weakly, as it holds the classes with them
+    private hash<string, code> calls(AbstractHttpRequestHandler handler, Queue closed) {
+        AbstractHttpRequestHandler h := handler;
+        return {
+            "persist": sub () {
+                h.notifyClosed(sub () { closed.push(gettid()); });
+                h.setPersistent(True);
+            },
+            "persistent": bool sub () { return h.isPersistent(); },
+        };
+    }
+
+    private int listen(HttpServer server, AbstractHttpRequestHandler handler) {
+        # the handler has the root path "/", so it has nothing to remove from the path of a request
+        server.setHandler("rest", "/", NOTHING, handler);
+        server.setDefaultHandler("rest", handler);
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        server.waitForAsyncIo();
+        return port;
+    }
+
+    #! returns the status, and the name, the thread and the persistence of the class that answered
+    private list<auto> get(Socket s, string path, string fields = "") {
+        s.send("GET /" + path + " HTTP/1.1\r\nHost: 127.0.0.1\r\nAccept: application/x-yaml\r\n" + fields + "\r\n");
+        hash<auto> hdr = s.readHTTPHeader(FirstUseLimit);
+        int size = hdr."content-length".toInt();
+        string body = size ? s.recv(size, HangGuard) : "";
+        *list<*string> l = (body =~ x/([a-z0-9]+) ([0-9]+) (True|False)/);
+        return l ? (hdr.status_code, l[0], l[1].toInt(), l[2] == "True") : (hdr.status_code, body);
+    }
+
+    #! the server asks a handler about the path after the request that opens the session and before each later one
+    credentialsTest(bool restricted) {
+        Program p = owner(restricted ? "a" : "h");
+        Queue seen();
+        Queue closed();
+        AbstractHttpRequestHandler handler = p.callFunction("make_watching_handler", seen,
+            new PlatformAuthenticator());
+        cast<RestHandler>(handler).addClass(p.callFunction("make_class", "own", calls(handler, closed)));
+        HttpServer server(<HttpServerOptionInfo>{});
+        on_exit server.stop();
+        Socket s();
+        s.connect("127.0.0.1:" + listen(server, handler), HangGuard);
+        on_exit s.close();
+        int tid = 0;
+        # the request that opens the session, a later one with a declared credential in the query, one without it
+        foreach auto row in (("own?action=begin&token=SECRET-Q", True), ("own?token=SECRET-Q", True), ("own", False)) {
+            string label = "request " + ($# + 1);
+            list<auto> r = get(s, row[0], "Authorization: Bearer SECRET-A\r\n");
+            assertEq((200, "own", True), (r[0], r[1], r[3]), label + ": the class answers in the session");
+            if (!$#) {
+                tid = r[2];
+            }
+            assertEq(tid, r[2], label + ": it runs on the thread of the session");
+            int all = seen.size();
+            int with_secret = 0;
+            while (!seen.empty()) {
+                if (seen.get(HangGuard)) {
+                    ++with_secret;
+                }
+            }
+            assertGt(1, all, label + ": the method runs for the dispatch and for the session");
+            assertEq(!restricted && row[1] ? all : 0, with_secret, label + ": the calls with a credential in the path");
+        }
+        s.close();
+        assertEq(tid, closed.get(HangGuard), "the session ends with its connection");
+    }
+
+    sentTest() {
+        Queue closed();
+        SendingHandler handler();
+        hash<string, code> api = calls(handler, closed);
+        foreach string name in ("h", "a") {
+            handler.addClass(owner(name).callFunction("make_class", name, api));
+        }
+        HttpServer server(<HttpServerOptionInfo>{});
+        on_exit server.stop();
+        int port = listen(server, handler);
+        foreach auto row in (("h", "a"), ("a", "h")) {
+            string label = row[0] + " -> " + row[1];
+            Socket s();
+            s.connect("127.0.0.1:" + port, HangGuard);
+            on_exit s.close();
+            list<auto> r = get(s, row[0] + "?action=begin");
+            assertEq((200, row[0], True), (r[0], r[1], r[3]), label + ": the class opens a session");
+            int tid = r[2];
+            for (int i = 0; i < 2; ++i) {
+                r = get(s, row[0], "X-Path: " + row[1] + "\r\n");
+                assertEq(503, r[0], label + ": the request is refused each time");
+                assertRegex("the request was not executed", r[1], label + ": by the check of the session");
+            }
+            assertEq((200, row[0], tid, True), get(s, row[0]), label + ": the session continues");
+            assertEq(0, closed.size(), label + ": it has not ended");
+            s.close();
+            assertEq(tid, closed.get(HangGuard), label + ": it ends with its connection");
+        }
+        # the request that would open the session
+        Socket s();
+        s.connect("127.0.0.1:" + port, HangGuard);
+        on_exit s.close();
+        list<auto> r = get(s, "h", "X-Path: a?action=begin\r\n");
+        assertEq((200, "a", True), (r[0], r[1], r[3]), "the class of the new path answers");
+        assertEq(r[2], closed.get(HangGuard), "its persistence ends after the response, on its thread");
+    }
+}
