@@ -1,0 +1,94 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires ../../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../../ExecModeHarness.qm
+
+%exec-class EnumStringKeyTest
+
+#! Constant hash keys and member names from enumerations are read as strings
+/** The worker writes hashes with the members of an enumeration, with constants defined by them and with string
+    constants of the module as constant keys, and assigns weak references with them
+    as constant member names, with strings of each length around the greatest one that a value holds itself.  It is run
+    with the module's source and with the compiled module, which restores the members in another form, in each
+    execution mode.
+*/
+class EnumStringKeyTest inherits QUnit::Test {
+    private {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir;
+        string source_dir;
+        TmpDir tmp("qore-enum-string-key-");
+    }
+
+    constructor() : QUnit::Test("constant keys and member names from enumerations", "1.0", \ARGV) {
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        source_dir = get_script_dir();
+
+        addTestCase("compile the module", \compileModule());
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            string execution_mode = mode;
+            addTestCase("module source: " + mode, sub () {
+                assertEq(expected(), ExecModeHarness::run(command(execution_mode, source_dir)));
+            });
+            addTestCase("compiled module: " + mode, sub () {
+                assertEq(expected(), ExecModeHarness::run(command(execution_mode, tmp.path)));
+            }, NOTHING, "compile the module");
+        }
+
+        set_return_value(main());
+    }
+
+    #! the output, made without the enumeration
+    private static string expected() {
+        string rv;
+        for (int i = 0; i < 3; ++i) {
+            rv += sprintf("%y\n", {
+                "": i,
+                "a": i + 1,
+                "bc": i + 2,
+                "sixsix": i + 6,
+                "seven77": i + 7,
+                "äöü": i + 8,
+                "a string of many characters": i + 9,
+                "1": i + 10,
+            });
+        }
+        foreach hash<auto> h in ((
+            {"a": 1, "sixsix": 6, "seven77": 7},
+            {"": 1, "xy": 2, "plain6": 3, "plain77": 4},
+            {"": 1, "a": 2, "sixsix": 3, "seven77": 4},
+            {"xy": 5, "plain6": 6, "a": 7, "sixsix": 8, "seven77": 9},
+        )) {
+            rv += sprintf("%y\n", h);
+        }
+        return rv + "1 2 3\nother other\n";
+    }
+
+    compileModule() {
+        # the directory holds only the compiled module, so the worker cannot load the source instead
+        string qmod = tmp.path + DirSep + "EnumStringKeyModule.qmod";
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        string out = backquote(sprintf("LD_LIBRARY_PATH=%s QORE_LIBDIR=%s %s -m -o %s %s 2>&1",
+            shellQuote(libqore_dir), shellQuote(libqore_dir), shellQuote(qcc_bin), shellQuote(qmod),
+            shellQuote(source_dir + DirSep + "EnumStringKeyModule.qm")));
+        assertTrue(is_file(qmod), "compiled the module: " + out);
+    }
+
+    private string command(string mode, string module_dir) {
+        return sprintf("LD_LIBRARY_PATH=%s QORE_MODULE_DIR=%s %s -b --enable-debug --exec-mode=%s %s",
+            shellQuote(libqore_dir), shellQuote(module_dir), shellQuote(qore_bin), mode,
+            shellQuote(source_dir + DirSep + "enum-string-key-worker.q"));
+    }
+
+    private static string shellQuote(string value) {
+        return "'" + replace(value, "'", "'\\''") + "'";
+    }
+}
