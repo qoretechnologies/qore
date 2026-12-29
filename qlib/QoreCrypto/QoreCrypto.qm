@@ -89,17 +89,28 @@ string plaintext = cipher.decryptToString(
     and every value is length-prefixed - so the same logical AAD always
     produces the same bytes regardless of hash insertion order.
 
-    @subsection qorecrypto_aad_dates Dates in AAD and in Blind Indexes
+    @subsection qorecrypto_aad_values Values in AAD and in Blind Indexes
 
-    An absolute date is canonicalized by its instant in UTC with microseconds:
-    the same instant in another time zone, such as the zone in which a database
-    returns it, is the same value.  A relative date is canonicalized by its
-    months, with 12 months in a year, and its time, with 24 hours in a day; a
-    month is never the same as a number of days, and a relative date is never
-    the same as an absolute one.
+    Different values never canonicalize to the same bytes, and the type of a
+    value is a part of it: the integer \c 1, the float \c 1.0, the number
+    \c 1n, and the string \c "1" are four different values.  Use the type that
+    the value has when it is read back, for example from a database.
 
-    Round a date with more digits than its column stores before it is used in
-    AAD.
+    |!Type|!Compared as
+    |@ref string "string"|the text in UTF-8, whatever the encoding of the string is
+    |@ref float "float"|the exact value; \c -0.0 is the same as \c 0.0, and every \c NaN is the same
+    |@ref number "number"|the exact value, whatever the precision is; \c -0 is the same as \c 0, and every \c NaN is \
+        the same
+    |absolute @ref date "date"|the instant in UTC with microseconds; the time zone of the date has no effect
+    |relative @ref date "date"|the months, with 12 months in a year, and the time, with 24 hours in a day; a month is \
+        never the same as a number of days
+
+    The result of a calculation with floats or numbers can differ in its last
+    digits from the value that is displayed or stored: <tt>0.1 + 0.2</tt> is not
+    \c 0.3, and <tt>1.1n * 3n</tt> is not \c 3.3n.  Use a value that is
+    stored in a database column in the form that the column has, as it is read
+    back: round a calculated amount to the digits of the column, and a date to
+    its fraction of a second.
 
     @subsection qorecrypto_aad_stability AAD Field Stability
 
@@ -209,9 +220,11 @@ string plaintext = cipher.decryptToString(
     @section qorecrypto_relnotes QoreCrypto Module Release Notes
 
     @subsection qorecrypto_1_1_2 QoreCrypto Module Version 1.1.2
-    - dates are canonicalized by their instant or duration with all their components (see
-      @ref qorecrypto_aad_dates): an envelope that was made with an earlier version and has a date in its AAD cannot be
-      decrypted, and a blind index of a date must be calculated again
+    - dates, floats, numbers and strings in other encodings are canonicalized by their exact value (see
+      @ref qorecrypto_aad_values): an envelope that was made with an earlier version and has a date in its AAD, a
+      negative zero as a float, a float or a number with more digits than its short text shows, or a string that is not
+      valid in its encoding or has another size in UTF-8, cannot be decrypted, and a blind index of such a value must be
+      calculated again
 
     @subsection qorecrypto_1_1_1 QoreCrypto Module Version 1.1.1
     - the internal cleanup that takes a lock also completes in a thread that is canceled
