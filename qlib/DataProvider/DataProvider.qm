@@ -61,7 +61,7 @@ module DataProvider {
     # of lazy registrations and the restore of a pending one, the second copy of a failure that a stop ended, and the
     # removal of a thread's frame of a lazy value or an app
     domains = "DATABASE,PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
-    version = "3.69";
+    version = "3.70";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -1746,12 +1746,31 @@ AbstractDataProviderRecordIterator i2 = provider.searchRecords(
     @ref DataProvider::DpqlParser::checkLevels() "DpqlParser::checkLevels()".
 
     An expression in a list argument counts as well, one level below the expression that has the list. A list argument
-    has no level of its own; each list inside another list has one.  Lists that hold only values can have more levels
-    than expressions: at most @ref DataProvider::DpqlMaxValueLevels "DpqlMaxValueLevels" (224) lists and expressions
-    can be inside each other.  In a text, a literal can have at most 100 levels of brackets, so that a list with more
+    has no level of its own; each list inside another list has one, and so has a hash that is no expression and each
+    list in such a hash.  Lists and hashes that hold only values can have more levels than expressions: at most
+    @ref DataProvider::DpqlMaxValueLevels "DpqlMaxValueLevels" (224) lists, hashes and expressions can be inside each
+    other.  In a text, a literal can have at most 100 levels of brackets, so that a list with more
     levels can be written as text, but not be read again from it.  The parser counts the levels of an expression and
     the brackets of a literal separately and this check adds them, so that a text near both limits can be read and then
     be refused.
+
+    @section dpql_places Size of an Expression or a Condition
+
+    An expression can have at most @ref DataProvider::DpqlMaxPlaces "DpqlMaxPlaces" (1,000,000) places, and so can a
+    condition given as a hash.  Each value, list, hash and expression has one place where it stands:
+    - an expression, a field reference and a value have one place each
+    - a list has one place and those of its elements; a hash that is no expression has one and those of its values
+    - what stands in several places counts once for each of them, with everything in it: a list of 1,000 values that is
+      an argument in ten places has 10,010 places
+    - the hash that only marks a value in the JSON / YAML format (<tt>{"value": ...}</tt>) has none
+
+    For example, <tt>\@id in (1, 2, 3)</tt> has six places: the expression, the field, the list and three values.
+
+    There is one count for the whole expression or condition.  The values of the template references of a condition
+    count as well, once they are known.  An expression or condition with more places is refused by the methods named in
+    @ref dpql_levels, with the same errors, and by @ref DataProvider::DataProviderCondition::prepare()
+    "DataProviderCondition::prepare()" with \c WHERE-ERROR.  The limit can't be changed; to compare a field with more
+    values, use several searches or put the values into a table.
 
     @section dpql_round_trip Round-Trip Conversion
 
@@ -2562,6 +2581,14 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 */
 /** @page dataprovider_relnotes Release Notes
 
+
+    @section dataprovider_v3_70 DataProvider v3.70
+    - an expression or a condition of a search, an update or a delete can have at most
+      @ref DataProvider::DpqlMaxPlaces "DpqlMaxPlaces" (1,000,000) values, lists, hashes and expressions; what stands in
+      several places counts once for each of them (see @ref dpql_places)
+    - hashes that are no expressions count as levels of an expression, as lists do, and
+      @ref DataProvider::DataProviderCondition "DataProviderCondition" has the limits for levels as well (see
+      @ref dpql_levels)
 
     @section dataprovider_v3_69 DataProvider v3.69
     - a list argument of an expression that holds only values can have up to 224 lists inside each other

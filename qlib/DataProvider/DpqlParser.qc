@@ -52,22 +52,43 @@ public hashdecl DpqlParseResult {
 */
 public const DpqlMaxExpressionLevels = 128;
 
-#! The largest number of levels of lists in an argument of an expression, with the expressions around them
+#! The largest number of levels of lists and hashes in an argument of an expression, with the expressions around them
 /** Lists that hold only values can have more levels than expressions (@ref DpqlMaxExpressionLevels), as reading them
     takes less of the stack: with one expression around it, a list argument can have 224 lists inside each other.  An
     expression inside such lists is still refused if there are more than @ref DpqlMaxExpressionLevels levels around it.
 
+    A hash that is no expression has a level as well, and so has each list in it.
+
     @since %DataProvider 3.69
+    @since %DataProvider 3.70 hashes that are no expressions are counted
 */
 public const DpqlMaxValueLevels = 224;
+
+#! The largest number of places in an expression or in a condition
+/** Each value, list, hash and expression has one place where it stands, so that a value that stands in several places
+    counts once for each of them, with everything in it.  A field reference has one place, and the hash that only marks
+    a value in the JSON / YAML format (<tt>{"value": ...}</tt>) has none.  The number is that of the whole expression or
+    condition, with the values of its template references.
+
+    An expression or a condition with more places is refused before it is read any further; the limit can't be changed.
+
+    @see @ref dpql_places
+
+    @since %DataProvider 3.70
+*/
+public const DpqlMaxPlaces = 1000000;
 
 #! What a diagnostic says of an expression with too many levels
 const string DpqlTooManyLevelsMessage = sprintf("This expression has too many levels: at most %d expressions, function "
     "calls and pairs of parentheses can be inside each other.", DpqlMaxExpressionLevels);
 
-#! What an error or a diagnostic says of an expression with an argument with too many levels of lists
-const string DpqlTooManyValueLevelsMessage = sprintf("This expression has a list with too many levels: at most %d "
-    "lists and expressions can be inside each other.", DpqlMaxValueLevels);
+#! What an error or a diagnostic says of an expression or a condition with too many places
+const string DpqlTooManyPlacesMessage = sprintf("This expression or condition is too large: at most %d values, lists, "
+    "hashes and expressions can be in it, and what is in several places counts once for each of them.", DpqlMaxPlaces);
+
+#! What an error or a diagnostic says of an expression with an argument with too many levels of lists or hashes
+const string DpqlTooManyValueLevelsMessage = sprintf("This expression has a value with too many levels: at most "
+    "%d lists, hashes and expressions can be inside each other.", DpqlMaxValueLevels);
 
 #! The arithmetic operators that take any number of arguments and apply them from left to right
 const hash<string, bool> DpqlChainOperators = {
@@ -1341,11 +1362,12 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
         throw "DPQL-PARSE-ERROR", DpqlTooManyLevelsMessage;
     }
 
-    #! Returns True if an expression has more levels than @ref DpqlMaxExpressionLevels or @ref DpqlMaxValueLevels
+    #! Returns True if an expression has more levels or places than allowed
     /** @param exp the expression (see @ref getLevelProblem())
 
-        @return True if there are more than @ref DpqlMaxExpressionLevels expressions inside each other, or more than
-        @ref DpqlMaxValueLevels with the lists inside each other in an argument
+        @return True if there are more than @ref DpqlMaxExpressionLevels expressions inside each other, more than
+        @ref DpqlMaxValueLevels with the lists and hashes inside each other in an argument, or more than
+        @ref DpqlMaxPlaces places
 
         @since %DataProvider 3.51
     */
@@ -1353,27 +1375,52 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
         return exists DpqlParser::getLevelProblem(exp);
     }
 
-    #! Returns what is wrong with an expression that has too many levels, or @ref nothing
+    #! Returns what is wrong with an expression that has too many levels or places, or @ref nothing
     /** This method doesn't call itself, so that it needs no stack for the levels.
 
-        @param exp the expression: a typed one or a hash in the JSON / YAML format, or a list, whose expressions are
-        read; any other value has no levels.  The expressions in a list argument count as well, and so does a list in a
-        list; the expressions in the values of a hash that is no expression do not
+        @param exp the expression: a typed one or a hash in the JSON / YAML format, or a list or another hash, which is
+        read in the same way; any other value has no levels.  The expressions in a list argument count as well, and so
+        do a list in a list, a hash that is no expression, and what is in such a hash
 
         @return a text that names the limit if there are more than @ref DpqlMaxExpressionLevels expressions inside each
-        other, or more than @ref DpqlMaxValueLevels with the lists inside each other in an argument
+        other, more than @ref DpqlMaxValueLevels with the lists and hashes inside each other in an argument, or more
+        than @ref DpqlMaxPlaces places
 
         @since %DataProvider 3.69
     */
     static *string getLevelProblem(auto exp) {
+        int places = 0;
+        return DpqlParser::addPlaces(exp, \places);
+    }
+
+    #! Returns what is wrong with an expression or a value, and adds its places to those that are already counted
+    /** Use this method instead of @ref getLevelProblem() if one expression or condition is read in parts, so that the
+        limit applies to all of them together.
+
+        @param exp the expression or the value (see @ref getLevelProblem())
+        @param places the number of places that have been counted; those of \a exp are added
+
+        @return a text that names the limit, or @ref nothing (see @ref getLevelProblem())
+
+        @since %DataProvider 3.70
+    */
+    static *string addPlaces(auto exp, reference<int> places) {
+        int count = places + 1;
+        # a value that is no list or hash is not read below
+        if (count > DpqlMaxPlaces) {
+            return DpqlTooManyPlacesMessage;
+        }
         # the values that are still to be read, and the level of each. The last one is read first, so that the lists
         # never have more than the arguments of one expression on each level. If each level were read as a whole, they
         # would double with each level that has the same expression twice, as aliases in YAML can give it. Such an
         # expression is read once for each of its places: two values can't be known as the same one without comparing
-        # them
+        # them; the limit for the places ends this
         list<auto> nodes = ();
         list<int> node_levels = ();
-        if (DpqlParser::isExpressionHash(exp)) {
+        if (exp.typeCode() == NT_HASH) {
+            if (*list<auto> wrapped = DpqlParser::getWrappedValue(exp)) {
+                exp = wrapped[0];
+            }
             push nodes, exp;
             push node_levels, 1;
         } else if (exp.typeCode() == NT_LIST) {
@@ -1385,34 +1432,81 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
             int level = pop node_levels;
             # an argument that is not in a list is accepted in the JSON / YAML format
             bool in_list = node.typeCode() == NT_LIST;
+            bool is_exp = !in_list && DpqlParser::isExpressionHash(node);
             if (level > DpqlMaxExpressionLevels) {
-                # lists of values may have more; an expression in them is refused when it is read
-                if (!in_list) {
+                # lists and hashes of values may have more; an expression in them is refused when it is read
+                if (is_exp) {
                     return DpqlTooManyLevelsMessage;
                 }
                 if (level > DpqlMaxValueLevels) {
                     return DpqlTooManyValueLevelsMessage;
                 }
             }
-            foreach auto arg in (in_list ? node : node.args) {
+            auto values = node;
+            if (is_exp) {
+                values = node.args;
+                # other keys of an expression are not used, but an error can show them
+                if (!(node instanceof hash<DataProviderExpression>)
+                    && (node.size() > 2 || node.exp.typeCode() != NT_STRING)) {
+                    hash<auto> others = node - "args";
+                    push nodes, others.values();
+                    push node_levels, level;
+                }
+            } else if (!in_list) {
+                if (node.typeCode() != NT_HASH) {
+                    # the value in a "value" hash
+                    continue;
+                }
+                values = node.values();
+            }
+            # added before anything of it is read
+            count += values.typeCode() == NT_LIST ? values.size() : exists values;
+            if (count > DpqlMaxPlaces) {
+                return DpqlTooManyPlacesMessage;
+            }
+            foreach auto arg in (values) {
                 # most values in a long list are neither: only their type is read
                 int type = arg.typeCode();
                 if (type == NT_HASH) {
-                    if (DpqlParser::isExpressionHash(arg)) {
-                        push nodes, arg;
-                        push node_levels, level + 1;
+                    if (is_exp) {
+                        if (arg instanceof hash<DataProviderFieldReference>) {
+                            continue;
+                        }
+                        # the hash that only marks a value in the JSON / YAML format has no level and no place
+                        if (*list<auto> wrapped = DpqlParser::getWrappedValue(arg)) {
+                            arg = wrapped[0];
+                            type = arg.typeCode();
+                            if (type == NT_LIST) {
+                                push nodes, arg;
+                                push node_levels, level;
+                                continue;
+                            }
+                            if (type != NT_HASH) {
+                                continue;
+                            }
+                        }
                     }
+                    push nodes, arg;
+                    push node_levels, level + 1;
                 } else if (type == NT_LIST) {
                     # a list argument has no level of its own; those of its expressions are below the one that has the
-                    # list. A list in a list has one, as brackets in a DPQL text have
+                    # list. A list in a list or in another hash has one, as brackets in a DPQL text have
                     push nodes, arg;
-                    push node_levels, in_list ? level + 1 : level;
+                    push node_levels, is_exp ? level : level + 1;
                 }
             }
         }
+        places = count;
     }
 
-    #! Throws an exception if an expression has more levels than @ref DpqlMaxExpressionLevels or @ref DpqlMaxValueLevels
+    #! Returns a list with the value of a hash that only marks it as a value in the JSON / YAML format, or @ref nothing
+    private static *list<auto> getWrappedValue(hash<auto> h) {
+        if (h.size() == 1 && h.hasKey("value")) {
+            return (h."value",);
+        }
+    }
+
+    #! Throws an exception if an expression has more levels or places than allowed
     /** @param err the exception code
         @param exp the expression (see @ref getLevelProblem())
 

@@ -30,11 +30,17 @@ const Limit = 128;
 #! The documented limit with lists that hold only values; a literal as well
 const ValueLimit = 224;
 
+#! The documented limit for the places of an expression or a condition; a literal as well
+const PlaceLimit = 1000000;
+
+#! The part of each error that names the limit for the places
+const PlaceLimitText = "at most 1000000 values, lists, hashes and expressions";
+
 #! The part of each error that names the limit
 const LimitText = "at most 128 expressions";
 
 #! The part of each error that names the limit with lists
-const ValueLimitText = "at most 224 lists and expressions";
+const ValueLimitText = "at most 224 lists, hashes and expressions";
 
 #! The number of operands in the long chains
 const ChainSize = 1000;
@@ -115,6 +121,12 @@ public class DpqlLevelsBase inherits QUnit::Test {
         addPartCase(1, "lists of values", \valueTest());
         addPartCase(1, "lists of values in every method that reads an expression", \valueMethodTest());
         addPartCase(1, "lists of values in a condition of an update", \valueMutationTest());
+        addPartCase(1, "levels of hashes that are no expressions", \valueHashTest());
+        addPartCase(1, "levels of hashes in the JSON / YAML format", \transportHashTest());
+        addPartCase(5, "the number of places", \placeTest());
+        addPartCase(5, "values that stand in several places", \sharedPlaceTest());
+        addPartCase(5, "the places of a condition with the values of its templates", \conditionPlaceTest());
+        addPartCase(5, "the levels of a condition", \conditionLevelTest());
         addPartCase(3, "each form counts the levels of its expression, first half", \formTest(), 0);
         addPartCase(4, "each form counts the levels of its expression, second half", \formTest(), 1);
         addPartCase(2, "each accessor counts the levels of its expression", \accessorTest());
@@ -358,6 +370,257 @@ public class DpqlLevelsBase inherits QUnit::Test {
             DpqlLevelsBase::getLists(ValueLimit + 1)), {});
         assertEq(("DPQL-E015",), map $1.code, diags);
         assertRegex(ValueLimitText, diags[0].message);
+    }
+
+    #! Returns a value in the given number of hashes
+    private static auto getHashes(int levels, auto v = 1) {
+        for (int n = 0; n < levels; ++n) {
+            hash<auto!> outer = {};
+            outer.k = v;
+            v = outer;
+        }
+        return v;
+    }
+
+    #! A hash that is no expression has a level, and so has each list in it
+    valueHashTest() {
+        # in an argument, the hashes are below the expression
+        assertNothing(DpqlParser::getLevelProblem(DpqlLevelsBase::getComparison(1,
+            DpqlLevelsBase::getHashes(ValueLimit - 1))));
+        assertRegex(ValueLimitText, DpqlParser::getLevelProblem(DpqlLevelsBase::getComparison(1,
+            DpqlLevelsBase::getHashes(ValueLimit))) ?? "");
+        # alone, the outermost one has the first level
+        assertNothing(DpqlParser::getLevelProblem(DpqlLevelsBase::getHashes(ValueLimit)));
+        assertRegex(ValueLimitText, DpqlParser::getLevelProblem(DpqlLevelsBase::getHashes(ValueLimit + 1)) ?? "");
+        # a list in a hash
+        assertNothing(DpqlParser::getLevelProblem({"k": DpqlLevelsBase::getLists(ValueLimit - 1)}));
+        assertRegex(ValueLimitText, DpqlParser::getLevelProblem({"k": DpqlLevelsBase::getLists(ValueLimit)}) ?? "");
+        # hashes and lists in turn
+        auto v = 1;
+        for (int n = 0; n < ValueLimit / 2; ++n) {
+            v = {"k": (v,)};
+        }
+        assertNothing(DpqlParser::getLevelProblem(v));
+        assertRegex(ValueLimitText, DpqlParser::getLevelProblem({"k": v}) ?? "");
+        # each key is read, whatever its place is
+        foreach string key in (("a", "b", "c")) {
+            hash<auto!> h = {"a": 1, "b": 2, "c": 3};
+            h{key} = DpqlLevelsBase::getLists(ValueLimit);
+            assertRegex(ValueLimitText, DpqlParser::getLevelProblem(h) ?? "", key);
+            assertRegex(ValueLimitText, DpqlParser::getLevelProblem(DpqlLevelsBase::getComparison(1, h)) ?? "", key);
+        }
+        # an expression in a hash has the limit of expressions
+        hash<DataProviderExpression> inner = DpqlLevelsBase::getComparison(1, 1);
+        assertNothing(DpqlParser::getLevelProblem(DpqlLevelsBase::getHashes(Limit - 1, inner)));
+        assertRegex(LimitText, DpqlParser::getLevelProblem(DpqlLevelsBase::getHashes(Limit, inner)) ?? "");
+        # other keys of an expression in the JSON / YAML format, and a name that is no text
+        assertRegex(ValueLimitText, DpqlParser::getLevelProblem({"exp": DP_SEARCH_OP_EQ, "args": (1, 1),
+            "other": DpqlLevelsBase::getLists(ValueLimit)}) ?? "");
+        assertRegex(ValueLimitText, DpqlParser::getLevelProblem({"exp": DpqlLevelsBase::getLists(ValueLimit)}) ?? "");
+        assertNothing(DpqlParser::getLevelProblem({"exp": DP_SEARCH_OP_EQ, "args": (1, 1), "other": (1, 2)}));
+        assertNothing(DpqlParser::getLevelProblem({"exp": DP_FUNC_NOW}));
+        assertNothing(DpqlParser::getLevelProblem({}));
+    }
+
+    #! The hash that marks a value in the JSON / YAML format has no level, so that each accepted value can come back
+    transportHashTest() {
+        foreach auto v in ((DpqlLevelsBase::getLists(ValueLimit), DpqlLevelsBase::getHashes(ValueLimit - 1),
+            DpqlLevelsBase::getLists(ValueLimit - 1, {"a": 1}))) {
+            hash<DataProviderExpression> exp = DpqlLevelsBase::getComparison(1, v);
+            assertEq(exp, DataProvider::deserializeExpressionFromJson(DataProvider::serializeExpressionToJson(exp)));
+        }
+        assertThrows("EXPRESSION-DESERIALIZE-ERROR", ValueLimitText, \DataProvider::deserializeExpressionFromJson(),
+            {"k": DpqlLevelsBase::getLists(ValueLimit + 1)});
+        assertThrows("EXPRESSION-DESERIALIZE-ERROR", ValueLimitText, \DataProvider::deserializeExpressionFromJson(),
+            {"value": DpqlLevelsBase::getLists(ValueLimit + 1)});
+        assertThrows("EXPRESSION-DESERIALIZE-ERROR", ValueLimitText, \DataProvider::deserializeExpressionArgFromJson(),
+            {"value": DpqlLevelsBase::getLists(ValueLimit + 1)});
+        auto lists = DpqlLevelsBase::getLists(ValueLimit);
+        assertEq(lists, DataProvider::deserializeExpressionArgFromJson({"value": lists}));
+        # only the outermost one marks a value; those in it are data
+        auto v = 1;
+        for (int n = 0; n < ValueLimit; ++n) {
+            v = {"value": v};
+        }
+        assertNothing(DpqlParser::getLevelProblem({"exp": DP_SEARCH_OP_EQ, "args": (1, v)}));
+        assertRegex(ValueLimitText,
+            DpqlParser::getLevelProblem({"exp": DP_SEARCH_OP_EQ, "args": (1, {"value": v})}) ?? "");
+        foreach auto simple in ((1, "x", NOTHING, NULL, ())) {
+            assertNothing(DpqlParser::getLevelProblem({"value": simple}));
+            assertNothing(DpqlParser::getLevelProblem({"exp": DP_SEARCH_OP_EQ, "args": (1, {"value": simple})}));
+        }
+    }
+
+    #! Returns the number of places of an expression or a value
+    private static int getPlaces(auto v) {
+        int places = 0;
+        *string problem = DpqlParser::addPlaces(v, \places);
+        return exists problem ? -1 : places;
+    }
+
+    #! Each value has a place, and so has each list, hash and expression
+    placeTest() {
+        assertEq(PlaceLimit, DpqlMaxPlaces);
+        hash<auto> rows = {
+            "a value": {"v": 1, "n": 1},
+            "a list": {"v": (1, 2), "n": 3},
+            "an empty list": {"v": (), "n": 1},
+            "a list in a list": {"v": (1, (2, 3)), "n": 5},
+            "a hash": {"v": {"a": 1, "b": (1, 2)}, "n": 5},
+            "an expression": {"v": DpqlLevelsBase::getComparison(1, 1), "n": 3},
+            "an expression in an expression": {"v": DpqlLevelsBase::getComparison(2, 1), "n": 4},
+            "a list argument": {"v": DpqlLevelsBase::getComparison(1, (1, 2)), "n": 5},
+            "a value in the JSON format": {"v": {"exp": DP_SEARCH_OP_EQ, "args": ({"value": 1}, {"value": (1, 2)})},
+                "n": 5},
+            "an expression without arguments": {"v": {"exp": DP_FUNC_NOW}, "n": 1},
+            "an argument that is not in a list": {"v": {"exp": DP_FUNC_ABS, "args": 1}, "n": 2},
+        };
+        foreach hash<auto> i in (rows.pairIterator()) {
+            assertEq(i.value.n, DpqlLevelsBase::getPlaces(i.value.v), i.key);
+        }
+        # the places are added to those before
+        int places = 10;
+        assertNothing(DpqlParser::addPlaces((1, 2), \places));
+        assertEq(13, places);
+        places = PlaceLimit - 3;
+        assertNothing(DpqlParser::addPlaces((1, 2), \places));
+        assertEq(PlaceLimit, places);
+        places = PlaceLimit - 2;
+        assertRegex(PlaceLimitText, DpqlParser::addPlaces((1, 2), \places) ?? "");
+        places = PlaceLimit;
+        assertRegex(PlaceLimitText, DpqlParser::addPlaces(1, \places) ?? "");
+
+        # the expression, the field, the list and its values
+        list<auto> values = map $1, xrange(1, PlaceLimit - 2);
+        hash<DataProviderExpression> exp = DpqlLevelsBase::getComparison(1, values);
+        assertEq(PlaceLimit, DpqlLevelsBase::getPlaces(exp));
+        assertEq(2, DataProvider::serializeExpressionToJson(exp).args.size());
+        push values, 1;
+        exp = DpqlLevelsBase::getComparison(1, values);
+        assertThrows("EXPRESSION-SERIALIZE-ERROR", PlaceLimitText, \DataProvider::serializeExpressionToJson(), (exp,));
+        assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", PlaceLimitText, \AbstractDataProvider::prepareExpression(),
+            (exp,));
+        hash<string, AbstractDataField> fields = {
+            "a": new QoreDataField("a", "a number", AbstractDataProviderTypeMap."int"),
+        };
+        assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", PlaceLimitText,
+            \AbstractDataProvider::checkMutationExpressionValues(), (fields, exp));
+        assertThrows("WHERE-ERROR", PlaceLimitText, \DataProviderCondition::prepare(), (exp,));
+        list<hash<DpqlDiagnostic>> diags = (new DpqlParser()).validate(exp, fields);
+        assertEq(("DPQL-E015",), map $1.code, diags);
+        assertRegex(PlaceLimitText, diags[0].message);
+    }
+
+    #! What stands in several places counts once for each of them, with everything in it
+    sharedPlaceTest() {
+        list<auto> values = map $1, xrange(1, 1000);
+        assertEq(1000, DpqlLevelsBase::getPlaces(values));
+        # the expression and 999 times the list
+        list<auto> args = map values, xrange(1, 1000);
+        assertEq(999001, DpqlLevelsBase::getPlaces({"exp": DP_OP_OR, "args": args}));
+        push args, values;
+        assertEq(-1, DpqlLevelsBase::getPlaces({"exp": DP_OP_OR, "args": args}));
+        assertThrows("EXPRESSION-DESERIALIZE-ERROR", PlaceLimitText, \DataProvider::deserializeExpressionFromJson(),
+            {"exp": DP_OP_OR, "args": args});
+        # the same as values of hashes, and as the values of a hash that is no expression
+        assertEq(-1, DpqlLevelsBase::getPlaces({"exp": DP_OP_OR, "args": (map hash<auto>{"value": $1}, args)}));
+        hash<auto> h = map {$1.toString(): values}, xrange(1, 1001);
+        assertEq(-1, DpqlLevelsBase::getPlaces(h));
+        remove h."1000";
+        assertEq(999001, DpqlLevelsBase::getPlaces(h));
+        # twice on each level: the places double, so that the whole of a small value counts
+        foreach code<hash<auto>(auto)> c in ((
+            hash<auto> sub (auto v) { return {"exp": DP_OP_AND, "args": (v, v)}; },
+            hash<auto> sub (auto v) { return {"a": v, "b": v}; },
+        )) {
+            auto v = 1;
+            for (int n = 0; n < 8; ++n) {
+                v = c(v);
+            }
+            assertEq(511, DpqlLevelsBase::getPlaces(v));
+            int places = PlaceLimit - 511;
+            assertNothing(DpqlParser::addPlaces(v, \places));
+            assertEq(PlaceLimit, places);
+            places = PlaceLimit - 510;
+            assertRegex(PlaceLimitText, DpqlParser::addPlaces(v, \places) ?? "");
+        }
+        # 2^65 places are refused although there are only 64 levels
+        auto v = 1;
+        for (int n = 0; n < 64; ++n) {
+            v = {"a": v, "b": v};
+        }
+        assertEq(-1, DpqlLevelsBase::getPlaces(v));
+    }
+
+    #! Returns a reference to a template that has the given value
+    private static hash<DataProviderTemplateReference> getTemplate(string name) {
+        return <DataProviderTemplateReference>{"tmpl_context": "dpqllevels", "tmpl_value": name,
+            "raw": "$dpqllevels:" + name};
+    }
+
+    #! There is one count for a condition, with the values of its template references
+    conditionPlaceTest() {
+        hash<string, auto> values = {
+            "small": 1,
+            "list": (map $1, xrange(1, 500000)),
+            "lists": DpqlLevelsBase::getLists(ValueLimit),
+        };
+        AbstractDataProvider::clearTemplateCallbacks();
+        AbstractDataProvider::setTemplateCallbacks(auto sub (string ctx, string val, *hash<auto> tc) {
+            return values{val};
+        });
+        on_exit AbstractDataProvider::clearTemplateCallbacks();
+
+        hash<DataProviderTemplateReference> list_ref = DpqlLevelsBase::getTemplate("list");
+        # the value of the template is within the limit alone, and so is the condition without it
+        assertEq(500000, DpqlLevelsBase::getPlaces(values.list));
+        # the reference is resolved first, so that the refusal comes before the other values are read
+        foreach hash<auto> cond in ((
+            {"a": list_ref, "b": values.list},
+            {"a": {"x": list_ref, "y": values.list}},
+            {"a": dp_op_not(dp_op_in((list_ref, values.list)))},
+            <DataProviderExpression>{"exp": DP_SEARCH_OP_IN, "args": (<DataProviderFieldReference>{"field": "a"},
+                list_ref, values.list)},
+        )) {
+            assertGt(0, DpqlLevelsBase::getPlaces(cond));
+            assertThrows("WHERE-ERROR", PlaceLimitText, \DataProviderCondition::prepare(), (cond,));
+        }
+        # the values of two templates are added; the next condition starts again
+        assertThrows("WHERE-ERROR", PlaceLimitText, \DataProviderCondition::prepare(),
+            ({"a": list_ref, "b": list_ref},));
+        assertTrue(DataProviderCondition::prepare({"a": DpqlLevelsBase::getTemplate("small")}).fits({"a": 1}));
+    }
+
+    #! The levels of a condition and of the values of its template references count together
+    conditionLevelTest() {
+        hash<string, auto> values = {
+            "lists": DpqlLevelsBase::getLists(ValueLimit - 1),
+            "too many": DpqlLevelsBase::getLists(ValueLimit + 2),
+        };
+        AbstractDataProvider::clearTemplateCallbacks();
+        AbstractDataProvider::setTemplateCallbacks(auto sub (string ctx, string val, *hash<auto> tc) {
+            return values{val};
+        });
+        on_exit AbstractDataProvider::clearTemplateCallbacks();
+
+        auto most = DpqlLevelsBase::getLists(ValueLimit - 1);
+        assertTrue(DataProviderCondition::prepare({"a": most}).fits({"a": most}));
+        assertThrows("WHERE-ERROR", ValueLimitText, \DataProviderCondition::prepare(),
+            ({"a": DpqlLevelsBase::getLists(ValueLimit)},));
+        assertThrows("WHERE-ERROR", LimitText, \DataProviderCondition::prepare(),
+            (DpqlLevelsBase::getComparison(Limit + 1, 1),));
+
+        hash<DataProviderTemplateReference> ref = DpqlLevelsBase::getTemplate("lists");
+        assertTrue(DataProviderCondition::prepare({"a": ref}).fits({"a": most}));
+        assertThrows("WHERE-ERROR", ValueLimitText, \DataProviderCondition::prepare(),
+            ({"a": DpqlLevelsBase::getTemplate("too many")},));
+        foreach hash<auto> cond in ((
+            {"a": DpqlLevelsBase::getHashes(8, ref)},
+            {"a": dp_op_in(DpqlLevelsBase::getLists(8, ref))},
+            DpqlLevelsBase::getComparison(8, ref),
+        )) {
+            assertThrows("WHERE-ERROR", ValueLimitText, \DataProviderCondition::prepare(), (cond,));
+        }
     }
 
     #! The checks of the values in a condition of an update call themselves for each list

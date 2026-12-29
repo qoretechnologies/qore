@@ -9307,11 +9307,21 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
         module does not know
 
         @throw FIELD-VALUE-ERROR a field that does not take text is compared with an empty or blank string
+        @throw DATA-PROVIDER-EXPRESSION-ERROR the expression has more levels or places than allowed (@ref dpql_levels,
+        @ref dpql_places) (since %DataProvider 3.70)
 
         @since DataProvider 3.46
     */
     static checkMutationExpressionValues(hash<string, AbstractDataField> rec, hash<DataProviderExpression> exp,
             *code check_exp) {
+        # the methods below call themselves for each level
+        DpqlParser::checkLevels("DATA-PROVIDER-EXPRESSION-ERROR", exp);
+        AbstractDataProvider::checkMutationExpressionValuesIntern(rec, exp, check_exp);
+    }
+
+    #! Checks the comparisons in an expression whose levels have been checked, and in its arguments
+    private static checkMutationExpressionValuesIntern(hash<string, AbstractDataField> rec,
+            hash<DataProviderExpression> exp, *code check_exp) {
         exp.exp = AbstractDataProvider::getOperatorName(exp.exp);
         list<auto> args = (map AbstractDataProvider::getConditionArg($1), exp.args) ?? ();
         # the first argument that is evaluated on the record is the source of the items
@@ -9408,8 +9418,8 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
 
             case NT_HASH:
                 if (arg instanceof hash<DataProviderExpression>) {
-                    AbstractDataProvider::checkMutationExpressionValues(rec, cast<hash<DataProviderExpression>>(arg),
-                        check_exp);
+                    AbstractDataProvider::checkMutationExpressionValuesIntern(rec,
+                        cast<hash<DataProviderExpression>>(arg), check_exp);
                 } else if (arg.hasKey("op") && AbstractDataProvider::isOperatorHash(arg)) {
                     # an "or" operator of a provider can have a list of hash conditions, as soql_wop_or() returns
                     if (AbstractDataProvider::getOperatorName(arg.op) == DP_OP_OR && arg."arg".typeCode() == NT_LIST) {
@@ -9465,8 +9475,12 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
         @param search_options the search options after processing by validateSearchOptions()
 
         @throw FIELD-VALUE-ERROR an empty or blank string is given for a field that does not take text
+        @throw DATA-PROVIDER-EXPRESSION-ERROR the condition has more levels or places than an expression can have
+        (@ref dpql_levels, @ref dpql_places) (since %DataProvider 3.70)
     */
     private checkMutationCondition(hash<auto> where_cond, *hash<auto> search_options) {
+        # the methods below call themselves for each level
+        DpqlParser::checkLevels("DATA-PROVIDER-EXPRESSION-ERROR", where_cond);
         # Read the record type unconditionally (even if has_record is False, a provider may describe its fields),
         # and still run operator and empty-regex checks when no record type is described (qore#10161)
         *hash<string, AbstractDataField> rec = getRecordTypeImpl(search_options);

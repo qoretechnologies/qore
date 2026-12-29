@@ -1941,6 +1941,10 @@
     <tt>[^a]</tt> caret literally (negate with <tt>[!a]</tt>), and match dotfiles with <tt>*</tt>
     (@ref Util::filename_glob_to_regex() "Util::filename_glob_to_regex()"; <a href="https://github.com/qoretechnologies/qore/issues/9343">issue 9343</a>).
 
+    @par Conditions of Data Providers Have a Largest Size
+    An expression or a condition of a search, an update or a delete of a data provider can have at most 1,000,000
+    values, lists, hashes and expressions; a larger one is refused (see @ref dataprovider_v3_67 "DataProvider v3.67").
+
     @par DataProvider Factory Strings Hold Literal Options Only
     The options of a factory string (\c "db{a=$<file>}") holding \c %EVAL= or a file or URL placeholder raise
     \c PROVIDER-ERROR, which never gives the options; pass the options as a hash from code to give a value read from

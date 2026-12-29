@@ -197,6 +197,8 @@ public final class DataProviderCondition {
         - an operator that is not known, that is inside a hash, that has unknown keys, or whose arguments are missing or
           cannot be used
         - a template reference without a value, or whose value contains a template reference
+        - more levels or places than an expression can have (@ref dpql_levels, @ref dpql_places); the values of template
+          references are counted (since %DataProvider 3.70)
         @throw TEMPLATE-RESOLUTION-ERROR a template reference cannot be resolved; the description names the field, but
         not the reason, which could contain a value
     */
@@ -205,9 +207,18 @@ public final class DataProviderCondition {
         if (!where_cond) {
             return;
         }
+        # the methods below call themselves for each level and read each value once for each of its places
+        int places = 0;
+        if (*string problem = DpqlParser::addPlaces(where_cond, \places)) {
+            throw "WHERE-ERROR", problem;
+        }
         if (where_cond instanceof hash<DataProviderExpression>) {
+            int before = places;
             hash<auto> exp = DataProviderCondition::resolveExpression(cast<hash<DataProviderExpression>>(where_cond),
-                template_context, search);
+                template_context, search, \places);
+            if (places > before) {
+                DataProviderCondition::checkResolved(exp);
+            }
             return new DataProviderCondition(exp,
                 (DataProviderCondition::getExpressionTerm(exp, record_type, search),));
         }
@@ -221,13 +232,21 @@ public final class DataProviderCondition {
         foreach hash<auto> i in (where_cond.pairIterator()) {
             list<string> path = (i.key,);
             *AbstractDataProviderType type = DataProviderCondition::getField(i.key, i.key, record_type);
+            int before = places;
             if (DataProviderCondition::isOperator(i.value, type)) {
-                hash<auto> op = DataProviderCondition::resolveOperator(i.key, i.value, template_context, search);
+                hash<auto> op = DataProviderCondition::resolveOperator(i.key, i.value, template_context, search,
+                    \places);
+                if (places > before) {
+                    DataProviderCondition::checkResolved(op);
+                }
                 cond{i.key} = op;
                 push terms, DataProviderCondition::getOperatorTerm(i.key, path, op, type, search);
                 continue;
             }
-            cond{i.key} = DataProviderCondition::resolve(i.key, i.value, template_context, search);
+            cond{i.key} = DataProviderCondition::resolve(i.key, i.value, template_context, search, \places);
+            if (places > before) {
+                DataProviderCondition::checkResolved(cond{i.key});
+            }
             terms += DataProviderCondition::getValueTerms(i.key, path, cond{i.key}, type);
         }
         return new DataProviderCondition(cond, terms);
@@ -339,8 +358,20 @@ public final class DataProviderCondition {
         return False;
     }
 
+    #! Checks the levels of a part of the condition with the values of its template references
+    /** The value of a template reference can have as many levels as allowed itself; its places have been counted
+    */
+    private static checkResolved(auto val) {
+        if (*string problem = DpqlParser::getLevelProblem(val)) {
+            throw "WHERE-ERROR", problem;
+        }
+    }
+
     #! Returns the value with each template reference in it replaced by its value
-    private static auto resolve(string field, auto val, *hash<auto> template_context, bool search) {
+    /** The places of the values of template references are added to \a places
+    */
+    private static auto resolve(string field, auto val, *hash<auto> template_context, bool search,
+            reference<int> places) {
         if (DataProviderCondition::isTemplateReference(val)) {
             auto rv;
             try {
@@ -351,6 +382,10 @@ public final class DataProviderCondition {
                 # policy denial keeps its code
                 throw dp_is_sandbox_denial_error(ex.err) ? ex.err : "TEMPLATE-RESOLUTION-ERROR", sprintf(
                     "field %y: a template reference in the condition cannot be resolved", field);
+            }
+            if (*string problem = DpqlParser::addPlaces(rv, \places)) {
+                throw "WHERE-ERROR", sprintf("field %y: the condition cannot be used with the value of a template "
+                    "reference: %s", field, problem);
             }
             if (DataProviderCondition::hasTemplateReference(rv)) {
                 throw "WHERE-ERROR", sprintf("field %y: the value of a template reference contains a template "
@@ -366,7 +401,11 @@ public final class DataProviderCondition {
             case NT_LIST: {
                 list<auto!> rv = ();
                 foreach auto elem in (val) {
-                    push rv, DataProviderCondition::resolve(field, elem, template_context, search);
+                    # most values in a long list are neither: nothing can be replaced in them
+                    int type = elem.typeCode();
+                    push rv, type == NT_HASH || type == NT_LIST
+                        ? DataProviderCondition::resolve(field, elem, template_context, search, \places)
+                        : elem;
                 }
                 return rv;
             }
@@ -376,7 +415,8 @@ public final class DataProviderCondition {
                 }
                 hash<auto!> rv = {};
                 foreach hash<auto> i in (val.pairIterator()) {
-                    rv{i.key} = DataProviderCondition::resolve(field + "." + i.key, i.value, template_context, search);
+                    rv{i.key} = DataProviderCondition::resolve(field + "." + i.key, i.value, template_context, search,
+                        \places);
                 }
                 return rv;
             }
@@ -385,7 +425,8 @@ public final class DataProviderCondition {
     }
 
     #! Returns an operator hash with the template references in its argument replaced by their values
-    private static hash<auto> resolveOperator(string field, hash<auto> op, *hash<auto> template_context, bool search) {
+    private static hash<auto> resolveOperator(string field, hash<auto> op, *hash<auto> template_context, bool search,
+            reference<int> places) {
         if (exists (select keys op, !OperatorKeys{$1})[0]) {
             throw "WHERE-ERROR", sprintf("field %y: %s has keys other than \"op\" and \"arg\"", field,
                 DataProviderCondition::getOpName(op.op));
@@ -394,9 +435,9 @@ public final class DataProviderCondition {
         if (op.hasKey("arg")) {
             # the operand of "not" is another operator
             if (DataProviderCondition::isOperator(op.arg)) {
-                rv.arg = DataProviderCondition::resolveOperator(field, op.arg, template_context, search);
+                rv.arg = DataProviderCondition::resolveOperator(field, op.arg, template_context, search, \places);
             } else {
-                rv.arg = DataProviderCondition::resolve(field, op.arg, template_context, search);
+                rv.arg = DataProviderCondition::resolve(field, op.arg, template_context, search, \places);
                 if (DataProviderCondition::isOperator(rv.arg)) {
                     throw "WHERE-ERROR", sprintf("field %y: the value of a template reference is an operator, which is "
                         "not evaluated", field);
@@ -408,7 +449,7 @@ public final class DataProviderCondition {
 
     #! Returns an expression with the template references in its arguments replaced by their values
     private static hash<auto> resolveExpression(hash<DataProviderExpression> exp, *hash<auto> template_context,
-            bool search) {
+            bool search, reference<int> places) {
         string field = DataProviderCondition::getOpName(exp.exp);
         list<auto!> args = ();
         foreach auto arg in (exp.args) {
@@ -417,9 +458,9 @@ public final class DataProviderCondition {
                 push args, arg;
             } else if (arg instanceof hash<DataProviderExpression>) {
                 push args, DataProviderCondition::resolveExpression(cast<hash<DataProviderExpression>>(arg),
-                    template_context, search);
+                    template_context, search, \places);
             } else {
-                push args, DataProviderCondition::resolve(field, arg, template_context, search);
+                push args, DataProviderCondition::resolve(field, arg, template_context, search, \places);
             }
         }
         return {
