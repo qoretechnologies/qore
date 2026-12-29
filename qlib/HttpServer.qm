@@ -26,7 +26,7 @@
 # need mime definitions
 %requires Mime >= 1.0
 %requires Util >= 3.1
-%requires(reexport) HttpServerUtil >= 1.27
+%requires(reexport) HttpServerUtil >= 1.30
 %requires FileLocationHandler
 %requires Logger >= 1.12
 %requires AsyncSocketIo >= 3.11
@@ -9159,7 +9159,8 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         # Reset per-request raw HTTP/1.1 tracking on reused RequestHelper (e.g. persistent connections; qore#10277)
         remove request_helper.h1_raw_bytes_sent_before;
         request_helper.h1_raw_body_peer_eof = False;
-        bool hosts_sandboxed = hosts_code && handler && handler.hostsSandboxedCode();
+        # a handler that was set before its constructor had run can host code only since then; it never ends
+        bool hosts_sandboxed = handler && (hosts_code || handler.hostsCode()) && handler.hostsSandboxedCode();
         if (!handler_socket_view && handler && !is_multiplexed) {
             handler_socket_view = SandboxManager::isFromRestrictedProgram(handler)
                 || hosts_sandboxed
@@ -9922,7 +9923,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
     /** The record of the request says whose code served it, and the path of the request must name the same owners:
         code that was only called by the code that served the request, and noted an owner, cannot make the session that
         of the owner, and later requests on the path are in the session.  See
-        @ref HttpServer::AbstractHttpRequestHandler::isSessionCode() "AbstractHttpRequestHandler::isSessionCode()"
+        @ref HttpServer::AbstractHttpRequestHandler::servesSession() "AbstractHttpRequestHandler::servesSession()"
 
         @param handler the handler of the request
         @param key the key that was recorded, if it could be decided
@@ -9940,7 +9941,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                     ? handler.withholdCredentialsForDispatch(cx, hdr, platform_changes).cx
                         + {"root_path": cx.root_path}
                     : cx;
-                if (handler.isSessionCode(look_cx, key)) {
+                if (HttpServer::AbstractHttpRequestHandler::servesSession(handler, look_cx, key)) {
                     return key;
                 }
             }
@@ -16656,8 +16657,8 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
     #! Returns @ref True "True" if a request that is routed to the session's handler is served by the session's code
     /** A handler that runs the code of other objects can serve the request with the code of another owner than that of
         the request that opened the session, which never runs on the session's thread (see
-        @ref HttpServer::AbstractHttpRequestHandler::isSessionCode()
-        "AbstractHttpRequestHandler::isSessionCode()").
+        @ref HttpServer::AbstractHttpRequestHandler::servesSession()
+        "AbstractHttpRequestHandler::servesSession()").
 
         Also @ref False "False" if it cannot be decided whose code serves the request.
 
@@ -16676,7 +16677,7 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
             hash<auto> look_cx = (phi.owner.handlerCodeIsRestricted()
                 ? phi.owner.withholdCredentialsForDispatch(cx + {"root_path": route.root_path}, hdr).cx
                 : cx) + {"root_path": route.root_path};
-            return phi.owner.isSessionCode(look_cx, phi.code_key);
+            return HttpServer::AbstractHttpRequestHandler::servesSession(phi.owner, look_cx, phi.code_key);
         } catch (hash<ExceptionInfo> ex) {
             logIntern("cid %d: cannot decide whose code of the persistent session's handler serves the request; it is "
                 "run on a thread of its own: %s", cx.id, log_get_masked_exception_summary(ex));
