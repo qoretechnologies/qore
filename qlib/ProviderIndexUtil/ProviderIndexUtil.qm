@@ -41,7 +41,7 @@
 %requires reflection
 
 module ProviderIndexUtil {
-    version = "1.13";
+    version = "1.14";
     desc = "user module for indexing data providers";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -299,6 +299,11 @@ if (inspection.diagnostics.truncated) {
 */
 /** @page providerindexutil_relnotes Release Notes
 
+
+    @section providerindexutil_v1_14 ProviderIndexUtil v1.14
+    - indexed actions, connection options, nested data provider options, and type/field metadata now restore
+      \c sensitive_entries declarations and other typed option and action metadata members from the provider index,
+      failing closed on unreadable declarations
 
     @section providerindexutil_v1_13 ProviderIndexUtil v1.13
     - the internal cleanup that takes a lock also completes in a thread that is canceled
