@@ -31626,6 +31626,38 @@ class DLLLOCAL TlsDuplexPollTest {
         xsink.clear();
     }
 
+    //! A read that had to be retried goes on after the transport failed for the staged output (qore#8477)
+    /** The failure ends every retry: afterwards no operation is to be retried
+    */
+    static void runReadAfterFailedDrain(UnitTestCounters& c) {
+        ExceptionSink xsink;
+        End client(&xsink, "client");
+        End server(&xsink, "server");
+        auto check = [&](bool ok, const char* msg) {
+            UT_ASSERT(c, ok, (std::string("read after failed staged output: ") + msg).c_str());
+            return ok;
+        };
+        if (!check(connect(client, server) && crossRecords(client, server) && !xsink,
+                "both ends read a part of a record and stage the rest of theirs")) {
+            xsink.clear();
+            return;
+        }
+        client.gate.write_wait = 0;
+        client.wire()->dbg_fail_next_drain = true;
+        check(client.write() < 0 && !client.io && xsink, "the write of the staged output fails");
+        xsink.clear();
+        if (!check(client.tls(), "the connection stays open")) {
+            xsink.clear();
+            return;
+        }
+        server.gate.write_wait = 0;
+        check(!server.write() && server.io == 1 && !server.staged(), "the peer sends the rest of its record");
+        check(client.readAll(1) && !xsink, "the read that waited gets its record");
+        check(!client.tls()->mustRetryRead() && !client.tls()->mustRetryWrite(), "no operation is to be retried");
+        check(client.write() < 0 && !client.io && xsink, "a write fails again");
+        xsink.clear();
+    }
+
     //! The transport state in the error of a request that timed out (qore#7826)
     static void runDescribeTransport(UnitTestCounters& c) {
         auto describe = [](const End& end) {
@@ -31842,6 +31874,13 @@ class DLLLOCAL TlsDuplexPollTest {
         }
     }
 
+    //! Returns true if the exception says that the connection ended in its handshake
+    static bool isHandshakeError(ExceptionSink& xsink) {
+        // the string can be an inline short string (#7038)
+        QoreStringValueHelper desc(xsink.getExceptionDesc());
+        return strstr(desc->c_str(), "during the TLS handshake");
+    }
+
     //! What the peer sent is read after the transport failed for the answer to a key update (qore#8477)
     /** OpenSSL sends the answer with the next write, and reads nothing before it is sent
     */
@@ -31866,7 +31905,12 @@ class DLLLOCAL TlsDuplexPollTest {
             client.priv->dbg_tls_transport_write_error.store(EPIPE);
             check(client.write() < 0 && !client.io && xsink, "the write fails");
             check(!client.priv->dbg_tls_transport_write_error.load(), "the transport failed");
+            if (!check(client.tls(), "the connection stays open")) {
+                xsink.clear();
+                continue;
+            }
             check(SSL_get_state(client.wire()->ssl) != TLS_ST_OK, "the answer to the request was not sent");
+            check(!isHandshakeError(xsink), "the error does not name the handshake, which is long over");
             xsink.clear();
             if (action == PEEK
                     && !check(wait(client, SOCK_POLLIN) && !client.read(PEEK) && client.io == 1 && !xsink,
@@ -31877,6 +31921,49 @@ class DLLLOCAL TlsDuplexPollTest {
             // a read that fails closes the socket
             if (check(client.readAll(1) && !xsink, "the other record is read")) {
                 check(client.write() < 0 && !client.io && xsink, "a later write fails again");
+            }
+            xsink.clear();
+        }
+    }
+
+    //! What the peer sent is read after the transport failed for the answer to a renegotiation (qore#8477)
+    /** The server requests a renegotiation of a TLS 1.2 connection and sends a byte after the request: OpenSSL answers
+        the request in the read, which raises the error of the write; the next read drops the answer and goes on
+    */
+    static void runReadAfterFailedRenegotiation(UnitTestCounters& c) {
+        for (SslAction action : {READ, PEEK}) {
+            ExceptionSink xsink;
+            End client(&xsink, "client");
+            End server(&xsink, "server");
+            std::string what = std::string(get_action_method(action)) + " after a failed renegotiation: ";
+            auto check = [&](bool ok, const char* msg) {
+                UT_ASSERT(c, ok, (what + msg).c_str());
+                return ok;
+            };
+            if (!check(connect(client, server, TLS1_2_VERSION) && !xsink, "the sockets are connected")) {
+                xsink.clear();
+                continue;
+            }
+            check(SSL_renegotiate(server.wire()->ssl) == 1, "a renegotiation is requested");
+            check(!server.write() && server.io == 1, "the peer sends the request and a record");
+            client.priv->dbg_tls_transport_write_error.store(EPIPE);
+            // the read that answers the request can take more than one call to get to it
+            int rc = client.read(action);
+            while (rc > 0 && !xsink && wait(client, rc)) {
+                rc = client.read(action);
+            }
+            check(rc < 0 && !client.io && xsink, "the read that answers the request fails");
+            check(!client.priv->dbg_tls_transport_write_error.load(), "the transport failed");
+            if (!check(client.tls(), "the connection stays open")) {
+                xsink.clear();
+                continue;
+            }
+            check(SSL_total_renegotiations(client.wire()->ssl) == 1 && SSL_get_state(client.wire()->ssl) != TLS_ST_OK,
+                "the answer to the request was not sent");
+            check(!isHandshakeError(xsink), "the error does not name the handshake, which is long over");
+            xsink.clear();
+            if (check(client.readAll(1) && !xsink, "the record is read")) {
+                check(client.write() < 0 && !client.io && xsink, "a write fails again");
             }
             xsink.clear();
         }
@@ -32315,7 +32402,9 @@ public:
                 runHttp2Upload(c, order, version);
             }
         }
+        runReadAfterFailedDrain(c);
         runReadAfterFailedKeyUpdate(c);
+        runReadAfterFailedRenegotiation(c);
         runLayered(c);
         runDescribeTransport(c);
     }

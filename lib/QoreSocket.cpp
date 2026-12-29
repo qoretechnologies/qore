@@ -15093,7 +15093,9 @@ void SSLSocketHelper::handleErrorIntern(ExceptionSink* xsink, unsigned long e, i
             // as a received shutdown, so SSL_get_shutdown() cannot tell the two apart.  Where the
             // failure happened can be reported, and that is the useful part: a connection dropped
             // mid-handshake is a different problem from a session closed after it was up.
-            bool in_handshake = ssl && !SSL_is_init_finished(ssl);
+            // Only the first handshake counts: OpenSSL is in a handshake again while it answers a key update or a
+            // renegotiation, on a connection that has long been up (qore#8477).
+            bool in_handshake = ssl && !handshake_done.load(std::memory_order_relaxed);
             SimpleRefHolder<QoreStringNode> errstr(new QoreStringNodeMaker("error in Socket::%s(): the %s() "
                 "call could not be completed because the TLS/SSL connection was terminated by the remote "
                 "end%s", mname, func, in_handshake ? " during the TLS handshake" : ""));
