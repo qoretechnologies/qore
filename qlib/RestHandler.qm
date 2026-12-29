@@ -3711,7 +3711,9 @@ public namespace RestHandler {
         }
 
         #! Returns header fields with the withheld ones as received, also under \c "headers"
-        /** A field that the REST class set is given as it is; the names are compared without regard to case
+        /** The top level and "headers" are taken separately: a field that the REST class set at both is given as it is,
+            and one that it set at only one of them is added at the other as received.  The names are compared without
+            regard to case
         */
         private:internal static hash<auto> addWithheldFields(hash<auto> current, hash<auto> received,
                 hash<auto> withheld) {

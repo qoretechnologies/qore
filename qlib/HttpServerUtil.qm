@@ -42,7 +42,7 @@
 %allow-weak-references
 
 module HttpServerUtil {
-    version = "1.26";
+    version = "1.29";
     desc = "HttpServerUtil class definition";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -517,6 +517,10 @@ class MyHandler inherits AbstractHttpRequestHandler {
     See @subpage httpserverutil_relnotes "HttpServerUtil Module Release Notes" for the changes in each version.
 */
 /** @page httpserverutil_relnotes HttpServerUtil Module Release Notes
+
+    @section httputil1_29 HttpServerUtil 1.29
+    - the arguments of a request that is filtered (see @ref httpserverutil_request_credentials) take values of any
+      type: a request body that is read late, with a number, and a query argument were refused by a REST handler
 
     @section httputil1_26 HttpServerUtil 1.26
     - the internal cleanup that takes a lock also completes in a thread that is canceled
@@ -11125,7 +11129,9 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
             return args;
         }
         hash<string, bool> withheld = map {$1.lwr(): True}, names;
-        return (map {$1.key: $1.value}, args.pairIterator(), !withheld{$1.key.lwr()}) ?? {};
+        # the caller can add values of any type
+        hash<auto!> rv = (map {$1.key: $1.value}, args.pairIterator(), !withheld{$1.key.lwr()}) ?? {};
+        return rv;
     }
 
     #! Returns the arguments of a request without those that came from the query parameters that carry the
@@ -11164,8 +11170,10 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
             return args;
         }
         hash<string, bool> declared = map {$1.lwr(): True}, names;
-        return (map {$1.key: $1.value}, args.pairIterator(),
+        # the caller can add values of any type
+        hash<auto!> rv = (map {$1.key: $1.value}, args.pairIterator(),
             !(declared{$1.key.lwr()} && (!exists query_names || query_names{$1.key}))) ?? {};
+        return rv;
     }
 
     #! Returns the names of the keys of the request context that the handler adds for the code that it calls, which
