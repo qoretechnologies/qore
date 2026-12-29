@@ -229,7 +229,8 @@ typedef void (*qore_dbg_deref_collect_hook_t)(const char* class_name);
 DLLLOCAL extern std::atomic<qore_dbg_deref_collect_hook_t> qore_dbg_deref_collect_hook;
 
 //! called by RObject::derefDone() when a thread starts waiting for other threads' dereferences of the object to
-//! finish; called with the object's rlck held, so it must not block; set by dbg_deref_wait_notify()
+//! finish; called with the object's rlck held, so it must not block; set by dbg_deref_wait_notify(); the name is
+//! that of RObject::dbgHookName(): an object's class name, or a closure-bound variable's own name
 typedef void (*qore_dbg_deref_wait_hook_t)(const char* name);
 DLLLOCAL extern std::atomic<qore_dbg_deref_wait_hook_t> qore_dbg_deref_wait_hook;
 

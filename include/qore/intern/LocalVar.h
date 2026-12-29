@@ -831,6 +831,13 @@ public:
     DLLLOCAL virtual const char* getName() const override {
         return "<closure-variable>";
     }
+
+#ifdef DEBUG
+    //! returns the variable's own copy of its name; see RObject::dbgHookName()
+    DLLLOCAL virtual const char* dbgHookName() const override {
+        return dbg_name.c_str();
+    }
+#endif
 };
 
 //! The outcome of looking up a local variable's value on the current thread; see LocalVar::tryGetLValue()

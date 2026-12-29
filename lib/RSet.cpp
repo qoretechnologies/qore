@@ -1956,7 +1956,7 @@ void RObject::derefDone(bool del, bool wait_only) {
 #ifdef DEBUG
         if (ref_inprogress > own) {
             if (qore_dbg_deref_wait_hook_t hook = qore_dbg_deref_wait_hook.load()) {
-                hook(getName());
+                hook(dbgHookName());
             }
         }
 #endif

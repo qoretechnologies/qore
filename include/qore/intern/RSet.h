@@ -867,6 +867,13 @@ public:
     // returns the name for the scan statistics: the class name of an object, one fixed name for all variables
     DLLLOCAL virtual const char* getName() const = 0;
 
+#ifdef DEBUG
+    //! returns the name by which the debug hooks select: the class name of an object, a variable's own name
+    DLLLOCAL virtual const char* dbgHookName() const {
+        return getName();
+    }
+#endif
+
     //! Intrusive link for the allocation-free DGC OOM retry list (protected by node_watch_lock in RSet.cpp; qore#9057)
     RObject* dgc_retry_next = nullptr;
     //! True while this object is queued on the DGC OOM retry list (which holds a weak tRef)
