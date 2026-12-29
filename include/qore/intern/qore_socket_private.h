@@ -2609,6 +2609,14 @@ struct qore_socket_private : public QoreReferenceCounter {
     //! dbg_force_accept_setup_error()
     std::atomic<int> dbg_accept_setup_failures{0};
 
+    //! Debug-only: the error number with which the next write of the TLS transport fails without writing, or 0
+    //! (qore#8477); one-shot, set with QoreSocketObject::dbgForceTlsTransportWriteError()
+    std::atomic<int> dbg_tls_transport_write_error{0};
+
+    //! Debug-only: the error number with which the write of a TLS 1.3 server's session tickets fails without
+    //! writing, or 0 (qore#8477); one-shot, set with QoreSocketObject::dbgForceTlsTicketWriteError()
+    std::atomic<int> dbg_tls_ticket_write_error{0};
+
     //! Debug-only: the next TLS write that can stage its ciphertext finds the socket buffer full, stages it, and the
     //! drain of the staged ciphertext then fails as when the peer reset the connection; one-shot, set with
     //! dbg_force_staged_write_failure()

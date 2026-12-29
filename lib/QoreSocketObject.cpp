@@ -7329,6 +7329,14 @@ bool qore_socket_object_private::dbgTakeAcceptSetupError() {
     return false;
 }
 
+void qore_socket_object_private::dbgForceTlsTransportWriteError(int err) {
+    qore_socket_private::get(*priv->socket)->dbg_tls_transport_write_error.store(err, std::memory_order_release);
+}
+
+void qore_socket_object_private::dbgForceTlsTicketWriteError(int err) {
+    qore_socket_private::get(*priv->socket)->dbg_tls_ticket_write_error.store(err, std::memory_order_release);
+}
+
 void qore_socket_object_private::dbgForceStagedWriteFailure() {
     qore_socket_private::get(*priv->socket)->dbg_force_staged_write_failure.store(true, std::memory_order_release);
 }

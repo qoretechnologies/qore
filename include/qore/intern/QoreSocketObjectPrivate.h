@@ -796,6 +796,12 @@ public:
     //! connection accepted from the listening socket is to fail
     DLLLOCAL bool dbgTakeAcceptSetupError();
 
+    //! Debug-only: the next write of the TLS transport fails with the given error number without writing
+    DLLLOCAL void dbgForceTlsTransportWriteError(int err);
+
+    //! Debug-only: the write of a TLS 1.3 server's session tickets fails with the given error number without writing
+    DLLLOCAL void dbgForceTlsTicketWriteError(int err);
+
     //! Debug-only: the next TLS write stages its ciphertext, as with a full socket buffer, and the drain of it fails as
     //! when the peer reset the connection
     DLLLOCAL void dbgForceStagedWriteFailure();

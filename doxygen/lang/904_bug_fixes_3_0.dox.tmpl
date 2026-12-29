@@ -1816,9 +1816,9 @@
       reused connection, and raises \c HTTP1-CONNECTION-CLOSED for a request that is not idempotent; a \c 408 on a
       reused connection is not returned as the answer to the request
     - a TLS @ref Qore::Socket "Socket" stays open when a write fails because the peer closed the connection, so the
-      data the peer sent before can still be read (see @ref Qore::Option::HAVE_TLS_READ_AFTER_WRITE_FAILURE "Option::HAVE_TLS_READ_AFTER_WRITE_FAILURE"), and
-      \c SOCKET-SSL-ERROR for a network failure has the error number as its argument; such a connection is closed
-      without a TLS \c close_notify alert
+      data the peer sent before can still be read (see @ref Qore::Option::HAVE_TLS_READ_AFTER_WRITE_FAILURE
+      "Option::HAVE_TLS_READ_AFTER_WRITE_FAILURE"), \c SOCKET-SSL-ERROR for a network failure has the error number as
+      its argument, and such a connection is closed without a TLS \c close_notify alert
     - fixed @ref Qore::Socket::readServerSentEvent() "Socket::readServerSentEvent()" with a content encoding
       returning only the first event of a compressed stream and rejecting the \c deflate, \c x-deflate, \c x-gzip and
       \c x-bzip2 HTTP content codings
