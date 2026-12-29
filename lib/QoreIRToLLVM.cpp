@@ -370,6 +370,28 @@ bool qore_ir_fast_entry_arg_must_bind(const QoreParseListNode* parse_args, const
     return !args || i >= args->size() || !qore_ir_expr_type_is_proven(args->retrieveEntry(i));
 }
 
+//! Returns true if the argument of a call is a list or hash literal with elements that are evaluated
+/** Its value is always a list or a hash, but the type of the value is not proven: it follows from the elements when the
+    literal is evaluated, so a literal of the parse-time type list<auto> can give a list<int>
+*/
+static bool qore_ir_fast_entry_arg_is_container_literal(const QoreParseListNode* parse_args, const QoreListNode* args,
+        int idx) {
+    if (idx < 0) {
+        return false;
+    }
+    const size_t i = static_cast<size_t>(idx);
+    QoreValue v;
+    if (parse_args) {
+        if (i < parse_args->size()) {
+            v = parse_args->get(i);
+        }
+    } else if (args && i < args->size()) {
+        v = args->retrieveEntry(i);
+    }
+    const qore_type_t type = v.hasNode() ? v.getInternalNode()->getType() : NT_NOTHING;
+    return type == NT_PARSE_LIST || type == NT_PARSE_HASH;
+}
+
 //! Returns true if the argument of a call is an operator expression
 static bool qore_ir_fast_entry_arg_is_operator(const QoreParseListNode* parse_args, const QoreListNode* args, int idx) {
     if (idx < 0) {
@@ -1799,20 +1821,32 @@ static bool qore_ir_fast_entry_args_need_no_binding_impl(bool call_gives_args,
                 date_kind_guards->resize(static_cast<size_t>(nargs));
                 (*date_kind_guards)[static_cast<size_t>(i)] = check;
             };
+            // the rules for a parameter that takes any container of its kind as its binding gives it, whatever the
+            // type of the container
+            auto takes_any_container = [&]() {
+                return (unreached_containers
+                        && qore_ir_fast_entry_container_param_unreached(uvb, sig->lv[i], param_ti, arg_ti))
+                    || qore_ir_fast_entry_plain_container_param_accepts(param_ti, arg_ti, unreached_containers)
+                    || qore_ir_fast_entry_insensitive_read_param_accepts(uvb, sig->lv[i], param_ti, arg_ti,
+                        unreached_containers);
+            };
             if (qore_ir_fast_entry_arg_must_bind(parse_args, args, arg_start + i)) {
                 if (!type_check) {
+                    // a list or hash literal is a container of its kind, which is all that these rules need; its type
+                    // is not proven, so it is not compared with that of the parameter.  The literal is a temporary: a
+                    // callee that writes a parameter, which could take it over, is not called in this way
+                    if (param_ti == sig->lv[i]->getTypeInfo()
+                            && qore_ir_fast_entry_arg_is_container_literal(parse_args, args, arg_start + i)
+                            && takes_any_container() && !qore_ir_fast_entry_refuses_given_args(true, variant)) {
+                        continue;
+                    }
                     return false;
                 }
                 set_check(type_check);
                 continue;
             }
             if (QoreTypeInfo::acceptsInputUnchecked(param_ti, arg_ti)
-                    || (unreached_containers
-                        && qore_ir_fast_entry_container_param_unreached(uvb, sig->lv[i], param_ti, arg_ti))
-                    || qore_ir_fast_entry_object_param_accepts(param_ti, arg_ti)
-                    || qore_ir_fast_entry_plain_container_param_accepts(param_ti, arg_ti, unreached_containers)
-                    || qore_ir_fast_entry_insensitive_read_param_accepts(uvb, sig->lv[i], param_ti, arg_ti,
-                        unreached_containers)) {
+                    || qore_ir_fast_entry_object_param_accepts(param_ti, arg_ti) || takes_any_container()) {
                 // the fast entry may take a native value, and the lowering has this one in a boxed form (the sum of an
                 // int and a variable without a value, for example): the check unboxes it
                 if (type_check && lowered_facts
@@ -17435,6 +17469,12 @@ bool QoreIRToLLVM::fastEntryArgumentKnownNotNothing(uint32_t value_id) const {
     if (QORE_ENV_IS_SET("QORE_DISABLE_ARGUMENT_FACT_GUARD_ELISION")
             || !current_ir_func) {
         return false;
+    }
+    // a hash literal has no value facts, unlike a list literal: its value is a hash whenever the code after it runs
+    auto def = value_definitions.find(value_id);
+    if (def != value_definitions.end() && def->second && (def->second->opcode == QoreIROpcode::MakeHash
+            || def->second->opcode == QoreIROpcode::MakeHashConstKeys)) {
+        return true;
     }
     const QoreIRValueFacts* facts =
         current_ir_func->getValueFacts(QoreIRValue(value_id));

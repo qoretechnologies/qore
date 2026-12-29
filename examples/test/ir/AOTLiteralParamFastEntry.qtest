@@ -1,0 +1,166 @@
+#!/usr/bin/env qore
+# test-exec-mode: children - its checks run qcc, the programs it compiles and qore in child processes
+# test-platform: macos - AOT code generation and linking of the fixture with qcc, and the fast entries of the JIT
+# Copyright (c) 2026 Qore Technologies, s.r.o. -- SPDX-License-Identifier: MIT
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../TestInterpreter.qm
+%requires ../ExecModeHarness.qm
+%exec-class AOTLiteralParamFastEntryTest
+
+#! A list or hash literal with elements that are evaluated takes the fast entry if the type of its value has no effect
+/** The value of such a literal is always a list or a hash, but its type follows from the elements when the literal is
+    evaluated: a literal of the parse-time type list<auto> gives a list<int> if its elements are ints.  A call takes the
+    fast entry if the callee does not write the parameter and it takes any container of its kind: one that the callee
+    never reaches, one of the plain type list or hash, and one of the type list<auto> or hash<auto> that the callee only
+    reads.  The call of a function that writes its parameter, that copies or passes on a list<auto> or hash<auto>
+    parameter, or that has a list<auto!> or hash<auto!> parameter, is bound.  The fixture prints the result of each case
+    and, in debug builds, the number of calls that bound parameters on the stack (dbg_aot_stack_bound_calls()).
+
+    The results of the cases are the same in every mode, and with the three rules off the same calls are bound.
+*/
+class AOTLiteralParamFastEntryTest inherits QUnit::Test {
+    public {
+        #! the cases whose call takes the fast entry: no call binds parameters on the stack
+        const FastCases = ("unused_list", "unused_hash", "unused_plain_list", "unused_plain_hash", "list_size",
+            "list_size_int", "list_size_no_value", "list_index_type", "list_no_value", "list_foreach_sum", "hash_key",
+            "hash_key_int", "hash_exists", "hash_no_value", "hash_keys", "plain_list_type", "plain_list_type_int",
+            "plain_hash_type", "plain_list_sum");
+
+        #! the cases whose call is bound
+        const BoundCases = ("list_append", "hash_write", "plain_list_append", "plain_hash_write", "list_copy",
+            "list_pass");
+
+        #! the cases whose calls are not counted, each with the reason
+        /** The call of a function with a list<auto!> or hash<auto!> parameter is bound, but takes none of the fast call
+            paths, whose bindings dbg_aot_stack_bound_calls() counts: only the binding of a full call removes the type of
+            the elements of the argument (UserVariantBase::setupCall()).  The result of the case shows that it did.
+        */
+        const UncountedCases = {
+            "no_narrow_list": "the type that the function sees is compared",
+            "no_narrow_hash": "the type that the function sees is compared",
+        };
+
+        #! the environment that turns the three rules off
+        const RulesOff = "QORE_DISABLE_AOT_UNUSED_PARAM_FAST_ENTRY=1 "
+            "QORE_DISABLE_AOT_PLAIN_CONTAINER_PARAM_FAST_ENTRY=1 "
+            "QORE_DISABLE_AOT_INSENSITIVE_READ_PARAM_FAST_ENTRY=1 ";
+    }
+
+    private {
+        string qore = realpath(TestInterpreter::qore_interpreter());
+        string libdir = realpath(ENV.QORE_LIBDIR ?? dirname(qore));
+        string source = get_script_dir() + "/AOTLiteralParamFastEntry.qr";
+    }
+
+    constructor() : Test("AOT literal argument fast entry", "1.0", \ARGV) {
+        addTestCase("results in every mode and compiled", \results());
+        addTestCase("without the rules the calls are bound", \switchTest());
+        set_return_value(main());
+    }
+
+    private static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+
+    #! the environment that makes the loader find the library of the build, for qore, qcc and the executables that
+    #! qcc makes (the variable of the platform: DYLD_LIBRARY_PATH on macOS, LD_LIBRARY_PATH elsewhere)
+    private string loaderEnv() {
+        return (PlatformOS == "Darwin" ? "DYLD_LIBRARY_PATH=" : "LD_LIBRARY_PATH=") + quote(libdir) + " ";
+    }
+
+    #! runs a program and returns its output on stdout; it must succeed and write nothing to stderr
+    private string run(list<string> args, string prefix = "") {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(prefix + loaderEnv()
+            + "QORE_JIT_SYNC_COMPILE=1 QORE_IR_THRESHOLD=1 QORE_JIT_THRESHOLD=1 "
+            + (map quote($1), args).join(" "), NOTHING, "QORE_JIT_TIMING=1");
+        assertEq(0, r.rc, r.out);
+        assertEq("", r.stderr, "stderr: " + r.out);
+        return r.stdout;
+    }
+
+    #! compiles the fixture with qcc and returns the path of the executable; \a prefix sets environment variables for qcc
+    private string compile(TmpDir dir, string level, string prefix = "") {
+        string executable = dir.path + "/fixture" + level;
+        string qcc = TestInterpreter::require_qcc_compiler();
+        hash<ExecModeHarness::ModeRunResult> c = ExecModeHarness::run_command(prefix + loaderEnv()
+            + sprintf("%s %s --strip-source -o %s %s", quote(qcc), level, quote(executable), quote(source)),
+            NOTHING, "QORE_JIT_TIMING=1");
+        assertEq(0, c.rc, c.out);
+        return executable;
+    }
+
+    #! returns the results of the cases, each as a hash with the result and the number of calls that bound
+    #! parameters on the stack
+    private hash<string, hash<auto>> parse(string out) {
+        hash<string, hash<auto>> rv;
+        foreach string line in (out.split("\n")) {
+            if (!line.val()) {
+                continue;
+            }
+            *list<*string> m = (line =~ x/^([a-z_]+)=(.*) (\d+)$/);
+            if (!m) {
+                throw "CHILD-OUTPUT-ERROR", sprintf("unexpected line '%s' in: %s", line, out);
+            }
+            rv{m[0]} = {"result": m[1], "bound": m[2].toInt()};
+        }
+        return rv;
+    }
+
+    #! checks the results of a run against the interpreter's, and the calls that bound parameters on the stack
+    private check(string what, hash<string, hash<auto>> expected, hash<string, hash<auto>> actual, bool counts) {
+        assertEq(expected.keys(), actual.keys(), what + ": the cases");
+        foreach string name in (expected.keyIterator()) {
+            assertEq(expected{name}.result, actual{name}.result, sprintf("%s: %s", what, name));
+        }
+        if (!counts) {
+            return;
+        }
+        foreach string name in (FastCases) {
+            assertEq(0, actual{name}.bound, sprintf("%s: %s takes the fast entry", what, name));
+        }
+        foreach string name in (BoundCases) {
+            assertTrue(actual{name}.bound > 0, sprintf("%s: %s is bound", what, name));
+        }
+    }
+
+    #! the cases that take the fast entry are bound without the rules (RulesOff)
+    private switchTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("only the debug library counts the calls that bind");
+        }
+        hash<string, hash<auto>> expected = parse(run((qore, "--exec-mode=ast", source)));
+        hash<string, hash<auto>> actual = parse(run((qore, "--exec-mode=jit", source),
+            RulesOff));
+        foreach string name in (FastCases) {
+            assertEq(expected{name}.result, actual{name}.result, "jit: " + name);
+            assertTrue(actual{name}.bound > 0, sprintf("jit: %s is bound without the rules", name));
+        }
+        # compiled: the switches are read when qcc compiles the calls
+        TmpDir dir("qore-aot-literal-param-off-");
+        string executable = compile(dir, "-O3", RulesOff);
+        actual = parse(run((executable,)));
+        foreach string name in (FastCases) {
+            assertEq(expected{name}.result, actual{name}.result, "qcc: " + name);
+            assertTrue(actual{name}.bound > 0, sprintf("qcc: %s is bound without the rules", name));
+        }
+    }
+
+    private results() {
+        hash<string, hash<auto>> expected = parse(run((qore, "--exec-mode=ast", source)));
+        assertTrue(expected.size() > 10, "the cases");
+        # only the debug library counts the calls that bind
+        bool counts = Option::HAVE_LIBRARY_DEBUGGING;
+        foreach string mode in (("ir", "jit", "tiered")) {
+            check("--exec-mode=" + mode, expected, parse(run((qore, "--exec-mode=" + mode, source))),
+                counts && mode != "ir");
+        }
+        TmpDir dir("qore-aot-literal-param-");
+        foreach string level in (("-O0", "-O3")) {
+            string executable = compile(dir, level);
+            check("qcc " + level, expected, parse(run((executable,))), counts);
+        }
+    }
+}
