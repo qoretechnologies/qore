@@ -33,6 +33,7 @@ class JsonLdCompactionTest inherits QUnit::Test {
         addTestCase("compact value object test", \compactValueObjectTest());
         addTestCase("compact language test", \compactLanguageTest());
         addTestCase("compact list test", \compactListTest());
+        addTestCase("arrays in a list are kept without compactArrays", \compactListKeepsArraysTest());
         addTestCase("compact reverse test", \compactReverseTest());
         addTestCase("compact reverse index test", \compactReverseIndexTest());
         addTestCase("an item of a reverse term with an index is compacted once", \compactReverseIndexCallsTest());
@@ -50,7 +51,7 @@ class JsonLdCompactionTest inherits QUnit::Test {
         set_return_value(main());
     }
 
-    private hash<auto> doCompact(auto expanded, hash<auto> ctx_def) {
+    private hash<auto> doCompact(auto expanded, hash<auto> ctx_def, bool compact_arrays = True) {
         hash<JsonLdOptions> opts();
         JsonLdContext ctx_processor();
         JsonLdCompaction compactor(ctx_processor, opts);
@@ -58,7 +59,7 @@ class JsonLdCompactionTest inherits QUnit::Test {
         hash<JsonLdActiveContext> active_ctx = ctx_processor.processContext(
             JsonLdContext::newActiveContext(), ctx_def);
 
-        auto result = compactor.compact(active_ctx, NOTHING, expanded);
+        auto result = compactor.compact(active_ctx, NOTHING, expanded, compact_arrays);
         if (result.typeCode() != NT_HASH) {
             return {"@graph": result};
         }
@@ -163,6 +164,24 @@ class JsonLdCompactionTest inherits QUnit::Test {
         # @list container means the array is returned directly
         assertEq(NT_LIST, result."children".typeCode());
         assertEq(2, result."children".size());
+    }
+
+    # JSON-LD 1.1 API, 6.1.2: the items of a list are compacted with the same compactArrays flag as the list
+    private compactListKeepsArraysTest() {
+        const string P = "http://example.org/p";
+        const string Q = "http://example.org/q";
+        # a list in a member of a list's item, and a list as the item
+        auto inner = ({"@list": ({Q: ({"@value": 1},)},)},);
+        auto expanded = {P: ({"@list": ({P: inner}, {"@list": ({Q: ({"@value": 2},)},)})},)};
+        hash<auto> term = {"@id": P, "@container": "@list"};
+
+        # without and with a term for the list
+        assertEq({P: ({"@list": ({P: ({"@list": ({Q: (1,)},)},)}, {"@list": ({Q: (2,)},)})},)},
+            doCompact(expanded, {}, False));
+        assertEq({"list": ({"list": ({Q: (1,)},)}, ({Q: (2,)},))}, doCompact(expanded, {"list": term}, False));
+        # with compactArrays; the items stay in a list
+        assertEq({P: {"@list": ({P: {"@list": ({Q: 1},)}}, {"@list": ({Q: 2},)})}}, doCompact(expanded, {}));
+        assertEq({"list": ({"list": ({Q: 1},)}, ({Q: 2},))}, doCompact(expanded, {"list": term}));
     }
 
     private compactReverseTest() {

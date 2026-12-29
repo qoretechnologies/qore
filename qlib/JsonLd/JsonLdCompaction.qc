@@ -95,7 +95,7 @@ public class JsonLdCompaction {
 
         # 5. If element is a list object
         if (isListObject(elem)) {
-            return compactListObject(active_context, active_property, elem);
+            return compactListObject(active_context, active_property, elem, compact_arrays);
         }
 
         # 5b. If element is a simple @id reference and active property has @type: @id/@vocab,
@@ -149,11 +149,11 @@ public class JsonLdCompaction {
 
     #! Compacts a list object
     private auto compactListObject(hash<JsonLdActiveContext> active_context,
-            *string active_property, hash<auto> elem) {
+            *string active_property, hash<auto> elem, bool compact_arrays) {
         # Compact the list items
         list<auto> compacted_items = ();
         foreach auto item in (elem."@list") {
-            auto compacted = compact(active_context, active_property, item);
+            auto compacted = compact(active_context, active_property, item, compact_arrays);
             if (exists compacted) {
                 push compacted_items, compacted;
             }
