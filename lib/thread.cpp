@@ -15472,16 +15472,9 @@ QoreSandboxLimitCaps qore_sandbox_limit_caps() {
             caps.async_tasks = info.max_tasks;
             caps.async_timers = info.max_timers;
             caps.creators.add(governing.get());
-            // what waits for the code counts in the sandboxes of the calls that it is in as well
+            // what waits for the code counts in the sandboxes of the calls that it is in as well; each enforces its
+            // own limits, which do not become limits of the new sandbox, as its code could read them there
             auto add_enclosing = [&caps](const QoreSandboxManager* sm) -> bool {
-                const QoreAsyncQueueInfo info = qore_sandbox_get_async_queue_info(sm);
-                auto tighten = [](int64& cap, int64 limit) {
-                    if (limit > 0 && (cap <= 0 || limit < cap)) {
-                        cap = limit;
-                    }
-                };
-                tighten(caps.async_tasks, info.max_tasks);
-                tighten(caps.async_timers, info.max_timers);
                 caps.creators.add(sm);
                 return true;
             };

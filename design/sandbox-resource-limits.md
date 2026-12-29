@@ -50,6 +50,9 @@ Completions, poll steps and releases are never refused, as the work that they en
   whose code created these, each once, so that a sandbox gets no more places by calling or creating others.  Its
   destructor gives the place back, on every path: a canceled timer, a task that is dropped at a stop, an exception of
   the callback.
+- The code is not told the limits of the sandboxes around its own: a refusal names the limit only if the account is one
+  of the governing sandbox, and the enclosing sandboxes become creators of a sandbox that the code creates (they count
+  what waits for it and enforce their limits) without lowering the limits that this one starts with and shows.
 - A task gives its place back when it starts; a timer keeps it until its callback has returned.  The first timer
   that the callback adds for the same accounts takes the place over (`running_timer_slot`), so a timer that is
   always set again is never refused, and no other thread can take the place between the two.  If the timer cannot be
