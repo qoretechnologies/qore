@@ -176,7 +176,7 @@ public class OpenSearchIndexTableDataProvider inherits OpenSearchDataProviderBas
                     "desc": "If `true`, the destination must be an index alias",
                 },
             },
-            "search_options": GenericRecordSearchOptions{"requires_result", "max_records"} + {
+            "search_options": GenericRecordSearchOptions{"requires_result", "max_records", "limit"} + {
                 "if_seq_no": <DataProviderOptionInfo>{
                     "display_name": "Only if sequence",
                     "short_desc": "Only perform the operation if the document has this sequence number",
