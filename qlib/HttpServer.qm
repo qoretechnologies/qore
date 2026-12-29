@@ -6350,7 +6350,7 @@ http.setListenerLogOptionsID(0, LLO_RECV_HEADERS|LLO_SEND_HEADERS);
                 cx."response-sent" = True;
             }
         } catch (hash<ExceptionInfo> ex) {
-            if (ex.err != "SOCKET-SEND-ERROR") {
+            if (ex.err != "SOCKET-SEND-ERROR" && ex.err != "SOCKET-SSL-ERROR" && ex.err != "SOCKET-CLOSED") {
                 logErrorIntern("%s: %s", get_ex_pos(ex), log_get_masked_exception_summary(ex));
             }
         }
@@ -8475,6 +8475,11 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         hash<auto> limits = RequestBodyBound::getLimits(listener, False, login);
         RequestBodyBound bound = pending ? pending.getBound(limits) : new RequestBodyBound(limits, ReadTimeoutMs);
         binary body = pending ? pending.take() : binary();
+        # keep the socket open on a clean peer read-EOF so the server can answer a half-closed incomplete body with
+        # 400 Bad Request before closing (qore#10277)
+        bool prev_keep_open = s.getKeepOpenOnPeerEof();
+        s.setKeepOpenOnPeerEof(True);
+        on_exit s.setKeepOpenOnPeerEof(prev_keep_open);
         # counted here: with body.size() in the arguments of the call, another reference to the body exists during the
         # call, which then copies all data received so far instead of taking the memory of the body
         int have = body.size();
@@ -8929,20 +8934,44 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             } catch (hash<ExceptionInfo> ex) {
                 string etxt = sprintf("error reading body in %s (Content-Length: %d): %s: %s", hdr.method,
                     content_length, ex.err, ex.desc);
-                # the log message masks the credentials that the exception can carry; the response keeps its text
-                # (qore#9272)
-                logErrorToListener(listener, "error reading body in %s (Content-Length: %d): %s: received from "
-                    "%s via %s (header: %y)", hdr.method, content_length, log_get_masked_exception_summary(ex),
-                    cx."peer-info".address_desc, cx."socket-info".address_desc, maskLogValue(hdr));
                 cx.close = True;
                 if (ex.err == "HTTP-REQUEST-BODY-TIMEOUT") {
-                    sendRequestError(listener, \cx, s, 408, ex.desc, NOTHING, NOTHING, cx."response-encoding",
-                        hdr.method == "HEAD");
+                    logErrorToListener(listener, "error reading body in %s (Content-Length: %d): %s: received from "
+                        "%s via %s (header: %y)", hdr.method, content_length, log_get_masked_exception_summary(ex),
+                        cx."peer-info".address_desc, cx."socket-info".address_desc, maskLogValue(hdr));
+                    refuseRequestBody(listener, s, \cx, hdr, 408, ex.desc, False, \async_response_out);
                     return NOTHING;
                 }
-                # the memory for the body could not be allocated: an error of the server, as for a chunked body
-                sendRequestError(listener, \cx, s, ex.err == "SOCKET-RECV-ERROR" ? 500 : 400, etxt, NOTHING, NOTHING,
-                    cx."response-encoding", hdr.method == "HEAD");
+                # on an abrupt disconnect (e.g. TLS cut without close_notify), the socket is already closed: send no
+                # response and close quietly (qore#10277)
+                if (!s.isOpen()) {
+                    logToListener(listener, "cid %d: connection closed by peer while reading body in %s "
+                        "(Content-Length: %d): %s", cx.id, hdr.method, content_length,
+                        log_get_masked_exception_summary(ex));
+                    if (async_response_out) {
+                        async_response_out = <HttpAsyncResponseInfo>{"close": True, "sent": True};
+                    }
+                    return NOTHING;
+                }
+                bool peer_eof = (ex.err == "SOCKET-CLOSED");
+                if (!peer_eof) {
+                    # the log message masks the credentials that the exception can carry; the response keeps its text
+                    # (qore#9272)
+                    logErrorToListener(listener, "error reading body in %s (Content-Length: %d): %s: received from "
+                        "%s via %s (header: %y)", hdr.method, content_length, log_get_masked_exception_summary(ex),
+                        cx."peer-info".address_desc, cx."socket-info".address_desc, maskLogValue(hdr));
+                }
+                int code = ex.err == "SOCKET-RECV-ERROR" ? 500 : 400;
+                if (async_response_out) {
+                    hash<HttpAsyncResponseInfo> resp = buildAsyncErrorResponse(code, etxt, cx, listener, s, True);
+                    if (peer_eof) {
+                        resp.suppress_send_error_log = True;
+                    }
+                    async_response_out = resp;
+                } else {
+                    sendRequestError(listener, \cx, s, code, etxt, NOTHING, NOTHING, cx."response-encoding",
+                        hdr.method == "HEAD");
+                }
                 return NOTHING;
             }
         }
@@ -9127,6 +9156,9 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         # restricted code only: code that a sandbox governs only for its resource limits, interrupts or I/O policy,
         # and that may use uncontrolled APIs, is trusted and gets the connection's socket (qore#7577)
         # decided once for the request: it also bounds the sends of the socket of the request (qore#9253)
+        # Reset per-request raw HTTP/1.1 tracking on reused RequestHelper (e.g. persistent connections; qore#10277)
+        remove request_helper.h1_raw_bytes_sent_before;
+        request_helper.h1_raw_body_peer_eof = False;
         bool hosts_sandboxed = hosts_code && handler && handler.hostsSandboxedCode();
         if (!handler_socket_view && handler && !is_multiplexed) {
             handler_socket_view = SandboxManager::isFromRestrictedProgram(handler)
@@ -9767,6 +9799,22 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             # is served for restricted code (of a server that restricted code runs, or of a listener that
             # was added for it), which is that code's own (qore#7303); a stream request that the handler
             # creates serves the request with the raw request of the scope
+            bool h1_raw_keep_open = !is_multiplexed && !request_helper.h1_view
+                && (hdr."transfer-encoding" =~ /chunked/i || cx."header-info".body_reader);
+            if (!is_multiplexed && !request_helper.h1_view) {
+                request_helper.h1_raw_bytes_sent_before = s.getUsageInfo().bytes_sent;
+            }
+            bool h1_raw_prev_keep_open = False;
+            if (h1_raw_keep_open) {
+                h1_raw_prev_keep_open = s.getKeepOpenOnPeerEof();
+                s.setKeepOpenOnPeerEof(True);
+            }
+            on_exit if (h1_raw_keep_open) {
+                if (s.wasPeerEofKeptOpen()) {
+                    request_helper.h1_raw_body_peer_eof = True;
+                }
+                s.setKeepOpenOnPeerEof(h1_raw_prev_keep_open);
+            }
             if (restricted_handler) {
                 hash<HttpFilteredRequestInfo> filtered = handler.withholdCredentialsForDispatch(cx, hdr,
                     platform_changes);
@@ -10144,9 +10192,14 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         # one, whose handler_sock is NOTHING for HTTP/1.x)
         if (request_helper.h1_view
                 ? request_helper.endHandlerSocket()
-                : (!is_multiplexed && request_helper.handler_sock && request_helper.h1_state)) {
+                : (!is_multiplexed && ((request_helper.handler_sock && request_helper.h1_state)
+                    || (exists request_helper.h1_raw_bytes_sent_before
+                        && s.getUsageInfo().bytes_sent > request_helper.h1_raw_bytes_sent_before)))) {
             cx."response-sent" = True;
             cx.close = True;
+            if (async_response_out) {
+                async_response_out = <HttpAsyncResponseInfo>{"close": True, "sent": True};
+            }
             return;
         }
         # a chunked body that the socket of the request did not read to its end: the rest of it is not read as the
@@ -10189,8 +10242,31 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             # a chunked request body that cannot be framed: an invalid chunk size or line end, or a trailer
             # section that is not valid; the connection is closed
             case "READ-HTTP-CHUNK-ERROR": err_code = 400; break;
+            # the client ended an HTTP/1.1 request body cleanly (half-closed TCP or TLS close_notify) while the socket
+            # stayed open (qore#10277); only errors from this request's own body read qualify (never a backend socket
+            # error thrown by the handler)
+            case "SOCKET-CLOSED":
+            case "SOCKET-HTTP-ERROR":
+                if (!is_multiplexed && ((request_helper.hs_state && request_helper.hs_state.h1_body_peer_eof)
+                        || (!request_helper.handler_sock && request_helper.h1_raw_body_peer_eof && s.isOpen()))) {
+                    err_code = 400;
+                } else {
+                    err_code = 500;
+                }
+                break;
             default: err_code = 500; break;
         }
+        # if the HTTP/1.x connection is already closed (e.g. TLS cut without close_notify), send no error response
+        # (qore#10277)
+        if (!is_multiplexed && !s.isOpen()) {
+            cx.close = True;
+            if (async_response_out) {
+                async_response_out = <HttpAsyncResponseInfo>{"close": True, "sent": True};
+            }
+            return;
+        }
+        bool h1_peer_eof = !is_multiplexed && ((request_helper.hs_state && request_helper.hs_state.h1_body_peer_eof)
+            || (!request_helper.handler_sock && request_helper.h1_raw_body_peer_eof && err_code == 400));
         # the response gives the client the error and its description; the location of the exception in the
         # server's code and its call stack only with debugging enabled; the log message has them (qore#6780)
         string body = debug ? str : sprintf("%s: %s", ex.err, ex.desc);
@@ -10199,12 +10275,19 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             # any other response of the handler (qore#9253)
             sendFilteredRequestError(request_helper, listener, s, handler, \cx, hdr, head, err_code, body,
                 err_hdr, \async_response_out);
+            if (h1_peer_eof && async_response_out) {
+                async_response_out.suppress_send_error_log = True;
+            }
         } else if (async_response_out) {
             # Capture the error response for the async I/O controller to send
             # Sending synchronously from the handler thread races with the
             # I/O controller on multiplexed (HTTP/2, HTTP/3) connections
-            async_response_out = buildAsyncErrorResponse(err_code, body, cx, listener, s, !is_multiplexed,
-                err_hdr);
+            hash<HttpAsyncResponseInfo> resp = buildAsyncErrorResponse(err_code, body, cx, listener, s,
+                !is_multiplexed, err_hdr);
+            if (h1_peer_eof) {
+                resp.suppress_send_error_log = True;
+            }
+            async_response_out = resp;
         } else {
             sendRequestError(listener, \cx, s, err_code, body, NOTHING, err_hdr, cx."response-encoding", head);
         }
@@ -16140,6 +16223,7 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
                 # the response holds the server until the controller has given it to its I/O (see
                 # processNativeRequest())
                 "request_hold": serv,
+                "suppress_send_error_log": async_response.suppress_send_error_log,
             };
         }
 
@@ -19393,6 +19477,21 @@ class Http1HandlerSocket inherits Qore::Socket {
         refuse("shutdownSSL");
     }
 
+    #! Raises an exception
+    nothing setKeepOpenOnPeerEof(bool enabled = True) {
+        refuse("setKeepOpenOnPeerEof");
+    }
+
+    #! Raises an exception
+    bool getKeepOpenOnPeerEof() {
+        refuse("getKeepOpenOnPeerEof");
+    }
+
+    #! Raises an exception
+    bool wasPeerEofKeptOpen() {
+        refuse("wasPeerEofKeptOpen");
+    }
+
     #! Raises an exception: the connection's socket is the server's (see http_abort_connection())
     int close() {
         refuse("close");
@@ -20622,11 +20721,25 @@ class Http1HandlerSocket inherits Qore::Socket {
         refuse("sendHTTPMessageWithCallback");
     }
 
+    #! Runs an HTTP/1.1 body read with keep-open-on-peer-EOF enabled and records clean peer EOF on rh (qore#10277)
+    private:internal auto runBodyRead(code<auto()> fn) {
+        bool prev_keep_open = real.getKeepOpenOnPeerEof();
+        real.setKeepOpenOnPeerEof(True);
+        on_exit {
+            if (real.wasPeerEofKeptOpen()) {
+                rh.h1_body_peer_eof = True;
+            }
+            real.setKeepOpenOnPeerEof(prev_keep_open);
+        }
+        return fn();
+    }
+
     # the reads of the request's own body: the rest of a body with a Content-Length that the server did not read
     string recv(softint size = 0, timeout timeout_ms = -1) {
         int n = enterRead("recv", size);
         on_exit rh.h1Leave();
-        return n ? binary_to_string(real.recvBinary(n, recvTimeout(timeout_ms)), getEncoding()) : "";
+        return n ? binary_to_string(runBodyRead(binary sub () { return real.recvBinary(n, recvTimeout(timeout_ms)); }),
+            getEncoding()) : "";
     }
 
     int recvAvailableBinary(reference<binary> data, int max_size, timeout timeout_ms = -1) {
@@ -20642,6 +20755,14 @@ class Http1HandlerSocket inherits Qore::Socket {
         # the bytes that the read does not take are left for the next one
         int got = 0;
         on_exit rh.h1ReturnBody(n - got);
+        bool prev_keep_open = real.getKeepOpenOnPeerEof();
+        real.setKeepOpenOnPeerEof(True);
+        on_exit {
+            if (real.wasPeerEofKeptOpen()) {
+                rh.h1_body_peer_eof = True;
+            }
+            real.setKeepOpenOnPeerEof(prev_keep_open);
+        }
         got = real.recvAvailableBinary(\data, n, recvTimeout(timeout_ms));
         return got;
     }
@@ -20649,14 +20770,14 @@ class Http1HandlerSocket inherits Qore::Socket {
     binary recvBinary(softint size = 0, timeout timeout_ms = -1) {
         int n = enterRead("recvBinary", size);
         on_exit rh.h1Leave();
-        return n ? real.recvBinary(n, recvTimeout(timeout_ms)) : binary();
+        return n ? runBodyRead(binary sub () { return real.recvBinary(n, recvTimeout(timeout_ms)); }) : binary();
     }
 
     nothing recvToOutputStream(OutputStream output_stream, softint size = -1, timeout timeout_ms = -1) {
         int n = enterRead("recvToOutputStream", size);
         on_exit rh.h1Leave();
         if (n) {
-            real.recvToOutputStream(output_stream, n, recvTimeout(timeout_ms));
+            runBodyRead(auto sub () { real.recvToOutputStream(output_stream, n, recvTimeout(timeout_ms)); });
         }
     }
 
@@ -20745,9 +20866,9 @@ class Http1HandlerSocket inherits Qore::Socket {
         if (ownEncoding()) {
             real.setEncoding(enc);
             on_exit real.setEncoding(conn_enc);
-            return real.readHTTPChunkedBody(recvTimeout(timeout_ms));
+            return runBodyRead(hash<auto> sub () { return real.readHTTPChunkedBody(recvTimeout(timeout_ms)); });
         }
-        return real.readHTTPChunkedBody(recvTimeout(timeout_ms));
+        return runBodyRead(hash<auto> sub () { return real.readHTTPChunkedBody(recvTimeout(timeout_ms)); });
     }
 
     hash<auto> readHTTPChunkedBodyBinary(timeout timeout_ms = -1) {
@@ -20759,7 +20880,7 @@ class Http1HandlerSocket inherits Qore::Socket {
         on_exit if (exists conn_max) {
             real.setMaxChunkedBodySize(conn_max);
         }
-        return real.readHTTPChunkedBodyBinary(recvTimeout(timeout_ms));
+        return runBodyRead(hash<auto> sub () { return real.readHTTPChunkedBodyBinary(recvTimeout(timeout_ms)); });
     }
 
     hash<auto> readHTTPChunkedBodyToOutputStream(OutputStream output_stream, timeout timeout_ms = -1) {
@@ -20771,7 +20892,9 @@ class Http1HandlerSocket inherits Qore::Socket {
         on_exit if (exists conn_max) {
             real.setMaxChunkedBodySize(conn_max);
         }
-        return real.readHTTPChunkedBodyToOutputStream(output_stream, recvTimeout(timeout_ms));
+        return runBodyRead(hash<auto> sub () {
+            return real.readHTTPChunkedBodyToOutputStream(output_stream, recvTimeout(timeout_ms));
+        });
     }
 
     nothing readHTTPChunkedBodyWithCallback(code receive_callback, timeout timeout_ms = -1) {
@@ -20787,10 +20910,10 @@ class Http1HandlerSocket inherits Qore::Socket {
         if (ownEncoding()) {
             real.setEncoding(enc);
             on_exit real.setEncoding(conn_enc);
-            real.readHTTPChunkedBodyWithCallback(receive_callback, recvTimeout(timeout_ms));
+            runBodyRead(auto sub () { real.readHTTPChunkedBodyWithCallback(receive_callback, recvTimeout(timeout_ms)); });
             return;
         }
-        real.readHTTPChunkedBodyWithCallback(receive_callback, recvTimeout(timeout_ms));
+        runBodyRead(auto sub () { real.readHTTPChunkedBodyWithCallback(receive_callback, recvTimeout(timeout_ms)); });
     }
 
     nothing readHTTPChunkedBodyBinaryWithCallback(code receive_callback, timeout timeout_ms = -1) {
@@ -20802,7 +20925,9 @@ class Http1HandlerSocket inherits Qore::Socket {
         on_exit if (exists conn_max) {
             real.setMaxChunkedBodySize(conn_max);
         }
-        real.readHTTPChunkedBodyBinaryWithCallback(receive_callback, recvTimeout(timeout_ms));
+        runBodyRead(auto sub () {
+            real.readHTTPChunkedBodyBinaryWithCallback(receive_callback, recvTimeout(timeout_ms));
+        });
     }
 
     #! Gives the connection's socket the object's own maximum size of a chunked body for a read of the request's
@@ -21792,8 +21917,16 @@ class HttpServerNativeAsyncTarget inherits HttpServerAsyncIo::HttpAsyncTarget {
         @param cx connection context
     */
     onError(Socket sock, hash<ExceptionInfo> ex, *HttpServer::HttpListenerInterface listener, *hash<auto> cx) {
-        log(LoggerLevel::ERROR, "async I/O error for %y: %s", get_object_unique_hash(sock),
-            log_get_masked_exception_summary(ex));
+        # an abrupt TLS peer disconnect (TCP FIN without close_notify) during a keep-open body read is a client
+        # disconnect, not a server error (qore#10277); note that this relies on OpenSSL's "unexpected eof while
+        # reading" error text (another wording falls back to ERROR logging)
+        if (ex.err == "SOCKET-SSL-ERROR" && ex.desc =~ /unexpected eof while reading/i) {
+            log(LoggerLevel::DEBUG, "async I/O peer closed abruptly for %y: %s", get_object_unique_hash(sock),
+                log_get_masked_exception_summary(ex));
+        } else {
+            log(LoggerLevel::ERROR, "async I/O error for %y: %s", get_object_unique_hash(sock),
+                log_get_masked_exception_summary(ex));
+        }
         try {
             sock.close();
         } catch () {
@@ -21919,6 +22052,9 @@ hashdecl HttpAsyncResponseInfo {
         @see send_callback
     */
     *timeout send_timeout;
+
+    #! Suppress ERROR logging if sending this response fails due to peer close (EPIPE/ECONNRESET) (qore#10277)
+    bool suppress_send_error_log = False;
 
     #! Whether this is a streaming response already sent by the handler
     /** Set when a handler sends a streaming response (e.g., HTTP/3 SSE) directly
@@ -22773,6 +22909,10 @@ class RequestHelper {
         #! True while the current HTTP/1.x request has a socket of its request (an Http1HandlerSocket) that is not
         #! ended (qore#7305); read by the server's code without a call
         bool h1_view = False;
+        #! Bytes sent on the raw HTTP/1.1 socket before handler.handleRequest() ran (qore#10277)
+        *int h1_raw_bytes_sent_before;
+        #! True if the raw HTTP/1.1 socket kept open on clean peer read-EOF during this request's body read (qore#10277)
+        bool h1_raw_body_peer_eof = False;
 
         #! The state of the response that the handler of the current HTTP/1.x request sent through the socket of its
         #! request, when the socket ended (an Http1ResponseState value; qore#7305)
@@ -23093,6 +23233,8 @@ class HandlerSocketState {
         #! returned; the server then closes the connection after the response, as the rest of the body cannot be
         #! told apart from the next request (qore#7305)
         bool h1_chunk_open = False;
+        #! True if the client cleanly ended the HTTP/1.1 request body while the socket stayed open (qore#10277)
+        bool h1_body_peer_eof = False;
 
         #! True once the handler of the request of an HTTP/2 or HTTP/3 stream started its response on the stream
         #! through its socket, or the server did (qore#7214, qore#7212, qore#7305); reset by the server for each request
@@ -23616,6 +23758,7 @@ class HandlerSocketState {
         h1_body = 0;
         h1_chunk_taken = False;
         h1_chunk_open = False;
+        h1_body_peer_eof = False;
         h1_resp = Http1ResponseState::None;
         h1_resp_left = 0;
         h1_head = head;

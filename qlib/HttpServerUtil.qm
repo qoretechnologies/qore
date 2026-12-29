@@ -4772,6 +4772,22 @@ public class Http1BodyReader {
                 buffered_offset = 0;
             }
         } else {
+            bool prev_keep_open = False;
+            bool own_keep_open = False;
+            try {
+                prev_keep_open = s.getKeepOpenOnPeerEof();
+                if (!prev_keep_open) {
+                    s.setKeepOpenOnPeerEof(True);
+                    own_keep_open = True;
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err != "HTTP-HANDLER-SOCKET-ERROR") {
+                    rethrow;
+                }
+            }
+            on_exit if (own_keep_open) {
+                s.setKeepOpenOnPeerEof(prev_keep_open);
+            }
             part = s.recvBinary(size, timeout_ms);
             if (part.size() != size) {
                 throw "HTTP-BODY-INCOMPLETE", sprintf("HTTP/1.x request body ended after %d of %d bytes",
@@ -7937,6 +7953,11 @@ public class PendingRequestBody {
         }
         bound.add(part.size());
         return size - body.size();
+    }
+
+    #! Returns the number of bytes collected so far
+    int getReceived() {
+        return body.size();
     }
 
     #! Returns the part of the body that has arrived, which this object then no longer holds
@@ -12642,6 +12663,24 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
             *bool old_whole = http_whole_body_read;
             http_whole_body_read = True;
             on_exit http_whole_body_read = old_whole;
+            # keep the socket open on clean peer read-EOF for raw Socket callers (Http1HandlerSocket manages this
+            # itself in runBodyRead() and refuses setKeepOpenOnPeerEof() with HTTP-HANDLER-SOCKET-ERROR; qore#10277)
+            bool prev_keep_open = False;
+            bool own_keep_open = False;
+            try {
+                prev_keep_open = s.getKeepOpenOnPeerEof();
+                if (!prev_keep_open) {
+                    s.setKeepOpenOnPeerEof(True);
+                    own_keep_open = True;
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err != "HTTP-HANDLER-SOCKET-ERROR") {
+                    rethrow;
+                }
+            }
+            on_exit if (own_keep_open) {
+                s.setKeepOpenOnPeerEof(prev_keep_open);
+            }
             try {
                 # a wait without data is not longer than the time for a part
                 s.readHTTPChunkedBodyBinaryWithCallback(recv, bound.getWait());

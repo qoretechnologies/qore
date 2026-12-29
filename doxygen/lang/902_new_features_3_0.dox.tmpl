@@ -518,6 +518,10 @@
     - new @ref Qore::Socket::shutdownWrite() "Socket::shutdownWrite()" shuts down the sending side of a connection
       only (a half-close): the peer reads the end of the stream, and the response that the peer sends can still be
       read; a TLS connection sends its \c close_notify alert first
+    - new @ref Qore::Socket::setKeepOpenOnPeerEof() "Socket::setKeepOpenOnPeerEof()",
+      @ref Qore::Socket::getKeepOpenOnPeerEof() "getKeepOpenOnPeerEof()" and
+      @ref Qore::Socket::wasPeerEofKeptOpen() "wasPeerEofKeptOpen()" keep a socket open on clean peer read-EOF so
+      @ref httpserverintro "HttpServer" can answer half-closed HTTP/1.1 bodies (<a href="https://github.com/qoretechnologies/qore/issues/10277">issue 10277</a>)
     - a \c QOREADDRINFO-GETINFO-ERROR exception now gives the resolver's status in <tt>arg.status</tt>, so that a
       name that does not exist (\c "ENOTFOUND") can be told from a temporary failure such as \c "ETIMEOUT"; also
       raised by @ref Qore::getaddrinfo_async() "getaddrinfo_async()" (see @ref Qore::getaddrinfo() "getaddrinfo()")

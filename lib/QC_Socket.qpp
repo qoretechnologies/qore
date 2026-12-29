@@ -7213,6 +7213,49 @@ bool Socket::getHttpFieldsAtTopLevel() [guard=none; flags=CONSTANT] {
     return my_socket_priv::getPriv(*s)->getHttpFieldsAtTopLevel();
 }
 
+//! Controls whether a clean peer read-EOF (TCP FIN or TLS close_notify) leaves the socket open
+/** By default (@ref False), a read that reaches peer EOF closes the socket.  Setting this to @ref True keeps the
+    socket open after a clean peer read-EOF so the local side can still write a response (for example an HTTP/1.1
+    \c 400 \c Bad \c Request on a half-closed request body) before closing; transport errors and TLS cuts without
+    \c close_notify (\c SSL_ERROR_SYSCALL, \c SSL_ERROR_SSL) still close the socket.  The flag is cleared when the
+    socket gets a new connection.
+
+    @param enabled @ref True to keep the socket open on a clean peer read-EOF, @ref False (default) to close it
+
+    @see @ref getKeepOpenOnPeerEof()
+
+    @since %Qore 3.0
+*/
+nothing Socket::setKeepOpenOnPeerEof(bool enabled = True) [flags=NAMED_ARGS] {
+    my_socket_priv::getPriv(*s)->setKeepOpenOnPeerEof(enabled);
+}
+
+//! Returns @ref True if a clean peer read-EOF leaves the socket open
+/** @return @ref True if a clean peer read-EOF leaves the socket open, @ref False (default) otherwise
+
+    @see @ref setKeepOpenOnPeerEof()
+
+    @since %Qore 3.0
+*/
+bool Socket::getKeepOpenOnPeerEof() [guard=none; flags=CONSTANT] {
+    return my_socket_priv::getPriv(*s)->getKeepOpenOnPeerEof();
+}
+
+//! Returns @ref True if a read kept this socket open on a clean peer read-EOF
+/** Set when a read encounters a clean peer read-EOF (TCP FIN or TLS \c close_notify) while
+    @ref setKeepOpenOnPeerEof() is @ref True; reset whenever @ref setKeepOpenOnPeerEof() is called or when the socket
+    gets a new connection.
+
+    @return @ref True if clean peer read-EOF was observed while keep-open-on-EOF was enabled
+
+    @see @ref setKeepOpenOnPeerEof()
+
+    @since %Qore 3.0
+*/
+bool Socket::wasPeerEofKeptOpen() [guard=none; flags=CONSTANT] {
+    return my_socket_priv::getPriv(*s)->wasPeerEofKeptOpen();
+}
+
 //! Returns the name of the cipher for an encrypted connection or @ref nothing if a secure connection has not been established
 /** @par Example:
     @code{.py}
