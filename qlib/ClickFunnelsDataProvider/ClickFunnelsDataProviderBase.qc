@@ -536,7 +536,7 @@ public class ClickFunnelsDataProviderBase inherits DataProvider::AbstractDataPro
             list<auto> courses = fetchAllPages(getWorkspacePath("courses"), NOTHING,
                 DefaultPageSize);
             foreach hash<auto> course in (courses) {
-                string display_name = course.name ?? sprintf("Course %d", course.id);
+                string display_name = course.title ?? course.name ?? sprintf("Course %d", course.id);
                 rv += <AllowedValueInfo>{
                     "display_name": display_name,
                     "short_desc": "",
@@ -629,8 +629,9 @@ public class ClickFunnelsDataProviderBase inherits DataProvider::AbstractDataPro
                     DefaultPageSize);
                 foreach hash<auto> enrollment in (enrollments) {
                     string display_name = sprintf("Enrollment %d", enrollment.id);
-                    if (course.name.val()) {
-                        display_name = sprintf("%s - %s", course.name, display_name);
+                    *string course_name = course.title ?? course.name;
+                    if (course_name.val()) {
+                        display_name = sprintf("%s - %s", course_name, display_name);
                     }
                     rv += <AllowedValueInfo>{
                         "display_name": display_name,

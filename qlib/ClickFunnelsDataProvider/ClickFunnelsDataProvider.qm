@@ -34,7 +34,7 @@
 module ClickFunnelsDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.4";
+    version = "1.5";
     desc = "User module providing a data provider API for ClickFunnels 2.0";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -1478,6 +1478,18 @@ module ClickFunnelsDataProvider {
       the data provider factory for ClickFunnels
 
     @section clickfunnelsdataproviderrelnotes Release Notes
+
+    @subsection clickfunnelsdataproviderv1_5 ClickFunnelsDataProvider v1.5
+    - the triggers for new contacts, orders, form submissions, enrollments, and fulfillments report new records also if
+      a list has more than 1,000; they read the list from its oldest record and did not get to the new ones; a trigger
+      that was silent for this reason reports what is new since its last event or since its start date; without both,
+      it reports the records that are created after its next start
+    - a poll reports up to 1,000 records, now the newest ones; if there can be older ones that are also new, for example
+      with an early start date, the log has a warning
+    - the triggers for updated contacts and orders read the records that were changed last, and not the ones with the
+      highest IDs, so that they also report a change of an older record in a long list
+    - a poll reads 100 records with one request instead of 20
+    - the list of the courses in a form shows the title of each course
 
     @subsection clickfunnelsdataproviderv1_4 ClickFunnelsDataProvider v1.4
     - a saved position belongs to the workspace, the form or the course of the event, so that an event with another one
