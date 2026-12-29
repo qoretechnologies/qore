@@ -655,7 +655,7 @@ hash<auto> TypedHash::doCast(hash<auto> h) {
     // the initializers of a typed hash are evaluated if the caller could name the typed hash itself and so cast to it
     // in the language, or the typed hash is exported by the user module that declares it: visibility decides, not the
     // Program of the handle (see reflection_check_typed_hash_init())
-    if (reflection_check_typed_hash_init(caller, thd->pgm, thd->th, xsink)) {
+    if (reflection_check_typed_hash_init(caller, thd->pgm, thd->th, xsink, true)) {
         return QoreValue();
     }
     QoreExternalProgramContextHelper tch(xsink, thd->pgm);
@@ -701,7 +701,7 @@ hash<auto> TypedHash::doCastWithOverrides(hash<auto> h, hash<auto> overrides) {
     // the initializers of a typed hash are evaluated if the caller could name the typed hash itself and so cast to it
     // in the language, or the typed hash is exported by the user module that declares it: visibility decides, not the
     // Program of the handle (see reflection_check_typed_hash_init())
-    if (reflection_check_typed_hash_init(caller, thd->pgm, thd->th, xsink)) {
+    if (reflection_check_typed_hash_init(caller, thd->pgm, thd->th, xsink, true)) {
         return QoreValue();
     }
     QoreExternalProgramContextHelper tch(xsink, thd->pgm);
@@ -745,7 +745,7 @@ hash<auto> TypedHash::doCastValues(hash<auto> values) {
     // the initializers of a typed hash are evaluated if the caller could name the typed hash itself and so cast to it
     // in the language, or the typed hash is exported by the user module that declares it: visibility decides, not the
     // Program of the handle (see reflection_check_typed_hash_init())
-    if (reflection_check_typed_hash_init(caller, thd->pgm, thd->th, xsink)) {
+    if (reflection_check_typed_hash_init(caller, thd->pgm, thd->th, xsink, true)) {
         return QoreValue();
     }
     QoreExternalProgramContextHelper tch(xsink, thd->pgm);
@@ -818,7 +818,7 @@ hash<auto> TypedHash::doCastValuesWithOverrides(hash<auto> values, hash<auto> ov
     // the initializers of a typed hash are evaluated if the caller could name the typed hash itself and so cast to it
     // in the language, or the typed hash is exported by the user module that declares it: visibility decides, not the
     // Program of the handle (see reflection_check_typed_hash_init())
-    if (reflection_check_typed_hash_init(caller, thd->pgm, thd->th, xsink)) {
+    if (reflection_check_typed_hash_init(caller, thd->pgm, thd->th, xsink, true)) {
         return QoreValue();
     }
     QoreExternalProgramContextHelper tch(xsink, thd->pgm);

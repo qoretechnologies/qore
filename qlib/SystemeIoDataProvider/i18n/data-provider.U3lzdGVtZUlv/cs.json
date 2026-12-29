@@ -887,17 +887,17 @@
           "source": "Create a new custom contact field in Systeme.io",
           "message": "Vytvořit nové vlastní pole kontaktu v Systeme.io"
         },
-        "app.U3lzdGVtZUlv.action.Y3JlYXRlLWNvbnRhY3QtZmllbGQ.option.bmFtZQ.display_name": {
+        "app.U3lzdGVtZUlv.action.Y3JlYXRlLWNvbnRhY3QtZmllbGQ.option.ZmllbGROYW1l.display_name": {
           "source": "Name",
           "message": "Název"
         },
-        "app.U3lzdGVtZUlv.action.Y3JlYXRlLWNvbnRhY3QtZmllbGQ.option.bmFtZQ.short_desc": {
+        "app.U3lzdGVtZUlv.action.Y3JlYXRlLWNvbnRhY3QtZmllbGQ.option.ZmllbGROYW1l.short_desc": {
           "source": "Field display name",
           "message": "Zobrazovaný název pole"
         },
-        "app.U3lzdGVtZUlv.action.Y3JlYXRlLWNvbnRhY3QtZmllbGQ.option.bmFtZQ.desc": {
+        "app.U3lzdGVtZUlv.action.Y3JlYXRlLWNvbnRhY3QtZmllbGQ.option.ZmllbGROYW1l.desc": {
           "source": "The display name of the custom contact field to create",
-          "message": "Zobrazovaný název vytvářeného vlastního pole kontaktu"
+          "message": "Zobrazovaný název vlastního pole kontaktu, které se má vytvořit"
         },
         "app.U3lzdGVtZUlv.action.Y3JlYXRlLWNvbnRhY3QtZmllbGQ.option.c2x1Zw.display_name": {
           "source": "Slug",
@@ -908,8 +908,8 @@
           "message": "Identifikátor (slug) pole"
         },
         "app.U3lzdGVtZUlv.action.Y3JlYXRlLWNvbnRhY3QtZmllbGQ.option.c2x1Zw.desc": {
-          "source": "The unique slug identifier for the custom contact field",
-          "message": "Jedinečný identifikátor (slug) pro vlastní pole kontaktu"
+          "source": "The unique slug identifier for the custom contact field: letters, digits, and `_`",
+          "message": "Jedinečný identifikátor (slug) pro vlastní pole kontaktu: písmena, číslice a `_`"
         },
         "app.U3lzdGVtZUlv.action.dXBkYXRlLWNvbnRhY3QtZmllbGQ.display_name": {
           "source": "Update contact field",
@@ -935,17 +935,17 @@
           "source": "The unique slug identifier of the custom contact field to update",
           "message": "Jedinečný identifikátor (slug) vlastního pole kontaktu k aktualizaci"
         },
-        "app.U3lzdGVtZUlv.action.dXBkYXRlLWNvbnRhY3QtZmllbGQ.option.bmFtZQ.display_name": {
+        "app.U3lzdGVtZUlv.action.dXBkYXRlLWNvbnRhY3QtZmllbGQ.option.ZmllbGROYW1l.display_name": {
           "source": "Name",
           "message": "Název"
         },
-        "app.U3lzdGVtZUlv.action.dXBkYXRlLWNvbnRhY3QtZmllbGQ.option.bmFtZQ.short_desc": {
+        "app.U3lzdGVtZUlv.action.dXBkYXRlLWNvbnRhY3QtZmllbGQ.option.ZmllbGROYW1l.short_desc": {
           "source": "New field display name",
           "message": "Nový zobrazovaný název pole"
         },
-        "app.U3lzdGVtZUlv.action.dXBkYXRlLWNvbnRhY3QtZmllbGQ.option.bmFtZQ.desc": {
+        "app.U3lzdGVtZUlv.action.dXBkYXRlLWNvbnRhY3QtZmllbGQ.option.ZmllbGROYW1l.desc": {
           "source": "The new display name for the custom contact field",
-          "message": "Nový zobrazovaný název pro vlastní pole kontaktu"
+          "message": "Nový zobrazovaný název vlastního pole kontaktu"
         },
         "app.U3lzdGVtZUlv.action.ZGVsZXRlLWNvbnRhY3QtZmllbGQ.display_name": {
           "source": "Delete contact field",

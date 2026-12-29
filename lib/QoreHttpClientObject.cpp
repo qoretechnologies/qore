@@ -9288,9 +9288,14 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                 // background-thread try/catch and leaving the send empty.
                 size_t chunk_size = max_chunk_size > 0 ? max_chunk_size : 65536;
                 SimpleRefHolder<BinaryNode> buf(new BinaryNode);
-                buf->preallocate(chunk_size);
+                if (buf->preallocate(chunk_size, xsink)) {
+                    end_incomplete_send();
+                    close_channel_raw();
+                    close_and_evict_if_unusable();
+                    return nullptr;
+                }
                 while (!send_ended) {
-                    int64 r = is->read(const_cast<void*>(buf->getPtr()),
+                    int64 r = is->checkCount(is->read(const_cast<void*>(buf->getPtr()), chunk_size, xsink),
                         chunk_size, xsink);
                     if (*xsink) {
                         end_incomplete_send();

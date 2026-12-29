@@ -101,8 +101,7 @@ public:
         if (!is->check(xsink)) {
             return -1;
         }
-        int64 rc = is->read(p, (int64)len, xsink);
-        return *xsink ? -1 : rc;
+        return is->checkCount(is->read(p, (int64)len, xsink), (int64)len, xsink);
     }
 
 private:
@@ -514,8 +513,7 @@ QoreAvroFileReader::QoreAvroFileReader(AvroSource* src, ExceptionSink* xsink)
                 if (input->require((size_t)vlen, xsink)) {
                     return;
                 }
-                if (val->preallocate((size_t)vlen)) {
-                    xsink->outOfMemory();
+                if (val->preallocate((size_t)vlen, xsink)) {
                     return;
                 }
                 if (input->readExact(const_cast<void*>(val->getPtr()), (size_t)vlen, xsink)) {

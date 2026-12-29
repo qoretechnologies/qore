@@ -1321,7 +1321,7 @@ handler.registerUiResource("ui://weather/dashboard", "weather_dashboard",
     */
     private hash<HttpResponseInfo> rejectLegacyRequest(hash<auto> cx, hash<auto> hdr, *data b) {
         if (cx.hdr.method == "GET" || cx.hdr.method == "DELETE") {
-            return AbstractHttpRequestHandler::makeResponse(405,
+            return AbstractHttpRequestHandler::makeResponse({"Allow": "POST"}, 405,
                 sprintf("this MCP endpoint only supports POST; MCP protocol sessions and the "
                     "GET event stream were removed in %s", MCP_Version_Latest));
         }
@@ -1665,7 +1665,8 @@ handler.registerUiResource("ui://weather/dashboard", "weather_dashboard",
             if (clientAcceptsSse(hdr)) {
                 return ServerSentEventHandler::handleRequest(cx, hdr, b);
             }
-            return AbstractHttpRequestHandler::makeResponse(405, "Client does not accept SSE responses");
+            return AbstractHttpRequestHandler::makeResponse({"Allow": "GET, POST, DELETE"}, 405,
+                "Client does not accept SSE responses");
         }
 
         # A body carrying an ID and a result or error, but no method, is the client's answer to
@@ -3432,7 +3433,7 @@ hash<ExceptionInfo> formatToolError(hash<ExceptionInfo> ex) {
         if (input) {
             # a type with fields that the input type refers to more than once, including recursively, is described
             # once in the schema's "$defs" and referred to with "$ref", so that the schema grows with the type graph
-            _mcp_tddefs = <McpSchemaDefinitionState>{};
+            _mcp_tddefs = <McpSchemaDefinitionState>{"identities": new DataTypeIdentities()};
             on_exit remove _mcp_tddefs;
             McpServerHandler::countTypeReferences(input, \_mcp_tddefs.counts);
             input_desc = getTypeDescriptionIntern("input", input, prov);
@@ -3777,7 +3778,7 @@ hash<ExceptionInfo> formatToolError(hash<ExceptionInfo> ex) {
             remove _mcp_tdmap;
             remove _mcp_tdtrunc;
         }
-        string ck = get_object_unique_hash(t) + "-" + name;
+        string ck = McpServerHandler::getTypeIdentity(t) + "-" + name;
         if (*hash<auto!> cached = _mcp_tdmap{ck}) {
             return cached.value;
         }
@@ -3795,7 +3796,7 @@ hash<ExceptionInfo> formatToolError(hash<ExceptionInfo> ex) {
     private *hash<auto> getTypeDescriptionImpl(string name, AbstractDataProviderType t,
             *AbstractDataProvider prov, *hash<string, bool> tmap) {
         if (*hash<string, AbstractDataField> fields = t.getFields()) {
-            string uh = get_object_unique_hash(t);
+            string uh = McpServerHandler::getTypeIdentity(t);
             # a type that the input type refers to more than once, including recursively, is described once in the
             # schema's "$defs" and referred to with "$ref"
             if (_mcp_tddefs.counts{uh} > 1) {
@@ -3970,13 +3971,21 @@ hash<ExceptionInfo> formatToolError(hash<ExceptionInfo> ex) {
         };
     }
 
+    #! Returns the identity of a type in the schema being built
+    /** The type of a member of a hashdecl is a new object each time that it is read, so a hashdecl that refers to itself
+        has no end of type objects (qore#10289)
+    */
+    private static string getTypeIdentity(AbstractDataProviderType t) {
+        return _mcp_tddefs.identities ? _mcp_tddefs.identities.get(t) : get_object_unique_hash(t);
+    }
+
     #! Counts the references to each type with fields that a type refers to, by the type's identity
     /** The types below a type are counted the first time it is reached, so a type referred to from more than one
         place, or recursively, has a count of two or more
     */
     private static countTypeReferences(AbstractDataProviderType t, reference<hash<string, int>> counts) {
         if (t.getFields()) {
-            string uh = get_object_unique_hash(t);
+            string uh = McpServerHandler::getTypeIdentity(t);
             if (counts{uh}++) {
                 return;
             }
@@ -7067,6 +7076,8 @@ thread_local int _mcp_tdtrunc;
 
 #! The definitions of the shared and recursive types of a tool input schema being built
 hashdecl McpSchemaDefinitionState {
+    #! The identities of the types, if the schema is built from a type
+    *DataTypeIdentities identities;
     #! The number of references to each type with fields, by its identity
     hash<string, int> counts = {};
     #! The name of the definition of each type described in "$defs", by its identity

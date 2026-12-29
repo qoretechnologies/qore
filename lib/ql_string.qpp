@@ -477,8 +477,32 @@ static size_t count_quotes(const char*& str, size_t& len, const char* quote, siz
     return rv;
 }
 
+// returns the offset in "str" (length "len") from which the search for a quote (length "quotelen") goes on when more
+// text is added to "str", in which no quote was found from offset "pos": a match cannot start before this offset;
+// "pos" is at a character boundary, and so is the offset returned
+static size_t get_next_quote_search_pos(const char* str, size_t len, size_t pos, size_t quotelen,
+        const QoreEncoding* enc) {
+    const qore_char_boundary b = qore_string_private::get_char_alignment(enc);
+    if (!b.charlen) {
+        // only the start of a quote can be at the end of the text
+        const size_t keep = quotelen - 1;
+        size_t rv = len > keep ? len - keep : 0;
+        rv -= rv % b.align;
+        return rv > pos ? rv : pos;
+    }
+    // the characters are walked up to the last one that the text added cannot change: a character that is not complete
+    // at the end of the text can be completed by it
+    const size_t width = enc->getMaxCharWidth();
+    const size_t keep = quotelen > width ? quotelen : width;
+    while (len - pos >= keep) {
+        qore_offset_t l = b.charlen(str + pos, len - pos);
+        pos += l > 0 ? l : 1;
+    }
+    return pos;
+}
+
 QoreListNode* split_with_quote(ExceptionSink* xsink, const QoreString* sep, const QoreString* str,
-        const QoreString* quote, bool trim_unquoted, AbstractIteratorHelper* h, const QoreString* eol,
+        const QoreString* quote, bool trim_unquoted, LineRecordIteratorHelper* h, const QoreString* eol,
         bool keep_trailing_empty, const QoreString* quote_escape, QoreLineTerminatorSource* lts) {
     // convert pattern encoding to string encoding if necessary
     TempEncodingHelper pat(sep, str->getEncoding(), xsink);
@@ -505,7 +529,7 @@ QoreListNode* split_with_quote(ExceptionSink* xsink, const QoreString* sep, cons
 }
 
 QoreListNode* split_with_quote(ExceptionSink* xsink, const char* pat, size_t patlen, const QoreString* str,
-        const char* quote, size_t quotelen, bool trim_unquoted, AbstractIteratorHelper* h, const QoreString* eol,
+        const char* quote, size_t quotelen, bool trim_unquoted, LineRecordIteratorHelper* h, const QoreString* eol,
         bool keep_trailing_empty, const char* esc, size_t esclen, QoreLineTerminatorSource* lts) {
     const QoreEncoding* enc = str->getEncoding();
     if (!enc->isAsciiCompat()) {
@@ -621,14 +645,22 @@ QoreListNode* split_with_quote(ExceptionSink* xsink, const char* pat, size_t pat
             // find next quote character, ignore escaped and doubled quotes; the field can continue on the next line,
             // also when its opening quote is the last character of the line
             const char* p;
+            // the bytes from ststr that have no quote: they are not searched again when the next line is added, or the
+            // time for a field would grow with the square of its lines
+            size_t searched = 0;
             while (true) {
                 // make sure len is always calculated correctly
                 assert(len == (str->size() - (ststr - ostr)));
+                assert(searched <= len);
 
-                p = len
-                    ? memstr(ststr, quote, quotelen, len, qore_string_private::get_char_alignment(
-                        str->getEncoding()), ststr - ostr)
+                p = len > searched
+                    ? memstr(ststr + searched, quote, quotelen, len - searched,
+                        qore_string_private::get_char_alignment(str->getEncoding()), ststr - ostr + searched)
                     : nullptr;
+#ifdef DEBUG
+                // for tests that check that the time for a field grows with its length
+                qore_dbg_string_scan_bytes += (p ? p - ststr : len) - searched;
+#endif
                 if (!p) {
                     // retrieve another line and add it to the current one if possible
                     if (h) {
@@ -638,7 +670,7 @@ QoreListNode* split_with_quote(ExceptionSink* xsink, const char* pat, size_t pat
                             line_end = lts->getRemovedLineTerminator();
                         }
                         // advance line index to add the next line to the current one
-                        if (!h->next(xsink)) {
+                        if (!h->nextLine(xsink)) {
                             if (!*xsink) {
                                 xsink->raiseException("SPLIT-ERROR", "cannot find closing quote '%s' in field " QLLD
                                     " (starting with 1); no more line content in iterator", quote, (int64)(l->size() + 1));
@@ -661,6 +693,8 @@ QoreListNode* split_with_quote(ExceptionSink* xsink, const char* pat, size_t pat
                         if (!buf) {
                             buf = new QoreStringNode(*str);
                         }
+
+                        searched = get_next_quote_search_pos(ststr, len, searched, quotelen, str->getEncoding());
 
                         // get ostr offset so we can recalculate after concatenating
                         size_t offset = ststr - ostr;
@@ -716,8 +750,9 @@ QoreListNode* split_with_quote(ExceptionSink* xsink, const char* pat, size_t pat
                 //printd(5, "f " QSD " found closing quote in pos " QSD " (len " QSD ") str: '%s' ('%s')\n",
                 //    l->size() + 1, p - ststr, len, ststr, field->c_str());
 
-                // the text up to the quote
+                // the text up to the quote; the next search starts after the quote
                 size_t text_len = p - ststr;
+                searched = 0;
                 // a quote preceded by the escape (outside RFC 4180 mode) is part of the field's text; the escape is
                 // not, and the field continues
                 if (!rfc && text_len >= esclen && !memcmp(p - esclen, esc, esclen)) {

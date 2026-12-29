@@ -40,7 +40,7 @@
 %requires(reexport) DataProvider >= 3.19
 
 module Mapper {
-    version = "1.15";
+    version = "1.16";
     desc = "user module providing basic data mapping infrastructure";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -158,7 +158,10 @@ list: (2 elements)
       - \c "mand": assign to boolean @ref True "True" if the field is mandatory; if there is no value for the field, a \c TYPE-VALUE-ERROR exception is thrown, as the type of a mandatory field does not accept @ref nothing
       - \c "maxlen": an integer giving the maximum output string field length in bytes
       - \c "name": the value of this key gives the name of the input field; only use this if the input record name is different than the output field name; note that if this value contains <tt>&quot;.&quot;</tt> characters and the \a allow_dot option is not set (see @ref mapperoptions), then the value will be treated like \c "struct" (the \c "struct" key value will be created automatically); cannot be used with the \c "constant" or \c "index" keys
-      - \c "number_format": gives the format for converting an input string to a number; see @ref Qore::parse_number() for the format of this string; note that this also implies \c "type" = \c "number"
+      - \c "number_format": gives the format for converting an input string to a number; see @ref Qore::parse_number()
+        for the format of this string; note that this also implies \c "type" = \c "number";
+        a string whose thousands separators do not separate groups of three digits is refused; see
+        @ref DataProvider::DataProvider::isFormattedNumber() "DataProvider::isFormattedNumber()"
       - \c "output_key_path": gives the output path for hash output values; each element in the list is a string key name
       - \c "runtime": a reference to @ref mapper_runtime_handling current status. The value is key in the current runtime structure.
       - \c "struct": the value of this key gives the location of the input field in an input hash in dot notation, ex: <tt>&quot;element.name&quot;</tt> would look for the field's value in the \c "name" key of the \c "element" hash in the input record; cannot be used with the \c "constant" or \c "index" keys; this option is only necessary in place of the \c "name" option if the \a allow_dot option is set, otherwise use \c "name" instead
@@ -375,6 +378,10 @@ m.mapData(input1);           # output record hash date_begin = start_date = time
     runtime options duplicate existing functionality and are confusing and error-prone to use.
 */
 /** @page mapperrelnotes Release Notes
+
+    @section mapperv1_16 Mapper v1.16
+    - the \c number_format option refuses a string whose thousands separators do not separate groups of three digits: it
+      raises \c TYPE-VALUE-ERROR (<a href="https://github.com/qoretechnologies/qore/issues/10419">issue 10419</a>)
 
     @section mapperv1_15 Mapper v1.15
     - the \c "timezone" and \c "input_timezone" options can be text or a number of seconds, as documented, and so can

@@ -184,8 +184,9 @@ QoreSandboxMemoryAccount* qore_sb_find_over_limit() {
     return t.charge->findOverLimit();
 }
 
-void qore_sb_raise_memory_limit(const QoreSandboxMemoryAccount* account, ExceptionSink* xsink,
+void qore_sb_raise_memory_limit(QoreSandboxMemoryAccount* account, ExceptionSink* xsink,
         const char* operation) {
+    account->refusals.fetch_add(1, std::memory_order_relaxed);
     int64_t limit = account->limit.load(std::memory_order_relaxed);
     ReferenceHolder<QoreHashNode> arg(new QoreHashNode(autoTypeInfo), xsink);
     arg->setKeyValue("memory_limit", limit, xsink);
@@ -220,7 +221,7 @@ int qore_sb_check_alloc(size_t n, ExceptionSink* xsink, const char* operation) {
     if (!t.charge) {
         return 0;
     }
-    for (const QoreSandboxMemoryAccount* account : t.charge->accounts) {
+    for (QoreSandboxMemoryAccount* account : t.charge->accounts) {
         int64_t limit = account->limit.load(std::memory_order_relaxed);
         if (limit <= 0) {
             continue;
@@ -228,6 +229,7 @@ int qore_sb_check_alloc(size_t n, ExceptionSink* xsink, const char* operation) {
         // the thread's borrowed bytes are available to it
         int64_t used = account->used.load(std::memory_order_relaxed) - t.balance;
         if (n > static_cast<size_t>(INT64_MAX) || used + static_cast<int64_t>(n) > limit) {
+            account->refusals.fetch_add(1, std::memory_order_relaxed);
             ReferenceHolder<QoreHashNode> arg(new QoreHashNode(autoTypeInfo), xsink);
             arg->setKeyValue("memory_limit", limit, xsink);
             xsink->raiseExceptionArg("SANDBOX-MEMORY-LIMIT", arg.release(), new QoreStringNodeMaker("%s: allocating "
@@ -237,6 +239,17 @@ int qore_sb_check_alloc(size_t n, ExceptionSink* xsink, const char* operation) {
         }
     }
     return 0;
+}
+
+void qore_sb_count_refusal() {
+    if (const QoreSandboxCharge* charge = qore_sb_mem.charge) {
+        for (QoreSandboxMemoryAccount* account : charge->accounts) {
+            if (account->limit.load(std::memory_order_relaxed) > 0) {
+                account->refusals.fetch_add(1, std::memory_order_relaxed);
+                return;
+            }
+        }
+    }
 }
 
 //! the sandbox charges of binary buffers: BinaryNode has no private data, so they are kept in a sparse table that is

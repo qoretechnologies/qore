@@ -12,6 +12,7 @@
 %requires Mime
 %requires yaml
 %requires json
+%requires RestClient
 %requires DataStreamUtil
 %requires DataStreamClientIo
 %requires DataStreamRequestHandler
@@ -107,7 +108,7 @@ class ErrorMessageDataStreamClientIo inherits DataStreamClient::DataStreamClient
     }
 
     testConnectHttpErrorResponse(binary body) {
-        throwConnectHttpErrorResponse(500, "Internal Server Error", body);
+        connect_raise_http_error(500, body, \RestClient::RestDiagnostics::noteRemoteError());
     }
 }
 

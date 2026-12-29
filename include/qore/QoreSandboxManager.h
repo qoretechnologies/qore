@@ -829,6 +829,16 @@ public:
     */
     DLLEXPORT int64 getMemoryUsage() const;
 
+    //! Returns how many times the memory limit of the sandbox refused an allocation or stopped code (see setMemoryLimit())
+    /** The number counts each \c SANDBOX-MEMORY-LIMIT exception raised for this sandbox, whether code handled it or not,
+        and never decreases; an exception raised for the limit of another sandbox, such as an enclosing one, is not
+        counted; code over the limit gets the exception again at each cancellation point, so the number does not say how
+        often the limit was exceeded
+
+        @since Qore 3.0
+    */
+    DLLEXPORT int64 getMemoryRefusals() const;
+
     //! Sets whether code that the sandbox governs may use uncontrolled APIs
     /** @param allow true if the host trusts the code that the sandbox governs to use uncontrolled APIs (functions,
         methods and classes of the @ref QDOM_UNCONTROLLED_API functional domain); false (the default) if not
@@ -1011,6 +1021,10 @@ public:
     /** Call this before starting a blocking operation that should be cancellable.
         The callback will be invoked when requestInterrupt() is called.
 
+        The callback is registered also with each other sandbox that the calling thread runs in, so call this in the
+        thread that makes the call that the operation belongs to.  With more than one sandbox, it is invoked at most
+        once for a registration: not again if another one of them is interrupted, or the same one once more.
+
         @param context Unique context pointer (used to unregister)
         @param callback The callback function to invoke on interrupt
 
@@ -1021,7 +1035,10 @@ public:
     DLLEXPORT void registerCancelCallback(void* context, cancel_callback_t callback);
 
     //! Unregisters a cancel callback
-    /** Call this after the blocking operation completes.
+    /** Call this after the blocking operation completes; it can be called from any thread.
+
+        A requestInterrupt() in another thread can have begun before this call: it can still invoke the callback after
+        this method has returned, so what the callback uses must remain valid (ex: held by the callback itself).
 
         @param context The context pointer used during registration
     */
@@ -1035,6 +1052,9 @@ public:
     //! Checks if interrupt has been requested and raises exception if so
     /** This is a convenience method for I/O operations that need to check
         for interrupts and raise an exception if interrupted.
+
+        It asks only this sandbox.  Code that can run inside of other sandboxes as well calls qore_check_cancel(),
+        which asks each of them and checks for the cancellation of the thread, too.
 
         @param xsink Exception sink for error reporting
         @param operation Description of the operation being interrupted (e.g., "reading file")
@@ -1271,7 +1291,7 @@ private:
     }
     QoreSandboxManagerHelper governing(QoreSandboxManagerHelper::All);
     if (governing) {
-        governing->checkIOInterrupt(xsink, "reading file");
+        governing->registerCancelCallback(this, cancel);
     }
     @endcode
 
@@ -2590,7 +2610,8 @@ public:
     //! Returns true if both objects captured the same sandbox (or both captured none) for code with the same
     //! functional-domain restrictions
     /** Work captured under the same sandbox can be combined, for example into one batch, and run under either
-        capture: the work of either then runs with the same restrictions (see QoreSandboxCaptureHelper).
+        capture: the work of either then runs with the same restrictions (see QoreSandboxCaptureHelper), and the same
+        interrupts end it: the sandboxes of the calls that enclose the capturing code must be the same as well.
     */
     DLLEXPORT bool sameSandbox(const QoreSandboxCapture& other) const;
 
@@ -2639,6 +2660,7 @@ private:
     QoreSandboxContext* ctx;
 
     friend class QoreSandboxCaptureHelper;
+    friend class QoreCallContextScope;
 
     // not assignable
     QoreSandboxCapture& operator=(const QoreSandboxCapture&) = delete;

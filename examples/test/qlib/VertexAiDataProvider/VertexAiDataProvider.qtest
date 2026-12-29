@@ -136,6 +136,7 @@ public class VertexAiDataProviderTest inherits QUnit::Test {
         addTestCase("requests with an address of one's own", \generalRequestTest());
         addTestCase("a general request of a connection that signs in by itself", \generalRequestOwnLoginTest());
         addTestCase("a general request of a connection without a login", \generalRequestNoLoginTest());
+        addTestCase("an error of the metadata server that passes", \passingErrorTest());
         addTestCase("where the token of a general request goes", \generalRequestTargetTest());
         addTestCase("the form of a general request", \generalRequestFormTest());
 
@@ -689,6 +690,19 @@ public class VertexAiDataProviderTest inherits QUnit::Test {
         if (login.header) {
             assertRegex(login.header, handler.requests.last(), label);
         }
+    }
+
+    #! Only an answer that the token cannot be read now is an error; without a login, the request is sent as it is
+    private passingErrorTest() {
+        code<bool (auto)> passing = bool sub (auto arg) {
+            return VertexAiDataProvider::VertexAiGeneralRequestDataProvider::isPassingError(
+                <ExceptionInfo>{"err": "GCP-AUTH-ERROR", "desc": "failed", "arg": arg});
+        };
+        map assertTrue(passing({"status_code": $1}), $1.toString()), (408, 429, 500, 502, 503, 504);
+        map assertFalse(passing({"status_code": $1}), $1.toString()), (400, 401, 403, 404);
+        assertFalse(passing(NOTHING), "no metadata server");
+        assertFalse(passing("text"), "another argument");
+        assertFalse(passing({}), "no status");
     }
 
     #! Without a login in the connection, the login of the server is used; if it has none, the request is sent as it is

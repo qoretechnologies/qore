@@ -160,6 +160,10 @@ if (!result.valid) {
 }
 @endcode
 
+@note the regular expressions of \c pattern and \c patternProperties are ECMAScript regular expressions. One that has
+    a back reference can have no more than 16 alternatives whose two sides are both empty, such as <tt>(?:|)</tt>, after
+    the expansion of its counted repeats; a schema with more is refused with \c JSON-SCHEMA-ERROR
+
 @since json 1.11
 */
 qclass JsonSchema [arg=JsonSchemaValidator* jschema; ns=Qore::Json; flags=noQoreValues];

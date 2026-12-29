@@ -27,6 +27,142 @@ public namespace MewsRestDataProvider {
 #! The MewsRestPaymentsTableDataProvider data provider class
 public class MewsRestPaymentsTableDataProvider inherits MewsRestTableDataProvider {
     public {
+        #! The conditions of the search that the "get-payments" action offers
+        const ConditionOptions = {
+            "ClosedUtcStart": <ActionOptionInfo>{
+                "display_name": "Closed date start",
+                "short_desc": "The earliest date and time of the closed date",
+                "desc": "The earliest date and time of the closed date; i.e. `ClosedUtc` >= <this date>",
+                "type": AbstractDataProviderTypeMap."date",
+                "example_value": 2024-01-01T00:00:00Z,
+                "preselected": True,
+            },
+            "ClosedUtcEnd": <ActionOptionInfo>{
+                "display_name": "Closed date end",
+                "short_desc": "The upper limit of the closed date (and time) range",
+                "desc": "The upper limit of the closed date (and time) range; i.e. `ClosedUtc` < <this date>",
+                "type": AbstractDataProviderTypeMap."date",
+                "example_value": 2024-02-01T00:00:00Z,
+                "preselected": True,
+            },
+            "CreatedUtcStart": <ActionOptionInfo>{
+                "display_name": "Created date start",
+                "short_desc": "The earliest date and time of the created date",
+                "desc": "The earliest date and time of the created date; i.e. `CreatedUtc` >= <this date>",
+                "type": AbstractDataProviderTypeMap."date",
+                "example_value": 2024-01-01T00:00:00Z,
+            },
+            "CreatedUtcEnd": <ActionOptionInfo>{
+                "display_name": "Created date end",
+                "short_desc": "The upper limit of the created date (and time) range",
+                "desc": "The upper limit of the created date (and time) range; i.e. `CreatedUtc` < <this date>",
+                "type": AbstractDataProviderTypeMap."date",
+                "example_value": 2024-02-01T00:00:00Z,
+            },
+            "UpdatedUtcStart": <ActionOptionInfo>{
+                "display_name": "Updated date start",
+                "short_desc": "The earliest date and time of the updated date",
+                "desc": "The earliest date and time of the updated date; i.e. `UpdatedUtc` >= <this date>",
+                "type": AbstractDataProviderTypeMap."date",
+                "example_value": 2024-01-01T00:00:00Z,
+            },
+            "UpdatedUtcEnd": <ActionOptionInfo>{
+                "display_name": "Updated date end",
+                "short_desc": "The upper limit of the updated date (and time) range",
+                "desc": "The upper limit of the updated date (and time) range; i.e. `UpdatedUtc` < <this date>",
+                "type": AbstractDataProviderTypeMap."date",
+                "example_value": 2024-02-01T00:00:00Z,
+            },
+            "ChargedUtcStart": <ActionOptionInfo>{
+                "display_name": "Charged date start",
+                "short_desc": "The earliest date and time of the charged date",
+                "desc": "The earliest date and time of the charged date; i.e. `ChargedUtc` >= <this date>",
+                "type": AbstractDataProviderTypeMap."date",
+                "example_value": 2024-01-01T00:00:00Z,
+            },
+            "ChargedUtcEnd": <ActionOptionInfo>{
+                "display_name": "Charged date end",
+                "short_desc": "The upper limit of the charged date (and time) range",
+                "desc": "The upper limit of the charged date (and time) range; i.e. `ChargedUtc` < <this date>",
+                "type": AbstractDataProviderTypeMap."date",
+                "example_value": 2024-02-01T00:00:00Z,
+            },
+            "SettlementUtcStart": <ActionOptionInfo>{
+                "display_name": "Settlement date start",
+                "short_desc": "The earliest date and time of the settlement date",
+                "desc": "The earliest date and time of the settlement date; i.e. `SettlementUtc` >= <this date>",
+                "type": AbstractDataProviderTypeMap."date",
+                "example_value": 2024-01-01T00:00:00Z,
+            },
+            "SettlementUtcEnd": <ActionOptionInfo>{
+                "display_name": "Settlement date end",
+                "short_desc": "The upper limit of the settlement date (and time) range",
+                "desc": "The upper limit of the settlement date (and time) range; i.e. `SettlementUtc` < <this date>",
+                "type": AbstractDataProviderTypeMap."date",
+                "example_value": 2024-02-01T00:00:00Z,
+            },
+            "EnterpriseId": <ActionOptionInfo>{
+                "display_name": "Enterprise ID",
+                "short_desc": "The enterprise ID(s) for the search",
+                "desc": "The enterprise ID(s) for the search",
+                "type": AbstractDataProviderTypeMap."list",
+                "example_value": ("851df8c8-90f2-4c4a-8e01-a4fc46b25178",),
+            },
+            "PaymentId": <ActionOptionInfo>{
+                "display_name": "Payment ID",
+                "short_desc": "One or more payment ID(s) for the search",
+                "desc": "One or more payment ID(s) for the search",
+                "type": AbstractDataProviderTypeMap."list",
+                "example_value": ("97972551-daf6-4024-9992-b0b501206c37",),
+            },
+            "BillId": <ActionOptionInfo>{
+                "display_name": "Bill ID",
+                "short_desc": "The bill ID(s) for the search",
+                "desc": "The bill ID(s) for the search",
+                "type": AbstractDataProviderTypeMap."list",
+                "example_value": ("dfd04d00-02b1-4843-ab7e-b0b5012055c1",),
+            },
+            "AccountingState": <ActionOptionInfo>{
+                "display_name": "Accounting state",
+                "short_desc": "The accounting state(s) for the search",
+                "desc": "The accounting state(s) for the search; `Open`, `Closed`, `Inactive`, or `Canceled`",
+                "type": AbstractDataProviderTypeMap."list",
+                "example_value": ("Closed",),
+            },
+            "State": <ActionOptionInfo>{
+                "display_name": "Payment state",
+                "short_desc": "The payment state(s) for the search",
+                "desc": "The payment state(s) for the search; `Charged`, `Canceled`, `Pending`, `Failed`, or "
+                    "`Verifying`",
+                "type": AbstractDataProviderTypeMap."list",
+                "example_value": ("Charged",),
+            },
+            "Currency": <ActionOptionInfo>{
+                "display_name": "Currency",
+                "short_desc": "The currency code that amounts should be reported in",
+                "desc": "The currency code that amounts should be reported in",
+                "type": AbstractDataProviderTypeMap."string",
+                "example_value": "EUR",
+            },
+            "Type": <ActionOptionInfo>{
+                "display_name": "Payment type",
+                "short_desc": "The payment type for the search",
+                "desc": "The payment type for the search",
+                "type": AbstractDataProviderTypeMap."string",
+                "example_value": "CreditCardPayment",
+            },
+        };
+
+        #! Search options; each condition is one
+        const SearchOptions = MewsRestTableDataProvider::SearchOptions + map {
+            $1.key: <DataProviderOptionInfo>{
+                "display_name": $1.value.display_name,
+                "short_desc": $1.value.short_desc,
+                "type": $1.value.type,
+                "desc": $1.value.desc,
+            },
+        }, ConditionOptions.pairIterator();
+
         #! Provider info
         const ProviderInfo = <DataProviderInfo>{
             "type": "MewsRestPaymentsTableDataProvider",

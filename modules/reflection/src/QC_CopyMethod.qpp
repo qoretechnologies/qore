@@ -39,7 +39,7 @@ static QORE_LEXICAL_REFLECTION_INLINE QoreValue CopyMethod_call_impl(LexicalSema
         QoreObject* self, QoreReflectionMethod* m, const QoreListNode* args, RuntimeConfig& runtime_cfg, ExceptionSink* xsink, QoreObject* obj) {
     // the privileges of the calling code, captured before switching to the class's Program
     QoreReflectionCaller caller;
-    if (reflection_check_program_access(caller, obj->getProgram(), "call methods on objects of", xsink)) {
+    if (reflection_check_program_write_access(caller, obj->getProgram(), "call methods on objects of", xsink)) {
         return QoreValue();
     }
     // get read access to program object

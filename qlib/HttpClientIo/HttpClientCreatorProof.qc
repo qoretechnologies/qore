@@ -165,18 +165,57 @@ public final class HttpClientOwnerIdentity {
         @param acts @ref False if a thread without a caller must not act for the calling code
 
         @return
-        - the calling code, if it is the only code that takes part; if it is the code of a sandbox, or of a module that
-          such code loaded, a thread without a caller does not act for it (see @ref getActingProgramId())
+        - the calling code, if it is the only code that takes part (also as one of \a makers); if it is the code of a
+          sandbox, or of a module that such code loaded, a thread without a caller does not act for it (see
+          @ref getActingProgramId())
         - an identity without a %Program that takes rights away with @ref callLimited(), if restricted code takes part
           as well
         - @ref nothing if the request was made by other code and all of it is trusted, or if no restricted code takes
-          part and the calling code does not own the client of the request; restricted code that only starts such a
-          request takes no rights from code that continues it, as it did not choose the request
+          part and the calling code does not own the client of the request or no thread must act for it; restricted
+          code that only starts such a request takes no rights from code that continues it, as it did not choose the
+          request
 
         @since HttpClientIo 1.26
     */
     static *HttpClientOwnerIdentity getStarter(softlist<HttpClientOwnerIdentity> makers, softlist<object> objects,
             bool owner = True, bool acts = True) {
+        # the usual case needs no other object: no restricted code takes part (qore#10239)
+        if (!http_client_request_limit && !SandboxManager::isRestricted()) {
+            *int id = HttpClientOwnerIdentity::getCurrentProgramId();
+            bool same = exists id && owner;
+            bool limited = False;
+            *HttpClientOwnerIdentity own;
+            foreach HttpClientOwnerIdentity maker in (makers) {
+                if (maker.restricted) {
+                    limited = True;
+                    break;
+                }
+                # the ID of code that is not restricted is always its own; see hasCallersId()
+                if (maker.program_id !== id || maker.callers_id) {
+                    same = False;
+                } else if (maker.acts) {
+                    own = maker;
+                }
+            }
+            if (!limited) {
+                foreach object obj in (objects) {
+                    # decided below whether the class is one of the calling code
+                    if (SandboxManager::isFromRestrictedProgram(obj)) {
+                        limited = True;
+                        break;
+                    }
+                }
+            }
+            if (!limited) {
+                # an identity that is not restricted and that no thread acts for changes nothing in a request
+                if (!same || !acts) {
+                    return NOTHING;
+                }
+                if (own) {
+                    return own;
+                }
+            }
+        }
         HttpClientOwnerIdentity rv();
         *int id = rv.program_id;
         # a request that is started in a limited step is limited until it ends

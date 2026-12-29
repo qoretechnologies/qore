@@ -242,6 +242,8 @@ struct ModuleLoadFailKey {
     int64 aot_relief_dom = 0;
     unsigned load_opt = 0;
     int warning_mask = 0;
+    // The same warning mask can deliver warnings to a separate sink or fail the parse (qore#9943).
+    bool warnings_as_errors = false;
     bool has_target_pgm = false;
     bool msg_restricted = false;
     bool target_sandboxed = false;
@@ -267,13 +269,15 @@ struct ModuleLoadFailKey {
 
     bool operator<(const ModuleLoadFailKey& o) const {
         return std::tie(spec, script_dir, op, version, po_restrictions, dep_restrictions, has_po_mask, mask_strip,
-            mask_add, aot_relief_dom, load_opt, warning_mask, has_target_pgm, msg_restricted, target_sandboxed, own_sm_id, creator_sm_id,
+            mask_add, aot_relief_dom, load_opt, warning_mask, warnings_as_errors, has_target_pgm,
+            msg_restricted, target_sandboxed, own_sm_id, creator_sm_id,
             caller_sandboxed, caller_sb_pgm_id, caller_sm_id, caller_policy_sm_id, lift_sm_id,
             caller_po_unresolved, caller_po_restrictions, caller_po_positive, caller_untrusted, msg_limited,
             caller_may_load_native, target_exec_mode, target_library_module, prepended_paths, appended_paths,
             reexport_imports)
             < std::tie(o.spec, o.script_dir, o.op, o.version, o.po_restrictions, o.dep_restrictions,
-                o.has_po_mask, o.mask_strip, o.mask_add, o.aot_relief_dom, o.load_opt, o.warning_mask, o.has_target_pgm, o.msg_restricted,
+                o.has_po_mask, o.mask_strip, o.mask_add, o.aot_relief_dom, o.load_opt, o.warning_mask, o.warnings_as_errors,
+                o.has_target_pgm, o.msg_restricted,
                 o.target_sandboxed, o.own_sm_id, o.creator_sm_id, o.caller_sandboxed, o.caller_sb_pgm_id,
                 o.caller_sm_id, o.caller_policy_sm_id, o.lift_sm_id, o.caller_po_unresolved,
                 o.caller_po_restrictions, o.caller_po_positive, o.caller_untrusted, o.msg_limited,
@@ -413,32 +417,22 @@ static ModuleLoadFailCacheHolder* get_module_load_fail_cache() {
     return module_load_fail_cache_ptr;
 }
 
-static bool is_cacheable_error_code(const char* err) {
-    if (!err || !*err) {
-        return false;
-    }
-    // Allowlist of deterministic system module-load and parse failure codes safe to memoize within a parse/load
-    // session (qore#8988 fu2 S1, fu3 B2).  MODULE-LOAD-ERROR (import-into-Program errors such as duplicate class)
-    // is excluded because its outcome depends on the target Program's contents.
-    return !strcmp(err, "LOAD-MODULE-ERROR")
-        || !strcmp(err, "PARSE-EXCEPTION")
-        || !strcmp(err, "PARSE-TYPE-ERROR")
-        || !strcmp(err, "PARSE-ERROR")
-        || !strcmp(err, "MODULE-PARSE-OPTION-MASK-ERROR");
-}
-
 static bool is_cacheable_exception_arg(const QoreValue& arg) {
     qore_type_t t = arg.getType();
     return t == NT_NOTHING || t == NT_STRING || t == NT_INT || t == NT_FLOAT || t == NT_BOOLEAN;
 }
 
 static bool is_cacheable_module_load_error(const ExceptionSink& xsink) {
+    // Stack and memory exhaustion depend on the caller, even when reported by the parser.
+    if (qore_has_thread_stack_error(xsink)) {
+        return false;
+    }
     const QoreException* head = qore_es_private::get(xsink)->head;
     if (!head) {
         return false;
     }
     // Walk the entire exception chain so any user-thrown (CT_USER), non-primitive value (which could carry a
-    // user destructor), or non-allowlisted error anywhere in the chain prevents caching (qore#8988 fu3 B1).
+    // user destructor), or non-repeatable error anywhere in the chain prevents caching (qore#8988 fu3 B1).
     for (const QoreException* e = head; e; e = e->next) {
         if (e->type == CT_USER) {
             return false;
@@ -454,7 +448,16 @@ static bool is_cacheable_module_load_error(const ExceptionSink& xsink) {
             return false;
         }
         QoreStringValueHelper err_str(e->err);
-        if (!is_cacheable_error_code(err_str->c_str())) {
+        // An import into the target Program depends on its existing symbols. Otherwise accept the parser's
+        // own diagnostics regardless of code, including warnings raised as errors. Keep the existing fallback
+        // for errors raised directly on an ExceptionSink by the loader and parser (qore#8988, qore#9943).
+        const char* err = err_str->c_str();
+        if (!err || !*err || !strcmp(err, "MODULE-LOAD-ERROR")) {
+            return false;
+        }
+        if (!e->parser_origin && strcmp(err, "LOAD-MODULE-ERROR") && strcmp(err, "PARSE-EXCEPTION")
+                && strcmp(err, "PARSE-TYPE-ERROR") && strcmp(err, "PARSE-ERROR")
+                && strcmp(err, "MODULE-PARSE-OPTION-MASK-ERROR")) {
             return false;
         }
     }
@@ -4726,6 +4729,7 @@ QoreAbstractModule* QoreModuleManager::loadModuleIntern(ExceptionSink& xsink, Ex
         fail_key.caller_may_load_native = qore_caller_may_load_native_code();
         fail_key.load_opt = load_opt;
         fail_key.warning_mask = warning_mask;
+        fail_key.warnings_as_errors = &xsink == &wsink;
         fail_key.msg_restricted = qore_caller_no_external_info(ctx_pgm);
         return fail_key;
     };

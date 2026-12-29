@@ -430,7 +430,8 @@ class RaceManager inherits HttpClientConnectionManager {
     /** @return @ref True if nothing is in flight
     */
     bool waitInFlightDone(timeout to) {
-        return !in_flight.waitForZero(to);
+        # the last step gives its count back before it passes its messages on to the logger
+        return !in_flight.waitForZero(to) && !step_messages.waitForZero(to);
     }
 
     #! Waits until each step of a race has passed its messages on, which it does after its work (see waitInFlightDone())

@@ -29,6 +29,13 @@ class Shared {
         static Queue<Queue> saved_unread_queues();
         static Queue<code<Queue(*int)>> saved_unopened_openers();
         static Queue<string> stream_cancel_errors();
+        static *Counter gated_ready;
+        static *Counter gated_go;
+        static *Counter gated_enqueued;
+        static *Counter first_resumed;
+        static *Counter hold_ready;
+        static *Counter hold_go;
+        static *FailingWakeSubmitController wake_ctrl;
     }
 }
 
@@ -197,6 +204,127 @@ class DirectSandboxTarget inherits HttpAsyncTarget {
                 };
             }
         }
+        if (path == "/sandbox-resume-gated") {
+            # Deterministic gate for testDrainFallbackOnRearmFailure(): park right before open_body_queue()
+            # so dbgSetServerResumeDrainHook() can release us in the window before re-arm #2 fails
+            try {
+                Shared::gated_ready.dec();
+                Shared::gated_go.waitForZero(HangGuard);
+                Queue q = Shared::tenant.callFunction("open_queue_only", info.header_info);
+                Shared::gated_enqueued.dec();
+                string res = Shared::tenant.callFunction("drain_opened_queue", q);
+                return <HttpRequestResultInfo>{
+                    "code": 200,
+                    "hdr": {"Content-Type": "text/plain"},
+                    "body": res,
+                    "return_to_idle": True,
+                };
+            } catch (hash<ExceptionInfo> ex) {
+                if (Shared::gated_enqueued && Shared::gated_enqueued.getCount() > 0) {
+                    Shared::gated_enqueued.dec();
+                }
+                return <HttpRequestResultInfo>{
+                    "code": 500,
+                    "hdr": {"Content-Type": "text/plain"},
+                    "body": sprintf("%s: %s", ex.err, ex.desc),
+                    "return_to_idle": True,
+                };
+            }
+        }
+        if (path == "/deep") {
+            string res = Shared::tenant.callFunction("deep_resume", info.header_info);
+            return <HttpRequestResultInfo>{
+                "code": 200,
+                "hdr": {"Content-Type": "text/plain"},
+                "body": res,
+                "return_to_idle": True,
+            };
+        }
+        if (path == "/h3-session-open") {
+            # Register a persistent session queue on this HTTP/3 connection so the next body-streaming request
+            # receives the HTTP/3 resume_reading closure from handleHttp3Request()
+            Queue session_q();
+            string pkey = get_object_unique_hash(info.sock) + ":quic:" + info.header_info.session_id;
+            code<nothing(string)> dereg = info.header_info.deregister_persistent_queue;
+            info.header_info.register_persistent_queue(pkey, session_q);
+            background sub () {
+                on_exit {
+                    try {
+                        dereg(pkey);
+                    } catch () {
+                    }
+                }
+                auto ev = session_q.get(HangGuard);
+                if (ev.typeCode() != NT_HASH || ev.type != "request") {
+                    return;
+                }
+                string res = Shared::tenant.callFunction("deep_resume",
+                    {"resume_body_streaming": ev.resume_reading});
+                int sid = ev.conn_info.header_info.session_id;
+                while (exists (auto chunk = ev.conn_info.sock.readQuicStreamDataBlock(sid, ev.stream_id, HangGuard))) {
+                    if (!(chunk instanceof binary)) {
+                        break;
+                    }
+                }
+                ev.conn_info.sock.submitQuicResponse(sid, ev.stream_id, 200,
+                    {"content-type": "text/plain"}, res);
+            }();
+            return <HttpRequestResultInfo>{
+                "code": 200,
+                "hdr": {"Content-Type": "text/plain"},
+                "body": "session-open",
+                "return_to_idle": True,
+            };
+        }
+        if (path == "/h3-echo") {
+            string res = Shared::tenant.callFunction("read_h3_body", info.header_info + {"sock": info.sock});
+            return <HttpRequestResultInfo>{
+                "code": 200,
+                "hdr": {"Content-Type": "text/plain"},
+                "body": res,
+                "return_to_idle": True,
+            };
+        }
+        if (path == "/resume-after-wake-fail") {
+            # First resume_body_streaming() succeeds in submitConnectionOp() (setting submitted=True), then
+            # wakeSocket() throws TEST-WAKE-FAIL; wait until stream 2 parks in REQUEST_READY on the same H2
+            # connection, then call resume_body_streaming() again — with !submitted intact, the claim was NOT
+            # given back so the second call must be a no-op and must not throw TEST-WAKE-FAIL again
+            string first_err = "none";
+            string second_err = "none";
+            Shared::wake_ctrl.armWakeFail();
+            try {
+                info.header_info.resume_body_streaming();
+            } catch (hash<ExceptionInfo> ex) {
+                first_err = ex.err;
+            }
+            Shared::first_resumed.dec();
+            Shared::hold_ready.waitForZero(HangGuard);
+            try {
+                info.header_info.resume_body_streaming();
+            } catch (hash<ExceptionInfo> ex) {
+                second_err = ex.err;
+            }
+            Shared::wake_ctrl.disarmWakeFail();
+            Shared::hold_go.dec();
+            return <HttpRequestResultInfo>{
+                "code": 200,
+                "hdr": {"Content-Type": "text/plain"},
+                "body": sprintf("first=%s:second=%s", first_err, second_err),
+                "return_to_idle": True,
+            };
+        }
+        if (path == "/hold-stream") {
+            # Parks in handler while h2op is in REQUEST_READY (before calling resume_body_streaming())
+            Shared::hold_ready.dec();
+            Shared::hold_go.waitForZero(HangGuard);
+            return <HttpRequestResultInfo>{
+                "code": 200,
+                "hdr": {"Content-Type": "text/plain"},
+                "body": "held-ok",
+                "return_to_idle": True,
+            };
+        }
         if (path == "/host-watch") {
             info.header_info.watch_response_send(sub (bool sent) {
                 record_host_watch(sent);
@@ -273,6 +401,46 @@ class FailingResumeSubmitController inherits AsyncSocketIoController {
     }
 }
 
+#! AsyncSocketIoController subclass whose wakeSocket() throws after submitConnectionOp() succeeds,
+#! proving the one-shot resume claim is NOT released once submission succeeded
+class FailingWakeSubmitController inherits AsyncSocketIoController {
+    private {
+        Mutex wm();
+        bool armed = False;
+        int wake_fail_count = 0;
+    }
+
+    armWakeFail() {
+        AutoLock al(wm);
+        armed = True;
+    }
+
+    disarmWakeFail() {
+        AutoLock al(wm);
+        armed = False;
+    }
+
+    int getWakeFailCount() {
+        AutoLock al(wm);
+        return wake_fail_count;
+    }
+
+    wakeSocket(AbstractPollableIoObjectBase sock) {
+        AsyncSocketIoController::wakeSocket(sock);
+        bool should_fail = False;
+        {
+            AutoLock al(wm);
+            if (armed) {
+                ++wake_fail_count;
+                should_fail = True;
+            }
+        }
+        if (should_fail) {
+            throw "TEST-WAKE-FAIL", "injected wakeSocket failure after submitConnectionOp";
+        }
+    }
+}
+
 #! Verifies qore#9767:
 #! - Http2PollOperationBase::registerStreamQueue() and registerStreamFrameState() enforce QoreRegisteredStore
 #! - Sandboxed handlers of a registered HttpServer stream request bodies via server-owned bounded open_body_queue()
@@ -295,6 +463,16 @@ class HttpServerSandboxedBodyStreamingTest inherits QUnit::Test {
             \testServerResumeNotifierRecovery());
         addTestCase("sandboxed listener first streamed requests over HTTP/2 and HTTP/3 keep listener sandbox",
             \testSandboxedListenerFirstStreamedRequests());
+        addTestCase("mixed trusted and sandboxed listeners over HTTP/2 and HTTP/3 preserve each listener context",
+            \testMixedTrustedAndSandboxedListeners());
+        addTestCase("two distinct sandboxes A (listener) and B (handler) preserve sandbox identity",
+            \testTwoSandboxesAB());
+        addTestCase("drainServerResumes drains leftover entries when re-arming fails",
+            \testDrainFallbackOnRearmFailure());
+        addTestCase("STACK-LIMIT-EXCEEDED before server resume push releases claim on HTTP/2 and HTTP/3",
+            \testDeepStackResumeRecovery());
+        addTestCase("post-submit wakeSocket failure does not release one-shot resume claim",
+            \testClaimNotReleasedAfterSubmit());
         set_return_value(main());
     }
 
@@ -306,6 +484,43 @@ class HttpServerSandboxedBodyStreamingTest inherits QUnit::Test {
         p.loadModule("HttpServerUtil");
         p.parse("
 %modern
+our hash<string, int> deep_errs;
+
+sub deep_call(code c) {
+    try {
+        deep_call(c);
+    } catch (hash<ExceptionInfo> ex) {
+    }
+    try {
+        c();
+        ++deep_errs.ok;
+    } catch (hash<ExceptionInfo> ex) {
+        ++deep_errs{ex.err};
+    }
+}
+
+string sub deep_resume(hash<auto> header_info) {
+    deep_errs = {'ok': 0};
+    deep_call(header_info.resume_body_streaming);
+    return sprintf('%y', deep_errs);
+}
+
+Queue sub open_queue_only(hash<auto> header_info) {
+    return header_info.open_body_queue(9999);
+}
+
+string sub drain_opened_queue(Queue q) {
+    int total = 0;
+    while (True) {
+        auto chunk = q.get(30s);
+        if (!(chunk instanceof binary)) {
+            break;
+        }
+        total += chunk.size();
+    }
+    return sprintf('gated:%d:max=%d', total, q.max());
+}
+
 string sub read_via_open_body_queue(hash<auto> header_info) {
     # Pass a large max_size (9999) to verify sandboxed callers get the server-controlled bound (64)
     Queue q = header_info.open_body_queue(9999);
@@ -988,6 +1203,569 @@ string sub report_body_in_listener_sandbox(*data body) {
                 "H3 connection still runs in its listener sandbox after streamed bodies");
         }
     }
+
+    testMixedTrustedAndSandboxedListeners() {
+        SandboxManager sm();
+        sm.setNetworkDefaultPolicy(True);
+        sm.setNetworkBindDefaultPolicy(True);
+
+        Program listener_pgm(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        listener_pgm.setSandboxManager(sm);
+        listener_pgm.parse("
+%modern
+int sub add_tls_listener(object server, hash<auto> info) {
+    return server.addListener(info).port;
+}
+string sub report_body_in_listener_sandbox(*data body) {
+    int sz = exists body ? body.size() : 0;
+    return sprintf(\"sandbox:%d:sandboxed=%y\", sz, SandboxManager::isSandboxed());
+}
+", "mixed-listener-9767");
+
+        code<hash<HttpResponseInfo>(hash<auto>, hash<auto>, *data)> handle_req =
+            hash<HttpResponseInfo> sub (hash<auto> cx, hash<auto> hdr, *data body) {
+                hash<auto> ct = {"Content-Type": "text/plain"};
+                if (cx.raw_path == "/sandbox-stream") {
+                    string res = listener_pgm.callFunction("report_body_in_listener_sandbox", body);
+                    return <HttpResponseInfo>{"code": 200, "body": res, "hdr": ct};
+                }
+                if (cx.raw_path == "/trusted-stream") {
+                    int sz = exists body ? body.size() : 0;
+                    return <HttpResponseInfo>{
+                        "code": 200,
+                        "body": sprintf("trusted:%d:sandboxed=%y", sz, SandboxManager::isSandboxed()),
+                        "hdr": ct,
+                    };
+                }
+                return <HttpResponseInfo>{"code": 404, "body": "not found", "hdr": ct};
+            };
+
+        foreach string proto in (("h2", "h3")) {
+            HttpServer server(<HttpServerOptionInfo>{
+                "logger": new Logger("test-mixed-" + proto, LoggerLevel::getLevelError()),
+                "debug": True,
+            });
+            on_exit server.stop();
+            server.setDefaultHandler("stream", new DelegatingStreamHandler(handle_req));
+            hash<HttpListenerOptionInfo> li = <HttpListenerOptionInfo>{
+                "node": "127.0.0.1",
+                "service": 0,
+                "cert": new SSLCertificate(TestCertificates::CertPem),
+                "key": new SSLPrivateKey(TestCertificates::KeyPem),
+                "http_version": "auto",
+            };
+            int trusted_port = server.addListener(li).port;
+            int sandbox_port = listener_pgm.callFunction("add_tls_listener", server, li);
+            server.waitForAsyncIo();
+
+            HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+                "protocol": proto,
+                "ssl_verify_mode": SSL_VERIFY_NONE,
+                "max_connections_per_host": 1,
+            });
+            on_exit mgr.closeAll();
+            binary p16 = binary(strmul("c", 16 * 1024));
+            for (int n = 0; n < 3; ++n) {
+                foreach string path in (("/sandbox-stream", "/trusted-stream")) {
+                    foreach int port in ((trusted_port, sandbox_port)) {
+                        hash<auto> r = mgr.request(sprintf("https://127.0.0.1:%d", port), "POST", path,
+                            {"Content-Type": "application/octet-stream"}, p16);
+                        bool sb = port == sandbox_port || path == "/sandbox-stream";
+                        assertEq(200, r.status_code,
+                            sprintf("%s %s %s round %d returned 200", proto, path,
+                                port == sandbox_port ? "sandboxed listener" : "trusted listener", n));
+                        assertEq(
+                            sprintf("%s:16384:sandboxed=%y",
+                                path == "/sandbox-stream" ? "sandbox" : "trusted", sb),
+                            r.body,
+                            sprintf("%s %s %s round %d kept expected sandbox state", proto, path,
+                                port == sandbox_port ? "sandboxed listener" : "trusted listener", n));
+                    }
+                }
+            }
+        }
+    }
+
+    testTwoSandboxesAB() {
+        # Identify the governing sandbox by distinct denied IPv4 addresses:
+        # sandbox A denies 203.0.113.1/32, sandbox B denies 203.0.113.2/32
+        code<Program(string, string)> make_sb_pgm = Program sub (string deny, string src) {
+            SandboxManager sm();
+            sm.setNetworkDefaultPolicy(True);
+            sm.setNetworkBindDefaultPolicy(True);
+            sm.addNetworkDeniedIPRange(deny);
+            Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+            p.setSandboxManager(sm);
+            p.parse("%modern\n" + src, "ab-9767-" + deny);
+            return p;
+        };
+
+        Program pgm_a = make_sb_pgm("203.0.113.1/32", "
+sub add_listener(object ctrl, object l, object t, string c, string k) {
+    ctrl.addListener(l, t, True, c, k, HttpVersionMode::Auto);
+}
+");
+        Program pgm_b = make_sb_pgm("203.0.113.2/32", "
+string sub drain_q(Queue q, string tag) {
+    int n = 0;
+    while (exists (auto d = q.get(20s))) {
+        if (!(d instanceof binary)) {
+            break;
+        }
+        n += d.size();
+    }
+    return tag + n;
+}
+string sub read_open(hash<auto> h) { return drain_q(h.open_body_queue(), 'b:'); }
+string sub read_custom(hash<auto> h) {
+    Queue q();
+    h.register_body_queue(q);
+    return drain_q(q, 'bc:');
+}
+sub read_error(hash<auto> h) {
+    h.open_body_queue();
+    throw 'B-ERROR', 'injected handler failure';
+}
+");
+
+        code<int(HttpAsyncSocketIoController, TwoSandboxABTarget, bool)> add_l =
+            int sub (HttpAsyncSocketIoController ctrl, TwoSandboxABTarget t, bool in_a) {
+                Socket l();
+                l.bind("127.0.0.1:0");
+                l.listen();
+                int port = l.getSocketInfo().port;
+                if (in_a) {
+                    pgm_a.callFunction("add_listener", ctrl, l, t, TestCertificates::CertPem, TestCertificates::KeyPem);
+                } else {
+                    ctrl.addListener(l, t, True, TestCertificates::CertPem, TestCertificates::KeyPem,
+                        HttpVersionMode::Auto);
+                }
+                return port;
+            };
+
+        binary p32 = binary(strmul("z", 32 * 1024));
+        code<string(HttpClientIo::HttpClientConnectionManager, int, string)> do_req =
+            string sub (HttpClientIo::HttpClientConnectionManager m, int port, string path) {
+                hash<auto> r = m.request(sprintf("https://127.0.0.1:%d", port), "POST", path,
+                    {"Content-Type": "application/octet-stream"}, p32, HangGuard);
+                return sprintf("%d %s", r.status_code,
+                    r.body.typeCode() == NT_BINARY ? r.body.toString() : string(r.body));
+            };
+
+        # 1. Listener in sandbox A, handler in sandbox B:
+        #    - After /t-open or /b-never (where host/A resumes the connection), the next request on the SAME
+        #      connection remains governed by A only ("A/sandboxed").
+        #    - After /b-open, /b-custom, or /b-error (where handler B calls open_body_queue/register_body_queue
+        #      directly on an A-sandboxed listener, whose connection_sandboxed=True keeps the resume inside the
+        #      caller's sandbox stack), the connection narrows to A+B ("AB/sandboxed"), which only adds B's
+        #      restrictions and never escapes A.
+        foreach hash<auto> tc in ((
+            {"path": "/t-open", "expected": "^200 A/sandboxed t:32768$"},
+            {"path": "/b-open", "expected": "^200 AB/sandboxed t:32768$"},
+            {"path": "/b-custom", "expected": "^200 AB/sandboxed t:32768$"},
+            {"path": "/b-never", "expected": "^200 A/sandboxed t:32768$"},
+            {"path": "/b-error", "expected": "^200 AB/sandboxed t:32768$"},
+        )) {
+            AsyncSocketIoController io();
+            HttpAsyncSocketIoController ctrl(io);
+            on_exit ctrl.stop();
+            on_exit io.stopClear();
+            TwoSandboxABTarget t(pgm_b);
+            int port = add_l(ctrl, t, True);
+            HttpClientIo::HttpClientConnectionManager m(<HttpClientIo::HttpClientConnectionManagerOptions>{
+                "protocol": "h2",
+                "ssl_verify_mode": SSL_VERIFY_NONE,
+                "max_connections_per_host": 1,
+            });
+            on_exit m.closeAll();
+            assertRegex("^200 A/sandboxed t:32768$", do_req(m, port, "/t-open"),
+                "initial A/sandboxed before " + tc.path);
+            do_req(m, port, tc.path);
+            assertRegex(tc.expected, do_req(m, port, "/t-open"),
+                "connection kept expected sandbox identity after " + tc.path);
+        }
+
+        # 2. Mixed controller with host listener and sandbox A listener: alternating requests keep host /free even
+        #    after sandbox B reads on it, and keep sandbox A listener in A/sandboxed
+        {
+            AsyncSocketIoController io();
+            HttpAsyncSocketIoController ctrl(io);
+            on_exit ctrl.stop();
+            on_exit io.stopClear();
+            TwoSandboxABTarget t(pgm_b);
+            int host_port = add_l(ctrl, t, False);
+            int tenant_port = add_l(ctrl, t, True);
+            HttpClientIo::HttpClientConnectionManager mh(<HttpClientIo::HttpClientConnectionManagerOptions>{
+                "protocol": "h2",
+                "ssl_verify_mode": SSL_VERIFY_NONE,
+                "max_connections_per_host": 1,
+            });
+            on_exit mh.closeAll();
+            HttpClientIo::HttpClientConnectionManager mt(<HttpClientIo::HttpClientConnectionManagerOptions>{
+                "protocol": "h2",
+                "ssl_verify_mode": SSL_VERIFY_NONE,
+                "max_connections_per_host": 1,
+            });
+            on_exit mt.closeAll();
+            for (int i = 0; i < 3; ++i) {
+                assertRegex("^200 /free b:32768", do_req(mh, host_port, "/b-open"),
+                    sprintf("mixed round %d host /b-open", i));
+                assertRegex("^200 A/sandboxed t:32768", do_req(mt, tenant_port, "/t-open"),
+                    sprintf("mixed round %d tenant /t-open 1", i));
+                assertRegex("^200 /free t:32768", do_req(mh, host_port, "/t-open"),
+                    sprintf("mixed round %d host /t-open stays free", i));
+                assertRegex("^200 A/sandboxed t:32768", do_req(mt, tenant_port, "/t-open"),
+                    sprintf("mixed round %d tenant /t-open 2", i));
+            }
+        }
+    }
+
+    testDrainFallbackOnRearmFailure() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires debug build for HttpAsyncSocketIoController::dbgSetServerResumeDrainHook()");
+        }
+%ifdef QoreDebug
+        Shared::tenant = makeTenantProgram();
+        Shared::gated_ready = new Counter(1);
+        Shared::gated_go = new Counter(1);
+        Shared::gated_enqueued = new Counter(1);
+        on_exit {
+            delete Shared::gated_ready;
+            delete Shared::gated_go;
+            delete Shared::gated_enqueued;
+        }
+
+        # Arm #1 succeeds; re-arm #2 inside drainServerResumes() fails; arm #3 recovers.
+        # dbgSetServerResumeDrainHook() fires after Request 1 is drained and BEFORE resume_notifier_lock is acquired
+        # for re-arm #2: it releases Request 2 to call open_body_queue() -> enqueueServerResume() and waits until
+        # Request 2's entry is guaranteed to be in pending_server_resumes before re-arm #2 fails.
+        FailingResumeSubmitController io_ctrl((2,));
+        HttpAsyncSocketIoController ctrl(io_ctrl);
+        on_exit ctrl.stop();
+        on_exit io_ctrl.stopClear();
+
+        Socket listener();
+        listener.bind("127.0.0.1:0");
+        listener.listen();
+        int port = listener.getSocketInfo().port;
+
+        DirectSandboxTarget target();
+        ctrl.addListener(listener, target, True, TestCertificates::CertPem, TestCertificates::KeyPem,
+            HttpVersionMode::Auto);
+        SandboxManager::checkProcessWideRegistrationOf("test-ctrl-drain-fallback-9767", ctrl);
+
+        bool hook_fired = False;
+        Mutex hook_m();
+        HttpAsyncSocketIoController::dbgSetServerResumeDrainHook(sub (HttpAsyncSocketIoController c) {
+            if (c !== ctrl) {
+                return;
+            }
+            {
+                AutoLock al(hook_m);
+                if (hook_fired) {
+                    return;
+                }
+                hook_fired = True;
+            }
+            # Wait for Request 2 to park right before open_body_queue(), let it enqueue into
+            # pending_server_resumes, and wait until the push has completed before re-arm #2 runs and fails
+            Shared::gated_ready.waitForZero(HangGuard);
+            Shared::gated_go.dec();
+            Shared::gated_enqueued.waitForZero(HangGuard);
+        });
+        on_exit HttpAsyncSocketIoController::dbgSetServerResumeDrainHook(NOTHING);
+
+        string url = sprintf("https://127.0.0.1:%d", port);
+        binary payload = binary(strmul("d", 32 * 1024));
+
+        # Start Request 2 on its own connection so it parks at gated_ready before open_body_queue()
+        Queue req2_result();
+        background sub () {
+            try {
+                HttpClientIo::HttpClientConnectionManager mgr2(<HttpClientIo::HttpClientConnectionManagerOptions>{
+                    "protocol": "h2",
+                    "ssl_verify_mode": SSL_VERIFY_NONE,
+                });
+                on_exit mgr2.closeAll();
+                hash<auto> r2 = mgr2.request(url, "POST", "/sandbox-resume-gated",
+                    {"Content-Type": "application/octet-stream"}, payload, 10s);
+                req2_result.push({"ok": True, "code": r2.status_code, "body": r2.body});
+            } catch (hash<ExceptionInfo> ex) {
+                req2_result.push({"ok": False, "err": ex.err, "desc": ex.desc});
+            }
+        }();
+
+        # Wait until Request 2 is parked in its handler, then send Request 1 to trigger arm #1 -> drain -> hook ->
+        # Request 2 push -> failing re-arm #2 -> drain_leftovers fallback drain of Request 2
+        Shared::gated_ready.waitForZero(HangGuard);
+        {
+            HttpClientIo::HttpClientConnectionManager mgr1(<HttpClientIo::HttpClientConnectionManagerOptions>{
+                "protocol": "h2",
+                "ssl_verify_mode": SSL_VERIFY_NONE,
+            });
+            on_exit mgr1.closeAll();
+            hash<auto> r1 = mgr1.request(url, "POST", "/sandbox-resume",
+                {"Content-Type": "application/octet-stream"}, payload, HangGuard);
+            assertEq(200, r1.status_code, sprintf("request 1 returned 200 (body=%y)", r1.body));
+            assertTrue(r1.body =~ /^sandbox:32768:max=64:same=True:/, "request 1 received full 32 KB body");
+        }
+
+        hash<auto> rv2 = req2_result.get(HangGuard);
+        assertTrue(rv2.ok, sprintf("request 2 drained by drain_leftovers without timeout: %y", rv2));
+        assertEq(200, rv2.code, sprintf("request 2 returned 200 via fallback drain (body=%y)", rv2.body));
+        assertEq("gated:32768:max=64", rv2.body, "request 2 received full 32 KB body via fallback drain");
+        assertTrue(hook_fired, "dbgSetServerResumeDrainHook fired before failing re-arm #2");
+
+        # Follow-up request after failed re-arm #2 recovers cleanly via arm #3
+        {
+            HttpClientIo::HttpClientConnectionManager mgr3(<HttpClientIo::HttpClientConnectionManagerOptions>{
+                "protocol": "h2",
+                "ssl_verify_mode": SSL_VERIFY_NONE,
+            });
+            on_exit mgr3.closeAll();
+            hash<auto> r3 = mgr3.request(url, "POST", "/sandbox-resume",
+                {"Content-Type": "application/octet-stream"}, payload, HangGuard);
+            assertEq(200, r3.status_code,
+                sprintf("recovery request after failed re-arm returned 200 (body=%y)", r3.body));
+            assertTrue(r3.body =~ /^sandbox:32768:max=64:same=True:/, "recovery request received full 32 KB body");
+        }
+        assertTrue(io_ctrl.getResumeSubmitCount() >= 3,
+            sprintf("notifier attempted at least 3 submissions including failed re-arm #2 (actual=%d)",
+                io_ctrl.getResumeSubmitCount()));
+%endif
+    }
+
+    testDeepStackResumeRecovery() {
+        Shared::tenant = makeTenantProgram();
+        binary p = binary(strmul("d", 1024));
+        hash<auto> h = {"Content-Type": "application/octet-stream"};
+
+        # 1. HTTP/2: three requests on ONE connection; /deep invokes resume_body_streaming() while unwinding from
+        #    STACK-LIMIT-EXCEEDED. The claim must be released on STACK-LIMIT-EXCEEDED before push so the connection
+        #    still resumes and serves both /deep and the subsequent /sandbox-resume request.
+        {
+            AsyncSocketIoController io_ctrl();
+            HttpAsyncSocketIoController ctrl(io_ctrl);
+            on_exit ctrl.stop();
+            on_exit io_ctrl.stopClear();
+
+            Socket listener();
+            listener.bind("127.0.0.1:0");
+            listener.listen();
+            int port = listener.getSocketInfo().port;
+
+            ctrl.addListener(listener, new DirectSandboxTarget(), True, TestCertificates::CertPem,
+                TestCertificates::KeyPem, HttpVersionMode::Auto);
+            SandboxManager::checkProcessWideRegistrationOf("test-ctrl-deep-h2-9767", ctrl);
+
+            string url = sprintf("https://127.0.0.1:%d", port);
+            HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+                "protocol": "h2",
+                "ssl_verify_mode": SSL_VERIFY_NONE,
+                "max_connections_per_host": 1,
+            });
+            on_exit mgr.closeAll();
+            foreach string path in (("/sandbox-resume", "/deep", "/sandbox-resume")) {
+                hash<auto> r = mgr.request(url, "POST", path, h, p, 10s);
+                assertEq(200, r.status_code,
+                    sprintf("H2 deep-stack %s returned 200 (body=%y)", path, r.body));
+            }
+        }
+
+        # 2. HTTP/3: same test on ONE HTTP/3 connection via a persistent session queue (the path that delivers
+        #    the HTTP/3 resume_reading closure in handleHttp3Request())
+        {
+            AsyncSocketIoController io_ctrl();
+            HttpAsyncSocketIoController ctrl(io_ctrl);
+            on_exit ctrl.stop();
+            on_exit io_ctrl.stopClear();
+
+            Socket udp();
+            udp.bindINET("127.0.0.1", "0", False, AF_INET, SOCK_DGRAM);
+            udp.setCertificate(TestCertificates::CertPem);
+            udp.setPrivateKey(TestCertificates::KeyPem);
+            int port = udp.getSocketInfo().port;
+
+            ctrl.addQuicListener(udp, new DirectSandboxTarget(), TestCertificates::CertPem,
+                TestCertificates::KeyPem, new QuietHttpListener());
+            SandboxManager::checkProcessWideRegistrationOf("test-ctrl-deep-h3-9767", ctrl);
+
+            string url = sprintf("https://127.0.0.1:%d", port);
+            HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+                "protocol": "h3",
+                "ssl_verify_mode": SSL_VERIFY_NONE,
+                "max_connections_per_host": 1,
+            });
+            on_exit mgr.closeAll();
+            # Use a 64 KB body so HTTP/3 streams the body (body_streaming=True, resume_reading present on the
+            # persistent session queue item)
+            binary p64 = binary(strmul("d", 64 * 1024));
+            hash<auto> r_open = mgr.request(url, "GET", "/h3-session-open", NOTHING, NOTHING, 10s);
+            assertEq(200, r_open.status_code,
+                sprintf("H3 deep-stack /h3-session-open returned 200 (body=%y)", r_open.body));
+            hash<auto> r_deep = mgr.request(url, "POST", "/deep", h, p64, 10s);
+            assertEq(200, r_deep.status_code,
+                sprintf("H3 deep-stack /deep returned 200 (body=%y)", r_deep.body));
+            hash<auto> r_next = mgr.request(url, "POST", "/h3-echo", h, p64, 10s);
+            assertEq(200, r_next.status_code,
+                sprintf("H3 deep-stack follow-up /h3-echo returned 200 (body=%y)", r_next.body));
+        }
+    }
+
+    testClaimNotReleasedAfterSubmit() {
+        Shared::first_resumed = new Counter(1);
+        Shared::hold_ready = new Counter(1);
+        Shared::hold_go = new Counter(1);
+        FailingWakeSubmitController io_ctrl();
+        Shared::wake_ctrl = io_ctrl;
+        on_exit {
+            delete Shared::first_resumed;
+            delete Shared::hold_ready;
+            delete Shared::hold_go;
+            delete Shared::wake_ctrl;
+        }
+
+        HttpAsyncSocketIoController ctrl(io_ctrl);
+        on_exit ctrl.stop();
+        on_exit io_ctrl.stopClear();
+
+        Socket listener();
+        listener.bind("127.0.0.1:0");
+        listener.listen();
+        int port = listener.getSocketInfo().port;
+
+        ctrl.addListener(listener, new DirectSandboxTarget(), True, TestCertificates::CertPem,
+            TestCertificates::KeyPem, HttpVersionMode::Auto);
+
+        string url = sprintf("https://127.0.0.1:%d", port);
+        HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+            "protocol": "h2",
+            "ssl_verify_mode": SSL_VERIFY_NONE,
+            "max_connections_per_host": 1,
+        });
+        on_exit mgr.closeAll();
+
+        # Establish the H2 connection first with a normal GET
+        hash<auto> r0 = mgr.request(url, "GET", "/host-watch", NOTHING, NOTHING, HangGuard);
+        assertEq(200, r0.status_code, "warmup request returned 200");
+        assertTrue(Shared::host_watch_results.get(HangGuard), "warmup host watch ran");
+
+        binary p = binary(strmul("w", 32 * 1024));
+        hash<auto> h = {"Content-Type": "application/octet-stream"};
+        Queue r1_q();
+        background sub () {
+            try {
+                hash<auto> r1 = mgr.request(url, "POST", "/resume-after-wake-fail", h, p, HangGuard);
+                r1_q.push({"ok": True, "code": r1.status_code, "body": r1.body});
+            } catch (hash<ExceptionInfo> ex) {
+                r1_q.push({"ok": False, "err": ex.err, "desc": ex.desc});
+            }
+        }();
+
+        # Wait until stream 1 has called resume_body_streaming() #1 (submitting h2op and hitting TEST-WAKE-FAIL),
+        # then send stream 2 on the SAME H2 connection so /hold-stream parks in REQUEST_READY while stream 1 invokes
+        # resume_body_streaming() a second time
+        Shared::first_resumed.waitForZero(HangGuard);
+        Queue r2_q();
+        background sub () {
+            try {
+                hash<auto> r2 = mgr.request(url, "POST", "/hold-stream", h, p, HangGuard);
+                r2_q.push({"ok": True, "code": r2.status_code, "body": r2.body});
+            } catch (hash<ExceptionInfo> ex) {
+                r2_q.push({"ok": False, "err": ex.err, "desc": ex.desc});
+            }
+        }();
+
+        hash<auto> rv1 = r1_q.get(HangGuard);
+        hash<auto> rv2 = r2_q.get(HangGuard);
+
+        assertTrue(rv1.ok, sprintf("stream 1 completed: %y", rv1));
+        assertEq(200, rv1.code, "stream 1 returned 200");
+        assertEq("first=TEST-WAKE-FAIL:second=none", rv1.body,
+            "second resume_body_streaming() was a no-op because submitted=True kept the claim");
+        assertEq(1, io_ctrl.getWakeFailCount(),
+            "wakeSocket() was called only once (claim was not given back after submitConnectionOp)");
+        assertTrue(rv2.ok, sprintf("stream 2 completed: %y", rv2));
+        assertEq(200, rv2.code, "stream 2 returned 200");
+        assertEq("held-ok", rv2.body, "stream 2 response body matches");
+    }
+}
+
+#! Helper returning which distinct test sandbox(es) (A/B) govern the calling thread
+string sub ab_sandbox_identity() {
+    string rv = "";
+    foreach hash<auto> i in (({"n": "A", "h": "203.0.113.1"}, {"n": "B", "h": "203.0.113.2"})) {
+        try {
+            SandboxManager::checkNetworkConnect(i.h, 80);
+        } catch (hash<ExceptionInfo> ex) {
+            rv += i.n;
+        }
+    }
+    return sprintf("%s/%s", rv, SandboxManager::isSandboxed() ? "sandboxed" : "free");
+}
+
+#! Direct HttpAsyncTarget exercising listener sandbox A vs handler sandbox B
+class TwoSandboxABTarget inherits HttpAsyncTarget {
+    private {
+        Program pgm_b;
+    }
+
+    constructor(Program pgm_b) {
+        self.pgm_b = pgm_b;
+    }
+
+    hash<HttpRequestResultInfo> onHttpRequest(hash<HttpConnectionInfo> info) {
+        string start = ab_sandbox_identity();
+        string path = info.hdr.path;
+        string res = "";
+        int code = 200;
+        try {
+            switch (path) {
+                case "/b-open": res = pgm_b.callFunction("read_open", info.header_info); break;
+                case "/b-custom": res = pgm_b.callFunction("read_custom", info.header_info); break;
+                case "/b-error": pgm_b.callFunction("read_error", info.header_info); break;
+                case "/b-never": break;
+                case "/t-open": {
+                    Queue q = info.header_info.open_body_queue();
+                    int n = 0;
+                    while (exists (auto d = q.get(HangGuard))) {
+                        if (!(d instanceof binary)) {
+                            break;
+                        }
+                        n += d.size();
+                    }
+                    res = "t:" + n;
+                    break;
+                }
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            if (path == "/b-error") {
+                rethrow;
+            }
+            code = 500;
+            res = ex.err + ": " + ex.desc;
+        }
+        return <HttpRequestResultInfo>{
+            "code": code,
+            "hdr": {"Content-Type": "text/plain"},
+            "body": start + " " + res,
+            "return_to_idle": True,
+        };
+    }
+
+    onIdleTimeout(Socket sock, *HttpServer::HttpListenerInterface listener, hash<auto> cx) {
+        try { sock.close(); } catch () {}
+    }
+
+    onError(Socket sock, hash<ExceptionInfo> ex, *HttpServer::HttpListenerInterface listener, *hash<auto> cx) {
+        try { sock.close(); } catch () {}
+    }
+
+    onSseDisconnect(Socket sock, *HttpServer::HttpListenerInterface listener, hash<auto> cx) {}
+    onWebSocketFrame(Socket sock, hash<WebSocketFrameInfo> frame, *HttpServer::HttpListenerInterface listener,
+            hash<auto> cx) {}
+    onWebSocketClose(Socket sock, int code, string reason, *HttpServer::HttpListenerInterface listener,
+            hash<auto> cx) {}
 }
 
 #! Simple handler delegating handleRequest to a closure
@@ -1002,5 +1780,17 @@ class DelegatingStreamHandler inherits AbstractHttpRequestHandler {
 
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
         return fn(cx, hdr, body);
+    }
+}
+
+#! Minimal HttpListenerInterface for direct addQuicListener() tests
+class QuietHttpListener inherits HttpServer::HttpListenerInterface {
+    log(string fmt, ...) {
+    }
+    logError(string fmt, ...) {
+    }
+    addUserThreadContext(hash<auto> uctx) {
+    }
+    auto removeUserThreadContext(*string k) {
     }
 }

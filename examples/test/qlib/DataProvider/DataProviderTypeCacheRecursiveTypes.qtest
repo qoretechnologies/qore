@@ -1,0 +1,404 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+
+%exec-class RecursiveTypeEntryTest
+
+#! hashdecls that do not refer to themselves
+hashdecl TypeEntryPart { string name; }
+hashdecl TypeEntryWhole { int id; *hash<TypeEntryPart> part; list<hash<TypeEntryPart>> parts; }
+
+#! refers to itself
+hashdecl TypeEntryNode {
+    int id = 0;
+    *hash<TypeEntryNode> next;
+    list<hash<TypeEntryNode>> nodes = ();
+}
+
+#! refer to each other
+hashdecl TypeEntryLeft {
+    *hash<TypeEntryRight> right;
+    *hash<TypeEntryLeft> left;
+}
+
+hashdecl TypeEntryRight {
+    string name = "";
+    *hash<TypeEntryLeft> left;
+}
+
+#! each of these refers to all others, so that there are 6! orders in which they follow each other
+hashdecl TypeEntryM0 { *hash<TypeEntryM1> m1; *hash<TypeEntryM2> m2; *hash<TypeEntryM3> m3; *hash<TypeEntryM4> m4;
+    *hash<TypeEntryM5> m5; *hash<TypeEntryM6> m6; }
+hashdecl TypeEntryM1 { *hash<TypeEntryM0> m0; *hash<TypeEntryM2> m2; *hash<TypeEntryM3> m3; *hash<TypeEntryM4> m4;
+    *hash<TypeEntryM5> m5; *hash<TypeEntryM6> m6; }
+hashdecl TypeEntryM2 { *hash<TypeEntryM0> m0; *hash<TypeEntryM1> m1; *hash<TypeEntryM3> m3; *hash<TypeEntryM4> m4;
+    *hash<TypeEntryM5> m5; *hash<TypeEntryM6> m6; }
+hashdecl TypeEntryM3 { *hash<TypeEntryM0> m0; *hash<TypeEntryM1> m1; *hash<TypeEntryM2> m2; *hash<TypeEntryM4> m4;
+    *hash<TypeEntryM5> m5; *hash<TypeEntryM6> m6; }
+hashdecl TypeEntryM4 { *hash<TypeEntryM0> m0; *hash<TypeEntryM1> m1; *hash<TypeEntryM2> m2; *hash<TypeEntryM3> m3;
+    *hash<TypeEntryM5> m5; *hash<TypeEntryM6> m6; }
+hashdecl TypeEntryM5 { *hash<TypeEntryM0> m0; *hash<TypeEntryM1> m1; *hash<TypeEntryM2> m2; *hash<TypeEntryM3> m3;
+    *hash<TypeEntryM4> m4; *hash<TypeEntryM6> m6; }
+hashdecl TypeEntryM6 { *hash<TypeEntryM0> m0; *hash<TypeEntryM1> m1; *hash<TypeEntryM2> m2; *hash<TypeEntryM3> m3;
+    *hash<TypeEntryM4> m4; *hash<TypeEntryM5> m5; }
+
+#! Types that refer to themselves are registered (qore#10289)
+public class RecursiveTypeEntryTest inherits QUnit::Test {
+    private {
+        #! a path of the process-wide cache that no other test uses
+        string shared_path = sprintf("qore/test-10289-%d", getpid());
+    }
+
+    constructor() : Test("DataProviderTypeCacheRecursiveTypes", "1.0", \ARGV) {
+        addTestCase("a hash type that refers to itself", \hashTypeTest());
+        addTestCase("a hashdecl that refers to itself", \hashdeclTest());
+        addTestCase("hashdecls that refer to each other", \mutualTest());
+        addTestCase("many hashdecls that refer to each other", \manyTest());
+        addTestCase("types whose number of paths doubles with each level", \doublingTest());
+        addTestCase("a type that is used twice does not refer to itself", \sharedSubtypeTest());
+        addTestCase("the process-wide cache", \processCacheTest());
+        addTestCase("the order of the fields in the process-wide cache", \processCacheOrderTest());
+        addTestCase("the type is replaced and removed", \changeTest());
+        addTestCase("copies", \copyTest());
+        addTestCase("serialized entries", \serializeTest());
+        addTestCase("threads", \threadTest());
+        addTestCase("threads that identify types with one object", \identityThreadTest());
+        set_return_value(main());
+    }
+
+    private static HashDataType selfType() {
+        HashDataType rv("Self");
+        rv.addField(new QoreDataField("next", "n", rv));
+        rv.addField(new QoreDataField("value", "v", IntType));
+        return rv;
+    }
+
+    private static HashDeclDataType hashdeclType(string name) {
+        return new HashDeclDataType(new TypedHash(name));
+    }
+
+    private hashTypeTest() {
+        DataProviderTypeCache cache();
+        HashDataType type = selfType();
+        cache.registerType("t/self", type);
+        assertEq(1, cache.size());
+        assertEq(("/t/self", "/t/self/next", "/t/self/value"), cache.listTypes());
+        checkSelf(cache, type);
+    }
+
+    private checkSelf(DataProviderTypeCache cache, AbstractDataProviderType type) {
+        foreach string path in (("/t/self", "/t/self/next", "/t/self/next/next", "/t/self/next/next/next")) {
+            hash<DataProviderTypeEntryInfo> info = cache.getTypeInfoEx(path);
+            assertEq(("next", "value"), info.children, path);
+            assertEq(path, info.path);
+            assertEq(path.split("/").last(), info.name);
+            assertTrue(info.has_type);
+            assertEq(("next",), cache.getTypeInfoEx(path, True).children, path);
+            assertEq(type, cache.getTypeEx(path), path);
+        }
+        assertEq(NT_INT, cache.getTypeEx("/t/self/next/next/value").getBaseTypeCode());
+        assertNothing(cache.getTypeInfoEx("/t/self/next/next/value").children);
+        assertNothing(cache.getTypeInfoEx("/t/self/next/next/value", True).children);
+        # only the entries that are stored have an ID
+        assertEq(Type::Int, cache.getTypeInfoEx("/t/self/next").epheremal_type_id.type());
+        assertNothing(cache.getTypeInfoEx("/t/self/next/next").epheremal_type_id);
+        # a field that the type does not have
+        assertNothing(cache.getTypeInfo("/t/self/next/next/other"));
+        assertThrows("PROVIDER-ERROR", "other.*known children.*next.*value",
+            \cache.getTypeInfoEx(), "/t/self/next/next/other");
+    }
+
+    private hashdeclTest() {
+        DataProviderTypeCache cache();
+        cache.registerType("t/node", hashdeclType("TypeEntryNode"));
+        # hash<TypeEntryNode> and *hash<TypeEntryNode> are two types
+        assertEq(("/t/node", "/t/node/id", "/t/node/next", "/t/node/next/id", "/t/node/next/next",
+            "/t/node/next/nodes", "/t/node/nodes"), cache.listTypes());
+        string path = "/t/node" + strmul("/next", 20);
+        assertEq(("id", "next", "nodes"), cache.getTypeInfoEx(path).children);
+        assertEq("*hash<TypeEntryNode>", cache.getTypeEx(path).getName());
+        assertEq(NT_INT, cache.getTypeEx(path + "/id").getBaseTypeCode());
+    }
+
+    private mutualTest() {
+        DataProviderTypeCache cache();
+        cache.registerType("t/left", hashdeclType("TypeEntryLeft"));
+        foreach string path in (("/right/left", "/left/right/left/right/left", "/right/left/left/left/left/right/left")) {
+            assertEq(("right", "left"), cache.getTypeInfoEx("/t/left" + path).children, path);
+            assertEq(("name", "left"), cache.getTypeInfoEx("/t/left" + path + "/right").children, path);
+            assertEq(("left",), cache.getTypeInfoEx("/t/left" + path + "/right", True).children, path);
+        }
+        # a type that is registered below a field has an entry of its own
+        cache.registerType("t/left/right/left/other", AbstractDataProviderTypeMap."string");
+        assertEq(NT_STRING, cache.getTypeEx("t/left/right/left/other").getBaseTypeCode());
+        assertEq(2, cache.size());
+    }
+
+    #! the fields of each type are stored once below the types that are not finished, not for each order of the types
+    private manyTest() {
+        DataProviderTypeCache cache();
+        cache.registerType("t/many", hashdeclType("TypeEntryM0"));
+        # each of the 7 types is described at most twice (as registered and with "or nothing") with 6 fields
+        assertLe(1 + 14 * 6, cache.listTypes().size());
+        string path = "t/many/m1/m2/m3/m4/m5/m6/m0/m1/m2";
+        assertEq(("m0", "m1", "m3", "m4", "m5", "m6"), cache.getTypeInfoEx(path).children);
+    }
+
+    #! each type refers to the next one twice, and the last one to the first: 2^30 paths, but each type is stored once
+    private doublingTest() {
+        const int Levels = 30;
+        list<HashDataType> types = map new HashDataType("L" + $1), xrange(0, Levels);
+        for (int i = 0; i < Levels; ++i) {
+            HashDataType next = types[(i + 1) % Levels];
+            types[i].addField(new QoreDataField("a", "a", next));
+            types[i].addField(new QoreDataField("b", "b", next));
+        }
+        DataProviderTypeCache cache();
+        cache.registerType("t/double", types[0]);
+        # two entries for each type and the registered one
+        assertEq(1 + 2 * Levels, cache.listTypes().size());
+        string path = "t/double" + strmul("/b/a", 40);
+        assertEq(("a", "b"), cache.getTypeInfoEx(path).children);
+        # not assertEq(), which would describe each path
+        assertTrue(types[80 % Levels] == cache.getTypeEx(path));
+        types = map new HashDataType("L" + $1), xrange(0, Levels);
+        for (int i = 0; i < Levels; ++i) {
+            types[i].addField(new QoreDataField("a", "a", types[(i + 1) % Levels]));
+            types[i].addField(new QoreDataField("b", "b", types[(i + 1) % Levels]));
+        }
+        DataProvider::registerType(shared_path + "-double", types[0]);
+        assertEq(("a", "b"), DataProvider::getTypeCache().getTypeInfoEx(shared_path + "-double/b/b/a/b").children);
+
+        # the same with hashdecls, whose members have a new type object each time that they are read
+        const int DeclLevels = 12;
+        Program p(PO_NEW_STYLE);
+        string src = "%modern\n";
+        for (int i = 0; i < DeclLevels; ++i) {
+            int next = (i + 1) % DeclLevels;
+            src += sprintf("hashdecl D%d { *hash<D%d> a; *hash<D%d> b; }\n", i, next, next);
+        }
+        src += "Type sub get() { return Type::getType(<D0>{}); }\n";
+        p.parse("%requires reflection\n" + src, "doubling");
+        HashDeclDataType type(p.callFunction("get"));
+        cache.registerType("t/hashdecl", type);
+        # the first hashdecl has two types: as registered and with "or nothing"
+        assertEq(1 + 2 * Levels + 1 + 2 * (DeclLevels + 1), cache.listTypes().size());
+        assertEq("*hash<D4>", cache.getTypeEx("t/hashdecl" + strmul("/b/a", 20)).getName());
+    }
+
+    #! all entries are stored as before
+    private sharedSubtypeTest() {
+        HashDataType leaf("Leaf");
+        leaf.addField(new QoreDataField("value", "v", IntType));
+        HashDataType top("Top");
+        top.addField(new QoreDataField("a", "a", leaf));
+        top.addField(new QoreDataField("b", "b", leaf));
+        DataProviderTypeCache cache();
+        cache.registerType("t/top", top);
+        assertEq(("/t/top", "/t/top/a", "/t/top/a/value", "/t/top/b", "/t/top/b/value"), cache.listTypes());
+        map assertEq(Type::Int, cache.getTypeInfoEx($1).epheremal_type_id.type(), $1), cache.listTypes();
+    }
+
+    #! restricted code reads the entries, and cannot change one that is made for it
+    private processCacheTest() {
+        DataProvider::registerType(shared_path, hashdeclType("TypeEntryNode"));
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        p.loadModule("DataProvider");
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(False);
+        p.setSandboxManager(sm);
+        p.parse("
+%modern
+hash<auto> sub info(string path) { return DataProvider::getTypeCache().getTypeInfoEx(path); }
+string sub change(string path, string field) {
+    DataProviderTypeEntry entry = DataProvider::getTypeRoot();
+    foreach string name in ((path + '/' + field).split('/')) {
+        entry = entry.getChildEx(name);
+    }
+    try {
+        entry.setOrReplaceType(AbstractDataProviderTypeMap{'string'});
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+    return 'changed';
+}
+", "restricted");
+        foreach string path in (("", "/next", "/next/next", "/next/next/next/next")) {
+            assertEq(("id", "next", "nodes"), DataProvider::getTypeCache().getTypeInfoEx(shared_path + path).children, path);
+            assertEq(("id", "next", "nodes"), p.callFunction("info", shared_path + path).children, path);
+            assertEq("DATA-PROVIDER-REGISTRATION-DENIED", p.callFunction("change", shared_path + path, "id"), path);
+        }
+        assertEq(NT_INT, DataProvider::getTypeEx(shared_path + "/next/next/next/id").getBaseTypeCode());
+    }
+
+    #! types that refer to themselves are published with all their fields, also those after the first one that does
+    private processCacheOrderTest() {
+        HashDataType self_type("SelfType");
+        map self_type.addField(new QoreDataField($1, $1, self_type)), ("a", "b", "c");
+        self_type.addField(new QoreDataField("value", "v", new HashDataType("Leaf")));
+        DataProvider::registerType(shared_path + "-order", self_type);
+        map assertTrue(SandboxManager::isSharedObject($1) && SandboxManager::isSharedObject($1.getType()),
+            $1.getName()), self_type.getFields().iterator();
+
+        HashDataType left("Left");
+        HashDataType right("Right");
+        map left.addField(new QoreDataField($1, $1, right)), ("a", "b");
+        map right.addField(new QoreDataField($1, $1, left)), ("c", "d");
+        DataProvider::registerType(shared_path + "-pair", left);
+        map assertTrue(SandboxManager::isSharedObject($1), $1.getName()),
+            (left.getFields() + right.getFields()).iterator();
+        assertEq(left, DataProvider::getTypeEx(shared_path + "-pair/b/d/a/c"));
+
+        # a hashdecl member has a new type object each time that it is read
+        DataProvider::registerType(shared_path + "-members", hashdeclType("TypeEntryNode"));
+        foreach string path in (("/next", "/next/next", "/next/id", "/nodes")) {
+            assertTrue(SandboxManager::isSharedObject(DataProvider::getTypeEx(shared_path + "-members" + path)), path);
+        }
+        # also in a hashdecl that does not refer to itself
+        DataProvider::registerType(shared_path + "-whole", hashdeclType("TypeEntryWhole"));
+        foreach string path in (("/id", "/part", "/part/name", "/parts")) {
+            assertTrue(SandboxManager::isSharedObject(DataProvider::getTypeEx(shared_path + "-whole" + path)), path);
+        }
+    }
+
+    private changeTest() {
+        DataProviderTypeCache cache();
+        cache.registerType("t/self", selfType());
+        DataProviderTypeEntry entry = cache.lookupTypeEntryFromPathEx("/t/self");
+        DataProviderTypeEntry held = entry.getChildEx("next");
+        # a field cannot be removed
+        assertThrows("TYPE-LOCK-ERROR", "attribute", \held.removeChild(), "next");
+        cache.registerOrReplaceType("t/self", hashdeclType("TypeEntryRight"));
+        assertEq(("name", "left"), cache.getTypeInfoEx("t/self").children);
+        assertEq(("right", "left"), cache.getTypeInfoEx("t/self/left/right/left").children);
+        assertNothing(cache.getTypeInfo("t/self/next"));
+        # an entry that was read before describes the type that it had
+        assertEq(("next", "value"), held.getChildNames());
+        cache.registerOrReplaceType("t/self", AbstractDataProviderTypeMap."int");
+        assertNothing(cache.getTypeInfoEx("t/self").children);
+        cache.removeTypeEntryEx("t/self");
+        assertEq(0, cache.size());
+
+        # an entry that is cleared has no type and no fields
+        cache.registerType("t/self", selfType());
+        entry = cache.lookupTypeEntryFromPathEx("/t/self");
+        assertEq(("next", "value"), entry.getChildNames());
+        DataProviderTypeEntry next_field = entry.getChildEx("next");
+        next_field.clear();
+        assertNothing(next_field.getType());
+        assertNothing(next_field.getChildNames());
+        assertNothing(next_field.getChild("value"));
+        assertTrue(entry.clear());
+        assertNothing(entry.getChildNames());
+        assertNothing(entry.getChild("next"));
+
+        # an entry on its own
+        DataProviderTypeEntry own("/", "own");
+        assertTrue(own.setType(selfType()));
+        assertEq("/own/next/next/next/value",
+            own.getChildEx("next").getChildEx("next").getChildEx("next").getChildEx("value").getPath());
+        DataProviderTypeEntry replaced = own.getChildEx("next");
+        replaced.setOrReplaceType(AbstractDataProviderTypeMap."int");
+        assertNothing(replaced.getChildNames(), "the fields of the type replaced");
+        replaced.setOrReplaceType(selfType());
+        assertEq(("next", "value"), replaced.getChildEx("next").getChildEx("next").getChildNames());
+        DataProviderTypeEntry field = own.getChildEx("next");
+        field.clear();
+        assertNothing(field.getType());
+        assertNothing(field.getChildNames(), "no type and no fields");
+        assertNothing(field.getChild("value"));
+        own.clear();
+        assertNothing(own.getType());
+        assertNothing(own.getChildNames());
+    }
+
+    private copyTest() {
+        DataProviderTypeCache cache();
+        HashDataType type = selfType();
+        cache.registerType("t/self", type);
+        DataProviderTypeCache cache_copy = cache.copy();
+        cache.removeTypeEntryEx("t/self");
+        checkSelf(cache_copy, type);
+    }
+
+    private serializeTest() {
+        DataProviderTypeCache cache();
+        cache.registerType("t/self", selfType());
+        DataProviderTypeCache restored = Serializable::deserialize(cache.serialize());
+        assertEq(cache.listTypes(), restored.listTypes());
+        string path = "t/self/next/next/next";
+        assertEq(cache.getTypeInfoEx(path), restored.getTypeInfoEx(path));
+        assertEq(("next", "value"), restored.getTypeInfoEx(path).children);
+        assertEq(("next",), restored.getTypeInfoEx(path, True).children);
+        assertEq(NT_INT, restored.getTypeEx(path + "/value").getBaseTypeCode());
+
+        DataProviderTypeEntry field = cache.lookupTypeEntryFromPathEx("t/self").getChildEx("next");
+        DataProviderTypeEntry field_restored = Serializable::deserialize(field.serialize());
+        assertEq("/t/self/next/next/next", field_restored.getChildEx("next").getChildEx("next").getPath());
+    }
+
+    #! an object identifies a hashdecl in the same way in every thread
+    private identityThreadTest() {
+        DataTypeIdentities ids();
+        list<string> names = map "TypeEntryM" + $1, xrange(0, 7);
+        hash<string, hash<string, bool>> found = map {$1: {}}, names;
+        Mutex m();
+        Counter start(1);
+        Counter c();
+        for (int t = 0; t < 4; ++t) {
+            c.inc();
+            background sub () {
+                on_exit c.dec();
+                start.waitForZero();
+                for (int i = 0; i < 50; ++i) {
+                    foreach string name in (names) {
+                        string id = ids.get(hashdeclType(name));
+                        AutoLock al(m);
+                        found{name}{id} = True;
+                    }
+                }
+            }();
+        }
+        start.dec();
+        c.waitForZero();
+        map assertEq(1, found{$1}.size(), $1), names;
+        assertEq(7, (map {$1.firstKey(): True}, found.iterator()).size());
+    }
+
+    private threadTest() {
+        DataProviderTypeCache cache();
+        cache.registerType("t/node", hashdeclType("TypeEntryNode"));
+        list<string> errors();
+        Mutex m();
+        Counter c();
+        for (int t = 0; t < 4; ++t) {
+            int thread = t;
+            c.inc();
+            background sub () {
+                on_exit c.dec();
+                try {
+                    for (int i = 1; i < 20; ++i) {
+                        string path = "t/node" + strmul("/next", i);
+                        if (cache.getTypeInfoEx(path).children != ("id", "next", "nodes")) {
+                            throw "WRONG", path;
+                        }
+                        cache.registerType(sprintf("t/%d/%d", thread, i), hashdeclType("TypeEntryLeft"));
+                    }
+                } catch (hash<ExceptionInfo> ex) {
+                    AutoLock al(m);
+                    errors += ex.err + ": " + ex.desc;
+                }
+            }();
+        }
+        c.waitForZero();
+        assertEq((), errors);
+        assertEq(1 + 4 * 19, cache.size());
+    }
+}

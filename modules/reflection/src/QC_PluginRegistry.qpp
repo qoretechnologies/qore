@@ -250,7 +250,7 @@ PluginRegistry::get().clearFallbackSites();
  */
 nothing PluginRegistry::clearFallbackSites() {
     QoreReflectionCaller caller;
-    if (!r->process_global && reflection_check_program_access(caller, r->pgm,
+    if (!r->process_global && reflection_check_program_write_access(caller, r->pgm,
             "access the plugin registry of", xsink)) {
         return QoreValue();
     }

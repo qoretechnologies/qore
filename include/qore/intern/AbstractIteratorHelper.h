@@ -207,4 +207,55 @@ public:
     */
 };
 
+//! Iterates the lines of records that can continue on the next line; keeps the line on which a record starts
+/** The line iterator has no line number any more when it has ended, as it does when a quoted field is never closed.
+*/
+class LineRecordIteratorHelper : public AbstractIteratorHelper {
+public:
+    using AbstractIteratorHelper::AbstractIteratorHelper;
+
+    //! Moves to the next line of the current record
+    /** @return false if there is no other line or if an exception was raised
+    */
+    DLLLOCAL bool nextLine(ExceptionSink* xsink) {
+        if (!moved) {
+            first_line = getLineNumber();
+            moved = true;
+        }
+        if (next(xsink)) {
+            return true;
+        }
+        ended = !*xsink;
+        return false;
+    }
+
+    //! Returns the number of the line in which an error was found, or -1 if the iterator gives none
+    /** @return the current line, or the first line of the record if the iterator ended in the record and so has no
+        current line (its number is 0 then)
+    */
+    DLLLOCAL int64 getErrorLineNumber() {
+        int64 line = ended ? 0 : getLineNumber();
+        return line || !moved ? line : first_line;
+    }
+
+private:
+    //! the number of the first line of the record; only set when the iterator moves to its second line
+    int64 first_line = -1;
+    //! whether the iterator has moved from the first line of the record
+    bool moved = false;
+    //! whether the iterator ended in the record
+    bool ended = false;
+
+    //! Returns the number of the current line, or -1 if the iterator gives none
+    /** This method can be called while an exception is active
+    */
+    DLLLOCAL int64 getLineNumber() {
+        ExceptionSink xsink2;
+        ValueHolder line_num(obj->evalMethod("index", nullptr, &xsink2), &xsink2);
+        int64 rv = !xsink2 && line_num->getType() == NT_INT ? line_num->getAsBigInt() : -1;
+        xsink2.clear();
+        return rv;
+    }
+};
+
 #endif

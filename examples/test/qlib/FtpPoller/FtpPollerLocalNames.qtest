@@ -308,6 +308,22 @@ class FtpPollerLocalNamesTest inherits QUnit::Test {
             }
         }
 
+        # without a local directory, the name cannot be compared with a mask
+        foreach string listing in ("mlsd", "unix", "refused") {
+            serv.setMachineListings(listing == "mlsd");
+            serv.setListFormat(listing == "mlsd" ? "unix" : listing);
+            string dir = newRemoteDir(tmp, "remote" + ++i, ("a.txt", "b.dat", "z.txt"));
+            CollectFtpPoller poller(getClient(), {"path": dir, "mask": "*.txt"});
+            assertTrue(poller.runOnce(), listing);
+            assertEq(("a.txt", "z.txt"), (map $1.name, poller.files), listing);
+            assertEq(("a.txt", "z.txt"), (map $1.data.toString(), poller.files), listing);
+            *hash<FtpPollerErrorInfo> err = poller.getLastError();
+            assertEq("FTPPOLLER-FILE-NAME-ERROR", err.err, listing);
+            assertEq(FtpPoller::ErrorEntry, err.type, listing);
+            assertTrue(InvalidName === err.name, listing);
+            assertEq(1, err.count, listing);
+        }
+
         # the files that a subclass gives
         serv.setListedNames(());
         foreach bool atomic in ((False, True)) {

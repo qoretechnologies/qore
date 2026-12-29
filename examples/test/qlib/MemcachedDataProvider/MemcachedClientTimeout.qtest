@@ -60,6 +60,7 @@ class LoopbackMemcachedServer {
 
     stop() {
         stop_flag = True;
+        releaseSlowReply();
         try {
             listener.close();
         } catch () {
@@ -120,10 +121,9 @@ class LoopbackMemcachedServer {
                     string key = req_body.substr(0, key_len).toString();
                     if (key == "slow_key") {
                         slow_req_seen.push(True);
-                        try {
-                            release_slow.get(500ms);
-                        } catch () {
-                        }
+                        # A delayed reader must never see the stale reply before the test releases it.
+                        # On the hang guard, close the connection without sending anything.
+                        release_slow.get(60s);
                         # 4-byte flags extras + 11-byte "stale_value" = 15 (0x0f) bytes total
                         binary val = <00000000> + binary("stale_value");
                         binary hdr = <81000000040000000000000f000000000000000000000000>;

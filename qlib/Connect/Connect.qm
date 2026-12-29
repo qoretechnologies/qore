@@ -45,7 +45,7 @@ module Connect {
     # the module arms the timers of the checks of the minimum send rate of its own server streams on the async I/O
     # controller (the connect_send_min_rate section; design/user-functional-domains.md)
     domains = "THREAD_CONTROL";
-    version = "1.23";
+    version = "1.24";
     desc = "Connect RPC protocol module implementing DataStream 2.0 with YAML as the primary "
         "codec; supports unary, server-streaming, client-streaming, bidirectional-streaming, "
         "and datagram RPC patterns over HTTP/1.1, HTTP/2, and HTTP/3";
@@ -246,15 +246,15 @@ hash<ConnectCallResult> result = stream.finish();
     The Connect protocol defines 16 error codes (matching gRPC semantics):
 
     |!Code|!HTTP Status
-    | \c canceled | 408
+    | \c canceled | 499
     | \c unknown | 500
     | \c invalid_argument | 400
-    | \c deadline_exceeded | 408
+    | \c deadline_exceeded | 504
     | \c not_found | 404
     | \c already_exists | 409
     | \c permission_denied | 403
     | \c resource_exhausted | 429
-    | \c failed_precondition | 412
+    | \c failed_precondition | 400
     | \c aborted | 409
     | \c out_of_range | 400
     | \c unimplemented | 501
@@ -262,6 +262,17 @@ hash<ConnectCallResult> result = stream.finish();
     | \c unavailable | 503
     | \c data_loss | 500
     | \c unauthenticated | 401
+
+    When a response has no usable Connect error, the client infers the code from the HTTP status
+    according to the <a href="https://connectrpc.com/docs/protocol/#http-to-error-code">Connect protocol</a>.
+
+    |!HTTP Status|!Inferred Code
+    |400|\c internal
+    |401|\c unauthenticated
+    |403|\c permission_denied
+    |404|\c unimplemented
+    |429, 502, 503, 504|\c unavailable
+    |All others|\c unknown
 
     For unary RPCs, errors are returned as JSON bodies with an HTTP error status.
     For streaming RPCs, errors are carried in the EndStreamResponse frame of a response with the HTTP status 200; a
@@ -490,6 +501,14 @@ hash<string, hash<auto>> all = refl.discoverAll();
 */
 
 /** @page connectrelnotes Release Notes
+
+    @section connect_v1_24 Connect Module Version 1.24
+    - the HTTP status of an error is the one of the Connect protocol: 499 for \c canceled, 504 for \c deadline_exceeded
+      and 400 for \c failed_precondition; the client infers the code of a response without a usable error from its HTTP
+      status as the protocol says, and takes only HTTP 200 as a success
+      (<a href="https://github.com/qoretechnologies/qore/issues/10265">issue 10265</a>)
+    - a response with status 405 lists the supported methods in its \c Allow header
+      (<a href="https://github.com/qoretechnologies/qore/issues/10356">issue 10356</a>)
 
     @section connect_v1_23 Connect Module Version 1.23
     - copying a @ref Connect::ConnectClient "ConnectClient" is refused with \c COPY-ERROR; previously the deletion of

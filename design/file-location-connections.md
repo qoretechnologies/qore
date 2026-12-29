@@ -159,7 +159,7 @@ authenticated and how much of a response is received into memory:
 |Connection|`fixed_opts`|`secret_opts`|Not fixed (handler options)|
 |---|---|---|---|
 |`FilesystemConnection`|none (the redirect gives no options; `readonly` is enforced before the redirect)|none|`encoding`, `max_file_len`, stream options, `append`, `file_permissions`|
-|`FtpConnection`|`ssl_verify_cert`; credentials and host are in the redirect's location, which the path check protects|none|`encoding`, `encoding_errors`|
+|`FtpConnection`|`max_response_body_size`, `ssl_verify_cert`; credentials and host are in the redirect's location, which the path check protects|none|`encoding`, `encoding_errors`|
 |`HttpConnection`|`HttpFileLocationFixedOptions`: `max_response_body_size`, `proxy`, `ssl_cert_data`, `ssl_cert_path`, `ssl_key_data`, `ssl_key_password`, `ssl_key_path`, `ssl_pinned_cert`, `ssl_verify_cert`|`HttpFileLocationSecretOptions`: `proxy`, `ssl_cert_path`, `ssl_key_data`, `ssl_key_password`, `ssl_key_path` (the paths name local files that an equality check would let a location confirm)|`connect_timeout`, `timeout`, `encoding`, `method`, `http_version` and the pass-through flags|
 
 `HttpConnection` gives the credentials of its URL, or else those of its `username` and `password`

@@ -1334,14 +1334,6 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         */
         hash<string, int> h1_probe_times;
 
-        #! Pending Alt-Svc discoveries from async callbacks
-        /** Thread-safe unlimited Queue: the I/O thread pushes {url, alt_svc}
-            entries here (non-blocking because the queue has no size limit);
-            user threads drain and process them in acquireStream() before pool
-            lookup.  This avoids acquiring pool_lock from the I/O thread.
-        */
-        Queue pending_alt_svc();
-
         #! Cookie jar for automatic Set-Cookie / Cookie header handling
         /** Created when enable_cookies is True (default).  Shared across all
             pooled connections — cookies set by one request are sent with
@@ -2244,7 +2236,6 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         HttpClientInFlightCalls in_flight_call = in_flight.enter();
         on_exit in_flight_call.leave();
         maybeCleanupIdle();
-        drainPendingAltSvc();
 
         hash<UrlInfo> url_info = parseRequestUrl(url);
 
@@ -2713,11 +2704,6 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         # doesn't grow unboundedly under churn.  Throttled to at most once per
         # cleanup-interval window; see maybeCleanupIdle().
         maybeCleanupIdle();
-
-        # Process any Alt-Svc discoveries from async callbacks before
-        # resolving the protocol — ensures async-discovered H3 capability
-        # takes effect on the next connection
-        drainPendingAltSvc();
 
         # a target whose server is verified whatever the opt-out of this manager has connections of its own
         hash<auto> url_info = parseAcquisitionUrl(url, verify_tls);
@@ -4761,6 +4747,9 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
         A callback worker of the I/O controller that calls it, or that releases the last reference to the manager, does
         not wait for other work that needs a callback worker: the steps of races that have not begun are dropped, as
         the races have ended, and the messages that a step passes to the logger on another worker are not waited for.
+        A task of the I/O controller (@ref Qore::AsyncIoController::submitTask() "AsyncIoController::submitTask()") that
+        calls it, and a manager that is deleted with the modules at the end of the process, do not wait for the steps of
+        races that have not begun either.
         Release a manager in a callback only if none of the following waits for that callback, as the callback worker
         then waits for the full time above, and other callbacks can be delayed:
         - a call of the manager in another thread whose first-connection callback or logger waits for a callback
@@ -5009,17 +4998,22 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
         # When this module's Program is deleted, at the end of the process, the controller cancels the Program's
         # operations and releases them without calling their onComplete(), and the release of one of them can delete the
         # manager here.  The steps of the watches of the races never run then, and the drain does not wait for them
-        # (qore#9091); the races were ended above.
+        # (qore#9091); the races were ended above.  The same holds from the time that the Programs of all modules are
+        # closed to other threads, before the first module's data is deleted: a watch that completes by itself then has
+        # no step, as its callback worker cannot enter this module's Program, and the manager can be deleted with the
+        # data of the module that holds it, before this module's Program is deleted.
         #
         # The steps of the watches need a callback worker.  A callback worker that closes the manager therefore does not
         # wait for a step that has not begun: if it is the only worker, or if all workers close managers, the step
         # cannot run before the wait ends.  The step has nothing left to do, as the races were ended above.  A step that
         # has begun on another worker is waited for until its work is done; it waits for nothing itself.
+        # A thread of the controller's task pool does not wait for a step that has not begun either: the end of the
+        # process does not wait for its task before it closes the Programs of the modules, so the step may never run.
         #
         # A request that waits for the candidates of its race, or for the poll operation of a request with a limit of its
         # own, is woken by a callback worker as well, so its wait is ended here; it leaves the manager then.
         bool on_worker = AsyncIoController::onCallbackWorker();
-        if (on_worker || AsyncIoController::callbacksDiscarded()) {
+        if (on_worker || AsyncIoController::onTaskWorker() || AsyncIoController::callbacksDiscarded()) {
             dropRaceWatches();
             race_waits.endAll();
         }
@@ -8794,7 +8788,6 @@ printf("%d connection(s) migrated\n", migrated);
         HttpClientInFlightCalls in_flight_call = in_flight.enter();
         on_exit in_flight_call.leave();
         maybeCleanupIdle();
-        drainPendingAltSvc();
 
         # a target whose server is verified whatever the opt-out of this manager has connections of its own
         hash<auto> url_info = parseAcquisitionUrl(url, verify_tls);
@@ -11167,30 +11160,6 @@ printf("%d connection(s) migrated\n", migrated);
             || err == "HTTPCLIENT-CONNECT-ERROR";
     }
 
-    #! Internal: drains pending Alt-Svc discoveries from async callbacks
-    /** Called on user threads (from acquireStream) to process Alt-Svc headers
-        that were captured by async response callbacks on the I/O thread.
-        The I/O thread cannot call checkAltSvc() directly because it acquires
-        pool_lock (write), which would block the I/O thread.
-    */
-    private drainPendingAltSvc() {
-        while (True) {
-            # Non-blocking get: negative timeout returns NOTHING immediately
-            # when the queue is empty (avoids TOCTOU race between size() and get())
-            *hash<auto> item;
-            try {
-                item = pending_alt_svc.get(-1);
-            } catch () {
-                # QUEUE-TIMEOUT — queue was empty
-                break;
-            }
-            if (!exists item) {
-                break;
-            }
-            checkAltSvc(item.url, {"headers": {"alt-svc": item.alt_svc}});
-        }
-    }
-
     #! Internal: checks the @c Alt-Svc response header for HTTP/3 advertisement
     /** When a server response includes an @c alt-svc header with an @c h3= entry,
         this method records the advertised UDP port for the next eligible
@@ -11201,8 +11170,7 @@ printf("%d connection(s) migrated\n", migrated);
         port is parsed from the header value (e.g. @c h3=\":443\").
 
         @note Acquires pool_lock (write).  Must be called on a user thread only.
-        Called from request() (sync path) and drainPendingAltSvc() (async path,
-        drains I/O-thread-captured headers on the next user-thread call).
+        Called from request(); the answers of asynchronous requests are not checked.
 
         @param url the origin URL (used for host/port defaults when Alt-Svc omits them)
         @param resp the response hash (checked for @c alt-svc header)

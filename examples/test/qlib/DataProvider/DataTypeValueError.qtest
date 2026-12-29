@@ -219,6 +219,7 @@ class DataTypeValueErrorTest inherits QUnit::Test {
         addTestCase("soft date text", \softDateText());
         addTestCase("soft types from the factory refuse text that is no number or date", \softFactoryTypes());
         addTestCase("soft numeric types with a number format refuse text that is no number", \formattedNumbers());
+        addTestCase("the separators of formatted numbers", \isFormattedNumber());
         set_return_value(main());
     }
 
@@ -491,13 +492,20 @@ class DataTypeValueErrorTest inherits QUnit::Test {
         hash<auto> opts = {"number.format": ".,"};
         foreach AbstractDataProviderType t in ((new QoreSoftIntDataType(opts), new QoreSoftFloatDataType(opts),
                 new QoreSoftNumberDataType(opts))) {
-            foreach string text in (("text", "12abc", "1,2,3", "1.2.3,4,5")) {
+            foreach string text in (("text", "12abc", "1,2,3", "1.2.3,4,5", "1.5", "1234.567", "1..000", "1,5.000",
+                "1e1.000")) {
                 hash<ExceptionInfo> ex = getException(sub () { t.acceptsValue(text); });
                 assertEq("TYPE-VALUE-ERROR", ex.err, sprintf("%s: %y", t.className(), text));
                 assertRegex("number format", ex.desc);
             }
         }
-        assertEq(1150200, new QoreSoftIntDataType(opts).acceptsValue("1.150.200"));
+        # an exponent counts, and the decimals that are left are cut off
+        foreach hash<auto> i in ({"1.150.200": 1150200, "1.234e2": 123400, "1,5e1": 15, "-1,239E+2": -123,
+                " 5e-1 ": 0, "9.223.372.036.854.775.807e0": 9223372036854775807, "1.234,5": 1234, "-1.234,9": -1234,
+                ",5": 0}.pairIterator()) {
+            assertEq(i.value, new QoreSoftIntDataType(opts).acceptsValue(i.key), i.key);
+            assertEq(i.value, new QoreSoftIntOrNothingDataType(opts).acceptsValue(i.key), i.key);
+        }
         # a fraction alone and an exponent are numbers
         assertEq(0.5, new QoreSoftFloatDataType(opts).acceptsValue(",5"));
         assertEq(1500.0, new QoreSoftFloatDataType(opts).acceptsValue("1,5e3"));
@@ -506,6 +514,49 @@ class DataTypeValueErrorTest inherits QUnit::Test {
         assertEq(1150200.55n, new QoreSoftNumberDataType(opts).acceptsValue(" -1.150.200,55 ") * -1);
         # a format whose separators are the other way around
         assertEq(1150200.5, new QoreSoftFloatDataType({"number.format": ",."}).acceptsValue("1,150,200.5"));
+    }
+
+    #! DataProvider::isFormattedNumber(): the separators of a number must be where the format puts them
+    isFormattedNumber() {
+        hash<string, list<string>> valid = {
+            ".,": ("1", "1234", "1.234", "12.345", "123.456", "1.234.567", "12.34.567", "-1.234,5", "+1.234,", ",5",
+                " 1.234,5e-2 ", "1.234E3", "\t1,5\n"),
+            ".,2": ("1.234,567", "1,5"),
+            ",": ("1,234.5", "1234.5", ".5"),
+            ",.": ("12,34,567.89",),
+            # any white space can be around the number, also if the separator is white space
+            " ,": ("1 234,5", " 1 234 ", "1234", " 1 234,5 \n", "\n 1 234,5\t ", "\t 1 234,5 \t", " \t\r\n\v\f1 234,5"),
+            "\t,": ("1\t234,5", "\t1\t234,5\t", " \t1\t234,5\t ", "\t 1\t234,5 \t\n"),
+            "?.": ("1.5",),
+            "'.": ("1'234'567.5",),
+            ".": ("1.234",),
+            "": ("1.5", "12"),
+            # characters with a meaning in regular expressions
+            "|^": ("1|234^5",),
+            "\\$": ("1\\234$5",),
+            "\u00a0,": ("1\u00a0234,5",),
+        };
+        hash<string, list<string>> invalid = {
+            ".,": ("", " ", "-", "1.5", "1.23", "1.2345", "1234.567", "1..000", ".123", "-.123", "1.", "1.234.", ".",
+                ",", "1.2.345.67", "1,2,3", "1,5.000", "1.234,567.8", "1e3,5", "1e1.000", "1e", "1 234", "1.234x", "x",
+                "inf", "nan", "0x1f", "1\001234", "\u00a01", "1\u0663", "1.234-", "--1", "1\n2"),
+            ",": ("1.5,000", "1.234,5", "1.2.3"),
+            " ,": ("1 5", "1.5", "1  234", "1.5,5", "1 \t234", "\0 1 234", "- 1 234", " \n "),
+            "\t,": ("1\t5", "1 234", "1\t 234"),
+            "?.": ("1,5", "1.5.2"),
+            ".": ("1.5",),
+            "": ("1,5", "1.2.3"),
+            "|^": ("1|5", "1|234^5^6"),
+        };
+        foreach bool ok in ((True, False)) {
+            foreach hash<auto> i in ((ok ? valid : invalid).pairIterator()) {
+                foreach string text in (i.value) {
+                    assertEq(ok, DataProvider::isFormattedNumber(text, i.key), sprintf("%y as %y", text, i.key));
+                    assertEq(ok, DataProvider::isFormattedNumber(convert_encoding(text, "UTF-16LE"), i.key),
+                        sprintf("%y as %y in UTF-16", text, i.key));
+                }
+            }
+        }
     }
 
     softDateText() {

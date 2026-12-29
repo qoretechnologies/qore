@@ -1,0 +1,354 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-timeout: 120
+
+/** The max_response_body_size option of FTP connections, the FTP poller and the FTP data provider (qore#10296)
+*/
+
+%modern
+
+%requires ../../TestConnectionCount.qm
+%include ../../qore/classes/FtpServer.qc
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires Logger
+%requires DataProvider
+%requires ConnectionProvider
+%requires FtpClientIo
+%requires FtpPoller
+%requires FtpClientDataProvider
+
+%exec-class FtpConnectionMaxResponseBodySizeTest
+
+#! Keeps the warnings of a connection
+class WarningAppender inherits LoggerAppenderWithLayout {
+    public {
+        list<string> messages = ();
+    }
+
+    constructor() : LoggerAppenderWithLayout("warnings", new LoggerLayoutPattern("%m")) {
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG) {
+            messages += string(params);
+        }
+    }
+}
+
+#! Keeps the events of a poll
+class TestPoller inherits FtpPoller {
+    public {
+        list<string> names = ();
+        hash<string, auto> contents;
+        list<string> errors = ();
+    }
+
+    constructor(FtpClient ftp, hash<auto> opts) : FtpPoller(ftp, opts + {"log_error": \logged()}) {
+    }
+
+    constructor(hash<auto> opts) : FtpPoller(opts + {"log_error": \logged()}) {
+    }
+
+    logged(string msg) {
+        errors += msg;
+    }
+
+    singleFileEvent(hash<FtpPollerFileEventInfo> info) {
+        names += info.name;
+        contents{info.name} = info.data;
+    }
+
+    postSingleFileEvent(hash<FtpPollerFileEventInfo> info) {
+    }
+}
+
+class FtpConnectionMaxResponseBodySizeTest inherits QUnit::Test {
+    private {
+        FtpServer serv;
+        int port;
+        TmpDir tmp();
+    }
+
+    constructor() : QUnit::Test("FtpConnectionMaxResponseBodySize", "1.0") {
+        serv = new FtpServer(0, m_options.verbose - 1, "127.0.0.1");
+        on_exit serv.shutdown();
+        serv.setDirect();
+        # the order of the files of a poll
+        serv.setListOrder(1);
+        port = serv.getPort();
+
+        addTestCase("connection option", \connectionTest());
+        addTestCase("the ftppoller data provider has the limit of the connection", \subtypeTest());
+        addTestCase("poller options", \pollerOptionsTest());
+        addTestCase("the poller skips a file that is too large", \pollerTest());
+        addTestCase("the data provider reads files with the limit", \dataProviderTest());
+        set_return_value(main());
+    }
+
+    private static writeFile(string path, string content) {
+        File f();
+        f.open2(path, O_CREAT | O_TRUNC | O_WRONLY);
+        f.write(content);
+        f.close();
+    }
+
+    #! Returns a new directory with files whose content is given
+    private string makeDir(string name, hash<string, string> files) {
+        string dir = tmp.path + DirSep + name;
+        mkdir(dir);
+        map FtpConnectionMaxResponseBodySizeTest::writeFile(dir + DirSep + $1.key, $1.value), files.pairIterator();
+        return dir;
+    }
+
+    private string getUrl(string dir) {
+        return sprintf("ftp://user:pass@127.0.0.1:%d%s", port, dir);
+    }
+
+    private FtpConnection getConnection(string dir, *hash<auto> opts) {
+        return new FtpConnection("ftp", "ftp", getUrl(dir), {"monitor": False}, opts ?? {});
+    }
+
+    connectionTest() {
+        string dir = makeDir("conn", {"big": strmul("x", 1000), "small": "small"});
+        # an option that the connection uses gives no warning
+        WarningAppender warnings();
+        Logger logger("ftp", LoggerLevel::getLevelWarn());
+        logger.addAppender(warnings);
+        FtpConnection conn("ftp", "ftp", getUrl(dir), {"monitor": False}, {"max_response_body_size": 999}, logger);
+        assertEq((), warnings.messages);
+        FtpClient ftp = conn.get();
+        assertEq(999, ftp.getMaxResponseBodySize());
+        assertEq("small", ftp.getAsString(dir + "/small"));
+        assertThrows("FTP-RESPONSE-BODY-TOO-LARGE", "999 bytes", \ftp.getAsString(), dir + "/big");
+
+        FtpClientPollOperation op = conn.getAsync();
+        drive(op);
+        op.submitGet(dir + "/small");
+        drive(op);
+        assertEq(binary("small"), op.getTransferResult().data);
+        op.submitGet(dir + "/big");
+        assertThrows("FTP-RESPONSE-BODY-TOO-LARGE", "999 bytes", \drive(), op);
+
+        # no limit without the option, and with 0
+        foreach *hash<auto> opts in ((NOTHING, {"max_response_body_size": 0}, {"max_response_body_size": 1000})) {
+            assertEq(1000, getConnection(dir, opts).get().getAsBinary(dir + "/big").size(), sprintf("%y", opts));
+            op = getConnection(dir, opts).getAsync();
+            drive(op);
+            op.submitGet(dir + "/big");
+            drive(op);
+            assertEq(1000, op.getTransferResult().data.size(), sprintf("%y, asynchronous", opts));
+        }
+        assertThrows("FTP-OPTION-ERROR", "-1", sub () {
+            getConnection(dir, {"max_response_body_size": -1}).get(False);
+        });
+        assertThrows("FTP-OPTION-ERROR", "-1", sub () {
+            getConnection(dir, {"max_response_body_size": -1}).getAsync();
+        });
+    }
+
+    #! Drives the operation to the end of its phase
+    private static drive(FtpClientPollOperation op) {
+        date end = now_us() + 20s;
+        while (True) {
+            *hash<SocketPollInfo> info = op.getCurrentPollOp().continuePoll();
+            if (op.currentOpReady()) {
+                if (op.advancePhase()) {
+                    return;
+                }
+                continue;
+            }
+            if (now_us() > end) {
+                throw "TIMEOUT", "no end of the operation";
+            }
+            if (info) {
+                list<hash<SocketPollInfo>> l = (info,);
+                Socket::poll(l, 5s);
+            }
+        }
+    }
+
+    subtypeTest() {
+        string dir = makeDir("subtype", {});
+        FtpConnection limited = getConnection(dir, {"max_response_body_size": 100});
+        FtpConnection unlimited = getConnection(dir);
+        # the connection's value can be repeated
+        foreach list<auto> i in ((
+            (limited, NOTHING),
+            (limited, {"max_response_body_size": 100}),
+            (unlimited, NOTHING),
+            (unlimited, {"max_response_body_size": 0}),
+        )) {
+            assertTrue(i[0].getDataProvider("ftppoller", i[1]) instanceof AbstractDataProvider, sprintf("%y", i[1]));
+        }
+        foreach list<auto> i in ((
+            (limited, 0), (limited, 99), (limited, 101), (limited, "100"), (limited, True),
+            (unlimited, 1), (unlimited, -1), (unlimited, "0"), (unlimited, 0.0),
+        )) {
+            assertThrows("DATA-PROVIDER-ERROR", "max_response_body_size", \i[0].getDataProvider(),
+                ("ftppoller", {"max_response_body_size": i[1]}), sprintf("%y", i[1]));
+        }
+        # the option is the connection's, so the action does not offer it
+        assertFalse(exists DataProviderActionCatalog::getAppActionEx(FtpPoller::AppName, "ftp-file-event")
+            .options.max_response_body_size);
+
+        # the limit reaches the poller; the listing of the directory is smaller
+        makeDir("subtype2", {"a_big": strmul("x", 501), "b_small": "small"});
+        assertEq(("b_small",), getEvents(getConnection(tmp.path + DirSep + "subtype2",
+            {"max_response_body_size": 500}).getDataProvider("ftppoller", {"poll_interval": 1})));
+    }
+
+    #! Returns the names of the files of the first event
+    private static list<string> getEvents(AbstractDataProvider provider) {
+        FtpDelayedPollerDataProvider dp = cast<FtpDelayedPollerDataProvider>(provider);
+        FtpEventObserver observer();
+        dp.registerObserver(observer);
+        on_exit dp.stopEvents();
+        dp.observersReady();
+        return (observer.events.get(30s),);
+    }
+
+    pollerOptionsTest() {
+        string dir = makeDir("options", {"small": "small"});
+        hash<auto> opts = {"host": "127.0.0.1", "port": port, "user": "user", "pass": "pass", "path": dir};
+        foreach auto value in ((-1, "10", 1.5, True, {})) {
+            assertThrows("FTPPOLLER-CONSTRUCTOR-ERROR", "max_response_body_size", sub () {
+                new TestPoller(opts + {"max_response_body_size": value});
+            }, NOTHING, sprintf("%y", value));
+        }
+        foreach *int value in ((NOTHING, 0, 500)) {
+            TestPoller poller(opts + {"max_response_body_size": value});
+            assertTrue(poller.runOnce(), sprintf("%y", value));
+        }
+        # a directory listing that is too large fails the poll
+        TestPoller limited(opts + {"max_response_body_size": 10});
+        assertThrows("FTP-RESPONSE-BODY-TOO-LARGE", "10 bytes", \limited.runOnce());
+        # the client that is given has its own limit
+        assertThrows("FTPPOLLER-CONSTRUCTOR-ARG-ERROR", "max_response_body_size", sub () {
+            new TestPoller(new FtpClient(getUrl(dir)), {"path": dir, "max_response_body_size": 10});
+        });
+        assertThrows("FTP-OPTION-ERROR", sub () {
+            new FtpClientDataProvider({"url": getUrl(dir), "max_response_body_size": -1});
+        });
+    }
+
+    pollerTest() {
+        # a server that gives the size of a file, and one whose files are larger than it says: then the transfer starts,
+        # and the client connects again after it; the poller asks this one for the sizes, as it gives no long listing
+        foreach *int size in ((NOTHING, 5)) {
+            foreach bool bin in ((True, False)) {
+                foreach bool with_client in ((True, False)) {
+                    string label = sprintf("size %y, binary %y, client %y", size, bin, with_client);
+                    string root = makeDir(get_random_string(10), {"b_small": "not this one"});
+                    string dir = root + DirSep + "sub";
+                    mkdir(dir);
+                    writeFile(dir + DirSep + "a_big", strmul("x", 1000));
+                    writeFile(dir + DirSep + "b_small", "small");
+                    writeFile(dir + DirSep + "c_big", strmul("x", 1001));
+                    writeFile(dir + DirSep + "d_max", strmul("x", 500));
+                    # the login directory: a delete by name must not be made there
+                    # (the server has one current directory for all connections: each login starts in the login directory)
+                    serv.setCommandHook(sub (string cmd) {
+                        if (cmd =~ /^USER /i) {
+                            serv.setPwd(root);
+                        }
+                    });
+                    if (size) {
+                        serv.setSizeReply(213, size.toString());
+                        serv.setListFormat("refused");
+                    }
+                    on_exit {
+                        serv.clearSizeReply();
+                        serv.setListFormat("unix");
+                        serv.setCommandHook(sub (string cmd) {});
+                    }
+
+                    hash<auto> opts = {"path": dir, "delete_remote_file": True, "binary": bin};
+                    TestPoller poller = with_client
+                        ? new TestPoller(getLimitedClient(), opts)
+                        : new TestPoller(opts + {
+                            "host": "127.0.0.1",
+                            "port": port,
+                            "user": "user",
+                            "pass": "pass",
+                            "max_response_body_size": 500,
+                        });
+                    assertTrue(poller.runOnce(), label);
+                    assertEq(("b_small", "d_max"), poller.names, label);
+                    assertEq(bin ? binary("small") : "small", poller.contents.b_small, label);
+                    assertEq(2, (select poller.errors, $1 =~ /_big.*skipped.*FTP-RESPONSE-BODY-TOO-LARGE.*500 bytes/)
+                        .size(), sprintf("%s: %y", label, poller.errors));
+                    # the size that the server gives is enough to refuse a file, without a transfer
+                    string reason = size ? "the data received are larger" : "the size of the file \\(100[01] bytes\\)";
+                    assertEq(2, (select poller.errors, $1.regex(reason)).size(),
+                        sprintf("%s: %y", label, poller.errors));
+                    assertEq(FtpPoller::ErrorEntry, poller.getLastError().type, label);
+                    # deleted in the polled directory only
+                    Dir d();
+                    d.chdir(dir);
+                    assertEq(("a_big", "c_big"), sort(d.listFiles()), label);
+                    assertTrue(is_file(root + DirSep + "b_small"), label + ": not deleted in the login directory");
+                }
+            }
+        }
+
+        # a file that goes to a local directory is not limited
+        string dir = makeDir("poller_local", {"a_big": strmul("x", 1000)});
+        TmpDir local();
+        TestPoller poller(getLimitedClient(), {"path": dir, "local_dir": local.path});
+        assertTrue(poller.runOnce());
+        assertEq(("a_big",), poller.names);
+        assertEq(1000, hstat(local.path + DirSep + "a_big").size);
+    }
+
+    private FtpClient getLimitedClient() {
+        FtpClient ftp(sprintf("ftp://user:pass@127.0.0.1:%d", port));
+        ftp.setMaxResponseBodySize(500);
+        return ftp;
+    }
+
+    dataProviderTest() {
+        string dir = makeDir("dp", {"big": strmul("x", 1000), "small": "small", "empty": ""});
+        foreach bool text in ((True, False)) {
+            foreach hash<auto> i in ({
+                "option": auto sub (int size) {
+                    AbstractDataProvider dp = new FtpClientDataProvider({
+                        "url": getUrl(""),
+                        "max_response_body_size": size,
+                    });
+                    return dp;
+                },
+                "connection": auto sub (int size) {
+                    return getConnection("", {"max_response_body_size": size}).getDataProvider();
+                },
+            }.pairIterator()) {
+                string label = sprintf("%s, text %y", i.key, text);
+                AbstractDataProvider dp = i.value(999).getChildProviderEx("get-file");
+                assertThrows("FTP-RESPONSE-BODY-TOO-LARGE", "999 bytes", \dp.doRequest(),
+                    {"path": dir + "/big", "text": text}, label);
+                assertEq(text ? "small" : binary("small"), dp.doRequest({"path": dir + "/small", "text": text}).data,
+                    label);
+                assertEq(text ? "" : binary(), dp.doRequest({"path": dir + "/empty", "text": text}).data, label);
+                dp = i.value(1000).getChildProviderEx("get-file");
+                assertEq(1000, dp.doRequest({"path": dir + "/big", "text": text}).data.size(), label);
+            }
+        }
+    }
+}
+
+#! Gives the names of the files of the events
+class FtpEventObserver inherits Observer {
+    public {
+        Queue events();
+    }
+
+    update(string event_id, hash<auto> data_) {
+        if (event_id == EVENT_FTP_FILE) {
+            events.push(data_.name);
+        }
+    }
+}

@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore FtpClientDataProvider class definition
 
-/** FtpClientDataProvider.qc Copyright 2023 - 2024 Qore Technologies, s.r.o.
+/** FtpClientDataProvider.qc Copyright 2023 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -42,6 +42,39 @@ public class FtpClientDataProvider inherits AbstractDataProvider {
 
         #! Constructor arguments
         const ConstructorOptions = {
+            "max_response_body_size": <DataProviderOptionInfo>{
+                "display_name": "Maximum response body size",
+                "short_desc": "Sets the maximum size of a file or a listing received into memory",
+                "type": AbstractDataProviderTypeMap."int",
+                "desc": "The maximum size in bytes of a file or a directory listing that is received into memory; "
+                    "if the server sends more, the transfer fails; `0` or no value means no limit",
+            },
+            "ssl_ca_cert_data": <DataProviderOptionInfo>{
+                "display_name": "CA certificate data",
+                "short_desc": "CA certificate data that the server is verified against",
+                "type": AbstractDataProviderTypeMap."data",
+                "desc": "One or more CA certificates in PEM format (string), or one CA certificate in DER format "
+                    "(binary); if set, the certificate of an `ftps` server is verified against these CA "
+                    "certificates instead of the default CA certificates of the system; with `ssl_ca_file`, "
+                    "against the certificates of both; an empty value counts as not set",
+            },
+            "ssl_ca_file": <DataProviderOptionInfo>{
+                "display_name": "CA certificate file",
+                "short_desc": "A file with the CA certificates that the server is verified against",
+                "type": AbstractDataProviderTypeMap."string",
+                "desc": "The location of a file with one or more CA certificates in PEM format; if set, the "
+                    "certificate of an `ftps` server is verified against these CA certificates instead of the "
+                    "default CA certificates of the system; an empty value counts as not set",
+            },
+            "ssl_verify_cert": <DataProviderOptionInfo>{
+                "display_name": "SSL verify certificate",
+                "short_desc": "If true then the server certificate will be verified",
+                "type": AbstractDataProviderTypeMap."bool",
+                "desc": "If `true`, the certificate chain and the host name of an `ftps` server are verified; if "
+                    "`false`, the server is not verified; if not set, the server is verified if CA certificates are "
+                    "given, and otherwise the process-wide TLS verification mode applies, which verifies the server "
+                    "by default",
+            },
             "timeout": <DataProviderOptionInfo>{
                 "display_name": "I/O timeout",
                 "short_desc": "The maximum time an individual I/O operation can take in milliseconds",
@@ -61,6 +94,9 @@ public class FtpClientDataProvider inherits AbstractDataProvider {
     }
 
     private {
+        #! The options with CA certificates
+        const CaOptions = ("ssl_ca_cert_data", "ssl_ca_file");
+
         const ChildMap = {
             "create-file": Class::forName("FtpClientDataProvider::FtpClientCreateFileDataProvider"),
             "delete": Class::forName("FtpClientDataProvider::FtpClientDeleteDataProvider"),
@@ -103,10 +139,33 @@ public class FtpClientDataProvider inherits AbstractDataProvider {
     }
 
     #! Returns an FTP connection from constructor options
+    /** @param options the constructor options; the CA certificates of \c ssl_ca_file and \c ssl_ca_cert_data turn the
+        verification of the server on unless \c ssl_verify_cert is @ref False "False"
+
+        @throw CONSTRUCTOR-ERROR \c ssl_ca_file or \c ssl_ca_cert_data gives no valid CA certificates; see
+        @ref HttpClientIo::http_client_ca_trust_store() "http_client_ca_trust_store()"
+        @throw PERMISSION-DENIED the calling code may not read the location in \c ssl_ca_file
+    */
     static FtpClient getFtpClientConnection(hash<auto> options) {
+        if (options.ssl_ca_file.val()) {
+            # the file is the caller's input
+            FileLocationHandler::checkCallerLocation(options.ssl_ca_file);
+        }
+        *SSLTrustStore store = http_client_ca_trust_store(options{CaOptions}, "CONSTRUCTOR-ERROR");
         FtpClient ftp(options.url);
+        if (store) {
+            ftp.setSslTrustStore(store);
+        }
+        if (exists options.ssl_verify_cert) {
+            ftp.setSslVerifyCert(options.ssl_verify_cert);
+        } else if (store) {
+            ftp.setSslVerifyCert(True);
+        }
         if (options."timeout") {
             ftp.setTimeout(options."timeout");
+        }
+        if (options.max_response_body_size) {
+            ftp.setMaxResponseBodySize(options.max_response_body_size);
         }
         return ftp;
     }

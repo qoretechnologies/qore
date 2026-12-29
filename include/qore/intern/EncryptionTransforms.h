@@ -74,7 +74,7 @@ struct CryptoEntry {
     unsigned key_len;
     // the OpenSSL cipher type
     const EVP_CIPHER* cipher_type;
-    // the initialization vector length
+    // the length of the initialization vector that the cipher requires; -1 = none, or a nonce of different lengths
     int iv_len;
     // the cipher mode (EVP_CIPH_*_MODE)
     int mode;

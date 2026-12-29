@@ -29,7 +29,7 @@
 %requires WebSocketUtil >= 1.7
 %requires Util
 %requires AsyncSocketIo >= 3.10
-%requires AsyncApi >= 1.0
+%requires AsyncApi >= 1.9
 %requires DataProvider >= 3.14
 %requires(reexport) Logger >= 1.12
 
@@ -38,7 +38,7 @@
 module WebSocketHandler {
     # the module arms heartbeat and idle timers for its own streams (see design/user-functional-domains.md)
     domains = "THREAD_CONTROL";
-    version = "2.25";
+    version = "2.26";
     desc = "User module for providing WebSocket server services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -138,6 +138,22 @@ printf("HTTP/3 WebSocket server listening on port 8443\n");
     See @subpage websockethandler_relnotes "WebSocketHandler Release History" for the changes in each version.
 */
 /** @page websockethandler_relnotes WebSocketHandler Release History
+
+    @section websockethandler_v2_26 Version 2.26
+    - added the \c asyncapi_perspective option (and optional perspective parameter on
+      @ref WebSocketHandler::WebSocketConnection::setAsyncApiValidator() "WebSocketConnection::setAsyncApiValidator()")
+      and honored the AsyncAPI document's \c x-qore-perspective mark so schemas generated from \c \@WEBSOCKET comments
+      work directly on servers (see @ref asyncapi_perspective;
+      <a href="https://github.com/qoretechnologies/qore/issues/10429">issue 10429</a>)
+    - WebSocket text frames are parsed with \c json_peer_parse_options() when validated against JSON AsyncAPI message
+      schemas while preserving the original wire text for \c gotMessage() and \c send(), and HTTP/2 and HTTP/3 streams
+      drop invalid incoming frames without closing the stream, matching HTTP/1.1
+      (<a href="https://github.com/qoretechnologies/qore/issues/10429">issue 10429</a>)
+    - an exception that @ref WebSocketHandler::WebSocketConnection::gotMessage() "gotMessage()" raises closes the
+      connection with the code 1011 (@ref WebSocketUtil::WSCC_InternalServerError "WSCC_InternalServerError") over
+      HTTP/1.1, HTTP/2 and HTTP/3, and the messages that wait are not processed; neither the close reason nor the log
+      has the description of the exception
+      (<a href="https://github.com/qoretechnologies/qore/issues/10424">issue 10424</a>)
 
     @section websockethandler_v2_25 Version 2.25
     - the messages of HTTP/2 and HTTP/3 connections are processed on the threads of the server's handler pool, as those
@@ -631,6 +647,9 @@ public class WebSocketConnection {
 
         #! AsyncAPI channel name for validation
         *string asyncapi_channel;
+
+        #! Optional explicit AsyncAPI perspective override
+        *enum<AsyncApi::AsyncApiPerspective> asyncapi_perspective;
 
         #! Active WebSocket extensions for this connection
         /** @since WebSocketHandler 2.3
@@ -1771,8 +1790,8 @@ conn.stop(WSCC_PolicyViolation, "access rights changed");
             return;
         }
         if (asyncapi_validator && asyncapi_channel) {
-            hash<auto> headers;
-            asyncapi_validator.validateOutgoingMessage(asyncapi_channel, \msg, \headers);
+            hash<auto> headers = {};
+            validateOutgoingMessage(\msg, \headers);
         }
         sendFrame(sendWithExtensions(msg));
     }
@@ -1789,8 +1808,8 @@ conn.stop(WSCC_PolicyViolation, "access rights changed");
             return;
         }
         if (asyncapi_validator && asyncapi_channel) {
-            hash<auto> headers;
-            asyncapi_validator.validateOutgoingMessage(asyncapi_channel, \msg, \headers);
+            hash<auto> headers = {};
+            validateOutgoingMessage(\msg, \headers);
         }
         sendFrame(sendWithExtensions(msg, op, fin));
     }
@@ -1831,6 +1850,13 @@ conn.stop(WSCC_PolicyViolation, "access rights changed");
     /** Called by the @ref WebSocketHandler::WebSocketHandler "WebSocketHandler"
 
         The implementation in this class is empty; implement this method in a subclass to provide custom behavior
+
+        @note An exception that this method raises closes the connection with
+        @ref WebSocketUtil::WSCC_InternalServerError "WSCC_InternalServerError" (1011) on every protocol, also if the
+        thread was canceled or interrupted; the messages that wait are not processed.  The code of the exception and
+        its location are logged, but not its description, and the client gets a fixed close reason: to tell the client
+        more, send a message or call @ref stop() with a reason.  A \c WEBSOCKET-CLOSING-ERROR for a message to the
+        client is ignored if this connection is closing already.
     */
     gotMessage(string msg) {
     }
@@ -1839,6 +1865,8 @@ conn.stop(WSCC_PolicyViolation, "access rights changed");
     /** Called by the @ref WebSocketHandler::WebSocketHandler "WebSocketHandler"
 
         The implementation in this class is empty; implement this method in a subclass to provide custom behavior
+
+        @note An exception closes the connection as with the variant for text messages
     */
     gotMessage(binary msg) {
     }
@@ -1861,7 +1889,9 @@ conn.stop(WSCC_PolicyViolation, "access rights changed");
         ping or pong. When the server initiates the close (for example via @ref stop()), this method also receives
         the client's close answer frame. If the callback deletes the connection, or over HTTP/2 and HTTP/3 its
         handler, dispatch stops (for a close frame, connection teardown still completes). If it throws an exception,
-        the handler logs the error, drops the data message if applicable, and continues with the next frame.
+        the handler logs the error, drops the data message if applicable, and continues with the next frame; the
+        cancellation of the thread, the interruption of the sandbox and a sandbox limit close the connection with
+        @ref WebSocketUtil::WSCC_InternalServerError "WSCC_InternalServerError" (1011) instead.
 
         @note When @ref setEchoMode() is active, the I/O thread echoes data messages directly and bypasses this callback.
 
@@ -2672,14 +2702,23 @@ conn.stop(4001, "login expired");
     #! Sets an AsyncAPI validator for message validation
     /** @param validator the AsyncAPI schema validator
         @param channel the channel name to use for validation
+        @param perspective optional explicit perspective (\c "client" or \c "server", see
+        @ref asyncapi_perspective); if not given, the schema's \c x-qore-perspective mark or \c "server" is used
 
         When set, messages can be validated against the AsyncAPI schema for the specified channel.
 
-        @since WebSocketHandler 2.2
+        @throw WEBSOCKETHANDLER-OPTION-ERROR invalid \a perspective value
+
+        @since WebSocketHandler 2.2 (\a perspective parameter added in WebSocketHandler 2.26)
     */
-    setAsyncApiValidator(AsyncApi::AsyncApi3Schema validator, string channel) {
+    setAsyncApiValidator(AsyncApi::AsyncApi3Schema validator, string channel, *string perspective) {
+        *enum<AsyncApi::AsyncApiPerspective> parsed_perspective = exists perspective
+            ? AsyncApi::AsyncApi3Schema::parsePerspective(perspective, "WEBSOCKETHANDLER-OPTION-ERROR",
+                "asyncapi_perspective")
+            : NOTHING;
         asyncapi_validator = validator;
         asyncapi_channel = channel;
+        asyncapi_perspective = parsed_perspective;
     }
 
     #! Returns the current AsyncAPI validator, if any
@@ -2700,16 +2739,26 @@ conn.stop(4001, "login expired");
         return asyncapi_channel;
     }
 
+    #! Returns the explicit AsyncAPI perspective override, if set
+    /** @return the explicit @ref AsyncApi::AsyncApiPerspective "AsyncApiPerspective", or @ref nothing if not set
+
+        @since WebSocketHandler 2.26
+    */
+    *enum<AsyncApi::AsyncApiPerspective> getAsyncApiPerspective() {
+        return asyncapi_perspective;
+    }
+
     #! Clears the AsyncAPI validator
     /** @since WebSocketHandler 2.2
     */
     clearAsyncApiValidator() {
         delete asyncapi_validator;
         delete asyncapi_channel;
+        delete asyncapi_perspective;
     }
 
     #! Validates an incoming message against the AsyncAPI schema
-    /** @param msg the message to validate (reference, may be modified)
+    /** @param msg the message to validate (reference; wire string text frames are preserved unchanged)
         @param headers optional headers hash for validation
 
         @note If validation fails, the exception propagates to the caller. Override this method to implement
@@ -2721,12 +2770,13 @@ conn.stop(4001, "login expired");
     */
     validateIncomingMessage(reference<auto> msg, hash<auto> headers = {}) {
         if (asyncapi_validator && asyncapi_channel) {
-            asyncapi_validator.validateIncomingMessage(asyncapi_channel, \msg, headers);
+            asyncapi_validator.validateServerIncomingMessage(asyncapi_channel, \msg, headers, asyncapi_perspective,
+                True);
         }
     }
 
     #! Validates an outgoing message against the AsyncAPI schema
-    /** @param msg the message to validate
+    /** @param msg the message to validate (wire string text frames are preserved unchanged)
         @param headers reference to headers (may be modified)
 
         @throws SCHEMA-VALIDATION-ERROR if the message fails validation
@@ -2735,7 +2785,8 @@ conn.stop(4001, "login expired");
     */
     validateOutgoingMessage(reference<auto> msg, reference<hash<auto>> headers) {
         if (asyncapi_validator && asyncapi_channel) {
-            asyncapi_validator.validateOutgoingMessage(asyncapi_channel, \msg, \headers);
+            asyncapi_validator.validateServerOutgoingMessage(asyncapi_channel, \msg, \headers, asyncapi_perspective,
+                True);
         }
     }
 
@@ -2897,6 +2948,11 @@ class WebSocketStreamProcessor {
         const MaxMissedHeartbeats = 2;
     }
 
+    private:internal {
+        #! The reason in the close frame for an exception of the code that processes a message
+        const MessageFailedReason = "a message could not be processed";
+    }
+
     private {
         #! The WebSocket connection for frame dispatch
         WebSocketConnection wsc;
@@ -2933,6 +2989,9 @@ class WebSocketStreamProcessor {
             notifier waiting for it.
         */
         bool notify_pending = False;
+
+        #! True once an exception of the code that processes a message has failed the connection
+        bool message_failed = False;
 
         #! True if the log methods of the handler are not called anymore, as the stream is ended by a shared thread
         bool no_handler_log = False;
@@ -3344,28 +3403,44 @@ class WebSocketStreamProcessor {
     }
 
     #! Ends the stream when the client has not answered the server's close frame within the close timeout
+    /** Nothing else ends the stream of a client that does not answer, so it ends also if this thread cannot take a lock
+        otherwise, as when the sandbox of the handler was interrupted
+    */
     private handleCloseTimer(reference<bool> entered) {
         entered = True;
-        {
-            AutoLock al(close_lock);
-            if (closed) {
-                return;
+        # True if this call ends the stream
+        bool expired = False;
+        bool unread = False;
+        *AsyncSocketIo::AbstractStreamContext ctx = stream_ctx;
+        on_exit defer_thread_cancel(sub () {
+            if (expired) {
+                # no close frame was received from the client, so the close code is 1006, which is never sent
+                if (ctx) {
+                    endStream(ctx);
+                }
+                markClosedOnce();
             }
-            remove close_timer_id;
-        }
-        # no close frame was received from the client, so the close code is 1006, which is never sent
-        *AsyncSocketIo::AbstractStreamContext ctx = getContext();
-        if (ctx && ctx.hasUnreadFrames()) {
+        });
+        defer_thread_cancel(sub () {
+            {
+                AutoLock al(close_lock);
+                if (closed) {
+                    return;
+                }
+                remove close_timer_id;
+            }
+            expired = True;
+            ctx = getContext();
+            unread = ctx && ctx.hasUnreadFrames();
+        });
+        # the log method is user code, which does not run in the deferral
+        if (unread) {
             logDebug("H2/H3 WebSocket: no handler thread has read the client's data, which can have its close frame, "
                 "within %d ms after the server's close frame; ending the stream", close_timeout_ms);
-        } else {
+        } else if (expired) {
             logDebug("H2/H3 WebSocket client did not answer the close frame within %d ms; ending the stream",
                 close_timeout_ms);
         }
-        if (ctx) {
-            endStream(ctx);
-        }
-        markClosedOnce();
     }
 
     #! Ends the stream: the orderly close of the connection (RFC 8441 section 5: END_STREAM; RFC 9220 section 3:
@@ -3385,10 +3460,24 @@ class WebSocketStreamProcessor {
     }
 
     #! Called by the I/O controller's worker pool when stream data arrives
+    /** The frames are processed, or the stream is ended, also if this thread cannot take a lock otherwise, as when the
+        sandbox of the handler was interrupted
+    */
     notifyIo() {
+        if (defer_thread_cancel(bool sub () { return claimFrameLoop(); })) {
+            runFrameLoop();
+        }
+    }
+
+    #! Takes the claim on the processing of the stream's frames (@ref processing), and gives it to a new task
+    /** Called with the cancellation of the thread deferred: no user code runs here
+
+        @return True if the caller has the claim and must process the frames
+    */
+    private:internal bool claimFrameLoop() {
         # Fast bail-out without acquiring any lock if already closed
         if (isClosed()) {
-            return;
+            return False;
         }
 
         # Admission gate: at most one thread at a time runs the frame-drain loop; any
@@ -3417,20 +3506,19 @@ class WebSocketStreamProcessor {
                 if (handle) {
                     push pending_cleanup_work, handle;
                 }
-                return;
+                return False;
             }
             # asked again, as the stream can have been closed since the question above, for example by the thread that
             # had the claim: the thread that closes it does all the work of the end, and this notification would take a
             # thread and a place for nothing
             if (isClosed()) {
-                return;
+                return False;
             }
             processing = True;
             notify_pending = False;
         }
         if (!submit_messages) {
-            runFrameLoop();
-            return;
+            return True;
         }
         # the messages run user code, which must not keep this thread: a callback worker that all the connections of the
         # process share.  The thread of the handler pool reads the frames itself, so that a message counts for the
@@ -3443,6 +3531,7 @@ class WebSocketStreamProcessor {
             # handler must not run in this thread
             abortFrameLoop(False);
         }
+        return False;
     }
 
     #! Ends the stream without processing its messages, as no thread of the handler pool can; the caller has the claim
@@ -3585,6 +3674,10 @@ class WebSocketStreamProcessor {
             left = pending_cleanup_work;
             pending_cleanup_work = ();
         });
+        # the client is told why its messages are not processed, if the server has not started to close the connection
+        if (!isClosed() && !isCloseSent()) {
+            startFailureClose();
+        }
         markClosedOnce();
     }
 
@@ -3744,6 +3837,9 @@ class WebSocketStreamProcessor {
                         if (ex.err == "OBJECT-ALREADY-DELETED" && isTargetDeleted()) {
                             return;
                         }
+                        if (endsThread(ex)) {
+                            rethrow;
+                        }
                         logError("H2/H3 WebSocket gotRawMessage() error: %s", log_get_masked_exception_string(ex));
                         continue;
                     }
@@ -3789,7 +3885,16 @@ class WebSocketStreamProcessor {
                         wsc.startStreamCloseNow(fail.code, fail.reason);
                         return;
                     }
-                    wsc.validateIncomingMessage(\msg);
+                    try {
+                        wsc.validateIncomingMessage(\msg);
+                    } catch (hash<ExceptionInfo> ex) {
+                        if (ex.err == "OBJECT-ALREADY-DELETED" && isTargetDeleted()) {
+                            return;
+                        }
+                        logError("H2/H3 WebSocket incoming message validation error: %s",
+                            log_get_masked_exception_summary(ex));
+                        continue;
+                    }
                     # Wrap user-code dispatch in the handler's thread-local
                     # save/restore so any framework context (e.g., Qorus
                     # service-context tld) is initialized on this worker
@@ -3808,12 +3913,15 @@ class WebSocketStreamProcessor {
                         handler.restoreThreadLocalData(tld_marker, tld_save);
                     }
                     # the per-message hook runs first; if it throws, the message is not delivered, and the stream
-                    # stays open
+                    # stays open, unless the thread is to end
                     try {
                         handler.messageReceived(wsc, msg);
                     } catch (hash<ExceptionInfo> ex) {
                         if (ex.err == "OBJECT-ALREADY-DELETED" && isTargetDeleted()) {
                             return;
+                        }
+                        if (endsThread(ex)) {
+                            rethrow;
                         }
                         logError("H2/H3 WebSocket messageReceived() error: %s",
                             log_get_masked_exception_string(ex));
@@ -3825,8 +3933,13 @@ class WebSocketStreamProcessor {
                         # the handler sent a message after the end of the connection: by the client, whose close
                         # frame is read next, and answered, or by the server, which waits for the client's
                         if (ex.err != "WEBSOCKET-CLOSING-ERROR"
-                                || !(ctx.isWebSocketPeerEnded() || wsc.isStreamClosing())) {
-                            rethrow;
+                                || !(ctx.isWebSocketPeerEnded() || wsc.isClosing() || wsc.isStreamClosing())) {
+                            if (ex.err == "OBJECT-ALREADY-DELETED" && isTargetDeleted()) {
+                                rethrow;
+                            }
+                            failMessage(ctx, ex);
+                            # the client's close frame is processed when it comes; the messages before it are discarded
+                            continue;
                         }
                         logDebug("H2/H3 WebSocket message not sent, as the connection is ending: %s",
                             log_get_masked_exception_desc(ex));
@@ -3839,7 +3952,65 @@ class WebSocketStreamProcessor {
             }
             # also if the error cannot be logged, as in a cancelled thread; process_mutex is held here
             on_exit markClosedOnce();
-            logError("H2/H3 WebSocket stream error: %s", log_get_masked_exception_summary(ex));
+            if (!message_failed) {
+                failMessage(ctx, ex);
+            } else if (!endsThread(ex)) {
+                # the exception that failed the connection was logged; this one follows it
+                logError("H2/H3 WebSocket error after the connection failed: %s: %s", get_ex_pos(ex),
+                    log_get_masked_exception_code(ex));
+            }
+        }
+    }
+
+    #! Returns True if the exception ends the work of the thread: a cancellation, or the limit of a sandbox
+    private:internal static bool endsThread(hash<ExceptionInfo> ex) {
+        return ex.err == "THREAD-CANCELLED" || ex.err == "PROGRAM-INTERRUPTED" || ex.err == "SANDBOX-TIMEOUT"
+            || ex.err == "SANDBOX-MEMORY-LIMIT";
+    }
+
+    #! Fails the connection for an exception of the code that processes a message; @ref process_mutex must be held
+    /** The server's close frame has the code 1011 (@ref WebSocketUtil::WSCC_InternalServerError
+        "WSCC_InternalServerError", RFC 6455 section 7.4.1) and no text of the exception.  The messages that wait are
+        not processed, as after any other close; if the client's close frame is among them, the server's is the answer
+        to it, and the stream ends (qore#10424).
+    */
+    private:internal failMessage(AsyncSocketIo::AbstractStreamContext ctx, hash<ExceptionInfo> ex) {
+        message_failed = True;
+        # an error of the close, if there is one
+        *hash<ExceptionInfo> close_err;
+        # the close frame is sent also in a thread that was cancelled
+        defer_thread_cancel(sub () {
+            # first: the connection's close code is the client's if the client closed it
+            bool peer_closed = recordReceivedClose();
+            close_err = startFailureClose();
+            if (peer_closed) {
+                endStream(ctx);
+                markClosedOnce();
+            }
+        });
+        # without its description, which can have data of the application
+        logError("H2/H3 WebSocket connection failed: a message could not be processed: %s: %s", get_ex_pos(ex),
+            log_get_masked_exception_code(ex));
+        if (close_err) {
+            logError("H2/H3 WebSocket connection failure error: %s", log_get_masked_exception_summary(close_err));
+        }
+    }
+
+    #! Starts the close of the connection with the code 1011; ends the stream if that is not possible
+    /** Called with the cancellation of the thread deferred, so the error is not logged here: the log method is user code,
+        which runs in the deferral only if the stream refuses the close frame
+
+        @return the error, if there is one
+    */
+    private:internal *hash<ExceptionInfo> startFailureClose() {
+        if (!wsc) {
+            return;
+        }
+        try {
+            wsc.startStreamCloseNow(WSCC_InternalServerError, MessageFailedReason);
+        } catch (hash<ExceptionInfo> ex) {
+            markClosedOnce();
+            return ex;
         }
     }
 
@@ -3860,6 +4031,9 @@ class WebSocketStreamProcessor {
             if (ex.err == "OBJECT-ALREADY-DELETED" && isTargetDeleted()) {
                 return False;
             }
+            if (endsThread(ex)) {
+                rethrow;
+            }
             logError("H2/H3 WebSocket gotRawMessage() error: %s", log_get_masked_exception_string(ex));
         }
         return True;
@@ -3871,27 +4045,30 @@ class WebSocketStreamProcessor {
         the client ended the connection, or times out and drops the client: the client's close frame, which tells why,
         may have arrived meanwhile, and its code is the connection's close code (issue #5861).  The data frames before
         it are discarded, as the stream is closed.
+
+        @return True if there was a close frame, or the error of one that is not valid
     */
-    private recordReceivedClose() {
+    private bool recordReceivedClose() {
         # no exception is raised: the end of the stream would not be complete, and a stop would wait for it for good
         try {
             *AsyncSocketIo::AbstractStreamContext ctx = getContext();
             if (!ctx) {
-                return;
+                return False;
             }
             while (*hash<auto> frame = ctx.readFrame()) {
                 if (frame.type == "close") {
                     wsc.setCloseInfo(frame.code ?? WSCC_NoStatusRcvd, frame.reason);
-                    return;
+                    return True;
                 }
                 if (frame.type == "error") {
                     wsc.setCloseInfo(frame.code ?? WSCC_ProtocolError, frame.reason);
-                    return;
+                    return True;
                 }
             }
         } catch (hash<ExceptionInfo> ex) {
             logDebug("H2/H3 WebSocket close frame not read: %s", log_get_masked_exception_summary(ex));
         }
+        return False;
     }
 
     #! Immediately marks the stream closed and unblocks the handler thread
@@ -4125,6 +4302,15 @@ class WebSocketStreamProcessor {
     */
     private handleHeartbeatTimer(int generation, reference<bool> entered) {
         entered = True;
+        # the sandbox of the handler was interrupted: no timer would look after the stream any more, so it ends
+        on_error if (endsThread($1)) {
+            defer_thread_cancel(sub () {
+                if (!isClosed() && !isCloseSent()) {
+                    startFailureClose();
+                }
+                markClosedOnce();
+            });
+        }
         bool send_ping = False;
         bool close_idle = False;
         bool close_dead = False;
@@ -4464,6 +4650,7 @@ public class WebSocketHandler inherits HttpServer::AbstractHttpSocketHandler, Lo
             "max_message_size",
             "asyncapi",
             "asyncapi_channel",
+            "asyncapi_perspective",
             "validator",
             "max_queue_size",
             "max_queue_bytes",
@@ -4591,6 +4778,11 @@ public class WebSocketHandler inherits HttpServer::AbstractHttpSocketHandler, Lo
         /** @since WebSocketHandler 2.8
         */
         *string asyncapi_channel;
+
+        #! Optional explicit AsyncAPI perspective assigned to new connections
+        /** @since WebSocketHandler 2.26
+        */
+        *enum<AsyncApi::AsyncApiPerspective> asyncapi_perspective;
     }
 
     private:internal {
@@ -4675,6 +4867,9 @@ public class WebSocketHandler inherits HttpServer::AbstractHttpSocketHandler, Lo
           validation on all new connections; this takes precedence over \c asyncapi (since WebSocketHandler 2.8)
         - \c asyncapi_channel: the AsyncAPI channel name to use with \c asyncapi or \c validator; required when
           either validation option is configured (since WebSocketHandler 2.8)
+        - \c asyncapi_perspective: optional AsyncAPI perspective (\c "client" or \c "server", see
+          @ref asyncapi_perspective); overrides the document's \c x-qore-perspective mark when set (since
+          WebSocketHandler 2.26)
 
         @throw WEBSOCKETHANDLER-OPTION-ERROR unknown or invalid option
     */
@@ -4849,6 +5044,11 @@ public class WebSocketHandler inherits HttpServer::AbstractHttpSocketHandler, Lo
                     asyncapi_channel = h.value;
                     break;
                 }
+                case "asyncapi_perspective": {
+                    asyncapi_perspective = AsyncApi::AsyncApi3Schema::parsePerspective(h.value,
+                        "WEBSOCKETHANDLER-OPTION-ERROR", h.key);
+                    break;
+                }
                 default:
                     throw "WEBSOCKETHANDLER-OPTION-ERROR", sprintf("Option %s is unknown; known options: %y",
                         DataProvider::AbstractDataProvider::getErrorName(h.key), Options);
@@ -4863,6 +5063,10 @@ public class WebSocketHandler inherits HttpServer::AbstractHttpSocketHandler, Lo
         }
         if (!asyncapi_validator && asyncapi_channel) {
             throw "WEBSOCKETHANDLER-OPTION-ERROR", "Option \"asyncapi_channel\" requires \"asyncapi\" or "
+                "\"validator\"";
+        }
+        if (!asyncapi_validator && exists asyncapi_perspective) {
+            throw "WEBSOCKETHANDLER-OPTION-ERROR", "Option \"asyncapi_perspective\" requires \"asyncapi\" or "
                 "\"validator\"";
         }
     }
@@ -4921,7 +5125,9 @@ public class WebSocketHandler inherits HttpServer::AbstractHttpSocketHandler, Lo
         The default implementation does nothing.
 
         An exception thrown here is logged and the message is not delivered to the connection; the connection is not
-        closed.  A subclass that must refuse the connection can call @ref WebSocketConnection::stop() "conn.stop()"
+        closed, unless the thread was cancelled, the sandbox was interrupted or a sandbox limit was exceeded: the
+        client gets the code @ref WebSocketUtil::WSCC_InternalServerError "WSCC_InternalServerError" (1011) then.  A
+        subclass that must refuse the connection can call @ref WebSocketConnection::stop() "conn.stop()"
         (or @ref WebSocketConnection::forceStop() "conn.forceStop()") and then throw; closing the connection alone
         does not stop the current message from being delivered.
 
@@ -6573,7 +6779,7 @@ handler.setCloseTimeout(2s);
         WebSocketConnection rv = getConnectionImpl(cx, hdr, cid);
 
         if (asyncapi_validator && asyncapi_channel && !rv.getAsyncApiValidator()) {
-            rv.setAsyncApiValidator(asyncapi_validator, asyncapi_channel);
+            rv.setAsyncApiValidator(asyncapi_validator, asyncapi_channel, asyncapi_perspective);
         }
 
         # add connection object to hash

@@ -7586,7 +7586,7 @@ if (provider.supportsRequestObservation()) {
         @note The result must be compared with @ref True or tested with \c exists before it is negated: @ref nothing is
         false for the operators of %Qore, so <tt>!evalGenericCondition(...)</tt> takes unknown for false.
 
-        @since %DataProvider 3.69
+        @since %DataProvider 3.71
     */
     static *bool evalGenericCondition(hash<auto> rec, auto cond, *hash<auto> template_context) {
         return AbstractDataProvider::evalConditionPart(rec, cond,
@@ -7611,7 +7611,7 @@ if (provider.supportsRequestObservation()) {
 
         @throw INVALID-OPERATION an operator is not known
 
-        @since %DataProvider 3.69
+        @since %DataProvider 3.71
     */
     static auto evalGenericConditionOperand(hash<auto> rec, auto val, *hash<auto> template_context) {
         return dp_eval_in_condition(rec, val, (template_context ?? {}) + {DpConditionKey: DpConditionRecord});
@@ -8737,7 +8737,7 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
         @throw INVALID-FIELD \a closed is @ref True and the expression reads a field that is not in \a fields
 
         @since DataProvider 3.9; DataProvider 3.18 arguments that must be written as literals; %DataProvider 3.51 the
-        limit for the levels; %DataProvider 3.69 the \a closed parameter
+        limit for the levels; %DataProvider 3.71 the \a closed parameter
     */
     static verifyGenericExpression(hash<DataProviderExpression> exp, *hash<string, AbstractDataField> fields,
             bool closed = False) {
@@ -8759,7 +8759,7 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
 
         @return the name of the first such field, or @ref nothing "NOTHING" if there is none
 
-        @since %DataProvider 3.69
+        @since %DataProvider 3.71
     */
     static *string getUnknownField(hash<DataProviderExpression> exp, hash<string, AbstractDataField> fields,
             *code<bool (list<string>)> accepted) {
@@ -9704,12 +9704,22 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
                 } else if (arg.hasKey("op") && AbstractDataProvider::isOperatorHash(arg)) {
                     # an "or" operator of a provider can have a list of hash conditions, as soql_wop_or() returns
                     if (AbstractDataProvider::getOperatorName(arg.op) == DP_OP_OR && arg."arg".typeCode() == NT_LIST) {
-                        map AbstractDataProvider::checkMutationConditionIntern(rec, $1), arg."arg",
-                            $1.typeCode() == NT_HASH && !($1 instanceof hash<DataProviderExpression>);
+                        map AbstractDataProvider::checkMutationOrElement(rec, $1, check_exp), arg."arg";
+                    } else {
+                        AbstractDataProvider::checkMutationExpressionArg(rec, arg."arg", check_exp);
                     }
-                    AbstractDataProvider::checkMutationExpressionArg(rec, arg."arg", check_exp);
                 }
         }
+    }
+
+    #! Checks an element of the list of an "or" operator, whose arguments are read once
+    private static checkMutationOrElement(hash<string, AbstractDataField> rec, auto elem, *code check_exp) {
+        if (elem.typeCode() == NT_HASH && !(elem instanceof hash<DataProviderExpression>)) {
+            # an operator is also a hash with the keys "op" and "arg", which can be fields of the record
+            AbstractDataProvider::checkMutationConditionIntern(rec, elem,
+                elem.hasKey("op") && AbstractDataProvider::isOperatorHash(elem));
+        }
+        AbstractDataProvider::checkMutationExpressionArg(rec, elem, check_exp);
     }
 
     #! Returns an argument of a condition with the argument of each "value" expression, which only returns it, instead
@@ -9755,7 +9765,12 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
     }
 
     #! Checks a hash condition or a hash condition in an operator
-    private static checkMutationConditionIntern(hash<string, AbstractDataField> rec, hash<auto> where_cond) {
+    /** @param rec the record type
+        @param where_cond the hash condition
+        @param is_op @ref True if the hash is also an operator; the caller then checks its argument
+    */
+    private static checkMutationConditionIntern(hash<string, AbstractDataField> rec, hash<auto> where_cond,
+            bool is_op = False) {
         foreach hash<auto> i in (where_cond.pairIterator()) {
             *AbstractDataField field = rec{i.key};
             if (!field && rec) {
@@ -9768,7 +9783,9 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
             AbstractDataProvider::checkMutationConditionValue(i.key, field,
                 AbstractDataProvider::getConditionArg(i.value));
             # the arguments of an operator can be conditions or expressions with fields of their own
-            AbstractDataProvider::checkMutationExpressionArg(rec, i.value);
+            if (!is_op || i.key != "arg") {
+                AbstractDataProvider::checkMutationExpressionArg(rec, i.value);
+            }
         }
     }
 
@@ -9927,7 +9944,7 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
         @return the result of searchAcceptsForeignField() for the first key; a data provider whose service reads a path
         of more than one key as a field of a related object returns @ref True for it
 
-        @since %DataProvider 3.69
+        @since %DataProvider 3.71
     */
     bool searchAcceptsForeignPath(list<string> path) {
         return searchAcceptsForeignField(path[0]);

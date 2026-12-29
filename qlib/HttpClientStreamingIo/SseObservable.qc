@@ -1351,6 +1351,48 @@ public class SseObservable inherits DataProvider::DelayedObservable {
         return idle_read_asked;
     }
 
+    #! Ends the stream if nothing was received within the idle time; called when the queue has no event
+    /** The stream also counts an event that is still arriving in chunks as activity (qore#10188), and data that its
+        connection has not read yet (qore#10349).
+
+        @param id the number of the start of the stream
+        @param own_stream the stream of this start
+        @param own_notifier the notifier of the poll operation of this start
+
+        @return True if the stream has ended, and the end was reported
+    */
+    private:internal bool endIfIdle(int id, *HttpClientIo::HttpClientStreamHandle own_stream,
+            *EventNotifier own_notifier) {
+        if (idle_timeout_ms <= 0 || last_event_us <= 0
+            || (clock_get_monotonic_us() - last_event_us) / 1000 < idle_timeout_ms) {
+            idle_read_asked = False;
+            return False;
+        }
+        int idle_us = idle_timeout_ms * 1000;
+        if (!own_stream || own_stream.isIdle(last_event_us, idle_us)) {
+            # through notifyClosed() so the @ref closed guard is set;
+            # a direct notifyObservers() call here would leave the
+            # guard clear and let a later teardown deliver a second
+            # EVENT_SSE_CLOSED for the same stream
+            notifyClosed({"reason": "idle-timeout"}, id);
+            return True;
+        }
+        # the connection may have been asked for one more read
+        bool asked = (clock_get_monotonic_us() - own_stream.getLastDataUs()) >= idle_us;
+        # the poll operation took the result of the check before this one, as it does not wait for this
+        # thread: it is told once that the next check follows soon
+        bool wake = asked && !idle_read_asked;
+        idle_read_asked = asked;
+        if (wake && own_notifier) {
+            try {
+                own_notifier.notify();
+            } catch () {
+                # the poll operation has ended, so there is no next check
+            }
+        }
+        return False;
+    }
+
     #! Delivers the queued SSE events; called by the delivery task
     /** Reads parsed SSE events from the Queue without blocking, optionally
         deserializes JSON, and notifies observers.
@@ -1444,38 +1486,9 @@ public class SseObservable inherits DataProvider::DelayedObservable {
             auto item = own_queue.tryGet();
             if (!exists item) {
                 # Nothing queued — check idle-timeout before returning to
-                # the notifier wait.  The stream also counts an event that is
-                # still arriving in chunks as activity (qore#10188), and data
-                # that its connection has not read yet (qore#10349).
-                if (idle_timeout_ms > 0 && last_event_us > 0
-                    && (clock_get_monotonic_us() - last_event_us) / 1000 >= idle_timeout_ms) {
-                    int idle_us = idle_timeout_ms * 1000;
-                    if (!own_stream || own_stream.isIdle(last_event_us, idle_us)) {
-                        # through notifyClosed() so the @ref closed guard is set;
-                        # a direct notifyObservers() call here would leave the
-                        # guard clear and let a later teardown deliver a second
-                        # EVENT_SSE_CLOSED for the same stream
-                        notifyClosed({"reason": "idle-timeout"}, id);
-                        terminate = True;
-                        return True;
-                    }
-                    # the connection may have been asked for one more read
-                    bool asked = (clock_get_monotonic_us() - own_stream.getLastDataUs()) >= idle_us;
-                    # the poll operation took the result of the check before this one, as it does not wait for this
-                    # thread: it is told once that the next check follows soon
-                    bool wake = asked && !idle_read_asked;
-                    idle_read_asked = asked;
-                    if (wake && own_notifier) {
-                        try {
-                            own_notifier.notify();
-                        } catch () {
-                            # the poll operation has ended, so there is no next check
-                        }
-                    }
-                } else {
-                    idle_read_asked = False;
-                }
-                return False;
+                # the notifier wait
+                terminate = endIfIdle(id, own_stream, own_notifier);
+                return terminate;
             }
 
             auto evt = item.value;
@@ -1643,7 +1656,7 @@ public class SseObservable inherits DataProvider::DelayedObservable {
     private validateIncomingEvent(hash<auto> event) {
         if (asyncapi_validator && asyncapi_channel) {
             auto payload = exists event.data ? event.data : NOTHING;
-            asyncapi_validator.validateIncomingMessage(asyncapi_channel, \payload, getAsyncApiHeaders(event));
+            asyncapi_validator.validateClientIncomingMessage(asyncapi_channel, \payload, getAsyncApiHeaders(event));
             if (exists event.data) {
                 event.data = payload;
             }

@@ -60,6 +60,7 @@ class LoopbackRedisServer {
 
     stop() {
         stop_flag = True;
+        releaseSlowReply();
         try {
             listener.close();
         } catch () {
@@ -109,10 +110,9 @@ class LoopbackRedisServer {
                 }
                 if (data.find("slow_key") >= 0 || data.find("STREAMS\r\n$5\r\nBLOCK") >= 0) {
                     slow_req_seen.push(True);
-                    try {
-                        release_slow.get(500ms);
-                    } catch () {
-                    }
+                    # A delayed reader must never see the stale reply before the test releases it.
+                    # On the hang guard, close the connection without sending anything.
+                    release_slow.get(60s);
                     try {
                         s.send("$11\r\nstale_value\r\n");
                     } catch () {
@@ -122,20 +122,20 @@ class LoopbackRedisServer {
                 } else if (data.find("ERR_CMD") >= 0) {
                     s.send("-ERR simulated error\r\n");
                 } else if (data.find("BLPOP") >= 0 || data.find("BRPOP") >= 0) {
-                    usleep(200ms);
+                    usleep(110ms);
                     s.send("*2\r\n$6\r\nmylist\r\n$5\r\nitem1\r\n");
                 } else if (data.find("XREADGROUP") >= 0) {
                     int pos = 0;
                     while ((pos = data.find("XREADGROUP", pos)) >= 0) {
-                        usleep(200ms);
+                        usleep(110ms);
                         s.send("*1\r\n$2\r\nok\r\n");
                         pos += 10;
                     }
                 } else if (data.find("XREAD") >= 0) {
-                    usleep(200ms);
+                    usleep(110ms);
                     s.send("*1\r\n$2\r\nok\r\n");
                 } else if (data.find("WAIT") >= 0) {
-                    usleep(200ms);
+                    usleep(110ms);
                     s.send(":1\r\n");
                 } else if (data.find("PING") >= 0) {
                     s.send("+PONG\r\n");
@@ -273,13 +273,13 @@ class RedisClientTimeoutTest inherits QUnit::Test {
         });
         on_exit client.disconnect();
 
-        # Finite blocking wait (1s + 80ms > 200ms server delay)
+        # Finite blocking wait (1s + 80ms > 110ms server delay)
         assertEq(("mylist", "item1"), client.command("BLPOP", "mylist", 1),
             "BLPOP with finite timeout succeeds past io_timeout");
         # Indefinite blocking wait (0 -> no read timeout limit)
         assertEq(("mylist", "item1"), client.command("BRPOP", "mylist", 0),
             "BRPOP with 0 timeout succeeds past io_timeout");
-        # XREAD with finite BLOCK (500ms + 80ms > 200ms)
+        # XREAD with finite BLOCK (500ms + 80ms > 110ms)
         assertEq(("ok",), client.command("XREAD", "BLOCK", 500, "STREAMS", "s1", "0-0"),
             "XREAD BLOCK 500 succeeds past io_timeout");
         # XREAD with infinite BLOCK 0

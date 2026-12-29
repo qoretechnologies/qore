@@ -103,15 +103,22 @@ public class FixedLengthBase {
         if (value =~ /^\s*$/) {
             return True;
         }
+        # with a number format, only the thousands separator is removed from an integer: a value with the decimal
+        # separator is not an integer (parse_int() would ignore the decimals)
+        string num = !fmt
+            ? value
+            : (type == "int" ? replace(value, fmt[0], "") : FixedLengthBase::removeNumberSeparators(value, fmt));
+        # spaces around the number are no separators, also if the format has a space for the thousands
+        if (num.size() != value.size() && num != trim(value) && !DataProvider::isFormattedNumber(value, fmt)) {
+            return False;
+        }
         switch (type) {
             case "int":
-                # with a number format, only the thousands separator is removed: a value with the decimal separator is
-                # not an integer (parse_int() would ignore the decimals)
-                return fmt ? is_int(replace(value, fmt[0], ""), True) : is_int(value);
+                return fmt ? is_int(num, True) : is_int(num);
             case "float":
-                return is_float(fmt ? FixedLengthBase::removeNumberSeparators(value, fmt) : value);
+                return is_float(num);
             case "number":
-                return is_number(fmt ? FixedLengthBase::removeNumberSeparators(value, fmt) : value);
+                return is_number(num);
         }
         return True;
     }

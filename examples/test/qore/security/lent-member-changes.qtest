@@ -22,6 +22,8 @@ public class Lent inherits Serializable {
         auto a = {"k": {"n": 1, "t": "x"}, "l": (1, "2")};
         hash<auto> h = {"x": 1, "sub": {"y": 1, "t": "x"}};
         list<auto> l = (3, "1", 2);
+        # an iterator that is stored here is read, and its values are
+        list<hash<auto>> lh = ();
         auto o;
         int i = 5;
         string s = "abc";
@@ -392,6 +394,9 @@ const WeakForms = (
     "foreach auto e in (\\o.l) { s = {'e': e, 't': 'x', 'n': 1}; w := s; w.q = new Mutex(); }",
     "o.h = s; w := s.sub; w.y = new Mutex()", "reference<auto> r = \\o.h.sub; w := r; w.y = new Mutex()",
     "o.h = s; x = o.h.sub; s = {'v': x, 't': 'x'}; w := s.v; w.y = new Mutex()",
+    "w := s.sub; o.lh = new ListIterator((s,)); w.y = new Mutex()",
+    "w := s.sub; o += {'lh': new ListIterator((s,))}; w.y = new Mutex()",
+    "w := s; o += {'lh': new ListIterator((s,))}; w.x = new Mutex()",
 );
 
 #! changes through weak references that members of the lent object hold

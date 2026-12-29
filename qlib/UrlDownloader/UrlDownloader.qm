@@ -33,7 +33,7 @@
 %requires FileLocationHandler
 
 module UrlDownloader {
-    version = "1.7";
+    version = "1.8";
     desc = "user module for downloading URLs to files with progress reporting";
     author = "David Nichols <david@qore.org>";
     url = "https://qore.org";
@@ -109,6 +109,14 @@ module UrlDownloader {
     another origin is verified with the trust options only (the CA certificates and the trust store), without the
     verification opt-out, the pinned certificate and the client certificate (qore#9124).
 
+    The verification and trust options apply to \c ftps URLs as well, for the control connection and the data
+    connections (qore#10268), with these differences:
+    - the CA certificates come from one place: a file (\c ca_file or \c ssl_ca_file), a directory (\c ca_path or
+      \c ssl_ca_path) or \c ssl_trust_store; a download with more than one of them raises \c DOWNLOAD-ERROR
+    - they are read when the download starts; if they cannot be read, the download raises \c DOWNLOAD-ERROR
+    - a certificate cannot be pinned: a download with \c ssl_pinned_cert raises \c DOWNLOAD-ERROR
+    - no client certificate is sent
+
     @section urldownloaderusage Usage
 
     @code{.py}
@@ -127,6 +135,12 @@ try {
     @endcode
 
     @section urldownloader_relnotes Release Notes
+
+    @subsection urldownloader_v1_8 UrlDownloader v1.8
+    - security behaviour change: the verification and trust options (\c verify, \c ca_file, \c ca_path and the
+      standard TLS client options) apply to \c ftps URLs, which had only the process-wide TLS verification mode;
+      \c ssl_pinned_cert is refused for them (see @ref urldownloadertls;
+      <a href="https://github.com/qoretechnologies/qore/issues/10268">issue 10268</a>)
 
     @subsection urldownloader_v1_6 UrlDownloader v1.6
     - the name of a directory connection with a path, such as <tt>reports/2026-08.csv</tt>, is read as the

@@ -31,7 +31,7 @@
 # enable all warnings
 
 # supports using the DataProvider module
-%requires(reexport) DataProvider >= 3.69
+%requires(reexport) DataProvider >= 3.71
 
 # supports using the SqlUtil module
 %requires(reexport) SqlUtil >= 3.30

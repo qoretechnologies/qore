@@ -66,10 +66,15 @@ private PipeInputStream::constructor() {
         return 0;
     }
     SimpleRefHolder<BinaryNode> result(new BinaryNode);
-    result->preallocate(limit);
+    if (result->preallocate(limit, xsink)) {
+        return QoreValue();
+    }
     int64 count = is->read(const_cast<void*>(result->getPtr()), limit, xsink);
+    if (*xsink || count <= 0) {
+        return QoreValue();
+    }
     result->setSize(count);
-    return count ? result.release() : 0;
+    return result.release();
 }
 
 //! Peeks the next byte available from the input stream; returns -1 if no more data available

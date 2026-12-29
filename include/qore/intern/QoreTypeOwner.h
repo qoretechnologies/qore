@@ -896,6 +896,8 @@ struct QoreTypeRetirementInfo {
     size_t tombstone_classes = 0;
     size_t tombstone_hashdecls = 0;
     size_t tombstone_enums = 0;
+    //! the number of times that a declaration was written to a fingerprint, which finds the tombstone of a declaration
+    size_t fingerprinted_declarations = 0;
     //! true if the next scan examines the retired declarations and the groups of survivors
     //! (qore_type_retirement_pending) (qore#8923)
     bool retirement_pending = false;
@@ -1088,8 +1090,8 @@ DLLLOCAL const QoreEnumDecl* qore_enum_tombstone(const QoreEnumDecl* ed);
 DLLLOCAL const QoreTypeInfo* qore_type_tombstone(const QoreTypeInfo* ti, bool& ok);
 //! Returns true if the declaration is a tombstone
 DLLLOCAL bool qore_is_type_tombstone(const void* decl);
-//! Returns the numbers of tombstones made
-DLLLOCAL void qore_type_tombstone_counts(size_t& classes, size_t& hashdecls, size_t& enums);
+//! Returns the numbers of tombstones made and of the declarations written to fingerprints to find them
+DLLLOCAL void qore_type_tombstone_counts(size_t& classes, size_t& hashdecls, size_t& enums, size_t& written);
 //! Frees the tombstones at library cleanup
 DLLLOCAL void qore_free_type_tombstones();
 //! Makes the tombstone of a declaration whose types a derived type names, while it is alive (QoreTypeOwnerBatch)

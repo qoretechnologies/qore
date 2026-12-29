@@ -73,6 +73,9 @@
       - a connection scheme that a scheme loader returns is checked and marked as registered when it is cached (see
         @ref connectionprovider_3_15 "ConnectionProvider 3.15"; <a
         href="https://github.com/qoretechnologies/qore/issues/6948">issue 6948</a>)
+      - @ref ConnectionProvider::FtpConnection "FtpConnection" has the \c max_response_body_size option (see
+        @ref connectionprovider_3_36 "ConnectionProvider 3.36";
+        <a href="https://github.com/qoretechnologies/qore/issues/10296">issue 10296</a>)
       - @ref ConnectionProvider::FtpConnection "FtpConnection" now enforces \c timeout and drops ignored HTTP-only
         options with a warning on stored connections (see @ref connectionprovider_3_16 "ConnectionProvider 3.16" and
         @ref porting_3_0_ftp_smtp_options "FTP and SMTP Connections Drop Ignored HTTP-Only Options"; <a
@@ -224,6 +227,9 @@
         @ref dataprovider_v3_21 "DataProvider v3.21", @ref dataprovider_v3_20 "DataProvider v3.20", @ref dataprovider_v3_19 "DataProvider v3.19", @ref dataprovider_v3_18 "DataProvider v3.18", @ref dataprovider_v3_17 "DataProvider v3.17", @ref dataprovider_v3_16 "DataProvider v3.16",
         @ref dataprovider_v3_15 "DataProvider v3.15", @ref dataprovider_v3_14 "DataProvider v3.14", @ref dataprovider_v3_13 "DataProvider v3.13" and @ref dataprovider_v3_12 "DataProvider v3.12" for all changes
     - @ref filelocationhandlerintro "FileLocationHandler" module
+      - \c ftp(s):// and \c sftp:// locations have the \c max_response_body_size option, and \c conn:// locations take
+        the limit of the connection (see @ref filelocationhandler_v3_24 "FileLocationHandler v3.24";
+        <a href="https://github.com/qoretechnologies/qore/issues/10295">issue 10295</a>)
       - write providers can bind and check a destination without opening it (see
         @ref filelocationhandler_v3_6 "FileLocationHandler v3.6")
       - one reading of the URL gives the origin, the path and the user information of an HTTP or REST location (see
@@ -360,6 +366,9 @@
       - see @ref asyncsocketio_3_2 "AsyncSocketIo 3.2", @ref asyncsocketio_3_1 "AsyncSocketIo 3.1" and
         @ref asyncsocketio_3_0 "AsyncSocketIo 3.0" for all changes
     - @ref ftpclientdataproviderintro "FtpClientDataProvider" module
+      - the \c max_response_body_size option limits the files that \c get-file returns (see
+        @ref ftpclientdataprovider_v2_4 "FtpClientDataProvider v2.4";
+        <a href="https://github.com/qoretechnologies/qore/issues/10296">issue 10296</a>)
       - the \c get-file request takes the \c encoding_errors field for text (see @ref encoding_errors)
         (<a href="https://github.com/qoretechnologies/qore/issues/6604">issue 6604</a>)
       - \c stat and \c delete read file sizes with @ref Qore::FtpClient::size() "FtpClient::size()" (\c TYPE \c I
@@ -370,6 +379,9 @@
         <a href="https://github.com/qoretechnologies/qore/issues/9760">issue 9760</a>)
       - see @ref ftpclientdataprovider_v2_1 "FtpClientDataProvider v2.1" for all other changes
     - @ref ftppollerintro "FtpPoller" module
+      - the \c max_response_body_size option leaves larger files on the server and logs an error for each (see
+        @ref ftppollerv2_12 "FtpPoller 2.12";
+        <a href="https://github.com/qoretechnologies/qore/issues/10296">issue 10296</a>)
       - @ref FtpPoller::FtpPoller::stop() "stop()" and @ref FtpPoller::FtpPoller::waitStop() "waitStop()"
         report a polling thread that the starter discarded without running
       - a host that can hold credentials is masked in the URL of the log messages (see
@@ -1078,6 +1090,8 @@
     - @ref fixedlengthutilintro "FixedLengthUtil" module
       - the read provider reopens its input file for each search (see @ref fixedlengthutil_v1_9 "FixedLengthUtil 1.9")
       - the write provider opens its output with the first record (see @ref fixedlengthutil_v1_8 "FixedLengthUtil 1.8")
+      - the readers refuse an \c "int" value out of range (see @ref fixedlengthutil_v1_10 "FixedLengthUtil 1.10")
+      - the writers write numbers with all their digits (see @ref fixedlengthutil_v1_10 "FixedLengthUtil 1.10")
       - fixed the writers, which refused a record that is a typed hash (@ref hashdecl "hashdecl") without a field of the
         specification (see @ref fixedlengthutil_v1_9_1 "FixedLengthUtil 1.9.1";
         <a href="https://github.com/qoretechnologies/qore/issues/10245">issue 10245</a>)

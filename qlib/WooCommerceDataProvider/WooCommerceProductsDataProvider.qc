@@ -48,6 +48,12 @@ public class WooCommerceProductsDataProvider inherits WooCommerceDataProviderBas
 
         #! Search options
         const SearchOptions = {
+            "id": <DataProviderOptionInfo>{
+                "display_name": "Product ID",
+                "short_desc": "The product ID",
+                "type": AbstractDataProviderType::get(IntType),
+                "desc": "The unique identifier of the product to retrieve; other filters are not used with it",
+            },
             "status": <DataProviderOptionInfo>{
                 "display_name": "Status",
                 "short_desc": "Filter by product status",
@@ -255,6 +261,9 @@ public class WooCommerceProductsDataProvider inherits WooCommerceDataProviderBas
     #! Searches for products
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond,
             *hash<auto> search_options) {
+        if (search_options.hasKey("id")) {
+            return getRecordById("products", where_cond, search_options, recordType.getFields());
+        }
         hash<auto> params = {} + search_options;
         if (!params.per_page) {
             params.per_page = DefaultPageSize;

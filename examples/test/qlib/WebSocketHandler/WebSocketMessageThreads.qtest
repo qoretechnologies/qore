@@ -1163,6 +1163,8 @@ class WebSocketMessageThreadsTest inherits QUnit::Test {
     private restrictedTurnTest() {
         Queue held();
         Queue gate();
+        # the message is not held after a failure: the server waits for its thread
+        on_exit gate.push(True);
         restricted = getRestrictedProgram();
         AbstractHttpRequestHandler h = restricted.callFunction("get", held, gate);
         server.setHandler("restricted", "/restricted", NOTHING, h);
@@ -1276,6 +1278,8 @@ object sub get(Queue held, Queue gate) {
     private deletedProgramTest() {
         Queue held();
         Queue gate();
+        # the message is not held after a failure: the server waits for its thread
+        on_exit gate.push(True);
         Program p = getRestrictedProgram();
         # only the server has the handler, see stopServerWithoutProgram()
         server.setHandler("restricted", "/restricted", NOTHING, p.callFunction("get", held, gate));

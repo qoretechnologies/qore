@@ -657,15 +657,17 @@ class HttpWebSocketDrainerLifetimeTest inherits QUnit::Test {
         assertEq("failed", target.saves.get(), "the save of the drainer's dispatch context fails");
         assertEq(1, done.getCount(), "the operation has not ended");
         assertEq((), ctrl.getResults(), "no result is reported");
-        assertEq(("notified", "error WebSocket connection failed: its received frames could not be processed",
-            "notified"), log.get(), "the drainer drops the frames, which runs no user code, logs the failure of the "
+        assertEq(("notified", "notified",
+            "error WebSocket connection failed: its received frames could not be processed"), log.get(),
+            "the drainer drops the frames, which runs no user code, logs the failure of the "
             "connection and wakes it");
 
         # the drainer released its claim: a frame notification submits a drainer again, which runs
         op.onPollComplete();
         ctrl.sync(target);
-        assertEq(("notified", "error WebSocket connection failed: its received frames could not be processed",
-            "notified", "notified"), log.get(), "a later frame notification submits a drainer, which runs");
+        assertEq(("notified", "notified",
+            "error WebSocket connection failed: its received frames could not be processed", "notified"), log.get(),
+            "a later frame notification submits a drainer, which runs");
 
         # the I/O thread's part: the operation sends its close frame, which the client receives
         *hash<SocketPollInfo> info;
@@ -704,8 +706,9 @@ class HttpWebSocketDrainerLifetimeTest inherits QUnit::Test {
         assertEq(0, done_callback.size(), "the done callback runs once");
         assertEq((), ctrl.getEscaped(), "nothing escapes the drainers");
         op = NOTHING;
-        assertEq(("notified", "error WebSocket connection failed: its received frames could not be processed",
-            "notified", "notified", "operation destroyed"), log.get(), "no message is processed");
+        assertEq(("notified", "notified",
+            "error WebSocket connection failed: its received frames could not be processed",
+            "notified", "operation destroyed"), log.get(), "no message is processed");
     }
 
     #! A drainer whose dispatch context cannot be saved fails the live operation; the peer's close frame arrives once
@@ -836,15 +839,17 @@ class HttpWebSocketDrainerLifetimeTest inherits QUnit::Test {
         }
         op.onPollComplete();
         assertFalse(op.hasReceivedFrames(), "the received frame is dropped");
-        assertEq(("notified", "error WebSocket connection failed: its received frames could not be processed",
-            "notified"), log.get(), "no message is processed; the failure of the connection is logged, and the "
+        assertEq(("notified", "notified",
+            "error WebSocket connection failed: its received frames could not be processed"), log.get(),
+            "no message is processed; the failure of the connection is logged, and the "
             "connection is woken");
 
         # a later frame notification does not fail the connection again (once the close handshake has started, the
         # operation itself discards the peer's data frames)
         op.onPollComplete();
-        assertEq(("notified", "error WebSocket connection failed: its received frames could not be processed",
-            "notified"), log.get(), "the connection is failed once");
+        assertEq(("notified", "notified",
+            "error WebSocket connection failed: its received frames could not be processed"), log.get(),
+            "the connection is failed once");
 
         string reason;
         assertEq(1011, receiveServerClose(client, op, \reason), "the client receives the close code of the failure");
@@ -861,8 +866,9 @@ class HttpWebSocketDrainerLifetimeTest inherits QUnit::Test {
         }
         assertEq(0, done_callback.size(), "the done callback runs once");
         op = NOTHING;
-        assertEq(("notified", "error WebSocket connection failed: its received frames could not be processed",
-            "notified", "operation destroyed"), log.get(), "no message is processed");
+        assertEq(("notified", "notified",
+            "error WebSocket connection failed: its received frames could not be processed",
+            "operation destroyed"), log.get(), "no message is processed");
     }
 
     #! Once the completion context's controller is gone, the end of the operation drops the frames that remain
@@ -998,14 +1004,16 @@ class HttpWebSocketDrainerLifetimeTest inherits QUnit::Test {
             return;
         }
 
-        assertEq(("notified", "error WebSocket connection failed: its received frames could not be processed",
-            "notified"), log.get(), "no message is processed; the failure of the connection is logged, and the "
+        assertEq(("notified", "notified",
+            "error WebSocket connection failed: its received frames could not be processed"), log.get(),
+            "no message is processed; the failure of the connection is logged, and the "
             "connection is woken");
         assertEq(1, done.getCount(), "the operation has not ended");
         # a later frame notification does not fail the connection again
         op.onPollComplete();
-        assertEq(("notified", "error WebSocket connection failed: its received frames could not be processed",
-            "notified"), log.get(), "the connection is failed once");
+        assertEq(("notified", "notified",
+            "error WebSocket connection failed: its received frames could not be processed"), log.get(),
+            "the connection is failed once");
 
         string reason;
         assertEq(1011, receiveServerClose(client, op, \reason), "the client receives the close code of the failure");
@@ -1016,8 +1024,9 @@ class HttpWebSocketDrainerLifetimeTest inherits QUnit::Test {
         assertEq("done", done_callback.get(HangTimeout), "the done callback runs");
         assertEq(0, done_callback.size(), "the done callback runs once");
         op = NOTHING;
-        assertEq(("notified", "error WebSocket connection failed: its received frames could not be processed",
-            "notified", "operation destroyed"), log.get(), "no message is processed");
+        assertEq(("notified", "notified",
+            "error WebSocket connection failed: its received frames could not be processed",
+            "operation destroyed"), log.get(), "no message is processed");
     }
 
     #! The controller is live, but its handler pool is stopped and rejects the drainer: the frames are dropped instead
@@ -1049,13 +1058,15 @@ class HttpWebSocketDrainerLifetimeTest inherits QUnit::Test {
 
         op.onPollComplete();
         assertFalse(op.hasReceivedFrames(), "the received frame is dropped");
-        assertEq(("notified", "error WebSocket connection failed: its received frames could not be processed",
-            "notified"), log.get(), "no message is processed; the failure of the connection is logged, and the "
+        assertEq(("notified", "notified",
+            "error WebSocket connection failed: its received frames could not be processed"), log.get(),
+            "no message is processed; the failure of the connection is logged, and the "
             "connection is woken");
         # a later frame notification, whose drainer the pool rejects too, does not fail the connection again
         op.onPollComplete();
-        assertEq(("notified", "error WebSocket connection failed: its received frames could not be processed",
-            "notified"), log.get(), "the connection is failed once");
+        assertEq(("notified", "notified",
+            "error WebSocket connection failed: its received frames could not be processed"), log.get(),
+            "the connection is failed once");
 
         string reason;
         assertEq(1011, receiveServerClose(client, op, \reason), "the client receives the close code of the failure");
@@ -1067,8 +1078,9 @@ class HttpWebSocketDrainerLifetimeTest inherits QUnit::Test {
         assertEq((Uh + " " + State,), ctrl2.getResults(), "the result is reported to the controller once");
         assertEq(0, done_callback.size(), "the done callback runs once");
         op = NOTHING;
-        assertEq(("notified", "error WebSocket connection failed: its received frames could not be processed",
-            "notified", "operation destroyed"), log.get(), "no message is processed");
+        assertEq(("notified", "notified",
+            "error WebSocket connection failed: its received frames could not be processed",
+            "operation destroyed"), log.get(), "no message is processed");
     }
 
     #! The end of the operation processes a message that waits, whose code cancels the thread: the operation ends all
@@ -1179,13 +1191,15 @@ class HttpWebSocketDrainerLifetimeTest inherits QUnit::Test {
         op.onPollComplete();
         ctrl2.sync(target);
         assertEq("failed", target.saves.get(), "the save of the drainer's dispatch context fails");
-        assertEq(("notified", "error WebSocket connection failed: its received frames could not be processed",
-            "notified"), log.get(), "the drainer fails the connection");
+        assertEq(("notified", "notified",
+            "error WebSocket connection failed: its received frames could not be processed"), log.get(),
+            "the drainer fails the connection");
 
         delete ctrl2;
         op.onPollComplete();
-        assertEq(("notified", "error WebSocket connection failed: its received frames could not be processed",
-            "notified"), log.get(), "the connection is not failed again");
+        assertEq(("notified", "notified",
+            "error WebSocket connection failed: its received frames could not be processed"), log.get(),
+            "the connection is not failed again");
 
         string reason;
         assertEq(1011, receiveServerClose(client, op, \reason), "the client receives the close code of the failure");
@@ -1194,8 +1208,9 @@ class HttpWebSocketDrainerLifetimeTest inherits QUnit::Test {
         assertEq("done", done_callback.get(HangTimeout), "the done callback runs");
         assertEq(0, done_callback.size(), "the done callback runs once");
         op = NOTHING;
-        assertEq(("notified", "error WebSocket connection failed: its received frames could not be processed",
-            "notified", "operation destroyed"), log.get(), "no message is processed");
+        assertEq(("notified", "notified",
+            "error WebSocket connection failed: its received frames could not be processed",
+            "operation destroyed"), log.get(), "no message is processed");
     }
 
     #! Lets the operation read from the client until \a cond returns True

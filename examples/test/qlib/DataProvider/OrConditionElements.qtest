@@ -1,0 +1,214 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires DataProvider
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# The condition of an update or a delete is checked once for each element of the list of an "or" operator, and all values
+# in it are still checked: those of a condition, of an operator, of an expression, and of a list.  The tests count how
+# often the type of a field is asked for; they measure no time.
+
+%exec-class OrConditionElementsTest
+
+#! a field that counts how often its type is asked for
+class CountingField inherits QoreDataField {
+    public {
+        int count = 0;
+    }
+
+    constructor(string name, AbstractDataProviderType type) : QoreDataField(name, name, type) {
+    }
+
+    AbstractDataProviderType getType() {
+        ++count;
+        return QoreDataField::getType();
+    }
+}
+
+#! a provider whose check of a condition can be called alone
+class OrProvider inherits AbstractDataProvider {
+    public {
+        const ProviderInfo = <DataProviderInfo>{
+            "type": "OrProvider",
+            "supports_update": True,
+            "has_record": True,
+        };
+
+        hash<string, AbstractDataField> fields;
+    }
+
+    constructor() {
+        fields = {
+            "a": new CountingField("a", AbstractDataProviderTypeMap."int"),
+            "arg": new CountingField("arg", AbstractDataProviderTypeMap."int"),
+        };
+    }
+
+    string getName() {
+        return "or_provider";
+    }
+
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return ProviderInfo;
+    }
+
+    private *hash<string, AbstractDataField> getRecordTypeImpl(*hash<auto> search_options) {
+        return fields;
+    }
+
+    #! Checks a condition as an update does, and returns how often the type of the given field was asked for
+    int check(hash<auto> where_cond, string field = "a") {
+        CountingField f = cast<CountingField>(fields{field});
+        f.count = 0;
+        checkMutationCondition(where_cond);
+        return f.count;
+    }
+}
+
+class OrConditionElementsTest inherits QUnit::Test {
+    private {
+        OrProvider prov();
+
+        const EmptyDesc = "missing value for field \"?%s\"?.*empty or blank text";
+    }
+
+    constructor() : Test("OrConditionElementsTest", "1.0", \ARGV) {
+        addTestCase("each element is checked once", \onceTest());
+        addTestCase("other operators and expressions are checked once", \otherOperatorsTest());
+        addTestCase("empty text is found in each kind of element", \emptyTextTest());
+        addTestCase("the fields of a record with the names of an operator's keys", \operatorKeysTest());
+
+        set_return_value(main());
+    }
+
+    #! Returns "or" operators inside each other, with the given element in the innermost one
+    private hash<auto> getNested(int levels, auto elem) {
+        hash<auto> rv = {"op": DP_OP_OR, "arg": (elem,)};
+        for (int i = 1; i < levels; ++i) {
+            rv = {"op": DP_OP_OR, "arg": (rv,)};
+        }
+        return rv;
+    }
+
+    #! Returns an expression that compares the field "a" with the given value
+    private hash<DataProviderExpression> getEqual(auto value) {
+        return <DataProviderExpression>{
+            "exp": DP_SEARCH_OP_EQ,
+            "args": (<DataProviderFieldReference>{"field": "a"}, value),
+        };
+    }
+
+    onceTest() {
+        # one level is enough to know how often one value is checked
+        int once = prov.check({"x": getNested(1, {"a": 1})});
+        assertGt(0, once);
+        # not more than 12 levels: the number of visits is compared, no time
+        foreach int levels in (2, 3, 5, 12) {
+            assertEq(once, prov.check({"x": getNested(levels, {"a": 1})}), sprintf("%d levels", levels));
+            # the same with an operator between the "or" operators
+            hash<auto> cond = {"a": 1};
+            for (int i = 0; i < levels; ++i) {
+                cond = {"op": DP_SEARCH_OP_NOT, "arg": {"op": DP_OP_OR, "arg": (cond,)}};
+            }
+            assertEq(once, prov.check({"x": cond}), sprintf("%d levels with \"not\"", levels));
+            # the same with a field for each level
+            cond = {"a": 1};
+            for (int i = 0; i < levels; ++i) {
+                cond = {"y": {"op": DP_OP_OR, "arg": (cond,)}};
+            }
+            assertEq(once, prov.check(cond), sprintf("%d levels with fields", levels));
+        }
+        # each element of a longer list is checked once
+        assertEq(once * 4, prov.check({"x": {"op": DP_OP_OR, "arg": ({"a": 1}, {"a": 2}, getNested(2, {"a": 3}),
+            {"op": DP_OP_OR, "arg": ({"a": 4},)})}}));
+        # an expression in the list as well
+        int exp_once = prov.check({"x": getNested(1, getEqual(1))});
+        assertGt(0, exp_once);
+        assertEq(exp_once, prov.check({"x": getNested(5, getEqual(1))}));
+    }
+
+    otherOperatorsTest() {
+        # "not" on a field
+        int once = prov.check({"a": {"op": DP_SEARCH_OP_EQ, "arg": 1}});
+        assertGt(0, once);
+        foreach int levels in (1, 2, 5, 12) {
+            hash<auto> op = {"op": DP_SEARCH_OP_EQ, "arg": 1};
+            for (int i = 0; i < levels; ++i) {
+                op = {"op": DP_SEARCH_OP_NOT, "arg": op};
+            }
+            assertEq(once, prov.check({"a": op}), sprintf("%d \"not\" operators", levels));
+        }
+        # the list of a comparison, with a condition in it that has such a list too: each level adds the same number
+        list<int> counts = map prov.check(getInList($1)), (1, 2, 3, 4, 5);
+        int step = counts[1] - counts[0];
+        assertGt(0, step);
+        foreach int i in (1, 2, 3) {
+            assertEq(step, counts[i + 1] - counts[i], sprintf("lists of comparisons, %d levels", i + 2));
+        }
+        # typed expressions
+        int exp_once = prov.check({"x": getEqual(1)});
+        assertGt(0, exp_once);
+        foreach string name in (DP_OP_AND, DP_OP_OR, DP_SEARCH_OP_NOT) {
+            foreach int levels in (1, 2, 5, 12) {
+                hash<DataProviderExpression> exp = getEqual(1);
+                for (int i = 0; i < levels; ++i) {
+                    exp = <DataProviderExpression>{"exp": name, "args": (exp,)};
+                }
+                assertEq(exp_once, prov.check({"x": exp}), sprintf("%d %y expressions", levels, name));
+            }
+        }
+    }
+
+    #! Returns comparisons with a list inside each other, with a condition on the field "a" for each level
+    private hash<auto> getInList(int levels) {
+        hash<auto> rv = {"a": {"op": DP_SEARCH_OP_IN, "arg": (1, 2)}};
+        for (int i = 1; i < levels; ++i) {
+            rv = {"a": {"op": DP_SEARCH_OP_IN, "arg": (1, {"op": DP_OP_OR, "arg": (rv,)})}};
+        }
+        return rv;
+    }
+
+    emptyTextTest() {
+        hash<DataProviderExpression> exp = getEqual("");
+        hash<string, auto> elems = {
+            "a condition": {"a": ""},
+            "an operator in a condition": {"a": {"op": DP_SEARCH_OP_EQ, "arg": " "}},
+            "an \"or\" in a condition": {"z": {"op": DP_OP_OR, "arg": ({"a": ""},)}},
+            "an expression": exp,
+            "an expression in a condition": {"z": exp},
+            "an expression in an operator": {"op": DP_SEARCH_OP_NOT, "arg": exp},
+            "an \"or\" in an operator": {"op": DP_SEARCH_OP_NOT, "arg": {"op": DP_OP_OR, "arg": ({"a": ""},)}},
+            "an expression in a list": (exp,),
+            "an \"or\" in a list": ({"op": DP_OP_OR, "arg": ({"a": ""},)},),
+            "another key of an operator": {"op": DP_SEARCH_OP_EQ, "arg": 1, "z": {"op": DP_OP_OR, "arg": ({"a": ""},)}},
+        };
+        foreach hash<auto> i in (elems.pairIterator()) {
+            foreach int levels in (1, 2, 4) {
+                assertThrows("FIELD-VALUE-ERROR", sprintf(EmptyDesc, "a"), \prov.check(),
+                    {"x": getNested(levels, i.value)}, sprintf("%s, %d levels", i.key, levels));
+            }
+        }
+        # after an element without a fault
+        assertThrows("FIELD-VALUE-ERROR", sprintf(EmptyDesc, "a"), \prov.check(),
+            {"x": {"op": DP_OP_OR, "arg": ({"a": 1}, {"a": ""})}});
+        # and by an update
+        assertThrows("UPDATE-RECORDS-ERROR", "FIELD-VALUE-ERROR: " + sprintf(EmptyDesc, "a"), \prov.updateRecords(),
+            ({"a": 1}, {"x": getNested(3, {"a": ""})}));
+    }
+
+    operatorKeysTest() {
+        # an element with "op" and "arg" is an operator and can be a condition on a field "arg" too
+        assertThrows("FIELD-VALUE-ERROR", sprintf(EmptyDesc, "arg"), \prov.check(),
+            {"x": getNested(1, {"op": DP_SEARCH_OP_EQ, "arg": ""})});
+        assertGt(0, prov.check({"x": getNested(1, {"op": DP_SEARCH_OP_EQ, "arg": 1})}, "arg"));
+        # without "op" it is only a condition
+        assertThrows("FIELD-VALUE-ERROR", sprintf(EmptyDesc, "arg"), \prov.check(),
+            {"x": getNested(1, {"arg": ""})});
+    }
+}

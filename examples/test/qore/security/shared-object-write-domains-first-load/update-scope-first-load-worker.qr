@@ -1,0 +1,48 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-network
+
+string mod_dir = shift ARGV;
+Program loader(PO_NEW_STYLE | PO_NO_NETWORK);
+loader.parse(sprintf("
+%%modern
+%%prepend-module-path %y
+%%requires UpdateScopeFirstMod
+
+string sub run() {
+    UpdateScopeFirstMod::SharedBox box = UpdateScopeFirstMod::SharedBox::get();
+
+    # 1. Module method using updateSharedObject() must succeed even when this restricted script loaded it first
+    string mod_scope = 'OK';
+    try {
+        box.bumpInScope(5);
+    } catch (hash<ExceptionInfo> ex) {
+        mod_scope = ex.err;
+    }
+
+    # 2. Direct write from this restricted script must still be refused
+    string direct = 'OK';
+    try {
+        box.val = 99;
+    } catch (hash<ExceptionInfo> ex) {
+        direct = ex.err;
+    }
+
+    # 3. Restricted callback invoked inside the module's update scope must still be refused
+    string cb_write = 'OK';
+    try {
+        box.runWithCallback(sub () {
+            box.val = 88;
+        });
+    } catch (hash<ExceptionInfo> ex) {
+        cb_write = ex.err;
+    }
+
+    return sprintf('mod_scope=%%s direct=%%s cb_write=%%s val=%%d\n', mod_scope, direct, cb_write, box.val);
+}
+", mod_dir), "update-scope-first-load");
+
+printf("%s", loader.callFunction("run"));

@@ -60,7 +60,7 @@ public class QdpAppActionListTest inherits QUnit::Test {
     private static buildModuleDir(string mod_dir) {
         string qlib_dir = realpath(get_script_dir() + "/../../../../qlib");
         foreach string entry in ((
-            "AsyncSocketIo", "BulkSqlUtil", "ConnectionProvider", "CsvUtil", "DataProvider",
+            "AsyncSocketIo", "BulkSqlUtil", "CommandLineValues.qm", "ConnectionProvider", "CsvUtil", "DataProvider",
             "DatasourceProvider.qm", "DbDataProvider", "FileLocationHandler", "FtpClientIo",
             "HttpClientIo", "HttpServer.qm", "HttpServerAsyncIo", "HttpServerUtil.qm",
             "HttpUtil.qm", "Logger.qm", "Mapper.qm", "MapperUtil.qm", "Mime.qm",

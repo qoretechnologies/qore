@@ -27,6 +27,9 @@
     while closeAll() called by a user's thread returns only after them.  The controller has two callback workers.  A
     wait that the test does not expect ends only with the time limit of the drain, which is longer than the bound of
     every wait here.
+
+    A task of the controller that closes a manager does not wait for the steps of races that have not begun either: all
+    callback workers are held while it closes the manager.
 */
 
 %modern
@@ -310,6 +313,7 @@ class HttpClientCallbackWorkersCloseTest inherits QUnit::Test {
         addTestCase("a worker closes a manager while the step of a race watches it again", \heldStepTest());
         addTestCase("both workers close managers with races", \allWorkersTest());
         addTestCase("the last references are released on all workers at the same time", \lastReleaseTest());
+        addTestCase("a task closes a manager with a race while all workers are held", \taskTest());
         # before the dispatcher is created
         AsyncIoController::setMaxCallbackWorkers(Workers);
         set_return_value(main());
@@ -471,6 +475,42 @@ class HttpClientCallbackWorkersCloseTest inherits QUnit::Test {
         assertTrue(q.get(GuardMs) && q.get(GuardMs), "both workers closed their manager");
         assertEq(0, ended.waitForZero(GuardMs), "both managers are gone");
         assertTrue(onWorker(bool sub () { return True; }), "the workers are free for other callbacks");
+    }
+
+    taskTest() {
+        CloseDrainManager mgr = newManager();
+        checkHttp3(mgr);
+        CapturingLoggerAppender capture = captureLog(mgr);
+        assertEq("HTTPCLIENT-TIMEOUT", mgr.startBackgroundRace(url).err, "a race goes on in the background");
+        Counter held(Workers);
+        Counter go(1);
+        Counter left(Workers);
+        {
+            on_exit go.dec();
+            for (int i = 0; i < Workers; ++i) {
+                AsyncIoController::addTimerDelay(1ms, sub () {
+                    on_exit left.dec();
+                    held.dec();
+                    go.waitForZero(GuardMs * 2);
+                });
+            }
+            assertEq(0, held.waitForZero(GuardMs), "all workers are held");
+            assertEq(1, mgr.getInFlight(), "the watch of the race is counted");
+            Queue q();
+            AsyncIoController::submitTask(sub () {
+                try {
+                    mgr.closeAll();
+                    q.push(AsyncIoController::onTaskWorker() ? "task" : "other thread");
+                } catch (hash<ExceptionInfo> ex) {
+                    q.push(ex.err);
+                }
+            });
+            assertEq("task", q.get(GuardMs), "the task closed the manager");
+            assertEq(0, mgr.getInFlight(), "nothing is left in flight");
+            assertEq(0, mgr.countBackgroundRaces(), "the race has ended");
+        }
+        assertEq(0, left.waitForZero(GuardMs), "the workers are free");
+        assertEq(0, capture.countMessagesContaining(DrainTimeoutText), "no wait timed out");
     }
 
     private startRace(CloseDrainManager mgr) {

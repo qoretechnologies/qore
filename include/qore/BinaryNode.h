@@ -37,6 +37,9 @@
 
 #include <qore/AbstractQoreNode.h>
 
+//! defined when BinaryNode::preallocate() can raise an exception itself
+#define _QORE_HAS_BINARY_PREALLOCATE_EXCEPTION 1
+
 //! holds arbitrary binary data
 /** this class is implemented simply as a pointer and a length indicator
  */
@@ -197,10 +200,24 @@ public:
     /** This function can be used to write data directly to a new BinaryNode object.
         This call can be made more than once, subsequent calls will cause realloc()
         to be called on the buffer which can be used to extend the buffer size.
-        @param size the number of bytes to pre-allocate
-        @return 0 for OK, -1 for error (memory could not be allocated)
+        @param size the number of bytes to pre-allocate; 0 empties the object
+
+        @return 0 for OK, -1 for error (memory could not be allocated); the object is empty then, and must not be
+        written to
+
+        @since %Qore 3.0 the return value must be used
     */
-    DLLEXPORT int preallocate(size_t size);
+    [[nodiscard]] DLLEXPORT int preallocate(size_t size);
+
+    //! pre-allocates a buffer of a certain size, and raises an exception if the memory cannot be allocated
+    /** @param size the number of bytes to pre-allocate; 0 empties the object
+        @param xsink \c MEMORY-ALLOCATION-ERROR is raised here if the memory could not be allocated
+
+        @return 0 for OK, -1 for error (exception raised); the object is empty then, and must not be written to
+
+        @since %Qore 3.0
+    */
+    [[nodiscard]] DLLEXPORT int preallocate(size_t size, class ExceptionSink* xsink);
 
     //! sets the buffer size after preallocation
     /** This function is designed to be used with BinaryNode::preallocate().  The

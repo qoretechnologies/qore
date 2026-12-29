@@ -63,7 +63,8 @@ class StandInQdrantHandler inherits AbstractHttpRequestHandler {
                 "status": "ok",
             });
         }
-        if (path_only == "collections/items/points/vectors" && hdr.method == "PUT"
+        if (path_only == "collections/items/points" && hdr.method == "PUT"
+            || path_only == "collections/items/points/vectors" && hdr.method == "PUT"
             || path_only == "collections/items/points/batch" && hdr.method == "POST") {
             return makeJson(200, {"result": {"status": "completed"}, "status": "ok"});
         }
@@ -110,6 +111,7 @@ public class QdrantConditionGuardTest inherits QUnit::Test {
         addTestCase("non-id, compound AND/OR, second id, and unset id conditions are refused with 0 requests",
             \testRefusedConditions());
         addTestCase("the count is the number of points that exist", \testPointCount());
+        addTestCase("unknown point fields are refused before writing", \testPointFields());
         set_return_value(main());
     }
 
@@ -151,6 +153,36 @@ public class QdrantConditionGuardTest inherits QUnit::Test {
             "exp": op,
             "args": (<DataProviderFieldReference>{"field": field}, val),
         };
+    }
+
+    testPointFields() {
+%ifdef NoJson
+        testSkip("json module is not available");
+%endif
+        QdrantCollectionTableDataProvider dp = getProvider();
+        handler.reset(makeDataset());
+        hash<auto> point = {"id": 4, "vector": (1.0, 0.0), "payload": {"custom": 42}};
+        hash<auto> bad = point + {"paylod": False};
+        assertThrows("CREATE-RECORD-ERROR", "paylod", \dp.createRecord(), (bad,));
+        assertThrows("QDRANT-CREATE-ERROR", "paylod", \dp.upsertRecord(), (bad,));
+        foreach auto op in ((dp.getBulkInserter(2), dp.getBulkUpserter(2))) {
+            on_exit op.discard();
+            assertThrows("QDRANT-CREATE-ERROR", "paylod", sub () {
+                op.queueData(point);
+                op.queueData(bad);
+                op.flush();
+            });
+        }
+        assertEq(0, handler.requests.size());
+        foreach string field in ("paylod", "id", "score") {
+            hash<auto> changes = {"payload": {"status": "changed"}, field: False};
+            assertThrows("UPDATE-RECORDS-ERROR", field, \dp.updateRecords(), (changes, {"id": 2}));
+            assertEq(0, handler.requests.size(), field);
+        }
+        assertEq(point, dp.createRecord(point));
+        dp.upsertRecord(point);
+        assertEq(2, handler.requests.size());
+        assertEq(42, handler.requests[0].body.points[0].payload.custom);
     }
 
     testAcceptedIdMutations() {

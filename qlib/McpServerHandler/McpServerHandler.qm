@@ -35,7 +35,7 @@
 %requires HttpServerAsyncIo
 %requires JsonRpcHandler
 %requires Logger >= 1.3
-%requires DataProvider >= 3.67
+%requires DataProvider >= 3.69
 %requires(reexport) McpClient
 %try-module uuid
 %define NoUuid
@@ -44,7 +44,7 @@
 %modern
 
 module McpServerHandler {
-    version = "1.8";
+    version = "1.9";
     desc = "McpServerHandler module for use with the Qore HttpServer module";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -424,6 +424,13 @@ hash<auto> sub myTool(*hash<auto> args) {
     - a message body under a key that is not one of the body keys above is masked only by keyword
 
     @section McpServerHandler_relnotes McpServerHandler Release Notes
+
+    @subsection McpServerHandler_1_9 McpServerHandler v1.9
+    - a hashdecl that refers to itself can be the input type of a tool; the type of a hashdecl that the input type refers
+      to more than once is described once in the \c "$defs" of the input schema, as other types are
+      (<a href="https://github.com/qoretechnologies/qore/issues/10289">issue 10289</a>)
+    - a response with status 405 lists the supported methods in its \c Allow header
+      (<a href="https://github.com/qoretechnologies/qore/issues/10356">issue 10356</a>)
 
     @subsection McpServerHandler_1_8 McpServerHandler v1.8
     - more of the internal cleanup that takes a lock completes in a thread that is canceled

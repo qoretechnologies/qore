@@ -401,6 +401,25 @@ public:
     */
     DLLEXPORT int getSslVerifyMode() const;
 
+    //! Sets the maximum size of a file or a directory listing that is received into memory
+    /** The limit is read when a data connection is made; it does not apply to a file that is written to a local file or
+        to an output stream.  If the server sends more, no more data are read, the connection is closed, and
+        \c FTP-RESPONSE-BODY-TOO-LARGE is raised
+
+        @param size the maximum size in bytes, 0 = no limit (the default)
+        @param xsink if \a size is negative, \c FTP-OPTION-ERROR is raised here
+
+        @return 0 = OK, -1 = exception raised, the limit is not changed
+
+        @since %Qore 3.0
+    */
+    DLLEXPORT int setMaxResponseBodySize(int64 size, ExceptionSink* xsink);
+
+    //! Returns the maximum size in bytes of a file or a directory listing that is received into memory, 0 = no limit
+    /** @since %Qore 3.0
+    */
+    DLLEXPORT int64 getMaxResponseBodySize() const;
+
     //! Returns the socket connection status
     /** @return the socket connection status
 

@@ -564,7 +564,6 @@ entry shared-trusted-mutable qlib/DataProvider/DataProviderTypeEntry.qc DataProv
 getter shared-trusted-mutable qlib/DataProvider/DataProviderTypeEntry.qc DataProviderTypeEntry::getFreeFormInfo data-provider-type-cache  # residual: an object of another class than the type classes in the information is registered, not frozen
 getter shared-trusted-mutable qlib/DataProvider/DataProviderTypeEntry.qc DataProviderTypeEntry::getInfo data-provider-type-cache
 getter shared-trusted-mutable qlib/DataProvider/DataProviderTypeEntry.qc DataProviderTypeEntry::getType data-provider-type-cache
-helper - qlib/DataProvider/DataProviderTypeEntry.qc DataProviderTypeEntry::getTypeChildren
 getter shared-trusted-mutable qlib/DataProvider/DataProviderTypeEntry.qc DataProviderTypeEntry::getTypeEx data-provider-type-cache
 entry shared-trusted-mutable qlib/DataProvider/DataProviderTypeEntry.qc DataProviderTypeEntry::lock data-provider-type-cache  # stores no object: a lock
 entry shared-trusted-mutable qlib/DataProvider/DataProviderTypeEntry.qc DataProviderTypeEntry::lockAll data-provider-type-cache  # stores no object: a lock
@@ -576,6 +575,7 @@ entry shared-trusted-mutable qlib/DataProvider/DataProviderTypeEntry.qc DataProv
 entry shared-trusted-mutable qlib/DataProvider/DataProviderTypeEntry.qc DataProviderTypeEntry::setType data-provider-type-cache
 share - qlib/DataProvider/DataProviderTypeEntry.qc DataProviderTypeEntry::shareEntry data-provider-type-cache
 helper - qlib/DataProvider/DataProviderTypeEntry.qc DataProviderTypeEntryPrivate::checkSharedCopy
+helper - qlib/DataProvider/DataProviderTypeEntry.qc DataProviderTypeFieldTable::addFields
 entry frozen-on-publish qlib/DataProvider/HashDataType.qc HashDataType::addField data-provider-types  # stores no object itself: changes a type that the registry holds, which refuses the change once it is published (frozen), and freezes what is added to a shared type (freezeHeld(); qore#6947)
 entry frozen-on-publish qlib/DataProvider/HashDataType.qc HashDataType::addFieldIntern data-provider-types  # stores no object itself: changes a type that the registry holds, which refuses the change once it is published (frozen), and freezes what is added to a shared type (freezeHeld(); qore#6947)
 entry frozen-on-publish qlib/DataProvider/HashDataType.qc HashDataType::addOrReplaceField data-provider-types  # stores no object itself: changes a type that the registry holds, which refuses the change once it is published (frozen), and freezes what is added to a shared type (freezeHeld(); qore#6947)
@@ -730,6 +730,7 @@ entry never-handed-out+code qlib/HttpServerAsyncIo/HttpAsyncSocketIoController.q
 entry never-handed-out+code qlib/HttpServerAsyncIo/HttpAsyncSocketIoController.qc HttpAsyncSocketIoController::dbgSetLingeringCloseHook
 entry never-handed-out+code qlib/HttpServerAsyncIo/HttpAsyncSocketIoController.qc HttpAsyncSocketIoController::dbgSetRequestPlaceHook
 entry never-handed-out+code qlib/HttpServerAsyncIo/HttpAsyncSocketIoController.qc HttpAsyncSocketIoController::dbgSetRunningDispatchEndHook
+entry never-handed-out+code qlib/HttpServerAsyncIo/HttpAsyncSocketIoController.qc HttpAsyncSocketIoController::dbgSetServerResumeDrainHook
 entry never-handed-out+code qlib/HttpServerAsyncIo/HttpAsyncSocketIoController.qc HttpAsyncSocketIoController::dbgSetStopPhaseHook
 entry never-handed-out+code qlib/HttpServerAsyncIo/HttpAsyncSocketIoController.qc HttpAsyncSocketIoController::dbgSetPoolStopDoneHook
 entry never-handed-out+code qlib/HttpServerAsyncIo/HttpAsyncSocketIoController.qc HttpAsyncSocketIoController::dbgSetStreamsClosedHook
@@ -741,6 +742,8 @@ gate - qlib/HttpServerAsyncIo/HttpAsyncSocketIoController.qc HttpAsyncSocketIoCo
 gate - qlib/HttpServerAsyncIo/HttpAsyncSocketIoController.qc HttpAsyncSocketIoController::handleHttp3Request  # whether the connection is sandboxed: decides only with whose authority its reading resumes (qore#9767)
 gate - qlib/HttpServerAsyncIo/HttpAsyncSocketIoController.qc HttpAsyncSocketIoController::registerServerBodyQueue  # decides only whether the server registers its own body queue directly or through its system-policy call (qore#9767)
 gate - qlib/HttpServerAsyncIo/HttpAsyncSocketIoController.qc HttpAsyncSocketIoController::resumeMultiplexedReadingWithServerAuthority  # decides only with whose authority the reading of a connection resumes (qore#9767)
+unchecked never-handed-out+code qlib/HttpServerAsyncIo/HttpAsyncSocketIoController.qc HttpTargetRegistry::add  # internal registry (private:internal members in namespace Priv); callbacks hold their controller weakly and ignore exceptions (qore#8116)
+unchecked never-handed-out+code qlib/HttpServerAsyncIo/HttpAsyncSocketIoController.qc HttpTargetRegistry::del  # internal registry (private:internal members in namespace Priv); callbacks hold their controller weakly and ignore exceptions (qore#8116)
 gate - qlib/HttpServerUtil.qm AbstractHttpRequestHandler::claimHostDispatch
 gate - qlib/HttpServerUtil.qm AbstractHttpRequestHandler::filtersRequestsFor
 gate - qlib/HttpServerUtil.qm AbstractHttpRequestHandler::getRequestFilterOptionsFor

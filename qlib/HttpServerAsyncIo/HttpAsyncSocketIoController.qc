@@ -210,6 +210,11 @@ public class HttpAsyncSocketIoController {
         #! released (see dbgSetSubmissionRefusedHook()): not readable by subclasses
         static *code<nothing(string, bool)> dbg_submission_refused_hook;
 
+        #! the test hook that drainServerResumes() calls after drainPendingServerResumes() returns and before
+        #! acquiring resume_notifier_lock to re-arm the notifier (see dbgSetServerResumeDrainHook()): not readable by
+        #! subclasses
+        static *code<nothing(HttpAsyncSocketIoController)> dbg_server_resume_drain_hook;
+
         #! The submissions of connection operations that passed their stopping check and have not been made yet
         /** A stop waits for them after it sets its flag, before it cancels the connections' operations, so that an
             operation is either refused by the check or submitted before the cancellation (qore#8097)
@@ -713,12 +718,14 @@ public class HttpAsyncSocketIoController {
 
     #! Resumes multiplexed reading with the server's own authority when this controller was created by trusted
     #! host code and called from a sandboxed handler (qore#9767)
-    private:internal resumeMultiplexedReadingWithServerAuthority(AbstractPollOperation op, string uh, string state) {
+    private:internal resumeMultiplexedReadingWithServerAuthority(AbstractPollOperation op, string uh, string state,
+            *reference<bool> submitted) {
         if (server_resume_multiplexed_call && SandboxManager::isSandboxed()) {
             server_resume_multiplexed_call(self, op, uh, state);
+            submitted = True;
             return;
         }
-        resumeMultiplexedReading(op, uh, state);
+        resumeMultiplexedReading(op, uh, state, \submitted);
     }
 
     #! Enqueues a multiplexed resume to run on the host callback dispatcher (zero sandbox context; qore#9767)
@@ -728,8 +735,9 @@ public class HttpAsyncSocketIoController {
             AutoLock al(resume_notifier_lock);
             n = resume_notifier;
             if (!n) {
-                logIntern(LoggerLevel::ERROR,
-                    "cannot enqueue server resume for %y (%s): server resume notifier is not armed", uh, state);
+                logIntern(stopping ? LoggerLevel::DEBUG : LoggerLevel::ERROR,
+                    "cannot enqueue server resume for %y (%s): server resume notifier is not armed%s",
+                    uh, state, stopping ? " (controller stopping)" : "");
                 throw "HTTP-SERVER-RESUME-ERROR", sprintf("cannot resume %s stream %y: server resume notifier is "
                     "not armed", state, uh);
             }
@@ -739,7 +747,10 @@ public class HttpAsyncSocketIoController {
                 "state": state,
             });
         }
-        n.notify();
+        try {
+            n.notify();
+        } catch () {
+        }
     }
 
     #! Lazily submits the host-owned resume notifier on the host dispatch thread so sandboxed callers can trigger
@@ -798,9 +809,32 @@ public class HttpAsyncSocketIoController {
         });
     }
 
+    #! Drains and resumes all currently queued host-authority multiplexed resumes on the calling host thread (qore#9767)
+    private:internal drainPendingServerResumes() {
+        while (True) {
+            *hash<QueueTryResult<auto>> qr;
+            try {
+                qr = pending_server_resumes.tryGet();
+            } catch () {
+                break;
+            }
+            if (!qr) {
+                break;
+            }
+            hash<auto> item = qr.value;
+            try {
+                resumeMultiplexedReading(item.op, item.uh, item.state);
+            } catch (hash<ExceptionInfo> ex) {
+                logIntern(LoggerLevel::DEBUG, "deferred server resume failed for %y: %s",
+                    item.uh, log_get_masked_exception_summary(ex));
+            }
+        }
+    }
+
     #! Clears and optionally re-arms the server resume notifier if its poll op ends with cancellation or error (qore#9767)
     private:internal onServerResumeNotifierEnded(EventNotifier n, hash<SocketPollResultInfo> result) {
         bool need_renotify = False;
+        bool drain_leftovers = False;
         *EventNotifier rearmed;
         {
             AutoLock al(resume_notifier_lock);
@@ -835,6 +869,9 @@ public class HttpAsyncSocketIoController {
                 } catch (hash<ExceptionInfo> ex) {
                     logIntern(LoggerLevel::ERROR, "failed to re-arm server resume notifier after failure: %s",
                         log_get_masked_exception_summary(ex));
+                    # We are on a host thread and resume_notifier is cleared, so resume any queued entries now
+                    # instead of leaving them stranded until a later streamed request re-arms the notifier
+                    drain_leftovers = True;
                 }
             }
         }
@@ -843,6 +880,8 @@ public class HttpAsyncSocketIoController {
                 rearmed.notify();
             } catch () {
             }
+        } else if (drain_leftovers) {
+            drainPendingServerResumes();
         }
     }
 
@@ -860,25 +899,12 @@ public class HttpAsyncSocketIoController {
             n.acknowledge();
         } catch () {
         }
-        while (True) {
-            *hash<QueueTryResult<auto>> qr;
-            try {
-                qr = pending_server_resumes.tryGet();
-            } catch () {
-                break;
-            }
-            if (!qr) {
-                break;
-            }
-            hash<auto> item = qr.value;
-            try {
-                resumeMultiplexedReading(item.op, item.uh, item.state);
-            } catch (hash<ExceptionInfo> ex) {
-                logIntern(LoggerLevel::DEBUG, "deferred server resume failed for %y: %s",
-                    item.uh, log_get_masked_exception_summary(ex));
-            }
-        }
+        drainPendingServerResumes();
+%ifdef QoreDebug
+        HttpAsyncSocketIoController::callServerResumeDrainHook(self);
+%endif
         bool need_renotify = False;
+        bool drain_leftovers = False;
         {
             AutoLock al(resume_notifier_lock);
             if (!stopping && resume_notifier) {
@@ -892,6 +918,11 @@ public class HttpAsyncSocketIoController {
                     remove resume_notifier_owner;
                     logIntern(LoggerLevel::ERROR, "failed to re-arm server resume notifier: %s",
                         log_get_masked_exception_summary(ex));
+                    # Resume any entries pushed between the drain above and clearing resume_notifier directly on this
+                    # host thread so they are not stranded until a later request re-arms the notifier
+                    if (pending_server_resumes.size() > 0) {
+                        drain_leftovers = True;
+                    }
                 }
             }
         }
@@ -900,6 +931,8 @@ public class HttpAsyncSocketIoController {
                 n.notify();
             } catch () {
             }
+        } else if (drain_leftovers) {
+            drainPendingServerResumes();
         }
     }
 
@@ -1148,6 +1181,33 @@ public class HttpAsyncSocketIoController {
                 "restricted process control";
         }
         dbg_running_dispatch_end_hook = hook;
+    }
+
+    #! Sets the test hook that drainServerResumes() calls after draining queued resumes and before acquiring
+    #! resume_notifier_lock to re-arm the notifier (debug builds of the library only)
+    /** For tests: the hook runs on the host callback dispatcher thread in the window between
+        drainPendingServerResumes() returning and acquiring resume_notifier_lock to re-arm the notifier, so that a
+        test can deterministically enqueue another server resume before a failing re-arm (qore#9767).  It is
+        process-wide (it is called by every controller in the process), so only trusted code with process control can
+        set it, and the method exists only in a debug build of the library
+
+        @param hook the hook, called with the controller, or @ref nothing to remove it; an exception that it raises is
+        ignored
+
+        @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it, or the hook records sandbox
+        provenance, runs code of a sandboxed Program, or cannot be checked (governed trusted code creates hooks in
+        Qore::SandboxManager::callDetached())
+        @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL
+    */
+    static dbgSetServerResumeDrainHook(*code<nothing(HttpAsyncSocketIoController)> hook)
+            [dom=PROCESS_CONTROL] {
+        SandboxManager::checkProcessWideRegistrationOf("set the server resume drain hook of HTTP servers", hook);
+        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
+                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+            throw "PERMISSION-DENIED", "cannot set the server resume drain hook of HTTP servers from a context with "
+                "restricted process control";
+        }
+        dbg_server_resume_drain_hook = hook;
     }
 
     #! Sets the test hook that the runner of a task of submitToHandlerPool() calls when its run raised an exception
@@ -7852,16 +7912,18 @@ public class HttpAsyncSocketIoController {
                         }
                     }
                     if (should_resume) {
+                        bool submitted = False;
                         try {
                             if (connection_sandboxed) {
-                                resumeMultiplexedReading(h3op, uh, HttpConnectionState::Http3);
+                                resumeMultiplexedReading(h3op, uh, HttpConnectionState::Http3, \submitted);
                             } else {
-                                resumeMultiplexedReadingWithServerAuthority(h3op, uh, HttpConnectionState::Http3);
+                                resumeMultiplexedReadingWithServerAuthority(h3op, uh, HttpConnectionState::Http3,
+                                    \submitted);
                             }
                         } catch () {
-                            # Failed to hand off the resume (e.g. unarmed server resume notifier): release the claim
-                            # so the host dispatch thread's cleanup path can still resume the connection directly.
-                            {
+                            # Failed before submission (e.g. unarmed server resume notifier): release the claim so
+                            # another caller (such as a persistent session handler) can still retry the resume.
+                            if (!submitted) {
                                 AutoLock al(h3_resume_m);
                                 h3_resume_once.inc();
                             }
@@ -8661,12 +8723,15 @@ public class HttpAsyncSocketIoController {
         @param state the connection state to set (HttpConnectionState::Http2 or Http3)
     */
     private resumeMultiplexedReading(AbstractPollOperation stream_op, string uh,
-            string state) {
+            string state, *reference<bool> submitted) {
         # pinned for the method: see @ref httpasyncio_lock_pin
         RWLock m_pin = m;
         try {
             call_object_method(stream_op, "continueReading");
         } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "HTTP2-STATE-ERROR" && ex.err != "HTTP3-STATE-ERROR") {
+                rethrow;
+            }
             *string op_state;
             try {
                 op_state = call_object_method(stream_op, "getState");
@@ -8680,6 +8745,7 @@ public class HttpAsyncSocketIoController {
             } else {
                 # Already in STATE_READING (getOutput() transitioned atomically)
                 # or request pending dispatch — nothing to do here
+                submitted = True;
                 return;
             }
         }
@@ -8699,7 +8765,10 @@ public class HttpAsyncSocketIoController {
         }
         if (resumed_cinfo) {
             submitConnectionOp(uh, resumed_cinfo);
+            submitted = True;
             controller.wakeSocket(resumed_cinfo.sock);
+        } else {
+            submitted = True;
         }
     }
 
@@ -10675,6 +10744,18 @@ public class HttpAsyncSocketIoController {
         }
     }
 
+    #! Calls the test hook between drainPendingServerResumes() and notifier re-arm (see dbgSetServerResumeDrainHook());
+    #! an exception that it raises is ignored
+    private:internal static callServerResumeDrainHook(*HttpAsyncSocketIoController ctrl) {
+        *code<nothing(HttpAsyncSocketIoController)> hook = dbg_server_resume_drain_hook;
+        if (hook && ctrl) {
+            try {
+                hook(ctrl);
+            } catch () {
+            }
+        }
+    }
+
     #! Ends an HTTP/1.1 dispatch of a controller that was deleted (qore#7784)
     /** A task of a handler pool that outlived its controller (the controller was stopped in a task of its own pool,
         and the thread that stops the pool could not be started) runs, or is canceled, after the controller was
@@ -12382,17 +12463,19 @@ public class HttpAsyncSocketIoController {
             resume_body_once = sub () {
                 defer_thread_cancel(sub () {
                     if (claim_body_resume()) {
+                        bool submitted = False;
                         try {
                             if (connection_sandboxed) {
-                                resumeMultiplexedReading(dispatch_h2op, dispatch_uh, HttpConnectionState::Http2);
+                                resumeMultiplexedReading(dispatch_h2op, dispatch_uh, HttpConnectionState::Http2,
+                                    \submitted);
                             } else {
                                 resumeMultiplexedReadingWithServerAuthority(dispatch_h2op, dispatch_uh,
-                                    HttpConnectionState::Http2);
+                                    HttpConnectionState::Http2, \submitted);
                             }
                         } catch () {
-                            # Failed to hand off the resume (e.g. unarmed server resume notifier): release the claim
-                            # so the host dispatch thread's cleanup path can still resume the connection directly.
-                            {
+                            # Failed before submission (e.g. unarmed server resume notifier): release the claim so the
+                            # host dispatch thread's cleanup path can still resume the connection directly.
+                            if (!submitted) {
                                 AutoLock al(body_resume_m);
                                 body_resume_once.inc();
                             }

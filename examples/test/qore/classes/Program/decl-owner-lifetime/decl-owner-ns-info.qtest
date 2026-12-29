@@ -607,8 +607,9 @@ public class DeclOwnerNsInfoTest inherits QUnit::Test {
         @param held_err the exception of the cast whose read of \a s is held while \a s is deleted
     */
     private heldTypedHashCast(Program s, *string alive_err, string held_err) {
-        # Q is restricted, and its own restrictions apply (not only those of its parent)
+        # Q is governed by a sandbox, so the module-export and visibility checks apply (qore#7938)
         Program q(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_INHERIT_USER_HASHDECLS | PO_NO_PROCESS_CONTROL);
+        q.setSandboxManager(new SandboxManager());
         q.parse("%requires reflection\nauto sub cast_it(TypedHash th) { return th.doCast({}); }", "cast");
         # Q keeps the hashdecl of S through the type of a member of its own hashdecl, but not S
         call_function("dbg_add_runtime_naming", s, 13, q);
@@ -758,7 +759,8 @@ public class DeclOwnerNsInfoTest inherits QUnit::Test {
     #! returns a restricted Program, to whose code the export boundary of a user module applies, with a function
     #! see(object o) that returns whether its code may see the class of \a o (QoreReflectionCaller::canSeeClass(), with
     #! no target Program; qore#8565)
-    /** @param sandboxed if True, the Program has a sandbox, too; otherwise only its parse options restrict it
+    /** @param sandboxed if True, the Program has a sandbox, too (so the read-side export boundary applies,
+        qore#7938); otherwise only its parse options restrict it
     */
     private static Program getRestrictedProgram(bool sandboxed = False) {
         # its own restrictions apply (not only those of its parent); a restriction of the filesystem, not of process
@@ -766,10 +768,23 @@ public class DeclOwnerNsInfoTest inherits QUnit::Test {
         Program q(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_FILESYSTEM);
         q.parse("bool sub see(object o) { return call_function(\"dbg_reflection_can_see_class\", o); }", "restricted");
         if (sandboxed) {
-            SandboxManager sm();
-            # a sandbox refuses the debug function by default
-            sm.setUncontrolledApiPolicy(True);
-            q.setSandboxManager(sm);
+            # governed by a restricting sandbox, so the export boundary of a user module applies (qore#7938); the debug
+            # hook runs through a system-policy capability owned by a fresh sibling helper Program (not the test
+            # Program, so it is not in the creator chain of Programs created by other siblings, while the policy
+            # barrier preserves qore_caller_is_restricted())
+            Program helper(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+            helper.parse("code sub make_cap() { return SandboxManager::createSystemPolicyCall("
+                "bool sub (object o) { return call_function(\"dbg_reflection_can_see_class\", o); }); }",
+                "restricted-helper");
+            code cap = helper.callFunction("make_cap");
+            Program qs(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_FILESYSTEM);
+            qs.setSandboxManager(new SandboxManager());
+            qs.parse("our Program dbg_helper; our code dbg_cap; "
+                "sub set_cap(Program h, code c) { dbg_helper = h; dbg_cap = c; } "
+                "Program sub get_helper() { return dbg_helper; } "
+                "bool sub see(object o) { return dbg_cap(o); }", "restricted");
+            qs.callFunction("set_cap", helper, cap);
+            return qs;
         }
         return q;
     }
@@ -789,7 +804,7 @@ public class DeclOwnerNsInfoTest inherits QUnit::Test {
             "public class DbgCxC {} } } object sub make() { return new DbgCxN::DbgCxH::DbgCxC(); }", "s");
         assertTrue(s.getParseOptionStringList().contains("PO_IN_MODULE"));
         object o = s.callFunction("make");
-        Program q = getRestrictedProgram();
+        Program q = getRestrictedProgram(True);
         code reader = bool sub () { return q.callFunction("see", o); };
         # the dry run: the namespace that hides the class is entered once
         {
@@ -829,9 +844,9 @@ public class DeclOwnerNsInfoTest inherits QUnit::Test {
         assertFalse(rv.value);
         assertEq({"path": "DbgCxN::DbgCxH", "visible": False}, call_function("dbg_decl_ns_info", "object", o, ""));
         # the boundary of the module still applies to sandboxed code once S has released the class (qore#9252); for
-        # code that only its parse options restrict, the target (none) decides
+        # code that only its parse options restrict, the read-side export boundary does not apply (qore#7938)
         assertFalse(getRestrictedProgram(True).callFunction("see", o), "released, sandboxed caller");
-        assertTrue(reader(), "released, caller restricted by parse options");
+        assertTrue(getRestrictedProgram(False).callFunction("see", o), "released, caller restricted by parse options");
         assertTrue(call_function("dbg_reflection_can_see_class", o), "released, unrestricted caller");
     }
 
@@ -856,10 +871,11 @@ public class DeclOwnerNsInfoTest inherits QUnit::Test {
     */
     private checkDeletingClassExport(bool module) {
         string label = module ? "module" : "no module";
-        Program q = getRestrictedProgram();
+        Program q = getRestrictedProgram(True);
         # a sandboxed Program whose code created S, as it can create the container of a module
         Program creator = getRestrictedProgram(True);
-        object o = call_function("dbg_detached_program_create", "class DbgCdP {}", "DbgCdP", module, creator);
+        object o = call_function("dbg_detached_program_create", "class DbgCdP {}", "DbgCdP", module,
+            creator.callFunction("get_helper"));
         # the reference of the library is released if a check below fails
         on_exit call_function("dbg_detached_program_release");
         assertEq("DbgCdP", o.className());
@@ -897,7 +913,7 @@ public class DeclOwnerNsInfoTest inherits QUnit::Test {
         # S has released the class, which keeps the boundary of the module that it was declared in for sandboxed code
         assertEq(!module, getRestrictedProgram(True).callFunction("see", o), label + ": released, sandboxed caller");
         assertTrue(creator.callFunction("see", o), label + ": released, the creator");
-        assertTrue(q.callFunction("see", o), label + ": released, caller restricted by parse options");
+        assertTrue(getRestrictedProgram(False).callFunction("see", o), label + ": released, caller restricted by parse options");
         assertTrue(call_function("dbg_reflection_can_see_class", o), label + ": released, unrestricted caller");
     }
 }

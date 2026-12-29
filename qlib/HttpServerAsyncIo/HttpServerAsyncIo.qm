@@ -38,7 +38,7 @@
 module HttpServerAsyncIo {
     # NOTE: this module is new in Qore 3.0 and has not been in a release yet; its version counts the changes that
     # callers may need to require (%requires HttpServerAsyncIo >= <version>) until then
-    version = "1.22";
+    version = "1.23";
     desc = "Async I/O support for HttpServer";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -295,6 +295,12 @@ module HttpServerAsyncIo {
     So the requests that wait in their connections, and their bodies, are bounded for each connection only.
 
     @section httpserverasyncio_relnotes Release Notes
+
+    @subsection httpserverasyncio_v1_23 Version 1.23
+    - internal changes in resuming HTTP/2 and HTTP/3 requests
+    - an exception of the code that processes a message of an HTTP/1.1 WebSocket closes the connection with the code
+      1011, and the messages that wait are not processed
+      (<a href="https://github.com/qoretechnologies/qore/issues/10424">issue 10424</a>)
 
     @subsection httpserverasyncio_v1_22 Version 1.22
     - added @ref HttpServerAsyncIo::HttpAsyncSocketIoController::submitStreamMessages() "submitStreamMessages()", with

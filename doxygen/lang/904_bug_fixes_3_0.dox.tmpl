@@ -931,6 +931,9 @@
       @ref Qore::StringOutputStream::getData() "StringOutputStream::getData()" ignoring the constructor's encoding
     - fixed @ref Qore::TransformOutputStream "TransformOutputStream" and
       @ref Qore::TransformInputStream "TransformInputStream" holding back decompressed output that exceeds one buffer
+    - XTS ciphers require an initialization vector of 16 bytes; a shorter one is refused, also the default value.  Data
+      encrypted before without one may not be possible to decrypt.  Key wrapping ciphers require 8 bytes, or 4 with
+      padding (see @ref initialization_vectors)
     - tags and additional authenticated data work with all authenticated ciphers, such as \c "chacha20-poly1305" and
       \c "aes-256-ccm" (see @ref authenticated_encryption)
     - an encryption transform or a bzip2 compression transform (see @ref Qore::Transform "Transform") that is used for a
@@ -938,6 +941,11 @@
     - a stream reader, a transform stream or an encoding conversion stream raises \c STREAM-IN-USE-ERROR if another
       thread, or a method of the stream that it uses, calls it in the middle of a call
     - the line iterators give their current line only in the thread that created them, as documented
+    - an output stream that has been closed is refused with \c OUTPUT-STREAM-CLOSED-ERROR by each method that writes the
+      data that it receives to a stream, such as those of @ref Qore::HTTPClient "HTTPClient",
+      @ref Qore::Socket "Socket" and @ref Qore::FtpClient "FtpClient"
+    - the \c write() method of the stream of a transfer of an @ref Qore::FtpClient "FtpClient" object can use the methods
+      of that object that do not need its connection; the others raise \c FTP-IN-USE-ERROR
     - the @ref yamlintro "yaml" module's @ref Qore::YAML::parse_yaml() "parse_yaml()" parsed a string in another
       encoding than UTF-8 as UTF-8, which raised a parse error; it is converted to UTF-8
       (<a href="https://github.com/qoretechnologies/qore/issues/872">issue 872</a>)
@@ -951,7 +959,8 @@
       beyond the documented limits raise \c SPRINTF-ERROR
     - fixed splitting quoted fields with @ref Qore::AbstractLineIterator::getSplitLine() "getSplitLine()" and
       @ref Qore::zzz8stringzzz9::split() "<string>::split()"; the new \c quote_escape parameter selects RFC 4180
-      splitting
+      splitting; the error of a field that is never closed names the line where its record starts, not line 0; and a
+      field with many lines is split in linear time, not in a time that grows with the square of its lines
     - fixed reading lines in encodings that are not ASCII-compatible, such as UTF-16, ending only at
       <tt>&quot;\\n&quot;</tt>
     - with a single-byte default encoding (ex: \c ISO-8859-1), @ref Qore::format_number() "format_number()",
@@ -1201,6 +1210,8 @@
     - Two threads that remove members of objects held in members of each other's objects, or merge an object into such a
       member or a hash in it with <tt>+=</tt>, no longer wait for each other's locks for ever: the lock of the object
       that holds the member is released first (#9672).
+    - Storing an iterator where a list is expected no longer waits for ever if the iterator uses the target from another
+      thread, or if two iterators read each other's targets (#9672).
     - the destructor of an object that only a module option (see @ref set_module_option() "set_module_option()") holds
       when the script ends now runs instead of raising \c PROGRAM-ERROR and ending the process with exit code 3 (<a
       href="https://github.com/qoretechnologies/qore/issues/9830">issue 9830</a>)
@@ -1337,6 +1348,8 @@
       every execution mode and in compiled code, with a catchable \c MEMORY-ALLOCATION-ERROR exception, where the
       process ended with a segmentation fault or \c std::terminate() (@ref exception_memory "allocation failures";
       <a href="https://github.com/qoretechnologies/qore/issues/7466">issue 7466</a>)
+    - @ref Qore::get_random_bytes() "get_random_bytes()" supports results of 2 GiB and more, and ends when its thread is
+      cancelled
     - an object or a closure of a recursive graph read through a weak reference while another thread decides to collect
       the graph keeps the whole graph, instead of the graph being collected while the value is held (see
       @ref closure_var_collection "collection of the variables of closures"; <a
@@ -2268,6 +2281,10 @@
       @ref openapi3dataproviderintro "OpenApi3DataProvider" 1.2, @ref swaggerdataproviderintro "SwaggerDataProvider" 1.6,
       @ref restschemadataproviderintro "RestSchemaDataProvider" 2.6, @ref asyncapidataproviderintro "AsyncApiDataProvider" 1.4,
       and @ref restschemaactionsintro "RestSchemaActions" 1.1 are frozen and published when owned by a published schema (<a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>, <a href="https://github.com/qoretechnologies/qore/issues/8245">issue 8245</a>)
+    - a type that refers to itself could not be registered with
+      @ref DataProvider::DataProvider::registerType() "DataProvider::registerType()"; the fields of each such type are
+      stored once, and the entries below them are made when they are read
+      (<a href="https://github.com/qoretechnologies/qore/issues/10289">issue 10289</a>)
     - a type registration in the @ref dataproviderintro "DataProvider" type cache that failed left the entries of its
       path in the cache, so that the path was reported as an intermediate node and its type loader was no longer
       called (see @ref DataProvider::DataProviderTypeCache::registerType() "DataProviderTypeCache::registerType()")
@@ -2395,6 +2412,7 @@
       parsed or is not a hash gave it, and it can hold credentials; they no longer do, and a \c PERMISSION-DENIED one
       names the restricted functional domains (see @ref FileLocationHandler::FileLocationHandler::checkOptions() "FileLocationHandler::FileLocationHandler::checkOptions()";
       <a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>)
+    - conditions of updates and deletes with many nested parts are checked faster
 
     @section bug_fixes_3_0_modules Standard Modules
 
@@ -2494,6 +2512,10 @@
 
     @section bug_fixes_3_0_sandboxing Sandboxing and Restricted Code
 
+    - the @ref Qore::SandboxManager::shareObject() "shared-object" write gate now refuses direct writes, removals, and
+      deletions from code with any functional-domain restriction on shared objects that this %Program did not create;
+      writes and update scopes inside an unsandboxed user module's own methods stay allowed, as a module decides what
+      its callers may change (<a href="https://github.com/qoretechnologies/qore/issues/9015">issue 9015</a>)
     - security fix: @ref function_param_no_argument "a call without arguments" of a builtin with an untyped first
       parameter and others that accept no value (@ref Qore::Serializable::serialize() "Serializable::serialize()") or
       with only variable arguments (@ref Qore::SQL::SQLStatement::bind() "SQLStatement::bind()") no longer crashes the

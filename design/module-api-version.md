@@ -343,6 +343,33 @@ are added to `QoreHttpClientObject` (`qore/QoreHttpClientObject.h`) under API 2.
 `QoreHttpClientObject` and all existing signatures are unchanged, and a module built with the previous headers does not
 call the new overloads. The header record (`cmake/module-api-headers.txt`) is updated without an API increment.
 
+Three nonvirtual exported member functions are added under API 2.4: `QoreFtpClient::setMaxResponseBodySize()` and
+`getMaxResponseBodySize()` (`qore/QoreFtpClient.h`, #10296), and `QoreSandboxManager::getMemoryRefusals()`
+(`qore/QoreSandboxManager.h`). No class layout, existing signature or inline code changes, and a module built with the
+previous headers does not call them. The header record is updated without an API increment.
+
+`BinaryNode::preallocate(size, xsink)` (`qore/BinaryNode.h`) adds a nonvirtual exported member function under API 2.4: it
+raises an exception if the memory cannot be allocated.  The inline functions `readHelper()`, `readNonBlockHelper()` and
+`readWithTimeoutHelper()` of `InputStream` (`qore/InputStream.h`) call it, and hold the number that a read returns
+against its limit with the new inline function `checkCount()`.  No layout or existing signature changes, and both forms
+of `preallocate()` are `[[nodiscard]]`.  A module built with the previous headers works as before, and gets the new
+checks of the inline functions when it is built again.  The feature macros are
+`_QORE_HAS_BINARY_PREALLOCATE_EXCEPTION` and `_QORE_HAS_INPUT_STREAM_CHECK_COUNT`.  As with every additive 2.4 export, a
+module that is built with the new headers and reads from a stream with these functions loads into an earlier 2.4 library
+(modules are opened with lazy binding), and the process ends with a symbol lookup error at the first such read: such a
+module must be paired with a library that has the export.  The header record (`cmake/module-api-headers.txt`) is updated
+without an API increment.
+
+`QoreReflectionCaller` (`qore/QoreReflection.h`, #7938) checks reading and writing separately under API 2.4.  The existing
+names (`Access::Value`, `appliesMemberAccess()`, `checkClassElementAccess()`, `canUseObjectElementClass()`,
+`appliesModuleExports()`, `canSeeNamespace()`, `canSeeDeclaration()`, `canSeeClass()` and `canSeeVariant()`) answer for
+reading and navigation only; `Access::Write` and the added functions with `Write` in their names answer for writes, calls
+and the creation of objects.  The meaning of exported functions changes with that; the change is recorded without an API
+increment because no released module uses the interface: only the reflection module does, which is built and installed
+with the library.  A reflection module built with earlier 2.4 headers must be rebuilt together with the library.  The
+added private member is in the padding at the end of the class, whose size (56 bytes on 64-bit platforms) is unchanged.
+`QoreSandboxCapture` has a new friend class, which changes no layout.
+
 ## Guard
 
 `tools/qore-module-api-headers.py` hashes the installed public header set: the files that

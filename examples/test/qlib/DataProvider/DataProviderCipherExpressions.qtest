@@ -286,6 +286,19 @@ public class DataProviderCipherExpressionsTest inherits QUnit::Test {
             ("encrypt", (Text, "aes-256-cbc", Key)));
         assertThrows("DECRYPT-ERROR", "^error decrypting final", \eval_expr(),
             ("decrypt", (binary("123456789"), "aes-256-cbc", Key, Iv16)));
+        # XTS needs 16 bytes, also when no initialization vector is given
+        string key64 = strmul("k", 32) + strmul("K", 32);
+        foreach string iv in (("", Iv12)) {
+            string size = sprintf("size %d; 16 bytes are required", iv.size() ?: 8);
+            list<auto!> args = (Text, "aes-256-xts", key64);
+            if (iv.val()) {
+                push args, iv;
+            }
+            assertThrows("ENCRYPT-ERROR", size, \eval_expr(), ("encrypt", args));
+            args[0] = binary(Text);
+            assertThrows("DECRYPT-ERROR", size, \eval_expr(), ("decrypt", args));
+        }
+        assertEq(binary(Text), dp_decrypt("aes-256-xts", dp_encrypt("aes-256-xts", Text, key64, Iv16), key64, Iv16));
     }
 
     #! The bytes of a string in its encoding are encrypted

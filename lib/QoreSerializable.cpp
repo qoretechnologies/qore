@@ -148,7 +148,44 @@ static void qore_clear_unreachable_hash(QoreHashNode& h, ExceptionSink* xsink) {
     p->sbClear();
 }
 
+QoreValue ObjectIndexMap::makeWeakReference(const QoreValue& v) {
+    assert(v.getType() == NT_HASH || v.getType() == NT_LIST);
+    if (!reachable) {
+        // the entry is made first: nothing can fail once the weak reference exists
+        uncounted_refs.push_back(nullptr);
+    }
+    AbstractQoreNode* rv;
+    if (v.getType() == NT_HASH) {
+        rv = new WeakHashReferenceNode(const_cast<QoreHashNode*>(v.get<QoreHashNode>()), false, reachable);
+    } else {
+        rv = new WeakListReferenceNode(const_cast<QoreListNode*>(v.get<QoreListNode>()), false, reachable);
+    }
+    if (!reachable) {
+        uncounted_refs.back() = rv->refSelf();
+    }
+    return rv;
+}
+
+void ObjectIndexMap::startCounts() {
+    for (AbstractQoreNode* n : uncounted_refs) {
+        // no weak reference was made for the last entry if memory ran out
+        if (!n) {
+            continue;
+        }
+        if (n->getType() == NT_WEAKREF_HASH) {
+            static_cast<WeakHashReferenceNode*>(n)->startCount();
+        } else {
+            assert(n->getType() == NT_WEAKREF_LIST);
+            static_cast<WeakListReferenceNode*>(n)->startCount();
+        }
+        n->deref(xs);
+    }
+    uncounted_refs.clear();
+}
+
 ObjectIndexMap::~ObjectIndexMap() {
+    // before any list or hash is emptied or released, and before the caller gets the value
+    startCounts();
     if (*xs || std::uncaught_exceptions() > uncaught) {
         // Keep every indexed owner until all incomplete objects are invalidated.
         // Releasing one owner at a time could run another incomplete object's destructor.
@@ -189,7 +226,7 @@ static int stream_read_string(ExceptionSink* xsink, InputStream& stream, QoreStr
 
     unsigned char c;
     while (true) {
-        int64 rc = stream.read(&c, 1, xsink);
+        int64 rc = stream.checkCount(stream.read(&c, 1, xsink), 1, xsink);
         if (*xsink) {
             return -1;
         }
@@ -2264,12 +2301,8 @@ QoreValue QoreSerializable::deserializeIndexedWeakReference(const char* key,
     }
     if (i->second.getType() == NT_OBJECT) {
         return new WeakReferenceNode(const_cast<QoreObject*>(i->second.get<QoreObject>()));
-    } else if (i->second.getType() == NT_HASH) {
-        return new WeakHashReferenceNode(const_cast<QoreHashNode*>(i->second.get<QoreHashNode>()));
     }
-
-    assert(i->second.getType() == NT_LIST);
-    return new WeakListReferenceNode(const_cast<QoreListNode*>(i->second.get<QoreListNode>()));
+    return context.oimap.makeWeakReference(i->second);
 }
 
 QoreValue QoreSerializable::deserializeEnumData(const QoreStringNode& enum_path,

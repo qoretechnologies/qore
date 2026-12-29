@@ -74,9 +74,7 @@ public class WaveCreateTransactionDataProvider inherits WaveDataProviderBase {
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
         @assert(req.businessId.val(), "businessId is required");
         @assert(req.externalId.val(), "externalId is required");
-        hash<auto> result = doMutation(MoneyTransactionCreateMutation, {"input": req},
-            "moneyTransactionCreate", "transaction");
-        return result;
+        return createTransaction(req);
     }
 
     #! Returns the description of a successful request message, if any

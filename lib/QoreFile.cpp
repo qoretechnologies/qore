@@ -328,8 +328,7 @@ int qore_stdio_write(FILE* fp, const char* data, size_t len, ExceptionSink* xsin
 class FileReadPollState : public AbstractPollState {
 public:
     DLLLOCAL FileReadPollState(ExceptionSink* xsink, qore_qf_private* file, ssize_t size) : file(file), size(size) {
-        if (size > 0 && bin->preallocate(size)) {
-            xsink->outOfMemory();
+        if (size > 0 && bin->preallocate(size, xsink)) {
             return;
         }
     }
@@ -362,7 +361,9 @@ public:
                 assert(diff >= 0);
                 diff = to_read - diff;
                 if (diff > 0) {
-                    bin->preallocate(bin->size() + diff);
+                    if (bin->preallocate(bin->size() + diff, xsink)) {
+                        return -1;
+                    }
                 }
             }
             // the ends recorded before the read (see qore_qf_private::clearFifoEndRead())
@@ -3176,8 +3177,9 @@ BinaryNode* QoreFile::readShortBinary(qore_offset_t size, int timeout_ms, Except
         limit = DEFAULT_FILE_BUFSIZE;
     }
 
-    std::unique_ptr<char, decltype(&free)> buf_guard((char*)malloc(limit), free);
-    if (!buf_guard) {
+    // nothing is read if there is no memory for it
+    SimpleRefHolder<BinaryNode> rv(new BinaryNode);
+    if (rv->preallocate(limit, xsink)) {
         return nullptr;
     }
 
@@ -3188,14 +3190,15 @@ BinaryNode* QoreFile::readShortBinary(qore_offset_t size, int timeout_ms, Except
             return nullptr;
         }
 
-        rc = priv->readData(buf_guard.get(), limit, timeout_ms, "readShortBinary", xsink);
+        rc = priv->readData(const_cast<void*>(rv->getPtr()), limit, timeout_ms, "readShortBinary", xsink);
     }
 
     if (rc <= 0) {
         return nullptr;
     }
 
-    return new BinaryNode(buf_guard.release(), rc);
+    rv->setSize(rc);
+    return rv.release();
 }
 
 size_t QoreFile::read(void* ptr, size_t limit, int timeout_ms, ExceptionSink* xsink) {

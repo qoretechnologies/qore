@@ -71,6 +71,8 @@ class FakeWaveHandler inherits AbstractHttpRequestHandler {
             };
         } else if (req.query =~ /failing/) {
             rv = {"errors": ({"message": "Cannot query field \"failing\""},)};
+        } else if (req.query =~ /moneyTransactionCreate/) {
+            rv = {"data": {"moneyTransactionCreate": {"didSucceed": True, "transaction": {"id": "t1"}}}};
         } else if (req.query =~ /^mutation/) {
             rv = {"data": {"customerCreate": {"didSucceed": True, "customer": {"id": "c2"}}}};
         } else if (req.query =~ /customers/) {
@@ -1459,6 +1461,38 @@ public class WaveDataProviderTest inherits QUnit::Test {
         });
         assertEq({"user": {"id": "u1"}}, result);
         assertEq("query { user { id } }", handler.requests[0].body.query);
+
+        # the form of an action that creates a transaction has all fields of its request, and they are sent
+        foreach hash<auto> i in ({"create-transaction": {}, "create-income-expense": {"type": "expense"}}
+            .pairIterator()) {
+            hash<DataProviderActionInfo> action = DataProviderActionCatalog::getAppActionEx("Wave", i.key);
+            AbstractDataProvider prov = provider.getChildProviderPath(action.path);
+            assertEq((sort(keys prov.getRequestType().getFields()), True),
+                (sort(keys action.options), action.options.anchor.required), i.key);
+            hash<auto> req = {
+                "businessId": "b1",
+                "externalId": "x1",
+                "date": 2025-01-15Z,
+                "description": "Paper",
+                "anchor": {"accountId": "a1", "amount": 12.5, "direction": "WITHDRAWAL"},
+                "lineItems": ({"accountId": "a2", "amount": 12.5, "balance": "DEBIT"},),
+            } + i.value;
+            assertEq((), (map $1, keys req, !action.options{$1}), i.key);
+            handler.requests = ();
+            assertEq("t1", prov.doRequest(req).id, i.key);
+            hash<auto> input = handler.requests[0].body.variables.input;
+            assertEq(req{"anchor", "lineItems"}, input{"anchor", "lineItems"}, i.key);
+            assertEq("2025-01-15", input.date, i.key);
+            assertEq(sort(keys (req - "type")), sort(keys input), i.key);
+            # the day is the one in the time zone of the given date
+            foreach date day in ((2025-01-15T00:00:00+02:00, 2025-01-15T23:30:00-08:00)) {
+                handler.requests = ();
+                prov.doRequest(req + {"date": day});
+                assertEq("2025-01-15", handler.requests[0].body.variables.input.date, sprintf("%s: %y", i.key, day));
+            }
+            # the request is refused without an anchor
+            assertThrows("INVALID-REQUEST", "anchor", \prov.doRequest(), (req - "anchor",), i.key);
+        }
 
         # GraphQL errors are raised
         try {

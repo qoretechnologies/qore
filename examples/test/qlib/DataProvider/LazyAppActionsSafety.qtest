@@ -256,22 +256,40 @@ class LazyAppActionsSafetyTest inherits QUnit::Test {
             "Class c = Class::forName('DataProviderActionCatalog'); c.getConstant('MaxLazyWorkers').getValue();",
         );
         foreach string snippet in (snippets) {
-            foreach hash<auto> caller in (({"name": "sandboxed", "opts": PO_NEW_STYLE, "sandbox": True},
-                    {"name": "restricted", "opts": PO_NEW_STYLE | PO_NO_FILESYSTEM, "sandbox": False})) {
-                Program p(caller.opts | PO_NO_CHILD_PO_RESTRICTIONS, True);
-                p.parse("%requires reflection\n%requires DataProvider\n"
-                    "class Evil inherits DataProviderActionCatalog { static f() { " + snippet + " } }\n"
-                    "sub from_subclass() { Evil::f(); }\n"
-                    "sub from_outside() { " + snippet + " }\n", "reflection-" + caller.name);
-                if (caller.sandbox) {
-                    p.setSandboxManager(new SandboxManager());
-                }
-                foreach string f in (("from_subclass", "from_outside")) {
-                    assertThrows("REFLECTION-ACCESS-ERROR", \p.callFunction(), (f,),
-                        sprintf("%s %s: %s", caller.name, f, snippet));
-                }
+            Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, True);
+            p.parse("%requires reflection\n%requires DataProvider\n"
+                "class Evil inherits DataProviderActionCatalog { static f() { " + snippet + " } }\n"
+                "sub from_subclass() { Evil::f(); }\n"
+                "sub from_outside() { " + snippet + " }\n", "reflection-sandboxed");
+            p.setSandboxManager(new SandboxManager());
+            foreach string f in (("from_subclass", "from_outside")) {
+                assertThrows("REFLECTION-ACCESS-ERROR", \p.callFunction(), (f,),
+                    sprintf("sandboxed %s: %s", f, snippet));
             }
         }
+        # code with restricting parse options without a SandboxManager: reads are allowed, while writes and calls
+        # to private:internal members/methods remain refused (qore#7938)
+        list<string> write_call_snippets = (
+            "Class c = Class::forName('DataProviderActionCatalog'); c.getStaticMember('lazy_worker_shutdown').setValue(True);",
+            "Class c = Class::forName('DataProviderActionCatalog'); c.getStaticVariant('stopLazyWorker').call();",
+            "Class c = Class::forName('DataProviderActionCatalog'); c.getStaticMethod('lazyWorkerMain').call();",
+        );
+        foreach string snippet in (write_call_snippets) {
+            Program p(PO_NEW_STYLE | PO_NO_FILESYSTEM | PO_NO_CHILD_PO_RESTRICTIONS, True);
+            p.parse("%requires reflection\n%requires DataProvider\n"
+                "class Evil inherits DataProviderActionCatalog { static f() { " + snippet + " } }\n"
+                "sub from_subclass() { Evil::f(); }\n"
+                "sub from_outside() { " + snippet + " }\n", "reflection-restricted");
+            foreach string f in (("from_subclass", "from_outside")) {
+                assertThrows("REFLECTION-ACCESS-ERROR", \p.callFunction(), (f,),
+                    sprintf("restricted %s: %s", f, snippet));
+            }
+        }
+        Program po_only(PO_NEW_STYLE | PO_NO_FILESYSTEM | PO_NO_CHILD_PO_RESTRICTIONS, True);
+        po_only.parse("%requires reflection\n%requires DataProvider\n"
+            "int sub read_const() { return Class::forName('DataProviderActionCatalog').getConstant('MaxLazyWorkers')"
+            ".getValue(); }\n", "reflection-restricted-read");
+        assertGt(0, po_only.callFunction("read_const"));
     }
 
     restrictedCallerTest() {

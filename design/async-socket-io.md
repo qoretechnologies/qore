@@ -1220,6 +1220,66 @@ Ordinary caller threads keep the facade, which additionally flushes synchronousl
 thread — required by the SSE per-chunk latency fix in
 `QoreSocketObjectHttp2EnqueuePollOperation::continuePoll()`'s `StreamData` branch.
 
+### Steps made for another thread
+
+The steps of the HTTP/2 server, HTTP/3 server and HTTP/2 client operations read and write the session of their socket,
+which the I/O thread owns.  When a program calls `continuePoll()` of such an operation itself, the call hands the whole
+step to the I/O thread as one internal operation (`qore_socket_object_private::continuePollOnIoThread()`) and waits for
+it.  It holds no lock of the operation meanwhile: the I/O thread takes these locks when it continues, renews or aborts
+the operation, if the operation is submitted too.  Two calls are served one after the other.  The check is at the start
+of the native `continuePoll()`, so that it also covers a step made through a `DelegatingPollOperation` or a
+`PollPipeline`.
+
+- **on the I/O thread**, the step runs directly;
+- **in a continuePoll worker**, the step is refused with `SOCKET-SYNC-ON-IO-THREAD-ERROR` before it changes anything;
+- a step that is canceled before the I/O thread makes it (another thread closed the socket, or the I/O thread stopped)
+  returns nothing if the operation has ended, and otherwise raises `SOCKET-CLOSED`, as other synchronous calls do.
+
+The network policy for the connection of the HTTP/2 client operation is taken from the code that creates the operation.
+An operation that was created without a sandbox therefore connects with the authority of its creator also when code in a
+sandbox makes the step, as it does when that code gives it to `submit()`.
+
+The exceptions of the step are kept in the internal operation and raised on the waiting thread.  An exception that a
+destructor raises when such a reference is released is treated as in a step of the controller
+(`QorePollStepReleaseErrors`): raised, discarded, or, where the release has an `ExceptionSink` of its own, reported as
+unhandled, and then the waiting thread still gets the poll information.
+
+The references that such a step gives up are kept there as well, and the waiting thread releases them when it has the
+result (`QorePollStepRelease.h`): the release can run a destructor of the program, which must not run on the I/O thread.
+If the waiting thread has given up, they are released with the internal operation: by that thread, or by a callback
+worker if the controller drops its own reference later.  A step uses `qore_poll_step_release()` for the Queues and
+notifiers of the registered streams (also the Queue of a WebSocket frame state), the actions of requests, and the
+notifiers that wait for a connection.  In the steps of the controller this releases at once, as before.  Not kept for
+the waiting thread:
+
+- the bodies of streamed responses: only streams of the library are read by the I/O thread
+  (`InputStream::isIoThreadSafe()`), whose release runs no code of the program;
+- the reference of the client connection that a step holds while it tells the connection that it is ready, draining,
+  idle or closed (`fireReadyCallback()`, `handleReading()`, `qore_http_poll_idle_close_allowed()` and
+  `closeConnectionPriv()` of the HTTP/2 client operation, and `AbstractHttpPollConnectionPriv::setClosed()`, which holds
+  one of its own while `onClosedHook()` runs).  It can be the last one, and then the connection is destroyed there.  The
+  connection of an operation that a program can continue is the private data of an `AbstractHttpPollConnection` or
+  `HttpClientConnectionBase` object, which holds no object of the program after its notifiers have been taken.  The
+  connections implemented in C++ (`Http2ClientConnection`) hold their socket and their operation, and with it the
+  actions of its requests, but give the operation to no program: only the controller makes its steps, in which this
+  release is as it was;
+- the event sink of a request (`HttpClientEventSink`), whose last reference releases the event and warning Queues of an
+  `HTTPClient` object with their arguments, in `handleReading()` and `syncClientSendProgress()`: only requests on the
+  connections implemented in C++ have one;
+- a reference for which there is no memory to keep it.
+
+`onClosedHook()` itself releases nothing: `HttpClientConnectionBase` tells its connection manager, whose
+`onConnectionClosed()` records the connection and wakes the waiting threads.  The manager gives its reference up on the
+thread that asks for a connection later (`processClosedConnections()`).  A binary module can override this hook;
+what its implementation releases is not covered here.
+
+In a child process created with `fork()`, the step is made by the I/O thread of the controller that the child creates.
+The child shares the connection with its parent: its step reads what the peer has sent, and sends what the copied
+session holds unsent, and a close of the socket in the child shuts the connection down for both.  Only a step that finds
+nothing to read or to send leaves the connection of the parent as it is.
+
+### Waits that stay guarded
+
 Operations that genuinely block stay guarded and must **not** grow a fast path —
 `Socket::waitForHttp2StreamDrain()` and `Socket::waitForQuicClientStreamDrain()` being the
 examples.  A continuePoll worker that hits `HTTP2-FLOW-CONTROL` therefore cannot wait for drain
@@ -1454,8 +1514,9 @@ HEADERS or DATA) and `QuicStreamInfo::fin_received` (set in `h3EndHeadersCallbac
   the socket while the operation waited for it (`endWithError()`, called by the asynchronous I/O controller, which
   does not continue the operation after that).  It ends every registered stream (`endStream()`): the data that the
   stream still has goes first, then a body that the client completed ends with NOTHING, and any other with the error;
-  a Queue that is registered after that gets the same at once.  The frame state of a WebSocket stream takes the rest of
-  the data only on the I/O thread: when another thread aborts the operation, the stream ends without it.
+  a Queue that is registered after that gets the same at once.  The frame state of a WebSocket stream decodes the rest
+  of the data first; when another thread than the I/O thread ends the operation, the control frames in it are not
+  answered.
   A bounded Queue takes more than its maximum only for a completed body.  The operation keeps the session of its
   connection: the session leaves the socket when the connection is closed, and the socket can have another one then.
   A registration that replaces another one takes over the stream and the data held back for it; the Queue that it

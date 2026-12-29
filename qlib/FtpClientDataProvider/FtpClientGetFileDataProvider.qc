@@ -79,17 +79,15 @@ public class FtpClientGetFileDataProvider inherits AbstractDataProvider {
     */
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
         string path = FtpClientDataProvider::getPath(ftp, req.path);
-        OutputStream out = req.text
-            ? new StringOutputStream(req.encoding)
-            : new BinaryOutputStream();
-        ftp.get(remote_path: path, output_stream: out);
+        # not with an output stream, as the maximum response body size of the client does not apply to one (qore#10296)
+        data file_data = req.text ? ftp.getAsString(path, req.encoding) : ftp.getAsBinary(path);
         return {
             "path": path,
             # the text received is checked in its encoding as the text readers check the text they read
             "data": req.text
                 ? FileLocationHandler::AbstractFileLocationHandler::checkTextEncoding(
-                    cast<StringOutputStream>(out).getData(), req.encoding_errors, sprintf("FTP file %y", path))
-                : cast<BinaryOutputStream>(out).getData(),
+                    cast<string>(file_data), req.encoding_errors, sprintf("FTP file %y", path))
+                : file_data,
         };
     }
 

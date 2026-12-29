@@ -327,25 +327,27 @@ public class SalesforceRestObjectDataProvider inherits SalesforceRestDataProvide
         @throw FIELD-VALUE-ERROR an empty or blank string is given for a field that does not take text
     */
     private checkMutationCondition(hash<auto> where_cond, *hash<auto> search_options) {
+        # this checks the conditions and operators at every level
         SalesforceRestDataProviderBase::checkMutationCondition(where_cond, search_options);
-        map checkMutationOperator($1.key, $1.value, search_options), where_cond.pairIterator(),
-            AbstractDataProvider::isOperatorHash($1.value);
+        checkNegatedValues(where_cond, search_options);
     }
 
-    #! Checks the conditions that an operator combines or negates
-    private checkMutationOperator(string key, hash<auto> value, *hash<auto> search_options) {
-        switch (value.op) {
-            case SOQL_OP_OR:
-                # anything else than a list of conditions is refused by getOrExpression()
-                if (value.arg.typeCode() == NT_LIST) {
-                    map checkMutationCondition($1, search_options), value.arg,
-                        $1.typeCode() == NT_HASH && !($1 instanceof hash<DataProviderExpression>);
+    #! Checks the values that "not" is applied to without another operator, also in the conditions of "or"
+    private checkNegatedValues(hash<auto> where_cond, *hash<auto> search_options) {
+        foreach hash<auto> i in (where_cond.pairIterator()) {
+            auto value = i.value;
+            while (AbstractDataProvider::isOperatorHash(value) && value.op == SOQL_OP_NOT) {
+                value = value.arg;
+                if (!AbstractDataProvider::isOperatorHash(value)) {
+                    SalesforceRestDataProviderBase::checkMutationCondition({i.key: value}, search_options);
                 }
-                break;
-
-            case SOQL_OP_NOT:
-                checkMutationCondition({key: value.arg}, search_options);
-                break;
+            }
+            # anything else than a list of conditions is refused by getOrExpression()
+            if (AbstractDataProvider::isOperatorHash(value) && value.op == SOQL_OP_OR
+                && value.arg.typeCode() == NT_LIST) {
+                map checkNegatedValues($1, search_options), value.arg,
+                    $1.typeCode() == NT_HASH && !($1 instanceof hash<DataProviderExpression>);
+            }
         }
     }
 

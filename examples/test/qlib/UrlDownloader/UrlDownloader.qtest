@@ -36,6 +36,7 @@ class DownloadTestHandler inherits AbstractHttpRequestHandler {
 
         #! released by the test to let /slow send the rest of its body
         Queue slow_release();
+        Counter slow_expired();
 
         #! receives a message when /hold is reached
         Queue hold_reached();
@@ -123,7 +124,14 @@ class DownloadTestHandler inherits AbstractHttpRequestHandler {
                     "send_callback": *binary sub () {
                         switch (++calls) {
                             case 1: return binary("early");
-                            case 2: slow_release.get(); return binary("late");
+                            case 2:
+                                try {
+                                    slow_release.get(120s);
+                                } catch (hash<ExceptionInfo> ex) {
+                                    slow_expired.inc();
+                                    rethrow;
+                                }
+                                return binary("late");
                         }
                     },
                 };
@@ -632,28 +640,51 @@ public class UrlDownloaderTest inherits QUnit::Test {
         TmpDir dir("urldl-to-");
         string out = dir.path + DirSep + "slow";
 
-        # each request of /slow waits for a release; the requests are released however the test ends
-        on_exit {
-            handler.slow_release.push(True);
-            handler.slow_release.push(True);
+        for (int ms = 300; ; ms = min(ms * 2, 60000)) {
+            if (readTimeoutAttempt(out, ms)) {
+                break;
+            }
+            if (ms == 60000) {
+                fail("the first download chunk did not arrive before the read timeout");
+                return;
+            }
         }
-
-        # no data within the read timeout; the data received is kept in the part file
-        UrlDownloader dl = getDownloader("1.1", {"output": out, "read_timeout": 300ms});
-        try {
-            dl.download(url + "/slow");
-            assertTrue(False, "the download did not time out");
-        } catch (hash<ExceptionInfo> ex) {
-            assertEq("DOWNLOAD-TIMEOUT", ex.err);
-            assertEq(out + ".part", ex.arg.part_file);
-            assertEq(NOTHING, ex.arg.file);
-            assertEq("early", ReadOnlyFile::readTextFile(ex.arg.part_file));
-        }
-        assertFalse(is_file(out));
 
         # the total time
-        dl = getDownloader("1.1", {"output": out, "max_time": 300ms});
-        assertThrows("DOWNLOAD-TIMEOUT", \dl.download(), url + "/slow");
+        on_exit handler.slow_release.push(True);
+        UrlDownloader dl = getDownloader("1.1", {"output": out, "max_time": 300ms});
+        *hash<ExceptionInfo> failure;
+        try { dl.download(url + "/slow"); }
+        catch (hash<ExceptionInfo> ex) { failure = ex; }
+        assertEq(0, handler.slow_expired.getCount(), "server guard expired before the total deadline");
+        assertEq("DOWNLOAD-TIMEOUT", failure.err);
+    }
+
+    private bool readTimeoutAttempt(string out, int ms) {
+        # The read timeout includes the headers. Use a separate gate per attempt so that a late
+        # request cannot release the next response before its body times out.
+        DownloadTestHandler h();
+        HttpServer local(<HttpServerOptionInfo>{"logger": new Logger("dl", LoggerLevel::getLevelInfo())});
+        on_exit {
+            h.slow_release.push(True);
+            local.stop();
+        }
+        local.setDefaultHandler("dl", h);
+        int port = local.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        UrlDownloader dl = getDownloader("1.1", {"output": out, "read_timeout": ms});
+        *hash<ExceptionInfo> failure;
+        try { dl.download(sprintf("http://127.0.0.1:%d/slow", port)); }
+        catch (hash<ExceptionInfo> ex) { failure = ex; }
+        assertEq(0, h.slow_expired.getCount(), "server guard expired before the read deadline");
+        assertEq("DOWNLOAD-TIMEOUT", failure.err);
+        assertEq(NOTHING, failure.arg.file);
+        assertFalse(is_file(out));
+        if (!failure.arg.part_file || !hstat(failure.arg.part_file).size) {
+            return False;
+        }
+        assertEq(out + ".part", failure.arg.part_file);
+        assertEq("early", ReadOnlyFile::readTextFile(failure.arg.part_file));
+        return True;
     }
 
     copyTest() {

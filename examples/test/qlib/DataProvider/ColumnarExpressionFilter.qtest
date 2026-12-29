@@ -55,6 +55,7 @@ class ColumnarExpressionFilterTest inherits QUnit::Test {
         addTestCase("float columns compared with numbers", \floatNumberComparisonFilters());
         addTestCase("string \"0\" as a condition", \stringZeroConditionFilters());
         addTestCase("contains an empty string", \emptySubstringFilters());
+        addTestCase("a regular expression without options", \regexWithoutOptionsFilters());
         addTestCase("slices and wildcards of list values", \listValueAccessorFilters());
         addTestCase("the levels of an expression", \levelFilters());
         addTestCase("missing values", \missingValueFilters());
@@ -489,6 +490,26 @@ class ColumnarExpressionFilterTest inherits QUnit::Test {
             "contains an empty string with another condition");
         assertShapeFilterIds(DataProvider::parseDpqlExpression('contains(@name, "")'), (1, 2, 3, 4),
             "contains an empty string in a list column");
+    }
+
+    #! The options of a regular expression can be missing or an empty list, as a condition and as a value
+    private regexWithoutOptionsFilters() {
+        hash<DataProviderFieldReference> status = <DataProviderFieldReference>{"field": "status"};
+        foreach list<auto> options in (((), ((),))) {
+            foreach hash<auto> i in ({DP_OP_REGEX_MATCH: (1, 2, 4), DP_OP_REGEX_NMATCH: (3,)}.pairIterator()) {
+                string label = sprintf("%s with %d arguments", i.key, 2 + options.size());
+                hash<DataProviderExpression> match = <DataProviderExpression>{
+                    "exp": i.key,
+                    "args": (status, "ctive") + options,
+                };
+                assertShapeFilterIds(match, i.value, label);
+                # the value of the match is compared
+                assertShapeFilterIds(<DataProviderExpression>{
+                    "exp": DP_SEARCH_OP_EQ,
+                    "args": (<DataProviderExpression>{"exp": DP_OP_TERNARY, "args": (match, "yes", "no")}, "yes"),
+                }, i.value, label + " as a value");
+            }
+        }
     }
 
     #! A slice keeps the lists in a list value as elements; a wildcard is evaluated for each row

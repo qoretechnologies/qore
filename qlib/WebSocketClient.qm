@@ -41,7 +41,7 @@
 %requires ProducerClose
 %requires HttpClientIo >= 1.44
 %requires HttpUtil
-%requires AsyncApi >= 1.2
+%requires AsyncApi >= 1.9
 
 %requires yaml
 
@@ -50,7 +50,7 @@
 module WebSocketClient {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
-    version = "2.24";
+    version = "2.25";
     desc = "user module for providing client support for the WebSocket protocol";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -492,6 +492,12 @@ foreach hash<DataProviderDebugInfo> debug in (info) {
 */
 /** @page websocketclient_relnotes WebSocketClient Module Release History
 
+
+    @section wsc_v2_25 v2.25
+    - AsyncAPI validation honors the document's \c x-qore-perspective mark (swapping \c send and \c receive when
+      marked <tt>"server"</tt>) and parses raw JSON text frames with \c json_peer_parse_options() on unserialized
+      clients (see @ref asyncapi_perspective;
+      <a href="https://github.com/qoretechnologies/qore/issues/10429">issue 10429</a>)
 
     @section wsc_v2_24 v2.24
     - messages are delivered on threads that only one application uses, with a limit for each application; before, they
@@ -3365,6 +3371,11 @@ WebSocketClient ws(\event(), {
         remove asyncapi_channel;
     }
 
+    #! Returns True if incoming/outgoing string messages represent raw wire text frames (not already deserialized)
+    private bool isRawTextFrameValidation() {
+        return True;
+    }
+
     #! Validates an incoming message against the AsyncAPI schema
     /** @param msg the message to validate (reference, may be modified)
         @param headers optional headers hash for validation
@@ -3375,7 +3386,8 @@ WebSocketClient ws(\event(), {
     */
     validateIncomingMessage(reference<auto> msg, hash<auto> headers = {}) {
         if (asyncapi_validator && asyncapi_channel) {
-            asyncapi_validator.validateIncomingMessage(asyncapi_channel, \msg, headers);
+            asyncapi_validator.validateClientIncomingMessage(asyncapi_channel, \msg, headers,
+                isRawTextFrameValidation());
         }
     }
 
@@ -3389,7 +3401,8 @@ WebSocketClient ws(\event(), {
     */
     validateOutgoingMessage(reference<auto> msg, reference<hash<auto>> headers) {
         if (asyncapi_validator && asyncapi_channel) {
-            asyncapi_validator.validateOutgoingMessage(asyncapi_channel, \msg, \headers);
+            asyncapi_validator.validateClientOutgoingMessage(asyncapi_channel, \msg, \headers,
+                isRawTextFrameValidation());
         }
     }
 
@@ -8987,6 +9000,11 @@ class MyObserver inherits Observer {
     #! Returns the data serialization value (\c "none", \c "json", or \c "yaml")
     string getSerialization() {
         return serialization;
+    }
+
+    #! Serialized clients already deserialize/serialize payloads before AsyncAPI validation
+    private bool isRawTextFrameValidation() {
+        return serialization == "none";
     }
 
     #! Raises @ref EVENT_WS_CONNECTED when a connection is reported open
