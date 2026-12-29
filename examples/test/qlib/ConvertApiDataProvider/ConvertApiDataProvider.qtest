@@ -84,6 +84,8 @@ class FakeConvertApiHandler inherits AbstractHttpRequestHandler {
         string retry_after = "1";
         #! how long a conversion request takes before it is answered, in milliseconds
         int delay_ms;
+        *hash<auto> conversion_answer;
+        int conversion_status = 200;
     }
 
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
@@ -119,7 +121,11 @@ class FakeConvertApiHandler inherits AbstractHttpRequestHandler {
             code = 400;
             rv = {"Code": 4000, "Message": "Converter not found"};
         } else if (hdr.path =~ /^convert\//) {
-            rv = {
+            if (conversion_status == 302) {
+                return makeResponse(302, NOTHING, {"Location": "/user"});
+            }
+            code = conversion_status;
+            rv = conversion_answer ?? {
                 "ConversionCost": 1,
                 "Files": (
                     {
@@ -922,6 +928,48 @@ public class ConvertApiDataProviderTest inherits QUnit::Test {
         assertEq({"Name": "a.docx", "Data": make_base64_string("DOCX")}, pmap.File.FileValue);
         assertEq("1-2", pmap.PageRange.Value);
         assertEq(False, pmap.StoreFile.Value);
+
+        # A conversion may already have been billed. Do not retry or report success without a usable result.
+        AbstractDataProvider word = provider.getChildProviderEx("convert-word-to-pdf");
+        hash<auto> doc = {"file": {"name": "a.docx", "content": binary("DOCX")}};
+        foreach hash<auto> answer in (({}, {"ConversionCost": 0, "Files": ()}, {"Files": "unexpected"},
+                {"Files": ("invalid",)}, {"Files": ({"FileName": "private.pdf"},)},
+                {"Files": ({"FileData": ""},)}, {"Files": ({"FileData": "!!!!"},)},
+                {"Files": ({"Url": " "},)}, {"Files": ({"Url": "missing-scheme"},)},
+                {"Files": ({"FileData": "QQ=="}, {"FileData": 1})})) {
+            handler.requests = ();
+            handler.conversion_answer = answer;
+            # Confirm we report the actual status even for a nonstandard success response.
+            handler.conversion_status = answer.Files.typeCode() == NT_STRING ? 201 : 200;
+            int count = answer.Files.typeCode() == NT_LIST ? answer.Files.size() : 0;
+            try {
+                word.doRequest(doc);
+                fail("accepted a missing or unusable conversion result");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("CONVERTAPI-API-ERROR", ex.err);
+                assertEq(sprintf("HTTP %d returned no usable file result (file count %d). The conversion may have "
+                    "completed and you may have been charged.", handler.conversion_status, count), ex.desc);
+                assertEq({"status_code": handler.conversion_status, "file_count": count}, ex.arg);
+            }
+            assertEq(1, handler.requests.size());
+        }
+        handler.requests = ();
+        handler.conversion_status = 302;
+        assertThrows("REST-RESPONSE-ERROR", "302", sub () { word.doRequest(doc); });
+        assertEq(1, handler.requests.size());
+        handler.conversion_status = 200;
+        foreach string key in (("Url", "FileUrl")) {
+            hash<auto> stored = {};
+            stored{key} = "https://example.com/out.pdf";
+            handler.conversion_answer = {"Files": (stored,)};
+            assertEq(stored{key}, word.doRequest(doc + {"store_file": True}).Files[0].Url);
+        }
+        handler.conversion_answer = {"Files": ({"FileData": "QQ=="}, {"FileData": "Qg=="})};
+        hash<auto> images = provider.getChildProviderEx("convert-pdf-to-image").doRequest({
+            "url": "https://example.com/a.pdf", "format": "png",
+        });
+        assertEq((binary("A"), binary("B")), map $1.FileData, images.Files);
+        handler.conversion_answer = NOTHING;
 
         # the generic action uses the formats in the URL path and renders HTML URLs as web pages; it reads the
         # converter's parameters first, which this server does not know for html to pdf
