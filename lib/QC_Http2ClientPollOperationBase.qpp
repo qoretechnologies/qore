@@ -2488,6 +2488,11 @@ int64_t Http2ClientPollOperationPriv::submitRequest(const char* method, const ch
     if (user_headers) {
         ConstHashIterator hi(user_headers);
         while (hi.next()) {
+            // the caller's credentials for a proxy go only to a proxy, and an HTTP/2 connection is never one with a
+            // proxy: it goes to the server directly or through a tunnel
+            if (q_http_caller_field_not_sent(hi.getKey(), strlen(hi.getKey()), QoreHttpHop::Server)) {
+                continue;
+            }
             if (!qore_ascii_strcasecmp(hi.getKey(), "content-length")) {
                 has_content_length = true;
             }
