@@ -70,6 +70,14 @@ class ActionRequestFieldsCheck {
         /** A refused value would hide the effect of all other options of the trigger
         */
         const TriggerValues = {
+            "FTP": {
+                # the encoding must be known, and the directory must exist
+                "ftp-file-event": {
+                    "encoding": ("utf-8", "iso-8859-1"),
+                    "local_dir": ("/tmp", "/var/tmp"),
+                    "sort_type": ("name", "date"),
+                },
+            },
             "Filesystem": {
                 "file-received": {"sort_type": ("name", "date")},
             },
