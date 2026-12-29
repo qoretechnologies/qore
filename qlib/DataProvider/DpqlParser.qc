@@ -3067,7 +3067,7 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
             if (issues.other) {
                 throwLiteralIssue(tok, issues.other);
             }
-            rv = restoreQuotedValues(parse_to_qore_literal_value(text), prefix, strings);
+            rv = restoreQuotedValues(tok, parse_to_qore_literal_value(text), prefix, strings);
         } catch (hash<ExceptionInfo> ex) {
             # a PERMISSION-DENIED error and an error that ended the work of the thread are not syntax errors, and an
             # error that was reported is not reported again
@@ -3239,6 +3239,8 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
         # the characters of the text: it is read by character, and a character can be more than one byte
         list<string> chars = map $1, text.iterator();
         int len = chars.size();
+        # after an infix operator word, an expression in a list was never read as text, so it is not now
+        bool in_word_list = word_list && word_list.tok == tok;
         # an item starts the text of a literal, or follows a "(", a "{", a "," or an "="
         bool item_start = True;
         for (int i = 0; i < len; ++i) {
@@ -3264,8 +3266,7 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
                 ++k;
             }
             bool is_call = j > i && k < len && chars[k] == "(";
-            # after an infix operator word, an expression in a list was never read as text, so it is not now
-            if (word_list && word_list.tok == tok) {
+            if (in_word_list) {
                 checkWordListItem(tok, chars, i);
             }
             if (c == "@" || is_call) {
@@ -3323,14 +3324,22 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
     }
 
     #! Returns a value read from a list or hash literal with its words replaced by the quoted values
-    private auto restoreQuotedValues(auto value, string prefix, list<string> strings) {
+    /** @param tok the token of the literal
+        @param value the value that was read
+        @param prefix the start of the words
+        @param strings the quoted values in the order of the words
+
+        @throw DPQL-PARSE-ERROR a quoted value is joined to other text; the error has been added
+    */
+    private auto restoreQuotedValues(hash<DpqlTokenInfo> tok, auto value, string prefix, list<string> strings) {
         switch (value.typeCode()) {
-            case NT_STRING: return restoreQuotedString(value, prefix, strings);
-            case NT_LIST: return (map restoreQuotedValues($1, prefix, strings), value);
+            case NT_STRING: return restoreQuotedString(tok, value, prefix, strings);
+            case NT_LIST: return (map restoreQuotedValues(tok, $1, prefix, strings), value);
             case NT_HASH: {
                 hash<auto> rv = {};
                 foreach hash<auto> i in (value.pairIterator()) {
-                    rv{restoreQuotedString(i.key, prefix, strings)} = restoreQuotedValues(i.value, prefix, strings);
+                    rv{restoreQuotedString(tok, i.key, prefix, strings)} = restoreQuotedValues(tok, i.value, prefix,
+                        strings);
                 }
                 return rv;
             }
@@ -3338,15 +3347,23 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
         return value;
     }
 
-    #! Returns the quoted value that a word stands for, or the text if it is not such a word
-    private string restoreQuotedString(string text, string prefix, list<string> strings) {
-        if (text.find(prefix) == 0) {
-            string rest = text.substr(prefix.size());
-            if (rest =~ /^\d+_$/) {
-                return strings[rest.substr(0, rest.size() - 1).toInt()];
-            }
+    #! Returns the quoted value that a word stands for, or the text if no such word is in it
+    /** The prefix of the words is not in the literal, so a text that has a word and more was read as one value from a
+        quoted value and the text around it, such as <tt>%STR="x"=</tt>
+
+        @throw DPQL-PARSE-ERROR a quoted value is joined to other text; the error has been added
+    */
+    private string restoreQuotedString(hash<DpqlTokenInfo> tok, string text, string prefix, list<string> strings) {
+        int pos = text.find(prefix);
+        if (pos < 0) {
+            return text;
         }
-        return text;
+        string rest = text.substr(pos + prefix.size());
+        # "$" would also match before a line break at the end
+        if (pos || rest !~ /^\d+_\z/) {
+            throwQuotedFragmentError(tok);
+        }
+        return strings[rest.substr(0, rest.size() - 1).toInt()];
     }
 
     #! Parses a function call
