@@ -5998,8 +5998,12 @@ end;", getSqlValue(schema.upr()), getSqlValue(name.upr()), getSqlValue(interim),
             }
             string orig_col_name = row.column_name;
             if (orig_col_name != orig_col_name.upr()) {
+                if (!native_case && upper_cols{orig_col_name.lwr()}) {
+                    # the folded name is that of the ordinary column
+                    continue;
+                }
                 new_quoted_cols{orig_col_name} = orig_col_name;
-                if (!native_case && !upper_cols{orig_col_name.lwr()}) {
+                if (!native_case) {
                     new_quoted_cols{orig_col_name.lwr()} = orig_col_name;
                 }
             }
@@ -6360,6 +6364,10 @@ group by p.index_name", schema.upr(), name.upr());
         return new Triggers(rv);
     }
 
+    #! returns the CREATE TABLE SQL for this table
+    /** @note Quoted mixed-case or lowercase catalog columns are written without quotes in generated table-creation DDL,
+        as before (qore#10444).
+    */
     string getCreateTableSqlImpl(*hash opt) {
         string sql = sprintf("%s (\n", getCreateTableStartSql());
 
@@ -7124,6 +7132,8 @@ group by p.index_name", schema.upr(), name.upr());
     }
 
     private:internal checkNotQuotedMixedCaseColumn(string col) {
+        # skip hash lookup for NUL-containing names (which would raise HASH-KEY-ERROR) so
+        # oracle_get_sql_identifier() raises IDENTIFIER-ERROR
         if (!quoted_mixed_case_columns || col.find("\0") >= 0) {
             return;
         }

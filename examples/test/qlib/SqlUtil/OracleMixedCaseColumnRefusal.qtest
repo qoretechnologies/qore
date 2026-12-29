@@ -21,22 +21,45 @@ class MockOracleColDatasource inherits AbstractDatasource {
         *string last_exec_sql;
     }
 
-    constructor(hash<string, list<string>> tables_and_cols, string user = "SCOTT") {
+    constructor(hash<string, list<auto>> tables_and_cols, string user = "SCOTT") {
         self.user = user;
         foreach hash<auto> i in (tables_and_cols.pairIterator()) {
             string tname = i.key;
-            list<string> col_names = i.value;
+            list<auto> col_defs = i.value;
             tab_rows{tname} = {"owner": user, "table_name": tname, "tablespace_name": "USERS", "read_only": "NO", "dropped": "NO"};
+            list<string> col_names = ();
+            list<string> data_types = ();
+            list<int> data_lengths = ();
+            list<*int> data_precisions = ();
+            list<*int> data_scales = ();
+            list<*string> data_defaults = ();
+            foreach auto cd in (col_defs) {
+                if (cd.typeCode() == NT_HASH) {
+                    col_names += cd.name;
+                    data_types += cd.type ?? "NUMBER";
+                    data_lengths += cd.len ?? 22;
+                    data_precisions += cd.hasKey("prec") ? cd.prec : 8;
+                    data_scales += cd.hasKey("scale") ? cd.scale : 2;
+                    data_defaults += cd.def;
+                } else {
+                    col_names += cd;
+                    data_types += "NUMBER";
+                    data_lengths += 22;
+                    data_precisions += 8;
+                    data_scales += 2;
+                    data_defaults += NOTHING;
+                }
+            }
             int n = col_names.size();
             cols_by_table{tname} = {
                 "column_name": col_names,
-                "data_type": (map "NUMBER", xrange(n)),
-                "data_length": (map 22, xrange(n)),
-                "data_precision": (map 8, xrange(n)),
-                "data_scale": (map 2, xrange(n)),
+                "data_type": data_types,
+                "data_length": data_lengths,
+                "data_precision": data_precisions,
+                "data_scale": data_scales,
                 "nullable": (map "Y", xrange(n)),
-                "data_default": (map NOTHING, xrange(n)),
-                "char_length": (map 0, xrange(n)),
+                "data_default": data_defaults,
+                "char_length": data_lengths,
                 "char_used": (map "B", xrange(n)),
                 "comments": (map NOTHING, xrange(n)),
             };
@@ -106,6 +129,7 @@ public class OracleMixedCaseColumnRefusalTest inherits QUnit::Test {
         addTestCase("Ordinary columns and column-less operations continue to work", \ordinaryColumnsWorkTest());
         addTestCase("Naming a quoted mixed-case column raises COLUMN-ERROR in every operation", \quotedColumnRefusedTest());
         addTestCase("Quoted lowercase column raises COLUMN-ERROR when named", \quotedLowercaseRefusedTest());
+        addTestCase("Ordinary column wins over same-folded quoted column in both orders", \ordinaryWinsOverSameFoldedQuotedTest());
         set_return_value(main());
     }
 
@@ -216,5 +240,33 @@ public class OracleMixedCaseColumnRefusalTest inherits QUnit::Test {
         assertThrows("COLUMN-ERROR", "quoted mixed-case", sub () {
             t.getSelectSql({"columns": ("id", "fee")}, \args);
         });
+    }
+
+    ordinaryWinsOverSameFoldedQuotedTest() {
+        # Case 1: ID, FEE NUMBER(8,2), "Fee" VARCHAR2(7) default 'x' — in both orders, fee is described as number(8,2)
+        hash<auto> fee_num = {"name": "FEE", "type": "NUMBER", "len": 22, "prec": 8, "scale": 2, "def": NOTHING};
+        hash<auto> fee_str = {"name": "Fee", "type": "VARCHAR2", "len": 7, "prec": NOTHING, "scale": NOTHING, "def": "'x'"};
+        foreach list<auto> cols_order in ((("ID", fee_num, fee_str), ("ID", fee_str, fee_num))) {
+            MockOracleColDatasource ds({"LEDGER": cols_order});
+            OracleTable t(ds, "ledger");
+            Columns cols = t.describe();
+            assertEq(("id", "fee"), cols.keys());
+            assertEq("number", cols.fee.native_type);
+            assertEq(8, cols.fee.size);
+            assertEq(2, cols.fee.scale);
+            assertNothing(cols.fee.def_val);
+        }
+
+        # Case 2: ID, "fee", FEE — in both orders, select, where, and insert with fee work cleanly
+        foreach list<auto> cols_order in ((("ID", "fee", "FEE"), ("ID", "FEE", "fee"))) {
+            MockOracleColDatasource ds({"LEDGER": cols_order});
+            OracleTable t(ds, "ledger");
+            t.describe();
+            list<auto> args;
+            string sel = t.getSelectSql({"columns": ("id", "fee"), "where": {"fee": 5}}, \args);
+            assertRegex("select id, fee from .* where fee = %v", sel);
+            t.insert({"id": 1, "fee": 5});
+            assertRegex("insert into .* \\(id,fee\\)", ds.getLastExecSql());
+        }
     }
 }
