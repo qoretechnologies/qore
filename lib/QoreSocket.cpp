@@ -6654,6 +6654,8 @@ int SSLSocketHelper::setIntern(ExceptionSink* xsink, const char* mname, int sd, 
     }
 
     SSL_set_ex_data(ssl, qore_ssl_data_index, &qs);
+    // for the verification callbacks: a layered connection has the same socket as the connection that carries it
+    SSL_set_app_data(ssl, this);
     // a handshake can change the cipher of the connection
     SSL_set_info_callback(ssl, infoCallback);
 
@@ -7688,14 +7690,24 @@ static int q_ssl_verify_accept_all(int preverify_ok, X509_STORE_CTX* x509_ctx) {
     return 1;
 }
 
-static int q_ssl_verify_accept_default(int preverify_ok, X509_STORE_CTX* x509_ctx) {
-    printd(5, "q_ssl_verify_accept_default() preverify_ok: %d x509_ctx: %p\n", preverify_ok, x509_ctx);
+void SSLSocketHelper::recordVerifyError(X509_STORE_CTX* x509_ctx) {
+    SSL* ssl = static_cast<SSL*>(X509_STORE_CTX_get_ex_data(x509_ctx, SSL_get_ex_data_X509_STORE_CTX_idx()));
+    SSLSocketHelper* helper = ssl ? static_cast<SSLSocketHelper*>(SSL_get_app_data(ssl)) : nullptr;
+    if (helper) {
+        helper->verify_error = X509_STORE_CTX_get_error(x509_ctx);
+        helper->verify_error_depth = X509_STORE_CTX_get_error_depth(x509_ctx);
+    }
+}
+
+int SSLSocketHelper::verifyCallback(int preverify_ok, X509_STORE_CTX* x509_ctx) {
+    printd(5, "SSLSocketHelper::verifyCallback() preverify_ok: %d x509_ctx: %p\n", preverify_ok, x509_ctx);
 
     // issue #3512: get remote certificate if applicable
     qore_socket_private::captureRemoteCert(x509_ctx);
 
     // issue #3818: get verbose info for SSL error
     if (!preverify_ok) {
+        recordVerifyError(x509_ctx);
         SSL* ssl = reinterpret_cast<SSL*>(X509_STORE_CTX_get_ex_data(x509_ctx, SSL_get_ex_data_X509_STORE_CTX_idx()));
         qore_socket_private* qs = reinterpret_cast<qore_socket_private*>(SSL_get_ex_data(ssl, qore_ssl_data_index));
         qs->setSslErrorString(q_ssl_get_verify_error_desc(x509_ctx));
@@ -7840,6 +7852,7 @@ int SSLSocketHelper::pinnedCertVerifyCallback(X509_STORE_CTX* x509_ctx, void* ar
     }
     int rc = q_ssl_check_pinned_cert(x509_ctx, helper->pinned_cert_der);
     if (!rc) {
+        recordVerifyError(x509_ctx);
         try {
             // the reason, without the contents of either certificate, is added to the exception of the handshake
             helper->qs.setSslErrorString(new QoreStringNode(QORE_SSL_PINNED_CERT_MISMATCH));
@@ -7850,8 +7863,8 @@ int SSLSocketHelper::pinnedCertVerifyCallback(X509_STORE_CTX* x509_ctx, void* ar
     return rc;
 }
 
-static int q_ssl_verify_reject_setup_error(int preverify_ok, X509_STORE_CTX* x509_ctx) {
-    printd(5, "q_ssl_verify_reject_setup_error() preverify_ok: %d x509_ctx: %p\n", preverify_ok, x509_ctx);
+int SSLSocketHelper::rejectSetupErrorCallback(int preverify_ok, X509_STORE_CTX* x509_ctx) {
+    printd(5, "SSLSocketHelper::rejectSetupErrorCallback() preverify_ok: %d x509_ctx: %p\n", preverify_ok, x509_ctx);
 
     // issue #3512: get remote certificate if applicable
     qore_socket_private::captureRemoteCert(x509_ctx);
@@ -7859,6 +7872,7 @@ static int q_ssl_verify_reject_setup_error(int preverify_ok, X509_STORE_CTX* x50
     if (preverify_ok) {
         X509_STORE_CTX_set_error(x509_ctx, X509_V_ERR_APPLICATION_VERIFICATION);
     }
+    recordVerifyError(x509_ctx);
 
     SSL* ssl = reinterpret_cast<SSL*>(X509_STORE_CTX_get_ex_data(x509_ctx, SSL_get_ex_data_X509_STORE_CTX_idx()));
     if (ssl) {
@@ -7944,9 +7958,9 @@ int SSLSocketHelper::setVerifyMode(int mode, bool accept_all_certs, const std::s
     if (rc) {
         // fail closed: refuse any subsequent certificate verification on this session rather than verifying without
         // the requested host name or CA configuration (qore#8538)
-        SSL_set_verify(ssl, mode, q_ssl_verify_reject_setup_error);
+        SSL_set_verify(ssl, mode, rejectSetupErrorCallback);
     } else {
-        SSL_set_verify(ssl, mode, accept_all_certs ? q_ssl_verify_accept_all : q_ssl_verify_accept_default);
+        SSL_set_verify(ssl, mode, accept_all_certs ? q_ssl_verify_accept_all : verifyCallback);
     }
     return rc;
 }
@@ -7991,7 +8005,7 @@ int SSLSocketHelper::reapplyVerifyMode(ExceptionSink* xsink, const char* mname) 
             // fail closed, as when the settings cannot be applied (qore#8538): the session must not keep a
             // verification that the settings of the socket refuse
             verify_setup_failed.store(true, std::memory_order_release);
-            SSL_set_verify(ssl, SSL_VERIFY_PEER, q_ssl_verify_reject_setup_error);
+            SSL_set_verify(ssl, SSL_VERIFY_PEER, rejectSetupErrorCallback);
             return -1;
         }
     }
@@ -14777,6 +14791,14 @@ bool SSLSocketHelper::sslError(ExceptionSink* xsink, const char* mname, const ch
     return *xsink || !qs.isOpen();
 }
 
+QoreHashNode* SSLSocketHelper::getVerifyErrorArg(ExceptionSink* xsink) const {
+    assert(verify_error != X509_V_OK);
+    ReferenceHolder<QoreHashNode> arg(new QoreHashNode(autoTypeInfo), xsink);
+    arg->setKeyValue("ssl_verify_error", static_cast<int64>(verify_error), xsink);
+    arg->setKeyValue("ssl_verify_depth", static_cast<int64>(verify_error_depth), xsink);
+    return arg.release();
+}
+
 void SSLSocketHelper::handleErrorIntern(ExceptionSink* xsink, unsigned long e, int sockerr, const char* mname,
         const char* func, bool always_error, SslCall call) {
     if (!e && call == SslCall::Setup) {
@@ -14846,8 +14868,13 @@ void SSLSocketHelper::handleErrorIntern(ExceptionSink* xsink, unsigned long e, i
             qs.ssl_err_str = nullptr;
         }
         // Preserve the verification result as data: callers must distinguish a refused certificate from a
-        // connection dropped during the handshake without parsing OpenSSL's diagnostic text.
-        if (ssl && ERR_GET_LIB(e) == ERR_LIB_SSL && ERR_GET_REASON(e) == SSL_R_CERTIFICATE_VERIFY_FAILED) {
+        // connection dropped during the handshake without parsing OpenSSL's diagnostic text.  OpenSSL can report a
+        // refused certificate with other errors as well, or only with them, such as the one of the wrong signature
+        // (qore#10219).
+        if (verify_error != X509_V_OK) {
+            xsink->raiseExceptionArg("SOCKET-SSL-ERROR", getVerifyErrorArg(xsink), errstr.release());
+        } else if (ssl && ERR_GET_LIB(e) == ERR_LIB_SSL && ERR_GET_REASON(e) == SSL_R_CERTIFICATE_VERIFY_FAILED) {
+            // refused without a call of a verification callback
             ReferenceHolder<QoreHashNode> arg(new QoreHashNode(autoTypeInfo), xsink);
             arg->setKeyValue("ssl_verify_error", static_cast<int64>(SSL_get_verify_result(ssl)), xsink);
             xsink->raiseExceptionArg("SOCKET-SSL-ERROR", arg.release(), errstr.release());

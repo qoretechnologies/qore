@@ -3004,12 +3004,18 @@ private:
     //! TLS new session ticket callback (for caching 0-RTT session tickets)
     DLLLOCAL static int newSessionTicketCallback(SSL* ssl, SSL_SESSION* session);
 
-    //! Verify callback of a client that verifies the server certificate
+    //! Records the error of the certificate that a verify callback refuses (qore#10219)
+    /** @param x509_ctx the store context of the callback, with the error set
+        @param desc the reason for the exception of the handshake
+    */
+    DLLLOCAL void recordVerifyError(X509_STORE_CTX* x509_ctx, const char* desc);
+
+    //! Verify callback of a client or server that verifies the certificate of the peer
     /** Records why the certificate failed verification in @ref verify_error_, as the verify callback of a TLS
         connection over TCP does, so that the error raised for the refused handshake describes it; the result of the
         verification is not changed.  Called by OpenSSL: no C++ exception propagates from it.
     */
-    DLLLOCAL static int clientVerifyCallback(int preverify_ok, X509_STORE_CTX* x509_ctx);
+    DLLLOCAL static int peerVerifyCallback(int preverify_ok, X509_STORE_CTX* x509_ctx);
 
     //! Verify callback of a client whose expected host name OpenSSL refused (qore#9190)
     /** Refuses every certificate, so that the handshake fails closed instead of accepting a certificate that was not
@@ -3360,9 +3366,13 @@ private:
 #endif
     int64_t goaway_max_stream_id_{-1};               //!< max stream ID from received GOAWAY; protected by mtx_
     std::string host_;                               //!< server hostname for :authority fallback
-    //! why the server certificate failed verification (see clientVerifyCallback()); protected by mtx_
+    //! why the certificate of the peer failed verification (see peerVerifyCallback()); protected by mtx_
     /** written by OpenSSL's certificate verification, which runs in ngtcp2_conn_read_pkt() under mtx_ */
     std::string verify_error_;
+    //! the error with which a verify callback refused the certificate; X509_V_OK = none; protected by mtx_
+    long verify_error_code_ = X509_V_OK;
+    //! the depth of verify_error_code_ in the certificate chain: 0 = the certificate of the peer; protected by mtx_
+    int verify_error_depth_ = 0;
     //! the DER bytes of the certificate pinned for this client connection; empty = no pin (qore#8723)
     /** copied from the socket when the TLS context is set up, and read by pinnedCertVerifyCallback() */
     std::string pinned_cert_der_;
