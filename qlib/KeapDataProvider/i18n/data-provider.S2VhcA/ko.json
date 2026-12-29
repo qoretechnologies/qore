@@ -2099,6 +2099,18 @@
           "source": "Associated contact",
           "message": "연결된 연락처"
         },
+        "app.S2VhcA.action.dXBsb2FkLWZpbGU.option.ZmlsZV9hc3NvY2lhdGlvbg.display_name": {
+          "source": "File association",
+          "message": "파일 연결"
+        },
+        "app.S2VhcA.action.dXBsb2FkLWZpbGU.option.ZmlsZV9hc3NvY2lhdGlvbg.short_desc": {
+          "source": "What the file belongs to",
+          "message": "파일이 속한 대상"
+        },
+        "app.S2VhcA.action.dXBsb2FkLWZpbGU.option.ZmlsZV9hc3NvY2lhdGlvbg.desc": {
+          "source": "The kind of record that the file belongs to. If it is empty and there is a contact, `CONTACT` is used; without a contact, Keap requires a value here",
+          "message": "파일이 속한 레코드의 종류입니다. 비어 있고 연락처가 있으면 `CONTACT`가 사용되며, 연락처가 없으면 Keap에서 여기에 값을 요구합니다"
+        },
         "app.S2VhcA.action.dXBsb2FkLWZpbGU.option.aXNfcHVibGlj.display_name": {
           "source": "Is public",
           "message": "공개 여부"

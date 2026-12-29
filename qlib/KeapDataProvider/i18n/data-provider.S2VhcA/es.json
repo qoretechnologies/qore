@@ -2099,6 +2099,18 @@
           "source": "Associated contact",
           "message": "Contacto asociado"
         },
+        "app.S2VhcA.action.dXBsb2FkLWZpbGU.option.ZmlsZV9hc3NvY2lhdGlvbg.display_name": {
+          "source": "File association",
+          "message": "Asociación del archivo"
+        },
+        "app.S2VhcA.action.dXBsb2FkLWZpbGU.option.ZmlsZV9hc3NvY2lhdGlvbg.short_desc": {
+          "source": "What the file belongs to",
+          "message": "A qué pertenece el archivo"
+        },
+        "app.S2VhcA.action.dXBsb2FkLWZpbGU.option.ZmlsZV9hc3NvY2lhdGlvbg.desc": {
+          "source": "The kind of record that the file belongs to. If it is empty and there is a contact, `CONTACT` is used; without a contact, Keap requires a value here",
+          "message": "El tipo de registro al que pertenece el archivo. Si está vacío y hay un contacto, se usa `CONTACT`; sin contacto, Keap exige un valor aquí"
+        },
         "app.S2VhcA.action.dXBsb2FkLWZpbGU.option.aXNfcHVibGlj.display_name": {
           "source": "Is public",
           "message": "Es público"

@@ -2099,6 +2099,18 @@
           "source": "Associated contact",
           "message": "関連する連絡先"
         },
+        "app.S2VhcA.action.dXBsb2FkLWZpbGU.option.ZmlsZV9hc3NvY2lhdGlvbg.display_name": {
+          "source": "File association",
+          "message": "ファイルの関連付け"
+        },
+        "app.S2VhcA.action.dXBsb2FkLWZpbGU.option.ZmlsZV9hc3NvY2lhdGlvbg.short_desc": {
+          "source": "What the file belongs to",
+          "message": "ファイルが属する対象"
+        },
+        "app.S2VhcA.action.dXBsb2FkLWZpbGU.option.ZmlsZV9hc3NvY2lhdGlvbg.desc": {
+          "source": "The kind of record that the file belongs to. If it is empty and there is a contact, `CONTACT` is used; without a contact, Keap requires a value here",
+          "message": "ファイルが属するレコードの種類。空でコンタクトがある場合は `CONTACT` が使用されます。コンタクトがない場合、Keapではここに値が必要です"
+        },
         "app.S2VhcA.action.dXBsb2FkLWZpbGU.option.aXNfcHVibGlj.display_name": {
           "source": "Is public",
           "message": "公開"

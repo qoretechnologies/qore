@@ -344,6 +344,8 @@ public class KeapDataProviderBase inherits DataProvider::AbstractDataProvider {
     /** @param method the HTTP method
         @param path the API path
         @param body optional request body
+        @param raw_headers the headers of a body that is sent as it is
+
         @return the response body hash
 
         Keap API error responses contain a "message" or "error" field at the top level:
@@ -353,7 +355,7 @@ public class KeapDataProviderBase inherits DataProvider::AbstractDataProvider {
 
         @throw KEAP-API-ERROR if the response indicates an error
     */
-    private hash<auto> doRestRequest(string method, string path, auto body = NOTHING) {
+    private hash<auto> doRestRequest(string method, string path, auto body = NOTHING, *hash<auto> raw_headers) {
         int retries = 0;
         while (True) {
             try {
@@ -361,7 +363,9 @@ public class KeapDataProviderBase inherits DataProvider::AbstractDataProvider {
                 if (!exists send_body) {
                     throw "KEAP-ERROR", sprintf("unsupported HTTP method: %s", method);
                 }
-                hash<auto> response = rest.restDoRequest(method, path, send_body ? body : NOTHING);
+                hash<auto> response = raw_headers
+                    ? rest.restDoRawRequest(method, path, body, raw_headers)
+                    : rest.restDoRequest(method, path, send_body ? body : NOTHING);
 
                 checkResponse(response);
                 return response.body ?? {};

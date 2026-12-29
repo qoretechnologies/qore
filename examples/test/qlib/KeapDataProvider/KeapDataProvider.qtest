@@ -310,6 +310,9 @@ class KeapVersion2Handler inherits AbstractHttpRequestHandler {
         }
         push requests, path + (params ? "?" + (map $1.key + "=" + $1.value, params.pairIterator()).join("&") : "");
         list<string> names = path.split("/");
+        if (hdr.method == "POST" && path == "files") {
+            return upload(hdr, body);
+        }
         if (hdr.method != "GET") {
             return write(hdr.method, path, parse_json(body.toString()));
         }
@@ -367,6 +370,29 @@ class KeapVersion2Handler inherits AbstractHttpRequestHandler {
             records = sort(records, int sub (auto l, auto r) { return l{order[0]} <=> r{order[0]}; });
         }
         return getPage(names[0], order[1] == "desc" ? reverse(records) : records, params);
+    }
+
+    #! Checks the parts of an upload
+    private hash<HttpResponseInfo> upload(hash<auto> hdr, *data body) {
+        if (hdr."content-type" !~ /^multipart\/form-data;/) {
+            return KeapVersion2Handler::refuse("content type " + hdr."content-type", 415);
+        }
+        list<hash<FormDataMessageInfo>> found
+            = Mime::MultiPartFormDataMessage::parseMessageParts(hdr."content-type", body);
+        hash<auto> parts = map {$1.name: $1}, found;
+        list<string> known = ("file", "file_name", "file_association", "contact_id", "is_public");
+        if (*string wrong = (select keys parts, !inlist($1, known))[0]) {
+            return KeapVersion2Handler::refuse(wrong);
+        }
+        if (*string missing = (select known[0..2] + (parts.file_association.body.toString() == "CONTACT"
+                ? ("contact_id",)
+                : ()), !parts{$1}.body.val())[0]) {
+            return KeapVersion2Handler::refuse("without " + missing);
+        }
+        push bodies, map {$1.key: $1.key == "file" ? $1.value : $1.value.body.toString()}, parts.pairIterator();
+        return KeapVersion2Handler::reply({
+            "id": "42", "file_name": parts.file_name.body.toString(), "created_time": "2026-04-01T10:00:00.000Z",
+        }, 201);
     }
 
     #! Checks a request that writes; the answer has the fields of the request
@@ -766,6 +792,7 @@ public class KeapDataProviderTest inherits QUnit::Test {
         addTestCase("choice list tests", \choiceListTests());
         addTestCase("record tests", \recordTests());
         addTestCase("write tests", \writeTests());
+        addTestCase("upload tests", \uploadTests());
         addTestCase("own user tests", \ownUserTests());
         addTestCase("update contact tests", \updateContactTests());
         addTestCase("watch tests", \watchTests());
@@ -1713,6 +1740,48 @@ public class KeapDataProviderTest inherits QUnit::Test {
             assertFalse(option.required ?? False, i.key);
             assertTrue(option.desc.val(), i.key);
         }
+    }
+
+    #! A file is uploaded as it is, with the documented parts
+    uploadTests() {
+        withVersion2(sub (KeapVersion2Handler handler, KeapDataProvider::KeapDataProvider provider) {
+            code run = hash<auto> sub (hash<auto> values) {
+                handler.bodies = ();
+                return provider.getChildProvider("files").getChildProvider("upload").doRequest(values);
+            };
+            # all bytes, also the ones of a line end and a boundary
+            binary content = <000102090a0d1f20227f80ff0d0a2d2d0d0a>;
+            hash<auto> file = {"file_name": "p\xc5\x99\xc3\xadloha 1.txt", "file_data": make_base64_string(content)};
+
+            hash<auto> answer = run(file + {"contact_id": "5"});
+            assertEq("42", answer.id);
+            assertEq("2026-04-01T10:00:00.000Z", answer.date_created);
+            assertEq(content, binary(handler.bodies[0].file.body));
+            assertEq("text/plain", handler.bodies[0].file.hdr."content-type");
+            assertEq({"file_name": file.file_name, "file_association": "CONTACT", "contact_id": "5"},
+                handler.bodies[0] - "file");
+            foreach hash<auto> i in ({"true": True, "false": False}.pairIterator()) {
+                run(file + {"contact_id": "5", "is_public": i.value});
+                assertEq(i.key, handler.bodies[0].is_public);
+            }
+            run(file + {"contact_id": "5", "file_name": "no extension"});
+            assertEq("application/octet-stream", handler.bodies[0].file.hdr."content-type");
+            assertEq(content, handler.bodies[0].file.body);
+            run(file + {"file_association": "OTHER"});
+            assertEq({"file_name": file.file_name, "file_association": "OTHER"}, handler.bodies[0] - "file");
+
+            # what the form leaves open is said before anything is sent
+            handler.requests = ();
+            foreach hash<auto> values in ({}, {"contact_id": ""}, {"file_association": "CONTACT"}) {
+                assertThrows("KEAP-ERROR", "\"Contact ID\".*\"File association\"", sub () { run(file + values); });
+            }
+            assertThrows("KEAP-ERROR", "\"File data\".*Base64", sub () {
+                run(file + {"contact_id": "5", "file_data": "no Base64!"});
+            });
+            assertEq((), handler.requests);
+        });
+        assertFalse(DataProviderActionCatalog::getAppActionEx("Keap", "upload-file").options.file_association.required
+            ?? False);
     }
 
     #! The user of a note is the one of the connection's sign-in, who is looked up once
