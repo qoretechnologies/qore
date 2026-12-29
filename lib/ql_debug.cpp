@@ -1471,6 +1471,8 @@ static QoreValue f_dbg_type_retirement_info(const QoreListNode* params, RuntimeC
     h->setKeyValue("reads after free", static_cast<int64>(qore_dbg_derived_reads_after_free()), xsink);
     h->setKeyValue("full thread scans", static_cast<int64>(info.full_thread_scans), xsink);
     h->setKeyValue("witness cache hits", static_cast<int64>(info.witness_cache_hits), xsink);
+    h->setKeyValue("partial scans", static_cast<int64>(info.partial_scans), xsink);
+    h->setKeyValue("timed scan bursts", static_cast<int64>(info.timed_scan_bursts), xsink);
 #endif
     return h.release();
 }
@@ -1734,6 +1736,14 @@ static QoreValue f_dbg_type_retirement_free(const QoreListNode* params, RuntimeC
     }
     return static_cast<int64>(freed + qore_type_retirement_free(drain_all));
 }
+
+#ifdef DEBUG
+//! Ends a pause of the full scans of the retired declarations as its longest time does; returns \c False if there is no
+//! pause
+static QoreValue f_dbg_type_scan_pause_expire(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return qore_dbg_type_scan_pause_expire();
+}
+#endif
 
 //! Makes the derived type of a value immortal, with the derived types that it is built on (issue #6419)
 /** Tests the stage 1 orphaning of immortal derived types (as when an immortal type is built on a mortal one) with
@@ -67888,6 +67898,8 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, boolTypeInfo, 2, autoTypeInfo, QORE_PARAM_NO_ARG, "h", stringTypeInfo, QORE_PARAM_NO_ARG,
         "member");
 #ifdef DEBUG
+    qns.addBuiltinVariant("dbg_type_scan_pause_expire", f_dbg_type_scan_pause_expire, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, boolTypeInfo);
     qns.addBuiltinVariant("dbg_or_nothing_list_type", f_dbg_or_nothing_list_type, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         stringOrNothingTypeInfo, 1, anyTypeInfo, QORE_PARAM_NO_ARG, "v");
     qns.addBuiltinVariant("dbg_type_mortality", f_dbg_type_mortality, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,

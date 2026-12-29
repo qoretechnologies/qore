@@ -494,7 +494,33 @@ The scan runs at the outermost exit of a thread from Qore code
 (`ProgramThreadCountContextHelper::restoreContext()`, `~QoreProgramContextHelper()`), at the end of each quiescent wait
 and from the debug hook `dbg_type_retirement_free()`; not after a retirement, as the retiring thread usually runs
 Qore code since before it (it holds the retirement back itself) and can hold locks of the Program being deleted.  It
-never waits; a free that releases a keeper rescans.  The
+never waits; a free that releases a keeper rescans.
+
+With fewer than 256 retired declarations (`QORE_TYPE_SCAN_ALL_MAX`), every scan examines all of them.  With more, most
+are ones that earlier scans could not free, and examining all of them each time would make every wait cost more with
+each of them.  Full scans in a row (a burst of three, longer while they free many) then alternate with a pause of one
+scan for 64 retired declarations, or of 60 seconds of the monotonic clock if that is shorter
+(`type_owner_scan_begin()`, `type_owner_scan_end()`):
+
+- a scan in a pause examines only the declarations retired in the last 64 to 128 scans of the pause or since the last
+  burst, and does not search for cycles; a new retirement neither ends nor restarts the pause;
+- a declaration that such a scan does not free, a new cycle included, is examined by the scans of the next burst, which
+  are full, and so by one that begins at most (number of retired declarations / 64) scans after the last burst.  The
+  first scan of a burst checks the blockers of the cached result of the cycle search;
+- in a chain of declarations that keep each other, each layer can need a burst of its own if threads in Qore code hold
+  the snapshots back; without such threads, one full scan frees the whole chain.  A scan that ends early (for lack of
+  memory, or while a retirement orphans types) does not count for a burst;
+- the time limit keeps a pause far shorter than `QORE_DERIVED_GROUP_MAX_WINDOW`, so that a snapshot that a long-running
+  thread holds back can still be used after it.  A process whose waits are rare therefore makes full scans more often,
+  at most one burst a minute besides the ones that the number of scans starts;
+- `dbg_type_retirement_free()` examines everything by default, and library cleanup frees everything.
+
+The average cost of scans that run one after another is bounded this way, not the cost of a single one.  Every scan that
+begins during a burst is full, also when many threads scan at once, and only one of the scans that run at the same time
+counts for the burst.  The walk over the groups of declarations that
+live ones name is made by every scan: it depends on the number of these groups, not on the retired declarations.
+
+The
 freed declaration is released through its normal last-reference path (`qore_type_owner_release_last()` decides
 nothing for it), so its destructor runs the same purges and dispatch-epoch bumps as any other free.
 
