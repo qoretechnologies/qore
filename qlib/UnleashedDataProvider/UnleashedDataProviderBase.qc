@@ -262,7 +262,8 @@ public class UnleashedDataProviderBase inherits DataProvider::AbstractDataProvid
         @return the formatted date string in ISO 8601 format (YYYY-MM-DD)
 
         Unleashed API expects dates in ISO 8601 format: YYYY-MM-DD
-        This method formats dates consistently for both query strings and request bodies.
+        This method does not convert the time zone: the time of a change is given to it in UTC, and the day of a document
+        as it is.
     */
     static string formatDate(date val) {
         return format_date("YYYY-MM-DD", val);

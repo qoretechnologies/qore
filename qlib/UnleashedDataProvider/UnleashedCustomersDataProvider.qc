@@ -149,7 +149,8 @@ public class UnleashedCustomersDataProvider inherits UnleashedDataProviderBase {
             params.customerType = search_options.customerType;
         }
         if (search_options.modifiedSince) {
-            params.modifiedSince = formatDate(search_options.modifiedSince);
+            # the service expects UTC
+            params.modifiedSince = formatDate(gmtime(search_options.modifiedSince));
         }
         if (search_options.includeObsolete) {
             params.includeObsolete = search_options.includeObsolete ? "true" : "false";

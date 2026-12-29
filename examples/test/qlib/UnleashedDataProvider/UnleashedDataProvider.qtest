@@ -1315,6 +1315,17 @@ public class UnleashedDataProviderTest inherits QUnit::Test {
             handler.requests[0].signature);
         assertEq(UnleashedRestClient::UnleashedRestClientBase::DefaultClientType, handler.requests[0].client_type);
 
+        # the day of a change is sent in UTC, and the day of a document as it is
+        foreach string name in ("customers", "sales-orders", "products", "credit-notes") {
+            object child = provider.getChildProviderEx(name);
+            map $1, child.searchRecords(NOTHING, {"modifiedSince": 2026-04-01T01:30:15+02:00});
+            assertRegex("[?&]modifiedSince=2026-03-31(&|$)", handler.requests.last().path, name);
+            if (child.getInfo().search_options.startDate) {
+                map $1, child.searchRecords(NOTHING, {"startDate": 2026-04-01T00:00:00+02:00});
+                assertRegex("[?&]startDate=2026-04-01(&|$)", handler.requests.last().path, name);
+            }
+        }
+
         # a POST request without a query string is signed with the HMAC-SHA256 of an empty string and sends the
         # body
         handler.requests = ();

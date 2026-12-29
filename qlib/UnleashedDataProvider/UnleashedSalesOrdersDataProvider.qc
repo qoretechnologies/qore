@@ -170,7 +170,8 @@ public class UnleashedSalesOrdersDataProvider inherits UnleashedDataProviderBase
             params.endDate = formatDate(search_options.endDate);
         }
         if (search_options.modifiedSince) {
-            params.modifiedSince = formatDate(search_options.modifiedSince);
+            # the service expects UTC
+            params.modifiedSince = formatDate(gmtime(search_options.modifiedSince));
         }
         if (search_options.warehouseCode) {
             params.warehouseCode = search_options.warehouseCode;
