@@ -343,6 +343,11 @@ are added to `QoreHttpClientObject` (`qore/QoreHttpClientObject.h`) under API 2.
 `QoreHttpClientObject` and all existing signatures are unchanged, and a module built with the previous headers does not
 call the new overloads. The header record (`cmake/module-api-headers.txt`) is updated without an API increment.
 
+Three nonvirtual exported member functions are added under API 2.4: `QoreFtpClient::setMaxResponseBodySize()` and
+`getMaxResponseBodySize()` (`qore/QoreFtpClient.h`, #10296), and `QoreSandboxManager::getMemoryRefusals()`
+(`qore/QoreSandboxManager.h`). No class layout, existing signature or inline code changes, and a module built with the
+previous headers does not call them. The header record is updated without an API increment.
+
 ## Guard
 
 `tools/qore-module-api-headers.py` hashes the installed public header set: the files that
