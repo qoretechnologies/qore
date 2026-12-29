@@ -52,6 +52,9 @@ public class Cin7CoreWatchDataProviderBase inherits Cin7CoreDataProviderBase,
         #! The number of IDs dropped when the set is pruned: the ones that were not found for the longest time
         const DeliveredIdPruneCount = 5000;
 
+        #! The number of requests that one poll makes at most: half of the 60 that the service allows in a minute
+        const MaxPollRequests = 30;
+
         #! Constructor options for watch providers
         const WatchProviderConstructorOptions = WatchConstructorOptions;
     }
@@ -86,6 +89,21 @@ public class Cin7CoreWatchDataProviderBase inherits Cin7CoreDataProviderBase,
             a known record is reported, also of one that it did not find
         */
         bool learn_changes = False;
+
+        #! The page of the list that the next poll starts with; a list can take more than one poll
+        int next_page = 1;
+
+        #! The time when the first page of the list was read
+        date list_start;
+
+        #! The number of records in the pages of the list that are done
+        int list_count = 0;
+
+        #! The value of @ref list_start for the last list that was read completely
+        *date last_list_start;
+
+        #! The number of requests that the current poll may still make
+        int requests_left = 0;
     }
 
     #! Creates the object with a REST client
@@ -209,62 +227,161 @@ public class Cin7CoreWatchDataProviderBase inherits Cin7CoreDataProviderBase,
         @param delivered the IDs delivered and their changes
         @param learning True if the changes of the IDs are not all known yet (see @ref learn_changes); they are not
         stored then, so that a restart does not end the learning
+        @param found the number of records in the list if it was read completely; no ID is dropped otherwise
     */
-    private commitCheckpoint(date poll_start, hash<string, string> delivered, bool learning) {
+    private commitCheckpoint(date poll_start, hash<string, string> delivered, bool learning, *int found) {
         if (!poll_start.absolute()) {
             throw "WATCH-CHECKPOINT-ERROR", "cannot persist a relative date/time value as a watch cursor";
         }
-        # Bound the delivered set: drop the 5000 IDs that were not found for the longest time, which are the ones least
-        # likely to reappear in a future poll window; %Qore hashes keep insertion order, and pollOnce() moves each ID
-        # that it finds to the end
-        if (delivered.size() > MaxDeliveredIds) {
-            delivered -= (keys delivered)[0..(DeliveredIdPruneCount - 1)];
+        # the IDs of the list just read are kept, however many they are: the next list can have the same records
+        if (exists found && delivered.size() > max(MaxDeliveredIds, found)) {
+            delivered = dropRecords(delivered, found);
         }
         persistCheckpoint({
             "version": 1,
             "since": poll_start,
             "seen_ids": keys delivered,
             "start_date": action_since,
-        } + (learning ? {} : {"seen_changes": delivered.values()}));
+        } + getCheckpointValues() + (learning ? {} : {"seen_changes": delivered.values()}));
         since = poll_start;
         seen_ids = delivered;
         learn_changes = learning;
     }
 
+    #! Drops up to 5000 IDs that were not found for the longest time
+    /** These are the ones least likely to reappear in a future poll window; %Qore hashes keep insertion order, and
+        pollOnce() moves each ID that it finds to the end
+
+        @param delivered the IDs delivered and their changes
+        @param found the number of records in the list just read
+
+        @return the IDs that remain, and their changes
+
+        @since Cin7CoreDataProvider 1.5
+    */
+    private hash<string, string> dropRecords(hash<string, string> delivered, int found) {
+        return delivered - (keys delivered)[0..(min(DeliveredIdPruneCount, delivered.size() - found) - 1)];
+    }
+
+    #! Returns values that a provider stores in its position besides those of this class
+    /** @since Cin7CoreDataProvider 1.5
+    */
+    private hash<auto> getCheckpointValues() {
+        return {};
+    }
+
     #! Polls once, advancing the cursor only after every record has been delivered
-    /** @note The poll boundary is advanced only once the whole sweep has succeeded. Advancing it after a
+    /** The list is read page by page.  A poll makes a limited number of requests; if they are not enough, the next poll
+        goes on with the same page.
+
+        @note The poll boundary is advanced only once the whole sweep has succeeded. Advancing it after a
         partial sweep would move it past records that were never delivered.
     */
     private pollOnce() {
-        date poll_start = now_us();
-        list<hash<auto>> records = pollOnceImpl();
+        # a poll gets half of what the service allows in the time until the next one, as other polls and the steps of
+        # automations with the same account need requests, too
+        requests_left = min(MaxPollRequests, getPollIntervalSeconds() / 2);
+        # after an error, the list is read again from its first page, but a poll that was refused as there were too many
+        # requests has not lost its place
+        on_error if ($1.arg.typeCode() != NT_HASH || $1.arg.status_code != 429) {
+            next_page = 1;
+        }
+        if (next_page == 1) {
+            list_start = now_us();
+            list_count = 0;
+        }
+        hash<auto> page = getPage(next_page);
 
         hash<string, string> delivered = seen_ids;
         date boundary = since;
         bool learning = learn_changes;
+        *int found;
         # also when the sweep ends early: the records delivered so far are not delivered again, and the boundary stays
         # where it is, so that the remaining records are swept again
-        on_exit commitCheckpoint(boundary, delivered, learning);
-        foreach hash<auto> record in (records) {
-            if (isStopping()) {
+        on_exit commitCheckpoint(boundary, delivered, learning, found);
+        while (True) {
+            foreach hash<auto> record in (page.records) {
+                if (isStopping() || !reportRecord(record, \delivered)) {
+                    return;
+                }
+            }
+            list_count += page.records.size();
+            if (page.last) {
+                break;
+            }
+            ++next_page;
+            if (requests_left < 1) {
                 return;
             }
-            # a record without an ID is recognized by its contents
-            string id = getRecordId(record) ?* getRecordDigest(record);
-            string change = getRecordChange(record);
-            *string last = delivered{id};
-            # the change that an ID of an earlier version was delivered with is not known: it is learned when the record
-            # is found by the first poll, or after an earlier start date has taken the provider back
-            if (!exists last || (last != change && (last || !(learning || isAtStartDate())))) {
-                notifyObservers(getEventName(), record);
-            }
-            # moved to the end: the first IDs are the ones that commitCheckpoint() drops
-            remove delivered{id};
-            delivered{id} = change;
+            page = getPage(next_page);
         }
-        # a start date that is still to come remains the boundary
-        boundary = isAtStartDate() ? max(since, poll_start) : poll_start;
+        found = list_count;
         learning = False;
+        # the records can move between the pages while a list with more than one page is read, and one of them can be
+        # missed: the next poll reads the same time once more
+        boundary = next_page == 1 ? list_start : (last_list_start ?? since);
+        # a start date that is still to come remains the boundary
+        if (isAtStartDate()) {
+            boundary = max(since, boundary);
+        }
+        last_list_start = list_start;
+        next_page = 1;
+    }
+
+    #! Reads a page of the list of the provider
+    /** @param page the number of the page
+
+        @return a hash with the following keys:
+        - \c records: the records of the page
+        - \c last: @ref True if it is the last page
+
+        @since Cin7CoreDataProvider 1.5
+    */
+    private hash<auto> getPage(int page) {
+        --requests_left;
+        hash<auto> request = getListRequest();
+        hash<auto> response = doGet(request.path, request.params + {"Page": page, "Limit": MaxPageSize});
+        list<hash<auto>> records = response{request.list} ?? ();
+        return {
+            "records": records,
+            # the service gives the number of all records in the list
+            "last": !records || (exists response.Total ? list_count + records.size() >= response.Total
+                : records.size() < MaxPageSize),
+        };
+    }
+
+    #! Delivers a record of the list, if it has not been delivered or has changed since
+    /** @param record the record
+        @param delivered the IDs delivered and their changes; updated by this method
+
+        @return @ref False if the poll has no requests left to do this; the next poll does it then
+
+        @since Cin7CoreDataProvider 1.5
+    */
+    private bool reportRecord(hash<auto> record, reference<hash<string, string>> delivered) {
+        # a record without an ID is recognized by its contents
+        string id = getRecordId(record) ?* getRecordDigest(record);
+        string change = getRecordChange(record);
+        *string last = delivered{id};
+        # the change that an ID of an earlier version was delivered with is not known: it is learned when the record is
+        # found in the first list, or in the first one after an earlier start date has taken the provider back
+        bool learning = learn_changes || (isAtStartDate() && !exists last_list_start);
+        if (!exists last || (last != change && (last || !learning))) {
+            notifyObservers(getEventName(), getEventRecord(record));
+        }
+        # moved to the end: the first IDs are the ones that commitCheckpoint() drops
+        remove delivered{id};
+        delivered{id} = change;
+        return True;
+    }
+
+    #! Returns the data of the event for a record of the list
+    /** @param record the record
+
+        @since Cin7CoreDataProvider 1.5
+    */
+    private hash<auto> getEventRecord(hash<auto> record) {
+        return record;
     }
 
     #! Called when a polling error occurs
@@ -272,8 +389,15 @@ public class Cin7CoreWatchDataProviderBase inherits Cin7CoreDataProviderBase,
         @debug(log(LoggerLevel::ERROR, "pollLoop error: %s", log_get_masked_exception_summary(ex)));
     }
 
-    #! Poll once and return any new records - override in subclasses
-    abstract list<hash<auto>> pollOnceImpl();
+    #! Returns the request for the list that the provider reads - override in subclasses
+    /** @return a hash with the following keys:
+        - \c path: the path of the list
+        - \c params: the query parameters, without those for the page
+        - \c list: the key of the records in the answer
+
+        @since Cin7CoreDataProvider 1.5
+    */
+    abstract private hash<auto> getListRequest();
 
     #! Get the unique ID from a record - override in subclasses
     abstract string getRecordId(hash<auto> record);
@@ -324,15 +448,23 @@ public class Cin7CoreWatchDataProviderBase inherits Cin7CoreDataProviderBase,
     private auto getExampleEventDataImpl(string event_id) {
         # Try to get real data from the API first
         try {
-            list<hash<auto>> records = pollOnceImpl();
-            if (records.size() > 0) {
-                return records[0];
+            *hash<auto> record = getExampleRecord();
+            if (record) {
+                return record;
             }
         } catch () {
             # Fall through to fake data
         }
         # Return resource-specific fake data
         return getFakeExampleData();
+    }
+
+    #! Returns the data of an event from the first page of the list, if there is any
+    /** @since Cin7CoreDataProvider 1.5
+    */
+    private *hash<auto> getExampleRecord() {
+        *hash<auto> record = getPage(1).records[0];
+        return record ? getEventRecord(record) : NOTHING;
     }
 
     #! Returns resource-specific fake example data - override in subclasses

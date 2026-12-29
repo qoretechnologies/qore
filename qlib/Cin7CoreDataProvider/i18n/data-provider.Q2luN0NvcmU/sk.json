@@ -4424,12 +4424,12 @@
           "message": "Od"
         },
         "app.Q2luN0NvcmU.action.c3RvY2stbGV2ZWwtdXBkYXRl.option.c2luY2U.short_desc": {
-          "source": "Return records modified since this date",
-          "message": "Vrátiť záznamy zmenené od tohto dátumu"
+          "source": "Not used: Cin7Core does not tell when a stock level has changed",
+          "message": "Nepoužíva sa: Cin7Core neuvádza, kedy sa stav zásob zmenil"
         },
         "app.Q2luN0NvcmU.action.c3RvY2stbGV2ZWwtdXBkYXRl.option.c2luY2U.desc": {
-          "source": "Only return records modified after this date/time. If not provided, starts from now.",
-          "message": "Vrátiť iba záznamy zmenené po tomto dátume/čase. Ak nie je zadané, začína sa od aktuálneho okamihu."
+          "source": "This value is not used: Cin7Core does not tell when a stock level has changed. The first poll reads all stock levels, and each later change is reported.",
+          "message": "Táto hodnota sa nepoužíva: Cin7Core neuvádza, kedy sa stav zásob zmenil. Prvý dopyt prečíta všetky stavy zásob a každá neskoršia zmena sa ohlási."
         },
         "app.Q2luN0NvcmU.action.Y3VzdG9tZXItdXBkYXRlZA.display_name": {
           "source": "Customer updated",

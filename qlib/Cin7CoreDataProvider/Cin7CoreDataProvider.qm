@@ -40,7 +40,7 @@
 module Cin7CoreDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.4";
+    version = "1.5";
     desc = "User module providing a data provider API for Cin7Core (DEAR Inventory) services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -858,6 +858,22 @@ printf("Created customer: %s\n", new_customer.ID);
     @endcode
 
     @section cin7coredataproviderrelnotes Release Notes
+
+    @subsection cin7coredataproviderv1_5 Cin7CoreDataProvider v1.5
+    - the triggers read all pages of a list, also after an earlier start date has taken a trigger back; before, only the
+      first 1000 changed records between two polls were reported. A poll makes no more than half of the requests that
+      the service allows in its time, and a longer list is read in several polls
+    - the triggers for voided sales, authorized invoices, authorized credit notes, payments, tracking numbers and
+      stock levels ask for the lists that Cin7 Core documents, and their events have the declared fields; before, they
+      asked for addresses that are not in the documentation, or read the answers under other names. Invoices, credit
+      notes, payments and tracking numbers are read with one request for each sale whose amounts, statuses or tracking
+      numbers have changed; a refund is not reported as a payment. When a trigger finds a sale for the first time, its
+      invoices, credit notes and shipments with a date more than a day and a half before the start of the trigger count
+      as old and are not reported, as the service does not tell when they were authorized. An earlier start date takes
+      the trigger back, and it then reports what it left out from the time after this date
+    - the trigger for stock levels reads all stock levels with its first poll and reports each later change of a
+      quantity on hand, allocated, available, on order or in transit; the service does not tell when it was made, so
+      the start date of the trigger is not used
 
     @subsection cin7coredataproviderv1_4 Cin7CoreDataProvider v1.4
     - the event actions declare the options of their events, and the values that are set on an action reach its event

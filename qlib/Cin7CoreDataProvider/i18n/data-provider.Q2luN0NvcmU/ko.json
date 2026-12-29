@@ -4424,12 +4424,12 @@
           "message": "이후"
         },
         "app.Q2luN0NvcmU.action.c3RvY2stbGV2ZWwtdXBkYXRl.option.c2luY2U.short_desc": {
-          "source": "Return records modified since this date",
-          "message": "이 날짜 이후에 수정된 레코드를 반환합니다"
+          "source": "Not used: Cin7Core does not tell when a stock level has changed",
+          "message": "사용되지 않음: Cin7Core는 재고 수준이 언제 변경되었는지 알려 주지 않습니다"
         },
         "app.Q2luN0NvcmU.action.c3RvY2stbGV2ZWwtdXBkYXRl.option.c2luY2U.desc": {
-          "source": "Only return records modified after this date/time. If not provided, starts from now.",
-          "message": "이 날짜/시간 이후에 수정된 레코드만 반환합니다. 지정하지 않으면 지금부터 시작합니다."
+          "source": "This value is not used: Cin7Core does not tell when a stock level has changed. The first poll reads all stock levels, and each later change is reported.",
+          "message": "이 값은 사용되지 않습니다. Cin7Core는 재고 수준이 언제 변경되었는지 알려 주지 않습니다. 첫 번째 폴링에서 모든 재고 수준을 읽고, 이후의 각 변경 사항을 보고합니다."
         },
         "app.Q2luN0NvcmU.action.Y3VzdG9tZXItdXBkYXRlZA.display_name": {
           "source": "Customer updated",

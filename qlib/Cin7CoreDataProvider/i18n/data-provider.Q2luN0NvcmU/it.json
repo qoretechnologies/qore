@@ -4424,12 +4424,12 @@
           "message": "A partire da"
         },
         "app.Q2luN0NvcmU.action.c3RvY2stbGV2ZWwtdXBkYXRl.option.c2luY2U.short_desc": {
-          "source": "Return records modified since this date",
-          "message": "Restituisci i record modificati da questa data"
+          "source": "Not used: Cin7Core does not tell when a stock level has changed",
+          "message": "Non usato: Cin7Core non indica quando un livello di scorte è cambiato"
         },
         "app.Q2luN0NvcmU.action.c3RvY2stbGV2ZWwtdXBkYXRl.option.c2luY2U.desc": {
-          "source": "Only return records modified after this date/time. If not provided, starts from now.",
-          "message": "Restituisci solo i record modificati dopo questa data/ora. Se non indicata, si parte da adesso."
+          "source": "This value is not used: Cin7Core does not tell when a stock level has changed. The first poll reads all stock levels, and each later change is reported.",
+          "message": "Questo valore non viene usato: Cin7Core non indica quando un livello di scorte è cambiato. La prima interrogazione legge tutti i livelli di scorte, e ogni modifica successiva viene segnalata."
         },
         "app.Q2luN0NvcmU.action.Y3VzdG9tZXItdXBkYXRlZA.display_name": {
           "source": "Customer updated",

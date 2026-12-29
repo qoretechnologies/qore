@@ -4424,12 +4424,12 @@
           "message": "Від"
         },
         "app.Q2luN0NvcmU.action.c3RvY2stbGV2ZWwtdXBkYXRl.option.c2luY2U.short_desc": {
-          "source": "Return records modified since this date",
-          "message": "Повертати записи, змінені з цієї дати"
+          "source": "Not used: Cin7Core does not tell when a stock level has changed",
+          "message": "Не використовується: Cin7Core не повідомляє, коли змінився рівень запасів"
         },
         "app.Q2luN0NvcmU.action.c3RvY2stbGV2ZWwtdXBkYXRl.option.c2luY2U.desc": {
-          "source": "Only return records modified after this date/time. If not provided, starts from now.",
-          "message": "Повертати лише записи, змінені після цієї дати/часу. Якщо не вказано, починається з поточного моменту."
+          "source": "This value is not used: Cin7Core does not tell when a stock level has changed. The first poll reads all stock levels, and each later change is reported.",
+          "message": "Це значення не використовується: Cin7Core не повідомляє, коли змінився рівень запасів. Перше опитування зчитує всі рівні запасів, і про кожну наступну зміну повідомляється."
         },
         "app.Q2luN0NvcmU.action.Y3VzdG9tZXItdXBkYXRlZA.display_name": {
           "source": "Customer updated",

@@ -270,6 +270,175 @@ public class Cin7CoreDataProviderBase inherits DataProvider::AbstractDataProvide
         return format_date("YYYY-MM-DDTHH:mm:SS", val);
     }
 
+    #! Returns the parameters for a page of a list
+    private hash<auto> getPageParams(*hash<auto> search_options) {
+        return {
+            "Page": search_options.Page.val() ? search_options.Page : 1,
+            "Limit": search_options.Limit.val() ? search_options.Limit : DefaultPageSize,
+        };
+    }
+
+    #! Returns a page of a list that the service gives as a whole
+    private list<hash<auto>> getPage(*list<auto> records, *hash<auto> search_options) {
+        hash<auto> page = getPageParams(search_options);
+        int start = (page.Page - 1) * page.Limit;
+        return records[start..(start + page.Limit - 1)] ?? ();
+    }
+
+    #! Returns the invoices of a sale with the field names of @ref Cin7CoreInvoiceDataType; makes one request
+    /** @param sale the sale as the service gives it in \c /saleList
+    */
+    private list<hash<auto>> getSaleInvoices(hash<auto> sale) {
+        *list<auto> invoices = doGet("/sale/invoice", {"SaleID": sale.SaleID}).Invoices;
+        # the amounts are only documented for the sale; they are those of its invoice if it has only one
+        bool single = (select invoices, $1.Status != "VOIDED").size() == 1;
+        code get = hash<auto> sub (hash<auto> invoice) {
+            if (single && invoice.Status != "VOIDED") {
+                invoice.Total = invoice.Total ?? sale.SaleInvoicesTotalAmount;
+                # refunds are subtracted from the amount of the sale
+                invoice.Paid = invoice.Paid ?? (sale.CreditNoteNumber.val() ? NOTHING : sale.PaidAmount);
+            }
+            return getInvoice(invoice, sale.SaleID, sale.Customer);
+        };
+        return (map get($1), invoices) ?? ();
+    }
+
+    #! Returns the credit notes of a sale with the field names of @ref Cin7CoreCreditNoteDataType; makes one request
+    /** @param sale the sale as the service gives it in \c /saleList
+    */
+    private list<hash<auto>> getSaleCreditNotes(hash<auto> sale) {
+        *list<auto> notes = doGet("/sale/creditnote", {"SaleID": sale.SaleID}).CreditNotes;
+        # the amounts are only documented for the sale; the difference is the one of its credit note if it has only one
+        bool single = (select notes, $1.Status != "VOIDED").size() == 1;
+        code get = hash<auto> sub (hash<auto> note) {
+            if (single && note.Status != "VOIDED" && !exists note.Total && exists sale.SaleInvoicesTotalAmount
+                && exists sale.InvoiceAmount) {
+                note.Total = round(float(sale.SaleInvoicesTotalAmount - sale.InvoiceAmount), 4);
+            }
+            return getCreditNote(note, sale.SaleID, sale.Customer);
+        };
+        return (map get($1), notes) ?? ();
+    }
+
+    #! Returns a sale of the list of sales with the field names of @ref Cin7CoreSaleDataType
+    /** @param sale the sale as the service gives it in \c /saleList
+
+        @since Cin7CoreDataProvider 1.5
+    */
+    static hash<auto> getSaleFromList(hash<auto> sale) {
+        return {
+            "ID": sale.SaleID,
+            "SaleOrderNumber": sale.OrderNumber,
+            "ExternalID": sale.ExternalID,
+            "Status": sale.Status,
+            "CombinedPickingStatus": sale.CombinedPickingStatus,
+            "CombinedPackingStatus": sale.CombinedPackingStatus,
+            "CombinedShippingStatus": sale.CombinedShippingStatus,
+            "CombinedPaymentStatus": sale.CombinedPaymentStatus,
+            "CombinedInvoiceStatus": sale.CombinedInvoiceStatus,
+            "CustomerID": sale.CustomerID,
+            "CustomerName": sale.Customer,
+            "Customer": sale.Customer,
+            "SaleOrderDate": sale.OrderDate,
+            "ShipBy": sale.ShipBy,
+            "Currency": sale.CustomerCurrency,
+            "Paid": sale.PaidAmount,
+            "LastModifiedOn": sale.Updated,
+        };
+    }
+
+    #! Returns an invoice of a sale with the field names of @ref Cin7CoreInvoiceDataType
+    /** @param invoice the invoice as the service gives it in \c /sale/invoice
+        @param sale_id the ID of the sale
+        @param customer the name of the customer
+
+        @since Cin7CoreDataProvider 1.5
+    */
+    static hash<auto> getInvoice(hash<auto> invoice, string sale_id, *string customer) {
+        hash<auto!> rv = {
+            "ID": invoice.TaskID,
+            "SaleID": sale_id,
+            "InvoiceNumber": invoice.InvoiceNumber,
+            "InvoiceDate": invoice.InvoiceDate,
+            "DueDate": invoice.InvoiceDueDate,
+            "Status": invoice.Status,
+            "Customer": customer,
+            "Total": invoice.Total,
+            "TotalTax": getTax(invoice),
+            "AmountPaid": invoice.Paid,
+            "Lines": getLines(invoice.Lines),
+        };
+        if (exists invoice.Total && exists invoice.Paid) {
+            rv.Balance = round(float(invoice.Total - invoice.Paid), 4);
+        }
+        return rv;
+    }
+
+    #! Returns a credit note of a sale with the field names of @ref Cin7CoreCreditNoteDataType
+    /** @param note the credit note as the service gives it in \c /sale/creditnote
+        @param sale_id the ID of the sale
+        @param customer the name of the customer
+
+        @since Cin7CoreDataProvider 1.5
+    */
+    static hash<auto> getCreditNote(hash<auto> note, string sale_id, *string customer) {
+        return {
+            "ID": note.TaskID,
+            "SaleID": sale_id,
+            "CreditNoteNumber": note.CreditNoteNumber,
+            "CreditNoteDate": note.CreditNoteDate,
+            "Status": note.Status,
+            "Customer": customer,
+            "Total": note.Total,
+            "TotalTax": getTax(note),
+            "Lines": getLines(note.Lines),
+        };
+    }
+
+    #! Returns the tax of an invoice or a credit note
+    /** The service gives it with each line and each additional charge
+    */
+    private static *softfloat getTax(hash<auto> document) {
+        if (exists document.Tax) {
+            return document.Tax;
+        }
+        list<auto> taxes = map $1.Tax, (document.Lines ?? ()) + (document.AdditionalCharges ?? ()), exists $1.Tax;
+        return taxes ? round(float(foldl $1 + $2, taxes), 4) : NOTHING;
+    }
+
+    #! Returns the lines of a document with the fields of @ref Cin7CoreSaleLineItemDataType
+    private static list<hash<auto>> getLines(*list<auto> lines) {
+        code get = hash<auto> sub (hash<auto> line) {
+            return line{keys Cin7CoreSaleLineItemDataType::Fields};
+        };
+        return (map get($1), lines) ?? ();
+    }
+
+    #! Returns a shipment of a sale with the field names of @ref Cin7CoreFulfilmentDataType
+    /** @param fulfilment the fulfilment as the service gives it in \c /sale/fulfilment
+        @param sale_id the ID of the sale
+        @param order_number the number of the sales order
+        @param shipment a line of the shipment, which has its own tracking number
+
+        @since Cin7CoreDataProvider 1.5
+    */
+    static hash<auto> getFulfilment(hash<auto> fulfilment, string sale_id, *string order_number,
+            *hash<auto> shipment) {
+        # the goods of the fulfilment are in the lines of its last step that has any
+        *list<auto> lines = fulfilment.Pack.Lines ? fulfilment.Pack.Lines : fulfilment.Pick.Lines;
+        return {
+            "TaskID": fulfilment.TaskID,
+            "SaleID": sale_id,
+            "SaleOrderNumber": order_number,
+            "Status": fulfilment.FulFilmentStatus,
+            "Location": lines[0].Location,
+            "Lines": getLines(lines),
+            "Carrier": shipment.Carrier,
+            "TrackingNumber": shipment.TrackingNumber,
+            "ShippedDate": shipment.ShipmentDate,
+        };
+    }
+
     #! Helper method to get client options from constructor options
     static *hash<auto> getClientOptions(*hash<auto> copts) {
         if (!copts) {

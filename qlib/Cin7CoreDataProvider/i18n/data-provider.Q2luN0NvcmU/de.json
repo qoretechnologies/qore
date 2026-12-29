@@ -4424,12 +4424,12 @@
           "message": "Seit"
         },
         "app.Q2luN0NvcmU.action.c3RvY2stbGV2ZWwtdXBkYXRl.option.c2luY2U.short_desc": {
-          "source": "Return records modified since this date",
-          "message": "Datensätze zurückgeben, die seit diesem Datum geändert wurden"
+          "source": "Not used: Cin7Core does not tell when a stock level has changed",
+          "message": "Nicht verwendet: Cin7Core gibt nicht an, wann sich ein Lagerbestand geändert hat"
         },
         "app.Q2luN0NvcmU.action.c3RvY2stbGV2ZWwtdXBkYXRl.option.c2luY2U.desc": {
-          "source": "Only return records modified after this date/time. If not provided, starts from now.",
-          "message": "Nur Datensätze zurückgeben, die nach diesem Datum/dieser Uhrzeit geändert wurden. Ohne Angabe wird ab jetzt begonnen."
+          "source": "This value is not used: Cin7Core does not tell when a stock level has changed. The first poll reads all stock levels, and each later change is reported.",
+          "message": "Dieser Wert wird nicht verwendet: Cin7Core gibt nicht an, wann sich ein Lagerbestand geändert hat. Die erste Abfrage liest alle Lagerbestände, und jede spätere Änderung wird gemeldet."
         },
         "app.Q2luN0NvcmU.action.Y3VzdG9tZXItdXBkYXRlZA.display_name": {
           "source": "Customer updated",

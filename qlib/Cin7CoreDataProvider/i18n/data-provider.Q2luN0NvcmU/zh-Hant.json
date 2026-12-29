@@ -4424,12 +4424,12 @@
           "message": "起始時間"
         },
         "app.Q2luN0NvcmU.action.c3RvY2stbGV2ZWwtdXBkYXRl.option.c2luY2U.short_desc": {
-          "source": "Return records modified since this date",
-          "message": "傳回自此日期起修改的記錄"
+          "source": "Not used: Cin7Core does not tell when a stock level has changed",
+          "message": "未使用：Cin7Core 不會提供庫存水準變更的時間"
         },
         "app.Q2luN0NvcmU.action.c3RvY2stbGV2ZWwtdXBkYXRl.option.c2luY2U.desc": {
-          "source": "Only return records modified after this date/time. If not provided, starts from now.",
-          "message": "僅傳回在此日期/時間之後修改的記錄。若未提供,則從現在開始。"
+          "source": "This value is not used: Cin7Core does not tell when a stock level has changed. The first poll reads all stock levels, and each later change is reported.",
+          "message": "此值不會使用：Cin7Core 不會提供庫存水準變更的時間。第一次輪詢會讀取所有庫存水準，之後的每次變更都會回報。"
         },
         "app.Q2luN0NvcmU.action.Y3VzdG9tZXItdXBkYXRlZA.display_name": {
           "source": "Customer updated",
