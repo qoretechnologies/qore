@@ -45,7 +45,8 @@
     \c python module) has no signal handling thread until its first call of set_signal_handler(). Set signal handlers
     in such a child before you start threads in it: that call also blocks the signals in the calling thread, and
     threads that are started later inherit this, but a thread that was started before can receive a signal itself, and
-    its default action can then end the process.
+    its default action can then end the process. The same is true for a child that such a child creates with
+    @ref fork() "fork()" before it sets a signal handler.
 
     @anchor signal_handler_program_lifetime
     A signal handler belongs to the @ref Qore::Program "Program" of the code that set it.  When the Program is

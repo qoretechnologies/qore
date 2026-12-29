@@ -27,6 +27,7 @@ class SignalThreadStartTest inherits QUnit::Test {
     constructor() : Test("SignalThreadStartTest", "1.0", \ARGV) {
         addTestCase("handlers in a child without a signal mask", \handlerTest());
         addTestCase("a handler that the child has from its parent", \inheritedTest());
+        addTestCase("a child that calls Qore's fork()", \secondForkTest());
         addTestCase("the signal mask of the child", \maskTest());
         addTestCase("a signal that a module manages", \moduleTest());
         addTestCase("the signal thread cannot be started", \failedStartTest());
@@ -103,6 +104,63 @@ class SignalThreadStartTest inherits QUnit::Test {
             kill(getpid(), SIGUSR1);
             return inherited.get(HangGuard) == SIGUSR1 ? 0 : 1;
         }, "a handler for another signal");
+    }
+
+    secondForkTest() {
+        # the child has no signal thread and no blocked signal; fork() starts no thread in it or in its own child, so
+        # the first handler of each blocks the signals and starts the thread
+        assertChild(int sub () {
+            cpp_api_signal_mask(());
+            int pid = fork();
+            int rc = SignalThreadStartTest::checkFirstHandler(());
+            if (!pid) {
+                exit(rc);
+            }
+            if (rc) {
+                return rc;
+            }
+            return cpp_api_wait_child(pid) ? 10 : 0;
+        }, "both processes after the second fork()");
+
+        # as a daemon: the child of the child goes on
+        assertChild(int sub () {
+            set_signal_handler(SIGUSR2, sub (int sig) {});
+            int pid = fork();
+            if (!pid) {
+                Queue q();
+                set_signal_handler(SIGUSR1, sub (int sig) { q.push(sig); });
+                kill(getpid(), SIGUSR1);
+                exit(q.get(HangGuard) == SIGUSR1 ? 0 : 1);
+            }
+            return cpp_api_wait_child(pid);
+        }, "a second fork() after the first handler");
+
+        # fork() stops the signal thread and starts it again: a handler that was set before is called in both processes
+        assertChild(int sub () {
+            Queue q();
+            set_signal_handler(SIGUSR1, sub (int sig) { q.push(sig); });
+            int pid = fork();
+            kill(getpid(), SIGUSR1);
+            int rc = q.get(HangGuard) == SIGUSR1 ? 0 : 1;
+            if (!pid) {
+                exit(rc);
+            }
+            if (rc) {
+                return rc;
+            }
+            return cpp_api_wait_child(pid) ? 10 : 0;
+        }, "a handler that was set before the second fork()");
+    }
+
+    #! sets the first handler of a process and sends it the signal; returns 0 if all is well
+    static int checkFirstHandler(list<int> mask) {
+        if (cpp_api_signal_mask() != mask) {
+            return 1;
+        }
+        Queue q();
+        set_signal_handler(SIGUSR1, sub (int sig) { q.push(sig); });
+        kill(getpid(), SIGUSR1);
+        return q.get(HangGuard) == SIGUSR1 ? 0 : 2;
     }
 
     maskTest() {

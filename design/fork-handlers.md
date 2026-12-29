@@ -570,12 +570,14 @@ Besides the locks:
   increments it only once it has found a debug program (`getDebugProgram()`) is not counted before.
 - **Signal manager**: after a `fork()` other than Qore's (which stops the signal thread before and restarts it
   after), the signal thread does not exist in the child; its state is cleared, and the next signal handler starts a
-  new one. A block set by another thread's Qore `fork()` is lifted. The native code can have emptied the signal mask of
-  the child (as Python's `os.fork()` with module `python`), so the thread that sets the handler first blocks the
-  signals that the threads of the library have blocked (`QoreSignalManager::blockThreadSignals()`): without this, it
-  takes the signal itself, whose default action ends the process. Signals that a module manages are left as they are,
-  and if the signal thread cannot be started, the mask is put back. Threads that the child started before keep the
-  mask that they inherited.
+  new one. Qore's `fork()` in such a child stopped no signal thread, so it starts none either
+  (`QoreSignalManager::postFork()`), but it holds back handler changes of other threads like any other
+  (`QoreSignalManager::preFork()`). A block set by another thread's Qore `fork()` is lifted. The native code can have
+  emptied the signal mask of the child (as Python's `os.fork()` with module `python`), so the thread that sets the
+  handler first blocks the signals that the threads of the library have blocked
+  (`QoreSignalManager::blockThreadSignals()`): without this, it takes the signal itself, whose default action ends the
+  process. Signals that a module manages are left as they are, and if the signal thread cannot be started, the mask is
+  put back. Threads that the child started before keep the mask that they inherited.
 - **Condition waker, external thread reaper**: their threads do not exist in the child; they are started again
   when they are needed.
 - **JIT**: the background compiler's thread does not exist in the child; it is forgotten (its work in progress is
