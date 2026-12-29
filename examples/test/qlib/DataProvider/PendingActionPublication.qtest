@@ -10,6 +10,7 @@
 %requires Util
 %requires FsUtil
 %requires QUnit
+%requires reflection
 %requires Mime
 %requires DataProvider
 %requires CatalogOwnerRollbackFixture
@@ -77,6 +78,17 @@ public class PendingActionPublicationTest inherits QUnit::Test {
         addTestCase("code outside of a module does not wait either", \noModuleTest());
         addTestCase("an action is registered when the last pending one has run", \lastPendingTest());
         addTestCase("a pending action is replaced when it is about to run", \replacedPendingTest());
+        addTestCase("a module that loads reads the actions", \loadListTest());
+        addTestCase("a module that loads starts the app and reads its actions", \loadStartTest());
+        addTestCase("a registration reads the actions while a module loads", \loadNestedTest());
+        addTestCase("a module that loads reads the lazy actions", \loadLazyTest());
+        addTestCase("a module that loads asks for one action", \loadActionTest());
+        addTestCase("a module that loads reads a pending app", \loadAppTest());
+        addTestCase("a module that loads reads an app that is being registered", \loadSameAppTest());
+        addTestCase("a start that has to wait defers the actions of the app first", \startAgainTest(), False);
+        addTestCase("the same, and only its first run defers them", \startAgainTest(), True);
+        addTestCase("a start that has to wait removes the app", \startRemovedTest());
+        addTestCase("a start that has to wait removes the app of a module", \startRemovedModuleTest());
         set_return_value(main());
     }
 
@@ -343,6 +355,303 @@ public class PendingActionPublicationTest inherits QUnit::Test {
 %endif
     }
 
+    #! The module makes the pending registrations and reads the list in the same load
+    loadListTest() {
+%ifdef QoreDebug
+        string app = newName("App");
+        regApp(app);
+        int runs = 0;
+        list<list<string>> lists = ();
+        assertEq("OK", publish(app, sub () { regAction(app, "published"); }, sub () {
+            assertNothing(loadModule(makeModule(sub () {
+                map regPending(app, $1, sub () { ++runs; }), ("a", "b", "c");
+                lists += (actions(app),);
+                lists += (actions(app),);
+            })));
+            assertEq(((), ()), lists);
+            assertEq(6, runs, "each registration runs once for each read");
+        }));
+        assertEq((), failures(app));
+        assertEq(("a", "b", "c", "published"), actions(app));
+        assertEq(9, runs);
+        actions(app);
+        assertEq(9, runs, "a registration that succeeded is not run again");
+        assertEq((), failures(app));
+%else
+        testSkip("requires a debug build (dbgSetPublicationHooks())");
+%endif
+    }
+
+    #! The app is pending before the load; its start registers its actions for later, and the same load runs them
+    loadStartTest() {
+%ifdef QoreDebug
+        string app = newName("App");
+        int starts = 0;
+        int runs = 0;
+        DataProviderActionCatalog::registerPendingApp(app, sub () {
+            ++starts;
+            regApp(app);
+            map regPending(app, $1, sub () { ++runs; }), ("a", "b", "c");
+        });
+        list<string> seen = ();
+        string name;
+        string rv;
+        assertNothing(loadModule(makeModule(sub () {
+            # starts the app and does not run its actions
+            regAction(app, "own");
+            rv = publish(app, sub () { regAction(app, "published"); }, sub () {
+                name = DataProviderActionCatalog::getApp(app).name;
+                seen = actions(app);
+            });
+        })));
+        assertEq("OK", rv);
+        assertEq(app, name, "the app itself does not have to wait");
+        assertEq(("own",), seen);
+        assertEq((), failures(app));
+        assertEq(("a", "b", "c", "own", "published"), actions(app));
+        assertEq(1, starts);
+        assertEq(9, runs, "two reads in the load and one after it");
+%else
+        testSkip("requires a debug build (dbgSetPublicationHooks())");
+%endif
+    }
+
+    #! The registrations read the list themselves before they register their actions
+    loadNestedTest() {
+%ifdef QoreDebug
+        string app = newName("App");
+        regApp(app);
+        int runs = 0;
+        map regPending(app, $1, sub () { ++runs; actions(app); }), ("a", "b", "c", "d");
+        *list<string> seen;
+        assertEq("OK", publish(app, sub () { regAction(app, "published"); }, sub () {
+            assertNothing(loadModule(makeModule(sub () { seen = actions(app); })));
+        }));
+        assertEq((), seen);
+        assertEq(4, runs, "each registration runs once for the read, also through the reads that others make");
+        assertEq((), failures(app));
+        assertEq(("a", "b", "c", "d", "published"), actions(app));
+        assertEq(8, runs);
+%else
+        testSkip("requires a debug build (dbgSetPublicationHooks())");
+%endif
+    }
+
+    loadLazyTest() {
+%ifdef QoreDebug
+        string app = newName("App");
+        regApp(app);
+        int runs = 0;
+        DataProviderActionCatalog::registerLazyAppActions(app, sub () {
+            ++runs;
+            regAction(app, "lazy");
+        });
+        *list<string> seen;
+        assertEq("OK", publish(app, sub () { regAction(app, "published"); }, sub () {
+            assertNothing(loadModule(makeModule(sub () { seen = actions(app); })));
+        }));
+        assertEq((), seen);
+        assertEq(1, runs);
+        assertEq((), failures(app));
+        assertEq(("lazy", "published"), actions(app));
+        assertEq(2, runs);
+%else
+        testSkip("requires a debug build (dbgSetPublicationHooks())");
+%endif
+    }
+
+    loadActionTest() {
+%ifdef QoreDebug
+        string app = newName("App");
+        regApp(app);
+        regPending(app, "added", sub () {});
+        string error;
+        assertEq("OK", publish(app, sub () { regAction(app, "published"); }, sub () {
+            assertNothing(loadModule(makeModule(sub () {
+                error = readError(sub () { DataProviderActionCatalog::getAppActionEx(app, "added"); });
+            })));
+            # a module that does not catch the error is not loaded
+            assertEq("SANDBOX-REGISTRATION-BUSY", loadModule(makeModule(sub () {
+                DataProviderActionCatalog::getAppActionEx(app, "added");
+            })));
+        }));
+        assertRegex("^SANDBOX-REGISTRATION-BUSY: .*\"added\".*stays pending: read again after the load$", error);
+        assertEq((), failures(app));
+        assertEq("later", DataProviderActionCatalog::getAppActionEx(app, "added").short_desc);
+%else
+        testSkip("requires a debug build (dbgSetPublicationHooks())");
+%endif
+    }
+
+    #! The registration of a pending app has to wait for the publication of another app
+    loadAppTest() {
+%ifdef QoreDebug
+        string app = newName("App");
+        regApp(app);
+        string pending = newName("App");
+        int runs = 0;
+        DataProviderActionCatalog::registerPendingApp(pending, sub () {
+            ++runs;
+            regAction(app, "first");
+            regApp(pending);
+        });
+        regPending(pending, "added", sub () {});
+        *list<string> apps;
+        *list<string> seen;
+        string error;
+        int list_runs;
+        assertEq("OK", publish(app, sub () { regAction(app, "published"); }, sub () {
+            assertNothing(loadModule(makeModule(sub () {
+                apps = map $1.name, DataProviderActionCatalog::searchAppSubstr(pending);
+                list_runs = runs;
+                seen = actions(pending);
+                error = readError(sub () { DataProviderActionCatalog::getApp(pending); });
+            })));
+        }));
+        assertEq((), apps ?? ());
+        assertEq(1, list_runs);
+        assertEq((), seen);
+        assertRegex("^SANDBOX-REGISTRATION-BUSY: .*stays pending: read again after the load$", error);
+        assertEq(3, runs, "one run for each read: a pending action does not run the registration of its app again");
+        assertEq((), failures(pending));
+        assertEq(pending, DataProviderActionCatalog::getApp(pending).name);
+        assertEq(("added",), actions(pending));
+        assertEq(("first", "published"), actions(app));
+        assertEq(4, runs);
+%else
+        testSkip("requires a debug build (dbgSetPublicationHooks())");
+%endif
+    }
+
+    #! Another thread registers the pending app itself: its registration is the one in the catalog
+    loadSameAppTest() {
+%ifdef QoreDebug
+        string app = newName("App");
+        int runs = 0;
+        DataProviderActionCatalog::registerPendingApp(app, sub () {
+            ++runs;
+            regApp(app);
+        });
+        assertEq("OK", publish(app, sub () { regApp(app); }, sub () {
+            *list<string> seen;
+            assertNothing(loadModule(makeModule(sub () { seen = actions(app); })));
+            assertEq((), seen);
+            assertEq(1, runs);
+        }));
+        assertEq(app, DataProviderActionCatalog::getApp(app).name);
+        assertEq(1, runs, "the pending registration is dropped");
+        assertEq((), failures(app));
+%else
+        testSkip("requires a debug build (dbgSetPublicationHooks())");
+%endif
+    }
+
+    #! The initialization of a pending app defers the actions of the app, and has to wait then to register the app
+    /** @param once the initialization defers the actions only when it runs for the first time
+    */
+    startAgainTest(bool once) {
+%ifdef QoreDebug
+        string app = newName("App");
+        int starts = 0;
+        int runs = 0;
+        DataProviderActionCatalog::registerPendingApp(app, sub () {
+            if (!starts++ || !once) {
+                map regPending(app, $1, sub () { ++runs; }), ("own1", "own2");
+            }
+            regApp(app);
+        });
+        list<list<string>> lists = ();
+        assertEq("OK", publish(app, sub () { regFileApi(app); }, sub () {
+            assertNothing(loadModule(makeModule(sub () {
+                lists += (actions(app),);
+                lists += (actions(app),);
+            })));
+        }));
+        assertEq(((), ()), lists);
+        assertEq(2, starts, "one run for each read");
+        assertEq(0, runs, "the actions wait for their app");
+        assertEq((), failures(app));
+        assertEq(("own1", "own2"), actions(app));
+        assertEq(app, DataProviderActionCatalog::getApp(app).name);
+        assertEq(3, starts);
+        assertEq(2, runs);
+        assertEq((), failures(app));
+%else
+        testSkip("requires a debug build (dbgSetPublicationHooks())");
+%endif
+    }
+
+    #! The initialization that has to wait removes the app when the publication has ended, and raises its error
+    startRemovedTest() {
+%ifdef QoreDebug
+        string app = newName("App");
+        Queue go();
+        Queue done();
+        int starts = 0;
+        *string error;
+        DataProviderActionCatalog::registerPendingApp(app, sub () {
+            ++starts;
+            map regPending(app, $1, sub () {}), ("own1", "own2");
+            try {
+                regApp(app);
+            } catch (hash<ExceptionInfo> ex) {
+                error = ex.err;
+                go.push(True);
+                done.get(WaitLimit);
+                DataProviderActionCatalog::deregisterDynamicApp(app);
+                rethrow;
+            }
+        });
+        *list<string> seen;
+        assertEq("OK", publish(app, sub () { regFileApi(app); }, sub () {
+            assertNothing(loadModule(makeModule(sub () { seen = actions(app); })));
+        }, go, done));
+        assertEq("SANDBOX-REGISTRATION-BUSY", error);
+        assertEq((), seen);
+        assertEq(1, starts);
+        assertEq(("own1", "own2"), actions(app));
+        assertEq(app, DataProviderActionCatalog::getApp(app).name);
+        assertEq(2, starts);
+        assertEq((), failures(app));
+%else
+        testSkip("requires a debug build (dbgSetPublicationHooks())");
+%endif
+    }
+
+    #! The app belongs to a module: a sandboxed caller of an object of the module cannot use it before the app is known
+    startRemovedModuleTest() {
+%ifdef QoreDebug
+        string app = newName("App");
+        Queue go();
+        Queue done();
+        int starts = 0;
+        DataProviderActionCatalog::registerPendingApp(app, sub () {
+            ++starts;
+            try {
+                regApp(app, {"external_io": True});
+            } catch (hash<ExceptionInfo> ex) {
+                go.push(True);
+                done.get(WaitLimit);
+                DataProviderActionCatalog::deregisterDynamicApp(app);
+                rethrow;
+            }
+        }, get_module_hash().CatalogOwnerRollbackFixture.filename);
+        assertEq("OK", publish(app, sub () { regFileApi(app); }, sub () {
+            assertNothing(loadModule(makeModule(sub () { actions(app); })));
+        }, go, done));
+        assertEq(1, starts);
+        # the check starts the pending app of the module, which declares external I/O
+        DataProviderSandboxCheck object_check();
+        assertRegex("^APP-SANDBOX-ACCESS-DENIED: ", readError(sub () {
+            object_check.check("data provider", "test", (Class::forName("CatalogOwnerRollbackProvider"),), True);
+        }));
+        assertEq(2, starts, "the check knows that the app is pending");
+        assertEq((), failures(app));
+%else
+        testSkip("requires a debug build (dbgSetPublicationHooks())");
+%endif
+    }
+
 %ifdef QoreDebug
     #! Registers something of an app in another thread, and runs code while its publication holds the app
     /** @param app the app
@@ -416,6 +725,15 @@ public class PendingActionPublicationTest inherits QUnit::Test {
         } + attributes));
     }
 
+    #! Registers a file API, the only thing of an app that can be registered before the app
+    private regFileApi(string app) {
+        DataProviderActionCatalog::registerAppFileApi(app, <DataProviderFileApiInfo>{
+            "read_action": "own1",
+            "read_mode": DPFR_DATA,
+            "read_data_encoding": "raw",
+        });
+    }
+
     #! Registers an action for later; its registration calls the given code first
     private regPending(string app, string action, code called) {
         DataProviderActionCatalog::registerPendingAppAction(app, action, sub () {
@@ -456,6 +774,21 @@ public class PendingActionPublicationTest inherits QUnit::Test {
         }
         ImplicitModuleTransaction::commit(sp);
         return NOTHING;
+    }
+
+    #! Returns the error and the description that a read raises
+    private string readError(code read) {
+        try {
+            read();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err + ": " + ex.desc;
+        }
+        return "no error";
+    }
+
+    #! Returns the errors of the failed registrations of an app
+    private list<string> failures(string app) {
+        return map $1.error, DataProviderActionCatalog::getInitializationFailures((app,));
     }
 
     private list<string> actions(string app) {

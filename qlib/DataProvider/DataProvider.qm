@@ -2607,7 +2607,9 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
     @section dataprovider_v3_75 DataProvider v3.75
     - @ref DataProvider::DataProviderActionCatalog::registerPendingAppAction()
       "DataProviderActionCatalog::registerPendingAppAction()" does not wait for, or fail because of, a registration of
-      the app or of one of its actions in another thread when it defers the initialization
+      the app or of one of its actions in another thread when it defers the initialization; if a module that is loading
+      reads a list then, actions whose initialization has to wait are missing in it and are there after the load,
+      while a read of one application or action raises \c SANDBOX-REGISTRATION-BUSY
     - actions that a module registered for later are removed when the load of the module fails, also if their app is not
       registered, is dynamic, or was registered in another thread during the load; they stayed until the next read of
       the app
