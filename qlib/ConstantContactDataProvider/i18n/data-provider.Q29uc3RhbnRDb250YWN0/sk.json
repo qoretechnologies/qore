@@ -840,8 +840,8 @@
           "message": "Aktualizovať existujúci kontakt"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.desc": {
-          "source": "Update an existing contact in Constant Contact.\n\nFields that are left out keep their values, and a field that is filled in as empty is emptied. The contact is read first and then sent back with the changes, so a change that is made to it between the two requests can be lost",
-          "message": "Aktualizovať existujúci kontakt v službe Constant Contact.\n\nPolia, ktoré nevyplníte, si ponechajú svoje hodnoty, a pole vyplnené ako prázdne sa vyprázdni. Kontakt sa najprv načíta a potom sa odošle späť so zmenami, takže zmena vykonaná medzi oboma požiadavkami sa môže stratiť"
+          "source": "Update an existing contact in Constant Contact.\n\nFields that are left out keep their values, and a field that is filled in as empty is emptied. A list of phone numbers, addresses, contact lists, or tags that is filled in replaces the whole list of the contact; custom fields that are not in the list are kept. The contact is read first and then sent back with the changes, so a change that is made to it between the two requests can be lost",
+          "message": "Aktualizovať existujúci kontakt v službe Constant Contact.\n\nPolia, ktoré nevyplníte, si ponechajú svoje hodnoty, a pole vyplnené ako prázdne sa vyprázdni. Vyplnený zoznam telefónnych čísel, adries, zoznamov kontaktov alebo štítkov nahradí celý zoznam kontaktu; vlastné polia, ktoré v zozname nie sú, zostanú zachované. Kontakt sa najprv načíta a potom sa odošle späť so zmenami, takže zmena vykonaná medzi oboma požiadavkami sa môže stratiť"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.dXBkYXRlLWNvbnRhY3Q.option.Y29udGFjdF9pZA.display_name": {
           "source": "Contact ID",
