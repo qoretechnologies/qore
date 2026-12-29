@@ -36727,19 +36727,21 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             // A thread_exit is not an exception: the catch block is not entered, and the unwind continues
             // through the instruction's exception target, the try statement's propagation block; an exception
             // pending with it is deleted, as TryStatement::execImpl() does (qore_catch_thread_exit())
+            llvm::BasicBlock* propagate = error_return_block;
             if (inst->exception_target) {
                 auto propagate_it = block_map.find(inst->exception_target);
                 if (propagate_it == block_map.end()) {
                     error = "CatchException: the thread_exit propagation block has no LLVM block";
                     return false;
                 }
+                propagate = propagate_it->second;
                 auto thread_exit_fn = module.getOrInsertFunction("qore_rt_catch_thread_exit",
                         llvm::FunctionType::get(i64_type, {ptr_type}, false));
                 llvm::Value* is_thread_exit = builder->CreateICmpNE(
                         builder->CreateCall(thread_exit_fn, {xsink_arg}),
                         llvm::ConstantInt::get(i64_type, 0), "catch_is_thread_exit");
                 llvm::BasicBlock* catch_enter = llvm::BasicBlock::Create(ctx, "catch_enter", llvm_func);
-                emitCondBrWithSsaPreamble(module, llvm_func, is_thread_exit, propagate_it->second, catch_enter);
+                emitCondBrWithSsaPreamble(module, llvm_func, is_thread_exit, propagate, catch_enter);
                 builder->SetInsertPoint(catch_enter);
             }
             // qore_rt_catch_exception: sets td->catchException for rethrow support,
@@ -36749,6 +36751,16 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             auto helper = module.getOrInsertFunction("qore_rt_catch_exception",
                     llvm::FunctionType::get(i64_type, {ptr_type}, false));
             llvm::Value* catch_result = builder->CreateCall(helper, {xsink_arg});
+            // The helper has already undone its stack entry if building the exception hash failed. Undo
+            // the frame's count too and propagate the new exception without entering the catch body.
+            llvm::BasicBlock* failed = llvm::BasicBlock::Create(ctx, "catch_failed", llvm_func);
+            llvm::BasicBlock* body = llvm::BasicBlock::Create(ctx, "catch_body", llvm_func);
+            builder->CreateCondBr(emitPendingExceptionTest(), failed, body,
+                llvm::MDBuilder(ctx).createBranchWeights(1, 2000));
+            builder->SetInsertPoint(failed);
+            emitCatchScopeExit(1);
+            builder->CreateBr(propagate);
+            builder->SetInsertPoint(body);
             values[inst->result.id] = catch_result;
             nanboxed_values.insert(inst->result.id);
             trackResultForCleanup(catch_result, inst->result.id, llvm_func);

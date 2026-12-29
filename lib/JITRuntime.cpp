@@ -2342,16 +2342,30 @@ extern "C" DLLEXPORT uint64_t qore_rt_catch_exception(ExceptionSink* xsink) {
     // a thread_exit never reaches here: CatchException branches past the catch block (qore_rt_catch_thread_exit());
     // with no exception to catch, the catch value is NOTHING
     assert(!xsink || !xsink->isThreadExit());
-    std::vector<CatchEntry>& catch_stack = catch_stack_tls::get();
-    if (!xsink || !xsink->isException()) {
-        catch_stack.push_back({nullptr, nullptr});
+    QoreException* caught = xsink && xsink->isException() ? qore_exception_sink_ops(xsink).catchException() : nullptr;
+    bool pushed = false;
+    try {
+        // Allocate the stack entry before changing the thread's current exception. Even a catch without an
+        // exception needs an empty entry for its matching cleanup.
+        auto& stack = catch_stack_tls::get();
+        stack.push_back({caught, nullptr});
+        pushed = true;
+        if (!caught) {
+            return toBits(QoreValue());
+        }
+        stack.back().saved = catch_swap_exception(caught);
+        return toBits(QoreValue(caught->makeExceptionObject()));
+    } catch (const std::bad_alloc&) {
+        // The catch body and its cleanup will not run. Restore the enclosing catch, including its rethrow
+        // target, and release the original exception exactly once (as in TryStatement::execImpl()).
+        if (pushed) {
+            qore_rt_catch_end(xsink);
+        } else if (caught) {
+            caught->del(xsink);
+        }
+        qore_rt_raise_allocation_failure(xsink);
         return toBits(QoreValue());
     }
-    QoreException* caught = qore_exception_sink_ops(xsink).catchException();
-    QoreException* saved = catch_swap_exception(caught);
-    catch_stack.push_back({caught, saved});
-    QoreHashNode* info = caught->makeExceptionObject();
-    return toBits(QoreValue(info));
 }
 
 extern "C" DLLEXPORT void qore_rt_catch_end(ExceptionSink* xsink) {
