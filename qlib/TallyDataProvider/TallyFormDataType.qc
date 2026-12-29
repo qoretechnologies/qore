@@ -101,7 +101,7 @@ public class TallyFormDataType inherits HashDataType {
                 "short_desc": "Form blocks",
                 "desc": "List of form content blocks (questions, text, images, etc.); "
                     "only included when fetching a single form",
-                "type": new ListDataType(new TallyBlockDataType(), True),
+                "type": new ListDataType(new TallyFormBlockDataType(), True),
             },
         };
     }
