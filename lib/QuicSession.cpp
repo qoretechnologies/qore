@@ -10558,13 +10558,12 @@ void QuicSession::processStreamInputStream(int64_t stream_id, StreamInputStreamI
             }
         }
         SimpleRefHolder<BinaryNode> chunk(new BinaryNode);
-        chunk->preallocate(65536);
-        int64 count = info.input_stream->readNonBlock(const_cast<void*>(chunk->getPtr()), 65536, xsink);
-        if (*xsink) {
+        if (chunk->preallocate(65536, xsink)) {
             return;
         }
-        if (count < 0) {
-            // EAGAIN — not ready yet, event loop will wake us
+        int64 count = info.input_stream->checkCount(info.input_stream->readNonBlock(
+            const_cast<void*>(chunk->getPtr()), 65536, xsink), 65536, xsink);
+        if (*xsink) {
             return;
         }
         if (count == 0) {

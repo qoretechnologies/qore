@@ -7,6 +7,7 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
 %requires ../../TestInterpreter.qm
+%requires ../../TestCertificates.qm
 %requires FsUtil
 
 %exec-class StreamPeekBytesTest
@@ -128,6 +129,12 @@ class StreamPeekBytesTest inherits QUnit::Test {
         if (!is_file(native)) {
             testSkip("the native stream peek test executable is not available");
             return;
+        }
+        setenv("QORE_STREAM_PEEK_CERT", TestCertificates::CertPem);
+        setenv("QORE_STREAM_PEEK_KEY", TestCertificates::KeyPem);
+        on_exit {
+            unsetenv("QORE_STREAM_PEEK_CERT");
+            unsetenv("QORE_STREAM_PEEK_KEY");
         }
         int rc;
         string output = backquote("'" + replace(native, "'", "'\\''") + "' 2>&1", \rc);

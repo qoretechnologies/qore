@@ -1017,16 +1017,12 @@ public class McpModernProtocolTest inherits QUnit::Test {
 
         # the GET event stream and DELETE teardown no longer exist
         foreach string method in (("GET", "DELETE")) {
-            HTTPClient c2({"url": surl});
+            HTTPClient c2({"url": surl, "error_passthru": True});
             on_exit c2.disconnect();
             hash<auto> i2;
-            try {
-                c2.send(NOTHING, method, "/", {"Accept": "text/event-stream"}, False, \i2);
-                fail(sprintf("%s should not be accepted", method));
-            } catch (hash<ExceptionInfo> ex) {
-                assertEq(405, ex.arg.status_code,
-                    sprintf("HTTP %s is not allowed on a modern-only endpoint", method));
-            }
+            c2.send(NOTHING, method, "/", {"Accept": "text/event-stream"}, False, \i2);
+            assertEq(405, i2."response-headers".status_code, method);
+            assertEq("POST", i2."response-headers".allow, method);
         }
     }
 
@@ -1276,6 +1272,14 @@ public class McpModernProtocolTest inherits QUnit::Test {
         # cannot pass merely because the hook has not been reached yet
         assertEq(0, h.getDeregCount(),
             "the narrower subclass variant does not match a subscription stream");
+
+        # A legacy endpoint also accepts a GET with an SSE Accept header and a session DELETE.
+        HTTPClient raw({"url": u, "error_passthru": True});
+        hash<auto> info;
+        raw.send(NOTHING, "GET", "/", {"Accept": "application/json"}, False, \info);
+        assertEq(405, info."response-headers".status_code);
+        assertEq("GET, POST, DELETE", info."response-headers".allow);
+        raw.disconnect();
 
         # the factory hook is still used for what it is for: the legacy GET event stream
         McpClient::McpClient legacy(u, {"connect_timeout": 5000, "timeout": 20000,

@@ -303,7 +303,7 @@ class FakeLlmServer {
                 waitForClientClose(conn);
             } else if (reply.stall) {
                 try {
-                    release_queue.get(30s);
+                    release_queue.get(120s);
                 } catch (hash<ExceptionInfo> ex) {
                     # the stalled response ends when the wait times out
                 }
@@ -638,20 +638,44 @@ public class LlmStreamingTest inherits QUnit::Test {
     }
 
     geminiStallTest() {
-        server.script(<FakeReply>{
-            "chunks": (sseData(geminiChunk("first", NOTHING)),),
-            "stall": True,
-        });
-        on_exit server.release();
-        LlmBackend llm = geminiBackend(500);
-        list<hash<ChatStreamEvent>> events = ();
-        assertThrows("LLM-ERROR", "timed out: no event arrived within 500 ms", \llm.chatStream(),
-            (userMessage("hi"), sub (hash<ChatStreamEvent> e) {
-                push events, e;
-            }));
-        assertEq(1, events.size(), "the event before the stall is delivered");
-        assertEq("first", events[0].delta);
-        assertFalse(events[0].done, "a stalled stream is not reported as complete");
+        checkStall("gemini", (sseData(geminiChunk("first", NOTHING)),));
+    }
+
+    #! An idle stream is tested only after its first event. A deadline during setup can instead
+    #! fail while waiting for headers, so retry that stage on a fresh endpoint with more time.
+    private checkStall(string mode, list<string> chunks) {
+        for (int ms = 500; ; ms = min(ms * 2, 60000)) {
+            FakeLlmServer stub();
+            on_exit stub.stop();
+            stub.script(<FakeReply>{"chunks": chunks, "stall": True, "first_chunk_with_head": True});
+            LlmBackend llm(<LlmBackendConfig>{"mode": mode, "protocol": "h1", "max_retries": 0,
+                "url": "http://127.0.0.1:" + stub.port, "model": mode == "http" ? "gpt-test" : mode + "-test",
+                "api_key": "fixture-key", "timeout_ms": ms});
+            list<hash<ChatStreamEvent>> events = ();
+            *hash<ExceptionInfo> error;
+            try {
+                llm.chatStream(userMessage("hi"), sub (hash<ChatStreamEvent> e) { push events, e; });
+            } catch (hash<ExceptionInfo> ex) {
+                error = ex;
+            }
+            assertEq("LLM-ERROR", error.err, mode);
+            string idle = sprintf("timed out: no event arrived within %d ms", ms);
+            if (!events && (hasTransportTimeout(error) || error.desc.find(idle) >= 0)) {
+                if (ms == 60000) {
+                    fail(mode + " did not deliver the first event before the idle timeout");
+                    return;
+                }
+                continue;
+            }
+            assertRegex(idle, error.desc, mode);
+            assertEq(1, events.size(), mode + " delivers the event before the stall");
+            # Anthropic delivers message_start itself. The other fixtures send a text delta.
+            if (mode != "anthropic") {
+                assertEq("first", events[0].delta);
+            }
+            assertFalse(events[0].done, "a stalled stream is not reported as complete");
+            return;
+        }
     }
 
     geminiUnterminatedStreamTest() {
@@ -733,19 +757,7 @@ public class LlmStreamingTest inherits QUnit::Test {
     }
 
     openAiStallTest() {
-        server.script(<FakeReply>{
-            "chunks": (sseData({"id": "c1", "choices": ({"index": 0, "delta": {"content": "first"}},)}),),
-            "stall": True,
-        });
-        on_exit server.release();
-        LlmBackend llm = openAiBackend(500);
-        list<hash<ChatStreamEvent>> events = ();
-        assertThrows("LLM-ERROR", "timed out: no event arrived within 500 ms", \llm.chatStream(),
-            (userMessage("hi"), sub (hash<ChatStreamEvent> e) {
-                push events, e;
-            }));
-        assertEq(1, events.size());
-        assertFalse(events[0].done);
+        checkStall("http", (sseData({"id": "c1", "choices": ({"index": 0, "delta": {"content": "first"}},)}),));
     }
 
     openAiRequestDeadlineTest() {
@@ -1116,21 +1128,16 @@ public class LlmStreamingTest inherits QUnit::Test {
                 {"type": "message_start", "message": {"id": "msg_4", "model": "claude-test"}},
                 {"type": "error", "error": {"type": "overloaded_error", "message": "Overloaded"}},
             )),
-            <FakeReply>{
-                "chunks": ("event: message_start\ndata: "
-                    + make_json({"type": "message_start", "message": {"id": "msg_5"}}) + "\n\n",),
-                "stall": True,
-            },
         ));
-        on_exit server.release();
-        LlmBackend llm = anthropicBackend(500);
+        LlmBackend llm = anthropicBackend();
         code cb = sub (hash<ChatStreamEvent> e) {};
         assertThrows("LLM-ERROR", "HTTP 401 response received: invalid x-api-key", \llm.chatStream(),
             (userMessage("hi"), cb));
         assertThrows("LLM-ERROR", "reported an error: overloaded_error: Overloaded", \llm.chatStream(),
             (userMessage("hi"), cb));
-        assertThrows("LLM-ERROR", "timed out: no event arrived within 500 ms", \llm.chatStream(),
-            (userMessage("hi"), cb));
+        checkStall("anthropic", anthropicReply((
+            {"type": "message_start", "message": {"id": "msg_5", "model": "claude-test"}},
+        )).chunks);
     }
 
     callbackFallbackToolCallsTest() {

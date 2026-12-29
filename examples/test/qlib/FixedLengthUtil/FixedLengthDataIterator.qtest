@@ -74,7 +74,8 @@ class Test inherits QUnit::Test {
         assertThrows("FIXED-LENGTH-UTIL-NON-MATCHING-TYPE", "unexpected length.*known lengths.*12", \i.getValue());
         i = new FixedLengthDataIterator("XXXX00002017", Specs, GlobalOptions);
         i.next();
-        assertThrows("INVALID-DATE", \i.getValue());
+        assertThrows("FIELD-VALUE-ERROR", "^line 1: invalid date value .* for field \"col5\": ",
+            \i.getValue());
     }
 
     #! A spec for the test line "11111bb" in UTF-16, whose field lengths are in bytes

@@ -73,6 +73,8 @@ public:
     std::atomic<int64_t> used{0};
     //! the limit in bytes, 0 for none
     std::atomic<int64_t> limit{0};
+    //! how many times \c SANDBOX-MEMORY-LIMIT was raised for this account; it only grows
+    std::atomic<int64_t> refusals{0};
 
     //! the most time zones that code governed by the sandbox may load from paths (qore#7566); 0 = none (default)
     /** Set only by code that is not restricted (see qore_sandbox_set_tz_path_limits()); zones are never freed, so the
@@ -306,7 +308,7 @@ DLLLOCAL QoreSandboxCharge* qore_sb_set_charge(QoreSandboxCharge* charge);
 DLLLOCAL QoreSandboxMemoryAccount* qore_sb_find_over_limit();
 
 //! Raises \c SANDBOX-MEMORY-LIMIT for an account over its limit
-DLLLOCAL void qore_sb_raise_memory_limit(const QoreSandboxMemoryAccount* account, ExceptionSink* xsink,
+DLLLOCAL void qore_sb_raise_memory_limit(QoreSandboxMemoryAccount* account, ExceptionSink* xsink,
         const char* operation);
 
 //! Returns the bytes left to the current thread within its memory limits; SIZE_MAX if no limit applies
@@ -318,6 +320,11 @@ DLLLOCAL size_t qore_sb_available();
 /** @return 0 if the request fits (or no limit applies), -1 if it does not (\c SANDBOX-MEMORY-LIMIT is raised)
 */
 DLLLOCAL int qore_sb_check_alloc(size_t n, ExceptionSink* xsink, const char* operation);
+
+//! Counts a refusal that the caller raises itself for the innermost sandbox with a memory limit
+/** See QoreSandboxMemoryAccount::refusals; qore_sb_check_alloc() and qore_sb_raise_memory_limit() count their own
+*/
+DLLLOCAL void qore_sb_count_refusal();
 
 //! Charges memory that is not allocated through %Qore to the current thread's sandbox charge while it exists
 /** For memory that a library allocates itself for the duration of a call, such as the working memory of a key

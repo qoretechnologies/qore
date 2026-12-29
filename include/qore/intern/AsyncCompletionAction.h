@@ -40,11 +40,13 @@
 #endif
 #include "qore/intern/QoreEventNotifier.h"
 #include "qore/intern/QorePollOperationValues.h"
+#include "qore/intern/QorePollStepRelease.h"
 #include "qore/intern/SseEventFramer.h"
 #include "qore/intern/WebSocketStreamFrameState.h"
 #include "qore/QoreLib.h"
 #include "qore/QoreQueue.h"
 #include "qore/QoreString.h"
+#include "qore/ScopeGuard.h"
 
 #include <atomic>
 #include <memory>
@@ -1346,23 +1348,32 @@ public:
 
         Must be called without the lock of the operation, as completing or releasing an action can run code that uses
         the operation again.
+
+        @param xsink for the exceptions
+        @param errors what the caller does with the exceptions in \a xsink; the same is done with those of a later
+        release of the action (see qore_poll_step_release())
     */
-    DLLLOCAL void deliver(ExceptionSink* xsink) {
+    DLLLOCAL void deliver(ExceptionSink* xsink,
+            QorePollStepReleaseErrors errors = QorePollStepReleaseErrors::Raise) {
         if (!action) {
             assert(arg.isNothing());
             return;
         }
         ExceptionSink end_xsink;
         {
-            ReferenceHolder<AbstractAsyncAction> holder(action, &end_xsink);
+            // the release of the action can run a destructor of the program
+            AbstractAsyncAction* a = action;
             action = nullptr;
+            auto release_action = MakeGuard([a, &end_xsink, errors]() {
+                qore_poll_step_release(a, &end_xsink, errors);
+            });
             if (arg.isNothing()) {
-                holder->executeError(err.c_str(), desc.c_str(), &end_xsink);
+                a->executeError(err.c_str(), desc.c_str(), &end_xsink);
             } else {
                 // the action takes the reference of the argument
-                QoreValue a = arg;
+                QoreValue err_arg = arg;
                 arg = QoreValue();
-                holder->executeErrorArg(err.c_str(), desc.c_str(), a, &end_xsink);
+                a->executeErrorArg(err.c_str(), desc.c_str(), err_arg, &end_xsink);
             }
         }
         xsink->assimilate(end_xsink);

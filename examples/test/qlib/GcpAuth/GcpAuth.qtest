@@ -76,6 +76,8 @@ class FakeGcpMetadataHandler inherits AbstractHttpRequestHandler {
     public {
         string last_header_metadata_flavor = "";
         int call_count = 0;
+        #! The HTTP status of the answers, if the server gives no token
+        *int error_status;
     }
 
     hash handleRequest(hash cx, hash hdr, *data body) {
@@ -84,6 +86,9 @@ class FakeGcpMetadataHandler inherits AbstractHttpRequestHandler {
         }
         ++call_count;
         last_header_metadata_flavor = hdr."metadata-flavor" ?? "";
+        if (error_status) {
+            return makeResponse(error_status, "the text of the metadata server");
+        }
         return makeResponse({"Content-Type": MimeTypeJson}, 200,
             "{\"access_token\":\"mds-token\",\"expires_in\":1800,\"token_type\":\"Bearer\"}");
     }
@@ -111,6 +116,7 @@ public class GcpAuthTest inherits QUnit::Test {
             \mdsTest());
         addTestCase("metadata-server sets Metadata-Flavor: Google",
             \mdsHeaderTest());
+        addTestCase("the status of a metadata server that gives no token", \mdsStatusTest());
         addTestCase("ADC chain resolves to explicit SA path",
             \adcChainTest());
         addTestCase("authorized_user refresh-token round-trip",
@@ -411,6 +417,35 @@ public class GcpAuthTest inherits QUnit::Test {
             {"metadata_endpoint": "http://localhost:" + mds_port});
         assertEq("Google", mds_handler.last_header_metadata_flavor,
             "GCP metadata server requires Metadata-Flavor: Google");
+    }
+
+    private mdsStatusTest() {
+        GcpAuthTest::checkJson(self);
+        if (!token_http || !mds_http) {
+            testSkip("no HttpServer set up");
+        }
+        GcpAuth::clearTokenCache();
+        on_exit remove mds_handler.error_status;
+        foreach int status in ((404, 429, 503)) {
+            mds_handler.error_status = status;
+            try {
+                GcpAuth::getAccessTokenInfoFromMetadataServer(("status",),
+                    {"metadata_endpoint": "http://localhost:" + mds_port});
+                assertTrue(False, "there is no token");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("GCP-AUTH-ERROR", ex.err);
+                assertEq({"status_code": status}, ex.arg);
+                assertRegex(sprintf("fetch failed: HTTP status %d$", status), ex.desc);
+            }
+        }
+        # no server
+        try {
+            GcpAuth::getAccessTokenInfoFromMetadataServer(("status",), {"metadata_endpoint": "http://localhost:1"});
+            assertTrue(False, "there is no server");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("GCP-AUTH-ERROR", ex.err);
+            assertEq(NOTHING, ex.arg);
+        }
     }
 
     private adcChainTest() {

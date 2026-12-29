@@ -96,13 +96,14 @@ and \fBno_proxy\fR environment variables.
 Ignore the proxy environment variables.
 .TP
 .BR \-k ", " \-\-insecure
-Do not verify server certificates.
+Do not verify server certificates (\fBhttps\fR and \fBftps\fR URLs).
 .TP
 .BR \-\-cacert =\fIfile\fP
 Verify server certificates with the CA certificates in \fIfile\fP.
 .TP
 .BR \-\-capath =\fIdir\fP
 Verify server certificates with the CA certificates in \fIdir\fP.
+For \fBftps\fR URLs, give either \fB\-\-cacert\fR or \fB\-\-capath\fR.
 .TP
 .BR \-E ", " \-\-cert =\fIfile\fP
 Client certificate in PEM format.

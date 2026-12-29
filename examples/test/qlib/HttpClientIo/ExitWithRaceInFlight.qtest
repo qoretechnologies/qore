@@ -27,6 +27,10 @@
     teardown of the manager does not wait for the step of the race's watch, which the I/O controller does not run for a
     Program that is deleted.  The managers are held by a module, whose Program is deleted after the script's.  Their
     connect timeout is a minute, and a teardown that waits for a race waits longer than that.
+
+    With the end "late", the watches of the races complete while the modules are deleted, before the Program of the
+    HttpClientIo module is: their callback worker cannot enter that Program, so the step does not run, and the managers
+    are deleted with the data of the module that holds them.
 */
 
 %modern
@@ -60,6 +64,8 @@ class ExitWithRaceInFlightTest inherits QUnit::Test {
                     addTestCase(sprintf("%s: %s race, %s", mode, kind, end), \raceTest(), args);
                 }
             }
+            # the test has the candidates of an asynchronous race only
+            addTestCase(sprintf("%s: async race, late", mode), \raceTest(), (mode, "async", "late"));
         }
         set_return_value(main());
     }

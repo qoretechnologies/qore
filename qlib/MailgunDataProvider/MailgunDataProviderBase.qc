@@ -99,6 +99,12 @@ public class MailgunDataProviderBase inherits DataProvider::AbstractDataProvider
 
         #! The webhook signing key (defaults to API key)
         *string webhook_signing_key;
+
+        #! True if the webhook signing key is a key of its own, False if it is the API key
+        bool has_signing_key = False;
+
+        #! True if code set the webhook signing key, so that it is not the one of the connection or of the client
+        bool signing_key_set = False;
     }
 
     #! Creates the object with no arguments for child classes
@@ -112,7 +118,8 @@ public class MailgunDataProviderBase inherits DataProvider::AbstractDataProvider
         self.api_domain = api_domain;
         # Default webhook signing key to the API key from the REST client, which is the HTTP basic
         # authentication password
-        self.webhook_signing_key = rest.getConstructorOptions().password;
+        hash<auto> rest_opts = rest.getConstructorOptions();
+        initSigningKey(rest_opts, rest_opts.password);
         # the key is the client's: the provider has no owner of its own (qore#7945)
         remove secret_owner;
     }
@@ -126,14 +133,15 @@ public class MailgunDataProviderBase inherits DataProvider::AbstractDataProvider
         # Get options from connection
         hash<auto> conn_opts = conn.getConnectionOptions();
         api_domain = conn_opts.api_domain;
-        webhook_signing_key = conn_opts.apikey;
+        initSigningKey(conn_opts, conn_opts.apikey);
     }
 
     #! Creates the object with options
     /** The \c apikey option is only required if neither the \c mailgunrestclient option nor an API key in the
-        \c mailgunrestclient_options option is given.  The webhook signing key is the \c apikey option, if given, or the
-        API key of the REST client; the domain and the region are those of the REST client's options unless they are
-        given.  An option without a value counts as not given
+        \c mailgunrestclient_options option is given.  The webhook signing key is the \c webhook_signing_key option of
+        the REST client, if it has a value, or the \c apikey option, if given, or the API key of the REST client; the
+        domain and the region are those of the REST client's options unless they are given.  An option without a value
+        counts as not given
     */
     constructor(*hash<auto> options) {
         hash<string, hash<DataProviderOptionInfo>> supported = BaseConstructorOptions;
@@ -151,10 +159,8 @@ public class MailgunDataProviderBase inherits DataProvider::AbstractDataProvider
             rest = copts.mailgunrestclient;
             hash<auto> rest_opts = rest.getConstructorOptions();
             api_domain = copts.api_domain ? copts.api_domain : rest_opts.api_domain;
-            if (copts.apikey) {
-                webhook_signing_key = copts.apikey;
-            } else {
-                webhook_signing_key = rest_opts.password;
+            initSigningKey(rest_opts, copts.apikey ? copts.apikey : rest_opts.password);
+            if (has_signing_key || !copts.apikey) {
                 # the key is the client's: the provider has no owner of its own (qore#7945)
                 remove secret_owner;
             }
@@ -167,7 +173,7 @@ public class MailgunDataProviderBase inherits DataProvider::AbstractDataProvider
         # nor does an option without a value replace the client's
         client_opts += map {$1: copts{$1}}, ("apikey", "api_domain"), copts{$1};
         rest = new MailgunRestClient::MailgunRestClientIo(client_opts);
-        webhook_signing_key = client_opts.apikey;
+        initSigningKey(client_opts, client_opts.apikey);
         api_domain = client_opts.api_domain;
     }
 
@@ -196,17 +202,82 @@ public class MailgunDataProviderBase inherits DataProvider::AbstractDataProvider
     }
 
     #! Returns the webhook signing key
-    /** Used for verifying Mailgun webhook signatures. Defaults to the API key.
+    /** Used for verifying Mailgun webhook signatures.  It is the \c webhook_signing_key option of the connection or of
+        the REST client, if it has a value, and the API key otherwise
     */
     *string getWebhookSigningKey() {
         return webhook_signing_key;
     }
 
     #! Sets the webhook signing key
-    /** @param key the webhook signing key (if different from API key)
+    /** Child providers that are created afterwards have this key as well, and it stays if the connection changes
+
+        @param key the webhook signing key (if different from API key), without the whitespace around it; without a
+        key, every event is refused
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR the caller is sandboxed and its sandbox did not create the provider
     */
     setWebhookSigningKey(string key) {
-        webhook_signing_key = key;
+        SandboxManager::checkObjectOwnedByCaller(self, "change the webhook signing key of");
+        webhook_signing_key = trim(key);
+        has_signing_key = signing_key_set = True;
+    }
+
+    #! Updates the REST client, and the connection if the provider was created with one
+    /** A trigger that is running verifies the next event with the webhook signing key of the new client.  The domain
+        stays as it is, and webhooks that are already registered are not moved, so a trigger has to be started again
+        after a change of the domain, the region, or the account
+
+        @param conn the new connection
+        @param connobj the new REST client
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR the caller is sandboxed and its sandbox did not create the provider
+        @throw UPDATE-CONNECTION-ERROR \a connobj is not a
+        @ref MailgunRestClient::MailgunRestClientIo "MailgunRestClientIo" object; nothing is changed
+    */
+    updateConnectionObjects(object conn, object connobj) {
+        SandboxManager::checkObjectOwnedByCaller(self, "change the connection of");
+        if (!(connobj instanceof MailgunRestClient::MailgunRestClientIo)) {
+            throw "UPDATE-CONNECTION-ERROR", sprintf("Data provider %y requires a \"MailgunRestClientIo\" object; got "
+                "%y instead", self.className(), connobj.className());
+        }
+        rest = cast<MailgunRestClient::MailgunRestClientIo>(connobj);
+        if (self.conn) {
+            self.conn = conn instanceof MailgunRestClient::MailgunRestConnection
+                ? cast<MailgunRestClient::MailgunRestConnection>(conn)
+                : NOTHING;
+        }
+        if (!signing_key_set) {
+            hash<auto> rest_opts = rest.getConstructorOptions();
+            initSigningKey(rest_opts, rest_opts.password);
+            # the key is the client's: the provider has no owner of its own (qore#7945)
+            remove secret_owner;
+        }
+    }
+
+    #! Sets the webhook signing key from the options of the connection or of the REST client
+    /** @param opts the options of the connection or of the REST client
+        @param apikey the API key, which is the signing key if the options have none
+    */
+    private initSigningKey(hash<auto> opts, *string apikey) {
+        # a key that was copied can have a line break or blanks around it, and would refuse every event
+        string signing_key = trim(opts.webhook_signing_key.toString());
+        has_signing_key = signing_key.val();
+        webhook_signing_key = has_signing_key ? signing_key : apikey;
+    }
+
+    #! Gives a new child provider the webhook signing key of this provider
+    /** The child provider has the key of the client otherwise, also if code gave this provider another one
+
+        @param child the child provider
+
+        @return the child provider
+    */
+    private MailgunDataProviderBase giveSigningKeyTo(MailgunDataProviderBase child) {
+        child.webhook_signing_key = webhook_signing_key;
+        child.has_signing_key = has_signing_key;
+        child.signing_key_set = signing_key_set;
+        return child;
     }
 
     #! Sets the logger of the data provider and of its REST client
@@ -267,7 +338,7 @@ public class MailgunDataProviderBase inherits DataProvider::AbstractDataProvider
     hash<auto> doPost(string path, *hash<auto> body) {
         @assert(path.val(), "API path cannot be empty");
         @assert(rest, "REST client must be initialized before making API calls");
-        @debug(log(LoggerLevel::DEBUG, "doPost: POST %s with body: %y", path, http_mask_value(body)));
+        @debug(log(LoggerLevel::DEBUG, "doPost: POST %s with values: %y", path, keys body));
         hash<auto> response = rest.restPost(path, body);
         checkResponse(response);
         @debug(log(LoggerLevel::DEBUG, "doPost: success, response keys: %y", keys response.body));
@@ -286,7 +357,7 @@ public class MailgunDataProviderBase inherits DataProvider::AbstractDataProvider
     hash<auto> doPostFormEncoded(string path, *hash<auto> body) {
         @assert(path.val(), "API path cannot be empty");
         @assert(rest, "REST client must be initialized before making API calls");
-        @debug(log(LoggerLevel::DEBUG, "doPostFormEncoded: POST %s with body: %y", path, http_mask_value(body)));
+        @debug(log(LoggerLevel::DEBUG, "doPostFormEncoded: POST %s with values: %y", path, keys body));
 
         # Build form-encoded body string
         string encoded_body = "";
@@ -308,7 +379,7 @@ public class MailgunDataProviderBase inherits DataProvider::AbstractDataProvider
             encoded_body = parts.join("&");
         }
 
-        @debug(log(LoggerLevel::DEBUG, "doPostFormEncoded: encoded body: %s", http_mask_value(encoded_body)));
+        @debug(log(LoggerLevel::DEBUG, "doPostFormEncoded: encoded body: %d bytes", encoded_body.size()));
 
         # Set Content-Type header and send the encoded body as-is; the client is shared, so the body is sent
         # with a raw request instead of changing the serialization of the client
@@ -335,8 +406,8 @@ public class MailgunDataProviderBase inherits DataProvider::AbstractDataProvider
     hash<auto> doPostMultipart(string path, hash<auto> body, *list<hash<auto>> attachments) {
         @assert(path.val(), "API path cannot be empty");
         @assert(rest, "REST client must be initialized before making API calls");
-        @debug(log(LoggerLevel::DEBUG, "doPostMultipart: POST %s with body: %y, attachments: %d",
-            path, http_mask_value(body), attachments ? attachments.size() : 0));
+        @debug(log(LoggerLevel::DEBUG, "doPostMultipart: POST %s with values: %y, attachments: %d", path, keys body,
+            attachments ? attachments.size() : 0));
 
         # Build multipart form data message
         Mime::MultiPartFormDataMessage msg();
@@ -383,7 +454,7 @@ public class MailgunDataProviderBase inherits DataProvider::AbstractDataProvider
     hash<auto> doPut(string path, *hash<auto> body) {
         @assert(path.val(), "API path cannot be empty");
         @assert(rest, "REST client must be initialized before making API calls");
-        @debug(log(LoggerLevel::DEBUG, "doPut: PUT %s with body: %y", path, http_mask_value(body)));
+        @debug(log(LoggerLevel::DEBUG, "doPut: PUT %s with values: %y", path, keys body));
         hash<auto> response = rest.restPut(path, body);
         checkResponse(response);
         @debug(log(LoggerLevel::DEBUG, "doPut: success, response keys: %y", keys response.body));
@@ -397,10 +468,22 @@ public class MailgunDataProviderBase inherits DataProvider::AbstractDataProvider
         @throw MAILGUN-API-ERROR if the response indicates an error
     */
     hash<auto> doDelete(string path) {
-        @assert(path.val(), "API path cannot be empty");
         @assert(rest, "REST client must be initialized before making API calls");
-        @debug(log(LoggerLevel::DEBUG, "doDelete: DELETE %s", path));
-        hash<auto> response = rest.restDel(path, NOTHING);
+        return doDeleteWith(rest, path);
+    }
+
+    #! Makes a DELETE request to the Mailgun API with the given REST client
+    /** @param client the REST client for the request
+        @param path the API path
+
+        @return the response data
+
+        @throw MAILGUN-API-ERROR if the response indicates an error
+    */
+    private hash<auto> doDeleteWith(MailgunRestClient::MailgunRestClientIo client, string path) {
+        @assert(path.val(), "API path cannot be empty");
+        @debug(log(LoggerLevel::DEBUG, "doDelete: DELETE %s", regex_subst(path, "\\?.*$", "")));
+        hash<auto> response = client.restDel(path, NOTHING);
         checkResponse(response);
         @debug(log(LoggerLevel::DEBUG, "doDelete: success"));
         return response.body;

@@ -1,0 +1,356 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+# The CSV readers and writers change no value without an error (qore#10419): "int" values that do not fit into an
+# integer, values that are no dates, and values that are missing when a record is written.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires CsvUtil
+
+%exec-class CsvChangedValuesTest
+
+#! Values with the thousands separator "." and the decimal separator ","
+const GroupedValues = {
+    "1.234": 1234,
+    "12.345": 12345,
+    "1.234.567": 1234567,
+    "-1.234": -1234,
+    "+1.234": 1234,
+    "0.001": 1,
+    # groups as they are written in India
+    "12.34.567": 1234567,
+    # as without separators
+    "1234567": 1234567,
+};
+
+#! The same with decimals or an exponent
+const GroupedDecimals = {
+    "1.234,5": 1234.5,
+    "1.234.567,891": 1234567.891,
+    "12.34.567,75": 1234567.75,
+    "-1.234,5": -1234.5,
+    "1.234,": 1234.0,
+    "1.234,5e2": 123450.0,
+    "1.234e3": 1234000.0,
+    "1234,5": 1234.5,
+    "0,5": 0.5,
+};
+
+#! Texts with the separator "." where the format has no thousands separator, such as decimals in another format
+const WrongGroups = ("1.5", "-1.5", "1.23", "1.2345", "1234.567", "1..000", ".123", "+.123", "1.", "1.234.",
+    "1.2.345.67", "1.2345.678", "1.5e3");
+
+#! The same with a decimal separator
+const WrongDecimalGroups = ("1,5.000", "1,234.567", "1.234,567.8", "1.5,5", "1.,5", "1.234,5.",
+    # more than one decimal separator, or a separator in the exponent: only the start of the text was read
+    "1,2,3", "1.234,5,6", "1,,5", "1e3,5", "1e1.000", "1,5e1.000");
+
+public class CsvChangedValuesTest inherits QUnit::Test {
+    public {
+        #! texts of whole numbers
+        const IntTexts = {
+            "5": 5,
+            "+5": 5,
+            "-0": 0,
+            "007": 7,
+            "1.0": 1,
+            "1.": 1,
+            ".0": 0,
+            "1e1": 10,
+            "1.5e1": 15,
+            "-1e3": -1000,
+            "1e18": 1000000000000000000,
+            "999999999999999999": 999999999999999999,
+            "9223372036854775807": 9223372036854775807,
+            "-9223372036854775808": -9223372036854775807 - 1,
+            "9007199254740993.0": 9007199254740993,
+            "9007199254740993e0": 9007199254740993,
+            "9223372036854775807.0": 9223372036854775807,
+            "00000000000000000000000000005": 5,
+        };
+
+        #! texts of whole numbers that do not fit into an integer
+        const BigTexts = ("9223372036854775808", "-9223372036854775809", "99999999999999999999999", "1e19", "-1e19",
+            "1e400", "1e99999999999", "-1e99999999999", "9223372036854775808.0");
+
+        #! texts that are no whole number
+        const NoIntTexts = ("1.5", "15e-1", "x", "0x10", "1_000", "nan", "inf", "-", ".", "1e", "1e1x");
+    }
+
+    constructor() : Test("CsvChangedValuesTest", "1.0") {
+        addTestCase("int values", \intTest());
+        addTestCase("int values with a number format", \intFormatTest());
+        addTestCase("thousands separators", \groupTest());
+        addTestCase("values that are no dates", \dateTest());
+        addTestCase("missing values of optional fields", \missingTest());
+        addTestCase("NULL without field types", \untypedNullTest());
+        addTestCase("missing values quoted by type", \quoteTest());
+        addTestCase("values read as they were written", \roundTripTest());
+        addTestCase("the default format of dates", \defaultDateFormatTest());
+        set_return_value(main());
+    }
+
+    #! Returns the value of field "v" of the first record as read by each reader, or the error
+    private hash<auto> read(string text, auto field, *hash<auto> more) {
+        string csv = "v,n\n\"" + text + "\",1\n";
+        hash<auto> opts = {"header_names": True, "fields": {"v": field, "n": "int"}} + more;
+        TmpFile file("csv-changed");
+        file.file.write(csv);
+        file.file.close();
+        hash<string, code> readers = {
+            "CsvIterator": AbstractCsvIterator sub () {
+                return new CsvIterator(new StringInputStream(csv), "UTF-8", opts);
+            },
+            "CsvDataIterator": AbstractCsvIterator sub () { return new CsvDataIterator(csv, opts); },
+            "CsvFileIterator": AbstractCsvIterator sub () { return new CsvFileIterator(file.path, opts); },
+        };
+        hash<auto> rv;
+        foreach hash<auto> i in (readers.pairIterator()) {
+            rv{i.key} = value(auto sub () { return first(i.value); });
+        }
+        return rv + {
+            "CsvReadDataProvider": value(auto sub () {
+                return (map $1.v, (new CsvReadDataProvider(opts + {"data": csv})).searchRecords()).first();
+            }),
+        };
+    }
+
+    #! Returns the value of field "v" of the first record
+    private static auto first(code reader) {
+        AbstractCsvIterator i = reader();
+        i.next();
+        return i.getValue().v;
+    }
+
+    #! Returns the result of the code or the error and its description
+    private static auto value(code c) {
+        try {
+            return c();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err + ": " + ex.desc;
+        }
+    }
+
+    #! Checks the value or the start of the error that every reader gives
+    private check(auto expected, string text, auto field, *hash<auto> more) {
+        foreach hash<auto> i in (read(text, field, more).pairIterator()) {
+            string label = sprintf("%s: %y as %y %y", i.key, text, field, more);
+            if (expected.typeCode() == NT_STRING) {
+                assertEq(expected, i.value.typeCode() == NT_STRING ? i.value.substr(0, expected.length()) : i.value,
+                    label);
+            } else {
+                assertEq(expected, i.value, label);
+            }
+        }
+    }
+
+    #! Returns the start of the error of field "v" on line 2
+    private static string err(string type, string reason) {
+        return sprintf("FIELD-VALUE-ERROR: field \"v\" of type %y on line 2: %s", type, reason);
+    }
+
+    private intTest() {
+        foreach string type in ("int", "*int") {
+            map check($1.value, $1.key, type), IntTexts.pairIterator();
+            map check(err(type, sprintf("int value out of range: %y", $1)), $1, type), BigTexts;
+            map check(err(type, sprintf("invalid int value: %y", $1)), $1, type), NoIntTexts;
+        }
+    }
+
+    private intFormatTest() {
+        hash<auto> field = {"type": "int", "format": ",."};
+        hash<auto> values = {
+            "5": 5,
+            "1,234": 1234,
+            "-1,234,567": -1234567,
+            "9,223,372,036,854,775,807": 9223372036854775807,
+            "-9,223,372,036,854,775,808": -9223372036854775807 - 1,
+        };
+        map check($1.value, $1.key, field), values.pairIterator();
+        map check($1.value, $1.key, "int", {"number_format": ",."}), values.pairIterator();
+        foreach string text in ("9,223,372,036,854,775,808", "-9,223,372,036,854,775,809", "9223372036854775808") {
+            check(err("int", sprintf("int value out of range: %y", text)), text, field);
+        }
+        foreach string text in ("1.5", "1e1", "1,234.0") {
+            check(err("int", sprintf("invalid int value: %y", text)), text, field);
+        }
+    }
+
+    private groupTest() {
+        foreach string base in ("int", "float", "number") {
+            foreach string type in (base, "*" + base) {
+                foreach hash<auto> i in (({"field": {"type": type, "format": ".,2"}},
+                    {"field": type, "opts": {"number_format": ".,2"}})) {
+                    code conv = auto sub (auto v) {
+                        return base == "int" ? v : base == "float" ? float(v) : number(v);
+                    };
+                    map check(conv($1.value), $1.key, i.field, i.opts), GroupedValues.pairIterator();
+                    if (base == "float") {
+                        map check($1.value, $1.key, i.field, i.opts), GroupedDecimals.pairIterator();
+                    }
+                    map check(err(type, sprintf("invalid %s value: %y", base, $1)), $1, i.field, i.opts),
+                        WrongGroups + WrongDecimalGroups;
+                }
+            }
+        }
+        check(1234567.75n, "12.34.567,75", {"type": "number", "format": ".,"});
+        # only a thousands separator
+        check(1234567.0, "1.234.567", {"type": "float", "format": "."});
+        check(err("float", "invalid float value: \"1.5\""), "1.5", {"type": "float", "format": "."});
+        # a space as the separator, also around the value
+        check(1234.5, "1 234,5", {"type": "float", "format": " ,"});
+        check(1234.5, " 1234,5 ", {"type": "float", "format": " ,"});
+        check(err("float", "invalid float value: \"1 5\""), "1 5", {"type": "float", "format": " ,"});
+        # a point where the format has another decimal separator, with and without spaces around the value
+        check(1.5, "1.5", {"type": "float", "format": " ,"});
+        check(1.5, " 1.5 ", {"type": "float", "format": " ,"});
+        check(err("float", "invalid float value: \"1.5,5\""), "1.5,5", {"type": "float", "format": " ,"});
+        # the default decimal separator
+        check(1234.5, "1,234.5", {"type": "float", "format": ","});
+        check(err("float", "invalid float value: \"1.5,000\""), "1.5,000", {"type": "float", "format": ","});
+        # no thousands separator
+        check(1.5, "1.5", {"type": "float", "format": "?."});
+        check(1.5, "1.5", "float");
+    }
+
+    private dateTest() {
+        foreach string type in ("date", "*date") {
+            foreach string text in ("x", "0", "2026-13-01", "2026-02-30", "2026-01-02x", "2026-01-02T25:00:00", " ")
+            {
+                # with the reason that date() gives
+                string reason = value(auto sub () { return date(text); });
+                assertEq("INVALID-DATE: ", reason.substr(0, 14), text);
+                check(err(type, sprintf("invalid date value: %y: %s", text, reason.substr(14))), text, type);
+                check(err(type, sprintf("invalid date value: %y: ", text)), text,
+                    {"type": type, "timezone": 3600});
+            }
+            foreach string text in ("x", "2026-01-02", "31.02.2026") {
+                check(err(type, sprintf("invalid date value: %y: ", text)), text,
+                    {"type": type, "format": "DD.MM.YYYY"});
+                check(err(type, sprintf("invalid date value: %y: ", text)), text, type,
+                    {"date_format": "DD.MM.YYYY"});
+            }
+            check(2026-01-02, "02.01.2026", {"type": type, "format": "DD.MM.YYYY"});
+        }
+
+        # an INVALID-DATE error of the caller's own code for a field stays as it is
+        CsvDataIterator i("v\n1\n", {"header_names": True, "fields": {
+            "v": {"type": "int", "code": auto sub (auto v) { return date("x"); }},
+        }});
+        assertTrue(i.next());
+        assertThrows("INVALID-DATE", \i.getValue());
+    }
+
+    #! Returns the line that the writer writes for a record with the given value for "v"
+    private static string write(auto field, auto v, *hash<auto> opts) {
+        CsvStringWriter w({"fields": {"a": "int", "v": field, "z": "int"}, "write_headers": False} + opts);
+        w.writeLine({"a": 1, "v": v, "z": 2});
+        return w.getContent();
+    }
+
+    private missingTest() {
+        foreach string type in ("bool", "int", "float", "number", "date", "string") {
+            foreach auto v in ((NOTHING, NULL, "")) {
+                assertEq("1,,2\n", write("*" + type, v), sprintf("*%s %y", type, v));
+                # with the value given in a list
+                CsvStringWriter w({"fields": {"a": "int", "v": "*" + type, "z": "int"}, "write_headers": False});
+                w.writeLine((1, v, 2));
+                assertEq("1,,2\n", w.getContent(), sprintf("*%s %y in a list", type, v));
+            }
+        }
+        # the data provider
+        StringOutputStream out();
+        CsvWriteDataProvider prov({"stream": out, "write_headers": False,
+            "fields": {"a": "int", "v": "*bool", "z": "*int"}});
+        prov.createRecord({"a": 1, "v": NOTHING, "z": NULL});
+        prov.createRecord({"a": 2, "v": False, "z": 0});
+        prov.finishCreate();
+        assertEq("1,,\n2,false,0\n", out.getData());
+        # a field that needs a value
+        foreach auto v in ((NOTHING, NULL, "")) {
+            assertThrows("CSVSTRINGWRITER-ERROR", "does not contain a boolean", \write(), ("bool", v));
+        }
+        assertThrows("CSVSTRINGWRITER-ERROR", "does not contain a boolean", \write(), ("*bool", "x"));
+    }
+
+    private untypedNullTest() {
+        # the default type of a field with a header is "*string"
+        CsvStringWriter w({"headers": ("a", "b"), "write_headers": False});
+        w.writeLine({"a": NULL, "b": NOTHING});
+        assertEq(",\n", w.getContent());
+        # without field types
+        CsvStringWriter w0({"write_headers": False});
+        w0.writeLine((NULL, NOTHING, 1));
+        assertEq(",,1\n", w0.getContent());
+    }
+
+    private quoteTest() {
+        foreach auto v in ((NOTHING, NULL)) {
+            string label = sprintf("%y", v);
+            assertEq("1,\"\",2\n", write("*bool", v, {"quote_null": True}), label);
+            assertEq("1,,2\n", write("*bool", v, {"quote_types": ("bool",), "quote_null": False}), label);
+            assertEq("\"1\",\"\",\"2\"\n", write("*bool", v, {"optimal_quotes": False}), label);
+        }
+        assertEq("1,\"false\",2\n", write("*bool", False, {"quote_types": ("bool",), "quote_null": False}));
+    }
+
+    private roundTripTest() {
+        hash<auto> values = {
+            "bool": (True, False),
+            "int": (0, -7, 9223372036854775807, -9223372036854775807 - 1),
+            "float": (0.0, 1.5, -0.1, 1e300),
+            "number": (0n, 1.5n, 123456789012345678901234567890.123n),
+            "string": ("a", "a,b", "x\"y", "a\nb", " a ", "true", "null"),
+            "date": (2026-01-02T15:04:05, 1970-01-01T00:00:00),
+        };
+        foreach hash<auto> i in (values.pairIterator()) {
+            foreach string type in ((i.key, "*" + i.key)) {
+                hash<auto> opts = {"fields": {"a": "int", "v": type, "z": "int"}}
+                    + (i.key == "date" ? {"date_format": "YYYY-MM-DD HH:mm:SS"} : NOTHING);
+                foreach auto v in (type[0] == "*" ? i.value + NOTHING : i.value) {
+                    CsvStringWriter w(opts + {"write_headers": False});
+                    w.writeLine({"a": 1, "v": v, "z": 2});
+                    CsvDataIterator it(w.getContent(), opts);
+                    assertTrue(it.next());
+                    assertEq({"a": 1, "v": v, "z": 2}, it.getValue(), sprintf("%s %y", type, v));
+                }
+            }
+        }
+    }
+
+    private defaultDateFormatTest() {
+        hash<string, date> values = {
+            "02/01/2026 00:00:00": 2026-01-02,
+            "02/01/2026 03:04:05": 2026-01-02T03:04:05,
+            "02/01/2026 12:00:00": 2026-01-02T12:00:00,
+            "02/01/2026 15:04:05": 2026-01-02T15:04:05,
+            "02/01/2026 23:59:59": 2026-01-02T23:59:59,
+        };
+        foreach hash<auto> i in (values.pairIterator()) {
+            foreach string type in ("date", "*date") {
+                assertEq("1," + i.key + ",2\n", write(type, i.value), type);
+                # and read with the same format
+                check(i.value, i.key, type, {"date_format": "DD/MM/YYYY HH:mm:SS"});
+            }
+            # without field types
+            CsvStringWriter w({"write_headers": False});
+            w.writeLine((1, i.value));
+            assertEq("1," + i.key + "\n", w.getContent());
+            # the data provider
+            StringOutputStream out();
+            CsvWriteDataProvider prov({"stream": out, "write_headers": False, "fields": {"v": "date"}});
+            prov.createRecord({"v": i.value});
+            prov.finishCreate();
+            assertEq(i.key + "\n", out.getData());
+        }
+        # a given format is used as it is
+        assertEq("1,02.01.2026 03:04 PM,2\n", write("date", 2026-01-02T15:04:05,
+            {"date_format": "DD.MM.YYYY hh:mm P"}));
+    }
+}

@@ -383,6 +383,8 @@ public:
     };
 
     //! Releases the references of a registration; must be called without the locks of the operation
+    /** @param xsink receives the exceptions of destructors; if nullptr, they are reported as unhandled
+    */
     DLLLOCAL static void releaseRegistration(StreamQueueInfo& info, ExceptionSink* xsink);
 
     //! Owns the references of a new registration until it is queued, also if a C++ exception is thrown (qore#9678)
@@ -537,7 +539,8 @@ public:
         @param info the registration
         @param reason the reason for the error of a request body that is not complete
 
-        The data of a WebSocket stream is delivered on the I/O thread only
+        The data of a WebSocket stream is decoded first; on another thread than the I/O thread, the control frames in it
+        are not answered.  The caller holds op_lock, or nothing else has the operation
     */
     DLLLOCAL void endStream(int32_t stream_id, StreamQueueInfo& info, const char* reason);
 

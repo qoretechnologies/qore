@@ -1,0 +1,225 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    The length of the initialization vector that each cipher of the OpenSSL library requires: a shorter one is refused,
+    and the excess bytes of a longer one are ignored
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+
+%exec-class CipherIvLengthsTest
+
+class CipherIvLengthsTest inherits QUnit::Test {
+    private {
+        #! the sizes of the initialization vectors given
+        const Sizes = (0, 1, 3, 4, 7, 8, 12, 15, 16, 17, 32);
+
+        #! data whose size suits every cipher, also key wrapping and ECB
+        const DataSize = 64;
+
+        #! block ciphers with blocks of 16 and of 8 bytes, which is the size of the vector in the chained modes
+        const Block16 = "^(aes|aria|camellia|seed|sm4)";
+        const Block8 = "^(3?des|bf|blowfish|cast5|idea|rc2|rc5)";
+    }
+
+    constructor() : Test("CipherIvLengths", "1.0", \ARGV) {
+        addTestCase("the length of each cipher", \lengthTest());
+        addTestCase("each size with each cipher", \sizeTest());
+        addTestCase("the default value", \defaultTest());
+        addTestCase("streams", \streamTest());
+        addTestCase("XTS", \xtsTest());
+        set_return_value(main());
+    }
+
+    #! Returns the ciphers without authentication
+    private hash<string, hash<auto>> getCiphers() {
+        hash<string, hash<auto>> rv = map {$1.key: $1.value}, get_crypto_info().pairIterator(),
+            # those combined with an HMAC are for TLS records only (see authenticated-encryption.qtest)
+            !$1.value.aead && $1.key !~ /-hmac-/;
+        # the ciphers of the default provider of OpenSSL 3.0
+        assertGt(50, rv.size());
+        return rv;
+    }
+
+    #! Returns the length for a cipher from its mode and its name
+    /** An exception for a cipher that OpenSSL adds: its length must be looked up in its documentation
+    */
+    private static int getLength(string alg, hash<auto> info) {
+        switch (info.type) {
+            case "XTS":
+                return 16;
+            case "WRAP":
+                # RFC 3394, RFC 5649, and RFC 3217, where the vector is a part of the result
+                return alg =~ /des/ ? -1 : (alg =~ /pad/ ? 4 : 8);
+            case "ECB":
+                return -1;
+            case "STREAM":
+                if (alg =~ /^chacha20/) {
+                    return 16;
+                }
+                if (alg =~ /^(rc4|null)/) {
+                    return -1;
+                }
+                break;
+            case "CBC":
+            case "CFB":
+            case "OFB":
+            case "CTR":
+                if (regex(alg, Block16)) {
+                    return 16;
+                }
+                if (regex(alg, Block8)) {
+                    return 8;
+                }
+                break;
+        }
+        throw "UNKNOWN-CIPHER", sprintf("%s: %y", alg, info);
+    }
+
+    private lengthTest() {
+        hash<string, int> modes;
+        # all ciphers that are missing in getLength()
+        list<string> unknown = ();
+        foreach hash<auto> i in (getCiphers().pairIterator()) {
+            try {
+                getLength(i.key, i.value);
+            } catch (hash<ExceptionInfo> ex) {
+                push unknown, ex.desc;
+            }
+        }
+        assertEq((), unknown);
+        foreach hash<auto> i in (getCiphers().pairIterator()) {
+            assertEq(getLength(i.key, i.value), i.value.iv_len, i.key);
+            assertEq(i.value.iv_len, get_cipher_info(i.key).iv_len, i.key);
+            assertEq(i.value.iv_len, CipherMap{i.key}.iv_len, i.key);
+            string mode = i.value.cts ? "CTS" : i.value.type;
+            modes{mode} = (modes{mode} ?? 0) + 1;
+        }
+        foreach string mode in (("CBC", "CTR", "CTS", "ECB", "WRAP", "XTS")) {
+            assertGt(0, modes{mode} ?? 0, mode);
+        }
+        # a nonce of different lengths, or none (SIV)
+        foreach string alg in (("aes-256-gcm", "aes-256-ccm", "aes-256-ocb", "aes-256-siv", "chacha20-poly1305")) {
+            assertEq(-1, get_cipher_info(alg).iv_len, alg);
+        }
+    }
+
+    private sizeTest() {
+        binary plain = get_random_bytes(DataSize);
+        foreach hash<auto> i in (getCiphers().pairIterator()) {
+            string alg = i.key;
+            int required = i.value.iv_len;
+            binary key = get_random_bytes(i.value.key_len);
+            binary vector = get_random_bytes(32);
+            # Triple DES key wrapping adds random data: the same call gives different results
+            bool random = i.value.type == "WRAP" && required == -1;
+
+            *binary expected;
+            if (required == -1) {
+                expected = encrypt(alg, plain, key);
+            } else {
+                expected = encrypt(alg, plain, key, vector.substr(0, required));
+                # the last byte required is used
+                binary other = vector.substr(0, required - 1)
+                    + (vector.substr(required - 1, 1) == <00> ? <01> : <00>);
+                assertFalse(expected == encrypt(alg, plain, key, other), alg);
+            }
+
+            foreach int size in (Sizes) {
+                binary iv = size ? vector.substr(0, size) : binary();
+                string label = sprintf("%s with %d bytes", alg, size);
+                if (size < required) {
+                    string error = sprintf("size %d; %d bytes are required", size, required);
+                    assertThrows("ENCRYPT-ERROR", error, \encrypt(), (alg, plain, key, iv), label);
+                    assertThrows("DECRYPT-ERROR", error, \decrypt_to_binary(), (alg, expected, key, iv), label);
+                    assertThrows("DECRYPT-ERROR", error, \decrypt_to_string(), (alg, expected, key, iv), label);
+                    continue;
+                }
+                binary encrypted = encrypt(alg, plain, key, iv);
+                if (!random) {
+                    # neither what follows the bytes required nor a vector that the cipher does not have counts
+                    assertTrue(expected == encrypted, label);
+                }
+                assertTrue(plain == decrypt_to_binary(alg, encrypted, key, iv), label);
+            }
+
+            # a vector as a string
+            if (required > 0) {
+                string error = sprintf("size %d; %d bytes are required", required - 1, required);
+                assertThrows("ENCRYPT-ERROR", error, \encrypt(), (alg, plain, key, strmul("v", required - 1)), alg);
+                assertThrows("ENCRYPT-ERROR", "size 0; ", \encrypt(), (alg, plain, key, ""), alg);
+                assertTrue(encrypt(alg, plain, key, binary(strmul("v", required)))
+                    == encrypt(alg, plain, key, strmul("v", required)), alg);
+            }
+        }
+    }
+
+    private defaultTest() {
+        binary plain = get_random_bytes(DataSize);
+        int refused = 0;
+        foreach hash<auto> i in (getCiphers().pairIterator()) {
+            binary key = get_random_bytes(i.value.key_len);
+            if (i.value.iv_len > DefaultIV.size()) {
+                assertThrows("ENCRYPT-ERROR", "size 8; 16 bytes are required", \encrypt(), (i.key, plain, key), i.key);
+                assertThrows("DECRYPT-ERROR", "size 8; 16 bytes are required", \decrypt_to_binary(),
+                    (i.key, plain, key), i.key);
+                # the constant with 16 bytes
+                assertTrue(plain == decrypt_to_binary(i.key, encrypt(i.key, plain, key, DefaultIV16), key, DefaultIV16),
+                    i.key);
+                ++refused;
+                continue;
+            }
+            assertTrue(plain == decrypt_to_binary(i.key, encrypt(i.key, plain, key), key, DefaultIV), i.key);
+        }
+        assertGt(10, refused);
+    }
+
+    private streamTest() {
+        int streams = 0;
+        foreach hash<auto> i in (getCiphers().pairIterator()) {
+            int required = i.value.iv_len;
+            if (required == -1) {
+                continue;
+            }
+            binary key = get_random_bytes(i.value.key_len);
+            binary iv = get_random_bytes(required - 1);
+            # a cipher that needs all data at once is refused whatever the vector is
+            bool one_call = i.value.cts || i.value.type == "XTS" || i.value.type == "WRAP";
+            string error = one_call
+                ? "needs all data at once"
+                : sprintf("size %d; %d bytes are required", required - 1, required);
+            assertThrows("ENCRYPT-ERROR", error, \get_encryptor(), (i.key, key, iv), i.key);
+            assertThrows("DECRYPT-ERROR", error, \get_decryptor(), (i.key, key, iv), i.key);
+            if (!one_call) {
+                ++streams;
+            }
+        }
+        assertGt(20, streams);
+    }
+
+    private xtsTest() {
+        # IEEE 1619-2007 vector 2
+        binary data = parse_hex_string(strmul("44", 32));
+        binary key = <1111111111111111111111111111111122222222222222222222222222222222>;
+        binary iv = <33333333330000000000000000000000>;
+        binary encrypted = <c454185e6a16936e39334038acef838bfb186fff7480adc4289382ecd6d394f0>;
+        assertEq(encrypted, encrypt("aes-128-xts", data, key, iv));
+        assertEq(data, decrypt_to_binary("aes-128-xts", encrypted, key, iv));
+        # the beginning of the vector, which is followed by zeros in the standard
+        foreach int size in ((5, 8, 15)) {
+            assertThrows("ENCRYPT-ERROR", "aes-128-xts.*size " + size + "; 16 bytes are required", \encrypt(),
+                ("aes-128-xts", data, key, iv.substr(0, size)));
+            assertThrows("DECRYPT-ERROR", "aes-128-xts.*size " + size + "; 16 bytes are required",
+                \decrypt_to_binary(), ("aes-128-xts", encrypted, key, iv.substr(0, size)));
+        }
+        # one binary value is a sector or another unit with its number: each number gives another result
+        assertFalse(encrypt("aes-128-xts", data, key, <00000000000000000000000000000000>)
+            == encrypt("aes-128-xts", data, key, <01000000000000000000000000000000>));
+    }
+}

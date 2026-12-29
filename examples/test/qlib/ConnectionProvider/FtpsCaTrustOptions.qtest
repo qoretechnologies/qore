@@ -16,8 +16,10 @@
 %requires FsUtil
 %requires ConnectionProvider
 %requires FileLocationHandler
+%requires FtpClientDataProvider >= 2.4
 %requires FtpClientIo
 %requires FtpPoller
+%requires UrlDownloader >= 1.8
 %requires ../../TestConnectionCount.qm
 %requires ../../CaTrustOptionsFixture.qm
 %requires ../../ServiceTlsTestPki.qm
@@ -40,7 +42,8 @@ class FtpsCaTestPoller inherits FtpPoller::FtpPoller {
     }
 }
 
-#! The CA certificates of FTPS clients, connections, file locations and pollers (qore#10227)
+#! The CA certificates of FTPS clients, connections, file locations and pollers (qore#10227), and of the data provider
+#! and downloads (qore#10268)
 class FtpsCaTrustOptionsTest inherits QUnit::Test {
     private {
         *CaTrustOptionsFixture::CaTrustPkis pkis;
@@ -85,6 +88,11 @@ class FtpsCaTrustOptionsTest inherits QUnit::Test {
         addTestCase("conn locations", \connLocations());
         addTestCase("poller", \poller());
         addTestCase("poller of a connection", \connectionPoller());
+        addTestCase("data provider", \dataProvider());
+        addTestCase("downloads", \downloads());
+        addTestCase("downloads: verification", \downloadVerification());
+        addTestCase("downloads: refused options", \downloadRefusedOptions());
+        addTestCase("downloads: code that a downloader was lent to", \downloadLent());
         set_return_value(main());
     }
 
@@ -685,6 +693,11 @@ class FtpsCaTrustOptionsTest inherits QUnit::Test {
                 opts + {"ssl_trust_store": getStore(pkis.other.ca_pem)});
             delete dp;
         }
+        # nor is it used if the connection has none
+        assertRefused(sub () {
+            getConnection("good").getDataProvider("ftppoller",
+                opts + {"ssl_trust_store": getStore(pkis.good.ca_pem)});
+        }, "a trust store of the caller for a connection without certificates");
         # an invalid file is an error of the connection's option
         assertThrows("CONNECTION-OPTION-ERROR", "ssl_ca_file", sub () {
             getConnection("good", {"ssl_ca_file": "file://" + pkis.junk_file}).getDataProvider("ftppoller", opts);
@@ -715,5 +728,197 @@ class FtpsCaTrustOptionsTest inherits QUnit::Test {
         assertFalse(action.options.hasKey("ssl_ca_file"));
         assertFalse(action.options.hasKey("ssl_ca_cert_data"));
         assertTrue(action.options.hasKey("mask"));
+    }
+
+    #! Returns the content of the test's file from a server, read with the data provider
+    private string readWithProvider(string server, *hash<auto> opts) {
+        AbstractDataProvider dp = (new FtpClientDataProvider({"url": getUrl(server), "timeout": 20000} + opts))
+            .getChildProviderEx("get-file");
+        return dp.doRequest({"path": FileName, "text": True}).data;
+    }
+
+    #! The constructor options of the data provider and of its children
+    dataProvider() {
+        foreach hash<auto> i in (getGoodOptions().pairIterator()) {
+            assertEq(FileContent, readWithProvider("good", i.value), i.key);
+            assertRefused(sub () { readWithProvider("wrong_host", i.value); }, "another host: " + i.key);
+            # "both" trusts the CA of these data connections too
+            if (i.key != "both") {
+                assertRefused(sub () { readWithProvider("other_data", i.value); }, "data connection: " + i.key);
+            }
+        }
+        foreach hash<auto> i in (getBadOptions().pairIterator()) {
+            assertRefused(sub () { readWithProvider("good", i.value); }, i.key);
+            assertEq(FileContent, readWithProvider("good", i.value + {"ssl_verify_cert": False}),
+                "not verified: " + i.key);
+        }
+
+        # without a setting, the process-wide mode applies; the certificates and the setting turn verification on
+        {
+            TlsVerifyMode mode = get_global_tls_verify_mode();
+            on_exit set_global_tls_verify_mode(mode);
+            set_global_tls_verify_mode(TlsVerifyMode::Tolerant);
+            assertEq(FileContent, readWithProvider("good"));
+            assertRefused(sub () { readWithProvider("good", {"ssl_verify_cert": True}); }, "ssl_verify_cert");
+            assertRefused(sub () { readWithProvider("good", {"ssl_ca_file": pkis.other.ca_file}); }, "ssl_ca_file");
+        }
+
+        # each child takes the options itself
+        hash<auto> opts = {"url": getUrl("good"), "ssl_ca_file": pkis.good_file};
+        string path = FileName;
+        assertEq(FileContent, (new FtpClientGetFileDataProvider(opts)).doRequest({"path": path, "text": True}).data);
+        assertEq(FileContent.size(), (new FtpClientStatDataProvider(opts)).doRequest({"path": path}).size);
+        assertRefused(sub () {
+            (new FtpClientStatDataProvider(opts + {"ssl_ca_file": pkis.other.ca_file})).doRequest({"path": path});
+        }, "child");
+        # the factory of the module
+        AbstractDataProvider dp = DataProvider::getFactoryObject("ftpclient", opts).getChildProviderEx("stat");
+        assertEq(FileContent.size(), dp.doRequest({"path": path}).size);
+
+        # invalid options
+        foreach hash<auto> i in ({"ssl_ca_file": pkis.junk_file, "ssl_ca_cert_data": "junk"}.pairIterator()) {
+            string err = try_call(sub () { new FtpClientDataProvider({"url": opts.url, i.key: i.value}); });
+            assertRegex("^CONSTRUCTOR-ERROR: .*" + i.key, err);
+            assertEq(-1, err.find(pkis.junk_file), i.key);
+        }
+        string err = try_call(sub () { readWithProvider("good", {"ssl_ca_file": pkis.dir + "/no-such-file"}); });
+        assertRegex("ssl_ca_file", err);
+        assertEq(-1, err.find("no-such-file"));
+
+        # code that may not read files cannot have the module read one for it, but can give the certificates
+        Program p(PO_NEW_STYLE | PO_NO_FILESYSTEM);
+        p.loadModule("FtpClientDataProvider");
+        p.parse("string sub get(hash<auto> opts, string path) { return (new FtpClientGetFileDataProvider(opts))"
+            ".doRequest({'path': path, 'text': True}).data; }", "restricted");
+        err = try_call(sub () { p.callFunction("get", opts, path); });
+        assertRegex("^PERMISSION-DENIED: ", err);
+        assertEq(-1, err.find(pkis.good_file));
+        assertEq(FileContent, p.callFunction("get", opts - "ssl_ca_file" + {"ssl_ca_cert_data": pkis.good.ca_pem},
+            path));
+    }
+
+    #! Returns the content of the test's file from a server, downloaded with UrlDownloader
+    private string download(string server, *hash<auto> opts) {
+        hash<UrlDownloadOptions> dopts = <UrlDownloadOptions>{"output": "-", "env_proxy": False};
+        dopts += opts;
+        return FtpsCaTrustOptionsTest::downloadText(new UrlDownloader(dopts), getLocation(server));
+    }
+
+    #! Downloads a text
+    private static string downloadText(UrlDownloader dl, string url) {
+        BinaryOutputStream os();
+        dl.download(url, NOTHING, os);
+        return os.getData().toString();
+    }
+
+    private assertDownloadRefused(code c, string label) {
+        assertRegex("^DOWNLOAD-TLS-ERROR: .*certificate", try_call(c), label);
+    }
+
+    downloads() {
+        string ca_dir = pkis.dir + "/ca-dir";
+        mkdir(ca_dir, 0700);
+        pkis.write(ca_dir + "/ca.pem", pkis.good.ca_pem);
+        string other_dir = pkis.dir + "/other-ca-dir";
+        mkdir(other_dir, 0700);
+        pkis.write(other_dir + "/ca.pem", pkis.other.ca_pem);
+
+        foreach hash<auto> i in ({
+            "ca_file": pkis.good_file,
+            "ca_path": ca_dir,
+            "ssl_ca_file": pkis.good_file,
+            "ssl_ca_path": ca_dir,
+            "ssl_trust_store": getStore(pkis.good.ca_pem),
+        }.pairIterator()) {
+            hash<auto> opts = {i.key: i.value};
+            assertEq(FileContent, download("good", opts), i.key);
+            assertDownloadRefused(sub () { download("other_ca", opts); }, "another CA: " + i.key);
+            assertDownloadRefused(sub () { download("wrong_host", opts); }, "another host: " + i.key);
+            assertDownloadRefused(sub () { download("other_data", opts); }, "data connection: " + i.key);
+        }
+        foreach hash<auto> i in ({
+            "ca_file": pkis.other.ca_file,
+            "ca_path": other_dir,
+            "ssl_ca_file": pkis.other.ca_file,
+            "ssl_ca_path": other_dir,
+            "ssl_trust_store": getStore(pkis.other.ca_pem),
+        }.pairIterator()) {
+            assertDownloadRefused(sub () { download("good", {i.key: i.value}); }, i.key);
+        }
+        # the test CA is not trusted by default
+        assertDownloadRefused(sub () { download("good"); }, "no option");
+    }
+
+    downloadVerification() {
+        # without verification, the certificates are not read
+        foreach hash<auto> opts in ({"verify": False}, {"accept_all_certs": True}, {"ssl_verify_cert": False},
+                {"ssl_verify_mode": SSL_VERIFY_NONE}, {"verify": False, "ca_file": pkis.other.ca_file},
+                {"accept_all_certs": True, "ssl_verify_cert": True},
+                {"verify": False, "ca_file": pkis.dir + "/no-such-file"}) {
+            assertEq(FileContent, download("good", opts), sprintf("%y", keys opts));
+        }
+        # the standard options replace the verify option
+        foreach hash<auto> opts in ({"verify": False, "ssl_verify_cert": True},
+                {"verify": False, "ssl_verify_mode": SSL_VERIFY_PEER}) {
+            assertDownloadRefused(sub () { download("good", opts); }, sprintf("%y", opts));
+            assertEq(FileContent, download("good", opts + {"ca_file": pkis.good_file}), sprintf("%y", opts));
+        }
+        # the options replace the process-wide mode, as for HTTPS
+        TlsVerifyMode mode = get_global_tls_verify_mode();
+        on_exit set_global_tls_verify_mode(mode);
+        set_global_tls_verify_mode(TlsVerifyMode::Tolerant);
+        assertDownloadRefused(sub () { download("good"); }, "process-wide mode");
+        assertEq(FileContent, download("good", {"verify": False}));
+    }
+
+    downloadRefusedOptions() {
+        string err = try_call(sub () {
+            download("good", {"ssl_pinned_cert": pkis.good.localhost_cert, "ca_file": pkis.good_file});
+        });
+        assertRegex("^DOWNLOAD-ERROR: .*ssl_pinned_cert", err);
+
+        hash<auto> store = {"ssl_trust_store": getStore(pkis.good.ca_pem)};
+        foreach hash<auto> opts in ({"ca_file": pkis.good_file, "ca_path": pkis.dir},
+                {"ca_file": pkis.good_file} + store, {"ssl_ca_path": pkis.dir} + store,
+                {"ca_file": pkis.good_file, "ssl_ca_path": pkis.dir}) {
+            assertRegex("^DOWNLOAD-ERROR: .*more than one", try_call(sub () { download("good", opts); }),
+                sprintf("%y", keys opts));
+        }
+
+        foreach hash<auto> opts in ({"ca_file": pkis.dir + "/no-such-file"}, {"ca_file": pkis.junk_file},
+                {"ca_path": pkis.dir + "/no-such-dir"}) {
+            assertRegex("^DOWNLOAD-ERROR: [^ ]*: cannot read the CA certificates: SSLTRUSTSTORE-ERROR",
+                try_call(sub () { download("good", opts); }), sprintf("%y", opts));
+        }
+    }
+
+    #! The file-system policy of the caller applies, and the error does not name the owner's file
+    downloadLent() {
+        UrlDownloader dl(<UrlDownloadOptions>{"output": "-", "env_proxy": False, "ca_file": pkis.good_file});
+        string url = getLocation("good");
+        foreach bool allowed in (True, False) {
+            Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+            SandboxManager sm();
+            sm.setNetworkDefaultPolicy(True);
+            sm.setNetworkBindDefaultPolicy(True);
+            sm.setFilesystemDefaultPolicy(allowed);
+            sm.setUncontrolledApiPolicy(True);
+            p.setSandboxManager(sm);
+            string rv = SandboxManager::callGoverned(string sub () {
+                try {
+                    return FtpsCaTrustOptionsTest::downloadText(dl, url);
+                } catch (hash<ExceptionInfo> ex) {
+                    return ex.err + ": " + ex.desc;
+                }
+            }, p);
+            if (allowed) {
+                assertEq(FileContent, rv);
+            } else {
+                assertRegex("^DOWNLOAD-ERROR: .*the owner of the downloader", rv);
+                assertEq(-1, rv.find(pkis.good_file));
+            }
+        }
+        # the owner can still use it
+        assertEq(FileContent, FtpsCaTrustOptionsTest::downloadText(dl, url));
     }
 }

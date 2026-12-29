@@ -1,0 +1,78 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+/** The max_response_body_size option of sftp:// locations with an ssh2 module that supports it (qore#10295)
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FileLocationHandler
+%requires ./fake-sftp-limit/ssh2.qm
+
+%exec-class SftpLocationMaxResponseBodySizeTest
+
+class SftpLocationMaxResponseBodySizeTest inherits QUnit::Test {
+    private {
+        const Url = "sftp://user@127.0.0.1/dir/file.txt";
+    }
+
+    constructor() : QUnit::Test("SftpLocationMaxResponseBodySize", "1.0") {
+        addTestCase("reads into memory", \memoryTest());
+        addTestCase("invalid values", \invalidTest());
+        addTestCase("streams", \streamTest());
+        set_return_value(main());
+    }
+
+    #! Returns the content of the location, read in the given way
+    private static string read(string how, string location) {
+        switch (how) {
+            case "text": return FileLocationHandler::getTextFileFromLocation(location);
+            case "binary": return FileLocationHandler::getBinaryFileFromLocation(location).toString();
+        }
+        AbstractPollOperation op = FileLocationHandler::getIoPollerForLocation(location);
+        while (op.continuePoll()) {
+        }
+        return op.getOutput().toString();
+    }
+
+    memoryTest() {
+        foreach string how in ("text", "binary", "poller") {
+            FakeSftpServer::limits = ();
+            foreach string opts in ("", "{max_response_body_size=0}", "{max_response_body_size=10}") {
+                assertEq(FakeSftpServer::Content, SftpLocationMaxResponseBodySizeTest::read(how, Url + opts),
+                    how + opts);
+            }
+            # nothing is set without the option
+            assertEq((0, 10), FakeSftpServer::limits, how);
+            assertThrows("SFTPCLIENT-RESPONSE-BODY-TOO-LARGE", "9 bytes", \SftpLocationMaxResponseBodySizeTest::read(),
+                (how, Url + "{max_response_body_size=9}"), how);
+        }
+        # the option as a value of a call
+        AbstractFileLocationHandler h = FileLocationHandler::getHandler("sftp");
+        foreach auto value in ((9, "9")) {
+            assertThrows("SFTPCLIENT-RESPONSE-BODY-TOO-LARGE", "9 bytes", \h.getTextFile(),
+                ("sftp", "user@127.0.0.1/dir/file.txt", {"max_response_body_size": value}), sprintf("%y", value));
+        }
+    }
+
+    invalidTest() {
+        foreach string value in ("x", "010", "1.5") {
+            assertThrows("LOCATION-ERROR", "max_response_body_size", \FileLocationHandler::getTextFileFromLocation(),
+                Url + sprintf("{max_response_body_size=%s}", value), value);
+        }
+        assertThrows("SFTPCLIENT-OPTION-ERROR", "negative", \FileLocationHandler::getTextFileFromLocation(),
+            Url + "{max_response_body_size=-1}");
+        # it is an option of reads only
+        assertThrows("LOCATION-ERROR", "max_response_body_size", \FileLocationHandler::writeFileToLocation(),
+            (Url + "{max_response_body_size=1}", "data"));
+    }
+
+    #! The limit does not apply to a stream
+    streamTest() {
+        InputStream is = FileLocationHandler::getBinaryStreamFromLocation(Url + "{max_response_body_size=1}");
+        assertEq(binary(FakeSftpServer::Content), is.read(100));
+    }
+}

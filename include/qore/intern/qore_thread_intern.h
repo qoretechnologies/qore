@@ -6608,6 +6608,12 @@ DLLLOCAL void qore_dbg_module_cleanup_drain_point(int point);
 */
 DLLLOCAL bool qore_module_cleanup_delegation();
 
+//! Returns true if \a pgm is the Program of a module and the module cleanup has closed these Programs
+/** See qore_close_module_programs(): another thread is refused entry into the Program from then on, unless it runs work
+    that the cleanup handed over
+*/
+DLLLOCAL bool qore_module_program_closed(const QoreProgram* pgm);
+
 //! Returns the number of times that the calling thread was refused entry into the Program of a module because the
 //! module cleanup had closed the Programs of the modules to it (see qore_close_module_programs(); qore#6685)
 /** A callback whose only failure is a new refusal was refused entry into a module's Program, at any depth (its own

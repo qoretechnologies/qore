@@ -207,10 +207,78 @@ class MaskDiagnosticUrlTest inherits QUnit::Test {
         # more than one encoded "@"
         assertEq("https://example.com/r/https%3A%2F%2F<masked>%40b/%40c",
             mask_diagnostic_url("https://example.com/r/https%3A%2F%2Fa%3AV%40SECRET%40b/%40c"));
+        # an encoded "?" or "#" in the password; an encoded query with an "@" is masked with it, without one it stays
+        assertEq("https://example.com/r/https%3A%2F%2F<masked>%40b/x",
+            mask_diagnostic_url("https://example.com/r/https%3A%2F%2Fa%3AV%3FSECRET%40b/x"));
+        assertEq("https://example.com/r/https%3A%2F%2F<masked>%40b%23x",
+            mask_diagnostic_url("https://example.com/r/https%3A%2F%2Fa%3AV%23SECRET%40b%23x"));
+        assertEq("https://example.com/r/https%3A%2F%2F<masked>%40c",
+            mask_diagnostic_url("https://example.com/r/https%3A%2F%2Fb%2Fx%3Fmail%3Da%40c"));
+        assertEq("https://example.com/r/https%3A%2F%2Fb%2Fx%3Fk%3Dv",
+            mask_diagnostic_url("https://example.com/r/https%3A%2F%2Fb%2Fx%3Fk%3Dv"));
+        # a line feed in the password
+        assertEq("https://example.com/r/https%3A%2F%2F<masked>%40b/x",
+            mask_diagnostic_url("https://example.com/r/https%3A%2F%2Fa%3AV\nSECRET%40b/x"));
+        # a URL that is encoded more than once
+        assertEq("https://example.com/r/https%253A%252F%252F<masked>%2540b%252Fx",
+            mask_diagnostic_url("https://example.com/r/https%253A%252F%252Fa%253AV%252FSECRET%2540b%252Fx"));
+        assertEq("https://example.com/r/https%25253a%25252f%25252f<masked>%252540b",
+            mask_diagnostic_url("https://example.com/r/https%25253a%25252f%25252fTOKEN%252540b"));
+        assertEq("https://example.com/r/https%253A%252F%252Fb%252Fx",
+            mask_diagnostic_url("https://example.com/r/https%253A%252F%252Fb%252Fx"));
+        # a URL with only a part of its "://" encoded; a second pass changes nothing
+        hash<string, string> partly = {
+            "https://example.com/r/https%3A//a%3ASECRET%40b/x": "https://example.com/r/https%3A//<masked>%40b/x",
+            "https://example.com/r/https:%2F%2Fa:SECRET%40b/x": "https://example.com/r/https:%2F%2F<masked>%40b/x",
+            "https://example.com/r/https:/%2Fa:SECRET%40b/x": "https://example.com/r/https:/%2F<masked>%40b/x",
+            "https://example.com/r/https:%2F/a:SECRET%40b/x": "https://example.com/r/https:%2F/<masked>%40b/x",
+            "https://example.com/r/https%3A/%2FTOKEN%40b/x": "https://example.com/r/https%3A/%2F<masked>%40b/x",
+            "https://example.com/r/https%253A//a%253ASECRET%2540b/x":
+                "https://example.com/r/https%253A//<masked>%2540b/x",
+            "https://example.com/r/https%3A//a%3ASECRET;V%40b/x": "https://example.com/r/https%3A//<masked>",
+            # an "@" that is not encoded
+            "https://example.com/r/https%3A%2F%2Fa%3ASECRET@b/x": "https://example.com/r/https%3A%2F%2F<masked>@b/x",
+            "https://example.com/r/https%3A//a:SECRET@b/x": "<masked>",
+            # more than one such URL
+            "https://example.com/r/a%3A//b%3A//u%3ASECRET%40c": "https://example.com/r/a%3A//b%3A//<masked>%40c",
+            "https://example.com/r/a%3A//b%3A%2F/u%3ASECRET%40c": "https://example.com/r/a%3A//b%3A%2F/<masked>%40c",
+            "https://example.com/r/a%3A//u%3AV%40b%3A//w%3ASECRET%40c":
+                "https://example.com/r/a%3A//<masked>%40b%3A//<masked>%40c",
+            "https://example.com/r/https%3A%2F%2Fa@b%3ASECRET%40c/x":
+                "https://example.com/r/https%3A%2F%2F<masked>%40c/x",
+            "https://example.com/r/https%3A%2F%2Fa%3ASECRET;V@b/x": "https://example.com/r/https%3A%2F%2F<masked>",
+        };
+        foreach hash<auto> i in (partly.pairIterator()) {
+            assertEq(i.value, mask_diagnostic_url(i.key), i.key);
+            assertEq(i.value, mask_diagnostic_url(i.value), "again: " + i.key);
+        }
+        # ordinary paths stay as they are
+        map assertEq($1, mask_diagnostic_url($1), $1), ("https://example.com/a//b/x", "https://example.com/a//b%40c/x",
+            "https://example.com/r/https%3A//b/x", "https://example.com/r/https:%2F%2Fb%2Fx",
+            "https://example.com/r/https%3A//b/x%40y");
+        # with a ";" or "&" before the encoded "@", the text after it can be a part of a parameter value
+        assertEq("https://example.com/r/https%3A%2F%2F<masked>",
+            mask_diagnostic_url("https://example.com/r/https%3A%2F%2Fb;key=V%40SECRET/x"));
+        assertEq("https://example.com/r/https%3A%2F%2F<masked>",
+            mask_diagnostic_url("https://example.com/r/https%3A%2F%2Fa%3ASECRET;V%40b&k=v"));
+        assertEq("https://example.com/r/https%3A%2F%2F<masked>%40b;k=<masked>",
+            mask_diagnostic_url("https://example.com/r/https%3A%2F%2Fa%3ASECRET%40b;k=v"));
         # a long text of encoded URLs without a login is handled in linear time
         string many = "https://example.com/r/" + strmul("a%3A%2F%2F", 16000) + "/x%40";
         assertEq(many, mask_diagnostic_url(many));
         many = "https://example.com/r/" + strmul("ab.", 16000) + "%3Fx%40";
+        assertEq(many, mask_diagnostic_url(many));
+        many = "/r/" + strmul("a%3A//", 24000) + "/x%40";
+        assertEq(many, mask_diagnostic_url(many));
+        many = "/r/" + strmul("a%3A//", 24000) + "u%3ASECRET%40c";
+        assertEq(-1, mask_diagnostic_url(many).find("SECRET"));
+        many = "/r/" + strmul("a:%2F%2F", 16000) + "/x%40";
+        assertEq(many, mask_diagnostic_url(many));
+        many = "/r/" + strmul("a%3A%2F%2F;", 16000) + "/x%40";
+        assertEq(-1, mask_diagnostic_url(many).find("x%40"));
+        many = "https://example.com/r/a%3A%2F%2F" + strmul("%25", 16000) + "/x%40";
+        assertEq(many, mask_diagnostic_url(many));
+        many = "https://example.com/r/a%3A%2F%2F%" + strmul("25", 24000) + "/x%40";
         assertEq(many, mask_diagnostic_url(many));
 
         # Malformed URL / host that can hold credentials / NUL / invalid UTF-8 -> "<masked>"

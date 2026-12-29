@@ -48,6 +48,12 @@ public class WooCommerceCustomersDataProvider inherits WooCommerceDataProviderBa
 
         #! Search options
         const SearchOptions = {
+            "id": <DataProviderOptionInfo>{
+                "display_name": "Customer ID",
+                "short_desc": "The customer ID",
+                "type": AbstractDataProviderType::get(IntType),
+                "desc": "The unique identifier of the customer to retrieve; other filters are not used with it",
+            },
             "email": <DataProviderOptionInfo>{
                 "display_name": "Email",
                 "short_desc": "Filter by email",
@@ -139,6 +145,9 @@ public class WooCommerceCustomersDataProvider inherits WooCommerceDataProviderBa
     #! Searches for customers
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond,
             *hash<auto> search_options) {
+        if (search_options.hasKey("id")) {
+            return getRecordById("customers", where_cond, search_options, recordType.getFields());
+        }
         hash<auto> params = {} + search_options;
         if (!params.per_page) {
             params.per_page = DefaultPageSize;

@@ -29,7 +29,8 @@ class BflWireHandler inherits AbstractHttpRequestHandler {
         data download = Png;
         hash<auto> download_headers = {"Content-Type": "image/png"};
         timeout delay = 0ms;
-        *Counter entered;
+        Queue progress();
+        Counter hold(1);
     }
     hash handleRequest(hash cx, hash hdr, *data body) {
         if (TestConnectionCount::foreignTcpRequest(cx)) {
@@ -53,8 +54,16 @@ class BflWireHandler inherits AbstractHttpRequestHandler {
                 make_json({"finetune_details": {"value": {"value": "ordinary"}, "name": "owned-lora"}}));
         }
         if (cx.raw_path =~ /^\/v1\/get_result\?/) {
-            { AutoLock lock(mutex); if (entered) { entered.dec(); entered = NOTHING; } }
-            if (delay) { usleep(int(delay) * 1000); }
+            if (cx.raw_path == "/v1/get_result?id=long-job" || cx.raw_path == "/v1/get_result?id=short-job") {
+                bool long_call = cx.raw_path == "/v1/get_result?id=long-job";
+                if (long_call) {
+                    progress.push("entered");
+                }
+                hold.waitForZero(120s);
+                return makeResponse({"Content-Type": "application/json"}, 200,
+                    make_json({"id": long_call ? "long-job" : "short-job", "status": "Ready",
+                        "result": {"sample": origin + "/asset"}}));
+            }
             auto response;
             { AutoLock lock(mutex);
                 response = exists result_override ? result_override : {"id": "wire-job", "status": statuses[min(poll_index++, statuses.size() - 1)],
@@ -399,7 +408,7 @@ class BflWireTest inherits QUnit::Test {
         }
     }
     private deadlineTest() {
-        on_exit { handler.delay = 0ms; handler.entered = NOTHING; handler.result_override = NOTHING; }
+        on_exit { handler.delay = 0ms; handler.result_override = NOTHING; }
         handler.result_override = {"id": "wire-job", "status": "Pending"};
         bool timed_out = False;
         try { client.waitForResult(job(), {"job_timeout": 30ms, "poll_interval": 5ms}); }
@@ -410,22 +419,28 @@ class BflWireTest inherits QUnit::Test {
             assertEq(job().polling_url, ex.arg.polling_url);
         }
         assertTrue(timed_out);
-        handler.result_override = {"id": "wire-job", "status": "Ready", "result": {"sample": endpoint + "/asset"}};
-        handler.delay = 150ms;
-        Counter entered(1);
-        Counter finished(1);
-        handler.entered = entered;
-        hash<auto> long_result;
+        # Only the long job signals entry. Its completion also wakes the test if setup failed.
+        on_exit {
+            if (handler.hold.getCount()) { handler.hold.dec(); }
+        }
         background sub () {
-            try { long_result = client.waitForResult(job(), {"job_timeout": 2s}); }
-            catch (hash<ExceptionInfo> ex) { long_result = {"error": ex.err}; }
-            finished.dec();
+            try {
+                handler.progress.push(client.waitForResult({"id": "long-job",
+                    "polling_url": endpoint + "/v1/get_result?id=long-job"}, {"job_timeout": 60s}));
+            } catch (hash<ExceptionInfo> ex) {
+                handler.progress.push({"error": ex.err});
+            }
         }();
-        entered.waitForZero();
-        assertThrows("BFL-JOB-TIMEOUT", sub () { client.waitForResult(job(), {"job_timeout": 20ms}); });
-        finished.waitForZero();
+        assertEq("entered", handler.progress.get(90s));
+        assertThrows("BFL-JOB-TIMEOUT", sub () {
+            client.waitForResult({"id": "short-job", "polling_url": endpoint + "/v1/get_result?id=short-job"},
+                {"job_timeout": 20ms});
+        });
+        handler.hold.dec();
+        hash<auto> long_result = handler.progress.get(90s);
         assertEq("Ready", long_result.status);
         assertEq(5000, client.getTimeout());
+        handler.delay = 150ms;
         assertThrows("BFL-DOWNLOAD-TIMEOUT", sub () {
             downloadMedia(endpoint + "/asset?signature=fixture-signed-secret", 20ms, 1000, endpoint);
         });

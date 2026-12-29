@@ -19,7 +19,7 @@ class MewsCatalogExamplesTest inherits QUnit::Test {
             DataProvider::DataProviderActionCatalog::getAppActionEx("Mews", "get-customers")
                 .options{"LastName"}.display_name);
         hash<string, list<string>> ranges = {
-            "get-order-items": ("ClosedUtc", "CreatedUtc", "UpdatedUtc", "ChargedUtc", "ConsumedUtc", "CanceledUtc"),
+            "get-order-items": ("ClosedUtc", "CreatedUtc", "UpdatedUtc", "ConsumedUtc", "CanceledUtc"),
             "get-payments": ("ClosedUtc", "CreatedUtc", "UpdatedUtc", "ChargedUtc", "SettlementUtc"),
         };
         int checked = 0;
@@ -40,6 +40,6 @@ class MewsCatalogExamplesTest inherits QUnit::Test {
                 checked += 2;
             }
         }
-        assertEq(22, checked, "both complete action date-option sets are covered");
+        assertEq(20, checked, "both complete action date-option sets are covered");
     }
 }

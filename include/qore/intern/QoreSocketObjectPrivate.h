@@ -38,6 +38,8 @@
 #include <utility>
 #include "qore/intern/QC_Socket.h"
 
+class SocketPollOperationBase;
+
 // an in-memory set of trusted CA certificates (include/qore/intern/QC_SSLTrustStore.h)
 class QoreSSLTrustStore;
 struct QoreTlsExporterArgs;
@@ -273,6 +275,27 @@ public:
         @since %Qore 3.0
     */
     DLLLOCAL int flushHttp2PendingDataForAsyncPoll(ExceptionSink* xsink);
+
+    //! Has the I/O thread of the socket make one step of a native poll operation, and waits for it
+    /** The continuePoll() of an operation whose steps use the session of the socket calls this first on every thread
+        that is not an I/O thread.  Such a step needs the I/O thread, which takes the operation's locks for its own
+        steps, for the renewal of the timeout and for an abort: a caller that waited for the I/O thread within its own
+        step, with these locks held, could wait for a thread that waits for it.
+
+        The caller must hold no lock that a step or the abort() of the operation takes.  On a worker that continues a
+        poll operation, which must not wait for the I/O thread, the step is refused before anything is changed.
+
+        @param polled_op the operation; its continuePoll() is called once on the I/O thread
+        @param closed returns true if the operation has ended; called on the current thread if the step was not made
+        @param cname the class name for exceptions
+        @param xsink for the exceptions of the step, which are raised as if the current thread had made it, or
+        SOCKET-SYNC-ON-IO-THREAD-ERROR (refused), SOCKET-CLOSED (canceled before it was made), or the exception of a
+        cancellation of the current thread
+
+        @return the poll information of the step; nullptr if it has none, or if the operation ended before the step
+    */
+    DLLLOCAL QoreHashNode* continuePollOnIoThread(SocketPollOperationBase* polled_op,
+            bool (*closed)(const SocketPollOperationBase* polled_op), const char* cname, ExceptionSink* xsink);
     //! Writes pending HTTP/2 session output once without blocking on any thread (qore#9816)
     DLLLOCAL int flushHttp2PendingDataNonBlocking(ExceptionSink* xsink);
 

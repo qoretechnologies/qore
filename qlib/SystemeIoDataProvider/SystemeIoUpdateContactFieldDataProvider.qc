@@ -64,7 +64,7 @@ public class SystemeIoUpdateContactFieldDataProvider inherits SystemeIoDataProvi
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
         auto slug = req.slug;
         hash<auto> body = req - "slug";
-        return doPatch("contact_fields/" + string(slug), body);
+        return doPatch("contact_fields/" + encode_url(string(slug), True), body);
     }
 
     #! Returns static provider info

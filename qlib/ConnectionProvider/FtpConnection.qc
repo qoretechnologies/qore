@@ -57,6 +57,12 @@ public namespace ConnectionProvider {
     connection's; neither can give \c ssl_ca_file at all, as it names a file of the system
     (<a href="https://github.com/qoretechnologies/qore/issues/10227">issue 10227</a>)
 
+    The \c max_response_body_size connection option sets the maximum size in bytes of a file or a directory listing
+    that the clients of get() and getAsync() receive into memory; larger data raise \c FTP-RESPONSE-BODY-TOO-LARGE.
+    0 or no value means no limit.  It also applies to the connection's \c "ftppoller" data provider and to its
+    \c conn:// file locations, whose options of the same name cannot set another limit.  Files that are written to a
+    stream or to a local file are not limited (<a href="https://github.com/qoretechnologies/qore/issues/10296">issue 10296</a>)
+
     The path of a \c conn:// file location of this connection cannot contain a \c "\@" character: the FTP location
     handler does not decode percent-encoding, so it could not be escaped, and it could be taken for the end of user
     information; such a location raises \c LOCATION-ERROR
@@ -81,9 +87,17 @@ public class FtpConnection inherits AbstractConnectionWithInfo {
                 "ftps": True,
                 "ftp": True,
             },
-            # the options that FtpClient takes (qore#9124, qore#9749), and those of the CA certificates (qore#10227)
+            # the options that FtpClient takes (qore#9124, qore#9749, qore#10296), and those of the CA certificates
+            # (qore#10227)
             "options": {
                 "disable_automatic_pings": HttpConnection::ConnectionScheme.options.disable_automatic_pings,
+                "max_response_body_size": <ConnectionOptionInfo>{
+                    "display_name": "Maximum response body size",
+                    "short_desc": "Sets the maximum size of a file or a listing received into memory",
+                    "type": "int",
+                    "desc": "The maximum size in bytes of a file or a directory listing that is received into memory; "
+                        "if the server sends more, the transfer fails; `0` or no value means no limit",
+                },
                 "ssl_ca_cert_data": HttpConnection::ConnectionScheme.options.ssl_ca_cert_data,
                 "ssl_ca_file": HttpConnection::ConnectionScheme.options.ssl_ca_file,
                 "ssl_verify_cert": HttpConnection::ConnectionScheme.options.ssl_verify_cert,
@@ -112,8 +126,8 @@ public class FtpConnection inherits AbstractConnectionWithInfo {
         */
         const hash<string, bool> LegacyIgnoredHttpOptions = map {$1: True},
             keys ((HttpConnection::ConnectionScheme.options - HttpConnection::NegotiateOptionNames
-                - HttpConnection::TrustOptionNames) - ("disable_automatic_pings", "ssl_verify_cert", "timeout",
-                    "username", "password"));
+                - HttpConnection::TrustOptionNames) - ("disable_automatic_pings", "max_response_body_size",
+                    "ssl_verify_cert", "timeout", "username", "password"));
 
         #! Data provider subtypes supported
         const hash<auto> DataProviderSubtypeMap = {
@@ -132,6 +146,7 @@ public class FtpConnection inherits AbstractConnectionWithInfo {
 
         #! The connection options that its file locations take, and that a location cannot change (qore#10227)
         const list<string> FileLocationOptions = (
+            "max_response_body_size",
             "ssl_ca_cert_data",
             "ssl_ca_file",
             "ssl_verify_cert",
@@ -271,8 +286,9 @@ public class FtpConnection inherits AbstractConnectionWithInfo {
         lent the connection (see AbstractConnection::checkCallerClientDomains(); qore#6954)
         @throw DATA-PROVIDER-ERROR this object does not support the data provider API or the given subtype is not
         valid; the \c "url", \c "username" or \c "password" constructor option names another server, directory or
-        login than the connection's; the \c "ssl_verify_cert" or \c "ssl_ca_cert_data" constructor option is not
-        the connection's; the \c "ssl_ca_file" constructor option is given
+        login than the connection's; the \c "ssl_verify_cert", \c "ssl_ca_cert_data" or
+        \c "max_response_body_size" constructor option is not the connection's; the \c "ssl_ca_file" constructor
+        option is given
         @throw CONNECTION-OPTION-ERROR the \c "ssl_verify_cert" constructor option is a string that is not a boolean
         value (see @ref connectionprovider_bool_options)
 
@@ -295,11 +311,12 @@ public class FtpConnection inherits AbstractConnectionWithInfo {
         # and is told so rather than having its option replaced, as the poller deletes or moves the files that it
         # finds (qore#7874)
         checkSubtypeTarget(subtype, constructor_options);
-        # the subtype takes the connection's TLS verification and CA certificates (qore#8744, qore#10227); the
+        # the subtype takes the connection's TLS verification and CA certificates (qore#8744, qore#10227), and its
+        # limit of the data received (qore#10296), which the options of the caller can only repeat; the
         # connection reads the certificates itself, as for its clients, so that code that may not read files can use
         # the subtype of a connection that it was lent
         hash<auto> opts = getSubtypeOptions(subtype_info{subtype},
-            constructor_options - SubtypeTargetOptions - "ssl_verify_cert"
+            constructor_options - SubtypeTargetOptions - ("ssl_verify_cert", "max_response_body_size")
                 - HttpConnection::ProtocolTrustOptionNames) + {"url": url};
         if (*SSLTrustStore store = getCaTrustStore(opts)) {
             opts.ssl_trust_store = store;
@@ -356,6 +373,15 @@ public class FtpConnection inherits AbstractConnectionWithInfo {
                     "of the connection; the %y option cannot set other ones; use a connection with that setting instead",
                     name, subtype, key);
             }
+        }
+
+        # the limit of the data received is the connection's (qore#10296): a caller can repeat it, but not set another
+        # one; no limit is the same as 0
+        auto mv = constructor_options.max_response_body_size;
+        if (exists mv && (mv.typeCode() != NT_INT || mv != (ropts.max_response_body_size ?? 0))) {
+            throw "DATA-PROVIDER-ERROR", sprintf("ftp connection %y: the %y data provider uses the "
+                "\"max_response_body_size\" option of the connection; an option of the data provider cannot set another "
+                "limit; use a connection with that setting instead", name, subtype);
         }
 
         auto v = constructor_options.url;
@@ -502,6 +528,9 @@ public class FtpConnection inherits AbstractConnectionWithInfo {
         if (exists opts.timeout) {
             fc.setTimeout(opts.timeout);
         }
+        if (exists opts.max_response_body_size) {
+            fc.setMaxResponseBodySize(opts.max_response_body_size);
+        }
         if (connect) {
             fc.connect();
             if (rtpath.val()) {
@@ -549,7 +578,8 @@ public class FtpConnection inherits AbstractConnectionWithInfo {
         # the CA certificates turn the verification on unless ssl_verify_cert is False (qore#10227)
         *SSLTrustStore store = AbstractConnection::getCaTrustStore(opts);
         return new FtpClientIo::FtpClientPollOperation(urlh.host, urlh.port ?? 21, secure, secure,
-            username, password, rtpath, opts.ssl_verify_cert ?? (store ? True : NOTHING), store);
+            username, password, rtpath, opts.ssl_verify_cert ?? (store ? True : NOTHING), store,
+            opts.max_response_body_size);
     }
 
     #! Returns an \c "ftp" or \c "ftps" scheme redirect for the given path
@@ -557,9 +587,9 @@ public class FtpConnection inherits AbstractConnectionWithInfo {
         @param write @ref True if the location will be written to
 
         @return a @ref FileLocationRedirect hash for the connection's FTP scheme; its \c fixed_opts names
-        \c ssl_verify_cert, \c ssl_ca_file and \c ssl_ca_cert_data, so that the options of a \c conn:// location cannot
-        set another TLS verification or other CA certificates than the connection's, and its \c secret_opts names
-        \c ssl_ca_file, which a location cannot give at all
+        \c max_response_body_size, \c ssl_verify_cert, \c ssl_ca_file and \c ssl_ca_cert_data, so that the options of a
+        \c conn:// location cannot set another limit, another TLS verification or other CA certificates than the
+        connection's, and its \c secret_opts names \c ssl_ca_file, which a location cannot give at all
 
         @throw LOCATION-ERROR empty path; path resolves outside the connection's base path; the path contains a
         \c "\@", which could be taken for the end of user information and change the target of the location (an FTP
@@ -597,13 +627,15 @@ public class FtpConnection inherits AbstractConnectionWithInfo {
             authority += sprintf(":%d", urlh.port);
         }
 
-        # the connection's TLS verification setting and CA certificates, only when set: without them, the process-wide
-        # TLS verification mode and CA certificates apply (qore#8744, qore#10227); a location option cannot set other
-        # ones, as for the ftppoller data provider
+        # the connection's TLS verification setting, CA certificates and limit of the data received, only when set:
+        # without them, the process-wide TLS verification mode and CA certificates apply (qore#8744, qore#10227), and
+        # there is no limit; a location option cannot set other ones, as for the ftppoller data provider; only a read
+        # has the limit (qore#10295)
         return <FileLocationRedirect>{
             "scheme": urlh.protocol.val() ? urlh.protocol : "ftp",
             "location": authority + file_path,
-            "opts": (map {$1: opts{$1}}, FileLocationOptions, exists opts{$1}) ?* NOTHING,
+            "opts": (map {$1: opts{$1}}, FileLocationOptions,
+                exists opts{$1} && !(write && $1 == "max_response_body_size")) ?* NOTHING,
             "fixed_opts": FileLocationOptions,
             "secret_opts": FileLocationSecretOptions,
         };

@@ -40,7 +40,7 @@
 %requires(reexport) ConnectionProvider >= 3.1
 
 module MailgunRestClient {
-    version = "1.1";
+    version = "1.2";
     desc = "User module for calling Mailgun REST API services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -84,6 +84,9 @@ printf("Domains: %Y\n", result.body);
     @endcode
 
     @section mailgunrestclientrelnotes Release Notes
+
+    @subsection mailgunrestclientv1_2 MailgunRestClient v1.2
+    - added the \c webhook_signing_key option for the key with which Mailgun signs the events that it sends
 
     @subsection mailgunrestclientv1_1 MailgunRestClient v1.1
     - clients that the connection creates for code it is lent to no longer expose the host's logger and update
@@ -132,9 +135,9 @@ public class MailgunRestClientBase {
     }
 
     #! returns options for @ref MailgunRestClient::MailgunRestClient::constructor()
-    /** The returned options keep the Mailgun-specific input options (\c apikey, \c api_region, \c api_domain),
-        which the REST client ignores, and derive the REST client options from them; this makes the method
-        idempotent, so a client can be recreated from its own processed options, as with
+    /** The returned options keep the Mailgun-specific input options (\c apikey, \c api_region, \c api_domain,
+        \c webhook_signing_key), which the REST client ignores, and derive the REST client options from them; this makes
+        the method idempotent, so a client can be recreated from its own processed options, as with
         @ref RestClient::RestClient::copyWithUrl() "copyWithUrl()"
 
         If the \c url option is given, it takes precedence over the URL derived from \c api_region
@@ -205,6 +208,7 @@ MailgunRestClient mailgun({"apikey": "your-api-key", "api_domain": "mg.example.c
         - \c api_region: the API region to use (US or EU, default: US); used to derive the URL if no \c url option
           is given
         - \c api_domain: the sending domain (required for most operations)
+        - \c webhook_signing_key: the key with which Mailgun signs the events that it sends; the client does not use it
 
         If the \c url option is given, it takes precedence over the URL derived from \c api_region; this can be
         used to send requests through a proxy or to a test server
@@ -226,6 +230,7 @@ MailgunRestClient mailgun({"apikey": "your-api-key", "api_domain": "mg.example.c
     - \c apikey: the Mailgun API key
     - \c api_region: the API region to use (US or EU)
     - \c api_domain: the sending domain
+    - \c webhook_signing_key: the key with which Mailgun signs the events that it sends
 
     @see @ref MailgunRestClient::MailgunRestClient::constructor() for more information on the above options
 */
@@ -303,6 +308,23 @@ public class MailgunRestConnection inherits RestClient::RestConnection {
                     "desc": "The Mailgun sending domain to use for email operations.\n\n"
                         "This is typically a subdomain like mg.example.com that you have verified "
                         "in your Mailgun account.",
+                    "preselected": True,
+                },
+                "webhook_signing_key": <ConnectionOptionInfo>{
+                    "display_name": "Webhook signing key",
+                    "short_desc": "The key with which Mailgun signs the events for triggers",
+                    "type": "string",
+                    "desc": "The key with which Mailgun signs the events that it sends. Triggers use it to make sure "
+                        "that an event is from Mailgun, and refuse every other event.\n\n"
+                        "**To obtain your webhook signing key:**\n"
+                        "1. Log in to your Mailgun account at https://app.mailgun.com\n"
+                        "2. Go to Settings > API Security\n"
+                        "3. Copy the **HTTP webhook signing key**\n\n"
+                        "Without a value, the API key is used, which is only right for accounts where both keys are "
+                        "the same.\n\n"
+                        "Triggers that are running use a new key as soon as the connection is saved. After a change "
+                        "of the region, the domain, or the account, start them again.",
+                    "sensitive": True,
                     "preselected": True,
                 },
                 "ping_headers": connection_option_override(RestConnection::ConnectionScheme.options."ping_headers", {

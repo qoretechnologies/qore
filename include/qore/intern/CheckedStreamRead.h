@@ -41,13 +41,8 @@
     @return the number of bytes read, 0 at the end of the stream or if an exception was raised
 */
 DLLLOCAL inline size_t q_checked_stream_read(InputStream& is, void* ptr, size_t limit, ExceptionSink* xsink) {
-    int64 rc = is.read(ptr, static_cast<int64>(limit), xsink);
-    if (*xsink) {
-        return 0;
-    }
-    if (rc < 0 || static_cast<uint64_t>(rc) > limit) {
-        xsink->raiseException("INPUT-STREAM-ERROR", "%s::read() returned " QLLD " bytes with a limit of " QLLD,
-            is.getName(), rc, static_cast<int64>(limit));
+    int64 rc = is.checkCount(is.read(ptr, static_cast<int64>(limit), xsink), static_cast<int64>(limit), xsink);
+    if (rc < 0) {
         return 0;
     }
     return static_cast<size_t>(rc);

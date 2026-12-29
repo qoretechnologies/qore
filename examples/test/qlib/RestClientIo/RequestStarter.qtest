@@ -398,6 +398,7 @@ auto sub direct(object o, string method, softlist<auto> args) { return call_obje
         addTestCase("a request that is started twice", \startedTwice());
         addTestCase("an override that sends two requests", \overrideSendsTwo());
         addTestCase("the scope", \requestScope());
+        addTestCase("requests in which no restricted code has a part", \trustedParts());
         addTestCase("a client of a lent connection", \lentConnection());
         addTestCase("an answer that is there at once", \earlyAnswer());
         set_return_value(main());
@@ -985,6 +986,52 @@ code sub ready(object obs) { return sub () { obs.observersReady(); }; }
             HttpClientIo::HttpClientOwnerIdentity::callLimited(other, refresh);
         });
         assertEq("/token", refresh().path);
+    }
+
+    trustedParts() {
+        # code that no sandbox restricts needs one identity for a request (qore#10239)
+        HttpClientIo::HttpClientOwnerIdentity maker();
+        object own = new Mutex();
+        *HttpClientIo::HttpClientOwnerIdentity id = HttpClientIo::HttpClientOwnerIdentity::getStarter(maker, own);
+        assertTrue(exists id && id == maker, "the identity of the maker is used again");
+        assertEq(maker.getProgramId(), id.getActingProgramId(), "an I/O thread acts for the calling code");
+        id = HttpClientIo::HttpClientOwnerIdentity::getStarter((), own);
+        assertTrue(exists id && id.isSameCode(maker), "the calling code has an identity without a maker");
+        assertEq(NOTHING, HttpClientIo::HttpClientOwnerIdentity::getStarter(maker, own, True, False),
+            "no thread acts for the calling code");
+        assertEq(NOTHING, HttpClientIo::HttpClientOwnerIdentity::getStarter(maker, own, False),
+            "the calling code does not own the client");
+
+        # a request that other trusted code made
+        Program p(PO_NEW_STYLE);
+        p.loadModule("HttpClientIo");
+        p.parse("object sub make() { return new HttpClientIo::HttpClientOwnerIdentity(); }", "other trusted code");
+        object other = p.callFunction("make");
+        assertFalse(other.isRestricted());
+        assertEq(NOTHING, HttpClientIo::HttpClientOwnerIdentity::getStarter(other, own), "other code made it");
+        assertEq(NOTHING, HttpClientIo::HttpClientOwnerIdentity::getStarter((maker, other), own),
+            "other code had a part in it");
+
+        # restricted code that has a part in it, as the maker or with a class
+        Program ws = workspace("e", "class Any {} object sub any() { return new Any(); }
+object sub make() { return new HttpClientIo::HttpClientOwnerIdentity(); }");
+        foreach hash<auto> i in (
+            {"what": "a class", "makers": (maker,), "objects": (own, ws.callFunction("any"))},
+            {"what": "a maker", "makers": (maker, ws.callFunction("make")), "objects": (own,)},
+        ) {
+            foreach bool acts in (True, False) {
+                id = HttpClientIo::HttpClientOwnerIdentity::getStarter(i.makers, i.objects, True, acts);
+                assertTrue(id && id.isRestricted(), i.what + " of restricted code limits the request");
+                assertEq(NOTHING, id.getActingProgramId(), i.what + ": no thread acts for it");
+            }
+        }
+        # in a limited step
+        bool limited = HttpClientIo::HttpClientOwnerIdentity::callLimited(id, bool sub () {
+            *HttpClientIo::HttpClientOwnerIdentity now = HttpClientIo::HttpClientOwnerIdentity::getStarter(maker,
+                own);
+            return now && now.isRestricted();
+        });
+        assertTrue(limited, "a request that is started in a limited step is limited");
     }
 
     limitEnds() {

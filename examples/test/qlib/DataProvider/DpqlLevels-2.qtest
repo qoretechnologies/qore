@@ -1,0 +1,21 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+
+%include DpqlLevels.qc
+
+%exec-class DpqlLevelsPart2
+
+#! Runs part 2 of 4 of the cases of DpqlLevelsBase
+class DpqlLevelsPart2 inherits DpqlLevelsBase {
+    constructor() : DpqlLevelsBase("DpqlLevelsPart2", 2) {
+    }
+}

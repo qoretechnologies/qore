@@ -6284,7 +6284,8 @@ void qore_type_retirement_info(QoreTypeRetirementInfo& info) {
     info.live_mortal_derived_types = qore_made_mortal_derived_types.load(std::memory_order_relaxed)
         - info.freed_derived_types;
     info.derived_free_epoch = qore_derived_type_free_epoch.load(std::memory_order_acquire);
-    qore_type_tombstone_counts(info.tombstone_classes, info.tombstone_hashdecls, info.tombstone_enums);
+    qore_type_tombstone_counts(info.tombstone_classes, info.tombstone_hashdecls, info.tombstone_enums,
+        info.fingerprinted_declarations);
     info.retirement_pending = qore_type_retirement_pending.load(std::memory_order_acquire);
     info.neg_cycle_cache_hits = cycle_search_neg_hits.load(std::memory_order_relaxed);
     info.neg_cycle_cache_blocker_invalidations = cycle_search_neg_blocker_invalidations.load(std::memory_order_relaxed);

@@ -1628,6 +1628,15 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
             sharePatternRegex();
             shareHeldValues();
         }
+        # a type that refers to itself is reached again while its fields are being frozen: it is checked below, once all
+        # are (qore#10289)
+        string freezing = get_object_unique_hash(self);
+        if (can_share) {
+            Priv::_freezing{freezing} = True;
+        }
+        on_exit if (can_share) {
+            remove Priv::_freezing{freezing};
+        }
         freezeImpl();
         # a type that is a shared object holds only shared objects: a type or field that sandboxed code created
         # cannot be marked (its methods run under that code's sandbox), and its creator could delete it (qore#7740)
@@ -3498,6 +3507,11 @@ thread_local *bool _freeze_requires_marking;
 #! The types and fields that the check of the current freeze for a shared type has seen; see check_held_shared()
 thread_local *list<object> _freeze_checked;
 
+#! The types whose types and fields are being frozen in this thread, by unique hash (qore#10289)
+/** AbstractDataProviderType::freeze() checks each of them when all that it holds is frozen
+*/
+thread_local *hash<string, bool> _freezing;
+
 #! Shares the immutable builtin objects of a value that a type that is a shared object is given (qore#8992)
 /** A @ref Qore::TimeZone "TimeZone", a @ref Qore::Regex "Regex", a @ref Qore::Type "Type" and a
     \c TypedHash cannot be changed once created: a shared type shares them when it holds
@@ -3551,7 +3565,8 @@ sub freeze_for_shared(object o) {
 #! Raises an exception if a type or field that the shared type holds is not a shared object
 /** With \a shallow, only the type's own types and fields are checked (each type that it holds checked its own when
     it was marked); otherwise, for the process-wide type cache, the whole graph of the type is checked once per freeze
-    (see freeze_for_shared()), as a type that was frozen before can hold what was added before it was marked
+    (see freeze_for_shared()), as a type that was frozen before can hold what was added before it was marked; a type
+    whose types and fields are still being frozen (see _freezing) is left to its own check, which follows
 
     @throw DATA-PROVIDER-REGISTRATION-DENIED a type or field that the type holds is not a shared object
 */
@@ -3562,6 +3577,9 @@ sub check_held_shared(DataProvider::AbstractDataProviderType t, *bool shallow) {
         if (o instanceof DataProvider::AbstractDataProviderType) {
             DataProvider::AbstractDataProviderType ot = o;
             if (!shallow) {
+                if (_freezing && _freezing{get_object_unique_hash(ot)}) {
+                    continue;
+                }
                 # objects compare by identity
                 if (select _freeze_checked, $1 == ot) {
                     continue;

@@ -582,6 +582,12 @@
     @ref Qore::FtpClient::get() "FtpClient::get()" writes to an output stream of any class, including one implemented
     in %Qore, and a failed transfer closes the control connection; see @ref Qore::FtpClient "FtpClient".
 
+    @par Maximum Size of FTP Files and Listings Received into Memory
+    @ref Qore::FtpClient::setMaxResponseBodySize() "FtpClient::setMaxResponseBodySize()" and the
+    \c max_response_body_size option of FTP connections, the FTP poller and the FTP data provider end a transfer that
+    is larger (see @ref ftpclient_response_limit;
+    <a href="https://github.com/qoretechnologies/qore/issues/10296">issue 10296</a>).
+
     @section new_features_3_0_tls TLS and Certificates
 
     @par Per-Connection TLS Verification Settings
@@ -634,6 +640,12 @@
     The new method @ref Qore::FtpClient::setSslTrustStore() "FtpClient::setSslTrustStore()" and the \c ssl_ca_file and
     \c ssl_ca_cert_data options of FTP connections, \c ftps file locations and the FTP poller give the CA certificates
     of an \c ftps server (<a href="https://github.com/qoretechnologies/qore/issues/10227">issue 10227</a>).
+
+    @par CA Certificates of FTPS Downloads and the FTP Data Provider
+    The TLS options of the @ref urldownloaderintro "UrlDownloader" module and \c qget also apply to \c ftps URLs, which
+    are verified by default whatever the process-wide mode is, and the @ref ftpclientdataproviderintro
+    "FtpClientDataProvider" module takes CA certificates
+    (<a href="https://github.com/qoretechnologies/qore/issues/10268">issue 10268</a>).
 
     @par TLS Certificate Pinning Option
     The @ref Qore::Option::HAVE_SSL_PINNED_CERT "HAVE_SSL_PINNED_CERT" option and parse define mark that certificate

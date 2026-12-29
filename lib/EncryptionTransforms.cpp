@@ -124,6 +124,30 @@ static const AeadLimits* get_aead_limits(const EVP_CIPHER* c, int mode) {
     return EVP_CIPHER_is_a(c, "ChaCha20-Poly1305") ? &nonce12 : nullptr;
 }
 
+//! The flag of ciphers that are combined with an HMAC in encrypt-then-MAC order
+/** OpenSSL 3.6 added these ciphers and the flag; with older headers, its value is given here, so that a Qore library
+    built with them recognizes such ciphers when it runs with a newer OpenSSL
+*/
+#ifdef EVP_CIPH_FLAG_ENC_THEN_MAC
+static constexpr unsigned long CIPHER_FLAG_ENC_THEN_MAC = EVP_CIPH_FLAG_ENC_THEN_MAC;
+#else
+static constexpr unsigned long CIPHER_FLAG_ENC_THEN_MAC = 0x10000000;
+#endif
+
+//! Returns the length of the initialization vector that a cipher requires in bytes, or -1
+/** Each cipher without authentication requires as many bytes as the library gives for it, also a cipher with
+    EVP_CIPH_CUSTOM_IV, which handles the vector itself (XTS and key wrapping).  -1 means that the cipher has no vector,
+    or that it is an authenticated (AEAD) cipher with nonces of different lengths (see get_aead_limits()).
+*/
+static int get_required_iv_len(const EVP_CIPHER* c) {
+    unsigned long flags = EVP_CIPHER_get_flags(c);
+    if ((flags & EVP_CIPH_CUSTOM_IV) && (flags & EVP_CIPH_FLAG_AEAD_CIPHER)) {
+        return -1;
+    }
+    int len = EVP_CIPHER_get_iv_length(c);
+    return len > 0 ? len : -1;
+}
+
 //! Returns true if a cipher takes all data in one call of EVP_CipherUpdate() only
 /** In OpenSSL each call with most of these ciphers processes a message of its own, so that data in parts gives another
     result than all data (XTS and key wrapping) or an error.  The ciphers combined with an HMAC need the records of TLS;
@@ -170,7 +194,8 @@ public:
             return;
         }
 
-        if (iv && ce.iv_len > 0 && iv_len < static_cast<size_t>(ce.iv_len)) {
+        // a shorter vector is refused; the pointer of an empty value can be nullptr
+        if (ce.iv_len > 0 && iv_len < static_cast<size_t>(ce.iv_len)) {
             xsink->raiseException(err, "cannot create a %scryption transformation object for algorithm '%s' with an "
                 "initialization vector of size %zu; %d bytes are required", do_crypt ? "en" : "de", cipher, iv_len,
                 ce.iv_len);
@@ -192,8 +217,9 @@ public:
             // the cipher has no nonce
             iv = nullptr;
         }
-        if (iv && ce.iv_len == -1) {
+        if (iv && ce.aead) {
             //printd(5, "CryptoTransform::CryptoTransform() %s: setting iv_len: %zu\n", cipher, iv_len);
+            // see checkArguments()
             assert(iv_len);
             if (!EVP_CIPHER_CTX_ctrl(*ctx, EVP_CTRL_AEAD_SET_IVLEN, static_cast<int>(iv_len), nullptr)) {
                 xsink->raiseException(err, "error setting %s initialization vector length: %zu", cipher, iv_len);
@@ -316,7 +342,10 @@ public:
             // get the tag and write it to the MAC reference
             if (ce.aead && do_crypt) {
                 SimpleRefHolder<BinaryNode> mac(new BinaryNode);
-                mac->preallocate(tag_length);
+                if (mac->preallocate(tag_length, xsink)) {
+                    state = STATE_ERROR;
+                    return std::make_pair(0, 0);
+                }
                 if (!EVP_CIPHER_CTX_ctrl(*ctx, EVP_CTRL_AEAD_GET_TAG, static_cast<int>(tag_length),
                     const_cast<void*>(mac->getPtr()))) {
                     xsink->raiseException(err, "error getting %s tag (MAC) length: %zu", cipher.c_str(), tag_length);
@@ -427,12 +456,7 @@ private:
         ce.mode = EVP_CIPHER_get_mode(ce.cipher_type);
         ce.one_call = needs_all_data(ce.cipher_type);
         unsigned long flags = EVP_CIPHER_get_flags(ce.cipher_type);
-        if (flags & EVP_CIPH_CUSTOM_IV) {
-            ce.iv_len = -1;
-        } else {
-            int len = EVP_CIPHER_get_iv_length(ce.cipher_type);
-            ce.iv_len = len ? len : -1;
-        }
+        ce.iv_len = get_required_iv_len(ce.cipher_type);
         ce.aead = flags & EVP_CIPH_FLAG_AEAD_CIPHER ? true : false;
         ce.cts = flags & EVP_CIPH_FLAG_CTS ? true : false;
         ce.tls_multi = flags & EVP_CIPH_FLAG_TLS1_1_MULTIBLOCK ? true : false;
@@ -448,11 +472,12 @@ private:
             ExceptionSink* xsink) {
         if (ce.aead) {
             limits = get_aead_limits(ce.cipher_type, ce.mode);
-            // the other ciphers with this flag are combined with an HMAC and process TLS records only
-            if (!limits) {
-                xsink->raiseException(err, "the algorithm '%s' is for TLS records only", cipher.c_str());
-                return -1;
-            }
+        }
+        // the other ciphers with the AEAD flag are combined with an HMAC and process TLS records only, as those with
+        // the encrypt-then-MAC flag, which have no AEAD flag (OpenSSL 3.6 on AArch64)
+        if ((ce.aead && !limits) || (EVP_CIPHER_get_flags(ce.cipher_type) & CIPHER_FLAG_ENC_THEN_MAC)) {
+            xsink->raiseException(err, "the algorithm '%s' is for TLS records only", cipher.c_str());
+            return -1;
         }
 
         if (ce.one_call) {
@@ -688,12 +713,7 @@ QoreHashNode* q_get_cipher_hash(const EVP_CIPHER* c) {
 
     //const OSSL_PROVIDER* provider = EVP_CIPHER_get0_provider(c);
     unsigned long flags = EVP_CIPHER_get_flags(c);
-    if (flags & EVP_CIPH_CUSTOM_IV) {
-        priv->setKeyValueIntern("iv_len", -1);
-    } else {
-        int len = EVP_CIPHER_get_iv_length(c);
-        priv->setKeyValueIntern("iv_len", len ? len : -1);
-    }
+    priv->setKeyValueIntern("iv_len", get_required_iv_len(c));
     priv->setKeyValueIntern("aead", flags & EVP_CIPH_FLAG_AEAD_CIPHER ? true : false);
     priv->setKeyValueIntern("cts", flags & EVP_CIPH_FLAG_CTS ? true : false);
     priv->setKeyValueIntern("tls_multi", flags & EVP_CIPH_FLAG_TLS1_1_MULTIBLOCK ? true : false);

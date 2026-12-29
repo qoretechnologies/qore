@@ -84,14 +84,16 @@ static QoreObject* ftp_data_keep_sock_object(QoreObject* self) {
 
 FtpDataPollOperationPriv::FtpDataPollOperationPriv(QoreObject* self,
         QoreSocketObject* data_sock, SocketPollOperationBase* connect_op,
-        bool secure_data)
+        bool secure_data, int64 max_recv_size)
     : SocketPollOperationBase(self),
       data_sock(ftp_data_ref_sock(data_sock)),
       sock_obj(ftp_data_keep_sock_object(self)),
       current_op(connect_op),
       direction(FtpDataDirection::RECEIVE),
       secure_data(secure_data),
-      recv_data(new BinaryNode) {
+      recv_data(new BinaryNode),
+      max_recv_size(max_recv_size) {
+    assert(max_recv_size >= 0);
 }
 
 FtpDataPollOperationPriv::FtpDataPollOperationPriv(QoreObject* self,
@@ -132,13 +134,16 @@ FtpDataPollOperationPriv::FtpDataPollOperationPriv(QoreObject* self,
 
 // Adopt-socket constructor: receive mode, already-connected socket
 FtpDataPollOperationPriv::FtpDataPollOperationPriv(QoreObject* self,
-        QoreSocketObject* data_sock, bool secure_data, bool recv_mode)
+        QoreSocketObject* data_sock, bool secure_data, bool recv_mode, int64 max_recv_size)
     : SocketPollOperationBase(self),
       data_sock(ftp_data_ref_sock(data_sock)),
       sock_obj(ftp_data_keep_sock_object(self)),
       direction(FtpDataDirection::RECEIVE),
       secure_data(secure_data),
-      recv_data(new BinaryNode) {
+      recv_data(new BinaryNode),
+      max_recv_size(max_recv_size) {
+    assert(recv_mode);
+    assert(max_recv_size >= 0);
     // No connect_op — socket is already connected (from accept)
     ExceptionSink xsink;
     if (secure_data) {
@@ -367,6 +372,12 @@ int FtpDataPollOperationPriv::startRecvData(ExceptionSink* xsink) {
         recv_output_stream->ref();
         current_op = new SocketRecvOutputStreamPollOperation(xsink, data_sock, *recv_output_stream, nullptr,
             -1, -1, false, true);
+    } else if (max_recv_size) {
+        // one byte more than may be received tells that there are more data; no more than that is read, as an operation
+        // without a maximum goes on as long as the peer sends (qore#10296)
+        assert((*recv_data)->size() <= static_cast<size_t>(max_recv_size));
+        current_op = new SocketRecvAvailablePollOperation(xsink,
+            static_cast<size_t>(max_recv_size) - (*recv_data)->size() + 1, data_sock, false, true);
     } else {
         current_op = new SocketRecvDataPollOperation(xsink, data_sock, false, true);
     }
@@ -555,72 +566,87 @@ QoreHashNode* FtpDataPollOperationPriv::handleSslUpgrade(ExceptionSink* xsink) {
 }
 
 QoreHashNode* FtpDataPollOperationPriv::handleReceiving(ExceptionSink* xsink) {
-    assert(current_op);
-    ExceptionSink poll_xsink;
-    QoreHashNode* poll_info = current_op->continuePoll(&poll_xsink);
-    if (poll_xsink) {
-        if (ftp_data_exception_is(poll_xsink, "SOCKET-NOT-OPEN")) {
-            poll_xsink.clear();
+    // each piece of data is released before the next one is read
+    while (true) {
+        assert(current_op);
+        ExceptionSink poll_xsink;
+        QoreHashNode* poll_info = current_op->continuePoll(&poll_xsink);
+        if (poll_xsink) {
+            if (ftp_data_exception_is(poll_xsink, "SOCKET-NOT-OPEN")) {
+                poll_xsink.clear();
+                releaseCurrentOp(xsink);
+                if (!recv_output_stream && data_sock && my_socket_priv::getPriv(*data_sock)->socket) {
+                    qore_socket_private::get(*my_socket_priv::getPriv(*data_sock)->socket)->finishRecvScope(this, 0);
+                }
+                data_sock->closeIo(xsink);
+                data_state = FtpDataState::DONE;
+                return nullptr;
+            }
+            xsink->assimilate(poll_xsink);
             releaseCurrentOp(xsink);
             if (!recv_output_stream && data_sock && my_socket_priv::getPriv(*data_sock)->socket) {
+                qore_socket_private::get(*my_socket_priv::getPriv(*data_sock)->socket)->finishRecvScope(this, 0);
+            }
+            closeAndSetClosed(xsink);
+            return nullptr;
+        }
+        if (poll_info) {
+            return poll_info;
+        }
+        if (current_op->goalReached()) {
+            if (recv_output_stream) {
+                releaseCurrentOp(xsink);
+                data_sock->closeIo(xsink);
+                data_state = FtpDataState::DONE;
+                return nullptr;
+            }
+
+            // Got data chunk
+            ValueHolder chunk(current_op->getOutput(), xsink);
+            releaseCurrentOp(xsink);
+            if (chunk->getType() == NT_BINARY) {
+                const BinaryNode* bin = chunk->get<const BinaryNode>();
+                if (bin->size() > 0) {
+                    if (max_recv_size
+                        && bin->size() > static_cast<size_t>(max_recv_size) - (*recv_data)->size()) {
+                        xsink->raiseException("FTP-RESPONSE-BODY-TOO-LARGE", "the data received are larger than the "
+                            "maximum size of " QLLD " bytes (max_response_body_size)", max_recv_size);
+                        if (QoreSocket* s = data_sock ? my_socket_priv::getPriv(*data_sock)->socket : nullptr) {
+                            qore_socket_private::get(*s)->finishRecvScope(this, 0);
+                        }
+                        // nothing of the data is returned
+                        recv_data = new BinaryNode;
+                        closeAndSetClosed(xsink);
+                        return nullptr;
+                    }
+                    (*recv_data)->append(bin->getPtr(), bin->size());
+                    // Try to read more
+                    if (startRecvData(xsink)) {
+                        return nullptr;
+                    }
+                    if (data_state == FtpDataState::DONE) {
+                        return nullptr;
+                    }
+                    continue;
+                }
+            }
+            // Empty data = EOF
+            if (data_sock && my_socket_priv::getPriv(*data_sock)->socket) {
                 qore_socket_private::get(*my_socket_priv::getPriv(*data_sock)->socket)->finishRecvScope(this, 0);
             }
             data_sock->closeIo(xsink);
             data_state = FtpDataState::DONE;
             return nullptr;
         }
-        xsink->assimilate(poll_xsink);
+        // Goal not reached, no poll info = connection closed (EOF)
         releaseCurrentOp(xsink);
         if (!recv_output_stream && data_sock && my_socket_priv::getPriv(*data_sock)->socket) {
-            qore_socket_private::get(*my_socket_priv::getPriv(*data_sock)->socket)->finishRecvScope(this, 0);
-        }
-        closeAndSetClosed(xsink);
-        return nullptr;
-    }
-    if (poll_info) {
-        return poll_info;
-    }
-    if (current_op->goalReached()) {
-        if (recv_output_stream) {
-            releaseCurrentOp(xsink);
-            data_sock->closeIo(xsink);
-            data_state = FtpDataState::DONE;
-            return nullptr;
-        }
-
-        // Got data chunk
-        ValueHolder chunk(current_op->getOutput(), xsink);
-        releaseCurrentOp(xsink);
-        if (chunk->getType() == NT_BINARY) {
-            const BinaryNode* bin = chunk->get<const BinaryNode>();
-            if (bin->size() > 0) {
-                (*recv_data)->append(bin->getPtr(), bin->size());
-                // Try to read more
-                if (startRecvData(xsink)) {
-                    return nullptr;
-                }
-                if (data_state == FtpDataState::DONE) {
-                    return nullptr;
-                }
-                return handleReceiving(xsink);
-            }
-        }
-        // Empty data = EOF
-        if (data_sock && my_socket_priv::getPriv(*data_sock)->socket) {
             qore_socket_private::get(*my_socket_priv::getPriv(*data_sock)->socket)->finishRecvScope(this, 0);
         }
         data_sock->closeIo(xsink);
         data_state = FtpDataState::DONE;
         return nullptr;
     }
-    // Goal not reached, no poll info = connection closed (EOF)
-    releaseCurrentOp(xsink);
-    if (!recv_output_stream && data_sock && my_socket_priv::getPriv(*data_sock)->socket) {
-        qore_socket_private::get(*my_socket_priv::getPriv(*data_sock)->socket)->finishRecvScope(this, 0);
-    }
-    data_sock->closeIo(xsink);
-    data_state = FtpDataState::DONE;
-    return nullptr;
 }
 
 QoreHashNode* FtpDataPollOperationPriv::handleSending(ExceptionSink* xsink) {
@@ -734,11 +760,21 @@ qclass FtpDataPollOperation [
     @param ssl_trust_store the trust store that the server is verified against, in place of the CA certificates of the
     process; it does not change the verification setting (<a
     href="https://github.com/qoretechnologies/qore/issues/10227">issue 10227</a>)
+    @param max_response_body_size the maximum size in bytes of the data that are received; if the server sends more, the
+    operation stops reading, closes the data connection and raises \c FTP-RESPONSE-BODY-TOO-LARGE; 0 (the default): no
+    limit
 
     @throw SOCKET-CONNECT-ERROR the hostname or \a ssl_verify_host contains a NUL character
+    @throw FTP-OPTION-ERROR \a max_response_body_size is negative
 */
 FtpDataPollOperation::constructor(string host, int port, bool secure_data = False, *bool ssl_verify_cert,
-        *string ssl_verify_host, *SSLTrustStore[QoreSSLTrustStore] ssl_trust_store) [flags=NAMED_ARGS] {
+        *string ssl_verify_host, *SSLTrustStore[QoreSSLTrustStore] ssl_trust_store,
+        int max_response_body_size = 0) [flags=NAMED_ARGS] {
+    if (max_response_body_size < 0) {
+        xsink->raiseException("FTP-OPTION-ERROR", "the maximum response body size must not be negative (value passed: "
+            QLLD ")", max_response_body_size);
+        return;
+    }
     // the hostname is passed to the resolver as a C string, which would be cut at a NUL character
     if (q_check_host_service(host, nullptr, "SOCKET-CONNECT-ERROR", xsink)
         || (ssl_verify_host && q_check_host_service(ssl_verify_host, nullptr, "SOCKET-CONNECT-ERROR", xsink))) {
@@ -780,7 +816,7 @@ FtpDataPollOperation::constructor(string host, int port, bool secure_data = Fals
 
     // NOTE: data_sock in the priv is a raw (non-owning) pointer
     self->setPrivate(CID_FTPDATAPOLLOPERATION,
-        new FtpDataPollOperationPriv(self, sock_priv, connect_op, (bool)secure_data));
+        new FtpDataPollOperationPriv(self, sock_priv, connect_op, (bool)secure_data, max_response_body_size));
 
     // Wire self into the connect op so getReferencedSocketObject can fetch
     // the "sock" member when continuePoll drives it; see

@@ -47,6 +47,7 @@
 #include "qore/intern/PollStateCloseHook.h"
 #include "qore/intern/QoreSocketObjectPrivate.h"
 #include "qore/intern/QoreIoClassesOps.h"
+#include "qore/intern/QorePollStepRelease.h"
 #include "qore/intern/ql_debug.h"
 #include "qore/intern/qore_url_authority.h"
 
@@ -380,6 +381,14 @@ void Http2ClientPollOperationPriv::releaseCurrentOp(ExceptionSink* xsink) {
 // --- continuePoll state machine (I/O thread) ---
 
 QoreHashNode* Http2ClientPollOperationPriv::continuePoll(ExceptionSink* xsink) {
+    // another thread has the I/O thread make the step, and waits for it without a lock of the operation
+    if (!qore_on_async_io_thread()) {
+        return qore_socket_object_private(sock_obj).continuePollOnIoThread(this,
+            [](const SocketPollOperationBase* op) -> bool {
+                return static_cast<const Http2ClientPollOperationPriv*>(op)->isClosed();
+            }, "Http2ClientPollOperationBase", xsink);
+    }
+
     {
         AutoLocker al(stream_lock);
         response_dispatched = false;
@@ -1179,7 +1188,7 @@ QoreHashNode* Http2ClientPollOperationPriv::handleReading(ExceptionSink* xsink) 
             }
         }
         if (released_action) {
-            released_action->deref(xsink);
+            qore_poll_step_release(released_action, xsink);
         }
         // a streaming consumer's handle releases the stream when it is done with it
         const bool streaming_consumer = action && action->isStreaming();
@@ -1262,7 +1271,7 @@ QoreHashNode* Http2ClientPollOperationPriv::handleReading(ExceptionSink* xsink) 
                     wakeFailedStreamListeners({static_cast<int32_t>(stream_id_val)});
                 }
             }
-            action->deref(&delivery_xsink);
+            qore_poll_step_release(action, &delivery_xsink, QorePollStepReleaseErrors::Drop);
             // the request was told of every exception of its delivery, unless it had its result already (its owner
             // resolved its Promise) or the exception was raised by the release of the action
             delivery_xsink.clear();
@@ -1899,7 +1908,7 @@ void Http2ClientPollOperationPriv::notifyPendingStreams(const char* err, const c
     // in the order of the release under the lock before: the completed requests' actions first
     for (auto& [sid, action] : old_completed_channel_actions) {
         if (action) {
-            action->deref(xsink);
+            qore_poll_step_release(action, xsink);
         }
     }
 
@@ -1949,7 +1958,7 @@ void Http2ClientPollOperationPriv::notifyPendingStreams(const char* err, const c
                 }
             }
             action->executeErrorArg(err_str.c_str(), desc_str.c_str(), arg->refSelf(), xsink);
-            action->deref(xsink);
+            qore_poll_step_release(action, xsink);
             failed_streams.push_back(sid_int);
         }
     }
@@ -2038,16 +2047,16 @@ void Http2ClientPollOperationPriv::releaseStreamQueueInfos(std::vector<StreamQue
             if (info.room) {
                 qore_queue_ops(info.queue).removeRoomListener(info.room.get());
             }
-            info.queue->deref(xsink);
+            qore_poll_step_release(info.queue, xsink);
         }
         if (info.queue_obj) {
-            info.queue_obj->deref(xsink);
+            qore_poll_step_release(info.queue_obj, xsink);
         }
         if (info.notifier) {
-            info.notifier->deref(xsink);
+            qore_poll_step_release(info.notifier, xsink);
         }
         if (info.notifier_obj) {
-            info.notifier_obj->deref(xsink);
+            qore_poll_step_release(info.notifier_obj, xsink);
         }
     }
     infos.clear();
@@ -3025,7 +3034,7 @@ void Http2ClientPollOperationPriv::syncClientSendProgress(ExceptionSink* xsink) 
     for (auto& rs : ready_sends) {
         rs.sink->recordTransfer(true, rs.bytes, rs.dt, qore_async_action_send_warning_flag(rs.action));
         rs.sink->deref(xsink);
-        rs.action->deref(xsink);
+        qore_poll_step_release(rs.action, xsink);
     }
 }
 
@@ -3110,7 +3119,8 @@ void Http2ClientPollOperationPriv::endIoDispatch(const std::string& sid, int32_t
         }
     }
     const bool connection_failed = end.connection_failed;
-    end.deliver(xsink);
+    // the caller drops the exceptions of the delivery
+    end.deliver(xsink, QorePollStepReleaseErrors::Drop);
     if (connection_failed) {
         wakeFailedStreamListeners({stream_id});
     }
@@ -3676,7 +3686,21 @@ bool Http2ClientPollOperationBase::goalReached() [flags=RET_VALUE_ONLY] {
     @ref Qore::SocketPollInfo "SocketPollInfo" while @ref Qore::Http2ClientPollOperationBase::isReady() "isReady()"
     returns @ref False must read the error with @ref Qore::Http2ClientPollOperationBase::getError() "getError()"
 
+    When a thread other than the I/O thread of the asynchronous I/O controller calls this method, the I/O thread
+    makes the step of the operation, and the call waits until it has been made.  The call also ends if the step is
+    canceled before that: the operation is aborted, its socket is closed, the I/O thread stops, or the calling
+    thread or its Program is canceled.
+
+    A connection that was open when the process called @ref fork() must be used by only one of the two processes, as
+    they share it.
+
     @return socket poll info for the next poll cycle, or NOTHING if complete or if the operation ended with an error
+
+    @throw SOCKET-SYNC-ON-IO-THREAD-ERROR the method was called by a poll operation that is implemented in %Qore and is
+    itself continued by the controller, on one of its worker threads; the operation is unchanged; call the method from
+    another thread, or submit the operation to the controller (@ref Qore::AsyncIoController::submit()), which makes its
+    steps
+    @throw SOCKET-CLOSED the socket was closed by another thread, or the I/O thread stopped, before the step was made
 */
 *hash<SocketPollInfo> Http2ClientPollOperationBase::continuePoll() {
     return priv->continuePoll(xsink);

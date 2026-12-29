@@ -47,6 +47,7 @@ class FakeGeminiLlmHandler inherits AbstractHttpRequestHandler {
         on_exit m.unlock();
         hash<auto> parsed = body.val() ? parse_json(body) : {};
         push requests, {
+            "received_us": clock_get_monotonic_us(),
             "path": cx.raw_path,
             "method": hdr.method,
             "api_key": hdr."x-goog-api-key",
@@ -1412,11 +1413,24 @@ public class QoreLlmUtilsTest inherits QUnit::Test {
 
     providerRepairDeadlineTest() {
         checkGeminiModule();
+        checkDeadlineArrival("repair request", 4000, \repairDeadlineAttempt());
+    }
+
+    #! A late request may still be logged while the server stops. Only count arrivals during the call.
+    private checkDeadlineArrival(string name, int ms, code<bool(int)> attempt) {
+        while (!attempt(ms)) {
+            if (ms >= 60000) {
+                fail(name + " did not reach the handler before the call ended even with 60000 ms");
+                return;
+            }
+            ms = min(ms * 2, 60000);
+        }
+    }
+
+    private bool repairDeadlineAttempt(int ms) {
         Queue gate();
-        # the first answer arrives after 2 s and needs a repair; the repair is never answered, so only a timeout
-        # ends it: the call's deadline (4 s after it started), not a 4 s timeout of the repair's own.  The deadline
-        # can end the call before the server has read the repair (a loaded host), so this case has a server of its
-        # own and stops it before it ends: a request read later would otherwise reach a later case's handler
+        # Spend half the budget on a malformed answer. Hold the repair until the call ends.
+        # Each attempt owns its server so a late request cannot consume the next attempt's reply.
         HttpServer server(<HttpServerOptionInfo>{
             "logger": new Logger("test", LoggerLevel::getLevelWarn()),
             "debug": False,
@@ -1437,7 +1451,7 @@ public class QoreLlmUtilsTest inherits QUnit::Test {
                 "sequence": (
                     {
                         "code": 200,
-                        "delay_ms": 2000,
+                        "delay_ms": ms / 2,
                         "body": {
                             "candidates": ({
                                 "finishReason": "MALFORMED_FUNCTION_CALL",
@@ -1457,7 +1471,7 @@ public class QoreLlmUtilsTest inherits QUnit::Test {
             "model": "gemini-2.5-flash",
             "api_key": "gemini-test-key",
             "max_retries": 0,
-            "timeout_ms": 4000,
+            "timeout_ms": ms,
         });
         int start = clock_get_monotonic_us();
         try {
@@ -1477,13 +1491,17 @@ public class QoreLlmUtilsTest inherits QUnit::Test {
         } catch (hash<ExceptionInfo> ex) {
             # the repair's timeout may end the call or leave the malformed answer: either way it ends in time
         }
-        date elapsed = microseconds(clock_get_monotonic_us() - start);
-        # release the held repair reply and stop the server: every request that reached it has been handled
+        int end = clock_get_monotonic_us();
+        date elapsed = microseconds(end - start);
         release();
-        assertEq(2, handler.requests.size(), "the repair was sent");
-        # a fresh 4 s timeout for the repair would end the call after about 6 s
-        assertTrue(elapsed < 5s, sprintf("the call ended at its deadline: %y", elapsed));
-        assertTrue(elapsed >= 3900ms, sprintf("and not before: %y", elapsed));
+        assertTrue(end - start >= (ms - 100) * 1000, sprintf("the call did not end early: %y", elapsed));
+        assertLe(2, handler.requests.size(), "at most one repair");
+        if (handler.requests.size() < 2 || handler.requests[1].received_us > end) {
+            return False;
+        }
+        # A fresh timeout for the repair would take at least 1.5 times the budget in total.
+        assertTrue(end - start < ms * 1250, sprintf("the call ended at its deadline: %y", elapsed));
+        return True;
     }
 
     providerPerCallRetryBudgetTest() {
@@ -1556,6 +1574,10 @@ public class QoreLlmUtilsTest inherits QUnit::Test {
 
     providerPerCallRequestTimeoutTest() {
         checkGeminiModule();
+        checkDeadlineArrival("per-call request", 50, \perCallTimeoutAttempt());
+    }
+
+    private bool perCallTimeoutAttempt(int ms) {
         Queue gate();
         # the deadline can end the call after its request was sent but before the server has read it (a loaded
         # host); the server then hands the request to whichever handler is installed when it reads it.  On the
@@ -1605,12 +1627,13 @@ public class QoreLlmUtilsTest inherits QUnit::Test {
         try {
             llm.chatCompletions({
                 "messages": ({"role": "user", "content": "test timeout"},),
-                "timeout_ms": 50,
+                "timeout_ms": ms,
                 "max_retries": 0,
             });
         } catch (hash<ExceptionInfo> ex) {
             timeout_ex = ex;
         }
+        int end = clock_get_monotonic_us();
         # the call has ended: the held reply is released and the server stopped, so every request that reached it
         # has been handled; the deadline can also end the call before the request is sent or read, and then no
         # handler runs
@@ -1619,17 +1642,19 @@ public class QoreLlmUtilsTest inherits QUnit::Test {
         assertNeq(NOTHING, timeout_ex,
             "the call-local deadline aborts the delayed provider request");
         if (!timeout_ex) {
-            return;
+            return False;
         }
         assertEq("LLM-ERROR", timeout_ex.err,
             "the facade preserves its stable error identity");
         assertEq("HTTPCLIENT-TIMEOUT", timeout_ex.arg.err,
             "the structured cause preserves the transport timeout identity");
         assertLe(1, requests.size(), "the timed-out call is not retried");
-        if (requests) {
-            assertFalse(requests[0].body.hasKey("timeout_ms"),
-                "the facade timeout extension is not sent in the native body");
+        if (!requests || requests[0].received_us > end) {
+            return False;
         }
+        assertFalse(requests[0].body.hasKey("timeout_ms"),
+            "the facade timeout extension is not sent in the native body");
+        return True;
     }
 
     geminiToolCallResponseTest() {

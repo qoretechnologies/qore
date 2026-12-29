@@ -50,6 +50,20 @@ public class VertexAiGeneralRequestDataProvider inherits VertexAiDataProviderCom
         };
     }
 
+    #! Returns @ref True if an error of the metadata server says that its token cannot be read for the moment
+    /** @param ex the exception of
+        @ref GcpAuth::getAccessTokenInfoFromMetadataServer() "getAccessTokenInfoFromMetadataServer()"
+
+        @return @ref True if the server has answered that it is busy or has an error.  Without an answer there is no
+        metadata server, and an answer such as 404 means that the machine has no service account
+
+        @since VertexAiDataProvider 1.3
+    */
+    static bool isPassingError(hash<ExceptionInfo> ex) {
+        *int status = ex.arg.typeCode() == NT_HASH ? ex.arg.status_code : NOTHING;
+        return status == 408 || status == 429 || status >= 500;
+    }
+
     #! Creates the object
     /** @param provider the general data provider, which uses \a rest
 
@@ -138,6 +152,10 @@ public class VertexAiGeneralRequestDataProvider inherits VertexAiDataProviderCom
         } catch (hash<ExceptionInfo> ex) {
             if (CallerEndErrors{ex.err}) {
                 rethrow;
+            }
+            if (isPassingError(ex)) {
+                rethrow ex.err, sprintf("the login of the server cannot be read from Google Cloud's metadata server "
+                    "for the moment, so the request is not sent: %s", ex.desc), ex.arg;
             }
             # any other error, also one of a network policy, means that there is no login
             return False;

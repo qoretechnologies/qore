@@ -61,7 +61,7 @@ public class SystemeIoDeleteContactFieldDataProvider inherits SystemeIoDataProvi
 
     #! Executes the request
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        doDelete("contact_fields/" + string(req.slug));
+        doDelete("contact_fields/" + encode_url(string(req.slug), True));
         return {};
     }
 

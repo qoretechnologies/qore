@@ -27,6 +27,7 @@
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires ../../TestConnectionCount.qm
+%requires ../../TestCertificates.qm
 %requires Util
 %requires QUnit
 %requires ../../LiveProviderTest.qm
@@ -55,6 +56,9 @@ class FakeMailgunHandler inherits AbstractHttpRequestHandler {
     public {
         #! the requests received
         list<hash<auto>> requests = ();
+
+        #! values for the answers in addition to those below
+        hash<auto> more = {};
     }
 
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
@@ -85,7 +89,81 @@ class FakeMailgunHandler inherits AbstractHttpRequestHandler {
         return <HttpResponseInfo>{
             "code": code,
             "hdr": {"Content-Type": MimeTypeJson},
-            "body": make_json(rv),
+            "body": make_json(rv + more),
+        };
+    }
+}
+
+#! A local server that keeps the addresses of the webhooks of a domain as Mailgun documents it
+/** An event type has up to three addresses.  Version 3 of the API removes all addresses of one event type, version 4
+    removes the given addresses from all event types
+*/
+class FakeMailgunWebhookHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! the addresses of each event type
+        hash<string, list<string>> addresses = {};
+
+        #! the status of the answers to requests that remove addresses
+        int remove_status = 200;
+
+        #! the API keys that are refused
+        hash<string, bool> refused_keys = {};
+
+        #! the API keys of the requests that remove addresses
+        list<string> remove_keys = ();
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
+        string path = decode_url(hdr.path);
+        string api_key = parse_base64_string_to_string(hdr.authorization.split(" ")[1]).split(":")[1];
+        if (hdr.method == "DELETE") {
+            remove_keys += api_key;
+        }
+        if (refused_keys{api_key}) {
+            return answer(401, "forbidden");
+        }
+        if (hdr.method == "POST" && path == "v3/domains/mg.example.com/webhooks") {
+            hash<auto> form = map {$1.split("=")[0]: decode_url($1.split("=")[1])}, body.toString().split("&");
+            list<string> urls = addresses{form.id} ?? ();
+            if (urls.size() == 3) {
+                return answer(400, "too many addresses");
+            }
+            addresses{form.id} = cast<list<string>>(urls + form.url);
+            return answer(200, "created");
+        }
+        if (hdr.method != "DELETE") {
+            return answer(404, "not found");
+        }
+        if (remove_status != 200) {
+            return answer(remove_status, "refused");
+        }
+        *string event = (path =~ x/^v3\/domains\/mg\.example\.com\/webhooks\/([a-z_]+)$/)[0];
+        if (event) {
+            if (!addresses{event}) {
+                return answer(404, "not found");
+            }
+            remove addresses{event};
+            return answer(200, "removed");
+        }
+        *string url = (path =~ x/^v4\/domains\/mg\.example\.com\/webhooks\?url=(.+)$/)[0];
+        if (!url || !(map $1, addresses.iterator(), $1.contains(url))) {
+            return answer(404, "not found");
+        }
+        foreach string key in (keys addresses) {
+            addresses{key} = cast<list<string>>(select addresses{key}, $1 != url);
+        }
+        return answer(200, "removed");
+    }
+
+    #! Returns an answer with a message
+    private static hash<HttpResponseInfo> answer(int code, string message) {
+        return <HttpResponseInfo>{
+            "code": code,
+            "hdr": {"Content-Type": MimeTypeJson},
+            "body": make_json({"message": message}),
         };
     }
 }
@@ -147,6 +225,13 @@ public class MailgunDataProviderTest inherits QUnit::Test {
         addTestCase("local server tests", \localServerTests());
         addTestCase("url option tests", \urlOptionTests());
         addTestCase("connection url tests", \connectionUrlTests());
+        addTestCase("the events of the triggers", \eventTests());
+        addTestCase("the signatures of events", \signedEventTests());
+        addTestCase("two triggers for one event", \twoTriggersTest());
+        addTestCase("a running trigger and a changed connection", \changedConnectionTests());
+        addTestCase("a trigger stops after a change of the connection", \stopAfterChangeTests());
+        addTestCase("webhook signing keys from code", \signingKeyFromCodeTests());
+        addTestCase("debugging messages of requests", \debugMessageTests());
 
         # Integration tests (require MAILGUN_API_KEY environment variable or -k option)
         addTestCase("integration tests", \integrationTests());
@@ -186,6 +271,30 @@ public class MailgunDataProviderTest inherits QUnit::Test {
         assertEq(rest, prov.getRestClient());
         assertEq("k1", prov.getWebhookSigningKey());
         assertEq("mg.example.com", prov.getApiDomain());
+
+        # a webhook signing key of the client comes before every API key, and an empty one is none
+        foreach *string key in ("s1", "", NOTHING) {
+            string label = sprintf("%y", key);
+            hash<auto> key_opts = client_opts + {"webhook_signing_key": key};
+            MailgunRestClient::MailgunRestClientIo key_rest(key_opts);
+            foreach hash<auto> i in ((
+                    {"prov": new MailgunDataProvider::MailgunDataProvider(key_rest), "apikey": "k1"},
+                    {"prov": new MailgunDataProvider::MailgunDataProvider({"mailgunrestclient": key_rest}),
+                        "apikey": "k1"},
+                    {"prov": new MailgunDataProvider::MailgunDataProvider({"mailgunrestclient": key_rest,
+                        "apikey": "k2"}), "apikey": "k2"},
+                    {"prov": new MailgunDataProvider::MailgunDataProvider({"mailgunrestclient_options": key_opts}),
+                        "apikey": "k1"},
+                    {"prov": new MailgunRestClient::MailgunRestConnection("test", "test", "mailgun://127.0.0.1:1", {},
+                        key_opts - "api_region").getDataProvider(), "apikey": "k1"},
+                )) {
+                assertEq(key.val() ? key : i.apikey, i.prov.getWebhookSigningKey(), sprintf("%s, %d", label, $#));
+            }
+            # the requests are made with the API key
+            assertEq("k1", key_rest.getConstructorOptions().password, label);
+        }
+        expected.setWebhookSigningKey("s2");
+        assertEq("s2", expected.getWebhookSigningKey());
 
         # the options of the client
         prov = new MailgunDataProvider::MailgunDataProvider({"mailgunrestclient_options": client_opts});
@@ -753,6 +862,623 @@ public class MailgunDataProviderTest inherits QUnit::Test {
         }
     }
 
+    private {
+        #! The webhooks of the triggers, as an application registers them
+        static list<hash<auto>> webhooks = ();
+
+        #! The addresses of the webhooks of the triggers
+        static list<string> webhook_urls = ();
+
+        #! True if the stand-in for the webhook support is registered, which can be done only once
+        static bool webhooks_registered = False;
+    }
+
+    #! Registers a stand-in for the webhook support of an application
+    private registerWebhooks() {
+        if (webhooks_registered) {
+            return;
+        }
+        if (DataProviderWebhook::hasWebhookSupport()) {
+            testSkip("the webhook API is already registered");
+        }
+        DataProviderWebhook::registerWebhookApis(
+            hash<auto> sub (hash<auto> config) {
+                webhooks += config;
+                # the path has a value that nobody else knows, as in an application
+                webhook_urls += sprintf("https://hooks.example.invalid/key%d?part=a&b=%d", webhook_urls.size(),
+                    webhooks.size());
+                return {
+                    "url": webhook_urls.last(),
+                    "ctx": webhooks.size(),
+                };
+            },
+            sub (hash<auto> info) {}
+        );
+        webhooks_registered = True;
+    }
+
+    #! Returns an event as Mailgun sends it: the time and a token are signed with the webhook signing key
+    private static hash<auto> signEvent(hash<auto> event, string key) {
+        return {
+            "signature": {
+                "timestamp": "1529006854",
+                "token": "event-token",
+                "signature": hmac("sha256", "1529006854event-token", key).toHex(),
+            },
+            "event-data": event,
+        };
+    }
+
+    #! Returns the actions for the triggers
+    private list<hash<DataProviderActionInfo>> getTriggers() {
+        list<hash<DataProviderActionInfo>> rv = map $1,
+            DataProviderActionCatalog::getActions(MailgunDataProvider::AppName), $1.action_code == DPAT_EVENT;
+        assertEq(7, rv.size());
+        return rv;
+    }
+
+    #! Returns one event of the service for each trigger; those for delivery failures do not have the webhook's name
+    private hash<string, hash<auto>> getEvents() {
+        hash<string, hash<auto>> rv = map {
+            $1.action_val: {"event": $1.action_val, "id": $1.action_val, "recipient": "a@example.com"},
+        }, getTriggers();
+        rv.permanent_fail += {"event": "failed", "severity": "permanent", "reason": "bounce"};
+        rv.temporary_fail += {"event": "failed", "severity": "temporary", "reason": "generic"};
+        return rv;
+    }
+
+    #! Starts the server of the tests with the triggers
+    /** @param handler the handler for the requests
+        @param port the port of the server
+        @param tls the server uses HTTPS, as the connections do
+    */
+    private static HttpServer startEventServer(AbstractHttpRequestHandler handler, reference<int> port, *bool tls) {
+        HttpServer rv(<HttpServerOptionInfo>{
+            "logger": new Logger("server", LoggerLevel::getLevelError()),
+        });
+        hash<HttpListenerOptionInfo> listener = <HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0};
+        if (tls) {
+            listener += {
+                "cert": new SSLCertificate(TestCertificates::CertPem),
+                "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            };
+        }
+        port = rv.addListener(listener).port;
+        rv.setHandler("mailgun", "", NOTHING, handler);
+        rv.setDefaultHandler("mailgun", handler);
+        return rv;
+    }
+
+    #! Starts a trigger as an application does it: the values of the form are the context of the thread
+    private static AbstractDataProvider startTrigger(AbstractDataProvider provider, string path, Observer observer) {
+        webhooks = ();
+        DataProviderDataContextHelper dch({"api_domain": "mg.example.com"});
+        AbstractDataProvider rv = provider.getChildProviderPath(path);
+        cast<Observable>(rv).registerObserver(observer);
+        cast<DelayedObservable>(rv).observersReady();
+        return rv;
+    }
+
+    #! Each trigger reports its events, and no others
+    eventTests() {
+        checkJson();
+        registerWebhooks();
+        FakeMailgunHandler handler();
+        int port;
+        HttpServer server = startEventServer(handler, \port);
+        on_exit server.stop();
+        MailgunDataProvider::MailgunDataProvider provider(new MailgunRestClient::MailgunRestClientIo({
+            "apikey": "test-api-key",
+            "url": "http://127.0.0.1:" + port,
+        }));
+
+        hash<string, hash<auto>> events = getEvents();
+        foreach hash<DataProviderActionInfo> action in (getTriggers()) {
+            handler.requests = ();
+            TestObserver observer();
+            AbstractDataProvider source = startTrigger(provider, action.path, observer);
+            assertEq(1, webhooks.size(), action.action);
+            assertEq(1, handler.requests.size(), action.action);
+            assertEq(("POST", "v3/domains/mg.example.com/webhooks"),
+                (handler.requests[0].method, handler.requests[0].path), action.action);
+            assertTrue(split("&", handler.requests[0].body).contains("id=" + action.action_val), action.action);
+
+            # the service sends each webhook only its events; all are sent here
+            foreach hash<auto> event in (events.iterator()) {
+                call_function(webhooks[0].callback, signEvent(event, "test-api-key"));
+            }
+            assertEq((action.action_val,), (map $1.event_id, observer.events), action.action);
+            hash<auto> data = observer.events[0].data;
+            assertEq(events{action.action_val}.id, data.id, action.action);
+            assertEq(action.action_val, data.event, action.action);
+            assertEq(events{action.action_val}.severity, data.severity, action.action);
+
+            cast<DelayedObservable>(source).stopEvents();
+            assertEq("DELETE", handler.requests.last().method, action.action);
+        }
+
+        # an event for a delivery failure without a severity is of the type of the webhook
+        foreach string name in ("permanent_fail", "temporary_fail", "clicked") {
+            TestObserver observer();
+            AbstractDataProvider source = startTrigger(provider, "/events/" + name, observer);
+            call_function(webhooks[0].callback, signEvent({"event": "failed", "id": "1"}, "test-api-key"));
+            call_function(webhooks[0].callback, signEvent({"event": "failed", "id": "2", "severity": "new"},
+                "test-api-key"));
+            assertEq(name == "clicked" ? () : ("1",), (map $1.data.id, observer.events), name);
+            cast<DelayedObservable>(source).stopEvents();
+        }
+    }
+
+    #! A trigger that stops removes its own address from the webhook of the domain, and no other one
+    twoTriggersTest() {
+        checkJson();
+        registerWebhooks();
+        FakeMailgunWebhookHandler handler();
+        HttpServer server(<HttpServerOptionInfo>{
+            "logger": new Logger("server", LoggerLevel::getLevelError()),
+        });
+        on_exit server.stop();
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        server.setHandler("mailgun", "", NOTHING, handler);
+        server.setDefaultHandler("mailgun", handler);
+        MailgunDataProvider::MailgunDataProvider provider(new MailgunRestClient::MailgunRestClientIo({
+            "apikey": "test-api-key",
+            "url": "http://127.0.0.1:" + port,
+        }));
+        CapturingAppender appender();
+        Logger logger("test", LoggerLevel::getLevelInfo());
+        logger.addAppender(appender);
+
+        foreach hash<DataProviderActionInfo> action in (getTriggers()) {
+            string event = action.action_val;
+            # an address that something else registered for the same event
+            handler.addresses{event} = ("https://other.example.invalid/hook",);
+            webhook_urls = ();
+            list<AbstractDataProvider> sources = map startTrigger(provider, action.path, new TestObserver()),
+                xrange(1, 3);
+            assertEq(2, webhook_urls.size(), event);
+            assertEq(("https://other.example.invalid/hook",) + webhook_urls, handler.addresses{event}, event);
+
+            cast<DelayedObservable>(sources[0]).stopEvents();
+            assertEq(("https://other.example.invalid/hook", webhook_urls[1]), handler.addresses{event}, event);
+            cast<DelayedObservable>(sources[1]).stopEvents();
+            assertEq(("https://other.example.invalid/hook",), handler.addresses{event}, event);
+        }
+
+        # if Mailgun does not remove an address, the log says so without the address
+        hash<DataProviderActionInfo> action = getTriggers()[0];
+        AbstractDataProvider source = startTrigger(provider, action.path, new TestObserver());
+        source.setLogger(logger);
+        handler.remove_status = 500;
+        cast<DelayedObservable>(source).stopEvents();
+        assertRegex("error deleting Mailgun webhook", join("\n", appender.messages));
+        assertNRegex("hooks\\.example\\.invalid(/|%2F)", join("\n", appender.messages));
+
+        # with three addresses that were left there, a trigger does not start, and the error says what to do
+        handler.remove_status = 200;
+        list<string> left = map sprintf("https://hooks.example.invalid/left-%d", $1), xrange(1, 4);
+        handler.addresses = {action.action_val: left};
+        *hash<ExceptionInfo> error;
+        try {
+            startTrigger(provider, action.path, new TestObserver());
+        } catch (hash<ExceptionInfo> ex) {
+            error = ex;
+        }
+        assertEq("REST-RESPONSE-ERROR", error.err);
+        assertRegex("^HTTP 400 .*up to three addresses .*\"mg\\.example\\.com\".*under \"Webhooks\"", error.desc ?? "");
+        assertNRegex("hooks\\.example", error.desc ?? "");
+        assertEq(400, error.arg.status_code);
+        assertEq(left, handler.addresses{action.action_val});
+
+        # another error does not name the limit
+        handler.refused_keys = {"test-api-key": True};
+        remove error;
+        try {
+            startTrigger(provider, action.path, new TestObserver());
+        } catch (hash<ExceptionInfo> ex) {
+            error = ex;
+        }
+        assertEq("REST-RESPONSE-ERROR", error.err);
+        assertNRegex("three addresses", error.desc ?? "");
+    }
+
+    #! The debugging messages of a request give the names of the values in its body, and not the values
+    debugMessageTests() {
+        checkJson();
+        registerWebhooks();
+        FakeMailgunHandler handler();
+        int port;
+        HttpServer server = startEventServer(handler, \port);
+        on_exit server.stop();
+        MailgunDataProvider::MailgunDataProvider provider(new MailgunRestClient::MailgunRestClientIo({
+            "apikey": "test-api-key",
+            "url": "http://127.0.0.1:" + port,
+        }));
+        CapturingAppender appender();
+        Logger debug_logger("test", LoggerLevel::getLevelDebug());
+        debug_logger.addAppender(appender);
+        # the messages are only there if the module has its debugging code: the one that is loaded from its source has it if
+        # this test runs with debugging; a compiled one was built with or without it
+        bool debugging = False;
+        @debug(debugging = True);
+        bool compiled = get_module_hash().MailgunDataProvider.filename =~ /\.qmod$/;
+
+        # a trigger registers its address
+        {
+            webhooks = ();
+            DataProviderDataContextHelper dch({"api_domain": "mg.example.com"});
+            AbstractDataProvider source = provider.getChildProviderPath(getTriggers()[0].path);
+            source.setLogger(debug_logger);
+            cast<Observable>(source).registerObserver(new TestObserver());
+            cast<DelayedObservable>(source).observersReady();
+            cast<DelayedObservable>(source).stopEvents();
+        }
+        string messages = join("\n", appender.messages);
+        assertRegex("url=https", handler.requests[0].body);
+        bool has_messages = messages =~ /doPostFormEncoded: POST/;
+        if (compiled) {
+            # the other requests must do the same
+            debugging = has_messages;
+        }
+        assertEq(debugging, has_messages, messages);
+        # the address is only there in its masked form
+        assertNRegex("hooks\\.example\\.invalid(/(?!<masked>)|%2F)", messages);
+
+        # each kind of request with a body
+        provider.setLogger(debug_logger);
+        hash<auto> body = {"subject": "made up subject", "url": "https://hooks.example.invalid/made-up"};
+        hash<string, code> requests = {
+            "doPost": hash<auto> sub () { return provider.doPost("v3/test", body); },
+            "doPostFormEncoded": hash<auto> sub () { return provider.doPostFormEncoded("v3/test", body); },
+            "doPostMultipart": hash<auto> sub () { return provider.doPostMultipart("v3/test", body); },
+            "doPut": hash<auto> sub () { return provider.doPut("v3/test", body); },
+        };
+        foreach hash<auto> i in (requests.pairIterator()) {
+            appender.messages = ();
+            int before = handler.requests.size();
+            call_function(i.value);
+            assertEq(before + 1, handler.requests.size(), i.key);
+            messages = join("\n", appender.messages);
+            assertEq(debugging, messages.contains(i.key + ": P") && messages =~ /with values: .*"subject".*"url"/,
+                i.key + ": " + messages);
+            assertNRegex("made.up|hooks", messages, i.key);
+        }
+
+        # the steps with a body; the service sends some of its values back
+        handler.more = {
+            "member": {"address": "made-up@example.com", "name": "made up name"},
+            "route": {"id": "route_1", "description": "made up route"},
+        };
+        MailgunDataProvider::MailgunDataProvider steps(provider.getRestClient(), "mg.example.com");
+        foreach hash<auto> i in ((
+            {
+                "path": "send-email",
+                "req": {
+                    "from": "made-up@example.com",
+                    "to": "made-up-2@example.com",
+                    "subject": "made up subject",
+                    "text": "made up text",
+                },
+                "message": "sending email via domain mg.example.com",
+            }, {
+                "path": "add-mailing-list-member",
+                "req": {
+                    "list_address": "list@mg.example.com",
+                    "address": "made-up@example.com",
+                    "name": "made up name",
+                },
+                "message": "adding member to list list@mg.example.com",
+            }, {
+                "path": "create-route",
+                "req": {
+                    "expression": "match_recipient(\"made-up@example.com\")",
+                    "action": "forward(\"https://hooks.example.invalid/made-up\")",
+                    "description": "made up route",
+                },
+                "message": "creating route",
+            },
+        )) {
+            appender.messages = ();
+            AbstractDataProvider step = steps.getChildProvider(i.path);
+            step.setLogger(debug_logger);
+            step.doRequest(i.req);
+            string sent = handler.requests.last().body;
+            assertRegex("made", sent, i.path);
+            messages = join("\n", appender.messages);
+            assertEq(debugging, messages.contains(sprintf("%s with %d fields", i.message, sent.split("&").size())),
+                i.path + ": " + messages);
+            assertNRegex("made.up|hooks", messages, i.path);
+        }
+    }
+
+    #! Returns a connection to the server of the tests
+    private static MailgunRestClient::MailgunRestConnection getTestConnection(int port, *hash<auto> opts) {
+        return new MailgunRestClient::MailgunRestConnection("test", "test", "mailgun://127.0.0.1:" + port, {},
+            {"apikey": "test-api-key", "api_domain": "mg.example.com", "ssl_verify_cert": False} + opts);
+    }
+
+    #! Returns the REST client of a connection to the server of the tests
+    private static MailgunRestClient::MailgunRestClientIo getTestClient(int port, *hash<auto> opts) {
+        return new MailgunRestClient::MailgunRestClientIo({
+            "apikey": "test-api-key",
+            "api_domain": "mg.example.com",
+            "url": "https://127.0.0.1:" + port,
+            "ssl_verify_cert": False,
+        } + opts);
+    }
+
+    #! Sends an event to the trigger that was started last, and returns \c True if it was reported
+    private static bool isReported(TestObserver observer, hash<auto> event, string key) {
+        observer.events = ();
+        call_function(webhooks[0].callback, signEvent(event, key));
+        return observer.events.size() == 1;
+    }
+
+    #! A running trigger verifies its events with the key of its connection after a change
+    changedConnectionTests() {
+        checkJson();
+        registerWebhooks();
+        FakeMailgunHandler handler();
+        int port;
+        HttpServer server = startEventServer(handler, \port, True);
+        on_exit server.stop();
+
+        hash<string, hash<auto>> events = getEvents();
+        foreach hash<DataProviderActionInfo> action in (getTriggers()) {
+            hash<auto> event = events{action.action_val};
+            foreach *string old_key in (NOTHING, "old-key") {
+                string label = sprintf("%s, %y", action.action, old_key);
+                # the provider is made from a connection, as an application does it
+                AbstractDataProvider provider = getTestConnection(port, {"webhook_signing_key": old_key})
+                    .getDataProvider();
+                TestObserver observer();
+                AbstractDataProvider source = startTrigger(provider, action.path, observer);
+                MailgunRestClient::MailgunRestClientIo first_client
+                    = cast<MailgunDataProvider::MailgunDataProviderBase>(source).getRestClient();
+                int requests = handler.requests.size();
+                assertTrue(isReported(observer, event, old_key ?? "test-api-key"), label);
+                assertFalse(isReported(observer, event, "new-key"), label);
+
+                # the key is entered for the first time, or replaced
+                MailgunRestClient::MailgunRestConnection changed = getTestConnection(port,
+                    {"webhook_signing_key": "new-key"});
+                MailgunRestClient::MailgunRestClientIo client = getTestClient(port,
+                    {"webhook_signing_key": "new-key"});
+                source.updateConnectionObjects(changed, client);
+                assertTrue(isReported(observer, event, "new-key"), label);
+                assertFalse(isReported(observer, event, old_key ?? "test-api-key"), label);
+                assertEq(client, cast<MailgunDataProvider::MailgunDataProviderBase>(source).getRestClient(), label);
+
+                # the client that registered the webhook gets the logger as well, as it can be needed to remove it
+                assertNeq(client, first_client, label);
+                Logger logger("changed", LoggerLevel::getLevelInfo());
+                source.setLogger(logger);
+                assertEq((logger, logger), (client.getLogger(), first_client.getLogger()), label);
+                source.setLogger();
+                assertEq((NOTHING, NOTHING), (client.getLogger(), first_client.getLogger()), label);
+
+                # the key is removed again: the API key of the new client is used
+                source.updateConnectionObjects(changed, getTestClient(port, {"apikey": "other-api-key"}));
+                assertTrue(isReported(observer, event, "other-api-key"), label);
+                assertFalse(isReported(observer, event, "new-key"), label);
+
+                # an object of another type changes nothing
+                assertThrows("UPDATE-CONNECTION-ERROR", \source.updateConnectionObjects(), (changed, changed), label);
+                assertTrue(isReported(observer, event, "other-api-key"), label);
+
+                # the webhook is not registered again
+                assertEq(requests, handler.requests.size(), label);
+                cast<DelayedObservable>(source).stopEvents();
+            }
+        }
+
+        # a provider that was created with a connection has the new one afterwards
+        MailgunRestClient::MailgunRestConnection conn = getTestConnection(port);
+        MailgunDataProvider::MailgunDataProvider provider(conn);
+        assertEq(conn, provider.getConnection());
+        MailgunRestClient::MailgunRestConnection changed = getTestConnection(port, {"webhook_signing_key": "new-key"});
+        MailgunRestClient::MailgunRestClientIo client = getTestClient(port, {"webhook_signing_key": "new-key"});
+        provider.updateConnectionObjects(changed, client);
+        assertEq(changed, provider.getConnection());
+        assertEq("new-key", provider.getWebhookSigningKey());
+        assertEq("mg.example.com", provider.getApiDomain());
+        provider.updateConnectionObjects(client, client);
+        assertNothing(provider.getConnection());
+        # one that was created with a client still has none
+        provider = new MailgunDataProvider::MailgunDataProvider(client);
+        provider.updateConnectionObjects(changed, client);
+        assertNothing(provider.getConnection());
+    }
+
+    #! A trigger removes its address with the client that can do it
+    stopAfterChangeTests() {
+        checkJson();
+        registerWebhooks();
+        FakeMailgunWebhookHandler handler();
+        int port;
+        HttpServer server = startEventServer(handler, \port, True);
+        on_exit server.stop();
+
+        hash<DataProviderActionInfo> action = getTriggers()[0];
+        foreach hash<auto> i in (
+            {"label": "no change", "refused": (), "keys": ("test-api-key",), "removed": True},
+            {"label": "the old key is invalid", "new": True, "refused": ("test-api-key",), "keys": ("new-api-key",),
+                "removed": True},
+            {"label": "both are valid", "new": True, "refused": (), "keys": ("new-api-key",), "removed": True},
+            {"label": "another account", "new": True, "refused": ("new-api-key",),
+                "keys": ("new-api-key", "test-api-key"), "removed": True},
+            {"label": "none is valid", "new": True, "refused": ("new-api-key", "test-api-key"),
+                "keys": ("new-api-key", "test-api-key"), "removed": False},
+        ) {
+            handler.addresses = {};
+            handler.refused_keys = {};
+            handler.remove_keys = ();
+            webhook_urls = ();
+            AbstractDataProvider source = startTrigger(getTestConnection(port).getDataProvider(), action.path,
+                new TestObserver());
+            assertEq(webhook_urls, handler.addresses{action.action_val}, i.label);
+            CapturingAppender appender();
+            Logger logger("test", LoggerLevel::getLevelInfo());
+            logger.addAppender(appender);
+            source.setLogger(logger);
+            if (i.new) {
+                hash<auto> opts = {"apikey": "new-api-key"};
+                source.updateConnectionObjects(getTestConnection(port, opts), getTestClient(port, opts));
+            }
+            map handler.refused_keys{$1} = True, i.refused;
+            cast<DelayedObservable>(source).stopEvents();
+            assertEq(i.keys, handler.remove_keys, i.label);
+            assertEq(i.removed ? () : webhook_urls, handler.addresses{action.action_val}, i.label);
+            string log_text = join("\n", appender.messages);
+            assertEq(i.removed ? 0 : 2, (log_text =~ x/(error deleting Mailgun webhook)/g).size(), i.label);
+            assertNRegex("-api-key|hooks\\.example\\.invalid(/|%2F)", log_text, i.label);
+            # a second stop does nothing
+            cast<DelayedObservable>(source).stopEvents();
+            assertEq(i.keys, handler.remove_keys, i.label);
+        }
+    }
+
+    #! A webhook signing key that code sets, and keys with blanks
+    signingKeyFromCodeTests() {
+        checkJson();
+        registerWebhooks();
+        FakeMailgunHandler handler();
+        int port;
+        HttpServer server = startEventServer(handler, \port, True);
+        on_exit server.stop();
+        hash<DataProviderActionInfo> action = getTriggers()[0];
+        hash<auto> event = getEvents(){action.action_val};
+        MailgunRestClient::MailgunRestClientIo client = getTestClient(port);
+
+        # a key that code gives to the provider is the one of its triggers
+        MailgunDataProvider::MailgunDataProvider provider(client);
+        provider.setWebhookSigningKey("code-key");
+        TestObserver observer();
+        AbstractDataProvider source = startTrigger(provider, action.path, observer);
+        assertTrue(isReported(observer, event, "code-key"));
+        assertFalse(isReported(observer, event, "test-api-key"));
+        # it stays if the connection changes
+        MailgunRestClient::MailgunRestClientIo new_client = getTestClient(port, {"webhook_signing_key": "new-key"});
+        source.updateConnectionObjects(new_client, new_client);
+        assertTrue(isReported(observer, event, "code-key"));
+        assertFalse(isReported(observer, event, "new-key"));
+
+        # a key that is set for a trigger is used by this trigger
+        cast<MailgunDataProvider::MailgunDataProviderBase>(source).setWebhookSigningKey(" trigger-key\n");
+        assertTrue(isReported(observer, event, "trigger-key"));
+        assertFalse(isReported(observer, event, "code-key"));
+        assertEq("code-key", provider.getWebhookSigningKey());
+
+        # with an empty key every event is refused, and the log says why
+        CapturingAppender appender(True);
+        Logger logger("test", LoggerLevel::getLevelInfo());
+        logger.addAppender(appender);
+        source.setLogger(logger);
+        foreach string none in ("", " \n") {
+            appender.messages = ();
+            cast<MailgunDataProvider::MailgunDataProviderBase>(source).setWebhookSigningKey(none);
+            foreach string key in ("", "x", "trigger-key", "test-api-key") {
+                assertFalse(isReported(observer, event, key), sprintf("%y, %y", none, key));
+            }
+            assertRegex("ERROR.*no webhook signing key is set", appender.messages[0]);
+        }
+        cast<DelayedObservable>(source).stopEvents();
+
+        # an API key that is given beside a client is the one of the triggers as well
+        source = startTrigger(new MailgunDataProvider::MailgunDataProvider({
+            "mailgunrestclient": client,
+            "apikey": "option-key",
+        }), action.path, observer);
+        assertTrue(isReported(observer, event, "option-key"));
+        assertFalse(isReported(observer, event, "test-api-key"));
+        cast<DelayedObservable>(source).stopEvents();
+
+        # whitespace around the key of a connection or a client is ignored; one that has nothing else is none
+        foreach hash<auto> i in (
+            {"given": " signing-key\n", "used": "signing-key"},
+            {"given": "signing-key\r\n", "used": "signing-key"},
+            {"given": " \n", "used": "test-api-key"},
+        ) {
+            foreach AbstractDataProvider prov in (
+                getTestConnection(port, {"webhook_signing_key": i.given}).getDataProvider(),
+                new MailgunDataProvider::MailgunDataProvider(getTestClient(port, {"webhook_signing_key": i.given})),
+            ) {
+                string label = sprintf("%y, %d", i.given, $#);
+                source = startTrigger(prov, action.path, observer);
+                assertTrue(isReported(observer, event, i.used), label);
+                assertFalse(isReported(observer, event, "wrong-key"), label);
+                cast<DelayedObservable>(source).stopEvents();
+            }
+        }
+
+        # a wrong signature is an error of the setup if the signing key is missing, and a warning otherwise
+        foreach hash<auto> i in (
+            {"opts": {"webhook_signing_key": "signing-key"}, "level": "WARN"},
+            {"opts": {}, "level": "ERROR"},
+        ) {
+            appender.messages = ();
+            source = startTrigger(getTestConnection(port, i.opts).getDataProvider(), action.path, observer);
+            source.setLogger(logger);
+            assertFalse(isReported(observer, event, "wrong-key"), i.level);
+            assertRegex("^" + i.level + " .*signature mismatch", appender.messages[0], i.level);
+            cast<DelayedObservable>(source).stopEvents();
+        }
+    }
+
+    #! An event is only reported if its signature is right for the webhook signing key
+    signedEventTests() {
+        checkJson();
+        registerWebhooks();
+        FakeMailgunHandler handler();
+        int port;
+        HttpServer server = startEventServer(handler, \port);
+        on_exit server.stop();
+
+        hash<string, hash<auto>> events = getEvents();
+        foreach *string signing_key in ("test-signing-key", "", NOTHING) {
+            MailgunRestClient::MailgunRestClientIo rest({
+                "apikey": "test-api-key",
+                "url": "http://127.0.0.1:" + port,
+                "webhook_signing_key": signing_key,
+            });
+            MailgunDataProvider::MailgunDataProvider provider(rest);
+            string right_key = signing_key.val() ? signing_key : "test-api-key";
+            string wrong_key = signing_key.val() ? "test-api-key" : "test-signing-key";
+
+            foreach hash<DataProviderActionInfo> action in (getTriggers()) {
+                string label = sprintf("%s with the key %y", action.action, signing_key);
+                TestObserver observer();
+                AbstractDataProvider source = startTrigger(provider, action.path, observer);
+                CapturingAppender appender();
+                Logger logger("test", LoggerLevel::getLevelInfo());
+                logger.addAppender(appender);
+                source.setLogger(logger);
+
+                hash<auto> event = events{action.action_val};
+                call_function(webhooks[0].callback, signEvent(event, right_key));
+                assertEq((action.action_val,), (map $1.event_id, observer.events), label);
+                assertEq((), appender.messages, label);
+
+                # an event with a signature of another key, one of another token, and one without are refused
+                call_function(webhooks[0].callback, signEvent(event, wrong_key));
+                string log_text = join("\n", appender.messages);
+                if (signing_key.val()) {
+                    assertNRegex("missing in the connection", log_text, label);
+                } else {
+                    assertRegex("the webhook signing key is missing in the connection", log_text, label);
+                    assertRegex("Settings > API Security", log_text, label);
+                }
+                hash<auto> signed = signEvent(event, right_key);
+                signed.signature.token = "other";
+                call_function(webhooks[0].callback, signed);
+                call_function(webhooks[0].callback, {"event-data": event});
+                assertEq(1, observer.events.size(), label);
+                assertNRegex("test-(api|signing)-key", join("\n", appender.messages), label);
+                cast<DelayedObservable>(source).stopEvents();
+            }
+        }
+    }
+
     #! Connection tests - verify connection scheme registration
     connectionTests() {
         checkJson();
@@ -763,6 +1489,9 @@ public class MailgunDataProviderTest inherits QUnit::Test {
         assertTrue(scheme.options.hasKey("api_region"));
         assertTrue(scheme.options.hasKey("api_domain"));
         assertTrue(scheme.options."apikey".sensitive);
+        assertTrue(scheme.options.webhook_signing_key.sensitive);
+        assertRegex("Settings > API Security", scheme.options.webhook_signing_key.desc);
+        assertEq("apikey", scheme.required_options);
 
         # Check API region allowed values
         assertTrue(scheme.options.api_region.allowed_values.size() == 2);
@@ -1350,6 +2079,27 @@ public class MailgunDataProviderTest inherits QUnit::Test {
 
         if (m_options.verbose) {
             printf("\n--- Webhook Trigger tests completed ---\n");
+        }
+    }
+}
+
+#! An appender that keeps every message
+class CapturingAppender inherits LoggerAppenderWithLayout {
+    public {
+        list<string> messages = ();
+    }
+
+    #! Creates the object
+    /** @param level each message starts with its level
+    */
+    constructor(*bool level) : LoggerAppenderWithLayout("capture",
+            new LoggerLayoutPattern(level ? "%p %m" : "%m")) {
+        open();
+    }
+
+    public processEventImpl(int type, auto params) {
+        if (type == LoggerAppender::EVENT_LOG) {
+            push messages, params.toString();
         }
     }
 }

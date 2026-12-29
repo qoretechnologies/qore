@@ -1,0 +1,315 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+
+%exec-class QuotedFieldLinesTest
+
+#! A line iterator that gives the lines it was made with; the line separator given to getSplitLine() joins them
+class GivenLines inherits AbstractLineIterator {
+    private {
+        list<string> lines;
+        int pos = -1;
+    }
+
+    constructor(list<string> lines) {
+        self.lines = lines;
+    }
+
+    bool next() {
+        if (++pos < lines.size()) {
+            return True;
+        }
+        pos = -1;
+        return False;
+    }
+
+    bool valid() {
+        return pos >= 0;
+    }
+
+    string getValue() {
+        return lines[pos];
+    }
+
+    string getLine() {
+        return lines[pos];
+    }
+
+    int index() {
+        return pos + 1;
+    }
+
+    reset() {
+        pos = -1;
+    }
+}
+
+#! Tests quoted fields that continue on more lines: the search for the closing quote goes on where a line was added
+class QuotedFieldLinesTest inherits QUnit::Test {
+    private {
+        #! the text before and after the line breaks of a field
+        const Parts = ("", "a", "\"", "\"\"", "a\"", "\"a", "\\", "\\\\a", "ä", ",");
+    }
+
+    constructor() : QUnit::Test("QuotedFieldLines test", "1.0") {
+        addTestCase("quotes and escapes at line ends and starts", \testLineEnds());
+        addTestCase("backslash escapes at line ends and starts", \testBackslash());
+        addTestCase("a quote of several characters that starts at a line's end", \testLongQuotes());
+        addTestCase("characters with bytes that are other characters", \testCharacters());
+        addTestCase("several long fields in a record", \testLongFields());
+        addTestCase("the cost of a field with many lines", \testCost());
+        set_return_value(main());
+    }
+
+    #! Returns the fields of the first line of the data in the given encoding, converted to UTF-8
+    private static list<string> splitFirst(string data, string enc, string quote_escape) {
+        DataLineIterator i(convert_encoding(data, enc));
+        i.next();
+        list<string> l = i.getSplitLine(",", "\"", quote_escape: quote_escape);
+        # the record has all the lines of the data
+        if (i.next()) {
+            throw "TEST-ERROR", sprintf("a line is left: %y", i.getValue());
+        }
+        return cast<list<string>>(map convert_encoding($1, "UTF-8"), l);
+    }
+
+    testLineEnds() {
+        foreach string enc in ("UTF-8", "UTF-16LE", "UTF-16BE", "ISO-8859-1", "Shift_JIS", "CP932") {
+            # Shift_JIS has a yen sign in place of the backslash
+            list<string> parts = enc == "Shift_JIS" || enc == "CP932"
+                ? (map $1, Parts, $1 != "ä" && $1 !~ /\\/) + "ポ"
+                : Parts;
+            foreach string eol in ("\n", "\r\n", "\r") {
+                int ok;
+                *string bad;
+                foreach string p1 in (parts) {
+                    foreach string p2 in (parts) {
+                        foreach string p3 in (parts) {
+                            string value = p1 + eol + p2 + eol + p3;
+                            string data = "1,\"" + replace(value, "\"", "\"\"") + "\",\"" + eol + "\"\"\",2";
+                            list<string> l = splitFirst(data, enc, "\"");
+                            if (l == ("1", value, eol + "\"", "2")) {
+                                ++ok;
+                            } else {
+                                bad = sprintf("%y: %y", data, l);
+                            }
+                        }
+                    }
+                }
+                assertEq(NOTHING, bad);
+                assertEq(parts.size() * parts.size() * parts.size(), ok, sprintf("%s %y", enc, eol));
+            }
+        }
+    }
+
+    testBackslash() {
+        # the text in the data and the text of the field
+        list<list<string>> parts = (
+            ("", ""), ("a", "a"), ("\\\"", "\""), ("\"\"", "\""), ("a\\\"", "a\""), ("\\\"a", "\"a"),
+            ("\\\"\\\"", "\"\""), ("\\\"\"\"", "\"\""), ("\\a", "\\a"), ("ä", "ä"),
+        );
+        foreach string enc in ("UTF-8", "UTF-16LE", "UTF-16BE", "ISO-8859-1") {
+            foreach string eol in ("\n", "\r\n", "\r") {
+                int ok;
+                *string bad;
+                foreach list<string> p1 in (parts) {
+                    foreach list<string> p2 in (parts) {
+                        foreach list<string> p3 in (parts) {
+                            string data = "\"" + p1[0] + eol + p2[0] + eol + p3[0] + "\",2";
+                            list<string> l = splitFirst(data, enc, "\\");
+                            if (l == (p1[1] + eol + p2[1] + eol + p3[1], "2")) {
+                                ++ok;
+                            } else {
+                                bad = sprintf("%y: %y", data, l);
+                            }
+                        }
+                    }
+                }
+                assertEq(NOTHING, bad);
+                assertEq(parts.size() * parts.size() * parts.size(), ok, sprintf("%s %y", enc, eol));
+            }
+        }
+        # an escape at the end of a line does not escape a quote at the start of the next one
+        assertEq(("a\\\n", "2"), splitFirst("\"a\\\n\",2", "UTF-8", "\\"));
+        # without a line separator it does
+        assertEq(("a\"b", "2"), splitLines(("\"a\\", "\"b", "\",2"), ",", "\"", "\\"));
+    }
+
+    #! Returns the fields of the lines, which are joined without a separator
+    private static list<string> splitLines(list<string> lines, string separator, string quote, string quote_escape) {
+        GivenLines i(lines);
+        i.next();
+        return i.getSplitLine(separator, quote, "", quote_escape: quote_escape);
+    }
+
+    testLongQuotes() {
+        # the data is cut into lines at every place and at every two places after the opening quote
+        foreach list<string> c in (
+            ("<q>ab<q>;;;2", "ab"),
+            ("<q>a<<q<q>;;;2", "a<<q"),
+            ("<q><q><q>a<q><q>;<q>;;;2", "<q>a<q>;"),
+            ("<q>\\<q>a\\<q><q>;;;2", "<q>a<q>"),
+        ) {
+            string data = c[0];
+            int ok;
+            *string bad;
+            for (int i = 3; i < data.size(); ++i) {
+                for (int j = i; j < data.size(); ++j) {
+                    # (a doubled quote is only one if it is on one line, as is a separator after a quote)
+                    list<string> lines = (data.substr(0, i), data.substr(i, j - i), data.substr(j));
+                    list<string> l;
+                    try {
+                        l = splitLines(lines, ";;;", "<q>", "\\");
+                    } catch (hash<ExceptionInfo> ex) {
+                        l = (ex.err,);
+                    }
+                    list<string> expected = getExpected(lines);
+                    if (l == expected) {
+                        ++ok;
+                    } else {
+                        bad = sprintf("%y: %y, expected %y", lines, l, expected);
+                    }
+                }
+            }
+            assertEq(NOTHING, bad);
+            int n = data.size() - 3;
+            assertEq(n * (n + 1) / 2, ok, c[0]);
+        }
+        assertEq(("a<<q", "2"), splitLines(("<q>a<<q<", "q", ">;;;2"), ";;;", "<q>", "\\"));
+    }
+
+    #! The rules of a quoted field with the quote "<q>" and the separator ";;;", written character by character
+    private static list<string> getExpected(list<string> lines) {
+        string text = shift lines;
+        # a line is added only when there is no quote in the rest of the text
+        int pos = 0;
+        string field;
+        int quotes = countQuotes(text, \pos);
+        if (!(quotes % 2)) {
+            return getRest(strmul("<q>", (quotes - 2) / 2), text, pos);
+        }
+        field = strmul("<q>", quotes / 2);
+        while (True) {
+            int p = text.find("<q>", pos);
+            if (p < 0) {
+                if (!lines) {
+                    return ("SPLIT-ERROR",);
+                }
+                text += shift lines;
+                continue;
+            }
+            if (p > pos && text[p - 1] == "\\") {
+                field += text.substr(pos, p - pos - 1) + "<q>";
+                pos = p + 3;
+                continue;
+            }
+            field += text.substr(pos, p - pos);
+            pos = p;
+            quotes = countQuotes(text, \pos);
+            field += strmul("<q>", quotes / 2);
+            if (quotes % 2) {
+                return getRest(field, text, pos);
+            }
+        }
+    }
+
+    private static int countQuotes(string text, reference<int> pos) {
+        int rv;
+        while (text.substr(pos, 3) == "<q>") {
+            pos += 3;
+            ++rv;
+        }
+        return rv;
+    }
+
+    private static list<string> getRest(string field, string text, int pos) {
+        if (pos == text.size()) {
+            return (field,);
+        }
+        if (text.substr(pos, 3) != ";;;") {
+            return ("SPLIT-ERROR",);
+        }
+        string rest = text.substr(pos + 3);
+        return rest.empty() ? (field,) : (field, rest);
+    }
+
+    #! Returns the text, whose only characters above ASCII may be "亅", in GBK
+    /** The iconv of musl converts from GBK, but not to it.
+    */
+    private static string toGbk(string text) {
+        string hex = make_hex_string(convert_encoding(text, "UTF-8"));
+        # no other byte of the text is above 7f, so this finds only whole characters
+        return force_encoding(binary_to_string(parse_hex_string(replace(hex, "e4ba85", "817c")), "ISO-8859-1"), "GBK");
+    }
+
+    testCharacters() {
+        # the second byte of "亅" in GBK (81 7c) is a vertical bar
+        string enc = "GBK";
+        assertEq(<817c>, binary(toGbk("亅")));
+        assertEq("a亅b", convert_encoding(toGbk("a亅b"), "UTF-8"));
+        code get = list<string> sub (list<string> lines) {
+            return cast<list<string>>(map convert_encoding($1, "UTF-8"),
+                splitLines(cast<list<string>>(map toGbk($1), lines), toGbk(","), toGbk("|"), toGbk("|")));
+        };
+        assertEq(("亅", "2"), get(("|", "亅|,2")));
+        assertEq(("亅亅", "2"), get(("|亅", "亅|,2")));
+        assertEq(("a亅b亅|", "2"), get(("|a亅", "b亅", "|||,2")));
+        # a character whose bytes are on two lines
+        list<string> lines = (
+            force_encoding(binary_to_string(<7c6181>, "ISO-8859-1"), enc),
+            force_encoding(binary_to_string(<7c627c2c32>, "ISO-8859-1"), enc),
+        );
+        list<string> l = splitLines(lines, toGbk(","), toGbk("|"), toGbk("|"));
+        assertEq(("a亅b", "2"), cast<list<string>>(map convert_encoding($1, "UTF-8"), l));
+    }
+
+    testLongFields() {
+        string a = strmul("a \"quoted\" text\n", 2000);
+        string b = strmul("ä\r\n", 3000);
+        string data = "\"" + replace(a, "\"", "\"\"") + "\",x,\"" + b + "\"";
+        assertTrue(splitFirst(data, "UTF-8", "\"") == (a, "x", b));
+        assertTrue(splitFirst(data, "UTF-16LE", "\"") == (a, "x", b));
+    }
+
+    testCost() {
+%ifndef QoreDebug
+        testSkip("the bytes searched are counted only in a debug build");
+%else
+        # the encoding, the quote and the text of a line
+        foreach list<string> c in (("UTF-8", "\"", "abc def"), ("UTF-16LE", "\"", "abc def"),
+                ("GBK", "|", "亅 def"), ("UTF-8", "\"", "a \"\"b\"\" c")) {
+            list<int> costs = map getCost(c[0], c[1], c[2], $1), (500, 2000);
+            # four times the lines; the square would be 16 times the bytes
+            assertGt(500 * 5, costs[0], c[0]);
+            assertLt(costs[0] * 5, costs[1], sprintf("%s %y: %y bytes", c[0], c[2], costs));
+        }
+%endif
+    }
+
+%ifdef QoreDebug
+    #! Returns the number of bytes searched for a field with the given number of lines
+    private static int getCost(string enc, string quote, string line, int lines) {
+        code<string(string)> to_enc = string sub (string text) {
+            return enc == "GBK" ? toGbk(text) : convert_encoding(text, enc);
+        };
+        string data = quote + strmul(line + "\n", lines) + quote + ",2";
+        # the line end of a DataLineIterator is converted to the encoding of the data, which musl cannot do for GBK
+        AbstractLineIterator i = enc == "GBK"
+            ? new GivenLines(cast<list<string>>(map to_enc($1), data.split("\n")))
+            : new DataLineIterator(to_enc(data));
+        i.next();
+        int start = dbg_get_string_scan_bytes();
+        list<string> l = i.getSplitLine(to_enc(","), to_enc(quote), to_enc("\n"), quote_escape: to_enc(quote));
+        int rv = dbg_get_string_scan_bytes() - start;
+        if (l.size() != 2) {
+            throw "TEST-ERROR", sprintf("%d fields", l.size());
+        }
+        return rv;
+    }
+%endif
+}

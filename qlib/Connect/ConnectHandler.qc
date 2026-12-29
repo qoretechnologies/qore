@@ -111,6 +111,8 @@ public class ConnectHandler inherits HttpServer::AbstractHttpRequestHandler {
     #! Register a unary RPC handler
     /** Handler signature: \c auto \c sub(auto \c request, hash<auto> \c metadata)
 
+        If the handler returns NOTHING, the response is an empty message encoded with the request codec.
+
         @param service the service name (e.g., \c "Greeter")
         @param method the method name (e.g., \c "SayHello")
         @param handler the handler callback
@@ -608,8 +610,10 @@ handler.registerDatagramBidi("Sensor", "Exchange",
 
         # Only POST is valid for Connect RPC
         if (hdr.method != "POST") {
-            return makeErrorResponse(405, CONNECT_ERROR_UNIMPLEMENTED,
+            hash<HttpResponseInfo> response = makeErrorResponse(405, CONNECT_ERROR_UNIMPLEMENTED,
                 sprintf("method %y not allowed; POST required", hdr.method));
+            response.hdr.Allow = "POST";
+            return response;
         }
 
         # Extract service/method from path
@@ -799,14 +803,16 @@ handler.registerDatagramBidi("Sensor", "Exchange",
 
         # Check deadline after handler returns
         if (deadline && now_us() > deadline) {
-            return makeErrorResponse(408, CONNECT_ERROR_DEADLINE_EXCEEDED, "deadline exceeded");
+            return makeErrorResponse(ConnectError::httpStatusForError(CONNECT_ERROR_DEADLINE_EXCEEDED),
+                CONNECT_ERROR_DEADLINE_EXCEEDED, "deadline exceeded");
         }
 
         # Serialize response
-        binary response_body = codec.serialize(response);
+        binary response_body = codec.serialize(response ?? {});
         return <HttpResponseInfo>{
             "code": 200,
-            "body": response_body,
+            # HttpServer changes an empty binary body to 204. Keep 200 for a zero-byte protobuf message.
+            "body": response_body.size() ? response_body : new BinaryInputStream(response_body),
             "hdr": {
                 "Content-Type": ConnectContentTypePrefix + codec.name(),
             },

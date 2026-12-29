@@ -1,0 +1,21 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires Mime
+%requires json
+
+%include ActionBatchRegistration.qc
+
+%exec-class ActionBatchRegistrationPart4
+
+#! runs part 4 of 4 of the cases of ActionBatchRegistrationBase
+class ActionBatchRegistrationPart4 inherits ActionBatchRegistrationBase {
+    constructor() : ActionBatchRegistrationBase("ActionBatchRegistrationPart4", 4) {
+    }
+}

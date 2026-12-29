@@ -84,7 +84,10 @@ public:
    }
 
    DLLLOCAL void close(ExceptionSink* xsink) override {
-      assert(!isClosed());
+      if (isClosed()) {
+         raiseClosed(xsink);
+         return;
+      }
       int rc = f.close();
       if (rc) {
          xsink->raiseException("FILE-CLOSE-ERROR", "Error %d closing file", rc);
@@ -92,7 +95,10 @@ public:
    }
 
    DLLLOCAL void write(const void *ptr, int64 count, ExceptionSink *xsink) override {
-      assert(!isClosed());
+      if (isClosed()) {
+         raiseClosed(xsink);
+         return;
+      }
       assert(count >= 0);
       // a write that has raised an exception (an I/O error, or the thread cancelled while it waited for room)
       // reports it alone; the number of bytes written is 64-bit, as a write can be of 2 GiB or more
@@ -175,14 +181,14 @@ public:
          return -1;
       }
       if (pfd.revents & (POLLERR | POLLHUP)) {
-         raiseClosed(xsink);
+         raiseReaderClosed(xsink);
          return -1;
       }
       int err;
       ssize_t rc = qore_file_stream_write_now(fd, ptr, static_cast<size_t>(count), err);
       if (rc < 0) {
          if (err == EPIPE) {
-            raiseClosed(xsink);
+            raiseReaderClosed(xsink);
          } else {
             xsink->raiseException("FILE-WRITE-ERROR", "write failed: %s", strerror(err));
          }
@@ -197,7 +203,7 @@ private:
    QoreFile f;
 
    //! raises OUTPUT-STREAM-ERROR for a reading end that has closed
-   DLLLOCAL void raiseClosed(ExceptionSink* xsink) const {
+   DLLLOCAL void raiseReaderClosed(ExceptionSink* xsink) const {
       xsink->raiseException("OUTPUT-STREAM-ERROR", "the stream's reading end has closed: %s", strerror(EPIPE));
    }
 };

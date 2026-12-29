@@ -1964,7 +1964,9 @@ static uint64_t resolveExprSlotIntern(AOTExprKind kind, const char* ref1, const 
             size_t bin_len = hex_len / 2;
             SimpleRefHolder<BinaryNode> bin(new BinaryNode);
             if (bin_len > 0) {
-                bin->preallocate(bin_len);
+                if (bin->preallocate(bin_len)) {
+                    qore_throw_bad_alloc();
+                }
                 unsigned char* dst = static_cast<unsigned char*>(
                     const_cast<void*>(bin->getPtr()));
                 for (size_t i = 0; i < bin_len; ++i) {

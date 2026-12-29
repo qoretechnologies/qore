@@ -73,7 +73,8 @@ public class WaveIncomeExpenseCreateDataType inherits HashDataType {
                 "type": StringOrNothingType,
                 "display_name": "Type",
                 "short_desc": "The entry type (income or expense)",
-                "desc": "The type of the entry: income or expense",
+                "desc": "The type of the entry: income or expense; it is not sent to Wave, which takes it from the "
+                    "`direction` of the `anchor`",
                 "allowed_values": (
                     <AllowedValueInfo>{
                         "value": "income",
@@ -142,9 +143,8 @@ public class WaveCreateIncomeExpenseDataProvider inherits WaveDataProviderBase {
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
         @assert(req.businessId.val(), "businessId is required");
         @assert(req.externalId.val(), "externalId is required");
-        hash<auto> result = doMutation(MoneyTransactionCreateMutation, {"input": req},
-            "moneyTransactionCreate", "transaction");
-        return result;
+        # the request of Wave has no type; the direction of the anchor makes the entry an income or an expense
+        return createTransaction(req - "type");
     }
 
     #! Returns the description of a successful request message, if any

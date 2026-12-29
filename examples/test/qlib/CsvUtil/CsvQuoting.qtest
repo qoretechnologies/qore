@@ -36,8 +36,8 @@ class CsvQuotingTest inherits QUnit::Test {
 
     defaultQuoting() {
         # without the new options, the output is as before
-        assertEq("a,,,null,1,1.5,2.5,1,\"x,y\"\n", write(Row));
-        assertEq("\"a\",\"\",\"\",\"null\",\"1\",\"1.5\",\"2.5\",\"1\",\"x,y\"\n", write(Row, {"optimal_quotes": False}));
+        assertEq("a,,,,1,1.5,2.5,1,\"x,y\"\n", write(Row));
+        assertEq("\"a\",\"\",\"\",\"\",\"1\",\"1.5\",\"2.5\",\"1\",\"x,y\"\n", write(Row, {"optimal_quotes": False}));
     }
 
     quoteTypes() {

@@ -8403,6 +8403,12 @@ void AsyncIoControllerPriv::cancelSyncExec(SyncExecCancel& c, const QoreObject* 
             takeKeptSyncSubmitLocked(*t, c.key, spop_obj, kept);
         }
     }
+#ifdef DEBUG
+    // reports that the interrupted caller has given its operation up and waits for the I/O thread
+    if (completion && qore_dbg_sync_exec_hold_armed.load(std::memory_order_relaxed)) {
+        qore_dbg_http_hold(QoreDbgHttpHoldPoint::SyncExecCancelQueued);
+    }
+#endif
 
     if (!kept.empty()) {
         try {

@@ -40,6 +40,11 @@ class StatusHandler inherits AbstractHttpRequestHandler {
             # bounded, so that the server ends if the test fails before it opens the gate
             gate.get(HangGuard);
         }
+        if (hdr.path =~ /\/Explicit$/ || hdr.path =~ /\/Invalid$/) {
+            return <HttpResponseInfo>{"code": status, "hdr": {"Content-Type": "application/json"},
+                "body": hdr.path =~ /\/Explicit$/ ? '{"code":"permission_denied","message":"denied"}'
+                    : '{"code":"bogus"}'};
+        }
         if (status >= 400) {
             # HttpServer gives an error response of a handler a body, so this one is sent here
             hash<auto> h = cx."header-info";
@@ -83,6 +88,20 @@ class DataFirstStream inherits HttpClientIo::Http1ClientStreamHandle {
     }
 }
 
+class LateStatusStream inherits DataFirstStream {
+    private {
+        list<auto> deliveries = (<00>, {"status_code": 203}, {"end_stream": True});
+    }
+
+    auto readData(*timeout timeout_ms) {
+        return shift deliveries;
+    }
+
+    *hash<auto> getResponse() {
+        return NOTHING;
+    }
+}
+
 class ConnectRefusedCallTest inherits QUnit::Test {
     private {
         HttpServer server;
@@ -93,6 +112,8 @@ class ConnectRefusedCallTest inherits QUnit::Test {
     }
 
     constructor() : QUnit::Test("ConnectRefusedCall", "1.0", \ARGV) {
+        addTestCase("only HTTP 200 is a unary success", \unaryStatusTest());
+        addTestCase("unary gateway and rate limit errors without a body", \gatewayTest());
         foreach string protocol in (Protocols) {
             foreach int status in (201, 204, 401, 404, 503) {
                 # a client streaming call over HTTP/1.1 is not checked here
@@ -148,6 +169,38 @@ class ConnectRefusedCallTest inherits QUnit::Test {
         return rv;
     }
 
+    unaryStatusTest() {
+        ConnectClient client = getClient("h1");
+        on_exit client.shutdown();
+        assertEq("unavailable", client.serverStream("s503", "Invalid", {}).finish().error.code);
+        foreach list row in ((204, "M", "unknown"), (304, "M", "unknown"), (202, "M", "unknown"),
+                (203, "Explicit", "permission_denied"), (503, "Explicit", "permission_denied"),
+                (503, "Invalid", "unavailable")) {
+            try {
+                client.call("s" + row[0], row[1], {});
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("CONNECT-ERROR", ex.err);
+                assertEq(row[2], ex.arg.code, sprintf("%y", row));
+                continue;
+            }
+            fail(sprintf("expected an error for %y", row));
+        }
+    }
+
+    gatewayTest() {
+        ConnectClient client = getClient("h1");
+        on_exit client.shutdown();
+        foreach int status in (502, 504, 429) {
+            try {
+                client.call("s" + status, "M", {});
+                fail("expected an error for " + status);
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("CONNECT-ERROR", ex.err);
+                assertEq("unavailable", ex.arg.code, string(status));
+            }
+        }
+    }
+
     #! read() raises the error of the status, and finish() returns it, also without a read before
     refusedTest(string protocol, int status, bool client_stream) {
         ConnectClient client = getClient(protocol);
@@ -193,6 +246,7 @@ class ConnectRefusedCallTest inherits QUnit::Test {
 
     #! the status is taken from the response of the stream if the first item is data
     dataFirstTest() {
+        checkUnknown(new ConnectClientStream(new LateStatusStream(), new JsonConnectCodec(), True));
         checkUnknown(new ConnectClientStream(new DataFirstStream(), new JsonConnectCodec(), True));
     }
 

@@ -226,12 +226,19 @@ public class DataStreamClientIoFailedSourceTest inherits QUnit::Test {
         #! what a server can answer before it has the whole request, and the error that the caller gets
         const Answers = {
             "an error": "SERVER-ERROR",
+            # DataStream v1 only: a Connect client reads the body of an error status only if it is complete, as a text
+            # that was cut can look like a whole one (see ConnectAnswers)
             "an error without its end": "SERVER-ERROR",
             "the start of a good answer": "HTTP2-FLOW-CONTROL",
             # without a header field, a body or an end
             "only an error status": "STATUS",
             # the header of the answer with the content type of the protocol
             "an error status of the protocol": "STATUS",
+        };
+
+        #! the answers for which a Connect client gives another error than in @ref Answers
+        const ConnectAnswers = {
+            "an error without its end": "STATUS",
         };
 
         #! what a server can have answered when it resets the stream after the send failed
@@ -751,7 +758,9 @@ public class DataStreamClientIoFailedSourceTest inherits QUnit::Test {
                     method);
             }
             hash<auto> result = results.get(Guard * 2);
-            string expected = cancelled || cancel_read ? "THREAD-CANCELLED" : Answers{answer};
+            string expected = cancelled || cancel_read
+                ? "THREAD-CANCELLED"
+                : ((protocol == "connect" ? ConnectAnswers{answer} : NOTHING) ?? Answers{answer});
             if (expected == "STATUS") {
                 expected = StatusErrors{protocol};
                 assertRegex("status code 500", result.desc, method);
