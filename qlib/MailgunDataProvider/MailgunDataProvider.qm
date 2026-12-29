@@ -40,7 +40,7 @@
 module MailgunDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.8";
+    version = "1.9";
     desc = "User module providing a data provider API for Mailgun email services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -633,6 +633,11 @@ printf("Sent: %s\n", result.id);
     @endcode
 
     @section mailgundataproviderrelnotes Release Notes
+
+    @subsection mailgundataproviderv1_9 MailgunDataProvider v1.9
+    - the debugging messages of searches, of the actions for one member of a mailing list and of the validation of an
+      email address give the names of the values, and not the values; the paths in them do not have the member's address
+      (the messages of the REST client have the whole path of a request, as before)
 
     @subsection mailgundataproviderv1_8 MailgunDataProvider v1.8
     - the triggers for permanent and temporary delivery failures can be used, and report the events that Mailgun sends
