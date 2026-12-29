@@ -39,7 +39,7 @@
 module WaveDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.4";
+    version = "1.5";
     desc = "User module providing a data provider API for Wave accounting and invoicing services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
