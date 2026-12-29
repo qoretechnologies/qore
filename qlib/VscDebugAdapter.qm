@@ -116,7 +116,8 @@ module VscDebugAdapter {
     - the errors that the adapter logs are masked, as they can carry credentials
       (<a href="https://github.com/qoretechnologies/qore/issues/9272">issue 9272</a>)
     - a debugging session ends when the last thread of the program has ended, also when a thread ends after the main
-      code of the program, and not while a thread runs that the IDE has not asked for
+      code of the program, and not while a thread runs that the IDE has not asked for; the end is reported once, and
+      a remote debug server that does not answer in time does not end the session
     - a breakpoint is no longer passed over when a request to stop the thread that has been met already stops the
       thread at the same statement
 
@@ -839,7 +840,10 @@ vda.run();
                 remove m_programState{event.pgmid}.vcsThreadNotified{event.tid};
                 remove m_programState{event.pgmid}.pauseRequests{event.tid};
                 m_programState{event.pgmid}.detachedThreads{event.tid} = True;
-                if (event.pgmid == m_currentPgmId && !hasRunningThreads()) {
+                # the end of the program is handled once: the events of other threads that had ended when the last one
+                # was looked for can still follow; a program that is launched again has a state of its own
+                if (event.pgmid == m_currentPgmId && (m_restartArgs || !m_programState{event.pgmid}.ended)
+                    && !hasRunningThreads()) {
                     # a program that is restarted is launched again; the IDE sets its breakpoints again after the
                     # "initialized" event (see vsc_restart())
                     if (m_restartArgs) {
@@ -847,6 +851,7 @@ vda.run();
                         vsc_launch(remove m_restartArgs);
                         break;
                     }
+                    m_programState{event.pgmid}.ended = True;
                     doCommand(("cmd": "shutdown"));
                     # the program has ended: the IDE gets all of its output before the end of the session
                     sendVscEventAfterOutput("terminated");
@@ -1474,11 +1479,17 @@ vda.run();
 
     #! Returns True if the program has threads that have not ended
     /** The threads are requested from the debugger: the cached list has the threads of the time when the IDE requested
-        them last, without a thread that the program has started since then, which can end after the main thread
+        them last, without a thread that the program has started since then, which can end after the main thread.
+
+        A remote debug server that does not answer in time says nothing about the threads: then the threads of the last
+        list and those that have attached since then count, without those whose end has been reported.
     */
     private:internal bool hasRunningThreads() {
-        *hash<auto> info = doCommand({"cmd": "program/=" + m_currentPgmId + "/list"}).result{m_currentPgmId};
-        m_programState{m_currentPgmId}.info.threads = info.threads ?? ();
+        *hash<auto> response = doCommand({"cmd": "program/=" + m_currentPgmId + "/list"});
+        if (!response) {
+            return getThreads() || m_programState{m_currentPgmId}.vcsThreadNotified;
+        }
+        m_programState{m_currentPgmId}.info.threads = response.result{m_currentPgmId}.threads ?? ();
         return boolean(getThreads());
     }
 
