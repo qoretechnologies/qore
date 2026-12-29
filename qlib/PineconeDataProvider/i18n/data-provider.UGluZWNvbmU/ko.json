@@ -415,12 +415,12 @@
           "message": "필드"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4.option.c2NoZW1h.field.ZmllbGRz.short_desc": {
-          "source": "A map of field names to their configurations",
-          "message": "필드 이름과 해당 구성의 맵입니다."
+          "source": "A map of field names to field configurations",
+          "message": "필드 이름과 해당 구성의 맵입니다"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4.option.c2NoZW1h.field.ZmllbGRz.desc": {
-          "source": "A map of field names to their configurations. Field names must be unique, non-empty strings of at most 64 bytes and must not start with `$`, which introduces a filter operator.\nNames starting with `_` are reserved: this covers `_id`, `_values`, `_sparse_values`, and every other underscore-prefixed name. Two reserved names are accepted, and only as the whole schema: `_values` (type `dense_vector`) and/or `_sparse_values` (type `sparse_vector`) with no other fields. Such a schema creates a classic vector index, which is read and written through the vectors API rather than the documents API — the same index that earlier API versions created from `dimension`, `metric`, and `vector_type`. Reserved fields do not accept a `description`. Any other field named with a leading `_`, or a reserved field combined with other fields, is rejected.\nThe map may not be empty: a schema with no fields is rejected with `Schema must contain at least one of the following field types: dense_vector, sparse_vector, string with full_text_search`.",
-          "message": "필드 이름과 해당 구성의 맵입니다. 필드 이름은 고유하고, 빈 문자열이 아니며, 최대 64바이트의 문자열이어야 하며, `$`로 시작하면 안 됩니다. 이는 필터 연산자를 의미합니다.\n`_`로 시작하는 이름은 예약되어 있습니다: `_id`, `_values`, `_sparse_values` 및 기타 언더스코어 접두사 이름을 포함합니다. 두 개의 예약된 이름만 허용되며, 스키마 전체에서만 허용됩니다: `_values` (타입 `dense_vector`) 및/또는 `_sparse_values` (타입 `sparse_vector`)이며, 다른 필드가 없어야 합니다. 이러한 스키마는 고전적인 벡터 인덱스를 생성하며, 벡터 API를 통해 읽고 쓰며, 문서 API를 통해 접근하지 않습니다 — 이전 API 버전이 `dimension`, `metric`, `vector_type`에서 생성한 인덱스와 동일합니다. 예약된 필드는 `description`를 수락하지 않습니다. 다른 필드가 `_`로 시작하거나, 예약된 필드와 다른 필드가 결합된 경우는 거부됩니다.\n맵은 비어있을 수 없습니다. 필드가 없는 스키마는 `Schema must contain at least one of the following field types: dense_vector, sparse_vector, string with full_text_search`로 거부됩니다."
+          "source": "A map of field names to field configurations. Names are at most 64 bytes and can't start with `$`. Names starting with `_` are reserved; to create a vector index with the reserved `_values` and `_sparse_values` fields, see [Adopt the Documents API](https://docs.pinecone.io/guides/index-data/adopt-the-documents-api#what-this-means-for-your-existing-code).",
+          "message": "필드 이름과 해당 구성의 맵입니다. 이름은 최대 64바이트이며 `$`로 시작할 수 없습니다. `_`로 시작하는 이름은 예약되어 있습니다. 예약 필드 `_values` 및 `_sparse_values`로 벡터 인덱스를 만드는 방법은 [Adopt the Documents API](https://docs.pinecone.io/guides/index-data/adopt-the-documents-api#what-this-means-for-your-existing-code) 문서를 참조하세요."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4.option.ZGVwbG95bWVudA.display_name": {
           "source": "Deployment",
@@ -443,8 +443,8 @@
           "message": "인덱스를 호스팅할 퍼블릭 클라우드"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4.option.ZGVwbG95bWVudA.union.Kk1hbmFnZWREZXBsb3ltZW50IzNkY2M2OGNmMmZlYzdlMWM0YTU5N2E5M2NkMTdlMDVjMGE4YWRjNGY2NDFlOThkY2UwYTUyNzQ4MjgyNjE1ZWI.field.Y2xvdWQ.desc": {
-          "source": "The public cloud where the index is hosted.\nPossible values: `gcp`, `aws`, or `azure`.",
-          "message": "색인을 호스팅하는 공개 클라우드.\n가능한 값: `gcp`, `aws`, 또는 `azure`."
+          "source": "The public cloud where the index is hosted.\n\nPossible values: `gcp`, `aws`, or `azure`.",
+          "message": "색인을 호스팅하는 공개 클라우드.\n\n가능한 값: `gcp`, `aws`, 또는 `azure`."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4.option.ZGVwbG95bWVudA.union.Kk1hbmFnZWREZXBsb3ltZW50IzNkY2M2OGNmMmZlYzdlMWM0YTU5N2E5M2NkMTdlMDVjMGE4YWRjNGY2NDFlOThkY2UwYTUyNzQ4MjgyNjE1ZWI.field.Y2xvdWQ.allowed-value.c3RyaW5nOmF3cw.display_name": {
           "source": "AWS",
@@ -663,8 +663,8 @@
           "message": "온디맨드 읽기 또는 전용 읽기 노드"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eU9uRGVtYW5kU3BlYyM4MmIwNTgzOTQ2OWJmNzZjMDAxZWZiNThiNWMzMWNkYTc4YjJjYjg4M2ZjM2FhMWI1MmU3MmU5YmQwNjcyMGIz.field.bW9kZQ.desc": {
-          "source": "The mode of the index. Possible values: `OnDemand` or `Dedicated`. Defaults to `OnDemand`. If set to `Dedicated`, `dedicated.node_type`, and `dedicated.scaling` must be specified.",
-          "message": "색인 모드. 가능한 값: `OnDemand` 또는 `Dedicated`. 기본값은 `OnDemand`. `Dedicated`으로 설정된 경우, `dedicated.node_type`, `dedicated.scaling`가 반드시 지정되어야 합니다."
+          "source": "The mode of the index. Possible values: `OnDemand` or `Dedicated`. Defaults to `OnDemand`. If set to `Dedicated`, `dedicated.node_type`, `dedicated.scaling`, and `dedicated.manual` must be specified.",
+          "message": "색인 모드. 가능한 값: `OnDemand` 또는 `Dedicated`. 기본값은 `OnDemand`. `Dedicated`으로 설정된 경우, `dedicated.node_type`, `dedicated.scaling`, `dedicated.manual`가 반드시 지정되어야 합니다."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eU9uRGVtYW5kU3BlYyM4MmIwNTgzOTQ2OWJmNzZjMDAxZWZiNThiNWMzMWNkYTc4YjJjYjg4M2ZjM2FhMWI1MmU3MmU5YmQwNjcyMGIz.field.bW9kZQ.allowed-value.c3RyaW5nOk9uRGVtYW5k.display_name": {
           "source": "On demand",
@@ -691,7 +691,7 @@
           "message": "전용 읽기 용량 구성"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eURlZGljYXRlZFNwZWMjYjk0ZWU4NTQ3ZTUwMjkzN2ZlM2U3MTZlYzQzYzUwMTg2ZTU0NGUwNGJhNjg0MWY3NDFhZWZkZWVhZDQ3Yjg0Yw.field.ZGVkaWNhdGVk.desc": {
-          "source": "Configuration for dedicated read capacity. See  [this guide](https://docs.pinecone.io/guides/index-data/dedicated-read-nodes) for more details on  how to configure dedicated read capacity.",
+          "source": "Configuration for dedicated read capacity. See [this guide](https://docs.pinecone.io/guides/index-data/dedicated-read-nodes) for more details on how to configure dedicated read capacity.",
           "message": "전용 읽기 용량 구성. 전용 읽기 용량을 구성하는 방법에 대한 자세한 내용은 [이 가이드](https://docs.pinecone.io/guides/index-data/dedicated-read-nodes)를 참조하세요."
         },
         "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6UmVhZENhcGFjaXR5RGVkaWNhdGVkQ29uZmlnIzNlNzVkODkxZjE5NTA5NTFkNTdmYTFkNTIwZWFlOGEyOWEzZGM0ZjhlNDQ1NWExMWY5NTllNDJjYzQzMGE4MWQ.field.bWFudWFs.display_name": {
@@ -763,8 +763,8 @@
           "message": "온디맨드 읽기 또는 전용 읽기 노드"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eURlZGljYXRlZFNwZWMjYjk0ZWU4NTQ3ZTUwMjkzN2ZlM2U3MTZlYzQzYzUwMTg2ZTU0NGUwNGJhNjg0MWY3NDFhZWZkZWVhZDQ3Yjg0Yw.field.bW9kZQ.desc": {
-          "source": "The mode of the index. Possible values: `OnDemand` or `Dedicated`. Defaults to `OnDemand`. If set to `Dedicated`, `dedicated.node_type`, and `dedicated.scaling` must be specified.",
-          "message": "색인 모드. 가능한 값: `OnDemand` 또는 `Dedicated`. 기본값은 `OnDemand`. `Dedicated`으로 설정된 경우, `dedicated.node_type`, `dedicated.scaling`가 반드시 지정되어야 합니다."
+          "source": "The mode of the index. Possible values: `OnDemand` or `Dedicated`. Defaults to `OnDemand`. If set to `Dedicated`, `dedicated.node_type`, `dedicated.scaling`, and `dedicated.manual` must be specified.",
+          "message": "색인 모드. 가능한 값: `OnDemand` 또는 `Dedicated`. 기본값은 `OnDemand`. `Dedicated`으로 설정된 경우, `dedicated.node_type`, `dedicated.scaling`, `dedicated.manual`가 반드시 지정되어야 합니다."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eURlZGljYXRlZFNwZWMjYjk0ZWU4NTQ3ZTUwMjkzN2ZlM2U3MTZlYzQzYzUwMTg2ZTU0NGUwNGJhNjg0MWY3NDFhZWZkZWVhZDQ3Yjg0Yw.field.bW9kZQ.allowed-value.c3RyaW5nOk9uRGVtYW5k.display_name": {
           "source": "On demand",
@@ -815,8 +815,8 @@
           "message": "인덱스를 호스팅할 퍼블릭 클라우드"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.Y2xvdWQ.desc": {
-          "source": "The public cloud where you would like your index hosted.\nPossible values: `gcp`, `aws`, or `azure`.",
-          "message": "인덱스를 호스팅할 퍼블릭 클라우드입니다.\n가능한 값: `gcp`, `aws` 또는 `azure`."
+          "source": "The public cloud where you would like your index hosted.\n\nPossible values: `gcp`, `aws`, or `azure`.",
+          "message": "인덱스를 호스팅할 퍼블릭 클라우드입니다.\n\n가능한 값: `gcp`, `aws` 또는 `azure`."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.Y2xvdWQ.allowed-value.c3RyaW5nOmF3cw.display_name": {
           "source": "AWS",
@@ -1039,8 +1039,8 @@
           "message": "메타데이터 필드 이름과 해당 구성의 맵입니다."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.c2NoZW1h.field.ZmllbGRz.desc": {
-          "source": "A map of metadata field names to their configuration. The field name must be a valid metadata field name. The field name must be unique. At most 50 fields may be declared.\nField names may not begin with `$`, which introduces a filter operator. When declared at index creation, names beginning with `_` are also rejected (reserved for internal use).",
-          "message": "메타데이터 필드 이름과 해당 구성의 맵입니다. 필드 이름은 유효한 메타데이터 필드 이름이어야 하며, 고유해야 하며, 최대 50개의 필드만 선언할 수 있습니다.\n필드 이름은 `$`로 시작하면 안 됩니다. 이는 필터 연산자를 의미합니다. 인덱스 생성 시 `_`로 시작하는 이름도 거부됩니다(내부 사용을 위해 예약됨)."
+          "source": "A map of metadata field names to their configuration. The field name must be a valid metadata field name. The field name must be unique. At most 50 fields may be declared.\n\nField names may not begin with `$`, which introduces a filter operator. When declared at index creation, names beginning with `_` are also rejected (reserved for internal use).",
+          "message": "메타데이터 필드 이름과 해당 구성의 맵입니다. 필드 이름은 유효한 메타데이터 필드 이름이어야 하며, 고유해야 하며, 최대 50개의 필드만 선언할 수 있습니다.\n\n필드 이름은 `$`로 시작하면 안 됩니다. 이는 필터 연산자를 의미합니다. 인덱스 생성 시 `_`로 시작하는 이름도 거부됩니다(내부 사용을 위해 예약됨)."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.cmVhZF9jYXBhY2l0eQ.display_name": {
           "source": "Read capacity",
@@ -1063,8 +1063,8 @@
           "message": "온디맨드 읽기 또는 전용 읽기 노드"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eU9uRGVtYW5kU3BlYyM4MmIwNTgzOTQ2OWJmNzZjMDAxZWZiNThiNWMzMWNkYTc4YjJjYjg4M2ZjM2FhMWI1MmU3MmU5YmQwNjcyMGIz.field.bW9kZQ.desc": {
-          "source": "The mode of the index. Possible values: `OnDemand` or `Dedicated`. Defaults to `OnDemand`. If set to `Dedicated`, `dedicated.node_type`, and `dedicated.scaling` must be specified.",
-          "message": "색인 모드. 가능한 값: `OnDemand` 또는 `Dedicated`. 기본값은 `OnDemand`. `Dedicated`으로 설정된 경우, `dedicated.node_type`, `dedicated.scaling`가 반드시 지정되어야 합니다."
+          "source": "The mode of the index. Possible values: `OnDemand` or `Dedicated`. Defaults to `OnDemand`. If set to `Dedicated`, `dedicated.node_type`, `dedicated.scaling`, and `dedicated.manual` must be specified.",
+          "message": "색인 모드. 가능한 값: `OnDemand` 또는 `Dedicated`. 기본값은 `OnDemand`. `Dedicated`으로 설정된 경우, `dedicated.node_type`, `dedicated.scaling`, `dedicated.manual`가 반드시 지정되어야 합니다."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eU9uRGVtYW5kU3BlYyM4MmIwNTgzOTQ2OWJmNzZjMDAxZWZiNThiNWMzMWNkYTc4YjJjYjg4M2ZjM2FhMWI1MmU3MmU5YmQwNjcyMGIz.field.bW9kZQ.allowed-value.c3RyaW5nOk9uRGVtYW5k.display_name": {
           "source": "On demand",
@@ -1091,7 +1091,7 @@
           "message": "전용 읽기 용량 구성"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eURlZGljYXRlZFNwZWMjYjk0ZWU4NTQ3ZTUwMjkzN2ZlM2U3MTZlYzQzYzUwMTg2ZTU0NGUwNGJhNjg0MWY3NDFhZWZkZWVhZDQ3Yjg0Yw.field.ZGVkaWNhdGVk.desc": {
-          "source": "Configuration for dedicated read capacity. See  [this guide](https://docs.pinecone.io/guides/index-data/dedicated-read-nodes) for more details on  how to configure dedicated read capacity.",
+          "source": "Configuration for dedicated read capacity. See [this guide](https://docs.pinecone.io/guides/index-data/dedicated-read-nodes) for more details on how to configure dedicated read capacity.",
           "message": "전용 읽기 용량 구성. 전용 읽기 용량을 구성하는 방법에 대한 자세한 내용은 [이 가이드](https://docs.pinecone.io/guides/index-data/dedicated-read-nodes)를 참조하세요."
         },
         "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjRMV1p2Y2kxdGIyUmxiQTpSZWFkQ2FwYWNpdHlEZWRpY2F0ZWRDb25maWcjM2U3NWQ4OTFmMTk1MDk1MWQ1N2ZhMWQ1MjBlYWU4YTI5YTNkYzRmOGU0NDU1YTExZjk1OWU0MmNjNDMwYTgxZA.field.bWFudWFs.display_name": {
@@ -1163,8 +1163,8 @@
           "message": "온디맨드 읽기 또는 전용 읽기 노드"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eURlZGljYXRlZFNwZWMjYjk0ZWU4NTQ3ZTUwMjkzN2ZlM2U3MTZlYzQzYzUwMTg2ZTU0NGUwNGJhNjg0MWY3NDFhZWZkZWVhZDQ3Yjg0Yw.field.bW9kZQ.desc": {
-          "source": "The mode of the index. Possible values: `OnDemand` or `Dedicated`. Defaults to `OnDemand`. If set to `Dedicated`, `dedicated.node_type`, and `dedicated.scaling` must be specified.",
-          "message": "색인 모드. 가능한 값: `OnDemand` 또는 `Dedicated`. 기본값은 `OnDemand`. `Dedicated`으로 설정된 경우, `dedicated.node_type`, `dedicated.scaling`가 반드시 지정되어야 합니다."
+          "source": "The mode of the index. Possible values: `OnDemand` or `Dedicated`. Defaults to `OnDemand`. If set to `Dedicated`, `dedicated.node_type`, `dedicated.scaling`, and `dedicated.manual` must be specified.",
+          "message": "색인 모드. 가능한 값: `OnDemand` 또는 `Dedicated`. 기본값은 `OnDemand`. `Dedicated`으로 설정된 경우, `dedicated.node_type`, `dedicated.scaling`, `dedicated.manual`가 반드시 지정되어야 합니다."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZvci1tb2RlbA.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eURlZGljYXRlZFNwZWMjYjk0ZWU4NTQ3ZTUwMjkzN2ZlM2U3MTZlYzQzYzUwMTg2ZTU0NGUwNGJhNjg0MWY3NDFhZWZkZWVhZDQ3Yjg0Yw.field.bW9kZQ.allowed-value.c3RyaW5nOk9uRGVtYW5k.display_name": {
           "source": "On demand",
@@ -1363,8 +1363,8 @@
           "message": "온디맨드 읽기 또는 전용 읽기 노드"
         },
         "app.UGluZWNvbmU.action.Y29uZmlndXJlLWluZGV4.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eU9uRGVtYW5kU3BlYyM4MmIwNTgzOTQ2OWJmNzZjMDAxZWZiNThiNWMzMWNkYTc4YjJjYjg4M2ZjM2FhMWI1MmU3MmU5YmQwNjcyMGIz.field.bW9kZQ.desc": {
-          "source": "The mode of the index. Possible values: `OnDemand` or `Dedicated`. Defaults to `OnDemand`. If set to `Dedicated`, `dedicated.node_type`, and `dedicated.scaling` must be specified.",
-          "message": "색인 모드. 가능한 값: `OnDemand` 또는 `Dedicated`. 기본값은 `OnDemand`. `Dedicated`으로 설정된 경우, `dedicated.node_type`, `dedicated.scaling`가 반드시 지정되어야 합니다."
+          "source": "The mode of the index. Possible values: `OnDemand` or `Dedicated`. Defaults to `OnDemand`. If set to `Dedicated`, `dedicated.node_type`, `dedicated.scaling`, and `dedicated.manual` must be specified.",
+          "message": "색인 모드. 가능한 값: `OnDemand` 또는 `Dedicated`. 기본값은 `OnDemand`. `Dedicated`으로 설정된 경우, `dedicated.node_type`, `dedicated.scaling`, `dedicated.manual`가 반드시 지정되어야 합니다."
         },
         "app.UGluZWNvbmU.action.Y29uZmlndXJlLWluZGV4.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eU9uRGVtYW5kU3BlYyM4MmIwNTgzOTQ2OWJmNzZjMDAxZWZiNThiNWMzMWNkYTc4YjJjYjg4M2ZjM2FhMWI1MmU3MmU5YmQwNjcyMGIz.field.bW9kZQ.allowed-value.c3RyaW5nOk9uRGVtYW5k.display_name": {
           "source": "On demand",
@@ -1731,8 +1731,8 @@
           "message": "복원된 인덱스의 이름"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.bmFtZQ.desc": {
-          "source": "The name of the index. Resource name must be 1-45 characters long, start and end with an alphanumeric character, and consist only of lower case alphanumeric characters or '-'.\n",
-          "message": "인덱스의 이름입니다. 리소스 이름은 1~45자여야 하고, 영숫자로 시작하고 끝나야 하며, 소문자 영숫자 또는 '-' 만 포함할 수 있습니다.\n"
+          "source": "The name of the index. Resource name must be 1-45 characters long, start and end with an alphanumeric character, and consist only of lower case alphanumeric characters or '-'.",
+          "message": "인덱스의 이름입니다. 리소스 이름은 1~45자여야 하고, 영숫자로 시작하고 끝나야 하며, 소문자 영숫자 또는 '-' 만 포함할 수 있습니다."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.ZGVsZXRpb25fcHJvdGVjdGlvbg.display_name": {
           "source": "Deletion protection",
@@ -1795,8 +1795,8 @@
           "message": "온디맨드 읽기 또는 전용 읽기 노드"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eU9uRGVtYW5kU3BlYyM4MmIwNTgzOTQ2OWJmNzZjMDAxZWZiNThiNWMzMWNkYTc4YjJjYjg4M2ZjM2FhMWI1MmU3MmU5YmQwNjcyMGIz.field.bW9kZQ.desc": {
-          "source": "The mode of the index. Possible values: `OnDemand` or `Dedicated`. Defaults to `OnDemand`. If set to `Dedicated`, `dedicated.node_type`, and `dedicated.scaling` must be specified.",
-          "message": "색인 모드. 가능한 값: `OnDemand` 또는 `Dedicated`. 기본값은 `OnDemand`. `Dedicated`으로 설정된 경우, `dedicated.node_type`, `dedicated.scaling`가 반드시 지정되어야 합니다."
+          "source": "The mode of the index. Possible values: `OnDemand` or `Dedicated`. Defaults to `OnDemand`. If set to `Dedicated`, `dedicated.node_type`, `dedicated.scaling`, and `dedicated.manual` must be specified.",
+          "message": "색인 모드. 가능한 값: `OnDemand` 또는 `Dedicated`. 기본값은 `OnDemand`. `Dedicated`으로 설정된 경우, `dedicated.node_type`, `dedicated.scaling`, `dedicated.manual`가 반드시 지정되어야 합니다."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eU9uRGVtYW5kU3BlYyM4MmIwNTgzOTQ2OWJmNzZjMDAxZWZiNThiNWMzMWNkYTc4YjJjYjg4M2ZjM2FhMWI1MmU3MmU5YmQwNjcyMGIz.field.bW9kZQ.allowed-value.c3RyaW5nOk9uRGVtYW5k.display_name": {
           "source": "On demand",
@@ -1823,7 +1823,7 @@
           "message": "전용 읽기 용량 구성"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eURlZGljYXRlZFNwZWMjYjk0ZWU4NTQ3ZTUwMjkzN2ZlM2U3MTZlYzQzYzUwMTg2ZTU0NGUwNGJhNjg0MWY3NDFhZWZkZWVhZDQ3Yjg0Yw.field.ZGVkaWNhdGVk.desc": {
-          "source": "Configuration for dedicated read capacity. See  [this guide](https://docs.pinecone.io/guides/index-data/dedicated-read-nodes) for more details on  how to configure dedicated read capacity.",
+          "source": "Configuration for dedicated read capacity. See [this guide](https://docs.pinecone.io/guides/index-data/dedicated-read-nodes) for more details on how to configure dedicated read capacity.",
           "message": "전용 읽기 용량 구성. 전용 읽기 용량을 구성하는 방법에 대한 자세한 내용은 [이 가이드](https://docs.pinecone.io/guides/index-data/dedicated-read-nodes)를 참조하세요."
         },
         "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjRMV1p5YjIwdFltRmphM1Z3OlJlYWRDYXBhY2l0eURlZGljYXRlZENvbmZpZyMzZTc1ZDg5MWYxOTUwOTUxZDU3ZmExZDUyMGVhZThhMjlhM2RjNGY4ZTQ0NTVhMTFmOTU5ZTQyY2M0MzBhODFk.field.bWFudWFs.display_name": {
@@ -1895,8 +1895,8 @@
           "message": "온디맨드 읽기 또는 전용 읽기 노드"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eURlZGljYXRlZFNwZWMjYjk0ZWU4NTQ3ZTUwMjkzN2ZlM2U3MTZlYzQzYzUwMTg2ZTU0NGUwNGJhNjg0MWY3NDFhZWZkZWVhZDQ3Yjg0Yw.field.bW9kZQ.desc": {
-          "source": "The mode of the index. Possible values: `OnDemand` or `Dedicated`. Defaults to `OnDemand`. If set to `Dedicated`, `dedicated.node_type`, and `dedicated.scaling` must be specified.",
-          "message": "색인 모드. 가능한 값: `OnDemand` 또는 `Dedicated`. 기본값은 `OnDemand`. `Dedicated`으로 설정된 경우, `dedicated.node_type`, `dedicated.scaling`가 반드시 지정되어야 합니다."
+          "source": "The mode of the index. Possible values: `OnDemand` or `Dedicated`. Defaults to `OnDemand`. If set to `Dedicated`, `dedicated.node_type`, `dedicated.scaling`, and `dedicated.manual` must be specified.",
+          "message": "색인 모드. 가능한 값: `OnDemand` 또는 `Dedicated`. 기본값은 `OnDemand`. `Dedicated`으로 설정된 경우, `dedicated.node_type`, `dedicated.scaling`, `dedicated.manual`가 반드시 지정되어야 합니다."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eURlZGljYXRlZFNwZWMjYjk0ZWU4NTQ3ZTUwMjkzN2ZlM2U3MTZlYzQzYzUwMTg2ZTU0NGUwNGJhNjg0MWY3NDFhZWZkZWVhZDQ3Yjg0Yw.field.bW9kZQ.allowed-value.c3RyaW5nOk9uRGVtYW5k.display_name": {
           "source": "On demand",
@@ -1913,6 +1913,86 @@
         "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.cmVhZF9jYXBhY2l0eQ.union.KlJlYWRDYXBhY2l0eURlZGljYXRlZFNwZWMjYjk0ZWU4NTQ3ZTUwMjkzN2ZlM2U3MTZlYzQzYzUwMTg2ZTU0NGUwNGJhNjg0MWY3NDFhZWZkZWVhZDQ3Yjg0Yw.field.bW9kZQ.allowed-value.c3RyaW5nOkRlZGljYXRlZA.desc": {
           "source": "Reads are served by dedicated nodes, for a predictable workload.  Requires `node_type` and `scaling` beside it.",
           "message": "읽기 작업은 전용 노드에서 처리되며 예측 가능한 워크로드를 제공합니다. `node_type` 및 `scaling`이 필요합니다."
+        },
+        "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.ZGVwbG95bWVudA.display_name": {
+          "source": "Deployment",
+          "message": "배포"
+        },
+        "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.ZGVwbG95bWVudA.short_desc": {
+          "source": "Where to create the index",
+          "message": "인덱스를 생성할 위치"
+        },
+        "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.ZGVwbG95bWVudA.desc": {
+          "source": "Where to create the index. Defaults to the cloud and region, or the BYOC environment, the backup was taken in.\n\n- `managed`: A serverless index in the given cloud and region. The cloud must match the backup's cloud.\n- `byoc`: A BYOC index. The environment must be the one the backup was taken in.",
+          "message": "인덱스를 생성할 위치. 기본값은 백업을 생성한 클라우드와 리전 또는 BYOC 환경입니다.\n\n- `managed`: 지정한 클라우드와 리전의 서버리스 인덱스입니다. 클라우드는 백업을 생성한 클라우드와 같아야 합니다.\n- `byoc`: BYOC 인덱스입니다. 환경은 백업을 생성한 환경과 같아야 합니다."
+        },
+        "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.ZGVwbG95bWVudA.union.Kk1hbmFnZWREZXBsb3ltZW50IzJlNmI4OWRiMmJjZjdhNzUwNTg3ZDI1ZGY5NDQxMmJlYWViNTU3N2RjYjNjOTE4ODIzMjFmZTYzYTkwYzVjYjU.field.Y2xvdWQ.display_name": {
+          "source": "Cloud",
+          "message": "클라우드"
+        },
+        "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.ZGVwbG95bWVudA.union.Kk1hbmFnZWREZXBsb3ltZW50IzJlNmI4OWRiMmJjZjdhNzUwNTg3ZDI1ZGY5NDQxMmJlYWViNTU3N2RjYjNjOTE4ODIzMjFmZTYzYTkwYzVjYjU.field.Y2xvdWQ.short_desc": {
+          "source": "The public cloud where the index is hosted",
+          "message": "색인을 호스팅하는 공개 클라우드"
+        },
+        "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.ZGVwbG95bWVudA.union.Kk1hbmFnZWREZXBsb3ltZW50IzJlNmI4OWRiMmJjZjdhNzUwNTg3ZDI1ZGY5NDQxMmJlYWViNTU3N2RjYjNjOTE4ODIzMjFmZTYzYTkwYzVjYjU.field.Y2xvdWQ.desc": {
+          "source": "The public cloud where the index is hosted.\n\nPossible values: `gcp`, `aws`, or `azure`.",
+          "message": "색인을 호스팅하는 공개 클라우드.\n\n가능한 값: `gcp`, `aws`, 또는 `azure`."
+        },
+        "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.ZGVwbG95bWVudA.union.Kk1hbmFnZWREZXBsb3ltZW50IzJlNmI4OWRiMmJjZjdhNzUwNTg3ZDI1ZGY5NDQxMmJlYWViNTU3N2RjYjNjOTE4ODIzMjFmZTYzYTkwYzVjYjU.field.ZGVwbG95bWVudF90eXBl.display_name": {
+          "source": "Deployment type",
+          "message": "배포 유형"
+        },
+        "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.ZGVwbG95bWVudA.union.Kk1hbmFnZWREZXBsb3ltZW50IzJlNmI4OWRiMmJjZjdhNzUwNTg3ZDI1ZGY5NDQxMmJlYWViNTU3N2RjYjNjOTE4ODIzMjFmZTYzYTkwYzVjYjU.field.ZGVwbG95bWVudF90eXBl.short_desc": {
+          "source": "Identifies this as a managed (serverless) deployment",
+          "message": "관리형(서버리스) 배포임을 식별"
+        },
+        "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.ZGVwbG95bWVudA.union.Kk1hbmFnZWREZXBsb3ltZW50IzJlNmI4OWRiMmJjZjdhNzUwNTg3ZDI1ZGY5NDQxMmJlYWViNTU3N2RjYjNjOTE4ODIzMjFmZTYzYTkwYzVjYjU.field.ZGVwbG95bWVudF90eXBl.desc": {
+          "source": "Identifies this as a managed (serverless) deployment. Must be `managed`.",
+          "message": "관리형(서버리스) 배포임을 식별. 반드시 `managed`이어야 함."
+        },
+        "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.ZGVwbG95bWVudA.union.Kk1hbmFnZWREZXBsb3ltZW50IzJlNmI4OWRiMmJjZjdhNzUwNTg3ZDI1ZGY5NDQxMmJlYWViNTU3N2RjYjNjOTE4ODIzMjFmZTYzYTkwYzVjYjU.field.ZGVwbG95bWVudF90eXBl.allowed-value.c3RyaW5nOm1hbmFnZWQ.display_name": {
+          "source": "managed",
+          "message": "관리됨"
+        },
+        "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.ZGVwbG95bWVudA.union.Kk1hbmFnZWREZXBsb3ltZW50IzJlNmI4OWRiMmJjZjdhNzUwNTg3ZDI1ZGY5NDQxMmJlYWViNTU3N2RjYjNjOTE4ODIzMjFmZTYzYTkwYzVjYjU.field.cmVnaW9u.display_name": {
+          "source": "Region",
+          "message": "리전"
+        },
+        "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.ZGVwbG95bWVudA.union.Kk1hbmFnZWREZXBsb3ltZW50IzJlNmI4OWRiMmJjZjdhNzUwNTg3ZDI1ZGY5NDQxMmJlYWViNTU3N2RjYjNjOTE4ODIzMjFmZTYzYTkwYzVjYjU.field.cmVnaW9u.short_desc": {
+          "source": "The region where the index is hosted",
+          "message": "인덱스가 호스팅되는 리전"
+        },
+        "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.ZGVwbG95bWVudA.union.Kk1hbmFnZWREZXBsb3ltZW50IzJlNmI4OWRiMmJjZjdhNzUwNTg3ZDI1ZGY5NDQxMmJlYWViNTU3N2RjYjNjOTE4ODIzMjFmZTYzYTkwYzVjYjU.field.cmVnaW9u.desc": {
+          "source": "The region where the index is hosted.",
+          "message": "인덱스가 호스팅되는 리전."
+        },
+        "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.ZGVwbG95bWVudA.union.KkJ5b2NEZXBsb3ltZW50IzA4MTg0MmM2NzlkYTZmYWU2MTkzNDk1MDJhZTM2YjE4YzYwZjc3ZGIyYzFhYzA2M2NmYjcwYjJkZDZiNTAwNjU.field.ZGVwbG95bWVudF90eXBl.display_name": {
+          "source": "Deployment type",
+          "message": "배포 유형"
+        },
+        "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.ZGVwbG95bWVudA.union.KkJ5b2NEZXBsb3ltZW50IzA4MTg0MmM2NzlkYTZmYWU2MTkzNDk1MDJhZTM2YjE4YzYwZjc3ZGIyYzFhYzA2M2NmYjcwYjJkZDZiNTAwNjU.field.ZGVwbG95bWVudF90eXBl.short_desc": {
+          "source": "Identifies this as a BYOC deployment",
+          "message": "이 배포가 BYOC임을 식별"
+        },
+        "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.ZGVwbG95bWVudA.union.KkJ5b2NEZXBsb3ltZW50IzA4MTg0MmM2NzlkYTZmYWU2MTkzNDk1MDJhZTM2YjE4YzYwZjc3ZGIyYzFhYzA2M2NmYjcwYjJkZDZiNTAwNjU.field.ZGVwbG95bWVudF90eXBl.desc": {
+          "source": "Identifies this as a BYOC deployment. Must be `byoc`.",
+          "message": "이 배포가 BYOC임을 식별. 반드시 `byoc`이어야 함."
+        },
+        "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.ZGVwbG95bWVudA.union.KkJ5b2NEZXBsb3ltZW50IzA4MTg0MmM2NzlkYTZmYWU2MTkzNDk1MDJhZTM2YjE4YzYwZjc3ZGIyYzFhYzA2M2NmYjcwYjJkZDZiNTAwNjU.field.ZGVwbG95bWVudF90eXBl.allowed-value.c3RyaW5nOmJ5b2M.display_name": {
+          "source": "byoc",
+          "message": "byoc"
+        },
+        "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.ZGVwbG95bWVudA.union.KkJ5b2NEZXBsb3ltZW50IzA4MTg0MmM2NzlkYTZmYWU2MTkzNDk1MDJhZTM2YjE4YzYwZjc3ZGIyYzFhYzA2M2NmYjcwYjJkZDZiNTAwNjU.field.ZW52aXJvbm1lbnQ.display_name": {
+          "source": "Environment",
+          "message": "환경"
+        },
+        "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.ZGVwbG95bWVudA.union.KkJ5b2NEZXBsb3ltZW50IzA4MTg0MmM2NzlkYTZmYWU2MTkzNDk1MDJhZTM2YjE4YzYwZjc3ZGIyYzFhYzA2M2NmYjcwYjJkZDZiNTAwNjU.field.ZW52aXJvbm1lbnQ.short_desc": {
+          "source": "The BYOC environment where the index is hosted",
+          "message": "인덱스가 호스팅되는 BYOC 환경"
+        },
+        "app.UGluZWNvbmU.action.Y3JlYXRlLWluZGV4LWZyb20tYmFja3Vw.option.ZGVwbG95bWVudA.union.KkJ5b2NEZXBsb3ltZW50IzA4MTg0MmM2NzlkYTZmYWU2MTkzNDk1MDJhZTM2YjE4YzYwZjc3ZGIyYzFhYzA2M2NmYjcwYjJkZDZiNTAwNjU.field.ZW52aXJvbm1lbnQ.desc": {
+          "source": "The BYOC environment where the index is hosted.",
+          "message": "인덱스가 호스팅되는 BYOC 환경."
         },
         "app.UGluZWNvbmU.action.bGlzdC1iYWNrdXAtc2NoZWR1bGVz.display_name": {
           "source": "List backup schedules",
@@ -2375,8 +2455,8 @@
           "message": "새 컬렉션의 이름"
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWNvbGxlY3Rpb24.option.bmFtZQ.desc": {
-          "source": "The name of the collection to be created. Resource name must be 1-45 characters long, start and end with an alphanumeric character, and consist only of lower case alphanumeric characters or '-'.\n",
-          "message": "만들 컬렉션의 이름입니다. 리소스 이름은 1~45자여야 하고, 영숫자로 시작하고 끝나야 하며, 소문자 영숫자 또는 '-' 만 포함할 수 있습니다.\n"
+          "source": "The name of the collection to be created. Resource name must be 1-45 characters long, start and end with an alphanumeric character, and consist only of lower case alphanumeric characters or '-'.",
+          "message": "만들 컬렉션의 이름입니다. 리소스 이름은 1~45자여야 하고, 영숫자로 시작하고 끝나야 하며, 소문자 영숫자 또는 '-' 만 포함할 수 있습니다."
         },
         "app.UGluZWNvbmU.action.Y3JlYXRlLWNvbGxlY3Rpb24.option.c291cmNl.display_name": {
           "source": "Source index",
