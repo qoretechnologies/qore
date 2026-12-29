@@ -148,6 +148,11 @@ public class RawHttp2Client {
         }
     }
 
+    #! Half-closes the sending side of the connection (SHUT_WR)
+    shutdownWrite() {
+        sock.shutdownWrite();
+    }
+
     #! Sends a GET request for @p path and returns its stream ID
     /** The header block uses the static table and literals without Huffman coding: @c :method @c GET,
         @c :scheme @c https (or @c http), @c :path and @c :authority @c localhost
@@ -158,6 +163,16 @@ public class RawHttp2Client {
         binary block = (tls ? <8287> : <8286>) + <04> + literalLength(path) + binary(path)
             + <01> + literalLength("localhost") + binary("localhost");
         sock.send(frame(FrameHeaders, FlagEndStream | FlagEndHeaders, stream_id, block), io_timeout);
+        return stream_id;
+    }
+
+    #! Sends a POST request header block without END_STREAM (for streaming request body tests)
+    int post(string path) {
+        int stream_id = next_stream_id;
+        next_stream_id += 2;
+        binary block = (tls ? <8387> : <8386>) + <04> + literalLength(path) + binary(path)
+            + <01> + literalLength("localhost") + binary("localhost");
+        sock.send(frame(FrameHeaders, FlagEndHeaders, stream_id, block), io_timeout);
         return stream_id;
     }
 

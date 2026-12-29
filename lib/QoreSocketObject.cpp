@@ -6711,31 +6711,36 @@ public:
             int write_events = srv & (SOCK_POLLIN | SOCK_POLLOUT);
             // Drain incoming HTTP/2 frames (WINDOW_UPDATE, PING, RST_STREAM, GOAWAY, etc.) until the socket and
             // OpenSSL's decrypted buffer would block, so unread peer traffic cannot fill the TCP receive buffer and
-            // stall writes (qore#9967).
+            // stall writes (qore#9967). Temporarily enable keep_open_on_eof (8e4f24ffa6) so a clean half-close
+            // (TCP FIN / TLS close_notify) still receives the remaining pending output; record deferred peer EOF
+            // so the main op closes cleanly on resume, and always restore keep_open_on_eof via RAII.
             int read_events = 0;
-            constexpr int max_drain_reads = 64;
-            for (int reads = 0; reads < max_drain_reads || h2->hasSocketBufferedData(); ++reads) {
-                if (cancelled && cancelled->load(std::memory_order_acquire)) {
-                    done = true;
-                    return nullptr;
-                }
-                read_events = 0;
-                int rrv = h2->receiveData(0, xsink, &read_events);
-                if (*xsink || rrv < 0) {
-                    if (*xsink) {
-                        h2->recordDeferredIoError(xsink);
-                        xsink->clear();
+            if (!peer_eof) {
+                Http2Session::KeepOpenOnPeerEofGuard keep_open(h2->getSocketPriv());
+                constexpr int max_drain_reads = 64;
+                for (int reads = 0; reads < max_drain_reads || h2->hasSocketBufferedData(); ++reads) {
+                    if (cancelled && cancelled->load(std::memory_order_acquire)) {
+                        done = true;
+                        return nullptr;
                     }
-                    done = true;
-                    return nullptr;
-                }
-                if (rrv == 1) {
-                    h2->recordDeferredPeerEof();
-                    done = true;
-                    return nullptr;
-                }
-                if (read_events) {
-                    break;
+                    read_events = 0;
+                    int rrv = h2->receiveData(0, xsink, &read_events);
+                    if (*xsink || rrv < 0) {
+                        if (*xsink) {
+                            h2->recordDeferredIoError(xsink);
+                            xsink->clear();
+                        }
+                        done = true;
+                        return nullptr;
+                    }
+                    if (rrv == 1) {
+                        h2->recordDeferredPeerEof();
+                        peer_eof = true;
+                        break;
+                    }
+                    if (read_events) {
+                        break;
+                    }
                 }
             }
             // Output whose TLS write waited for a TLS read (SOCK_POLLIN) is retried now that the read has run
@@ -6761,14 +6766,15 @@ public:
                 return nullptr;
             }
             if (write_events) {
-                return getSocketPollInfoHash(xsink, write_events | (read_events ? read_events : SOCK_POLLIN));
+                return getSocketPollInfoHash(xsink,
+                    peer_eof ? write_events : (write_events | (read_events ? read_events : SOCK_POLLIN)));
             }
         }
         // sendPendingData() may return 0 after writing a bounded batch while more output remains in send_buffer
-        // or nghttp2 (e.g., streaming responses); keep waiting for writability (and input) until all pending
-        // output is taken.
+        // or nghttp2 (e.g., streaming responses); keep waiting for writability (and input unless peer half-closed)
+        // until all pending output is taken.
         if (h2->hasPendingData() || h2->wantWrite()) {
-            return getSocketPollInfoHash(xsink, SOCK_POLLOUT | SOCK_POLLIN);
+            return getSocketPollInfoHash(xsink, peer_eof ? SOCK_POLLOUT : (SOCK_POLLOUT | SOCK_POLLIN));
         }
         done = true;
         return nullptr;
@@ -6795,6 +6801,7 @@ private:
     int initial_events;
     std::shared_ptr<std::atomic<bool>> cancelled;
     bool done = false;
+    bool peer_eof = false;
 };
 
 void qore_socket_object_private::submitHttp2SessionFlushOnIoThread(int initial_events,

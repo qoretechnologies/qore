@@ -1391,6 +1391,22 @@ public:
     //! Returns the last stream ID from GOAWAY
     DLLLOCAL int32_t getLastStreamId() const { return last_stream_id; }
 
+    //! Temporarily enables keep_open_on_eof on a socket and restores its previous value on scope exit (qore#9967)
+    class KeepOpenOnPeerEofGuard {
+    public:
+        DLLLOCAL explicit KeepOpenOnPeerEofGuard(qore_socket_private* s, bool enable = true);
+        DLLLOCAL ~KeepOpenOnPeerEofGuard();
+        KeepOpenOnPeerEofGuard(const KeepOpenOnPeerEofGuard&) = delete;
+        KeepOpenOnPeerEofGuard& operator=(const KeepOpenOnPeerEofGuard&) = delete;
+
+    private:
+        qore_socket_private* sock;
+        bool prev;
+    };
+
+    //! Returns the underlying qore_socket_private pointer
+    DLLLOCAL qore_socket_private* getSocketPriv() const { return sock; }
+
     //! Records a fatal I/O or protocol error seen by a background flush helper so the owning poll operation reports it
     DLLLOCAL void recordDeferredIoError(ExceptionSink* xsink);
 
@@ -1708,6 +1724,7 @@ private:
     //! Http2PollOperationPriv was paused at REQUEST_READY; protected by m (qore#9967)
     std::string deferred_io_err;
     std::string deferred_io_desc;
+    QoreValue deferred_io_arg;
     bool deferred_peer_eof = false;
 
     // Request body data for callbacks - owns the data
