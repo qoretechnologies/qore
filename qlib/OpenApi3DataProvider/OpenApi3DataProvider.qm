@@ -76,11 +76,9 @@ module OpenApi3DataProvider {
       - ex: <tt><b>pets/1/GET</b></tt>: a request for \c "/pets/1"
       - ex: <tt><b>pets/&#42;/GET</b></tt> or <tt><b>pets/{id}/GET</b></tt>: the request gives the value of the
         path parameter in its \c path field (ex: <tt>{"path": {"id": 1}}</tt>), or in the \c path_vars request
-        option; the value of the \c path field is serialized in the \c simple style (a list as its elements
-        separated by commas), or in the media type of a parameter with \c content, and every reserved character of
-        a value is escaped, so that it is one path segment; a parameter of the \c label or \c matrix style, or an
-        object value, raises \c INVALID-REQUEST there; a value in another style is given serialized in the
-        \c path_vars request option, and the request validation reads it in that style
+        option. The \c path field serializes scalars, arrays and objects in the declared \c simple, \c label or
+        \c matrix style, escaping each item before inserting delimiters. A parameter with \c content uses its media
+        type. A string in \c path_vars supplies the serialized value directly
         (see @ref openapi3_path_parameters)
 
     A request sends an \c Accept header with the media types of the operation's responses in order of preference
