@@ -6173,6 +6173,10 @@ if (provider.supportsRequestObservation()) {
         @throw DATA-PROVIDER-EXPRESSION-ERROR the condition has more levels or places than an expression can have
         (@ref dpql_levels, @ref dpql_places); a hash condition is checked as well since %DataProvider 3.70
 
+        @note a data provider that overrides this method and does not call it for the whole condition must call
+        @ref DataProvider::DpqlParser::checkLevels() "DpqlParser::checkLevels()" first, as the size of the condition
+        is not checked otherwise
+
         @since DataProvider 2.3
     */
     *hash<auto> getSearchExpression(*hash<auto> where_cond, *hash<auto> search_options) {
