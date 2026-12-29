@@ -1,0 +1,140 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires reflection
+%exec-class TypeBreakTest
+
+typedef U = *union<hash<string, int>,
+    /* second alternative */
+
+    hash<string, string>>;
+
+hashdecl Record {
+    list</* > ; { */ hash<string, # < >
+
+        int> > values;
+}
+
+class Box<T> {
+    public {
+        list< # member
+
+            T> values;
+    }
+}
+
+list< # return type
+
+    hash<string, int>> sub wrapped(list<hash<string, int> /* parameter */
+
+            > x) {
+    return x;
+}
+
+class TypeBreakTest inherits QUnit::Test {
+    constructor() : QUnit::Test("line breaks in types", "1.0") {
+        addTestCase("declarations and expressions", \declarations());
+        addTestCase("canonical type names", \names());
+        addTestCase("locations and boundaries", \locations());
+        addTestCase("comparisons across lines", \comparisons());
+        set_return_value(main());
+    }
+
+    private declarations() {
+        U u = new hash<string, # >
+
+            int>();
+        hash<Record> r();
+        r.values = new list<
+            hash<string, int> /* };> */ >();
+        r.values += u;
+        assertEq(1, wrapped(r.values).size());
+        list< /* local */
+
+            Box<int>> boxes = new list<Box<int>>();
+        boxes += new Box<int>();
+        boxes[0].values = (42,);
+        assertEq(42, boxes[0].values[0]);
+        assertEq(1, cast< /* > */ list<hash<string,
+
+            int>> >(r.values).size());
+        assertNothing(cast<
+            *list<int>>(NOTHING));
+    }
+
+    private comparisons() {
+        string prefix = "int sub g(bool x, bool y) { return 2; }
+            int sub g(int z) { return 1; }
+            int sub a<T,U>(int n) { return n; }
+            class b {}
+            class c {}";
+        string body = " { return g(a<b,
+                c>(d)); }";
+        Program first(PO_NEW_STYLE);
+        first.parse(prefix + "int sub test(int a, int b, int c, int d)" + body, "comparisons");
+        assertEq(2, first.callFunction("test", 1, 2, 3, 4));
+        Program second(PO_NEW_STYLE);
+        assertThrows("PARSE-EXCEPTION", \second.parse(),
+            (prefix + "int sub test(int d)" + body, "not a multiline generic call"));
+
+        foreach string name in ("x", "list") {
+            string code = "bool sub f(int " + name + ", int y, int a, int b) ";
+            foreach string stmt in ("if (X<y)\n return a>b; return False;",
+                    "return X<y\n ? True : a>b;", "return X<y /* > */\n && a>b;",
+                    "return X<y # comment\n && a>b;", "return X<y\n && a>b;") {
+                Program p(PO_NEW_STYLE);
+                p.parse(code + "{ " + replace(stmt, "X", name) + " }", stmt);
+                assertTrue(p.callFunction("f", 1, 2, 4, 3), stmt);
+                assertFalse(p.callFunction("f", 2, 1, 3, 4), stmt);
+            }
+        }
+        Program args(PO_NEW_STYLE);
+        args.parse(prefix + "int sub test(int a, int b, int c, int d) { return g(a<b,\n c>d); }", "arguments");
+        assertEq(2, args.callFunction("test", 1, 2, 4, 3));
+    }
+
+    private names() {
+        foreach string t in ("hash<string,int>", "list<hash<string,int>>", "code<int(string,int)>",
+                "reference<list<int>>", "union<hash<string,int>,hash<string,string>>") {
+            string split = replace(replace(replace(t, ">", "\n >"), "<", "<\r\n\t/* >; < */ "), ",", ",# >\n");
+            Program p(PO_NEW_STYLE);
+            string decl = "%s sub %s(%s x) { throw 'ERR', 'unused'; }\n";
+            p.parse(sprintf(decl, t, "a", t) + sprintf(decl, split, "b", split), "names");
+            auto a = Function::forName(p, "a").getVariants()[0];
+            auto b = Function::forName(p, "b").getVariants()[0];
+            assertEq(a.getReturnType().getName(), b.getReturnType().getName(), t);
+            assertEq(a.getParamString(), b.getParamString(), t);
+        }
+    }
+
+    private static string typeError(string t) {
+        Program p(PO_NEW_STYLE);
+        try {
+            p.parse("typedef T = " + t + ";", "bad-type");
+        } catch (hash ex) {
+            return ex.desc;
+        }
+        throw "TEST-ERROR", "accepted invalid type " + t;
+    }
+
+    private locations() {
+        assertEq(typeError("hash<string,Missing>"), typeError("hash<string,\n /* > */ Missing>"));
+        typeError("list<in/* gap */t>");
+        typeError("list<list<int>/broken>");
+
+        Program p(PO_NEW_STYLE);
+        Program gaps(PO_NEW_STYLE);
+        gaps.parse("typedef Horizontal = list<\rint\t>; typedef Nested = list<hash<string, int > >;", "gaps");
+        try {
+            p.parse("typedef T = list<\n hash<string, int>\n >;\nNoSuchType x;", "locations");
+            fail("expected a parse error");
+        } catch (hash ex) {
+            assertEq(4, ex.line);
+        }
+    }
+}

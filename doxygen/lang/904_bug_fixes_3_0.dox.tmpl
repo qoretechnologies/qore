@@ -7,6 +7,8 @@
 
     @section bug_fixes_3_0_language Language and Parsing
 
+    - The parser accepts line breaks and comments inside the angle brackets of
+      @ref data_type_declarations "built-in complex types" without including them in the type name.
     - Expressions of @ref parse_if "%if" and @ref elif "%elif" that are nested too deeply raise a parse exception
       (\c PARSE-STACK-LIMIT-EXCEEDED); their nesting had no limit.
     - Code with a refused variable declaration always gives its parse error.

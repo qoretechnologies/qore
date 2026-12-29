@@ -221,6 +221,8 @@ struct QoreParseState {
    bool streaming_any_expression_context = false;
    //! the count of the angle brackets that are open in the type that the scanner reads (angle_state)
    int open_angles = 0;
+   //! A failed multiline type probe has already ruled out a closing angle before this line.
+   int no_type_close_before = 0;
    //! Provenance of the current legacy options; tokens copy it before later directives can restore %modern.
    QoreNativeParseInfo native_parse_info;
    //! the line of the last text that no scanner rule matched, which is reported once per line (issue #6512)
