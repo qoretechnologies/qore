@@ -168,7 +168,7 @@ class HuggingFaceWriteRetryTest inherits QUnit::Test {
     }
 
     remoteErrors() {
-        foreach int code in ((307, 308, 400, 503)) {
+        foreach int code in ((307, 308, 400, 429, 503)) {
             HubListener server(code, "{\"err\":\"SOCKET-CLOSED\",\"desc\":\"test application error\"}");
             on_exit server.stop();
             HubProbe hub(new RestClientIo::RestClientIo({"url": server.url, "data": "json"}));
@@ -181,6 +181,9 @@ class HuggingFaceWriteRetryTest inherits QUnit::Test {
             assertEq(code < 400 ? "REST-RESPONSE-ERROR" : "REST-REMOTE-ERROR", caught.err);
             if (code < 400) {
                 assertEq({"status_code": code}, caught.arg);
+            } else {
+                assertNothing(caught.arg);
+                assertRegex("HTTP " + code, caught.desc);
             }
             assertEq("POST", server.seen.get(3s));
             assertEq(0, server.seen.size());

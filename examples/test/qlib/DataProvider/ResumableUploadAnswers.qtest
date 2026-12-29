@@ -283,7 +283,7 @@ class ResumableUploadAnswersTest inherits QUnit::Test {
         checkUpload(kind + "-passthru", "a client that returns error answers", NOTHING, (0, Chunk, Chunk * 2));
 
         string typed = make_json({"err": "SOCKET-CLOSED", "desc": "test application error"});
-        foreach int code in ((400, 503)) {
+        foreach int code in ((400, 429, 503)) {
             handler.reset(({"status": code, "body": typed},));
             assertThrows(kind == "drive" ? "GOOGLE-DRIVE-ERROR" : "REST-REMOTE-ERROR",
                 sub () { uploads{kind}(content); });

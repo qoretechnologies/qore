@@ -256,7 +256,8 @@ resp = rc.restGet("/api/data");
     - Only HTTP errors (400 and above) can supply typed exceptions. Redirects retain their HTTP status.
     - For clients that refuse write redirects, a typed error on a write raises REST-REMOTE-ERROR so a response
       cannot be mistaken for a local transport failure. A generic client can request this with
-      \c isolate_remote_errors for one call.
+      \c isolate_remote_errors for one call. The HTTP status appears only in the description because some
+      upload clients retry a write when the exception argument contains a 429 or 5xx status.
 
     @subsection restclientio_v1_34 Version 1.34
     - added @ref RestClientIo::RestClientIo::restDoRawRequestInputStream() "restDoRawRequestInputStream()", which

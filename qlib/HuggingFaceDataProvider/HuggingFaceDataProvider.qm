@@ -29,7 +29,7 @@
 
 %requires(reexport) DataProvider >= 3.67
 %requires(reexport) HuggingFaceRestClient >= 1.2
-%requires RestClientIo
+%requires RestClientIo >= 1.35
 %requires Logger >= 1.12
 
 module HuggingFaceDataProvider {

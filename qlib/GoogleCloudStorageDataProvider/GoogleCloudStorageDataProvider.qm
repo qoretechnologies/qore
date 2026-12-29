@@ -33,7 +33,7 @@
 %requires(reexport) DataProvider >= 3.67
 %requires GoogleCloudStorageRestClient >= 1.3
 %requires GcpAuth
-%requires RestClientIo >= 1.25
+%requires RestClientIo >= 1.35
 %requires FileLocationHandler
 
 %requires json
