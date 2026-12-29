@@ -20380,6 +20380,7 @@ load_local_done:
                 QoreValue out = fromBits(qore_rt_map_hash_key_offset_any(toBits(list_val),
                     mhk->key1.c_str(), offset, xsink));
                 if (*xsink) {
+                    out.discard(xsink);
                     if (branchToExceptionTarget(inst)) {
                         break;
                     }
