@@ -1427,8 +1427,9 @@ Further rules of the generic path:
   `qore/security/sandbox-registered-before-store.qtest` (`hostFromTenantTest`) checks that classification, so that a
   change that makes the barrier reachable fails a test and gets one of its own
 - an update scope exempts a change only if no code that any sandbox governs, also trusted (governed) code, was
-  entered since the scope opened (`qore_thread_sandboxed_entered_since(marker, true)`).  Only a shared object opens a
-  scope (qore#8934): the class code that writes a cache in a scope tests the shared mark only (a caller's data goes to
+  entered since the scope opened (`qore_thread_sandboxed_entered_since(marker, QoreEnteredCode::GOVERNED)`).  Only a
+  shared object opens a scope (qore#8934): the class code that writes a cache in a scope tests the shared mark only
+  (a caller's data goes to
   the per-Program cache only for a shared object), so a scope for a registered object that is not shared let
   restricted readers store their own objects in it and change what every reader gets.  A registered object is not
   shared when restricted code created it and host code registered it, and also when host code created it without

@@ -6180,6 +6180,19 @@ DLLLOCAL void qore_thread_shared_update_scope_end(const QoreThreadProgramMarker&
 */
 DLLLOCAL size_t qore_thread_scope_class_frame_count();
 
+//! The code that qore_thread_sandboxed_entered_since() counts
+enum class QoreEnteredCode : unsigned char {
+    //! restricted code (qore_program_is_restricted()): the code of a Program that is only restricted in a functional
+    //! domain does not count
+    RESTRICTED,
+    //! code that may not change shared objects (qore_program_is_restricted_for_shared_scope(), qore#9015): restricted
+    //! code and the code of a Program that is restricted in a functional domain
+    SHARED_OBJECTS,
+    //! code that any sandbox governs, also trusted (governed) code, for the rule of the objects that a process-wide
+    //! registration accepted (qore#7882)
+    GOVERNED,
+};
+
 //! Returns true if the calling thread has entered the code of a restricted Program since \a marker was taken and not
 //! left it yet: the thread runs code that restricted code supplied (a callback, a method of a class of a restricted
 //! Program, a destructor), or code that such code called
@@ -6192,10 +6205,11 @@ DLLLOCAL size_t qore_thread_scope_class_frame_count();
     applied since \a marker was taken (qore#7737); a provenance frame does not (the code of the scope's Program that
     runs with it is the scope's code).  Fails closed: true if \a marker is not on the thread's Program context stack
 */
-/** @param governed true to count the code that any sandbox governs, also trusted (governed) code, for the rule of the
-    objects that a process-wide registration accepted (qore#7882), instead of restricted code only
+/** @param marker the point of the thread's Program context stack
+    @param code the Programs whose code counts; the rule of shared objects by default
 */
-DLLLOCAL bool qore_thread_sandboxed_entered_since(const QoreThreadProgramMarker& marker, bool governed = false);
+DLLLOCAL bool qore_thread_sandboxed_entered_since(const QoreThreadProgramMarker& marker,
+        QoreEnteredCode code = QoreEnteredCode::SHARED_OBJECTS);
 
 //! Returns true if restricted code was entered on the calling thread since \a marker was taken in an open update
 //! scope, also if that code has returned since (qore#8245)

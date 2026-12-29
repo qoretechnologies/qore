@@ -15971,14 +15971,14 @@ void qore_thread_pop_foreign_code_entry(const QoreProgram* code_pgm) {
     assert(false);
 }
 
-bool qore_thread_sandboxed_entered_since(const QoreThreadProgramMarker& marker, bool governed) {
+bool qore_thread_sandboxed_entered_since(const QoreThreadProgramMarker& marker, QoreEnteredCode code) {
     ThreadData* td = thread_data.get();
     if (!td) {
         return false;
     }
     // any code that a sandbox governs, also trusted (governed) code, counts for the rule of registered objects
     // (qore#7882); the same walk as below, with the governed classification
-    if (governed) {
+    if (code == QoreEnteredCode::GOVERNED) {
         auto sandboxed = [] (const QoreProgram* pgm) -> bool {
             return pgm && qore_program_is_sandboxed(pgm);
         };
@@ -16031,8 +16031,10 @@ bool qore_thread_sandboxed_entered_since(const QoreThreadProgramMarker& marker, 
     // Program (called inside a scope that the host or the code of a trusted sandbox opened) counts as the scope's
     // code, as it did before qore#7737 for the host's scopes (the code of a trusted library's objects that were built
     // for restricted code, and the scope's own closure when restricted code called the class)
-    auto restricted = [] (const QoreProgram* pgm) -> bool {
-        return qore_program_is_restricted_for_shared_scope(pgm);
+    // code that is only restricted in a functional domain counts for the rule of shared objects alone (qore#9015)
+    const bool shared_objects = code == QoreEnteredCode::SHARED_OBJECTS;
+    auto restricted = [shared_objects] (const QoreProgram* pgm) -> bool {
+        return shared_objects ? qore_program_is_restricted_for_shared_scope(pgm) : qore_program_is_restricted(pgm);
     };
     // a restricted caller that a parse or module load started since hides from the walk below
     if (td->sandboxed_caller && td->sandboxed_caller != marker.sandboxed_caller
@@ -16838,7 +16840,8 @@ bool qore_caller_restricts_process_control() {
     }
     // a restricted caller that a parse or module load hid is below the grant
     marker.sandboxed_caller = td->sandboxed_caller;
-    if (qore_thread_sandboxed_entered_since(marker)) {
+    // restricted code only, as without a grant: not code that is only restricted in a functional domain (qore#9015)
+    if (qore_thread_sandboxed_entered_since(marker, QoreEnteredCode::RESTRICTED)) {
         return true;
     }
     // a provenance frame of restricted code that the policy walk visits under the grant: inside the boundary of a
