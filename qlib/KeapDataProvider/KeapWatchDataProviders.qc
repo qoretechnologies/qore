@@ -185,6 +185,14 @@ public class KeapWatchTagAppliedDataProvider inherits KeapWatchDataProviderBase 
         return fetchAllPages("contacts", "contacts", params, 1000);
     }
 
+    #! Returns the date of the contact as version 1 of the API gives it
+    /** Version 2 does not select contacts by a tag, so every new contact would be reported if its dates were read
+    */
+    private *date getRecordTimestamp(hash<auto> record) {
+        *string ts = record.date_created ?? record.created_at ?? record.last_updated;
+        return ts ? date(ts) : NOTHING;
+    }
+
     #! Returns the event name
     private string getEventName() { return EVENT_TAG_APPLIED; }
 

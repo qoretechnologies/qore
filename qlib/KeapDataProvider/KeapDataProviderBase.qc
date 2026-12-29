@@ -182,8 +182,11 @@ public class KeapDataProviderBase inherits DataProvider::AbstractDataProvider {
         return doRestRequest("DELETE", path);
     }
 
-    #! Fetches all pages from a GET endpoint using offset-based pagination
-    /** @param path the API path
+    #! Fetches all pages from a GET endpoint
+    /** Version 1 of the API gives the number of all records, and the next page is requested by its offset; version 2
+        gives a token for the next page.  An answer without both is the last page
+
+        @param path the API path
         @param result_key the key in the response containing the result list
         @param params optional query parameters
         @param limit optional maximum number of results to return
@@ -257,11 +260,7 @@ public class KeapDataProviderBase inherits DataProvider::AbstractDataProvider {
                 AbstractDataProvider::checkPaginationProgress(\seen_tokens, "off:" + string(offset), ++page_count);
                 continue;
             }
-            if (!page_recs || page_recs.size() < page_size) {
-                break;
-            }
-            offset += page_recs.size();
-            AbstractDataProvider::checkPaginationProgress(\seen_tokens, "off:" + string(offset), ++page_count);
+            break;
         }
         return results;
     }

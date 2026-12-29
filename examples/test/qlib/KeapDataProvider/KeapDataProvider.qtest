@@ -761,7 +761,7 @@ public class KeapDataProviderTest inherits QUnit::Test {
         foreach hash<auto> kind in ((
             {"cls": "ContactsAdded", "key": "contacts", "fields": ("date_created", "create_time")},
             {"cls": "ContactsUpdated", "key": "contacts", "fields": ("last_updated", "update_time")},
-            {"cls": "TagApplied", "key": "contacts", "fields": ("date_created", "create_time")},
+            {"cls": "TagApplied", "key": "contacts", "fields": ("date_created",)},
             {"cls": "Opportunities", "key": "opportunities", "fields": ("date_created", "created_time")},
             {"cls": "Notes", "key": "notes", "path": "contacts/5/notes", "fields": ("date_created", "create_time")},
         )) {
@@ -787,5 +787,36 @@ public class KeapDataProviderTest inherits QUnit::Test {
         watch.registerObserver(obs);
         watch.look();
         assertEq(1, obs.records.size());
+        # version 2 does not select contacts by a tag: a new contact is not an applied tag
+        server.handler.setAnswer("GET /contacts", {"contacts": (
+            {"id": 1, "create_time": "2026-04-01T10:30:00.000Z"},
+        )});
+        LookKeapWatchTagAppliedDataProvider tags(rest, {"start_date": start, "tag_id": "7"});
+        WatchObserver tag_obs();
+        tags.registerObserver(tag_obs);
+        tags.look();
+        assertEq((), tag_obs.records);
+
+        # version 2 gives no number of records, and the last page has no token: it is not requested again
+        list<auto> orders = ();
+        foreach int id in (xrange(1, 151)) {
+            push orders, {"id": id, "creation_time": "2026-04-01T10:30:00.000Z"};
+        }
+        server.handler.setAnswer("GET /orders", {"orders": orders});
+        LookKeapWatchOrdersDataProvider all(rest, {"start_date": start});
+        WatchObserver order_obs();
+        all.registerObserver(order_obs);
+        server.handler.takeRequests();
+        all.look();
+        assertEq(1, server.handler.takeRequests().size());
+        assertEq(150, order_obs.records.size());
+        # the same after a page with a token
+        server.handler.setAnswer("GET /orders", {"orders": orders[0..49], "next_page_token": "t2"});
+        server.handler.setAnswer("GET /orders?page_token=t2", {"orders": orders[50..149]});
+        LookKeapWatchOrdersDataProvider pages(rest, {"start_date": start});
+        pages.registerObserver(order_obs);
+        pages.look();
+        assertEq(2, server.handler.takeRequests().size());
+        assertEq(300, order_obs.records.size());
     }
 }
