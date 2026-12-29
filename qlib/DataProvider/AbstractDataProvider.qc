@@ -5642,17 +5642,26 @@ if (provider.supportsRequestObservation()) {
         if (!client || client === fallback_client) {
             return;
         }
-        *LoggerInterface l = logger ?? (fallback_client ? fallback_client.getLogger() : NOTHING);
+        # what decides about another turn are the loggers that the provider and the fallback client hold, and never what
+        # getLogger() returns, which can be a new object with every call (such as a RestrictedLogger); a fallback
+        # client whose logger is not known (see LoggerOwnerDelegation::loggerStateOf()) is read once for each change
+        # of the provider's own logger
+        *LoggerInterface own = logger;
+        *LoggerInterface held = fallback_client ? loggerStateOf(fallback_client).logger : NOTHING;
+        *LoggerInterface l = own ?? (fallback_client ? fallback_client.getLogger() : NOTHING);
         if (l !== client.getLogger()
                 && (!skip_disallowed || Logger::LoggerWrapper::mayGiveLoggerTo(client, l, self))) {
             Logger::LoggerWrapper::setLoggerOf(client, l, self);
         }
         while (True) {
-            *LoggerInterface l2 = logger ?? (fallback_client ? fallback_client.getLogger() : NOTHING);
-            if (l2 === l) {
+            *LoggerInterface own2 = logger;
+            *LoggerInterface held2 = fallback_client ? loggerStateOf(fallback_client).logger : NOTHING;
+            if (own2 === own && (own2 || held2 === held)) {
                 break;
             }
-            l = l2;
+            own = own2;
+            held = held2;
+            l = own ?? (fallback_client ? fallback_client.getLogger() : NOTHING);
             if (!skip_disallowed || Logger::LoggerWrapper::mayGiveLoggerTo(client, l, self)) {
                 Logger::LoggerWrapper::setLoggerOf(client, l, self);
             }
