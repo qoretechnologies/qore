@@ -59,6 +59,18 @@
           "source": "Sets the data serialization option",
           "message": "設定資料序列化選項"
         },
+        "connection.V2ViU29ja2V0Q2xpZW50.scheme.V2ViU29ja2V0Q29ubmVjdGlvbk9iamVjdA.option.bWF4X21lc3NhZ2Vfc2l6ZQ.desc": {
+          "source": "Maximum incoming WebSocket message size in bytes on HTTP/1.1, HTTP/2, and HTTP/3, also applied to the decompressed payload with `permessage-deflate`; `0` (default) uses the built-in 16 MiB frame limit and the extension's decompression limit",
+          "message": "經由 HTTP/1.1、HTTP/2 和 HTTP/3 傳入的 WebSocket 訊息的最大大小（位元組），使用 `permessage-deflate` 時也適用於解壓縮後的資料；`0`（預設值）使用內建的 16 MiB 訊框限制和該擴充功能的解壓縮限制"
+        },
+        "connection.V2ViU29ja2V0Q2xpZW50.scheme.V2ViU29ja2V0Q29ubmVjdGlvbk9iamVjdA.option.bWF4X21lc3NhZ2Vfc2l6ZQ.display_name": {
+          "source": "Maximum message size",
+          "message": "最大訊息大小"
+        },
+        "connection.V2ViU29ja2V0Q2xpZW50.scheme.V2ViU29ja2V0Q29ubmVjdGlvbk9iamVjdA.option.bWF4X21lc3NhZ2Vfc2l6ZQ.short_desc": {
+          "source": "Maximum incoming WebSocket message size in bytes",
+          "message": "傳入 WebSocket 訊息的最大大小（位元組）"
+        },
         "connection.V2ViU29ja2V0Q2xpZW50.scheme.V2ViU29ja2V0Q29ubmVjdGlvbk9iamVjdA.option.cmFpc2VfcGluZ19ldmVudHM.desc": {
           "source": "Raise events for WebSocket pings?",
           "message": "是否針對 WebSocket ping 建立事件？"

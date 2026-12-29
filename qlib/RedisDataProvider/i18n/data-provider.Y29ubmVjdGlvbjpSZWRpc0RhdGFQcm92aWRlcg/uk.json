@@ -35,6 +35,42 @@
           "source": "The Redis database number to select",
           "message": "Номер бази даних Redis для вибору"
         },
+        "connection.UmVkaXNEYXRhUHJvdmlkZXI.scheme.UmVkaXNDb25uZWN0aW9u.option.bWF4X2FycmF5X2RlcHRo.desc": {
+          "source": "Maximum nesting depth for RESP arrays in server responses; 0 disables the limit",
+          "message": "Максимальна глибина вкладення масивів RESP у відповідях сервера; 0 вимикає обмеження"
+        },
+        "connection.UmVkaXNEYXRhUHJvdmlkZXI.scheme.UmVkaXNDb25uZWN0aW9u.option.bWF4X2FycmF5X2RlcHRo.display_name": {
+          "source": "Maximum array depth",
+          "message": "Максимальна глибина масивів"
+        },
+        "connection.UmVkaXNEYXRhUHJvdmlkZXI.scheme.UmVkaXNDb25uZWN0aW9u.option.bWF4X2FycmF5X2RlcHRo.short_desc": {
+          "source": "Maximum nesting depth for RESP arrays (0 = no limit)",
+          "message": "Максимальна глибина вкладення масивів RESP (0 = без обмеження)"
+        },
+        "connection.UmVkaXNEYXRhUHJvdmlkZXI.scheme.UmVkaXNDb25uZWN0aW9u.option.bWF4X2FycmF5X2VsZW1lbnRz.desc": {
+          "source": "Maximum total elements decoded in a RESP array response (with pipeline(), counts all answers of the pipeline together); 0 disables the limit",
+          "message": "Максимальна загальна кількість елементів, що декодуються у відповіді з масивом RESP (з pipeline() усі відповіді рахуються разом); 0 вимикає обмеження"
+        },
+        "connection.UmVkaXNEYXRhUHJvdmlkZXI.scheme.UmVkaXNDb25uZWN0aW9u.option.bWF4X2FycmF5X2VsZW1lbnRz.display_name": {
+          "source": "Maximum array elements",
+          "message": "Максимальна кількість елементів масивів"
+        },
+        "connection.UmVkaXNEYXRhUHJvdmlkZXI.scheme.UmVkaXNDb25uZWN0aW9u.option.bWF4X2FycmF5X2VsZW1lbnRz.short_desc": {
+          "source": "Maximum total elements in a RESP array response (0 = no limit)",
+          "message": "Максимальна загальна кількість елементів у відповіді з масивом RESP (0 = без обмеження)"
+        },
+        "connection.UmVkaXNEYXRhUHJvdmlkZXI.scheme.UmVkaXNDb25uZWN0aW9u.option.bWF4X3Jlc3BvbnNlX3NpemU.desc": {
+          "source": "Maximum size in bytes of a Redis response (checked before reading stated bulk lengths and while reading lines; with pipeline(), counts all answers of the pipeline together); 0 disables the limit",
+          "message": "Максимальний розмір відповіді Redis у байтах (перевіряється перед читанням даних зазначеної довжини та під час читання рядків; з pipeline() усі відповіді рахуються разом); 0 вимикає обмеження"
+        },
+        "connection.UmVkaXNEYXRhUHJvdmlkZXI.scheme.UmVkaXNDb25uZWN0aW9u.option.bWF4X3Jlc3BvbnNlX3NpemU.display_name": {
+          "source": "Maximum response size",
+          "message": "Максимальний розмір відповіді"
+        },
+        "connection.UmVkaXNEYXRhUHJvdmlkZXI.scheme.UmVkaXNDb25uZWN0aW9u.option.bWF4X3Jlc3BvbnNlX3NpemU.short_desc": {
+          "source": "Maximum response size in bytes (0 = no limit)",
+          "message": "Максимальний розмір відповіді в байтах (0 = без обмеження)"
+        },
         "connection.UmVkaXNEYXRhUHJvdmlkZXI.scheme.UmVkaXNDb25uZWN0aW9u.option.cGFzc3dvcmQ.desc": {
           "source": "The password for authentication; only used if no password is set in the URL",
           "message": "Пароль для автентифікації; використовується лише якщо пароль не встановлено у URL"

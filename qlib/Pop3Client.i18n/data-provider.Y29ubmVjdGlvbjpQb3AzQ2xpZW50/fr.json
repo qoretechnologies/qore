@@ -35,6 +35,30 @@
           "source": "The I/O timeout in milliseconds",
           "message": "Délai d'attente I/O en millisecondes"
         },
+        "connection.UG9wM0NsaWVudA.scheme.UG9wM0Nvbm5lY3Rpb24.option.bWF4X21haWxfc2l6ZQ.desc": {
+          "source": "Maximum total size in bytes of all messages retrieved by a single `Pop3Client::getMail()` or `Pop3FetchPollOperation` call; `0` (default) means no total limit (each individual multi-line response is still bounded by `max_response_size`)",
+          "message": "Taille totale maximale en octets de tous les messages récupérés par un seul appel de `Pop3Client::getMail()` ou `Pop3FetchPollOperation` ; `0` (valeur par défaut) signifie aucune limite totale (chaque réponse à plusieurs lignes reste limitée par `max_response_size`)"
+        },
+        "connection.UG9wM0NsaWVudA.scheme.UG9wM0Nvbm5lY3Rpb24.option.bWF4X21haWxfc2l6ZQ.display_name": {
+          "source": "Maximum mail size",
+          "message": "Taille maximale des e-mails"
+        },
+        "connection.UG9wM0NsaWVudA.scheme.UG9wM0Nvbm5lY3Rpb24.option.bWF4X21haWxfc2l6ZQ.short_desc": {
+          "source": "Maximum total size in bytes of messages fetched by getMail()",
+          "message": "Taille totale maximale en octets des messages récupérés par getMail()"
+        },
+        "connection.UG9wM0NsaWVudA.scheme.UG9wM0Nvbm5lY3Rpb24.option.bWF4X3Jlc3BvbnNlX3NpemU.desc": {
+          "source": "Maximum size in bytes of the data of a single multi-line POP3 response (such as a message retrieved with `RETR`); `0` uses the default (`64 MiB`)",
+          "message": "Taille maximale en octets des données d'une seule réponse POP3 à plusieurs lignes (comme un message récupéré avec `RETR`) ; `0` utilise la valeur par défaut (`64 MiB`)"
+        },
+        "connection.UG9wM0NsaWVudA.scheme.UG9wM0Nvbm5lY3Rpb24.option.bWF4X3Jlc3BvbnNlX3NpemU.display_name": {
+          "source": "Maximum response size",
+          "message": "Taille maximale de réponse"
+        },
+        "connection.UG9wM0NsaWVudA.scheme.UG9wM0Nvbm5lY3Rpb24.option.bWF4X3Jlc3BvbnNlX3NpemU.short_desc": {
+          "source": "Maximum size in bytes of a multi-line POP3 response",
+          "message": "Taille maximale en octets d'une réponse POP3 à plusieurs lignes"
+        },
         "connection.UG9wM0NsaWVudA.scheme.UG9wM0Nvbm5lY3Rpb24.option.cGFzc3dvcmQ.desc": {
           "source": "The password for authentication; conflicts with the `token` option",
           "message": "Le mot de passe pour l'authentification ; en conflit avec l'option `token`"
