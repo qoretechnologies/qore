@@ -20,6 +20,8 @@
 %define NoMsgPack
 %endtry
 
+%include ProviderIndexLargeType.qc
+
 %exec-class ProviderIndexOptionTypesTest
 
 #! Tests that an index build describes each option type once
@@ -36,6 +38,7 @@ public class ProviderIndexOptionTypesTest inherits QUnit::Test {
         addTestCase("the type table of an app is stored once, with the types its options refer to",
             \storedTableTest());
         addTestCase("a restored option type is the type described", \restoredTypeTest());
+        addTestCase("a large expression type is restored from the index", \expressionTest());
         set_return_value(main());
     }
 
@@ -176,6 +179,39 @@ public class ProviderIndexOptionTypesTest inherits QUnit::Test {
         assertEq(ProviderIndexOptionTypeFixture::OrderType.getInfoGraph(), order.getInfoGraph());
         # the address of the two fields is one restored type
         assertEq(order.getFields().billing.getType(), order.getFields().shipping.getType());
+%endif
+    }
+
+    expressionTest() {
+        checkModules();
+%ifndef NoMsgPack
+        HashDataType top = large_index_type();
+        hash<DataProviderExpressionInfo> eq = DataProviderGenericExpressions."==";
+        eq.return_type = top;
+        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            "app": ProviderIndexOptionTypeFixture::App,
+            "action": "expression",
+            "path": "/expression",
+            "display_name": "Expression",
+            "short_desc": "expression test",
+            "desc": "expression test",
+            "action_code": DPAT_API,
+            "output_type": AbstractDataProviderType::get(AutoHashType),
+            "data_provider_info": <DataProviderInfo>{
+                "name": "expression",
+                "display_name": "Expression",
+                "type": "QoreTestDataProvider",
+                "expressions": {"==": eq},
+            },
+        });
+        string dir = build();
+        on_exit remove_tree(dir);
+        code restore = useIndexDir(dir);
+        on_exit restore();
+        hash<auto> action = ProviderIndexUtil::tryGetActionMetadata(ProviderIndexOptionTypeFixture::App, "expression");
+        hash<DataTypeInfo> info = action.data_provider_info.expressions."==".return_type_info;
+        assertEq(10, info.type_graph.size());
+        assertEq(top.getInfoGraph(), AbstractDataProviderType::get(info).getInfoGraph());
 %endif
     }
 
