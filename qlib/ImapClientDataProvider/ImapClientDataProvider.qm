@@ -25,8 +25,8 @@
 # minimum qore version
 %requires qore >= 2.0
 
-%requires(reexport) DataProvider >= 3.27
-%requires(reexport) ImapClient
+%requires(reexport) DataProvider >= 3.69
+%requires(reexport) ImapClient >= 1.8
 %requires MailMessage
 %requires Mime
 %requires Util

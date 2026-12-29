@@ -48,7 +48,7 @@
 %requires json
 
 module RestClientIo {
-    version = "1.33";
+    version = "1.34";
     desc = "REST client over HTTP/1.1, HTTP/2, and HTTP/3 connections";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -250,6 +250,12 @@ resp = rc.restGet("/api/data");
     @endcode
 
     @section restclientio_relnotes Release Notes
+
+    @subsection restclientio_v1_34 Version 1.34
+    - added @ref RestClientIo::RestClientIo::updateToken() "RestClientIo::updateToken()" for atomic, monotonic
+      in-place token updates serialized with OAuth2 refreshes, and updated
+      @ref RestClientIo::RestClientIo::setToken() "RestClientIo::setToken()" to respect \c token_api_key_header and
+      preserve explicit custom \c Authorization headers
 
     @subsection restclientio_v1_33 Version 1.33
     - @ref RestClientIo::RestClientIo::restDoRequestWithResponseLimit()
@@ -7964,7 +7970,7 @@ rest.addSensitiveHeaders("Qorus-Token");
 
             @return @ref True if the client holds this token or a newer one
 
-            @since %RestClientIo 1.33
+            @since %RestClientIo 1.34
         */
         bool updateToken(string token_type, string token, *string new_refresh_token, *date token_expiry) {
             AutoLock al(token_update_lock);

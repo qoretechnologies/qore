@@ -28,12 +28,12 @@ public namespace DataProvider {
 #! Feature constant indicating that watch providers support account-marked checkpoints and restart notifications
 /** Hosts can test for this constant rather than checking the module version.
 
-    @since %DataProvider 3.68
+    @since %DataProvider 3.69
 */
 public const bool DP_HAS_WATCH_ACCOUNT_CHECKPOINT = True;
 
 #! Reason why a watch data provider restarted from a fresh position
-/** @since %DataProvider 3.68
+/** @since %DataProvider 3.69
 */
 public enum WatchRestartReason : string {
     #! The connection's account changed relative to the stored checkpoint
@@ -44,7 +44,7 @@ public enum WatchRestartReason : string {
 }
 
 #! Details passed to @ref AbstractWatchDataProviderBase::setWatchRestartedHandler()
-/** @since %DataProvider 3.68
+/** @since %DataProvider 3.69
 */
 public hashdecl WatchRestartInfo {
     #! Why the watch restarted from a fresh position: one of @ref WatchRestartReason
@@ -332,7 +332,7 @@ public class AbstractWatchDataProviderBase inherits DataProvider::DelayedObserva
         @throw SANDBOX-OBJECT-ACCESS-ERROR the caller is sandboxed and its sandbox did not create the provider
         @throw WATCH-HANDLER-ERROR polling has already started
 
-        @since %DataProvider 3.68
+        @since %DataProvider 3.69
     */
     setWatchRestartedHandler(code<nothing(hash<WatchRestartInfo>)> handler) {
         SandboxManager::checkObjectOwnedByCaller(self, "change the watch restart handler of");
@@ -626,7 +626,7 @@ public class AbstractWatchDataProviderBase inherits DataProvider::DelayedObserva
         If querying the service fails transiently (network error, 5xx, 429, etc.), this method must throw so
         the polling loop retries on the next cycle without dropping the stored position or reporting events.
 
-        @since %DataProvider 3.68
+        @since %DataProvider 3.69
     */
     private *string getWatchAccountIdentityImpl() {
         return NOTHING;
@@ -636,7 +636,7 @@ public class AbstractWatchDataProviderBase inherits DataProvider::DelayedObserva
     /** Overridden by watch providers that override @ref getWatchAccountIdentityImpl() or recover from
         service-refused positions.
 
-        @since %DataProvider 3.68
+        @since %DataProvider 3.69
     */
     private resetWatchPositionImpl() {
         # default no-op
@@ -694,7 +694,7 @@ public class AbstractWatchDataProviderBase inherits DataProvider::DelayedObserva
         @return @ref True if the position was reset and the caller should begin afresh; @ref False if a reset was
         already attempted without an intervening successful poll (the caller must treat this as an ordinary error)
 
-        @since %DataProvider 3.68
+        @since %DataProvider 3.69
     */
     private bool handleRefusedWatchPosition(string detail) {
         if (refused_reset_pending) {

@@ -88,6 +88,10 @@
         @ref connectionprovider_3_8 "ConnectionProvider 3.8", @ref connectionprovider_3_7 "ConnectionProvider 3.7", @ref connectionprovider_3_6 "ConnectionProvider 3.6",
         @ref connectionprovider_3_5 "ConnectionProvider 3.5", @ref connectionprovider_3_4 "ConnectionProvider 3.4", @ref connectionprovider_3_3 "ConnectionProvider 3.3", @ref connectionprovider_3_2 "ConnectionProvider 3.2" and @ref connectionprovider_3_1 "ConnectionProvider 3.1" for all changes
     - @ref dataproviderintro "DataProvider" module
+      - event-source providers now refuse @ref DataProvider::AbstractDataProvider::updateConnectionObjects()
+        "updateConnectionObjects()" by default, support in-place token renewal via
+        @ref DataProvider::AbstractDataProvider::updateConnectionToken() "updateConnectionToken()", and support
+        account-marked watch checkpoints (see @ref dataprovider_v3_69 "DataProvider v3.69")
       - a pipeline's threads belong to the code that created the pipeline, and each record is processed under the
         sandbox of the code that submitted it (see @ref dataprovider_pipeline_threads "Data Provider Pipeline Threads";
         <a href="https://github.com/qoretechnologies/qore/issues/7002">issue 7002</a>)
@@ -540,6 +544,9 @@
       - see @ref pop3client_v2_4 "Pop3Client 2.4", @ref pop3client_v2_2 "Pop3Client 2.2" and
         @ref pop3client_v2_1 "Pop3Client 2.1" for all changes
     - @ref restclientintro "RestClient" module
+      - added atomic monotonic @ref RestClient::RestClient::updateToken() "RestClient::updateToken()" and updated
+        @ref RestClient::RestClient::setToken() "RestClient::setToken()" for \c token_api_key_header and custom
+        \c Authorization headers (see @ref restclientv2_51 "RestClient v2.51")
       - request headers replace default headers regardless of letter case (see @ref restclientv2_44 "RestClient v2.44")
       - a request header set to \c NOTHING now suppresses the default header regardless of letter case
         (@ref restclientv2_40 "RestClient v2.40"; <a href="https://github.com/qoretechnologies/qore/issues/10209">issue
