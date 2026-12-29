@@ -242,6 +242,8 @@ public class AnthropicDataProviderTest inherits QUnit::Test {
         addTestCase("create message", \createMessageTest());
         addTestCase("create message with tools", \createMessageWithToolsTest());
         addTestCase("create message with file", \createMessageWithFileTest());
+        addTestCase("the options of a message in the request", \messageOptionsTest());
+        addTestCase("message batch requests", \batchRequestsTest());
         addTestCase("conversation context save", \conversationContextSaveTest());
         addTestCase("conversation context save with a system prompt", \contextSaveSystemTest());
         addTestCase("stream context save with a system prompt", \streamContextSaveSystemTest());
@@ -607,6 +609,180 @@ public class AnthropicDataProviderTest inherits QUnit::Test {
         resp = create.doRequest(req);
         assertEq(NT_STRING, rest.last_request.messages[0].content.typeCode(),
             "plain text message should stay as string");
+    }
+
+    #! Each step that has the options of a message sends them in the format of the API
+    messageOptionsTest() {
+        checkModule();
+        hash<auto> message = {
+            "model": "m",
+            "max_tokens": 2000,
+            "messages": ({"role": "user", "content": "Hi"},),
+        };
+        hash<auto> pdf = {"name": "a.pdf", "content": "YQ==", "mime_type": "application/pdf"};
+        hash<auto> schema = {"type": "object", "properties": {"a": "string"}};
+        hash<auto> format = {
+            "type": "json_schema",
+            "schema": {"type": "object", "properties": {"a": {"type": "string"}}, "additionalProperties": False},
+        };
+        list<hash<auto>> tools = (
+            {"name": "t", "description": "d", "input_schema": {"type": "object", "properties": {
+                "a": "string",
+                "b": {"type": "object", "properties": {"c": {"type": "string"}}},
+            }}},
+            {"name": "u", "description": "d"},
+        );
+        hash<auto> skill = {
+            "container": {"skills": ({"type": "anthropic", "skill_id": "pptx", "version": "latest"},)},
+            "tools": ({"type": "code_execution_20250825", "name": "code_execution"},),
+        };
+        hash<auto> file = {
+            "messages": ({"role": "user", "content": (
+                {"type": "text", "text": "Hi"},
+                {"type": "document", "source": {"type": "base64", "media_type": "application/pdf", "data": "YQ=="}},
+            )},),
+        };
+        hash<auto> enabled = {"thinking_mode": "enabled", "thinking_budget_tokens": 1024};
+        hash<auto> thinking = {"thinking": {"type": "enabled", "budget_tokens": 1024}};
+        # the options that are sent as they are
+        hash<auto> plain = {
+            "system": "Be brief",
+            "temperature": 0.5,
+            "top_p": 0.9,
+            "top_k": 5,
+            "stop_sequences": ("END",),
+            "tools": ({"name": "t", "description": "d", "input_schema": {"type": "object"}},),
+            "tool_choice": {"type": "auto"},
+            "thinking": {"type": "enabled", "budget_tokens": 1024},
+            "metadata": {"user_id": "u1"},
+            "service_tier": "auto",
+            "container": "c1",
+        };
+        hash<auto> rest_of_all = plain - ("tools", "thinking", "container");
+        # the options and what is sent for them
+        hash<string, list<hash<auto>>> rows = map {$1.key: ({$1.key: $1.value}, {$1.key: $1.value})},
+            plain.pairIterator();
+        rows += {
+            "nothing chosen": ({}, {}),
+            "effort": ({"effort": "low"}, {"output_config": {"effort": "low"}}),
+            "output schema": ({"output_schema": schema}, {"output_config": {"format": format}}),
+            "output schema without properties": ({"output_schema": {"type": "object"}},
+                {"output_config": {"format": {
+                    "type": "json_schema",
+                    "schema": {"type": "object", "additionalProperties": False},
+                }}}),
+            "effort and output schema": ({"effort": "low", "output_schema": schema},
+                {"output_config": {"format": format, "effort": "low"}}),
+            "output configuration": ({"output_config": {"format": {"schema": schema}}},
+                {"output_config": {"format": format}}),
+            "output configuration with its own effort": (
+                {"output_config": {"format": {"schema": schema}, "effort": "high"}},
+                {"output_config": {"format": format, "effort": "high"}}),
+            "output configuration and effort": ({"output_config": {"format": {"schema": schema}}, "effort": "low"},
+                {"output_config": {"format": format, "effort": "low"}}),
+            "output configuration and output schema": (
+                {"output_config": {"format": {"schema": {"type": "object"}}}, "output_schema": schema},
+                {"output_config": {"format": format}}),
+            "output configuration without a schema": ({"output_config": {"effort": "high"}},
+                {"output_config": {"effort": "high"}}),
+            "tools": ({"tools": tools}, {"tools": (
+                tools[0] + {"input_schema": {"type": "object", "properties": {
+                    "a": {"type": "string"},
+                    "b": {"type": "object", "properties": {"c": {"type": "string"}}},
+                }}},
+                tools[1],
+            )}),
+            "thinking with a budget": (enabled, thinking),
+            "thinking without a budget": ({"thinking_mode": "adaptive"}, {"thinking": {"type": "adaptive"}}),
+            "a budget that does not apply": ({"thinking_mode": "adaptive", "thinking_budget_tokens": 1024},
+                {"thinking": {"type": "adaptive"}}),
+            "a budget without a mode": ({"thinking_budget_tokens": 1024}, {}),
+            "skill": ({"skill": "anthropic/pptx"}, skill),
+            "file": ({"messages": ({"role": "user", "content": "Hi", "file": pdf},)}, file),
+            "all together": ({"effort": "low", "output_schema": schema, "skill": "anthropic/pptx",
+                "messages": ({"role": "user", "content": "Hi", "file": pdf},)} + enabled + rest_of_all,
+                {"output_config": {"format": format, "effort": "low"}} + thinking + skill + file + rest_of_all),
+        };
+        foreach hash<auto> row in (rows.pairIterator()) {
+            hash<auto> input = message + row.value[0];
+            hash<auto> expected = message + row.value[1];
+            *string beta = row.value[0].skill ? "code-execution-2025-08-25,skills-2025-10-02" : NOTHING;
+
+            FakeAnthropicRestClientIo rest();
+            (new AnthropicMessageCreateDataProvider(rest)).doRequest(input);
+            assertEq(expected, rest.last_request, "message: " + row.key);
+            assertEq(beta, rest.last_headers."anthropic-beta", "message header: " + row.key);
+
+            rest = new FakeAnthropicRestClientIo();
+            (new AnthropicBatchCreateDataProvider(rest)).doRequest({
+                "requests": (
+                    {"custom_id": "a", "params": input},
+                    {"custom_id": "b", "params": message},
+                ),
+            });
+            assertEq({
+                "requests": (
+                    {"custom_id": "a", "params": expected},
+                    {"custom_id": "b", "params": message},
+                ),
+            }, rest.last_request, "batch: " + row.key);
+            assertEq(beta, rest.last_headers."anthropic-beta", "batch header: " + row.key);
+
+            rest = new FakeAnthropicRestClientIo();
+            rest.stream_events = (<SseMessageInfo>{
+                "event": "message_stop",
+                "data": make_json({"type": "message_stop"}),
+            },);
+            AnthropicMessageStreamDataProvider stream(rest);
+            StreamObserver obs();
+            stream.registerObserver(obs);
+            stream.observersReady();
+            stream.doRequest(input);
+            obs.wait(1);
+            stream.stopEvents();
+            assertEq(expected + {"stream": True}, rest.last_stream_request, "stream: " + row.key);
+        }
+
+        # the step to count tokens has the thinking options and files only
+        foreach string name in (("nothing chosen", "thinking with a budget", "thinking without a budget",
+            "a budget that does not apply", "a budget without a mode", "file")) {
+            FakeAnthropicRestClientIo rest();
+            rest.response_body = {"input_tokens": 42};
+            (new AnthropicCountTokensDataProvider(rest)).doRequest(message - "max_tokens" + rows{name}[0]);
+            assertEq(message - "max_tokens" + rows{name}[1], rest.last_request, "count tokens: " + name);
+        }
+    }
+
+    #! What a request of a batch cannot have
+    batchRequestsTest() {
+        checkModule();
+        FakeAnthropicRestClientIo rest();
+        AnthropicBatchCreateDataProvider create(rest);
+        hash<auto> params = {
+            "model": "m",
+            "max_tokens": 2000,
+            "messages": ({"role": "user", "content": "Hi"},),
+        };
+        code request = auto sub (hash<auto> options) {
+            return create.doRequest({"requests": ({"custom_id": "a-1", "params": params + options},)});
+        };
+        # the form does not offer a conversation key, and it is refused
+        assertFalse(AnthropicBatchMessageRequestDataType::Fields.hasKey("conversation_key"));
+        assertThrows("TYPE-VALUE-ERROR", "conversation_key", request, {"conversation_key": "k"});
+        # an output format needs its schema
+        assertThrows("TYPE-VALUE-ERROR", "required field \"schema\" is absent", request, {
+            "output_config": {"format": {"type": "json_schema"}},
+        });
+        # an error names the request
+        assertThrows("ANTHROPIC-FILE-ERROR", "a-1", request, {"messages": (
+            {"role": "user", "content": "Hi", "file": {"name": "a.bmp", "content": "YQ==", "mime_type": "image/bmp"}},
+        )});
+        assertNothing(rest.last_method, "nothing is sent");
+        # responses are not streamed
+        foreach bool stream in ((False, True)) {
+            request({"stream": stream});
+            assertEq(params, rest.last_request.requests[0].params);
+        }
     }
 
     conversationContextSaveTest() {
