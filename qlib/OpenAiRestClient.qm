@@ -45,7 +45,7 @@
 %requires Swagger >= 2.20
 
 module OpenAiRestClient {
-    version = "1.14";
+    version = "1.14.1";
     desc = "user module for calling OpenAi REST API services";
     author = "David Nichols <david@qore.org>";
     url = "https://qore.org";
@@ -143,6 +143,10 @@ stream.close();
     client certificates and a pinned certificate, or else the same TLS options from \c provider_options.
 
     @section OpenAiRestClientRelnotes Release Notes
+
+    @subsection OpenAiRestClientv1_14_1 OpenAiRestClient v1.14.1
+    - a schema given with the \c openapi3 option is used also with \c use_schema; before,
+      @ref OpenAiRestClient::OpenAiRestClientIo "OpenAiRestClientIo" refused the two options together
 
     @subsection OpenAiRestClientv1_14 OpenAiRestClient v1.14
     - OpenAI's servers for Australia, Canada, India, Japan, Singapore, South Korea, the United Arab Emirates, and the
@@ -394,7 +398,7 @@ public class OpenAiRestClientBase {
     static hash<auto> getOptions(hash<auto> opts0) {
         # a caller's option hash may be narrowed (ex: hash<string, bool>), and adding the schema path would throw
         hash<auto!> opts = opts0;
-        if (!opts.swagger && !opts.validator && opts.use_schema) {
+        if (opts.use_schema && !opts.swagger && !opts.openapi3 && !opts.validator) {
             string path = dirname(get_module_hash().OpenAiRestClient.filename)
                 + "/OpenAiDataProvider/openai-swagger-2.0.yaml";
             if (is_file(path)) {

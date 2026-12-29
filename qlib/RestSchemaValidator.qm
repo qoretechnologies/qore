@@ -5489,6 +5489,12 @@ setCatalogType(AbstractRestSchemaObject so, AbstractDataProviderType t) {
 
             @throw INVALID-REFERENCE-TYPE the given reference is not a known type in the schema
 
+            @note A schema that every %Program shares and that is not published yet keeps the types that sandboxed code
+            is the first to ask for (in a %Swagger document also the types of responses), and can then no longer be
+            published: publish it (see
+            @ref DataProvider::DataProvider::freezePublishedObjects() "DataProvider::freezePublishedObjects()") before
+            it is given to sandboxed code
+
             @since RestSchemaValidator 2.5
         */
         AbstractDataProviderType getTypeForReference(string rstr, bool required = True, *object rest) {
