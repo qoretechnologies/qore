@@ -351,8 +351,11 @@ static void HTTPClient_deserializer(QoreObject& self, const QoreHashNode* sdata,
     request lists the fields as given, also a \c Proxy-Authorization field that was left out.  The client's own
     proxy credentials (from the proxy URL) are sent in the \c CONNECT request and in plain requests through the
     proxy as before; a \c Proxy-Authorization field of the caller in a plain request through the proxy is sent
-    instead of them.  The same applies to the connections of the @ref httpclientiointro "HttpClientIo" module and to
-    the @ref websocketclientintro "WebSocketClient" module; see also
+    instead of them, in whatever spelling it is given.  With the value @ref nothing, neither the field nor the client's
+    own credentials are sent in such a request.  In both cases the client still answers a \c Digest challenge of the
+    proxy (a \c 407 status) with its own credentials, if it has any.  The same rules for the fields apply to the
+    connections of the @ref httpclientiointro "HttpClientIo" module and to the
+    @ref websocketclientintro "WebSocketClient" module; see also
     @ref Qore::HTTPClient::isProxyAuthorizationHeader() "isProxyAuthorizationHeader()".
 
     Objects of this class are thread-safe: requests that several threads make on one object at the same time are

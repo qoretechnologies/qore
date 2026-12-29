@@ -4920,7 +4920,9 @@ int64_t Http1ClientPollOperationPriv::submitRequest(const char* method, const ch
         if (user_headers) {
             ConstHashIterator hi(user_headers);
             while (hi.next()) {
-                // the name of the field as the proxy reads it, so that the proxy never gets two of them
+                // the name of the field as the proxy reads it: the client's own field is not added beside one of the
+                // caller; the answer to a 407 challenge (tryAuthChallenge()) replaces only a field with the exact
+                // name and stands beside one that the caller spelled in another way
                 if (q_http_is_proxy_authorization(hi.getKey(), strlen(hi.getKey()))) {
                     has_proxy_auth = true;
                     break;
