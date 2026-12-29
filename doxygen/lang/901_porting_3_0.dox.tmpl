@@ -484,6 +484,16 @@
     another holder holds it), so that a change through the weak reference no longer reaches it
     (<a href="https://github.com/qoretechnologies/qore/issues/7342">issue 7342</a>).
 
+    @par A Loop Over a Weakly Referenced Hash or List Walks the Contents of Its Start
+    A loop over a hash or a list that a @ref weak_assignment_operator "weak reference" designates, and an iterator of
+    it, no longer skip or visit elements removed or added through the weak reference meanwhile (see
+    @ref weak_assignment_loops "loops"; <a href="https://github.com/qoretechnologies/qore/issues/9670">issue 9670</a>).
+
+    @par Builtin Code Is Given Copies of Weakly Referenced Hashes and Lists
+    A hash or a list in an argument of a builtin function or method that a @ref weak_assignment_operator "weak reference"
+    designates is given as a copy, so that a value that the call keeps or returns (ex: one pushed on a queue) no longer
+    changes with it (<a href="https://github.com/qoretechnologies/qore/issues/9670">issue 9670</a>).
+
     @par A Weak Reference Made From an Expression Designates a Copy of Its Own
     A @ref weak_assignment_operator "weak assignment" from a call or another expression that gives a hash or a list
     designates a copy of it, which lives until the end of the statement, so that a change through the weak reference no

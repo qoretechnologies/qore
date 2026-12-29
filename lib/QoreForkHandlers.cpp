@@ -541,24 +541,15 @@ std::mutex& qore_cache_stripe_lock(const void* obj) {
 }
 
 namespace {
-//! One lock per cache line, so that containers hashed to different stripes do not share one
-struct alignas(64) WeakWriteStripe {
-    std::recursive_mutex m;
-};
-
-//! the number of stripes of the locks of the writes through weak references; a power of two
-constexpr size_t WeakWriteStripeCount = 256;
-
-//! the locks of the writes through weak references; see qore_weak_write_lock()
+//! the lock of the writes through weak references; see qore_weak_write_lock()
 // never destroyed: code run at exit can use it (qore#8458)
-static QoreNeverDestroyed<WeakWriteStripe[WeakWriteStripeCount]> weak_write_stripes_storage;
-WeakWriteStripe (&weak_write_stripes)[WeakWriteStripeCount] = weak_write_stripes_storage.value;
+static QoreNeverDestroyed<QoreWeakWriteLock> weak_write_lock_storage;
 
-//! the fork handler of the stripes, which are held while code of a change runs: they are only created again in the
-//! child (see QFLR_WEAK_WRITE)
+//! the fork handler of the lock, which is held while a container is changed: it is only created again in the child (see
+//! QFLR_WEAK_WRITE)
 class WeakWriteForkHandler : public QoreForkHandler {
 public:
-    WeakWriteForkHandler() : QoreForkHandler(QFLR_WEAK_WRITE, "weak_write_stripes") {
+    WeakWriteForkHandler() : QoreForkHandler(QFLR_WEAK_WRITE, "weak_write_lock") {
     }
 
     void prepare() noexcept override {
@@ -568,20 +559,41 @@ public:
     }
 
     void child() noexcept override {
-        // a stripe that another thread held is held forever in the child, which has no such thread
-        for (WeakWriteStripe& s : weak_write_stripes) {
-            new (&s.m) std::recursive_mutex();
-        }
+        // a lock that another thread held is held forever in the child, which has no such thread
+        new (&weak_write_lock_storage.value) QoreWeakWriteLock();
     }
 };
 
-// never destroyed, like the locks that it handles (qore#8458)
+// never destroyed, like the lock that it handles (qore#8458)
 QoreNeverDestroyed<WeakWriteForkHandler> weak_write_fork_handler;
+
+//! the number of times that QoreWeakWriteLock::lock() tries the lock before the thread sleeps
+constexpr int WeakWriteLockTries = 100;
 }
 
-std::recursive_mutex& qore_weak_write_lock(const void* container) {
-    // the low bits only reflect the allocation granularity
-    return weak_write_stripes[(reinterpret_cast<uintptr_t>(container) >> 6) % WeakWriteStripeCount].m;
+//! lets the processor know that the thread waits in a loop
+static inline void weak_write_lock_pause() {
+#if defined(__x86_64__) || defined(__i386__)
+    __builtin_ia32_pause();
+#elif defined(__aarch64__)
+    __asm__ __volatile__("yield");
+#endif
+}
+
+void QoreWeakWriteLock::lock() {
+    for (int i = 0; i < WeakWriteLockTries; ++i) {
+        if (m.try_lock()) {
+            return;
+        }
+        for (int j = 0; j < 8; ++j) {
+            weak_write_lock_pause();
+        }
+    }
+    m.lock();
+}
+
+QoreWeakWriteLock& qore_weak_write_lock() {
+    return weak_write_lock_storage.value;
 }
 
 #ifdef DEBUG

@@ -266,7 +266,16 @@ void QoreTypeInfo::applyNoNarrowCoercion(const QoreTypeInfo* ti, QoreValue& n,
             QoreHashNode* h = n.get<QoreHashNode>();
             qore_hash_private* hp = qore_hash_private::get(*h);
             if (hp->getHashDecl() || hp->complexTypeInfo != autoHashTypeInfo) {
-                if (!h->is_unique()) {
+                // the count is read once (see q_apply_no_narrow_hash_type())
+                const bool unique = h->is_unique();
+                if (unique && qore_hash_private::weakShared(*h)) [[unlikely]] {
+                    // other threads can read the hash through its weak references (qore#9670); the old type is
+                    // released without the lock
+                    ReferenceHolder<QoreHashNode> old_type(new QoreHashNode(autoTypeInfo), xsink);
+                    qore_hash_private::get(**old_type)->complexTypeInfo = autoHashTypeInfo;
+                    QoreWeakReadGuard guard(true);
+                    hp->swapType(*qore_hash_private::get(**old_type));
+                } else if (!unique) {
                     // room for the save first: the copy replaces the value before it is saved (qore#8081)
                     if (lvhelper) {
                         lvhelper->reserveTemp();
@@ -300,10 +309,17 @@ void QoreTypeInfo::applyNoNarrowCoercion(const QoreTypeInfo* ti, QoreValue& n,
         if (n.getType() == NT_LIST) {
             QoreListNode* l = n.get<QoreListNode>();
             qore_list_private* lp = qore_list_private::get(*l);
+            // the count is read once (see q_apply_no_narrow_list_type())
+            const bool unique = l->is_unique();
             if (lp->complexTypeInfo == autoListTypeInfo) {
                 // Already no-narrow; no copy is needed just to preserve the
                 // same container type.
-            } else if (!l->is_unique()) {
+            } else if (unique && qore_list_private::weakShared(*l)) [[unlikely]] {
+                // as for a hash
+                QoreTypeRefSlot type(autoListTypeInfo);
+                QoreWeakReadGuard guard(true);
+                lp->complexTypeInfo.swap(type);
+            } else if (!unique) {
                 // room for the save first (qore#8081)
                 if (lvhelper) {
                     lvhelper->reserveTemp();
@@ -1992,7 +2008,7 @@ thread_local std::vector<std::pair<const LValueHelper*, LValueHelper::WeakRegist
 
 //! the locks of the changes through weak references (see LValueHelper::lockWeakWrite()) that the helpers of this thread
 //! hold, by helper; innermost last
-static thread_local std::vector<std::pair<const LValueHelper*, std::recursive_mutex*>> weak_write_table;
+static thread_local std::vector<std::pair<const LValueHelper*, QoreWeakWriteLock*>> weak_write_table;
 
 #ifdef DEBUG
 //! the number of recursive-reference scans started by lvalue operations in the current thread
@@ -2287,9 +2303,10 @@ LValueHelper::~LValueHelper() {
     // the copies of lists and hashes of a registered graph that code that no sandbox governs changed through weak
     // references are committed with the lvalue's locks held, after the object counts of the path were written to them
     // (qore#8936); the containers that a write of a registered member or captured variable copied then keep their
-    // identity for the weak references that designate them (qore#9052).  Both take the locks of the changes through
-    // weak references: if the helper holds one, for a container that the path goes on to, it is released first (below),
-    // as no thread waits for one while it holds one
+    // identity for the weak references that designate them (qore#9052).  Both take the lock of the changes through
+    // weak references themselves: if the helper holds it, for a container that the path goes on to, it is released
+    // first (below), as the marking of the graphs takes other locks, and no thread waits for a lock while it holds that
+    // one
     if (cold_flags & (ColdWeakRegistered | ColdRegisteredWrite | ColdRegisteredCell)) [[unlikely]] {
         if (!(cold_flags & ColdWeakWriteLocked)) {
             if (cold_flags & ColdWeakRegistered) {
@@ -2704,6 +2721,17 @@ void LValueHelper::removedValue(const QoreValue& v) {
     removedValueIntern(v, 0);
 }
 
+const AbstractQoreNode* LValueHelper::removedContainerContents(const AbstractQoreNode* n) {
+    if (!qore_weak_designated_container(n)) [[likely]] {
+        return n;
+    }
+    // the objects removed are borrowed until they are scanned, which is before the values saved are released
+    QoreValue copy = qore_weak_designated_snapshot(n, false, vl.xsink);
+    const AbstractQoreNode* rv = copy.getInternalNode();
+    saveTemp(copy);
+    return rv;
+}
+
 // cold and not inlined: it must not change how the recursive visit, which visits the values met in practice, is
 // compiled
 __attribute__((cold, noinline)) void LValueHelper::removedValueWithoutRecursion(const QoreValue& v) {
@@ -2712,9 +2740,11 @@ __attribute__((cold, noinline)) void LValueHelper::removedValueWithoutRecursion(
     // recursion in removedValueIntern()
     class Frame {
     public:
-        explicit Frame(const AbstractQoreNode* container) : container(container) {
-            if (get_node_type(container) == NT_HASH) {
-                hash_iter.reset(new ConstHashIterator(static_cast<const QoreHashNode*>(container)));
+        //! \a contents: the container that is read for \a container (see removedContainerContents())
+        Frame(const AbstractQoreNode* container, const AbstractQoreNode* contents) : container(container),
+                contents(contents) {
+            if (get_node_type(contents) == NT_HASH) {
+                hash_iter.reset(new ConstHashIterator(static_cast<const QoreHashNode*>(contents)));
             }
         }
 
@@ -2727,7 +2757,7 @@ __attribute__((cold, noinline)) void LValueHelper::removedValueWithoutRecursion(
                 value = hash_iter->get();
                 return true;
             }
-            const QoreListNode* list = static_cast<const QoreListNode*>(container);
+            const QoreListNode* list = static_cast<const QoreListNode*>(contents);
             if (list_pos == list->size()) {
                 return false;
             }
@@ -2738,6 +2768,7 @@ __attribute__((cold, noinline)) void LValueHelper::removedValueWithoutRecursion(
         const AbstractQoreNode* container;
 
     private:
+        const AbstractQoreNode* contents;
         size_t list_pos = 0;
         std::unique_ptr<ConstHashIterator> hash_iter;
     };
@@ -2751,7 +2782,7 @@ __attribute__((cold, noinline)) void LValueHelper::removedValueWithoutRecursion(
         if (removed_objects.tracking() && !removed_objects.visit(container)) {
             return;
         }
-        stack.emplace_back(container);
+        stack.emplace_back(container, removedContainerContents(container));
     };
     enter(v);
     while (!stack.empty()) {
@@ -2819,7 +2850,7 @@ void LValueHelper::removedValueIntern(const QoreValue& v, unsigned depth) {
             if (removed_objects.tracking() && !removed_objects.visit(list)) {
                 break;
             }
-            ConstListIterator i(list);
+            ConstListIterator i(static_cast<const QoreListNode*>(removedContainerContents(list)));
             while (i.next()) {
                 child(i.getValue(), list);
             }
@@ -2835,7 +2866,7 @@ void LValueHelper::removedValueIntern(const QoreValue& v, unsigned depth) {
             if (removed_objects.tracking() && !removed_objects.visit(hash)) {
                 break;
             }
-            ConstHashIterator i(hash);
+            ConstHashIterator i(static_cast<const QoreHashNode*>(removedContainerContents(hash)));
             while (i.next()) {
                 child(i.get(), hash);
             }
@@ -3089,7 +3120,7 @@ QoreListNode* LValueHelper::lockWeakList() {
     }
     // held by the helper first, so that a refusal releases it with the helper's other temporaries
     holdWeakLock(l);
-    lockWeakWrite(l);
+    lockWeakWrite();
     // checked after the wait for the lock: the container can be registered while the thread waits
     if (refuseRegisteredWeakTarget(l)) {
         return nullptr;
@@ -3149,15 +3180,8 @@ AbstractQoreNode* LValueHelper::weakRegisteredTarget(AbstractQoreNode* n) {
     AbstractQoreNode* copy;
     {
         // the lock of the changes through weak references for the time of the copy: another thread can commit a change
-        // of the original meanwhile (see commitWeakRegistered(), qore#9701); as in lockWeakWrite(), no thread waits for
-        // such a lock while it holds one
-        std::unique_lock<std::recursive_mutex> l(qore_weak_write_lock(n), std::defer_lock);
-        if (!(cold_flags & ColdWeakWriteLocked)) {
-            l.lock();
-        } else if (!l.try_lock()) {
-            leaveWeakContainer();
-            l.lock();
-        }
+        // of the original meanwhile (see commitWeakRegistered(), qore#9701)
+        QoreWeakReadGuard guard(true);
         copy = n->realCopy();
     }
     // pinned, as the original is: its holders count it as needing a scan whatever it holds (qore#7318)
@@ -3320,13 +3344,13 @@ void LValueHelper::commitWeakRegistered() noexcept {
     if (markWeakRegisteredCopies()) {
         return;
     }
-    // each original is read and changed with the lock of the changes through weak references held, one at a time, so
-    // that a thread that reads it with the lock sees no change in part (qore_weak_designated_snapshot(), qore#9701); no
-    // thread waits for such a lock while it holds one
+    // each original is read and changed with the lock of the changes through weak references held, so that a thread
+    // that reads it with the lock sees no change in part (qore_weak_designated_snapshot(), qore#9701); the lock is
+    // released between two originals, so that other threads do not wait for the whole graph
     assert(!(cold_flags & ColdWeakWriteLocked));
     size_t room = 0;
     for (const WeakRegisteredWrite::Entry& e : w.entries) {
-        std::lock_guard<std::recursive_mutex> l(qore_weak_write_lock(e.orig));
+        QoreWeakReadGuard guard(true);
         if (e.orig->getType() == NT_LIST) {
             room += static_cast<const QoreListNode*>(e.orig)->size();
         } else {
@@ -3339,7 +3363,7 @@ void LValueHelper::commitWeakRegistered() noexcept {
         w.released.reserve(room);
         for (const WeakRegisteredWrite::Entry& e : w.entries) {
             if (e.orig->getType() == NT_LIST) {
-                std::lock_guard<std::recursive_mutex> l(qore_weak_write_lock(e.orig));
+                QoreWeakReadGuard guard(true);
                 qore_list_private::reserveContents(*static_cast<QoreListNode*>(e.orig),
                     *static_cast<const QoreListNode*>(e.copy));
             }
@@ -3373,7 +3397,7 @@ void LValueHelper::commitWeakRegistered() noexcept {
             if (!e.root && !e.reached) {
                 continue;
             }
-            std::lock_guard<std::recursive_mutex> l(qore_weak_write_lock(e.orig));
+            QoreWeakReadGuard guard(true);
             // the room again, as another thread can have committed a change of the original since it was made
             w.released.reserve(w.released.size() + (e.orig->getType() == NT_LIST
                 ? static_cast<const QoreListNode*>(e.orig)->size()
@@ -3549,10 +3573,12 @@ void LValueHelper::restoreOwnerContainers() noexcept {
     if (!c) {
         return;
     }
-    // each original is read and changed with the lock of the changes through weak references held, one at a time, as in
-    // commitWeakRegistered(): a thread that changes or reads it through a weak reference has that lock (qore#9641,
-    // qore#9701); no thread waits for such a lock while it holds one
+    // the originals are read and changed with the lock of the changes through weak references held: a thread that
+    // changes or reads one through a weak reference has that lock (qore#9641, qore#9701).  It is held from the test of
+    // the reference counts until the owner holds the original again, so that nothing takes a container meanwhile
+    // (qore#9670); nothing is released before the helper's locks are
     assert(!(cold_flags & ColdWeakWriteLocked));
+    QoreWeakReadGuard guard(true);
     // the containers whose originals only the owner's value held, from the value itself down
     size_t n = 0;
     bool designated = false;
@@ -3565,10 +3591,7 @@ void LValueHelper::restoreOwnerContainers() noexcept {
             break;
         }
         designated |= qore_weak_designated_container(c->list[n].orig);
-        {
-            std::lock_guard<std::recursive_mutex> l(qore_weak_write_lock(c->list[n].orig));
-            room += owner_container_size(c->list[n].orig);
-        }
+        room += owner_container_size(c->list[n].orig);
         ++n;
     }
     // no weak reference sees the difference
@@ -3590,7 +3613,6 @@ void LValueHelper::restoreOwnerContainers() noexcept {
         reserveTemp(room + 1);
         for (size_t i = 0; i < n; ++i) {
             if (c->list[i].orig->getType() == NT_LIST) {
-                std::lock_guard<std::recursive_mutex> l(qore_weak_write_lock(c->list[i].orig));
                 qore_list_private::reserveContents(*static_cast<QoreListNode*>(c->list[i].orig),
                     *static_cast<const QoreListNode*>(c->list[i].copy));
             }
@@ -3600,7 +3622,6 @@ void LValueHelper::restoreOwnerContainers() noexcept {
         std::vector<char> scanned(n);
         for (size_t i = n; i-- > 0;) {
             const AbstractQoreNode* orig = c->list[i].orig;
-            std::lock_guard<std::recursive_mutex> l(qore_weak_write_lock(orig));
             if (orig->getType() == NT_LIST) {
                 qore_list_private::recountScan(*static_cast<const QoreListNode*>(orig));
             } else {
@@ -3623,12 +3644,12 @@ void LValueHelper::restoreOwnerContainers() noexcept {
         while (done < n && c->list[done].reached) {
             OwnerCopies::Entry& e = c->list[done];
             next = done + 1;
-            std::lock_guard<std::recursive_mutex> l(qore_weak_write_lock(e.orig));
-            // the room again, as another thread can have changed the original through a weak reference since it was made
-            released.reserve(released.size() + owner_container_size(e.orig));
+            // counted again where the contents are applied: a change through a weak reference that copied the original
+            // after the commit (noteOwnerCommit()) was computed from the contents that it had before
+            if (qore_weak_designated_container(e.orig)) {
+                weak_registered_note_commit(e.orig);
+            }
             if (e.orig->getType() == NT_LIST) {
-                qore_list_private::reserveContents(*static_cast<QoreListNode*>(e.orig),
-                    *static_cast<const QoreListNode*>(e.copy));
                 qore_list_private::applyContents(*static_cast<QoreListNode*>(e.orig),
                     *static_cast<const QoreListNode*>(e.copy), keep, released);
             } else {
@@ -3650,7 +3671,6 @@ void LValueHelper::restoreOwnerContainers() noexcept {
             int dt = (needs_scan(c->list[i].orig) ? 1 : 0) - (scanned[i] ? 1 : 0);
             if (dt) {
                 AbstractQoreNode* parent = c->list[i - 1].orig;
-                std::lock_guard<std::recursive_mutex> l(qore_weak_write_lock(parent));
                 if (parent->getType() == NT_LIST) {
                     qore_list_private::incScanCount(*static_cast<const QoreListNode*>(parent), dt);
                 } else {
@@ -3687,6 +3707,8 @@ void LValueHelper::markRegisteredPathValue() noexcept {
     // a pinned container that the write left in a registered graph (also one that a weak reference designated before
     // it was stored there): a write through a weak reference to it applies the rule of its owner from now on
     try {
+        // held already when the value is read: a change through a weak reference can replace it (qore#9670)
+        QoreWeakReadGuard guard(qore_weak_ever_pinned.load(std::memory_order_seq_cst));
         qore_weak_target_mark_pinned_graph(getValue());
     } catch (std::bad_alloc&) {
         // lack of memory ends the process (ExceptionSink::outOfMemory()), so no state in which a value is stored with
@@ -3897,7 +3919,7 @@ QoreHashNode* LValueHelper::lockWeakHash() {
     }
     // held by the helper first, so that a refusal releases it with the helper's other temporaries
     holdWeakLock(h);
-    lockWeakWrite(h);
+    lockWeakWrite();
     // checked after the wait for the lock: the container can be registered while the thread waits
     if (refuseRegisteredWeakTarget(h)) {
         return nullptr;
@@ -3974,34 +3996,35 @@ void LValueHelper::holdWeakLock(AbstractQoreNode* n) {
 }
 
 #ifdef DEBUG
+//! the number of QoreWeakReadGuard objects of the thread that hold the lock
+static thread_local unsigned weak_read_locks = 0;
+
 bool qore_thread_holds_weak_write() noexcept {
-    return !weak_write_table.empty();
+    return weak_read_locks || !weak_write_table.empty();
 }
 #endif
 
-bool qore_weak_write_lock_to_read(const void* container, std::unique_lock<std::recursive_mutex>& l) {
-    std::recursive_mutex& m = qore_weak_write_lock(container);
-    if (weak_write_table.empty()) {
-        l = std::unique_lock<std::recursive_mutex>(m);
-        return true;
-    }
-    l = std::unique_lock<std::recursive_mutex>(m, std::try_to_lock);
-    return l.owns_lock();
+void qore_weak_read_lock() {
+    qore_weak_write_lock().lock();
+#ifdef DEBUG
+    ++weak_read_locks;
+#endif
 }
 
-void LValueHelper::lockWeakWrite(const void* container) {
+void qore_weak_read_unlock() noexcept {
+#ifdef DEBUG
+    --weak_read_locks;
+#endif
+    qore_weak_write_lock().unlock();
+}
+
+void LValueHelper::lockWeakWrite() {
     // room for the entry first, so that nothing fails after the lock is taken
     weak_write_table.reserve(weak_write_table.size() + 1);
-    std::recursive_mutex& m = qore_weak_write_lock(container);
-    if (!(cold_flags & ColdWeakWriteLocked)) {
-        m.lock();
-    } else if (!m.try_lock()) {
-        // the path goes from one container changed through a weak reference on to another one, whose lock another
-        // thread holds: no thread waits for such a lock while it holds one, so the first one is released, and the
-        // helper uses nothing in the containers that it protects any more
-        leaveWeakContainer();
-        m.lock();
-    }
+    QoreWeakWriteLock& m = qore_weak_write_lock();
+    // the lock is recursive: a path that goes from one container changed through a weak reference on to another one
+    // holds it already
+    m.lock();
     weak_write_table.emplace_back(this, &m);
     cold_flags |= ColdWeakWriteLocked;
 }
@@ -4063,7 +4086,7 @@ void LValueHelper::releaseWeakWriteLocked() noexcept {
     // the helper holds more than one if its path crossed several containers changed through weak references
     for (size_t i = weak_write_table.size(); i-- > 0;) {
         if (weak_write_table[i].first == this) {
-            std::recursive_mutex* m = weak_write_table[i].second;
+            QoreWeakWriteLock* m = weak_write_table[i].second;
             // a pair of pointers is moved without an exception
             weak_write_table.erase(weak_write_table.begin() + i);
             m->unlock();
@@ -4167,14 +4190,12 @@ QoreHashNode* LValueHelper::getWeakRemovalHash() {
 void LValueHelper::copyOnWriteNode(AbstractQoreNode* current_value, QoreWeakSourceHold* hold) {
     // another thread can change a list or a hash that a weak reference designates through the reference while it is
     // copied, with the lock of these changes only; nothing is released with that lock held (qore#9701)
-    std::unique_lock<std::recursive_mutex> weak_lock;
+    std::unique_lock<QoreWeakWriteLock> weak_lock;
     // the number of saved values after the second copy was saved, or 0 without one
     size_t second_copy = 0;
     if (qore_weak_container_holders.load(std::memory_order_relaxed)
             && qore_weak_designated_container(current_value)) [[unlikely]] {
-        // without the lock only if the thread is changing another list or hash through a weak reference now, and
-        // another thread holds this lock: no thread waits for one while it holds one (see lockWeakWrite())
-        qore_weak_write_lock_to_read(current_value, weak_lock);
+        weak_lock = std::unique_lock<QoreWeakWriteLock>(qore_weak_write_lock());
         // the write of a member that is checked before it is committed changes a copy (see bindRegisteredWrite()): what
         // the copy shares with this node must stay shared, as a container held by the copy only is changed in place,
         // and a weak reference to it would see the change before the check.  Another thread can replace the elements of
@@ -5685,6 +5706,12 @@ int LValueHelper::leaveRegisteredWriteForReference() {
     return 0;
 }
 
+void LValueHelper::readInsertedList(QoreValue& v) {
+    if (v.getType() == NT_LIST) {
+        v = const_cast<QoreListNode*>(getOperandForRead<qore_list_private>(v.get<const QoreListNode>()));
+    }
+}
+
 bool LValueHelper::descendRegisteredWriteIntern(bool for_remove) {
     RegisteredMemberWrite& rw = *registered_write;
     // only for code that no sandbox governs: the change of trusted code is checked against the whole member, whose
@@ -5707,6 +5734,12 @@ bool LValueHelper::descendRegisteredWriteIntern(bool for_remove) {
     // changes it in place, as no other value can see the change, and the change is made to it only once the new
     // value of the element is marked
     if (n->reference_count() != 3) {
+        return false;
+    }
+    // a weak reference reads and changes the container without a reference that the count shows, with the lock of
+    // these changes only, and a pinned one can be designated again without the object's lock: such a container is
+    // changed in a copy, whose contents it gets under that lock (restoreOwnerContainers(), qore#9670)
+    if (qore_weak_designated_container(n) || qore_weak_target_is_pinned(n)) {
         return false;
     }
     // the slot still holds the container: these are not its last references
@@ -5778,6 +5811,11 @@ void LValueHelper::undescendRegisteredWrite(RegisteredMemberWrite& rw) {
     // the containers of the path are copied now: recorded before the copies that the operation made below them
     // (qore#9052)
     reserveOwnerCopy(rw.copies, k);
+    // no other thread changes the containers through weak references while they are copied, and their commits are
+    // counted as of the copies (qore#9670); nothing is released here
+    QoreWeakReadGuard guard(true);
+    // the value of the element before the write; its slot can be removed below
+    const AbstractQoreNode* elem = rw.orig.hasNode() ? rw.orig.getInternalNode() : nullptr;
     try {
         for (const RegisteredMemberWrite::DescendedStep& step : rw.path) {
             AbstractQoreNode* c = step.con->getType() == NT_HASH
@@ -5868,7 +5906,7 @@ void LValueHelper::undescendRegisteredWrite(RegisteredMemberWrite& rw) {
         std::vector<OwnerCopies::Entry>& l = rw.copies->list;
         // the copy of the last container referenced the value of the element, which is kept until the locks are
         // released (saveReplaced() above)
-        if (!l.empty() && l[0].orig == rw.slot->getInternalNode()) {
+        if (!l.empty() && elem && l[0].orig == elem) {
             ++l[0].refs;
         }
         for (size_t i = 0; i < k; ++i) {
@@ -9003,7 +9041,7 @@ int qore_container_store_probe(LValueHelper& lvh, const QoreValue& operand, bool
                 lvh.saveTemp(holder.release());
             };
             if (merge && ot == NT_LIST) {
-                ConstListIterator i(operand.get<const QoreListNode>());
+                ConstListIterator i(lvh.getOperandForRead<qore_list_private>(operand.get<const QoreListNode>()));
                 while (!check_xsink && i.next()) {
                     check(i.getValue());
                 }
@@ -9014,7 +9052,7 @@ int qore_container_store_probe(LValueHelper& lvh, const QoreValue& operand, bool
             // the members of an object operand are checked as those of a hash operand (qore#7391)
             const QoreHashNode* h = ot == NT_OBJECT
                 ? qore_container_store_object_members(lvh, operand, &check_xsink)
-                : operand.get<const QoreHashNode>();
+                : lvh.getOperandForRead<qore_hash_private>(operand.get<const QoreHashNode>());
             if (h) {
                 ConstHashIterator i(h);
                 while (!check_xsink && i.next()) {
@@ -10128,7 +10166,7 @@ void LValueRemoveHelper::doRemove(QoreValue lvalue) {
 
     // remove a slice of the hash or object
     if (member->getType() == NT_LIST) {
-        const QoreListNode* l = member->get<const QoreListNode>();
+        const QoreListNode* l = lvh.getOperandForRead<qore_list_private>(member->get<const QoreListNode>());
 
         if (o) {
             qore_object_private::takeMembers(*o, rv, lvh, l, for_del);
@@ -10278,7 +10316,7 @@ void LValueRemoveHelper::doRemove(const QoreSquareBracketsOperatorNode* op) {
     const QoreListNode* rl = nullptr;
     bool negative_offsets = op->hasNegativeOffsets();
     if (rh.getType() == NT_LIST) {
-        rl = rh.get<const QoreListNode>();
+        rl = lvh.getOperandForRead<qore_list_private>(rh.get<const QoreListNode>());
     } else {
         ind = rh.getAsBigInt();
         original_ind = ind;

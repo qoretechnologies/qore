@@ -1943,10 +1943,10 @@ QoreValue qore_make_pseudo_method_reference(const QoreProgramLocation* loc, Qore
     bool hash_member = false;
     if (!pseudo_classes_hash_has_method(method)) {
         if (val.getType() == NT_HASH) {
-            hash_member = check_call_ref(val.getInternalNode(), method) != nullptr;
+            hash_member = *QoreHashCallRefHelper(val.getInternalNode(), method, xsink) != nullptr;
         } else if (val.getType() == NT_WEAKREF_HASH) {
             ReferenceHolder<QoreHashNode> h(val.get<WeakHashReferenceNode>()->lock(), xsink);
-            hash_member = check_call_ref(*h, method) != nullptr;
+            hash_member = *QoreHashCallRefHelper(*h, method, xsink) != nullptr;
         }
     }
     if (!hash_member && pseudo_classes_check_method(val, method, xsink)) {
@@ -1958,11 +1958,11 @@ QoreValue qore_make_pseudo_method_reference(const QoreProgramLocation* loc, Qore
 //! returns the value under the key in a hash or weakly referenced hash, with a reference for the caller
 static QoreValue get_hash_element(QoreValue val, const char* key, ExceptionSink* xsink) {
     if (val.getType() == NT_HASH) {
-        return val.get<const QoreHashNode>()->getKeyValue(key).refSelf();
+        return qore_hash_private::get(*val.get<const QoreHashNode>())->getReferencedKeyValueIntern(key);
     }
     assert(val.getType() == NT_WEAKREF_HASH);
     ReferenceHolder<QoreHashNode> h(val.get<WeakHashReferenceNode>()->lock(), xsink);
-    return h->getKeyValue(key).refSelf();
+    return qore_hash_private::get(**h)->getReferencedKeyValueIntern(key);
 }
 
 QoreValue qore_make_hash_code_reference(QoreValue val, const char* method, ExceptionSink* xsink) {
@@ -2050,18 +2050,18 @@ void RunTimePseudoMethodReferenceNode::finishFree(RunTimePseudoMethodReferenceNo
 }
 
 const ResolvedCallReferenceNode* RunTimePseudoMethodReferenceNode::getHashMember(
-        ReferenceHolder<QoreHashNode>& hash_holder) const {
+        ReferenceHolder<QoreHashNode>& hash_holder, std::optional<QoreHashCallRefHelper>& member,
+        ExceptionSink* xsink) const {
     if (pseudo_classes_hash_has_method(method.c_str())) {
         return nullptr;
     }
-    const AbstractQoreNode* ref = nullptr;
     if (val.getType() == NT_HASH) {
-        ref = check_call_ref(val.getInternalNode(), method.c_str());
+        member.emplace(val.getInternalNode(), method.c_str(), xsink);
     } else if (val.getType() == NT_WEAKREF_HASH) {
         hash_holder = val.get<WeakHashReferenceNode>()->lock();
-        ref = check_call_ref(*hash_holder, method.c_str());
+        member.emplace(*hash_holder, method.c_str(), xsink);
     }
-    return reinterpret_cast<const ResolvedCallReferenceNode*>(ref);
+    return member ? reinterpret_cast<const ResolvedCallReferenceNode*>(**member) : nullptr;
 }
 
 QoreValue RunTimePseudoMethodReferenceNode::dispatchValue(const QoreListNode* args, ExceptionSink* xsink) const {
@@ -2074,7 +2074,8 @@ QoreValue RunTimePseudoMethodReferenceNode::dispatchValue(const QoreListNode* ar
     QoreCallReferenceCallHelper call_ref_call(rc, args, getCreatorParseOptions(), creatorIsLibraryCode());
     // a code member of a hash with the name of the method, as a direct call calls (QoreDotEvalOperatorNode)
     ReferenceHolder<QoreHashNode> member_hash(xsink);
-    if (const ResolvedCallReferenceNode* ref = getHashMember(member_hash)) {
+    std::optional<QoreHashCallRefHelper> member_code;
+    if (const ResolvedCallReferenceNode* ref = getHashMember(member_hash, member_code, xsink)) {
         // not execValue(): a reference that a module implements runs in the scope of a native callback, which hides
         // the location of this call
         return ref->invoke(args, xsink);
@@ -2091,7 +2092,8 @@ QoreValue RunTimePseudoMethodReferenceNode::dispatchLexicalValue(const QoreListN
     RuntimeConfig& rc = rc_get_current_ref();
     QoreCallReferenceCallHelper call_ref_call(rc, args, getCreatorParseOptions(), creatorIsLibraryCode());
     ReferenceHolder<QoreHashNode> member_hash(xsink);
-    if (const ResolvedCallReferenceNode* ref = getHashMember(member_hash)) {
+    std::optional<QoreHashCallRefHelper> member_code;
+    if (const ResolvedCallReferenceNode* ref = getHashMember(member_hash, member_code, xsink)) {
         // the code member runs with its own declaration policy; the steps of a call of a sandbox capability are the
         // member's too (qore#9731)
         if (policy.hasCallStep()) {
@@ -2111,7 +2113,8 @@ QoreValue RunTimePseudoMethodReferenceNode::dispatchNamed(const QoreListNode* ar
     RuntimeConfig& rc = rc_get_current_ref();
     QoreCallReferenceCallHelper call_ref_call(rc, args, getCreatorParseOptions(), creatorIsLibraryCode());
     ReferenceHolder<QoreHashNode> member_hash(xsink);
-    if (const ResolvedCallReferenceNode* ref = getHashMember(member_hash)) {
+    std::optional<QoreHashCallRefHelper> member_code;
+    if (const ResolvedCallReferenceNode* ref = getHashMember(member_hash, member_code, xsink)) {
         // the code member binds the names as a named call through it does, also a closure, which is not an internal
         // call reference (qore#7748)
         return qore_call_ref_invoke_named(ref, args, arg_names, policy, xsink);
@@ -3067,7 +3070,8 @@ static int qore_call_reference_run_code_parse_options_intern(const ResolvedCallR
             return -1;
         }
         ReferenceHolder<QoreHashNode> member_hash(xsink);
-        const ResolvedCallReferenceNode* member = r->getHashMember(member_hash);
+        std::optional<QoreHashCallRefHelper> member_code;
+        const ResolvedCallReferenceNode* member = r->getHashMember(member_hash, member_code, xsink);
         if (*xsink) {
             return -1;
         }
@@ -4822,30 +4826,37 @@ private:
     template <typename F>
     QoreValue callTrusted(const QoreListNode* args, LexicalSemanticPolicy policy, ExceptionSink* xsink,
             F invoke) const {
-        QoreListNodeEvalOptionalRefHolder evaluated(args, xsink);
+        QoreListNodeEvalOptionalRefHolder arg_values(args, xsink);
         if (*xsink) {
             return QoreValue();
         }
-        if (refuseReliefCode(*evaluated, xsink)) {
+        // the callback of a declared relief gets the values that are checked here: no other thread can change them
+        // through a weak reference after the check (qore#9670)
+        QoreBuiltinArgs checked_args(relief_classes ? *arg_values : nullptr, xsink);
+        if (*xsink) {
+            return QoreValue();
+        }
+        const QoreListNode* evaluated = relief_classes ? *checked_args : *arg_values;
+        if (refuseReliefCode(evaluated, xsink)) {
             return QoreValue();
         }
         if (policy.convertsArgsOnly()) {
-            convertArguments(*evaluated, policy, xsink, invoke);
+            convertArguments(evaluated, policy, xsink, invoke);
             return QoreValue();
         }
-        if (policy.hasCallStep() || !QoreCallArgumentRecord::needed(*evaluated)) {
+        if (policy.hasCallStep() || !QoreCallArgumentRecord::needed(evaluated)) {
             return callElevated(xsink, [&] () {
-                return invoke(*evaluated, policy);
+                return invoke(evaluated, policy);
             });
         }
         // outside of the elevation, so that what is left of the arguments is released in the caller's context
         QoreCallArgumentRecord record(xsink);
-        convertArguments(*evaluated, policy.withCallStep(LexicalSemanticPolicy::CS_CONVERT_ARGS), xsink, invoke);
+        convertArguments(evaluated, policy.withCallStep(LexicalSemanticPolicy::CS_CONVERT_ARGS), xsink, invoke);
         if (*xsink || record.getCallPolicy(policy, xsink)) {
             return QoreValue();
         }
         return callElevated(xsink, [&] () {
-            return invoke(*evaluated, policy);
+            return invoke(evaluated, policy);
         });
     }
 

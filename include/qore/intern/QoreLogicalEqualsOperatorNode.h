@@ -99,6 +99,26 @@ public:
     DLLLOCAL static bool softEqualImpl(const QoreValue& l, const QoreValue& r, ExceptionSink* xsink,
             LexicalSemanticPolicy policy);
 
+    //! Compares the elements of two lists that do not change meanwhile
+    template <bool Lexical, bool Native>
+    DLLLOCAL static bool softEqualLists(const QoreListNode* l, const QoreListNode* r, ExceptionSink* xsink,
+            LexicalSemanticPolicy policy);
+
+    //! Compares the members of two hashes that do not change meanwhile
+    template <bool Lexical, bool Native>
+    DLLLOCAL static bool softEqualHashes(const QoreHashNode* l, const QoreHashNode* r, ExceptionSink* xsink,
+            LexicalSemanticPolicy policy);
+
+    //! Compares two lists that weak references can designate, which other threads can change meanwhile (qore#9670)
+    template <bool Lexical, bool Native>
+    DLLLOCAL QORE_INTERN_NOINLINE static bool softEqualWeakLists(const QoreListNode* l, const QoreListNode* r,
+            ExceptionSink* xsink, LexicalSemanticPolicy policy);
+
+    //! Compares two hashes that weak references can designate, which other threads can change meanwhile (qore#9670)
+    template <bool Lexical, bool Native>
+    DLLLOCAL QORE_INTERN_NOINLINE static bool softEqualWeakHashes(const QoreHashNode* l, const QoreHashNode* r,
+            ExceptionSink* xsink, LexicalSemanticPolicy policy);
+
     //! Out-of-line slow path for softEqualStrings() (different encodings or generic Unicode BOM on RHS)
     DLLLOCAL QORE_INTERN_NOINLINE static bool softEqualStringsSlow(const QoreString& ls, const QoreString& rs,
             ExceptionSink* xsink);

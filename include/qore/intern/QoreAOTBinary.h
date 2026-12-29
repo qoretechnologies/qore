@@ -746,7 +746,8 @@ constexpr uint16_t QORE_AOT_BATCH_AOT_IDENTITY_VERSION = 52;
 //!      - native date literals use the checked zone constructor; recompile earlier native code (qore#7496)
 //!      - IR can encode CopyCallArg (opcode 444, Base group), which takes an argument's own reference and copies a list
 //!        or hash that a weak reference designates, and ReleaseCallArgSource (opcode 445, Base group), which releases
-//!        the owned source of CopyCallArg (qore#7426)
+//!        the owned source of CopyCallArg (qore#7426); with a second operand, the source again, CopyCallArg captures
+//!        the list that an indexed loop walks (qore#9670)
 //!      - IR can encode ReadReferenceThrough (opcode 446, Base group, one operand, a result), which reads the value
 //!        of the lvalue that a reference element names for a typed assignment (qore#6662); the maximum opcode in the
 //!        AOT header is 446
@@ -908,6 +909,12 @@ constexpr uint16_t QORE_AOT_BATCH_AOT8_VERSION = 59;
 //!        reader would take the points for unknown ones, and refuses a v60 image by its version first (qore#10192)
 //!      - bit 0x04 of the flag byte of a constant (QORE_AOT_CONST_FLAG_UNTYPED_INIT) records that its
 //!        untyped initializer must produce a value even when evaluated again at startup (qore#10189)
+//!      - the inline weak share test of native code leaves out the mark of a pinned container in the word that it
+//!        reads, and CopyCallArg can have a second operand (see v52 above): earlier native code takes a pinned list or
+//!        hash for one that a weak reference designates (qore#9670)
+//!      - native code gives qore_rt_hashdecl_member_peek_slot() and its variants a slot that holds the member's value
+//!        read from a hash that a weak reference designates, and releases the slot at the end of the statement; the
+//!        calls of earlier native code have fewer arguments (qore#9670)
 //! The shared format version for the changes of the AOT9 batch (see v60 above).
 constexpr uint16_t QORE_AOT_BATCH_AOT9_VERSION = 60;
 //! v61 stores class hashes made from the declarations of constants.  The same source in an earlier image

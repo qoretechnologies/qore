@@ -411,7 +411,7 @@ automatically:
   fills from the running libqore (`qore_init_value_layout()`); when that
   libqore does not know the layout (`known` is 0) the code calls the runtime
   helper of the test (`qore_rt_value_is_live()`,
-  `qore_rt_value_is_weak_shared()`). The symbol is referenced weakly: with a
+  `qore_rt_value_is_weak_shared()`, `qore_rt_value_needs_view_copy()`). The symbol is referenced weakly: with a
   libqore that does not have it, the code reads a private table of an unknown
   layout (all 0) in its place, so that the libqore refuses it with its own error
   instead of failing in `dlopen()`. The code reads the table through a private

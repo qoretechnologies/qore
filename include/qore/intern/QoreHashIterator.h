@@ -98,7 +98,9 @@ protected:
 
 public:
     DLLLOCAL QoreHashIterator(const QoreHashNode* h, const QoreTypeInfo* value_type = nullptr)
-            : ConstHashIterator(h->hashRefSelf()), pairHash(0), value_type(resolveValueType(h, value_type)) {
+            // an iterator walks the contents that the hash has when it is created (see qore_weak_loop_list())
+            : ConstHashIterator(qore_weak_loop_hash(h->hashRefSelf(), nullptr)), pairHash(0),
+              value_type(resolveValueType(h, value_type)) {
     }
 
     DLLLOCAL QoreHashIterator(const QoreTypeInfo* value_type = autoTypeInfo)

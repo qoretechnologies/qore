@@ -31,6 +31,7 @@
 
 #include <qore/Qore.h>
 #include "qore/intern/qore_string_private.h"
+#include "qore/intern/qore_list_private.h"
 #include "qore/intern/QoreSandboxMemory.h"
 #include "qore/intern/ql_string.h"
 #include "qore/intern/QoreTransliteration.h"
@@ -861,9 +862,11 @@ QoreStringNode* join_intern(const QoreStringNode* p0, const QoreListNode* l, int
     const char* sep_ptr = p0->c_str() + bom.bom_len;
     const size_t sep_len = p0->size() - bom.bom_len;
     SimpleRefHolder<QoreStringNode> str(new QoreStringNode(sep_enc));
+    // the conversions can run other code (qore#9670)
+    QoreWeakReadSnapshot<QoreListNode, qore_list_private> list(l, xsink);
 
-    for (unsigned i = offset; i < l->size(); i++) {
-        QoreValue p = l->retrieveEntry(i);
+    for (unsigned i = offset; i < list->size(); i++) {
+        QoreValue p = list->retrieveEntry(i);
         if (!p.isNothing()) {
             QoreStringValueHelper t(p, bom.eff_enc, xsink);
             if (*xsink) {
@@ -874,7 +877,7 @@ QoreStringNode* join_intern(const QoreStringNode* p0, const QoreListNode* l, int
                 str->concat(t->c_str(), t->size());
             }
         }
-        if (i < (l->size() - 1) && sep_len) {
+        if (i < (list->size() - 1) && sep_len) {
             str->concat(sep_ptr, sep_len);
         }
     }

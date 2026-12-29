@@ -385,11 +385,16 @@ string sub store_keep(string how, string what) {
 }
 
 #! stores a hash of its own that it pinned and dropped the alias of, then writes through an alias of the getter
-string sub store_then_alias(string what) {
+string sub store_then_alias(string what, bool builtin_call) {
     return run(sub () {
         hash<auto!> h = {'t': 1};
         sub () { hash<auto!> w := h; }();
-        call_function(host_fn('assign'), h);
+        code assign = host_fn('assign');
+        if (builtin_call) {
+            call_function(assign, h);
+        } else {
+            assign(h);
+        }
         auto w := call_function(host_fn('cap'));
         w.k = value(what);
     });
@@ -913,9 +918,15 @@ string sub pair_own_object() {
             }
             # through an alias of the getter, after the tenant dropped its own
             make_closures();
-            assertRegex("^error: SANDBOX-REGISTRATION-ERROR", c.p.callFunction("store_then_alias", "obj"),
+            assertRegex("^error: SANDBOX-REGISTRATION-ERROR", c.p.callFunction("store_then_alias", "obj", False),
                 c.label + ": getter");
             assertEq({"t": 1}, fn.cap(), c.label + ": getter: the variable's hash is unchanged");
+            # builtin code gets a copy of a hash that was the target of a weak reference (qore#9670), so the variable
+            # holds a hash that never was one, and its getter gives the tenant a copy, which ends with the statement
+            make_closures();
+            assertRegex("^error: HASH-ERROR", c.p.callFunction("store_then_alias", "obj", True),
+                c.label + ": getter, stored through a builtin function");
+            assertEq({"t": 1}, fn.cap(), c.label + ": getter, stored through a builtin function: unchanged");
         }
         # a member of a registered object
         rec = new HostRec();
@@ -1180,8 +1191,9 @@ string sub pair_own_object() {
             file_holder = new HostHolder();
             file_holder.v = {"f": f, "q": q};
             SandboxManager::checkProcessWideRegistrationOf("q8936-weak-file", file_holder);
-            # the event argument is plain data, which is stored: the tenant's alias of its pinned list is refused
-            assertRegex("^ok / error: SANDBOX-REGISTRATION-ERROR", c.p.callFunction("file_event_alias"), c.label);
+            # the event argument is plain data, which is stored as a copy, as builtin code gets a copy of a list that a
+            # weak reference designates (qore#9670): the tenant's alias changes only its own list
+            assertEq("ok / ok", c.p.callFunction("file_event_alias"), c.label);
             # the event that the file posts carries the argument as it was stored
             string fn = sprintf("%s/f%d.txt", tmp.path, ++n);
             {

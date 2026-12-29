@@ -2610,11 +2610,16 @@ if (x || y)
     whose element type does not take @ref nothing "NOTHING" is not removed (the list is not retyped).\n<br>
     Threads that change one list or hash through weak references to it (each held by a variable or an object member
     of its own) are serialized with each other, so that such changes do not corrupt the container and none is lost.
-    Only changes made through weak references are: a read of the container, and a change made through a strong
-    reference to it, are not serialized with them, so a program in which a thread does either while another thread
-    changes the container must synchronize the threads itself (ex: with a @ref Qore::Thread::Mutex "Mutex"), as the
-    process can crash otherwise.  The same applies to all changes, also those made only through weak references, of a
-    list or hash that belongs to a registered object or closure (see @ref sandbox_registered_objects).\n<br>
+    A read of the container that starts while a weak reference designates it, through any reference, is serialized with
+    these changes as well.  A change made through a strong reference to the container, and a read that starts before
+    the container has its first weak reference, are not, so a program in which a thread does either while another
+    thread changes the container must synchronize the threads itself (ex: with a @ref Qore::Thread::Mutex "Mutex"), as
+    the process can crash otherwise.  The same applies to all changes, also those made only through weak references,
+    of a list or hash that belongs to a registered object or closure (see @ref sandbox_registered_objects).\n<br>
+    @anchor weak_assignment_loops A loop over a list or a hash that a weak reference designates (@ref foreach "foreach",
+    @ref map "map", @ref select "select", @ref foldl "foldl", @ref foldr "foldr") and an iterator of it walk the
+    contents that it has when the loop starts or the iterator is created, also when the loop's own code changes it
+    through the weak reference: an element added during the loop is not visited, and one removed is.\n<br>
     Likewise, the @ref plus_equals_operator "+=" operator with a hash or an object, and the
     @ref minus_equals_operator "-=" operator with a key or a list of keys, change the object that a weak reference
     held by the lvalue designates, as through the object itself, and the lvalue keeps the weak reference; their value
@@ -2682,9 +2687,9 @@ if (x || y)
     operation on a value read through a weak reference to that container can hold the container for as long as it
     runs, such as a call that takes it as an argument, @ref map "map", @ref select "select", @ref foldl "foldl" or
     \c sort() with a callback.  When the variable gets a copy so, the weak references made from it before stay with
-    the container that the other holder keeps, and are empty once it releases it.  An iterator of a designated hash or
-    list (ex: <tt>l.iterator()</tt>, <tt>h.keyIterator()</tt>) therefore shows the changes made through a later weak
-    reference to it as well.  A copy of a hash, a list or an object that holds it (ex: <tt>h2 = h; w2 := h2.l</tt>,
+    the container that the other holder keeps, and are empty once it releases it.  An iterator of a hash or a list does
+    not show changes made through a weak reference (see @ref weak_assignment_loops "loops").  A copy of a hash, a list
+    or an object that holds it (ex: <tt>h2 = h; w2 := h2.l</tt>,
     \c copy(), <tt>+</tt>, \c sort(), \c reverse(), a change of a hash or a list that two variables share) shares it
     with the copy, which is another owner of it: a weak assignment from either of them then gives that variable a copy
     of its own while the other one shares it, as for any shared value.  Once the last weak reference
@@ -2732,13 +2737,14 @@ if (x || y)
     <li>a weak assignment from it designates it</li></ul>
     A container that only holds such a hash or list is shared as any other
     value, and so is the hash or list in it: after <tt>w := src[0]; b = src;</tt>, <tt>w[0] = 9</tt> changes
-    <tt>b[0]</tt> too.  A module written in C++ that keeps a reference of its own to such a value, instead of a copy,
-    shares it.  A new list or hash that an operator or a function builds from another currently holds either the same
+    <tt>b[0]</tt> too.  Builtin code (a builtin function, method or pseudo-method, also of a module written in
+    C++) is given copies of the hashes and lists in its arguments that weak references designate, at any level, so
+    that what it keeps or returns does not change with them (ex: a value pushed on a @ref Qore::Thread::Queue "Queue").
+    A new list or hash that an operator or a function builds from another currently holds either the same
     weakly designated hash or list as its source or a copy of it, depending on the operation: after <tt>w := l[0]</tt>,
-    <tt>w.a = 9</tt> reaches the element of <tt>l + ()</tt>, <tt>sort(l)</tt>, <tt>reverse(l)</tt> and
-    <tt>h + {...}</tt>, but not that of <tt>() + l</tt>, <tt>l[0..]</tt>, <tt>sort_stable(l)</tt>,
-    @ref map "map", <tt>{...} + h</tt>, a hash slice (<tt>h{"x",}</tt>) or <tt>h.values()</tt>; code should not rely on
-    either.\n<br>
+    <tt>w.a = 9</tt> reaches the element of <tt>l + ()</tt> and <tt>h + {...}</tt>, but not that of <tt>() + l</tt>,
+    <tt>l[0..]</tt>, <tt>sort(l)</tt>, <tt>sort_stable(l)</tt>, <tt>reverse(l)</tt>, @ref map "map",
+    <tt>{...} + h</tt>, a hash slice (<tt>h{"x",}</tt>) or <tt>h.values()</tt>; code should not rely on either.\n<br>
     The operator does not keep the hash or the list of a variable or a path that is its source (also the operand that
     a ?: or ?? operator chooses) alive while it resolves its lvalue: it holds it through a weak reference until it
     assigns it.  An lvalue whose path passes through the source (ex:

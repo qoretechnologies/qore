@@ -1476,6 +1476,9 @@ QoreHashNode* typed_hash_decl_private::newHash(const QoreParseListNode* args, bo
 
 QoreHashNode* typed_hash_decl_private::newHash(const QoreHashNode* init, bool runtime_check, ExceptionSink* xsink,
         QoreHashNode* rv) const {
+    // the initializer is read more than once, and conversions and default values can run code meanwhile (qore#9670)
+    QoreWeakReadSnapshot<QoreHashNode, qore_hash_private> init_copy(init, xsink);
+    init = *init_copy;
     if (runtime_check) {
         ConstHashIterator i(init);
         while (i.next()) {
@@ -1511,6 +1514,11 @@ QoreHashNode* typed_hash_decl_private::newHash(const QoreHashNode* init, const Q
 template <bool Lexical>
 QoreHashNode* typed_hash_decl_private::newHashWithOverridesImpl(const QoreHashNode* init,
         const QoreHashNode* overrides, bool runtime_check, ExceptionSink* xsink, LexicalSemanticPolicy policy) const {
+    // the initializer is read more than once, and conversions and default values can run code meanwhile (qore#9670)
+    QoreWeakReadSnapshot<QoreHashNode, qore_hash_private> init_copy(init, xsink);
+    init = *init_copy;
+    QoreWeakReadSnapshot<QoreHashNode, qore_hash_private> overrides_copy(overrides, xsink);
+    overrides = *overrides_copy;
     if (runtime_check) {
         for (const QoreHashNode* source : {init, overrides}) {
             ConstHashIterator i(source);
@@ -1550,7 +1558,8 @@ QoreHashNode* typed_hash_decl_private::newHashWithOverridesImpl(const QoreHashNo
 
 QoreHashNode* typed_hash_decl_private::newHashFromTemporary(QoreHashNode* init, bool runtime_check,
         ExceptionSink* xsink, bool values_prechecked, bool layout_prechecked) const {
-    if (!init || !init->is_unique()) {
+    // a hash that weak references designate is not given a type in place: they can change it meanwhile (qore#9670)
+    if (!init || !init->is_unique() || qore_hash_private::weakShared(*init)) {
         return newHash(init, runtime_check, xsink);
     }
 
@@ -1621,6 +1630,9 @@ int typed_hash_decl_private::getDirectMemberOffset(const char* key) const {
 }
 
 QoreHashNode* typed_hash_decl_private::newHashFromType(const QoreHashNode* init, ExceptionSink* xsink) const {
+    // the initializer is read more than once, and conversions and default values can run code meanwhile (qore#9670)
+    QoreWeakReadSnapshot<QoreHashNode, qore_hash_private> init_copy(init, xsink);
+    init = *init_copy;
     QoreDeclaringProgramHelper src_pgm_helper;
     if (enterSourceProgramsForApi(src_pgm_helper, init, nullptr, xsink)) {
         if (xsink && *xsink) {
@@ -1633,6 +1645,9 @@ QoreHashNode* typed_hash_decl_private::newHashFromType(const QoreHashNode* init,
 
 QoreHashNode* typed_hash_decl_private::newHashFromType(const QoreHashNode* init, ExceptionSink* xsink,
         LexicalSemanticPolicy policy) const {
+    // the initializer is read more than once, and conversions and default values can run code meanwhile (qore#9670)
+    QoreWeakReadSnapshot<QoreHashNode, qore_hash_private> init_copy(init, xsink);
+    init = *init_copy;
     // Like the canonical API entry, keep every declaring Program before evaluating any default initializer.
     QoreDeclaringProgramHelper src_pgm_helper;
     if (enterSourceProgramsForApi(src_pgm_helper, init, nullptr, xsink)) {
@@ -1646,6 +1661,9 @@ QoreHashNode* typed_hash_decl_private::newHashFromType(const QoreHashNode* init,
 
 QoreHashNode* typed_hash_decl_private::newHash(const QoreHashNode* init, bool runtime_check, ExceptionSink* xsink,
         LexicalSemanticPolicy policy) const {
+    // the initializer is read more than once, and conversions and default values can run code meanwhile (qore#9670)
+    QoreWeakReadSnapshot<QoreHashNode, qore_hash_private> init_copy(init, xsink);
+    init = *init_copy;
     ConstHashIterator i(init);
     size_t count = 0;
     while (runtime_check && i.next()) {

@@ -1866,12 +1866,14 @@ uint64_t qore_rt_hashdecl_member_access_slot_guarded(uint64_t hash_val,
     object, which the weak reference keeps allocated.  The member found by its slot is identified by its key's length
     and bytes (\a key_len); a hash whose layout changed (a key removed and added again) is read by key.  Both
     forms accept any value, and give no value for one that is not a hash, also for an object, whose member would need a
-    reference.
+    reference.  A value of a hash that a weak reference designates, which another thread can change meanwhile, is kept
+    with a reference in \a holder, a slot of the frame for this read, whose old value is released; \a held is then
+    set, as by qore_rt_list_get_value_noref_held() (qore#9670).
 */
 uint64_t qore_rt_hashdecl_member_peek_slot(uint64_t hash_val, const char* key, uint32_t key_len, int32_t slot,
-        ExceptionSink* xsink);
+        uint64_t* holder, uint8_t* held, ExceptionSink* xsink);
 uint64_t qore_rt_hashdecl_member_peek_slot_guarded(uint64_t hash_val, const char* key, uint32_t key_len,
-        int32_t slot, ExceptionSink* xsink);
+        int32_t slot, uint64_t* holder, uint8_t* held, ExceptionSink* xsink);
 
 //! Test the truth value of a constant hash key without materializing an owned
 //! lookup result. All variants give false for NOTHING, and test the member that qore_rt_hash_key_access() gives for
@@ -2823,6 +2825,8 @@ int qore_rt_value_is_live(uint64_t value);
 //! Returns 1 if a value is a list or hash that a new holder takes as a copy of its own (qore_weak_shared()), else 0
 //! (qore#7946)
 int qore_rt_value_is_weak_shared(uint64_t value);
+//! as qore_rt_value_is_weak_shared(), for a list or hash that must not change while it is read (qore#9670)
+int qore_rt_value_needs_view_copy(uint64_t value);
 //! Raises OBJECT-ALREADY-DELETED unless the method-call receiver is valid.
 void qore_rt_check_valid_object_call_receiver(uint64_t value,
         ExceptionSink* xsink);

@@ -1,0 +1,248 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%allow-weak-references
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+
+%exec-class WeakContainerNoCopyTest
+
+#! holds a value
+class WeakContainerNoCopyHolder {
+    public {
+        auto v;
+    }
+}
+
+#! A container that no weak reference designates is given to builtin code as it is (qore#9670)
+class WeakContainerNoCopyTest inherits QUnit::Test {
+    constructor() : QUnit::Test("weak containers: no copy without a weak reference", "1.0", \ARGV) {
+        addTestCase("hashes", \hashTest());
+        addTestCase("a hash that a weak reference designates", \designatedTest());
+        addTestCase("inner containers", \innerTest());
+        addTestCase("new containers", \newContainerTest());
+        addTestCase("values that builtin code keeps", \keptValueTest());
+        addTestCase("comparisons", \comparisonTest());
+        set_return_value(main());
+    }
+
+    hashTest() {
+        hash<auto> h = {"a": 1, "b": {"c": 2}};
+        # another weak reference exists in the process: only the container itself counts
+        hash<auto> other = {"x": 1};
+        WeakContainerNoCopyHolder o();
+        o.v := other;
+        assertTrue(h.isSame(passQueue(h)), "queue");
+        assertTrue(h.isSame(passCall(h)), "call_function_args()");
+        assertTrue(h.isSame(passThreadData(h)), "thread data");
+        assertEq({"x": 1}, o.v);
+    }
+
+    #! the check itself: a hash that a weak reference designates is given as a copy
+    designatedTest() {
+        hash<auto> h = {"a": 1, "b": {"c": 2}};
+        WeakContainerNoCopyHolder o();
+        o.v := h;
+        foreach code<auto (auto)> pass in ((\passQueue(), \passCall(), \passThreadData())) {
+            auto r = pass(h);
+            assertFalse(r.isSame(o.v), "another hash");
+            assertEq({"a": 1, "b": {"c": 2}}, r);
+        }
+        o.v.a = 5;
+        assertEq(5, h.a, "the weak reference still designates the hash");
+    }
+
+    innerTest() {
+        hash<auto> inner = {"c": 2};
+        list<auto> l = (inner, 1);
+        hash<auto> h = {"i": inner};
+        assertTrue(inner.isSame(l.first()), "first element");
+        assertTrue(inner.isSame(h.firstValue()), "first value");
+        assertTrue(inner.isSame(passQueue(h).i), "element of a hash from a queue");
+        # reading does not change what the containers hold
+        assertTrue(inner.isSame(l[0]), "element");
+        assertEq(1, l.last());
+    }
+
+    #! the new containers that share an element that a weak reference designates, as the documentation has them
+    newContainerTest() {
+        list<auto> l = ({"a": 1}, {"a": 2});
+        # elements of the list's own
+        l[0].b = l[1].b = 0;
+        auto w := l[0];
+        hash<string, list<auto>> lists = {
+            "l + ()": l + (),
+            "() + l": () + l,
+            "l[0..]": l[0..],
+            "sort()": sort(l, int sub (hash<auto> x, hash<auto> y) { return x.a <=> y.a; }),
+            "sort_stable()": sort_stable(l, int sub (hash<auto> x, hash<auto> y) { return x.a <=> y.a; }),
+            "reverse()": reverse(reverse(l)),
+            "map": (map $1, l),
+        };
+        hash<auto> h = {"x": {"a": 1}};
+        h.x.b = 0;
+        auto wh := h.x;
+        hash<string, auto> hashes = {
+            "h + {}": (h + {"z": 1}).x,
+            "{} + h": ({"z": 1} + h).x,
+            "slice": h{"x",}.x,
+            "values()": h.values()[0],
+        };
+        hash<auto> sum = h + {"z": 1};
+        w.a = 9;
+        wh.a = 9;
+        assertEq(9, l[0].a);
+        assertEq(9, h.x.a);
+        foreach hash<auto> i in (lists.pairIterator()) {
+            assertEq(i.key == "l + ()" ? 9 : 1, i.value[0].a, i.key);
+        }
+        # the values taken out of the new hashes are copies
+        foreach hash<auto> i in (hashes.pairIterator()) {
+            assertEq(1, i.value.a, i.key);
+        }
+        assertEq(9, sum.x.a, "h + {}");
+    }
+
+    #! a value that builtin code keeps does not change with the weak references
+    keptValueTest() {
+        list<auto> l = map $1, xrange(1, 4);
+        auto w := l;
+        hash<auto> h = {"k": {"l": (map $1, xrange(1, 4))}};
+        auto wh := h.k.l;
+        Queue q();
+        q.push(l);
+        q.push({"k": l});
+        q.push(h);
+        w[0] = 9;
+        wh[0] = 9;
+        assertEq(9, l[0]);
+        assertEq(9, h.k.l[0]);
+        assertEq((1, 2, 3), q.get(), "list");
+        assertEq({"k": (1, 2, 3)}, q.get(), "list in a new hash");
+        assertEq({"k": {"l": (1, 2, 3)}}, q.get(), "list in a hash of a hash");
+    }
+
+    #! the results are the same with and without weak references to the containers that are compared
+    comparisonTest() {
+        string text = "a text that is too long for a short string";
+        date day = 2026-12-29;
+        # each pair of elements with the results of "==" and "==="
+        list<list<auto>> pairs = (
+            (1, 1, True, True),
+            (1, 2, False, False),
+            (1.5, 1.5, True, True),
+            (@nan@, @nan@, False, False),
+            (1, 1.0, True, False),
+            (1, "1", True, False),
+            (0, False, True, False),
+            ("ab", "ab", True, True),
+            ("ab", "ac", False, False),
+            ("ab", convert_encoding("ab", "UTF-16"), True, True),
+            (text, text + "", True, True),
+            (text, text + "x", False, False),
+            (day, day, True, True),
+            (NOTHING, NOTHING, True, True),
+            (NOTHING, NULL, False, False),
+            ((1, 2), (1, 2), True, True),
+            ((1, 2), (1, 2, 3), False, False),
+            ((1, (2, "x")), (1, (2.0, "x")), True, False),
+            ({"a": 1}, {"a": 1}, True, True),
+            ({"a": 1}, {"b": 1}, False, False),
+            ((), {}, False, False),
+        );
+        foreach list<auto> i in (pairs) {
+            # before, between and after elements that are equal
+            foreach int pos in (0, 1, 2) {
+                list<auto> l = (7, "s");
+                list<auto> r = (7, "s");
+                splice l, pos, 0, (i[0],);
+                splice r, pos, 0, (i[1],);
+                hash<auto> lh = map {"k" + $#: $1}, l;
+                # in another order
+                hash<auto> rh = map {"k" + (2 - $1): r[2 - $1]}, xrange(0, 3);
+                checkEqual(l, r, i[2], i[3], sprintf("list %d: %y", pos, i));
+                checkEqual(lh, rh, i[2], i[3], sprintf("hash %d: %y", pos, i));
+            }
+        }
+        # different sizes, and no elements
+        checkEqual((1, 2), (1, 2, 3), False, False, "longer list");
+        checkEqual((1, 2, NOTHING), (1, 2), False, False, "shorter list");
+        checkEqual({"a": 1}, {"a": 1, "b": NOTHING}, False, False, "larger hash");
+        checkEqual({"a": 1, "b": 2}, {"a": 1, "c": 2}, False, False, "other keys");
+        checkEqual((), (), True, True, "empty lists");
+        checkEqual({}, {}, True, True, "empty hashes");
+    }
+
+    #! compares two containers without weak references, and with one to either and to both of them
+    private checkEqual(auto l, auto r, bool soft, bool hard, string msg) {
+        foreach int weak in (0, 1, 2, 3) {
+            auto x = copyValue(l);
+            auto y = copyValue(r);
+            WeakContainerNoCopyHolder wx();
+            WeakContainerNoCopyHolder wy();
+            if (weak & 1) {
+                wx.v := x;
+            }
+            if (weak & 2) {
+                wy.v := y;
+            }
+            string text = sprintf("%s, weak: %d", msg, weak);
+            assertEq(soft, x == y, text + ": ==");
+            assertEq(soft, y == x, text + ": == the other way round");
+            assertEq(!soft, x != y, text + ": !=");
+            assertEq(hard, x === y, text + ": ===");
+            assertEq(hard, y === x, text + ": === the other way round");
+            assertEq(!hard, x !== y, text + ": !==");
+            # the weak references still designate the containers
+            if (weak & 1) {
+                assertEq(x.size() + 1, addTo(wx, \x), text);
+            }
+        }
+    }
+
+    #! returns a container of its own with the same elements
+    private static auto copyValue(auto v) {
+        if (v.typeCode() == NT_LIST) {
+            list<auto> l = ();
+            foreach auto e in (v) {
+                l[$#] = e;
+            }
+            return l;
+        }
+        hash<auto> h = {};
+        foreach hash<auto> i in (v.pairIterator()) {
+            h{i.key} = i.value;
+        }
+        return h;
+    }
+
+    #! adds an element through the weak reference in \a o and returns the new size of the container that it designates
+    private static int addTo(WeakContainerNoCopyHolder o, reference<auto> v) {
+        if (v.typeCode() == NT_LIST) {
+            push o.v, "new";
+        } else {
+            o.v.new_key = "new";
+        }
+        return v.size();
+    }
+
+    private static auto passQueue(auto v) {
+        Queue q();
+        q.push(v);
+        return q.get();
+    }
+
+    private static auto passCall(auto v) {
+        return call_function_args(auto sub (auto x) { return x; }, (v,));
+    }
+
+    private static auto passThreadData(auto v) {
+        save_thread_data("weak-container-no-copy", v);
+        on_exit remove_thread_data("weak-container-no-copy");
+        return get_thread_data("weak-container-no-copy");
+    }
+}

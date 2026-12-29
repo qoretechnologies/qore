@@ -32,6 +32,7 @@
 #include "qore/intern/QoreAllocFailure.h"
 #include "qore/intern/qore_program_private.h"
 #include "qore/intern/QoreHashNodeIntern.h"
+#include "qore/intern/qore_list_private.h"
 #include "qore/intern/QoreThreadList.h"
 #include "qore/intern/StatementBlock.h"
 #include "qore/intern/qore_thread_intern.h"
@@ -1265,7 +1266,10 @@ private:
     /** The copy is a list of \c auto values, so that any value can replace an element of a typed list (a string for a
         value of another type, no value for a list or hash beyond the depth limit)
     */
-    DLLLOCAL QoreValue scrubList(const QoreListNode& l, unsigned depth, bool& changed) {
+    DLLLOCAL QoreValue scrubList(const QoreListNode& list, unsigned depth, bool& changed) {
+        // the list is read twice, and can change through a weak reference (qore#9670)
+        QoreWeakReadSnapshot<QoreListNode, qore_list_private> snapshot(&list, nullptr);
+        const QoreListNode& l = **snapshot;
         ReferenceHolder<QoreListNode> rv(nullptr);
         for (size_t i = 0, e = l.size(); i < e; ++i) {
             bool ch = false;
@@ -1315,7 +1319,10 @@ private:
     };
 
     //! returns a copy of the hash with its keys and strings scrubbed if any changes
-    DLLLOCAL QoreValue scrubHash(const QoreHashNode& h, unsigned depth, bool& changed) {
+    DLLLOCAL QoreValue scrubHash(const QoreHashNode& hash, unsigned depth, bool& changed) {
+        // see scrubList()
+        QoreWeakReadSnapshot<QoreHashNode, qore_hash_private> snapshot(&hash, nullptr);
+        const QoreHashNode& h = **snapshot;
         std::vector<HashItem> items;
         items.reserve(h.size());
         bool any = false;

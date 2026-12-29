@@ -156,6 +156,66 @@ void qore_hash_private::setHashDecl(const TypedHashDecl* hd) {
 
 }
 
+//! exchanges an element of a designated container and the one of its converted copy: see
+//! qore_list_private::takeConverted()
+/** \a count and \a converted_count are the numbers of elements of the two containers that need a scan
+*/
+static void qore_take_converted_element(QoreValue& v, unsigned& count, QoreValue& converted,
+        unsigned& converted_count) noexcept {
+    const qore_type_t t = v.getType();
+    if ((t != NT_LIST && t != NT_HASH) || converted.getType() != t || v.isOpaque() || converted.isOpaque()
+            || v.getInternalNode() == converted.getInternalNode() || !v.getInternalNode()->is_unique()) {
+        return;
+    }
+    const unsigned before = needs_scan(v) ? 1 : 0;
+    const unsigned converted_before = needs_scan(converted) ? 1 : 0;
+    if (t == NT_LIST) {
+        qore_list_private::takeConverted(*v.get<QoreListNode>(), *converted.get<QoreListNode>());
+    } else {
+        qore_hash_private::takeConverted(*v.get<QoreHashNode>(), *converted.get<QoreHashNode>());
+    }
+    std::swap(v, converted);
+    count += (needs_scan(v) ? 1 : 0) - before;
+    converted_count += (needs_scan(converted) ? 1 : 0) - converted_before;
+}
+
+void qore_hash_private::takeConverted(QoreHashNode& h, QoreHashNode& converted) noexcept {
+    assert(&h != &converted);
+    QoreWeakReadGuard guard(true);
+    qore_hash_private& p = *h.priv;
+    qore_hash_private& c = *converted.priv;
+    assert(!p.common_type_pinned && !c.common_type_pinned);
+    for (HashMember* m : p.member_list) {
+        if (HashMember* cm = c.findMember(m->key.c_str(), m->key.size())) {
+            qore_take_converted_element(m->val, p.obj_count, cm->val, c.obj_count);
+        }
+    }
+    p.member_list.swap(c.member_list);
+    p.hm.swap(c.hm);
+    p.swapType(c);
+    std::swap(p.obj_count, c.obj_count);
+    std::swap(p.valid, c.valid);
+    std::swap(p.sb_bytes, c.sb_bytes);
+    std::swap(p.sb, c.sb);
+}
+
+void qore_list_private::takeConverted(QoreListNode& l, QoreListNode& converted) noexcept {
+    assert(&l != &converted);
+    QoreWeakReadGuard guard(true);
+    qore_list_private& p = *l.priv;
+    qore_list_private& c = *converted.priv;
+    for (size_t i = 0, e = std::min(p.length, c.length); i < e; ++i) {
+        qore_take_converted_element(p.entry[i], p.obj_count, c.entry[i], c.obj_count);
+    }
+    std::swap(p.entry, c.entry);
+    std::swap(p.length, c.length);
+    std::swap(p.allocated, c.allocated);
+    std::swap(p.obj_count, c.obj_count);
+    p.complexTypeInfo.swap(c.complexTypeInfo);
+    std::swap(p.valid, c.valid);
+    std::swap(p.sb, c.sb);
+}
+
 const TypedHashDecl* qore_hash_private::getInheritingHashDecl(const TypedHashDecl* a, const TypedHashDecl* b) {
     // a specialization of a generic hashdecl inherits the specialization of its parent with the same type arguments
     const typed_hash_decl_private* ap = typed_hash_decl_private::get(*a);
@@ -835,6 +895,7 @@ QoreValue qore_hash_private::takeKeyValueIfExists(const char* key, qore_object_p
 
 QoreListNode* qore_hash_private::getKeys() const {
     assertNotReleasing();
+    QoreWeakReadGuard guard(weak_holders);
     ReferenceHolder<QoreListNode> list(new QoreListNode(stringTypeInfo), nullptr);
     qore_list_private::get(**list)->reserve(size());
 
@@ -846,6 +907,7 @@ QoreListNode* qore_hash_private::getKeys() const {
 
 QoreListNode* qore_hash_private::getValues() const {
     assertNotReleasing();
+    QoreWeakReadGuard guard(weak_holders);
     ReferenceHolder<QoreListNode> list(new QoreListNode(getValueTypeInfo()), nullptr);
     qore_list_private* l = qore_list_private::get(**list);
     l->reserve(size());
@@ -860,9 +922,15 @@ QoreListNode* qore_hash_private::getValues() const {
 }
 
 QoreHashNode* qore_hash_private::getSlice(const QoreListNode* value_list, ExceptionSink* xsink) const {
+    // the values are checked against the type of the slice, which can take the lock of a referenced variable
+    ReferenceHolder<QoreHashNode> self_copy(copyIfDesignated(), xsink);
+    if (self_copy) [[unlikely]] {
+        return self_copy->priv->getSlice(value_list, xsink);
+    }
     ReferenceHolder<QoreHashNode> rv(getCopy(), xsink);
 
-    ConstListIterator li(value_list);
+    QoreWeakReadSnapshot<QoreListNode, qore_list_private> keys(value_list, xsink);
+    ConstListIterator li(*keys);
     while (li.next()) {
         // the key in the default encoding; a key with a NUL character raises HASH-KEY-ERROR
         QoreHashKeyHelper key(li.getValue(), xsink);
@@ -870,15 +938,15 @@ QoreHashNode* qore_hash_private::getSlice(const QoreListNode* value_list, Except
             return nullptr;
         }
 
-        bool exists;
-        QoreValue v = getKeyValueExistence(key.c_str(), exists, xsink);
-        if (*xsink) {
+        if (checkKey(key.c_str(), xsink)) {
             return nullptr;
         }
+        bool exists;
+        ValueHolder v(getReferencedKeyValueIntern(key.c_str(), exists), xsink);
         if (!exists) {
             continue;
         }
-        qore_hash_private::get(*rv)->setKeyValue(key.c_str(), v.refSelf(), xsink);
+        qore_hash_private::get(*rv)->setKeyValue(key.c_str(), v.release(), xsink);
         if (*xsink) {
             return nullptr;
         }
@@ -891,7 +959,10 @@ void qore_hash_private::merge(const qore_hash_private& h, ExceptionSink* xsink) 
     if (checkValid(xsink)) {
         return;
     }
-    for (auto& i : h.member_list) {
+    // the values are converted and replace others meanwhile, which can run code
+    ReferenceHolder<QoreHashNode> src_copy(h.copyIfDesignated(), xsink);
+    const qore_hash_private* src = src_copy ? src_copy->priv : &h;
+    for (auto& i : src->member_list) {
         setKeyValue(i->key, i->val.refSelf(), xsink);
     }
 }
@@ -901,7 +972,10 @@ void qore_hash_private::mergeNative(const qore_hash_private& h, ExceptionSink* x
     if (checkValid(xsink)) {
         return;
     }
-    for (auto& i : h.member_list) {
+    // the values are converted and replace others meanwhile, which can run code
+    ReferenceHolder<QoreHashNode> src_copy(h.copyIfDesignated(), xsink);
+    const qore_hash_private* src = src_copy ? src_copy->priv : &h;
+    for (auto& i : src->member_list) {
         hash_assignment_priv ha(*this, i->key.c_str());
         ha.assignNative(i->val.refSelf(), xsink);
     }
@@ -912,7 +986,15 @@ void qore_hash_private::merge(const qore_hash_private& h, SafeDerefHelper& sdh, 
     if (checkValid(xsink)) {
         return;
     }
-    for (auto& i : h.member_list) {
+    // the values are converted and replace others meanwhile, which can run code
+    ReferenceHolder<QoreHashNode> src_copy(h.copyIfDesignated(), xsink);
+    const qore_hash_private* src = src_copy ? src_copy->priv : &h;
+    if (src_copy) {
+        // released after the locks: it can hold the last reference to a value that was replaced meanwhile
+        sdh.add(*src_copy);
+        src_copy.release();
+    }
+    for (auto& i : src->member_list) {
         setKeyValue(i->key, i->val.refSelf(), sdh, xsink);
     }
 }
@@ -923,8 +1005,16 @@ void qore_hash_private::merge(const qore_hash_private& h, SafeDerefHelper& sdh, 
     if (checkValid(xsink)) {
         return;
     }
+    // the values are converted and replace others meanwhile, which can run code
+    ReferenceHolder<QoreHashNode> src_copy(h.copyIfDesignated(), xsink);
+    const qore_hash_private* src = src_copy ? src_copy->priv : &h;
+    if (src_copy) {
+        // released after the locks: it can hold the last reference to a value that was replaced meanwhile
+        sdh.add(*src_copy);
+        src_copy.release();
+    }
     size_t count = 0;
-    for (auto& i : h.member_list) {
+    for (auto& i : src->member_list) {
         if (++count % 100 == 0 && qore_check_cancel(xsink, "hash merge")) {
             return;
         }
@@ -1187,6 +1277,8 @@ template <bool Lexical>
 QORE_INTERN_ALWAYS_INLINE QoreHashNode* qore_hash_private::newComplexHashFromHashImpl(const QoreTypeInfo* typeInfo, QoreHashNode* init_hash,
         ExceptionSink* xsink, bool coerce_values, LexicalSemanticPolicy policy) {
     ReferenceHolder<QoreHashNode> init(init_hash, xsink);
+    // the hash converted, if weak references designate it
+    ReferenceHolder<QoreHashNode> designated(xsink);
 
     if (QoreTypeInfo::isRefused(typeInfo)) [[unlikely]] {
         qore_raise_type_limit_error(xsink, "make", "hash", typeInfo);
@@ -1196,6 +1288,10 @@ QORE_INTERN_ALWAYS_INLINE QoreHashNode* qore_hash_private::newComplexHashFromHas
         init = new QoreHashNode;
     } else if (!init->is_unique()) {
         init = init->copy();
+    } else if (weakShared(**init)) [[unlikely]] {
+        // they can change it while it is converted (see takeConverted())
+        designated = init.release();
+        init = designated->copy();
     }
     // mark new hash with new type
     assert(init->is_unique());
@@ -1252,6 +1348,10 @@ QORE_INTERN_ALWAYS_INLINE QoreHashNode* qore_hash_private::newComplexHashFromHas
         }
     }
 
+    if (designated) [[unlikely]] {
+        takeConverted(**designated, **init);
+        return designated.release();
+    }
     return init.release();
 }
 
@@ -1521,6 +1621,11 @@ QoreValue QoreHashNode::getKeyValueExistence(const QoreString& key, bool& exists
     return getKeyValueExistence(tmp.c_str(), exists, xsink);
 }
 
+QoreValue qore_hash_private::getReferencedKeyValue(const QoreString& key, ExceptionSink* xsink) const {
+    QoreHashKeyHelper tmp(key, xsink);
+    return *xsink ? QoreValue() : getReferencedKeyValue(tmp.c_str(), xsink);
+}
+
 QoreValue QoreHashNode::getKeyValue(const QoreString& key, ExceptionSink* xsink) const {
     QoreHashKeyHelper tmp(key, xsink);
     return *xsink ? QoreValue() : getKeyValue(tmp.c_str(), xsink);
@@ -1732,6 +1837,7 @@ void qore_hash_private::discardUnstoredValue(QoreValue value, ExceptionSink* xsi
 
 QoreHashNode* qore_hash_private::copyStripped() const {
     assertNotReleasing();
+    QoreWeakReadGuard guard(weak_holders);
     QoreHashNode* h = new QoreHashNode;
     qore_hash_private& hp = *h->priv;
     try {
@@ -1845,7 +1951,16 @@ bool QoreHashNode::compareSoft(const QoreHashNode* h, ExceptionSink* xsink) cons
 // does a "hard" compare (types must be exactly the same)
 // 0 = equal, 1 = not equal
 bool QoreHashNode::compareHard(const QoreHashNode* h, ExceptionSink* xsink) const {
-    if (h->priv->size() != priv->size()) {
+    if (qore_weak_ever_pinned.load(std::memory_order_seq_cst) && !(xsink && *xsink)) [[unlikely]] {
+        int rc = qore_weak_compare_hashes(this, h);
+        if (rc >= 0) {
+            return !rc;
+        }
+    }
+    // the members can run code when they are compared, so the hashes must not change meanwhile (qore#9670)
+    QoreWeakReadSnapshot<QoreHashNode, qore_hash_private> other(h, xsink);
+    QoreWeakReadSnapshot<QoreHashNode, qore_hash_private> self(this, xsink);
+    if (other->priv->size() != self->priv->size()) {
         return 1;
     }
     // comparing recurses with the nesting of the hashes, which is unbounded
@@ -1854,12 +1969,12 @@ bool QoreHashNode::compareHard(const QoreHashNode* h, ExceptionSink* xsink) cons
     }
 
     // an exception raised before makes the first member unequal, also when the inline comparison compares it
-    if (xsink && !priv->empty() && *xsink) {
+    if (xsink && !self->priv->empty() && *xsink) {
         return 1;
     }
     // the members are compared in the order of this hash, as a lookup of each of its keys in the other hash does
     // (qore#7266)
-    return !priv->membersEqual(*h->priv, [xsink](const QoreValue& lv, const QoreValue& rv) -> bool {
+    return !self->priv->membersEqual(*other->priv, [xsink](const QoreValue& lv, const QoreValue& rv) -> bool {
         // two ints or two floats compare as QoreValue::isEqualHard() compares them (a NaN is not equal to itself)
         if (lv.isInt()) {
             if (rv.isInt()) {
@@ -1954,12 +2069,17 @@ int QoreHashNode::getAsString(QoreString& str, int foff, ExceptionSink* xsink) c
         return 0;
     }
 
+    // the values are formatted by code that can change the hash through a weak reference, as other threads can; the
+    // recursion above is found by the address of the hash itself (qore#9670)
+    QoreWeakReadSnapshot<QoreHashNode, qore_hash_private> snapshot(this, xsink);
+    const size_t elements = snapshot->size();
+
     if (foff == FMT_YAML_SHORT) {
         str.concat('{');
-        ConstHashIterator hi(this);
+        ConstHashIterator hi(*snapshot);
         size_t count = 0;
         while (hi.next()) {
-            if (fbh.elideElements(str, count, size())) {
+            if (fbh.elideElements(str, count, elements)) {
                 break;
             }
             q_concat_yaml_key(str, hi.getKey());
@@ -1977,16 +2097,16 @@ int QoreHashNode::getAsString(QoreString& str, int foff, ExceptionSink* xsink) c
     if (foff <= FMT_YAML_LONG) {
         // Multi-line YAML format; indent encoded as FMT_YAML_LONG - foff
         int indent = FMT_YAML_LONG - foff;
-        if (!size()) {
+        if (!elements) {
             if (indent > 0)
                 str.addch(' ', indent);
             str.concat("{}");
             return 0;
         }
-        ConstHashIterator hi(this);
+        ConstHashIterator hi(*snapshot);
         size_t count = 0;
         while (hi.next()) {
-            if (fbh.elideElements(str, count, size())) {
+            if (fbh.elideElements(str, count, elements)) {
                 break;
             }
             ++count;
@@ -2003,21 +2123,20 @@ int QoreHashNode::getAsString(QoreString& str, int foff, ExceptionSink* xsink) c
         return 0;
     }
 
-    if (!size()) {
+    if (!elements) {
         qore_string_private::get(str)->concatAsciiName(EmptyHashString);
         return 0;
     }
     str.concat("hash: (");
 
     if (foff != FMT_NONE) {
-        size_t elements = size();
         str.sprintf("%lu member%s)\n", elements, elements == 1 ? "" : "s");
     }
 
-    ConstHashIterator hi(this);
+    ConstHashIterator hi(*snapshot);
     size_t count = 0;
     while (hi.next()) {
-        if (fbh.elideElements(str, count, size())) {
+        if (fbh.elideElements(str, count, elements)) {
             break;
         }
         ++count;

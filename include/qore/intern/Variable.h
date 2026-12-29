@@ -2794,6 +2794,12 @@ private:
     //! removedValue() for a value at the given nesting depth below the removed value
     DLLLOCAL void removedValueIntern(const QoreValue& v, unsigned depth);
 
+    //! returns the list or hash \a n of a removed value, or a copy of it if weak references designate it
+    /** Another thread can remove values from such a container through a weak reference (qore#9670): the copy is saved
+        until the helper ends (saveTemp()), as the objects removed are borrowed until they are scanned
+    */
+    DLLLOCAL const AbstractQoreNode* removedContainerContents(const AbstractQoreNode* n);
+
     //! removedValue() for a deeply nested list or hash, with a work stack instead of recursion (qore#6117)
     DLLLOCAL void removedValueWithoutRecursion(const QoreValue& v);
 
@@ -3081,17 +3087,16 @@ public:
     //! keeps the reference \a n that lockWeakList() or lockWeakHash() took until the helper releases its temporaries
     DLLLOCAL void holdWeakLock(AbstractQoreNode* n);
 
-    //! takes the lock that serializes the changes of the list or hash \a container that are made through weak references
+    //! takes the lock that serializes the changes of lists and hashes that are made through weak references
     //! (qore#9641), after the lock of the lvalue that holds the weak reference, which the helper holds; not taken for a
     //! container of a registered graph (see weakRegisteredTarget()), whose changes are not serialized (qore#9670)
     /** The container has no lock of its own, and each weak reference is held by an lvalue with a lock of its own, so
-        without it two threads changing the container through two weak references change it at once.  A path that goes
-        on from one such container to another one takes the lock of the second one with that of the first one held if no
-        other thread holds it; otherwise it leaves the first container (leaveWeakContainer()), as no thread waits for
-        such a lock while it holds one.  They are released before the helper releases or replaces the lock of its
-        lvalue (releaseWeakWrite()), with no code of the change running.
+        without it two threads changing the container through two weak references change it at once.  There is one lock
+        for all such containers, which is recursive: a path that goes on from one of them to another one holds it
+        already (qore#9670).  It is released before the helper releases or replaces the lock of its lvalue
+        (releaseWeakWrite()), with no code of the change running.
     */
-    DLLLOCAL __attribute__((cold)) void lockWeakWrite(const void* container);
+    DLLLOCAL __attribute__((cold)) void lockWeakWrite();
 
     //! releases the lock of lockWeakWrite(), if the helper holds it
     DLLLOCAL void releaseWeakWrite() noexcept {
@@ -3240,6 +3245,24 @@ public:
             saveTempKept(val->getInternalNode());
         }
     }
+
+    //! Returns \a node, or a copy of it if a weak reference designates it, for a read with the locks held
+    /** Another thread can change such a container in place while its values are read here; the copy is released after
+        the locks (qore#9670)
+        @param P the private class of the container: qore_list_private or qore_hash_private
+    */
+    template <typename P, typename T>
+    DLLLOCAL QORE_INTERN_ALWAYS_INLINE const T* getOperandForRead(const T* node) {
+        if (T* copy = P::get(*node)->copyIfDesignated()) [[unlikely]] {
+            saveTemp(copy);
+            return copy;
+        }
+        return node;
+    }
+
+    //! Replaces \a v, a value inserted into the list that the lvalue holds, by a copy if it is a list that a weak
+    //! reference designates (see getOperandForRead())
+    DLLLOCAL void readInsertedList(QoreValue& v);
 
     DLLLOCAL void saveTempRef(QoreValue& n);
 

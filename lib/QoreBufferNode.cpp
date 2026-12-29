@@ -31,6 +31,7 @@
 #include <qore/Qore.h>
 #include "qore/intern/LexicalSemanticPolicy.h"
 #include "qore/intern/QoreBufferNodePrivate.h"
+#include "qore/intern/qore_list_private.h"
 
 #ifdef _Q_WINDOWS
 #include <malloc.h>
@@ -1306,6 +1307,9 @@ QoreBufferNode::QoreBufferNode(QoreBufferElementType element_type, bool nullable
 QoreBufferNode::QoreBufferNode(QoreBufferElementType element_type, bool nullable_elements, const QoreListNode* list,
         ExceptionSink* xsink, int32_t decimal_precision, int32_t decimal_scale)
         : QoreBufferNode(element_type, nullable_elements) {
+    // the list is read more than once, and the conversion of an element can run other code (qore#9670)
+    QoreWeakReadSnapshot<QoreListNode, qore_list_private> snapshot(list, xsink);
+    list = *snapshot;
     if (element_type == QoreBufferElementType::Decimal128) {
         this->decimal_precision = decimal_precision;
         this->decimal_scale = decimal_scale;

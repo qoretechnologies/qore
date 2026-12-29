@@ -197,7 +197,11 @@ template <bool Lexical, bool Slow>
 QORE_INTERN_ALWAYS_INLINE QoreValue QoreListAssignmentOperatorNode::evalStores(ValueEvalOptimizedRefHolder& new_value,
         bool& needs_deref, ExceptionSink* xsink) const {
     const QoreParseListNode* llv = left.get<const QoreParseListNode>();
-    const QoreListNode* nv = (new_value->getType() == NT_LIST ? new_value->get<QoreListNode>() : nullptr);
+    // the stores can change the list through a weak reference, as other threads can: its elements are the ones that it
+    // has before the first store (qore#9670)
+    QoreWeakReadSnapshot<QoreListNode, qore_list_private> snapshot(new_value->getType() == NT_LIST
+        ? new_value->get<const QoreListNode>() : nullptr, xsink);
+    const QoreListNode* nv = *snapshot;
 
     // get values and save
     for (unsigned i = 0; i < llv->size(); i++) {

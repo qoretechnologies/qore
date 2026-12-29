@@ -3608,6 +3608,11 @@ public:
         return reinterpret_cast<const QoreTypeInfo*>(v & ~COUNTED);
     }
 
+    //! exchanges the types, and the references to them, of two slots
+    DLLLOCAL void swap(QoreTypeRefSlot& other) noexcept {
+        std::swap(v, other.v);
+    }
+
     //! Sets the type; takes a reference to a mortal derived type and releases the reference held, if any
     /** Inline for the common case, in which neither the type held nor the new one has base links (see
         QoreTypeInfo::hasBaseLinks()), so that a container of a type of builtin types does not pay for a call

@@ -89,6 +89,7 @@ class SandboxRegisteredOwnerIdentityTest inherits QUnit::Test {
         }
         addTestCase("writes of code that a sandbox governs", \governedTest());
         addTestCase("writes of code that a sandbox governs in nested containers", \governedNestedTest());
+        addTestCase("writes of the owner and through weak references at once", \twoThreadTest());
         addTestCase("a change through a weak reference while the owner's write waits", \raceTest());
         addTestCase("a governed write while the contents of the object are pending", \pendingWriteTest());
         addTestCase("a write of the owner while a change through a weak reference waits",
@@ -423,6 +424,79 @@ class SandboxRegisteredOwnerIdentityTest inherits QUnit::Test {
         r.hv.sub.l[1] = "h";
         assertEq("h", wl[1]);
         assertEq(r.hv, w);
+    }
+
+    #! the owner and another thread change the same containers at once: each change is made as a whole or refused
+    /** The two writers are not serialized, so either can be refused, and only with the errors below; a refused write is
+        repeated.  A write of the owner that meets a change through a weak reference can end the link, as for an object
+        that is not registered.  The weak references are bound in each round before the other thread starts.
+    */
+    twoThreadTest() {
+        HostRec r();
+        r.lv = map sprintf("start %d", $1), xrange(0, 19);
+        register(True, r);
+        list<string> errs = ();
+        int weak_writes = 0;
+        int rounds = 300;
+        for (int i = 0; i < rounds; ++i) {
+            hash<auto> w := r.hv;
+            hash<auto> ws := r.hv.sub;
+            list<auto> wl := r.lv;
+            Counter started(1);
+            Counter done(1);
+            code weak = sub () {
+                on_exit done.dec();
+                started.dec();
+                try {
+                    for (int j = 0; j < 20; ++j) {
+                        ws.y = sprintf("weak %d", j);
+                        w{"w" + j} = sprintf("weak %d", j);
+                        remove w{"w" + (j - 3)};
+                        wl[j] = sprintf("weak %d", j);
+                        ++weak_writes;
+                    }
+                } catch (hash<ExceptionInfo> ex) {
+                    # the owner replaced the container that the weak reference designated
+                    if (ex.err !~ /^(HASH|LIST)-ERROR$/ || ex.desc !~ /gone out of scope/) {
+                        push errs, ex.err + ": " + ex.desc;
+                    }
+                }
+            };
+            background weak();
+            started.waitForZero();
+            for (int j = 0; j < 20; ++j) {
+                ownerWrite(sub () { r.hv.sub.x = sprintf("owner %d", j); });
+                ownerWrite(sub () { r.hv{"o" + j} = sprintf("owner %d", j); });
+                ownerWrite(sub () { remove r.hv{"o" + (j - 3)}; });
+                ownerWrite(sub () { r.lv[j] = sprintf("owner %d", j); });
+            }
+            done.waitForZero();
+        }
+        assertEq((), errs);
+        assertGt(0, weak_writes, "the weak references were used");
+        assertEq(20, r.lv.size());
+        assertEq(20, (select r.lv, $1 =~ /^(start|weak|owner) [0-9]+$/).size());
+        assertEq((), select keys r.hv, $1 !~ /^(a|sub|[wo][0-9]+)$/);
+        assertEq("owner 19", r.hv.sub.x);
+        # and the link works again
+        hash<auto> w := r.hv;
+        r.hv.last = 1;
+        assertEq(1, w.last);
+        assertEq(r.hv, w);
+    }
+
+    #! makes a write of the owner, again when it is refused as the contents were changed meanwhile
+    private ownerWrite(code write) {
+        while (True) {
+            try {
+                write();
+                return;
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err != "SANDBOX-REGISTRATION-ERROR" || ex.desc !~ /changed meanwhile/) {
+                    rethrow;
+                }
+            }
+        }
     }
 
     raceTest() {
