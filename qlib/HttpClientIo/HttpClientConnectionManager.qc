@@ -10763,8 +10763,8 @@ printf("%d connection(s) migrated\n", migrated);
           @ref isRefusedRequestErrorStatic()), if it was not submitted, or if it was never written because the
           server closed the pooled HTTP/1.1 connection just before (see @ref isUnsentRequestErrorStatic()), also
           when the server's data came before the first request on a connection taken from the pool
-        - once, if its HTTP/3 connection closed or failed to read, and it was not submitted, its method is idempotent,
-          or the transport proves that it was not processed
+        - once, if its HTTP/3 connection closed or failed to read, and it was not submitted, its method is idempotent
+          (RFC 9110 section 9.2.2), or it was never written (see @ref isUnsentRequestErrorStatic())
         - if its connection failed or was at capacity, and it was not submitted, or its method is idempotent
 
         All of them are bounded by the \c max_request_retries option, except that an attempt that failed only because
@@ -10948,11 +10948,14 @@ printf("%d connection(s) migrated\n", migrated);
 
     #! Internal: checks if a failed request may be retried safely
     /** Connection-only failures can be retried for any method.  After stream
-        submission, only idempotent methods are retried automatically, unless
-        the transport itself proves the peer never processed the request (see
-        @ref isUnprocessedOnReusedConnection()), the request was never written (see
-        @ref isUnsentRequestErrorStatic()), or the server refused it (see
-        @ref isRefusedRequestErrorStatic()).
+        submission, only idempotent methods are retried automatically (RFC 9110
+        section 9.2.2), unless the request was provably never written (see
+        @ref isUnsentRequestErrorStatic()) or the server explicitly refused it
+        without processing it (see @ref isRefusedRequestErrorStatic()).  No
+        connection-level close error — including @c HTTP3-IDLE-CLOSE, which can
+        fire after the server has acknowledged and started processing the
+        request without answering — proves that a submitted request was not
+        processed, so none of them widens retries beyond idempotent methods.
 
         @param method the request method
         @param stream the failed stream handle, if any
@@ -10976,7 +10979,6 @@ printf("%d connection(s) migrated\n", migrated);
         }
         *string err = ex.err;
         return isConnectionOnlyFailure(stream) || isIdempotentMethod(method)
-            || isUnprocessedOnReusedConnection(err, stream)
             || (err.val() && isRefusedRequestErrorStatic(err))
             || (ex && isUnsentRequestErrorStatic(ex));
     }
@@ -11029,39 +11031,6 @@ printf("%d connection(s) migrated\n", migrated);
     */
     private bool isUnsentOnPooledConnection(hash<ExceptionInfo> ex, *HttpClientStreamHandle stream) {
         return stream && stream.wasConnectionReused() && isUnsentRequestErrorStatic(ex);
-    }
-
-    #! Internal: True when a pooled connection died before the peer processed the request
-    /** A connection taken from the pool can already have been discarded by the
-        peer: the reuse is a race the client cannot win by inspection.  When
-        such a reused connection fails with an error whose definition is "no
-        response data arrived", the request was never processed, so replaying
-        it on a fresh connection cannot duplicate a side effect and is safe for
-        any method - including non-idempotent ones, which carry the LLM and
-        other API request bodies that would otherwise fail permanently on one
-        stale pooled connection.
-
-        A fresh connection is deliberately excluded: there the same error means
-        the peer really is unreachable, and replaying a non-idempotent request
-        would add nothing but a duplicate risk.
-    */
-    private bool isUnprocessedOnReusedConnection(*string err,
-            *HttpClientStreamHandle stream) {
-        return err.val() && stream && stream.wasConnectionReused()
-            && isUnprocessedTransportErrorStatic(err);
-    }
-
-    #! Returns True for transport errors that prove the peer sent nothing at all
-    /** @c HTTP3-IDLE-CLOSE is raised only when the local QUIC idle timer
-        expired before any response data arrived.  QUIC acknowledges received
-        packets, so a local idle expiry means not even an acknowledgement came
-        back: the peer never took delivery of the request.
-
-        @param err the transport error code
-        @return True when the error proves the request was not processed
-    */
-    static bool isUnprocessedTransportErrorStatic(string err) {
-        return err == "HTTP3-IDLE-CLOSE";
     }
 
     #! Internal: checks if an error indicates a dead connection
