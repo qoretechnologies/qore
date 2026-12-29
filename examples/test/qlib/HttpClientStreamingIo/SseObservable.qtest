@@ -179,6 +179,59 @@ class SlowTeardownObservable inherits HttpClientStreamingIo::SseObservable {
     }
 }
 
+#! Observable whose idle checks take the last event for one that is long past
+/** Its idle time is longer than any pause of a thread of the test, so a check ends the stream only if nothing else
+    counts as activity, however slow the machine is
+*/
+class LongPastEventObservable inherits HttpClientStreamingIo::SseObservable {
+    public {
+        const IdleTime = 60s;
+
+        #! the start times of the checks that have ended, in microseconds
+        Queue<int> checks();
+        #! True once the last event is set back before each check
+        bool long_past = False;
+    }
+
+    constructor(HttpClientIo::HttpClientConnectionManager mgr, string url)
+            : HttpClientStreamingIo::SseObservable(mgr, url, "GET", "/sse", NOTHING, NOTHING,
+                {"idle_timeout": IdleTime}) {
+    }
+
+    #! Returns when the connection has read data after the given time
+    waitForData(int since_us) {
+        int end = clock_get_monotonic_us() + IdleTime.durationMicroseconds();
+        while (stream.getLastDataUs() < since_us) {
+            if (clock_get_monotonic_us() > end) {
+                throw "TIMEOUT", "the connection has read no data";
+            }
+            usleep(1ms);
+        }
+    }
+
+    #! Makes an idle check, and returns when it has ended
+    check() {
+        long_past = True;
+        int start = clock_get_monotonic_us();
+        if (start <= IdleTime.durationMicroseconds() + 1) {
+            throw "CLOCK-ERROR", "the machine was started within the idle time: the check would not end any stream";
+        }
+        notifier.notify();
+        while (checks.get(IdleTime) < start) {
+        }
+    }
+
+    private bool drainEvents(int id, int start_us) {
+        int start = clock_get_monotonic_us();
+        if (long_past) {
+            # the clock can count from the start of the machine, and 0 is no event
+            last_event_us = 1;
+        }
+        on_exit checks.push(start);
+        return SseObservable::drainEvents(id, start_us);
+    }
+}
+
 class TestObserver inherits DataProvider::Observer {
     public {
         list<hash<auto>> events = ();
@@ -686,75 +739,43 @@ class SseObservableTest inherits Test {
         return lport;
     }
 
-    #! qore#10188: a single SSE event arriving in chunks for longer than idle_timeout must be delivered
-    /** A pause of the machine can stop the sender for longer than the idle timeout: the stream is then closed rightly
-        (qore#10349), and the event is sent again on another one
-    */
+    #! qore#10188: the parts of an event that has not arrived completely count as activity
     testPartialEventPreventsIdleTimeout() {
-        const int Attempts = 5;
-        for (int i = 1; !partialEventAttempt(i == Attempts); ++i) {
-            assertLt(Attempts, i, "attempts made");
-        }
-    }
-
-    #! Returns False if the sender paused for the idle timeout and the event was not delivered
-    private bool partialEventAttempt(bool last) {
-        const int IdleMs = 1000;
         bool stop_flag = False;
-        # the longest pause of the sender in microseconds
-        Queue<int> longest_pause();
+        Queue parts();
         int raw_port = startRawSseServer(\stop_flag, sub (Socket client) {
-            # Send 8 parts spaced 200ms apart (~1.6s total > 1000ms idle_timeout)
-            int sent = clock_get_monotonic_us();
-            int longest = 0;
-            int i = 0;
-            on_exit {
-                # a pause in progress when the stream was closed counts as well
-                longest_pause.push(i < 9 ? max(longest, clock_get_monotonic_us() - sent) : longest);
-            }
-            for (; i < 9 && !stop_flag; ++i) {
-                longest = max(longest, clock_get_monotonic_us() - sent);
-                # the last part terminates the single event
-                client.send2(i < 8 ? sprintf("data: part-%d\n", i) : "\n", 5s);
-                int now = clock_get_monotonic_us();
-                longest = max(longest, now - sent);
-                sent = now;
-                usleep(200ms);
-            }
-            while (!stop_flag && client.isOpen()) {
-                usleep(50ms);
+            while (exists (auto part = parts.get())) {
+                client.send2(part, 5s);
             }
         });
-        on_exit stop_flag = True;
+        on_exit {
+            stop_flag = True;
+            parts.push(NOTHING);
+        }
 
-        string url = sprintf("http://127.0.0.1:%d/sse", raw_port);
         HttpClientIo::HttpClientConnectionManager mgr();
-        HttpClientStreamingIo::SseObservable obs(mgr, url, "GET", "/sse",
-            NOTHING, NOTHING, {"idle_timeout": milliseconds(IdleMs)});
-
-        TestObserver observer(2);  # connected + single large data event, or closed
+        LongPastEventObservable obs(mgr, sprintf("http://127.0.0.1:%d/sse", raw_port));
+        TestObserver observer();
         obs.registerObserver(observer);
         obs.observersReady();
         on_exit obs.stopEvents();
+        assertTrue(observer.waitForCount(1, 30s), "connected");
 
-        observer.waitForCount(2, 30s);
-        list<hash<auto>> events = observer.getEvents();
-        list<hash<auto>> data_events = (
-            select events,
-            $1.event_id == HttpClientStreamingIo::EVENT_SSE_DATA
-        );
-        if (!data_events && !last) {
-            stop_flag = True;
-            if (longest_pause.get(30s) >= IdleMs * 1000) {
-                return False;
-            }
+        for (int i = 0; i < 8; ++i) {
+            int start = clock_get_monotonic_us();
+            parts.push(sprintf("data: part-%d\n", i));
+            obs.waitForData(start);
+            obs.check();
+            assertEq((HttpClientStreamingIo::EVENT_SSE_CONNECTED,), (map $1.event_id, observer.getEvents()),
+                sprintf("part %d keeps the stream open; events: %y", i, observer.getEvents()));
         }
-        assertEq(1, data_events.size(), sprintf("one complete SSE event delivered; events: %y", events));
-        assertEq(0, (select events, $1.event_id == HttpClientStreamingIo::EVENT_SSE_CLOSED).size(),
-            sprintf("no idle-timeout fired while event was arriving; events: %y", events));
+        # an empty line ends the event
+        parts.push("\n");
+        assertTrue(observer.waitForCount(2, 30s), "the event was delivered");
+        list<hash<auto>> events = observer.getEvents();
+        assertEq(HttpClientStreamingIo::EVENT_SSE_DATA, events[1].event_id, sprintf("events: %y", events));
         list<string> expected = map sprintf("part-%d", $1), xrange(8);
-        assertEq(expected.join("\n"), data_events[0].data.data, "reassembled event data matches");
-        return True;
+        assertEq(expected.join("\n"), events[1].data.data, "reassembled event data matches");
     }
 
     #! qore#10188: a stream that stops in the middle of an event must still close with idle-timeout
@@ -841,8 +862,7 @@ class SseObservableTest inherits Test {
     }
 
     testHeartbeatPreventsIdleTimeout() {
-        # Server heartbeat every 1s; idle timeout 2.5s so heartbeats reset it
-        HeartbeatSseHandler hb_handler(1000);
+        HeartbeatSseHandler hb_handler(100);
         HttpServer hb_server(<HttpServerOptionInfo>{
             "logger": new Logger("hb-p", LoggerLevel::getLevelInfo()),
             "debug": True,
@@ -853,30 +873,20 @@ class SseObservableTest inherits Test {
 
         string url = sprintf("http://127.0.0.1:%d/sse", hb_port);
         HttpClientIo::HttpClientConnectionManager mgr();
-        HttpClientStreamingIo::SseObservable obs(mgr, url, "GET", "/sse",
-            NOTHING, NOTHING, {"idle_timeout": 2500ms});
-
-        TestObserver observer(100);  # keep collecting
+        LongPastEventObservable obs(mgr, url);
+        TestObserver observer();
         obs.registerObserver(observer);
         obs.observersReady();
+        on_exit obs.stopEvents();
 
-        # Observe for 3.5s — with 1s heartbeat and 2.5s idle timeout, the
-        # connection must stay alive (no EVENT_SSE_CLOSED with idle-timeout)
-        usleep(3500ms);
-
-        list<hash<auto>> closed = (
-            select observer.events,
-            $1.event_id == HttpClientStreamingIo::EVENT_SSE_CLOSED
-        );
-        assertEq(0, closed.size(), sprintf("no idle-timeout fired; events: %y", observer.events));
-
-        list<hash<auto>> hb_events = (
-            select observer.events,
-            $1.event_id == HttpClientStreamingIo::EVENT_SSE_HEARTBEAT
-        );
-        assertGe(2, hb_events.size(), "heartbeats kept the stream alive");
-
-        obs.stopEvents();
+        assertTrue(observer.waitForEvent(HttpClientStreamingIo::EVENT_SSE_HEARTBEAT, 1, 30s), "a heartbeat came");
+        for (int i = 0; i < 3; ++i) {
+            # only a heartbeat can be read from now on
+            obs.waitForData(clock_get_monotonic_us());
+            obs.check();
+        }
+        assertEq(0, (select observer.getEvents(), $1.event_id == HttpClientStreamingIo::EVENT_SSE_CLOSED).size(),
+            sprintf("no idle-timeout fired; events: %y", observer.getEvents()));
     }
 
     testAsyncApiValidatedEvents() {
