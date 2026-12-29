@@ -2259,6 +2259,30 @@
           "source": "Fires when a new customer is detected or an existing customer is modified via polling.",
           "message": "폴링을 통해 새 고객이 감지되거나 기존 고객이 수정될 때 트리거됩니다."
         },
+        "app.VW5sZWFzaGVkU29mdHdhcmU.action.bmV3LWN1c3RvbWVy.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "폴링 간격"
+        },
+        "app.VW5sZWFzaGVkU29mdHdhcmU.action.bmV3LWN1c3RvbWVy.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "폴링 간격(초)"
+        },
+        "app.VW5sZWFzaGVkU29mdHdhcmU.action.bmV3LWN1c3RvbWVy.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120)",
+          "message": "폴링 간격(초, 최소 30, 기본값 120)"
+        },
+        "app.VW5sZWFzaGVkU29mdHdhcmU.action.bmV3LWN1c3RvbWVy.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "이후"
+        },
+        "app.VW5sZWFzaGVkU29mdHdhcmU.action.bmV3LWN1c3RvbWVy.option.c2luY2U.short_desc": {
+          "source": "Return records modified since this date",
+          "message": "이 날짜 이후에 수정된 레코드를 반환합니다"
+        },
+        "app.VW5sZWFzaGVkU29mdHdhcmU.action.bmV3LWN1c3RvbWVy.option.c2luY2U.desc": {
+          "source": "Only return records modified after this date/time. If not provided, starts from now.",
+          "message": "이 날짜/시간 이후에 수정된 레코드만 반환합니다. 지정하지 않으면 지금부터 시작합니다."
+        },
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.bmV3LXNhbGVzLW9yZGVy.display_name": {
           "source": "New sales order",
           "message": "새 판매 주문"
@@ -2270,6 +2294,30 @@
         "app.VW5sZWFzaGVkU29mdHdhcmU.action.bmV3LXNhbGVzLW9yZGVy.desc": {
           "source": "Fires when a new sales order is detected or an existing sales order is modified via polling.",
           "message": "폴링을 통해 새 판매 주문이 감지되거나 기존 판매 주문이 수정될 때 트리거됩니다."
+        },
+        "app.VW5sZWFzaGVkU29mdHdhcmU.action.bmV3LXNhbGVzLW9yZGVy.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "폴링 간격"
+        },
+        "app.VW5sZWFzaGVkU29mdHdhcmU.action.bmV3LXNhbGVzLW9yZGVy.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "폴링 간격(초)"
+        },
+        "app.VW5sZWFzaGVkU29mdHdhcmU.action.bmV3LXNhbGVzLW9yZGVy.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120)",
+          "message": "폴링 간격(초, 최소 30, 기본값 120)"
+        },
+        "app.VW5sZWFzaGVkU29mdHdhcmU.action.bmV3LXNhbGVzLW9yZGVy.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "이후"
+        },
+        "app.VW5sZWFzaGVkU29mdHdhcmU.action.bmV3LXNhbGVzLW9yZGVy.option.c2luY2U.short_desc": {
+          "source": "Return records modified since this date",
+          "message": "이 날짜 이후에 수정된 레코드를 반환합니다"
+        },
+        "app.VW5sZWFzaGVkU29mdHdhcmU.action.bmV3LXNhbGVzLW9yZGVy.option.c2luY2U.desc": {
+          "source": "Only return records modified after this date/time. If not provided, starts from now.",
+          "message": "이 날짜/시간 이후에 수정된 레코드만 반환합니다. 지정하지 않으면 지금부터 시작합니다."
         }
       }
     }

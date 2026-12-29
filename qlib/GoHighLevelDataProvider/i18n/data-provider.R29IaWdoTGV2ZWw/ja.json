@@ -1740,12 +1740,24 @@
           "message": "ポーリング間隔"
         },
         "app.R29IaWdoTGV2ZWw.action.bmV3LWNvbnRhY3Q.option.cG9sbF9pbnRlcnZhbA.short_desc": {
-          "source": "Polling interval in seconds",
-          "message": "ポーリング間隔（秒）"
+          "source": "How often to poll for new records (seconds)",
+          "message": "新しいレコードをポーリングする間隔 (秒)"
         },
         "app.R29IaWdoTGV2ZWw.action.bmV3LWNvbnRhY3Q.option.cG9sbF9pbnRlcnZhbA.desc": {
-          "source": "How often to check for new records (minimum 30 seconds)",
-          "message": "新しいレコードを確認する頻度（最小30秒）"
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "ポーリング間隔 (秒、最小 30)"
+        },
+        "app.R29IaWdoTGV2ZWw.action.bmV3LWNvbnRhY3Q.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "開始日"
+        },
+        "app.R29IaWdoTGV2ZWw.action.bmV3LWNvbnRhY3Q.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events from this date/time on",
+          "message": "この日時以降のイベントのみを通知します"
+        },
+        "app.R29IaWdoTGV2ZWw.action.bmV3LWNvbnRhY3Q.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "この日時以降のイベントのみを通知します。指定しない場合は現在から開始します。"
         },
         "app.R29IaWdoTGV2ZWw.action.bmV3LWFwcG9pbnRtZW50.display_name": {
           "source": "New appointment",
@@ -1756,20 +1768,32 @@
           "message": "新しい予約が作成されたときにトリガー"
         },
         "app.R29IaWdoTGV2ZWw.action.bmV3LWFwcG9pbnRtZW50.desc": {
-          "source": "Fires when a new appointment is created in GoHighLevel. Uses polling to detect new records.",
-          "message": "GoHighLevel で新しい予約が作成されたときにトリガーされます。ポーリングを使用して新しいレコードを検出します。"
+          "source": "Fires when a new appointment is created in GoHighLevel that starts at most 30 days in the past or 365 days in the future; a series of recurring appointments is reported once. Uses polling to detect new records.",
+          "message": "GoHighLevel で新しい予約が作成されたときにトリガーされます。開始日時が過去 30 日以内または今後 365 日以内の予約が対象です。定期的な予約のシリーズは 1 回だけ通知されます。ポーリングを使用して新しいレコードを検出します。"
         },
         "app.R29IaWdoTGV2ZWw.action.bmV3LWFwcG9pbnRtZW50.option.cG9sbF9pbnRlcnZhbA.display_name": {
           "source": "Poll interval",
           "message": "ポーリング間隔"
         },
         "app.R29IaWdoTGV2ZWw.action.bmV3LWFwcG9pbnRtZW50.option.cG9sbF9pbnRlcnZhbA.short_desc": {
-          "source": "Polling interval in seconds",
-          "message": "ポーリング間隔（秒）"
+          "source": "How often to poll for new records (seconds)",
+          "message": "新しいレコードをポーリングする間隔 (秒)"
         },
         "app.R29IaWdoTGV2ZWw.action.bmV3LWFwcG9pbnRtZW50.option.cG9sbF9pbnRlcnZhbA.desc": {
-          "source": "How often to check for new records (minimum 30 seconds)",
-          "message": "新しいレコードを確認する頻度（最小30秒）"
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "ポーリング間隔 (秒、最小 30)"
+        },
+        "app.R29IaWdoTGV2ZWw.action.bmV3LWFwcG9pbnRtZW50.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "開始日"
+        },
+        "app.R29IaWdoTGV2ZWw.action.bmV3LWFwcG9pbnRtZW50.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events from this date/time on",
+          "message": "この日時以降のイベントのみを通知します"
+        },
+        "app.R29IaWdoTGV2ZWw.action.bmV3LWFwcG9pbnRtZW50.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "この日時以降のイベントのみを通知します。指定しない場合は現在から開始します。"
         },
         "app.R29IaWdoTGV2ZWw.action.bmV3LW1lc3NhZ2U.display_name": {
           "source": "New message",
@@ -1780,20 +1804,32 @@
           "message": "新しいメッセージを受信したときにトリガー"
         },
         "app.R29IaWdoTGV2ZWw.action.bmV3LW1lc3NhZ2U.desc": {
-          "source": "Fires when a new message is received in GoHighLevel. Uses polling to detect new records.",
-          "message": "GoHighLevel で新しいメッセージが受信されたときにトリガーされます。ポーリングを使用して新しいレコードを検出します。"
+          "source": "Fires for each new message that is received in GoHighLevel; the connection needs the OAuth2 scope `conversations/message.readonly`, which is not one of its default scopes. Uses polling to detect new records.",
+          "message": "GoHighLevel で新しいメッセージが受信されたときにトリガーされます。新しいメッセージごとに通知されます。接続には OAuth2 スコープ `conversations/message.readonly` が必要ですが、これは既定のスコープに含まれていません。ポーリングを使用して新しいレコードを検出します。"
         },
         "app.R29IaWdoTGV2ZWw.action.bmV3LW1lc3NhZ2U.option.cG9sbF9pbnRlcnZhbA.display_name": {
           "source": "Poll interval",
           "message": "ポーリング間隔"
         },
         "app.R29IaWdoTGV2ZWw.action.bmV3LW1lc3NhZ2U.option.cG9sbF9pbnRlcnZhbA.short_desc": {
-          "source": "Polling interval in seconds",
-          "message": "ポーリング間隔（秒）"
+          "source": "How often to poll for new records (seconds)",
+          "message": "新しいレコードをポーリングする間隔 (秒)"
         },
         "app.R29IaWdoTGV2ZWw.action.bmV3LW1lc3NhZ2U.option.cG9sbF9pbnRlcnZhbA.desc": {
-          "source": "How often to check for new records (minimum 30 seconds)",
-          "message": "新しいレコードを確認する頻度（最小30秒）"
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "ポーリング間隔 (秒、最小 30)"
+        },
+        "app.R29IaWdoTGV2ZWw.action.bmV3LW1lc3NhZ2U.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "開始日"
+        },
+        "app.R29IaWdoTGV2ZWw.action.bmV3LW1lc3NhZ2U.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only report events from this date/time on",
+          "message": "この日時以降のイベントのみを通知します"
+        },
+        "app.R29IaWdoTGV2ZWw.action.bmV3LW1lc3NhZ2U.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only report events from this date/time on. If not provided, starts from now.",
+          "message": "この日時以降のイベントのみを通知します。指定しない場合は現在から開始します。"
         }
       }
     }

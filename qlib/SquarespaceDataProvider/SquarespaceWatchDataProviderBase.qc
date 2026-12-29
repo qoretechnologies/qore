@@ -40,9 +40,9 @@ public class SquarespaceWatchDataProviderBase inherits SquarespaceDataProviderBa
             },
             "start_date": <DataProviderOptionInfo>{
                 "display_name": "Start date",
-                "short_desc": "Only detect records created/modified after this date",
+                "short_desc": "Only report events from this date/time on",
                 "type": AbstractDataProviderType::get(SoftDateOrNothingType),
-                "desc": "Only detect records created or modified after this date/time",
+                "desc": "Only report events from this date/time on. If not provided, starts from now.",
             },
         };
     }
@@ -50,8 +50,7 @@ public class SquarespaceWatchDataProviderBase inherits SquarespaceDataProviderBa
     #! Creates the object with a REST client
     constructor(SquarespaceRestClient::SquarespaceRestClientIo rest, *hash<auto> options)
             : SquarespaceDataProviderBase(rest),
-              AbstractTimestampWatchDataProvider(max(options.poll_interval ?? DefaultPollInterval, MinPollInterval),
-                  options.start_date) {
+              AbstractTimestampWatchDataProvider(options, DefaultPollInterval, MinPollInterval) {
     }
 
     #! Destructor - stops the polling thread
@@ -75,6 +74,15 @@ public class SquarespaceWatchDataProviderBase inherits SquarespaceDataProviderBa
     #! Returns the record's position in the feed using the provider's own accessor
     private *date getWatchRecordTimestamp(hash<auto> record) {
         return getRecordTimestamp(record);
+    }
+
+    #! Returns the query parameters for the records that were modified at or after the given date, until now
+    /** The range starts one millisecond earlier, as the service has the records after its start and does not say if a
+        record at the start itself is one of them; the watch leaves out what is before its position.  A record that is
+        modified after this request is in the next one, which starts at the last record that was reported.
+    */
+    private hash<auto> getWatchParams(date since) {
+        return getModifiedParams(since - 1ms, NOTHING, True);
     }
 
     #! Logs an error raised during a polling cycle

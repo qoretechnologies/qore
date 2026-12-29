@@ -81,14 +81,13 @@ public class ClickFunnelsWatchDataProviderBase inherits ClickFunnelsDataProvider
         return getRecordTimestamp(record);
     }
 
-    #! Returns the configuration that defines which scan this provider follows
-    /** The scan start is defined by the parent class; the options that select the records are added here, because a
-        position in the records of one workspace, form or course says nothing about those of another one.
+    #! Returns the values of the action that select the records of the feed
+    /** A position in the records of one workspace, form or course says nothing about those of another one.
 
-        @since ClickFunnelsDataProvider 1.3
+        @since ClickFunnelsDataProvider 1.4
     */
-    private *hash<auto> getWatchStreamIdentityImpl() {
-        return (AbstractTimestampWatchDataProvider::getWatchStreamIdentityImpl() ?? {}) + getWatchFilterIdentity();
+    private hash<auto> getWatchChoiceImpl() {
+        return getWatchFilterIdentity();
     }
 
     #! Returns the options that decide which records the feed returns

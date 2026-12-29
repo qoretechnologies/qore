@@ -39,6 +39,11 @@ public namespace KitDataProvider {
     #! Minimum polling interval in seconds
     public const MinPollInterval = 30;
 
+    #! The longest time until Kit lists a new subscriber or a change
+    /** Kit documents that its lists are up to five minutes behind
+    */
+    public const MaxListDelay = 5m;
+
     #! Maximum number of retries for rate-limited or transient error requests
     public const MaxRetries = 3;
 

@@ -1259,6 +1259,30 @@
           "source": "Triggers when a new contact is created in Apollo",
           "message": "Спрацьовує, коли створюється новий контакт в Apollo"
         },
+        "app.QXBvbGxv.action.Y29udGFjdC1jcmVhdGVk.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Інтервал опитування"
+        },
+        "app.QXBvbGxv.action.Y29udGFjdC1jcmVhdGVk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Як часто перевіряти наявність нових записів (секунди)"
+        },
+        "app.QXBvbGxv.action.Y29udGFjdC1jcmVhdGVk.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "Інтервал опитування в секундах (мінімум 30)"
+        },
+        "app.QXBvbGxv.action.Y29udGFjdC1jcmVhdGVk.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Дата початку"
+        },
+        "app.QXBvbGxv.action.Y29udGFjdC1jcmVhdGVk.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "Виявляти лише записи, створені після цієї дати"
+        },
+        "app.QXBvbGxv.action.Y29udGFjdC1jcmVhdGVk.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "Виявляти лише записи, створені після цієї дати й часу"
+        },
         "app.QXBvbGxv.action.Y29udGFjdC11cGRhdGVk.display_name": {
           "source": "Contact updated",
           "message": "Контакт оновлено"
@@ -1270,6 +1294,30 @@
         "app.QXBvbGxv.action.Y29udGFjdC11cGRhdGVk.desc": {
           "source": "Triggers when a contact is updated in Apollo",
           "message": "Спрацьовує, коли контакт оновлюється в Apollo"
+        },
+        "app.QXBvbGxv.action.Y29udGFjdC11cGRhdGVk.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Інтервал опитування"
+        },
+        "app.QXBvbGxv.action.Y29udGFjdC11cGRhdGVk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Як часто перевіряти наявність нових записів (секунди)"
+        },
+        "app.QXBvbGxv.action.Y29udGFjdC11cGRhdGVk.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "Інтервал опитування в секундах (мінімум 30)"
+        },
+        "app.QXBvbGxv.action.Y29udGFjdC11cGRhdGVk.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Дата початку"
+        },
+        "app.QXBvbGxv.action.Y29udGFjdC11cGRhdGVk.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "Виявляти лише записи, створені після цієї дати"
+        },
+        "app.QXBvbGxv.action.Y29udGFjdC11cGRhdGVk.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "Виявляти лише записи, створені після цієї дати й часу"
         },
         "app.QXBvbGxv.action.YWNjb3VudC1jcmVhdGVk.display_name": {
           "source": "Account created",
@@ -1283,6 +1331,30 @@
           "source": "Triggers when a new account is created in Apollo",
           "message": "Спрацьовує, коли в Apollo створюється новий обліковий запис"
         },
+        "app.QXBvbGxv.action.YWNjb3VudC1jcmVhdGVk.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Інтервал опитування"
+        },
+        "app.QXBvbGxv.action.YWNjb3VudC1jcmVhdGVk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Як часто перевіряти наявність нових записів (секунди)"
+        },
+        "app.QXBvbGxv.action.YWNjb3VudC1jcmVhdGVk.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "Інтервал опитування в секундах (мінімум 30)"
+        },
+        "app.QXBvbGxv.action.YWNjb3VudC1jcmVhdGVk.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Дата початку"
+        },
+        "app.QXBvbGxv.action.YWNjb3VudC1jcmVhdGVk.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "Виявляти лише записи, створені після цієї дати"
+        },
+        "app.QXBvbGxv.action.YWNjb3VudC1jcmVhdGVk.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "Виявляти лише записи, створені після цієї дати й часу"
+        },
         "app.QXBvbGxv.action.ZGVhbC1jcmVhdGVk.display_name": {
           "source": "Deal created",
           "message": "Угоду створено"
@@ -1294,6 +1366,30 @@
         "app.QXBvbGxv.action.ZGVhbC1jcmVhdGVk.desc": {
           "source": "Triggers when a new deal is created in Apollo",
           "message": "Спрацьовує, коли в Apollo створюється нова угода"
+        },
+        "app.QXBvbGxv.action.ZGVhbC1jcmVhdGVk.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Інтервал опитування"
+        },
+        "app.QXBvbGxv.action.ZGVhbC1jcmVhdGVk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll for new records (seconds)",
+          "message": "Як часто перевіряти наявність нових записів (секунди)"
+        },
+        "app.QXBvbGxv.action.ZGVhbC1jcmVhdGVk.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "Інтервал опитування в секундах (мінімум 30)"
+        },
+        "app.QXBvbGxv.action.ZGVhbC1jcmVhdGVk.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Дата початку"
+        },
+        "app.QXBvbGxv.action.ZGVhbC1jcmVhdGVk.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "Виявляти лише записи, створені після цієї дати"
+        },
+        "app.QXBvbGxv.action.ZGVhbC1jcmVhdGVk.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "Виявляти лише записи, створені після цієї дати й часу"
         }
       }
     }

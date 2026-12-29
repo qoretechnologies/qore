@@ -2663,6 +2663,10 @@
           "source": "archived",
           "message": "已封存"
         },
+        "app.Q29uZmx1ZW5jZQ.action.Z2V0U3BhY2Vz.option.c3RhdHVz.allowed-value.c3RyaW5nOnRyYXNoZWQ.display_name": {
+          "source": "trashed",
+          "message": "trashed"
+        },
         "app.Q29uZmx1ZW5jZQ.action.Z2V0U3BhY2Vz.option.c29ydA.display_name": {
           "source": "Sort",
           "message": "排序"
@@ -3575,6 +3579,138 @@
           "source": "The pagination cursor: take the `cursor` query argument out of the `_links.next` URL in the previous response and pass it here.\n\nIt is opaque and must not be constructed by hand.",
           "message": "分頁游標：從先前回應中的 `_links.next` URL 取出 `cursor` 查詢引數並傳入此處。\n\n此值為不透明值，不可手動構建。"
         },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X3BhZ2U.display_name": {
+          "source": "New page",
+          "message": "新頁面"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X3BhZ2U.short_desc": {
+          "source": "Fires when a page is created",
+          "message": "建立頁面時觸發"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X3BhZ2U.desc": {
+          "source": "Fires for each new page, across the site or in one space.\n\nThe event carries the page record Confluence returns: its ID, title, space, author and status. A page that is edited later does not fire this event again; it reports creation only.",
+          "message": "在整個網站或單一空間中，針對每個新頁面觸發。\n\n此事件會攜帶 Confluence 回傳的頁面記錄：其 ID、標題、空間、作者和狀態。稍後編輯的頁面不會再次觸發此事件；它僅回報建立。"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X3BhZ2U.option.c3BhY2VfaWQ.display_name": {
+          "source": "Space",
+          "message": "空間"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X3BhZ2U.option.c3BhY2VfaWQ.short_desc": {
+          "source": "Only report content in this space",
+          "message": "只回報此空間中的內容"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X3BhZ2U.option.c3BhY2VfaWQ.desc": {
+          "source": "Only report content created in this space; the whole site when unset",
+          "message": "只回報在此空間中建立的內容;未設定時為整個網站"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X3BhZ2U.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "輪詢間隔"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X3BhZ2U.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "輪詢的間隔時間 (秒)"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X3BhZ2U.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Confluence, in seconds (minimum 15)",
+          "message": "輪詢 Confluence 的頻率(秒,最少 15)"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X3BhZ2U.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "起始時間"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X3BhZ2U.option.c2luY2U.short_desc": {
+          "source": "Deliver records created at or after this time",
+          "message": "傳送在此時間或之後建立的記錄"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X3BhZ2U.option.c2luY2U.desc": {
+          "source": "Deliver records created at or after this time.\n\nWithout it the cursor starts at the moment the subscription starts, so nothing already on the site is delivered",
+          "message": "傳送在此時間或之後建立的記錄。\n\n若未設定,位置會從訂閱開始的那一刻起算,因此不會傳送網站上已有的任何內容"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X2Jsb2dwb3N0.display_name": {
+          "source": "New blog post",
+          "message": "新部落格文章"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X2Jsb2dwb3N0.short_desc": {
+          "source": "Fires when a blog post is created",
+          "message": "建立部落格文章時觸發"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X2Jsb2dwb3N0.desc": {
+          "source": "Fires for each new blog post, across the site or in one space.\n\nThe event carries the blog post record Confluence returns: its ID, title, space, author and status.",
+          "message": "針對全站或單一空間中的每篇新部落格文章觸發。\n\n此事件會攜帶 Confluence 傳回的部落格文章記錄：其 ID、標題、空間、作者和狀態。"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X2Jsb2dwb3N0.option.c3BhY2VfaWQ.display_name": {
+          "source": "Space",
+          "message": "空間"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X2Jsb2dwb3N0.option.c3BhY2VfaWQ.short_desc": {
+          "source": "Only report content in this space",
+          "message": "只回報此空間中的內容"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X2Jsb2dwb3N0.option.c3BhY2VfaWQ.desc": {
+          "source": "Only report content created in this space; the whole site when unset",
+          "message": "只回報在此空間中建立的內容;未設定時為整個網站"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X2Jsb2dwb3N0.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "輪詢間隔"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X2Jsb2dwb3N0.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "輪詢的間隔時間 (秒)"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X2Jsb2dwb3N0.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Confluence, in seconds (minimum 15)",
+          "message": "輪詢 Confluence 的頻率(秒,最少 15)"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X2Jsb2dwb3N0.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "起始時間"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X2Jsb2dwb3N0.option.c2luY2U.short_desc": {
+          "source": "Deliver records created at or after this time",
+          "message": "傳送在此時間或之後建立的記錄"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X2Jsb2dwb3N0.option.c2luY2U.desc": {
+          "source": "Deliver records created at or after this time.\n\nWithout it the cursor starts at the moment the subscription starts, so nothing already on the site is delivered",
+          "message": "傳送在此時間或之後建立的記錄。\n\n若未設定,位置會從訂閱開始的那一刻起算,因此不會傳送網站上已有的任何內容"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X2F0dGFjaG1lbnQ.display_name": {
+          "source": "New attachment",
+          "message": "新附件"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X2F0dGFjaG1lbnQ.short_desc": {
+          "source": "Fires when a file is attached to a page or blog post",
+          "message": "當檔案附加至頁面或部落格文章時觸發"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X2F0dGFjaG1lbnQ.desc": {
+          "source": "Fires for each new attachment.\n\nThe event carries the attachment record Confluence returns: its ID, file name, media type, size and the content it is attached to. **List Attachments** reads the same records, which the application this module replaces could not do at all.",
+          "message": "針對每個新附件觸發。\n\n此事件會攜帶 Confluence 傳回的附件記錄：其 ID、檔案名稱、媒體類型、大小以及其所附加的內容。**List Attachments** 會讀取相同的記錄，而此模組所取代的應用程式完全無法執行此操作。"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X2F0dGFjaG1lbnQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "輪詢間隔"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X2F0dGFjaG1lbnQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "輪詢的間隔時間 (秒)"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X2F0dGFjaG1lbnQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Confluence, in seconds (minimum 15)",
+          "message": "輪詢 Confluence 的頻率(秒,最少 15)"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X2F0dGFjaG1lbnQ.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "起始時間"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X2F0dGFjaG1lbnQ.option.c2luY2U.short_desc": {
+          "source": "Deliver records created at or after this time",
+          "message": "傳送在此時間或之後建立的記錄"
+        },
+        "app.Q29uZmx1ZW5jZQ.action.bmV3X2F0dGFjaG1lbnQ.option.c2luY2U.desc": {
+          "source": "Deliver records created at or after this time.\n\nWithout it the cursor starts at the moment the subscription starts, so nothing already on the site is delivered",
+          "message": "傳送在此時間或之後建立的記錄。\n\n若未設定,位置會從訂閱開始的那一刻起算,因此不會傳送網站上已有的任何內容"
+        },
         "app.Q29uZmx1ZW5jZQ.action.c2VhcmNo.display_name": {
           "source": "Search records",
           "message": "搜尋記錄"
@@ -3694,46 +3830,6 @@
         "app.Q29uZmx1ZW5jZQ.action.ZGVsZXRl.option.dGFibGU.desc": {
           "source": "The table to work with: `pages`, `blogposts`, `tasks`, `spaces`, `labels` or `attachments`",
           "message": "要操作的資料表：`pages`、`blogposts`、`tasks`、`spaces`、`labels` 或 `attachments`"
-        },
-        "app.Q29uZmx1ZW5jZQ.action.bmV3X3BhZ2U.display_name": {
-          "source": "New page",
-          "message": "新頁面"
-        },
-        "app.Q29uZmx1ZW5jZQ.action.bmV3X3BhZ2U.short_desc": {
-          "source": "Fires when a page is created",
-          "message": "建立頁面時觸發"
-        },
-        "app.Q29uZmx1ZW5jZQ.action.bmV3X3BhZ2U.desc": {
-          "source": "Fires for each new page, across the site or in one space.\n\nThe event carries the page record Confluence returns: its ID, title, space, author and status. A page that is edited later does not fire this event again; it reports creation only.",
-          "message": "在整個網站或單一空間中，針對每個新頁面觸發。\n\n此事件會攜帶 Confluence 回傳的頁面記錄：其 ID、標題、空間、作者和狀態。稍後編輯的頁面不會再次觸發此事件；它僅回報建立。"
-        },
-        "app.Q29uZmx1ZW5jZQ.action.bmV3X2Jsb2dwb3N0.display_name": {
-          "source": "New blog post",
-          "message": "新部落格文章"
-        },
-        "app.Q29uZmx1ZW5jZQ.action.bmV3X2Jsb2dwb3N0.short_desc": {
-          "source": "Fires when a blog post is created",
-          "message": "建立部落格文章時觸發"
-        },
-        "app.Q29uZmx1ZW5jZQ.action.bmV3X2Jsb2dwb3N0.desc": {
-          "source": "Fires for each new blog post, across the site or in one space.\n\nThe event carries the blog post record Confluence returns: its ID, title, space, author and status.",
-          "message": "針對全站或單一空間中的每篇新部落格文章觸發。\n\n此事件會攜帶 Confluence 傳回的部落格文章記錄：其 ID、標題、空間、作者和狀態。"
-        },
-        "app.Q29uZmx1ZW5jZQ.action.bmV3X2F0dGFjaG1lbnQ.display_name": {
-          "source": "New attachment",
-          "message": "新附件"
-        },
-        "app.Q29uZmx1ZW5jZQ.action.bmV3X2F0dGFjaG1lbnQ.short_desc": {
-          "source": "Fires when a file is attached to a page or blog post",
-          "message": "當檔案附加至頁面或部落格文章時觸發"
-        },
-        "app.Q29uZmx1ZW5jZQ.action.bmV3X2F0dGFjaG1lbnQ.desc": {
-          "source": "Fires for each new attachment.\n\nThe event carries the attachment record Confluence returns: its ID, file name, media type, size and the content it is attached to. **List Attachments** reads the same records, which the application this module replaces could not do at all.",
-          "message": "針對每個新附件觸發。\n\n此事件會攜帶 Confluence 傳回的附件記錄：其 ID、檔案名稱、媒體類型、大小以及其所附加的內容。**List Attachments** 會讀取相同的記錄，而此模組所取代的應用程式完全無法執行此操作。"
-        },
-        "app.Q29uZmx1ZW5jZQ.action.Z2V0U3BhY2Vz.option.c3RhdHVz.allowed-value.c3RyaW5nOnRyYXNoZWQ.display_name": {
-          "source": "trashed",
-          "message": "trashed"
         }
       }
     }

@@ -3248,12 +3248,24 @@
           "message": "Intervallo di polling"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.bmV3LWNvbnRhY3Q.option.cG9sbF9pbnRlcnZhbA.short_desc": {
-          "source": "Polling interval in seconds",
-          "message": "Intervallo di polling in secondi"
+          "source": "How often to poll for new records (seconds)",
+          "message": "Frequenza di ricerca di nuovi record (secondi)"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.bmV3LWNvbnRhY3Q.option.cG9sbF9pbnRlcnZhbA.desc": {
-          "source": "How often to check for new records (minimum 30 seconds)",
-          "message": "Frequenza con cui verificare la presenza di nuovi record (minimo 30 secondi)"
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "Intervallo di polling in secondi (minimo 30)"
+        },
+        "app.Q29uc3RhbnRDb250YWN0.action.bmV3LWNvbnRhY3Q.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Data di inizio"
+        },
+        "app.Q29uc3RhbnRDb250YWN0.action.bmV3LWNvbnRhY3Q.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "Rilevare solo i record creati dopo questa data"
+        },
+        "app.Q29uc3RhbnRDb250YWN0.action.bmV3LWNvbnRhY3Q.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "Rilevare solo i record creati dopo questa data e ora"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.bmV3LWVtYWlsLWNhbXBhaWdu.display_name": {
           "source": "New email campaign",
@@ -3272,12 +3284,24 @@
           "message": "Intervallo di polling"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.bmV3LWVtYWlsLWNhbXBhaWdu.option.cG9sbF9pbnRlcnZhbA.short_desc": {
-          "source": "Polling interval in seconds",
-          "message": "Intervallo di polling in secondi"
+          "source": "How often to poll for new records (seconds)",
+          "message": "Frequenza di ricerca di nuovi record (secondi)"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.bmV3LWVtYWlsLWNhbXBhaWdu.option.cG9sbF9pbnRlcnZhbA.desc": {
-          "source": "How often to check for new records (minimum 30 seconds)",
-          "message": "Frequenza con cui verificare la presenza di nuovi record (minimo 30 secondi)"
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "Intervallo di polling in secondi (minimo 30)"
+        },
+        "app.Q29uc3RhbnRDb250YWN0.action.bmV3LWVtYWlsLWNhbXBhaWdu.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Data di inizio"
+        },
+        "app.Q29uc3RhbnRDb250YWN0.action.bmV3LWVtYWlsLWNhbXBhaWdu.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "Rilevare solo i record creati dopo questa data"
+        },
+        "app.Q29uc3RhbnRDb250YWN0.action.bmV3LWVtYWlsLWNhbXBhaWdu.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "Rilevare solo i record creati dopo questa data e ora"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.bmV3LWNvbnRhY3QtbGlzdA.display_name": {
           "source": "New contact list",
@@ -3296,12 +3320,24 @@
           "message": "Intervallo di polling"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.bmV3LWNvbnRhY3QtbGlzdA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
-          "source": "Polling interval in seconds",
-          "message": "Intervallo di polling in secondi"
+          "source": "How often to poll for new records (seconds)",
+          "message": "Frequenza di ricerca di nuovi record (secondi)"
         },
         "app.Q29uc3RhbnRDb250YWN0.action.bmV3LWNvbnRhY3QtbGlzdA.option.cG9sbF9pbnRlcnZhbA.desc": {
-          "source": "How often to check for new records (minimum 30 seconds)",
-          "message": "Frequenza con cui verificare la presenza di nuovi record (minimo 30 secondi)"
+          "source": "Polling interval in seconds (minimum 30)",
+          "message": "Intervallo di polling in secondi (minimo 30)"
+        },
+        "app.Q29uc3RhbnRDb250YWN0.action.bmV3LWNvbnRhY3QtbGlzdA.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "Data di inizio"
+        },
+        "app.Q29uc3RhbnRDb250YWN0.action.bmV3LWNvbnRhY3QtbGlzdA.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Only detect records created after this date",
+          "message": "Rilevare solo i record creati dopo questa data"
+        },
+        "app.Q29uc3RhbnRDb250YWN0.action.bmV3LWNvbnRhY3QtbGlzdA.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Only detect records created after this date/time",
+          "message": "Rilevare solo i record creati dopo questa data e ora"
         }
       }
     }

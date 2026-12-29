@@ -30,7 +30,7 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.67
+%requires(reexport) DataProvider >= 3.70
 %requires(reexport) ShippoRestClient
 # masks the request and response data in debug output
 %requires HttpServerUtil >= 1.6
@@ -40,7 +40,7 @@
 module ShippoDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.4";
+    version = "1.5";
     desc = "User module providing a data provider API for Shippo shipping services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -317,6 +317,9 @@ module ShippoDataProvider {
                 "including dimensions and weight.",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_NEW_PARCEL,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                ShippoEventsDataProvider::ChildMap{EVENT_NEW_PARCEL},
+                ShippoEventsDataProvider::ConnectionOptions),
             "data_provider_info": ShippoNewParcelWatchDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return new ShippoParcelDataType(); },
         };
@@ -333,6 +336,9 @@ module ShippoDataProvider {
                 "including addresses, parcels, and available rates.",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_NEW_SHIPMENT,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                ShippoEventsDataProvider::ChildMap{EVENT_NEW_SHIPMENT},
+                ShippoEventsDataProvider::ConnectionOptions),
             "data_provider_info": ShippoNewShipmentWatchDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return new ShippoShipmentDataType(); },
         };
@@ -349,6 +355,9 @@ module ShippoDataProvider {
                 "Provides label details including tracking number and label URL.",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_NEW_LABEL,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                ShippoEventsDataProvider::ChildMap{EVENT_NEW_LABEL},
+                ShippoEventsDataProvider::ConnectionOptions),
             "data_provider_info": ShippoNewLabelWatchDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return new ShippoTransactionDataType(); },
         };
@@ -365,6 +374,9 @@ module ShippoDataProvider {
                 "including shipping address, line items, and order status.",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_NEW_ORDER,
+            "options": DataProviderActionCatalog::getEventActionOptions(
+                ShippoEventsDataProvider::ChildMap{EVENT_NEW_ORDER},
+                ShippoEventsDataProvider::ConnectionOptions),
             "data_provider_info": ShippoNewOrderWatchDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return new ShippoOrderDataType(); },
         };
@@ -441,6 +453,11 @@ if (shipment.rates) {
     @endcode
 
     @section shippodataproviderrelnotes Release Notes
+
+    @subsection shippodataproviderv1_5 ShippoDataProvider v1.5
+    - the event actions declare the options of their events, and the values that are set on an action reach its event
+      (<a href="https://github.com/qoretechnologies/qore/issues/10313">issue 10313</a>); before, the events always
+      started from the time of their start with the default poll interval
 
     @subsection shippodataproviderv1_3 ShippoDataProvider v1.3
     - the \c setLogger() method of the data providers calls

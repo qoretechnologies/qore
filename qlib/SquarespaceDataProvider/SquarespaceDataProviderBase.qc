@@ -246,7 +246,32 @@ public class SquarespaceDataProviderBase inherits DataProvider::AbstractDataProv
         @return the formatted date string in ISO 8601 UTC format
     */
     static string formatDateTime(date dt) {
-        return dt.format("YYYY-MM-DDTHH:mm:SS.msZ");
+        return gmtime(dt).format("YYYY-MM-DDTHH:mm:SS.ms") + "Z";
+    }
+
+    #! Returns the query parameters for the records that were modified in a range of time
+    /** @param after the start of the range, if any
+        @param before the end of the range, if any
+        @param both if the service accepts only a range with a start and an end, as it does for orders; then the range
+        ends now if it has no end, and starts in 1970 if it has no start
+
+        @return the parameters; no value if there is neither a start nor an end
+    */
+    static *hash<auto> getModifiedParams(*date after, *date before, bool both = False) {
+        if (both && exists after && !exists before) {
+            # a range must not end before its start, which can be in the future
+            before = max(now_us(), after + 1ms);
+        } else if (both && exists before && !exists after) {
+            after = 1970-01-01Z;
+        }
+        hash<auto> params;
+        if (exists after) {
+            params.modifiedAfter = formatDateTime(after);
+        }
+        if (exists before) {
+            params.modifiedBefore = formatDateTime(before);
+        }
+        return params;
     }
 
     #! Makes a REST request with retry and rate limit handling

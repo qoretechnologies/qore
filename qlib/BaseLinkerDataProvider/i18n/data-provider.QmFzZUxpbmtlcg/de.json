@@ -3455,6 +3455,30 @@
           "source": "Fires when a new order is created in BaseLinker. (Polled from `getJournalList` `log_type` 1.)",
           "message": "Wird ausgelöst, wenn eine neue Bestellung in BaseLinker erstellt wird. (Abgefragt von `getJournalList` `log_type` 1.)"
         },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItY3JlYXRlZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Abfrageintervall"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItY3JlYXRlZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "Abfrageintervall in Sekunden"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItY3JlYXRlZA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120). BaseLinker keeps its journal for only 3 days, so the interval must be well below that, and it accepts at most 100 requests a minute.",
+          "message": "Das Abfrageintervall in Sekunden (mindestens 30, Standard 120). BaseLinker bewahrt sein Journal nur 3 Tage auf, daher muss das Intervall deutlich kürzer sein, und nimmt höchstens 100 Anfragen pro Minute an."
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItY3JlYXRlZA.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Seit"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItY3JlYXRlZA.option.c2luY2U.short_desc": {
+          "source": "Only report journal entries from this date/time on",
+          "message": "Nur Journaleinträge ab diesem Datum/dieser Uhrzeit melden"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItY3JlYXRlZA.option.c2luY2U.desc": {
+          "source": "Report only journal entries from this date/time on. If not provided, the trigger starts from now and does not report older entries. BaseLinker keeps journal entries for only 3 days; with an earlier date, the trigger starts with the oldest entry that is still there.",
+          "message": "Nur Journaleinträge ab diesem Datum/dieser Uhrzeit melden. Ohne Angabe beginnt der Trigger ab jetzt und meldet keine älteren Einträge. BaseLinker bewahrt Journaleinträge nur 3 Tage auf; bei einem früheren Datum beginnt der Trigger mit dem ältesten noch vorhandenen Eintrag."
+        },
         "app.QmFzZUxpbmtlcg.action.b3JkZXItZG93bmxvYWRlZA.display_name": {
           "source": "Order downloaded",
           "message": "Bestellung heruntergeladen"
@@ -3466,6 +3490,30 @@
         "app.QmFzZUxpbmtlcg.action.b3JkZXItZG93bmxvYWRlZA.desc": {
           "source": "Fires when an order is downloaded from a connected shop. (Polled from `getJournalList` `log_type` 2.)",
           "message": "Wird ausgelöst, wenn eine Bestellung von einem verknüpften Shop heruntergeladen wird. (Abgefragt von `getJournalList` `log_type` 2.)"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItZG93bmxvYWRlZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Abfrageintervall"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItZG93bmxvYWRlZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "Abfrageintervall in Sekunden"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItZG93bmxvYWRlZA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120). BaseLinker keeps its journal for only 3 days, so the interval must be well below that, and it accepts at most 100 requests a minute.",
+          "message": "Das Abfrageintervall in Sekunden (mindestens 30, Standard 120). BaseLinker bewahrt sein Journal nur 3 Tage auf, daher muss das Intervall deutlich kürzer sein, und nimmt höchstens 100 Anfragen pro Minute an."
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItZG93bmxvYWRlZA.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Seit"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItZG93bmxvYWRlZA.option.c2luY2U.short_desc": {
+          "source": "Only report journal entries from this date/time on",
+          "message": "Nur Journaleinträge ab diesem Datum/dieser Uhrzeit melden"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItZG93bmxvYWRlZA.option.c2luY2U.desc": {
+          "source": "Report only journal entries from this date/time on. If not provided, the trigger starts from now and does not report older entries. BaseLinker keeps journal entries for only 3 days; with an earlier date, the trigger starts with the oldest entry that is still there.",
+          "message": "Nur Journaleinträge ab diesem Datum/dieser Uhrzeit melden. Ohne Angabe beginnt der Trigger ab jetzt und meldet keine älteren Einträge. BaseLinker bewahrt Journaleinträge nur 3 Tage auf; bei einem früheren Datum beginnt der Trigger mit dem ältesten noch vorhandenen Eintrag."
         },
         "app.QmFzZUxpbmtlcg.action.b3JkZXItcGFpZA.display_name": {
           "source": "Order paid",
@@ -3479,6 +3527,30 @@
           "source": "Fires when an order is marked paid. (Polled from `getJournalList` `log_type` 3.)",
           "message": "Wird ausgelöst, wenn eine Bestellung als bezahlt markiert wird. (Abgefragt von `getJournalList` `log_type` 3.)"
         },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcGFpZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Abfrageintervall"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcGFpZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "Abfrageintervall in Sekunden"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcGFpZA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120). BaseLinker keeps its journal for only 3 days, so the interval must be well below that, and it accepts at most 100 requests a minute.",
+          "message": "Das Abfrageintervall in Sekunden (mindestens 30, Standard 120). BaseLinker bewahrt sein Journal nur 3 Tage auf, daher muss das Intervall deutlich kürzer sein, und nimmt höchstens 100 Anfragen pro Minute an."
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcGFpZA.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Seit"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcGFpZA.option.c2luY2U.short_desc": {
+          "source": "Only report journal entries from this date/time on",
+          "message": "Nur Journaleinträge ab diesem Datum/dieser Uhrzeit melden"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcGFpZA.option.c2luY2U.desc": {
+          "source": "Report only journal entries from this date/time on. If not provided, the trigger starts from now and does not report older entries. BaseLinker keeps journal entries for only 3 days; with an earlier date, the trigger starts with the oldest entry that is still there.",
+          "message": "Nur Journaleinträge ab diesem Datum/dieser Uhrzeit melden. Ohne Angabe beginnt der Trigger ab jetzt und meldet keine älteren Einträge. BaseLinker bewahrt Journaleinträge nur 3 Tage auf; bei einem früheren Datum beginnt der Trigger mit dem ältesten noch vorhandenen Eintrag."
+        },
         "app.QmFzZUxpbmtlcg.action.b3JkZXItcmVtb3ZlZA.display_name": {
           "source": "Order removed",
           "message": "Bestellung entfernt"
@@ -3490,6 +3562,30 @@
         "app.QmFzZUxpbmtlcg.action.b3JkZXItcmVtb3ZlZA.desc": {
           "source": "Fires when an order is removed. (Polled from `getJournalList` `log_type` 4.)",
           "message": "Wird ausgelöst, wenn eine Bestellung entfernt wird. (Abgefragt von `getJournalList` `log_type` 4.)"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcmVtb3ZlZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Abfrageintervall"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcmVtb3ZlZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "Abfrageintervall in Sekunden"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcmVtb3ZlZA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120). BaseLinker keeps its journal for only 3 days, so the interval must be well below that, and it accepts at most 100 requests a minute.",
+          "message": "Das Abfrageintervall in Sekunden (mindestens 30, Standard 120). BaseLinker bewahrt sein Journal nur 3 Tage auf, daher muss das Intervall deutlich kürzer sein, und nimmt höchstens 100 Anfragen pro Minute an."
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcmVtb3ZlZA.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Seit"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcmVtb3ZlZA.option.c2luY2U.short_desc": {
+          "source": "Only report journal entries from this date/time on",
+          "message": "Nur Journaleinträge ab diesem Datum/dieser Uhrzeit melden"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcmVtb3ZlZA.option.c2luY2U.desc": {
+          "source": "Report only journal entries from this date/time on. If not provided, the trigger starts from now and does not report older entries. BaseLinker keeps journal entries for only 3 days; with an earlier date, the trigger starts with the oldest entry that is still there.",
+          "message": "Nur Journaleinträge ab diesem Datum/dieser Uhrzeit melden. Ohne Angabe beginnt der Trigger ab jetzt und meldet keine älteren Einträge. BaseLinker bewahrt Journaleinträge nur 3 Tage auf; bei einem früheren Datum beginnt der Trigger mit dem ältesten noch vorhandenen Eintrag."
         },
         "app.QmFzZUxpbmtlcg.action.b3JkZXJzLW1lcmdlZA.display_name": {
           "source": "Orders merged",
@@ -3503,6 +3599,30 @@
           "source": "Fires when two or more orders are merged. (Polled from `getJournalList` `log_type` 5.)",
           "message": "Wird ausgelöst, wenn zwei oder mehr Bestellungen zusammengeführt werden. (Abgefragt von `getJournalList` `log_type` 5.)"
         },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXJzLW1lcmdlZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Abfrageintervall"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXJzLW1lcmdlZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "Abfrageintervall in Sekunden"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXJzLW1lcmdlZA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120). BaseLinker keeps its journal for only 3 days, so the interval must be well below that, and it accepts at most 100 requests a minute.",
+          "message": "Das Abfrageintervall in Sekunden (mindestens 30, Standard 120). BaseLinker bewahrt sein Journal nur 3 Tage auf, daher muss das Intervall deutlich kürzer sein, und nimmt höchstens 100 Anfragen pro Minute an."
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXJzLW1lcmdlZA.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Seit"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXJzLW1lcmdlZA.option.c2luY2U.short_desc": {
+          "source": "Only report journal entries from this date/time on",
+          "message": "Nur Journaleinträge ab diesem Datum/dieser Uhrzeit melden"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXJzLW1lcmdlZA.option.c2luY2U.desc": {
+          "source": "Report only journal entries from this date/time on. If not provided, the trigger starts from now and does not report older entries. BaseLinker keeps journal entries for only 3 days; with an earlier date, the trigger starts with the oldest entry that is still there.",
+          "message": "Nur Journaleinträge ab diesem Datum/dieser Uhrzeit melden. Ohne Angabe beginnt der Trigger ab jetzt und meldet keine älteren Einträge. BaseLinker bewahrt Journaleinträge nur 3 Tage auf; bei einem früheren Datum beginnt der Trigger mit dem ältesten noch vorhandenen Eintrag."
+        },
         "app.QmFzZUxpbmtlcg.action.b3JkZXItc3BsaXQ.display_name": {
           "source": "Order split",
           "message": "Bestellung aufgeteilt"
@@ -3514,6 +3634,30 @@
         "app.QmFzZUxpbmtlcg.action.b3JkZXItc3BsaXQ.desc": {
           "source": "Fires when an order is split. (Polled from `getJournalList` `log_type` 6.)",
           "message": "Wird ausgelöst, wenn eine Bestellung aufgeteilt wird. (Abgefragt von `getJournalList` `log_type` 6.)"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItc3BsaXQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Abfrageintervall"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItc3BsaXQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "Abfrageintervall in Sekunden"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItc3BsaXQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120). BaseLinker keeps its journal for only 3 days, so the interval must be well below that, and it accepts at most 100 requests a minute.",
+          "message": "Das Abfrageintervall in Sekunden (mindestens 30, Standard 120). BaseLinker bewahrt sein Journal nur 3 Tage auf, daher muss das Intervall deutlich kürzer sein, und nimmt höchstens 100 Anfragen pro Minute an."
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItc3BsaXQ.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Seit"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItc3BsaXQ.option.c2luY2U.short_desc": {
+          "source": "Only report journal entries from this date/time on",
+          "message": "Nur Journaleinträge ab diesem Datum/dieser Uhrzeit melden"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItc3BsaXQ.option.c2luY2U.desc": {
+          "source": "Report only journal entries from this date/time on. If not provided, the trigger starts from now and does not report older entries. BaseLinker keeps journal entries for only 3 days; with an earlier date, the trigger starts with the oldest entry that is still there.",
+          "message": "Nur Journaleinträge ab diesem Datum/dieser Uhrzeit melden. Ohne Angabe beginnt der Trigger ab jetzt und meldet keine älteren Einträge. BaseLinker bewahrt Journaleinträge nur 3 Tage auf; bei einem früheren Datum beginnt der Trigger mit dem ältesten noch vorhandenen Eintrag."
         },
         "app.QmFzZUxpbmtlcg.action.aW52b2ljZS1pc3N1ZWQ.display_name": {
           "source": "Invoice issued",
@@ -3527,6 +3671,30 @@
           "source": "Fires when an invoice is issued. (Polled from `getJournalList` `log_type` 7.)",
           "message": "Wird ausgelöst, wenn eine Rechnung ausgestellt wird. (Abgefragt von `getJournalList` `log_type` 7.)"
         },
+        "app.QmFzZUxpbmtlcg.action.aW52b2ljZS1pc3N1ZWQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Abfrageintervall"
+        },
+        "app.QmFzZUxpbmtlcg.action.aW52b2ljZS1pc3N1ZWQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "Abfrageintervall in Sekunden"
+        },
+        "app.QmFzZUxpbmtlcg.action.aW52b2ljZS1pc3N1ZWQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120). BaseLinker keeps its journal for only 3 days, so the interval must be well below that, and it accepts at most 100 requests a minute.",
+          "message": "Das Abfrageintervall in Sekunden (mindestens 30, Standard 120). BaseLinker bewahrt sein Journal nur 3 Tage auf, daher muss das Intervall deutlich kürzer sein, und nimmt höchstens 100 Anfragen pro Minute an."
+        },
+        "app.QmFzZUxpbmtlcg.action.aW52b2ljZS1pc3N1ZWQ.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Seit"
+        },
+        "app.QmFzZUxpbmtlcg.action.aW52b2ljZS1pc3N1ZWQ.option.c2luY2U.short_desc": {
+          "source": "Only report journal entries from this date/time on",
+          "message": "Nur Journaleinträge ab diesem Datum/dieser Uhrzeit melden"
+        },
+        "app.QmFzZUxpbmtlcg.action.aW52b2ljZS1pc3N1ZWQ.option.c2luY2U.desc": {
+          "source": "Report only journal entries from this date/time on. If not provided, the trigger starts from now and does not report older entries. BaseLinker keeps journal entries for only 3 days; with an earlier date, the trigger starts with the oldest entry that is still there.",
+          "message": "Nur Journaleinträge ab diesem Datum/dieser Uhrzeit melden. Ohne Angabe beginnt der Trigger ab jetzt und meldet keine älteren Einträge. BaseLinker bewahrt Journaleinträge nur 3 Tage auf; bei einem früheren Datum beginnt der Trigger mit dem ältesten noch vorhandenen Eintrag."
+        },
         "app.QmFzZUxpbmtlcg.action.cmVjZWlwdC1pc3N1ZWQ.display_name": {
           "source": "Receipt issued",
           "message": "Beleg ausgestellt"
@@ -3538,6 +3706,30 @@
         "app.QmFzZUxpbmtlcg.action.cmVjZWlwdC1pc3N1ZWQ.desc": {
           "source": "Fires when a receipt is issued. (Polled from `getJournalList` `log_type` 8.)",
           "message": "Wird ausgelöst, wenn ein Beleg ausgestellt wird. (Abgefragt über `getJournalList` `log_type` 8.)"
+        },
+        "app.QmFzZUxpbmtlcg.action.cmVjZWlwdC1pc3N1ZWQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Abfrageintervall"
+        },
+        "app.QmFzZUxpbmtlcg.action.cmVjZWlwdC1pc3N1ZWQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "Abfrageintervall in Sekunden"
+        },
+        "app.QmFzZUxpbmtlcg.action.cmVjZWlwdC1pc3N1ZWQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120). BaseLinker keeps its journal for only 3 days, so the interval must be well below that, and it accepts at most 100 requests a minute.",
+          "message": "Das Abfrageintervall in Sekunden (mindestens 30, Standard 120). BaseLinker bewahrt sein Journal nur 3 Tage auf, daher muss das Intervall deutlich kürzer sein, und nimmt höchstens 100 Anfragen pro Minute an."
+        },
+        "app.QmFzZUxpbmtlcg.action.cmVjZWlwdC1pc3N1ZWQ.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Seit"
+        },
+        "app.QmFzZUxpbmtlcg.action.cmVjZWlwdC1pc3N1ZWQ.option.c2luY2U.short_desc": {
+          "source": "Only report journal entries from this date/time on",
+          "message": "Nur Journaleinträge ab diesem Datum/dieser Uhrzeit melden"
+        },
+        "app.QmFzZUxpbmtlcg.action.cmVjZWlwdC1pc3N1ZWQ.option.c2luY2U.desc": {
+          "source": "Report only journal entries from this date/time on. If not provided, the trigger starts from now and does not report older entries. BaseLinker keeps journal entries for only 3 days; with an earlier date, the trigger starts with the oldest entry that is still there.",
+          "message": "Nur Journaleinträge ab diesem Datum/dieser Uhrzeit melden. Ohne Angabe beginnt der Trigger ab jetzt und meldet keine älteren Einträge. BaseLinker bewahrt Journaleinträge nur 3 Tage auf; bei einem früheren Datum beginnt der Trigger mit dem ältesten noch vorhandenen Eintrag."
         },
         "app.QmFzZUxpbmtlcg.action.cGFja2FnZS1jcmVhdGVk.display_name": {
           "source": "Package created",
@@ -3551,6 +3743,30 @@
           "source": "Fires when a courier package is created. (Polled from `getJournalList` `log_type` 9.)",
           "message": "Wird ausgelöst, wenn ein Kurierpaket erstellt wird. (Abgefragt über `getJournalList` `log_type` 9.)"
         },
+        "app.QmFzZUxpbmtlcg.action.cGFja2FnZS1jcmVhdGVk.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Abfrageintervall"
+        },
+        "app.QmFzZUxpbmtlcg.action.cGFja2FnZS1jcmVhdGVk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "Abfrageintervall in Sekunden"
+        },
+        "app.QmFzZUxpbmtlcg.action.cGFja2FnZS1jcmVhdGVk.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120). BaseLinker keeps its journal for only 3 days, so the interval must be well below that, and it accepts at most 100 requests a minute.",
+          "message": "Das Abfrageintervall in Sekunden (mindestens 30, Standard 120). BaseLinker bewahrt sein Journal nur 3 Tage auf, daher muss das Intervall deutlich kürzer sein, und nimmt höchstens 100 Anfragen pro Minute an."
+        },
+        "app.QmFzZUxpbmtlcg.action.cGFja2FnZS1jcmVhdGVk.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Seit"
+        },
+        "app.QmFzZUxpbmtlcg.action.cGFja2FnZS1jcmVhdGVk.option.c2luY2U.short_desc": {
+          "source": "Only report journal entries from this date/time on",
+          "message": "Nur Journaleinträge ab diesem Datum/dieser Uhrzeit melden"
+        },
+        "app.QmFzZUxpbmtlcg.action.cGFja2FnZS1jcmVhdGVk.option.c2luY2U.desc": {
+          "source": "Report only journal entries from this date/time on. If not provided, the trigger starts from now and does not report older entries. BaseLinker keeps journal entries for only 3 days; with an earlier date, the trigger starts with the oldest entry that is still there.",
+          "message": "Nur Journaleinträge ab diesem Datum/dieser Uhrzeit melden. Ohne Angabe beginnt der Trigger ab jetzt und meldet keine älteren Einträge. BaseLinker bewahrt Journaleinträge nur 3 Tage auf; bei einem früheren Datum beginnt der Trigger mit dem ältesten noch vorhandenen Eintrag."
+        },
         "app.QmFzZUxpbmtlcg.action.cGFja2FnZS1kZWxldGVk.display_name": {
           "source": "Package deleted",
           "message": "Paket gelöscht"
@@ -3562,6 +3778,30 @@
         "app.QmFzZUxpbmtlcg.action.cGFja2FnZS1kZWxldGVk.desc": {
           "source": "Fires when a courier package is deleted. (Polled from `getJournalList` `log_type` 10.)",
           "message": "Wird ausgelöst, wenn ein Kurierpaket gelöscht wird. (Abgefragt über `getJournalList` `log_type` 10.)"
+        },
+        "app.QmFzZUxpbmtlcg.action.cGFja2FnZS1kZWxldGVk.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Abfrageintervall"
+        },
+        "app.QmFzZUxpbmtlcg.action.cGFja2FnZS1kZWxldGVk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "Abfrageintervall in Sekunden"
+        },
+        "app.QmFzZUxpbmtlcg.action.cGFja2FnZS1kZWxldGVk.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120). BaseLinker keeps its journal for only 3 days, so the interval must be well below that, and it accepts at most 100 requests a minute.",
+          "message": "Das Abfrageintervall in Sekunden (mindestens 30, Standard 120). BaseLinker bewahrt sein Journal nur 3 Tage auf, daher muss das Intervall deutlich kürzer sein, und nimmt höchstens 100 Anfragen pro Minute an."
+        },
+        "app.QmFzZUxpbmtlcg.action.cGFja2FnZS1kZWxldGVk.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Seit"
+        },
+        "app.QmFzZUxpbmtlcg.action.cGFja2FnZS1kZWxldGVk.option.c2luY2U.short_desc": {
+          "source": "Only report journal entries from this date/time on",
+          "message": "Nur Journaleinträge ab diesem Datum/dieser Uhrzeit melden"
+        },
+        "app.QmFzZUxpbmtlcg.action.cGFja2FnZS1kZWxldGVk.option.c2luY2U.desc": {
+          "source": "Report only journal entries from this date/time on. If not provided, the trigger starts from now and does not report older entries. BaseLinker keeps journal entries for only 3 days; with an earlier date, the trigger starts with the oldest entry that is still there.",
+          "message": "Nur Journaleinträge ab diesem Datum/dieser Uhrzeit melden. Ohne Angabe beginnt der Trigger ab jetzt und meldet keine älteren Einträge. BaseLinker bewahrt Journaleinträge nur 3 Tage auf; bei einem früheren Datum beginnt der Trigger mit dem ältesten noch vorhandenen Eintrag."
         },
         "app.QmFzZUxpbmtlcg.action.ZGVsaXZlcnktZGF0YS1lZGl0ZWQ.display_name": {
           "source": "Delivery data edited",
@@ -3575,6 +3815,30 @@
           "source": "Fires when delivery data on an order is edited. (Polled from `getJournalList` `log_type` 11.)",
           "message": "Wird ausgelöst, wenn Lieferdaten zu einer Bestellung bearbeitet werden. (Abgefragt von `getJournalList` `log_type` 11.)"
         },
+        "app.QmFzZUxpbmtlcg.action.ZGVsaXZlcnktZGF0YS1lZGl0ZWQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Abfrageintervall"
+        },
+        "app.QmFzZUxpbmtlcg.action.ZGVsaXZlcnktZGF0YS1lZGl0ZWQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "Abfrageintervall in Sekunden"
+        },
+        "app.QmFzZUxpbmtlcg.action.ZGVsaXZlcnktZGF0YS1lZGl0ZWQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120). BaseLinker keeps its journal for only 3 days, so the interval must be well below that, and it accepts at most 100 requests a minute.",
+          "message": "Das Abfrageintervall in Sekunden (mindestens 30, Standard 120). BaseLinker bewahrt sein Journal nur 3 Tage auf, daher muss das Intervall deutlich kürzer sein, und nimmt höchstens 100 Anfragen pro Minute an."
+        },
+        "app.QmFzZUxpbmtlcg.action.ZGVsaXZlcnktZGF0YS1lZGl0ZWQ.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Seit"
+        },
+        "app.QmFzZUxpbmtlcg.action.ZGVsaXZlcnktZGF0YS1lZGl0ZWQ.option.c2luY2U.short_desc": {
+          "source": "Only report journal entries from this date/time on",
+          "message": "Nur Journaleinträge ab diesem Datum/dieser Uhrzeit melden"
+        },
+        "app.QmFzZUxpbmtlcg.action.ZGVsaXZlcnktZGF0YS1lZGl0ZWQ.option.c2luY2U.desc": {
+          "source": "Report only journal entries from this date/time on. If not provided, the trigger starts from now and does not report older entries. BaseLinker keeps journal entries for only 3 days; with an earlier date, the trigger starts with the oldest entry that is still there.",
+          "message": "Nur Journaleinträge ab diesem Datum/dieser Uhrzeit melden. Ohne Angabe beginnt der Trigger ab jetzt und meldet keine älteren Einträge. BaseLinker bewahrt Journaleinträge nur 3 Tage auf; bei einem früheren Datum beginnt der Trigger mit dem ältesten noch vorhandenen Eintrag."
+        },
         "app.QmFzZUxpbmtlcg.action.b3JkZXItcHJvZHVjdC1hZGRlZA.display_name": {
           "source": "Order product added",
           "message": "Bestellprodukt hinzugefügt"
@@ -3586,6 +3850,30 @@
         "app.QmFzZUxpbmtlcg.action.b3JkZXItcHJvZHVjdC1hZGRlZA.desc": {
           "source": "Fires when a product is added to an order. (Polled from `getJournalList` `log_type` 12.)",
           "message": "Wird ausgelöst, wenn ein Produkt zu einer Bestellung hinzugefügt wird. (Abgefragt von `getJournalList` `log_type` 12.)"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcHJvZHVjdC1hZGRlZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Abfrageintervall"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcHJvZHVjdC1hZGRlZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "Abfrageintervall in Sekunden"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcHJvZHVjdC1hZGRlZA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120). BaseLinker keeps its journal for only 3 days, so the interval must be well below that, and it accepts at most 100 requests a minute.",
+          "message": "Das Abfrageintervall in Sekunden (mindestens 30, Standard 120). BaseLinker bewahrt sein Journal nur 3 Tage auf, daher muss das Intervall deutlich kürzer sein, und nimmt höchstens 100 Anfragen pro Minute an."
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcHJvZHVjdC1hZGRlZA.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Seit"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcHJvZHVjdC1hZGRlZA.option.c2luY2U.short_desc": {
+          "source": "Only report journal entries from this date/time on",
+          "message": "Nur Journaleinträge ab diesem Datum/dieser Uhrzeit melden"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcHJvZHVjdC1hZGRlZA.option.c2luY2U.desc": {
+          "source": "Report only journal entries from this date/time on. If not provided, the trigger starts from now and does not report older entries. BaseLinker keeps journal entries for only 3 days; with an earlier date, the trigger starts with the oldest entry that is still there.",
+          "message": "Nur Journaleinträge ab diesem Datum/dieser Uhrzeit melden. Ohne Angabe beginnt der Trigger ab jetzt und meldet keine älteren Einträge. BaseLinker bewahrt Journaleinträge nur 3 Tage auf; bei einem früheren Datum beginnt der Trigger mit dem ältesten noch vorhandenen Eintrag."
         },
         "app.QmFzZUxpbmtlcg.action.b3JkZXItcHJvZHVjdC1lZGl0ZWQ.display_name": {
           "source": "Order product edited",
@@ -3599,6 +3887,30 @@
           "source": "Fires when a product line on an order is edited. (Polled from `getJournalList` `log_type` 13.)",
           "message": "Wird ausgelöst, wenn eine Produktposition in einer Bestellung bearbeitet wird. (Abgefragt von `getJournalList` `log_type` 13.)"
         },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcHJvZHVjdC1lZGl0ZWQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Abfrageintervall"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcHJvZHVjdC1lZGl0ZWQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "Abfrageintervall in Sekunden"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcHJvZHVjdC1lZGl0ZWQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120). BaseLinker keeps its journal for only 3 days, so the interval must be well below that, and it accepts at most 100 requests a minute.",
+          "message": "Das Abfrageintervall in Sekunden (mindestens 30, Standard 120). BaseLinker bewahrt sein Journal nur 3 Tage auf, daher muss das Intervall deutlich kürzer sein, und nimmt höchstens 100 Anfragen pro Minute an."
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcHJvZHVjdC1lZGl0ZWQ.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Seit"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcHJvZHVjdC1lZGl0ZWQ.option.c2luY2U.short_desc": {
+          "source": "Only report journal entries from this date/time on",
+          "message": "Nur Journaleinträge ab diesem Datum/dieser Uhrzeit melden"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcHJvZHVjdC1lZGl0ZWQ.option.c2luY2U.desc": {
+          "source": "Report only journal entries from this date/time on. If not provided, the trigger starts from now and does not report older entries. BaseLinker keeps journal entries for only 3 days; with an earlier date, the trigger starts with the oldest entry that is still there.",
+          "message": "Nur Journaleinträge ab diesem Datum/dieser Uhrzeit melden. Ohne Angabe beginnt der Trigger ab jetzt und meldet keine älteren Einträge. BaseLinker bewahrt Journaleinträge nur 3 Tage auf; bei einem früheren Datum beginnt der Trigger mit dem ältesten noch vorhandenen Eintrag."
+        },
         "app.QmFzZUxpbmtlcg.action.b3JkZXItcHJvZHVjdC1yZW1vdmVk.display_name": {
           "source": "Order product removed",
           "message": "Bestellprodukt entfernt"
@@ -3610,6 +3922,30 @@
         "app.QmFzZUxpbmtlcg.action.b3JkZXItcHJvZHVjdC1yZW1vdmVk.desc": {
           "source": "Fires when a product line is removed from an order. (Polled from `getJournalList` `log_type` 14.)",
           "message": "Wird ausgelöst, wenn eine Produktposition aus einer Bestellung entfernt wird. (Abgefragt von `getJournalList` `log_type` 14.)"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcHJvZHVjdC1yZW1vdmVk.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Abfrageintervall"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcHJvZHVjdC1yZW1vdmVk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "Abfrageintervall in Sekunden"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcHJvZHVjdC1yZW1vdmVk.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120). BaseLinker keeps its journal for only 3 days, so the interval must be well below that, and it accepts at most 100 requests a minute.",
+          "message": "Das Abfrageintervall in Sekunden (mindestens 30, Standard 120). BaseLinker bewahrt sein Journal nur 3 Tage auf, daher muss das Intervall deutlich kürzer sein, und nimmt höchstens 100 Anfragen pro Minute an."
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcHJvZHVjdC1yZW1vdmVk.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Seit"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcHJvZHVjdC1yZW1vdmVk.option.c2luY2U.short_desc": {
+          "source": "Only report journal entries from this date/time on",
+          "message": "Nur Journaleinträge ab diesem Datum/dieser Uhrzeit melden"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItcHJvZHVjdC1yZW1vdmVk.option.c2luY2U.desc": {
+          "source": "Report only journal entries from this date/time on. If not provided, the trigger starts from now and does not report older entries. BaseLinker keeps journal entries for only 3 days; with an earlier date, the trigger starts with the oldest entry that is still there.",
+          "message": "Nur Journaleinträge ab diesem Datum/dieser Uhrzeit melden. Ohne Angabe beginnt der Trigger ab jetzt und meldet keine älteren Einträge. BaseLinker bewahrt Journaleinträge nur 3 Tage auf; bei einem früheren Datum beginnt der Trigger mit dem ältesten noch vorhandenen Eintrag."
         },
         "app.QmFzZUxpbmtlcg.action.YmxhY2tsaXN0LWFkZGVk.display_name": {
           "source": "Blacklist entry added",
@@ -3623,6 +3959,30 @@
           "source": "Fires when a buyer is added to the blacklist. (Polled from `getJournalList` `log_type` 15.)",
           "message": "Wird ausgelöst, wenn ein Käufer zur Blacklist hinzugefügt wird. (Abgefragt von `getJournalList` `log_type` 15.)"
         },
+        "app.QmFzZUxpbmtlcg.action.YmxhY2tsaXN0LWFkZGVk.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Abfrageintervall"
+        },
+        "app.QmFzZUxpbmtlcg.action.YmxhY2tsaXN0LWFkZGVk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "Abfrageintervall in Sekunden"
+        },
+        "app.QmFzZUxpbmtlcg.action.YmxhY2tsaXN0LWFkZGVk.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120). BaseLinker keeps its journal for only 3 days, so the interval must be well below that, and it accepts at most 100 requests a minute.",
+          "message": "Das Abfrageintervall in Sekunden (mindestens 30, Standard 120). BaseLinker bewahrt sein Journal nur 3 Tage auf, daher muss das Intervall deutlich kürzer sein, und nimmt höchstens 100 Anfragen pro Minute an."
+        },
+        "app.QmFzZUxpbmtlcg.action.YmxhY2tsaXN0LWFkZGVk.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Seit"
+        },
+        "app.QmFzZUxpbmtlcg.action.YmxhY2tsaXN0LWFkZGVk.option.c2luY2U.short_desc": {
+          "source": "Only report journal entries from this date/time on",
+          "message": "Nur Journaleinträge ab diesem Datum/dieser Uhrzeit melden"
+        },
+        "app.QmFzZUxpbmtlcg.action.YmxhY2tsaXN0LWFkZGVk.option.c2luY2U.desc": {
+          "source": "Report only journal entries from this date/time on. If not provided, the trigger starts from now and does not report older entries. BaseLinker keeps journal entries for only 3 days; with an earlier date, the trigger starts with the oldest entry that is still there.",
+          "message": "Nur Journaleinträge ab diesem Datum/dieser Uhrzeit melden. Ohne Angabe beginnt der Trigger ab jetzt und meldet keine älteren Einträge. BaseLinker bewahrt Journaleinträge nur 3 Tage auf; bei einem früheren Datum beginnt der Trigger mit dem ältesten noch vorhandenen Eintrag."
+        },
         "app.QmFzZUxpbmtlcg.action.b3JkZXItZGF0YS1lZGl0ZWQ.display_name": {
           "source": "Order data edited",
           "message": "Bestelldaten bearbeitet"
@@ -3634,6 +3994,30 @@
         "app.QmFzZUxpbmtlcg.action.b3JkZXItZGF0YS1lZGl0ZWQ.desc": {
           "source": "Fires when general order data is edited. (Polled from `getJournalList` `log_type` 16.)",
           "message": "Wird ausgelöst, wenn allgemeine Bestelldaten bearbeitet werden. (Abgefragt von `getJournalList` `log_type` 16.)"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItZGF0YS1lZGl0ZWQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Abfrageintervall"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItZGF0YS1lZGl0ZWQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "Abfrageintervall in Sekunden"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItZGF0YS1lZGl0ZWQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120). BaseLinker keeps its journal for only 3 days, so the interval must be well below that, and it accepts at most 100 requests a minute.",
+          "message": "Das Abfrageintervall in Sekunden (mindestens 30, Standard 120). BaseLinker bewahrt sein Journal nur 3 Tage auf, daher muss das Intervall deutlich kürzer sein, und nimmt höchstens 100 Anfragen pro Minute an."
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItZGF0YS1lZGl0ZWQ.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Seit"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItZGF0YS1lZGl0ZWQ.option.c2luY2U.short_desc": {
+          "source": "Only report journal entries from this date/time on",
+          "message": "Nur Journaleinträge ab diesem Datum/dieser Uhrzeit melden"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItZGF0YS1lZGl0ZWQ.option.c2luY2U.desc": {
+          "source": "Report only journal entries from this date/time on. If not provided, the trigger starts from now and does not report older entries. BaseLinker keeps journal entries for only 3 days; with an earlier date, the trigger starts with the oldest entry that is still there.",
+          "message": "Nur Journaleinträge ab diesem Datum/dieser Uhrzeit melden. Ohne Angabe beginnt der Trigger ab jetzt und meldet keine älteren Einträge. BaseLinker bewahrt Journaleinträge nur 3 Tage auf; bei einem früheren Datum beginnt der Trigger mit dem ältesten noch vorhandenen Eintrag."
         },
         "app.QmFzZUxpbmtlcg.action.b3JkZXItY29waWVk.display_name": {
           "source": "Order copied",
@@ -3647,6 +4031,30 @@
           "source": "Fires when an order is copied. (Polled from `getJournalList` `log_type` 17.)",
           "message": "Wird ausgelöst, wenn eine Bestellung kopiert wird. (Abgefragt von `getJournalList` `log_type` 17.)"
         },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItY29waWVk.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Abfrageintervall"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItY29waWVk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "Abfrageintervall in Sekunden"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItY29waWVk.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120). BaseLinker keeps its journal for only 3 days, so the interval must be well below that, and it accepts at most 100 requests a minute.",
+          "message": "Das Abfrageintervall in Sekunden (mindestens 30, Standard 120). BaseLinker bewahrt sein Journal nur 3 Tage auf, daher muss das Intervall deutlich kürzer sein, und nimmt höchstens 100 Anfragen pro Minute an."
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItY29waWVk.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Seit"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItY29waWVk.option.c2luY2U.short_desc": {
+          "source": "Only report journal entries from this date/time on",
+          "message": "Nur Journaleinträge ab diesem Datum/dieser Uhrzeit melden"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItY29waWVk.option.c2luY2U.desc": {
+          "source": "Report only journal entries from this date/time on. If not provided, the trigger starts from now and does not report older entries. BaseLinker keeps journal entries for only 3 days; with an earlier date, the trigger starts with the oldest entry that is still there.",
+          "message": "Nur Journaleinträge ab diesem Datum/dieser Uhrzeit melden. Ohne Angabe beginnt der Trigger ab jetzt und meldet keine älteren Einträge. BaseLinker bewahrt Journaleinträge nur 3 Tage auf; bei einem früheren Datum beginnt der Trigger mit dem ältesten noch vorhandenen Eintrag."
+        },
         "app.QmFzZUxpbmtlcg.action.b3JkZXItc3RhdHVzLWNoYW5nZWQ.display_name": {
           "source": "Order status changed",
           "message": "Bestellstatus geändert"
@@ -3658,6 +4066,30 @@
         "app.QmFzZUxpbmtlcg.action.b3JkZXItc3RhdHVzLWNoYW5nZWQ.desc": {
           "source": "Fires when an order's status changes. (Polled from `getJournalList` `log_type` 18.)",
           "message": "Wird ausgelöst, wenn sich der Status einer Bestellung ändert. (Abgefragt von `getJournalList` `log_type` 18.)"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItc3RhdHVzLWNoYW5nZWQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Abfrageintervall"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItc3RhdHVzLWNoYW5nZWQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "Abfrageintervall in Sekunden"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItc3RhdHVzLWNoYW5nZWQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120). BaseLinker keeps its journal for only 3 days, so the interval must be well below that, and it accepts at most 100 requests a minute.",
+          "message": "Das Abfrageintervall in Sekunden (mindestens 30, Standard 120). BaseLinker bewahrt sein Journal nur 3 Tage auf, daher muss das Intervall deutlich kürzer sein, und nimmt höchstens 100 Anfragen pro Minute an."
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItc3RhdHVzLWNoYW5nZWQ.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Seit"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItc3RhdHVzLWNoYW5nZWQ.option.c2luY2U.short_desc": {
+          "source": "Only report journal entries from this date/time on",
+          "message": "Nur Journaleinträge ab diesem Datum/dieser Uhrzeit melden"
+        },
+        "app.QmFzZUxpbmtlcg.action.b3JkZXItc3RhdHVzLWNoYW5nZWQ.option.c2luY2U.desc": {
+          "source": "Report only journal entries from this date/time on. If not provided, the trigger starts from now and does not report older entries. BaseLinker keeps journal entries for only 3 days; with an earlier date, the trigger starts with the oldest entry that is still there.",
+          "message": "Nur Journaleinträge ab diesem Datum/dieser Uhrzeit melden. Ohne Angabe beginnt der Trigger ab jetzt und meldet keine älteren Einträge. BaseLinker bewahrt Journaleinträge nur 3 Tage auf; bei einem früheren Datum beginnt der Trigger mit dem ältesten noch vorhandenen Eintrag."
         },
         "app.QmFzZUxpbmtlcg.action.aW52b2ljZS1kZWxldGVk.display_name": {
           "source": "Invoice deleted",
@@ -3671,6 +4103,30 @@
           "source": "Fires when an invoice is deleted. (Polled from `getJournalList` `log_type` 19.)",
           "message": "Wird ausgelöst, wenn eine Rechnung gelöscht wird. (Abgefragt von `getJournalList` `log_type` 19.)"
         },
+        "app.QmFzZUxpbmtlcg.action.aW52b2ljZS1kZWxldGVk.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Abfrageintervall"
+        },
+        "app.QmFzZUxpbmtlcg.action.aW52b2ljZS1kZWxldGVk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "Abfrageintervall in Sekunden"
+        },
+        "app.QmFzZUxpbmtlcg.action.aW52b2ljZS1kZWxldGVk.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120). BaseLinker keeps its journal for only 3 days, so the interval must be well below that, and it accepts at most 100 requests a minute.",
+          "message": "Das Abfrageintervall in Sekunden (mindestens 30, Standard 120). BaseLinker bewahrt sein Journal nur 3 Tage auf, daher muss das Intervall deutlich kürzer sein, und nimmt höchstens 100 Anfragen pro Minute an."
+        },
+        "app.QmFzZUxpbmtlcg.action.aW52b2ljZS1kZWxldGVk.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Seit"
+        },
+        "app.QmFzZUxpbmtlcg.action.aW52b2ljZS1kZWxldGVk.option.c2luY2U.short_desc": {
+          "source": "Only report journal entries from this date/time on",
+          "message": "Nur Journaleinträge ab diesem Datum/dieser Uhrzeit melden"
+        },
+        "app.QmFzZUxpbmtlcg.action.aW52b2ljZS1kZWxldGVk.option.c2luY2U.desc": {
+          "source": "Report only journal entries from this date/time on. If not provided, the trigger starts from now and does not report older entries. BaseLinker keeps journal entries for only 3 days; with an earlier date, the trigger starts with the oldest entry that is still there.",
+          "message": "Nur Journaleinträge ab diesem Datum/dieser Uhrzeit melden. Ohne Angabe beginnt der Trigger ab jetzt und meldet keine älteren Einträge. BaseLinker bewahrt Journaleinträge nur 3 Tage auf; bei einem früheren Datum beginnt der Trigger mit dem ältesten noch vorhandenen Eintrag."
+        },
         "app.QmFzZUxpbmtlcg.action.cmVjZWlwdC1kZWxldGVk.display_name": {
           "source": "Receipt deleted",
           "message": "Beleg gelöscht"
@@ -3682,6 +4138,30 @@
         "app.QmFzZUxpbmtlcg.action.cmVjZWlwdC1kZWxldGVk.desc": {
           "source": "Fires when a receipt is deleted. (Polled from `getJournalList` `log_type` 20.)",
           "message": "Wird ausgelöst, wenn ein Beleg gelöscht wird. (Abgefragt über `getJournalList` `log_type` 20.)"
+        },
+        "app.QmFzZUxpbmtlcg.action.cmVjZWlwdC1kZWxldGVk.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Abfrageintervall"
+        },
+        "app.QmFzZUxpbmtlcg.action.cmVjZWlwdC1kZWxldGVk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "Abfrageintervall in Sekunden"
+        },
+        "app.QmFzZUxpbmtlcg.action.cmVjZWlwdC1kZWxldGVk.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120). BaseLinker keeps its journal for only 3 days, so the interval must be well below that, and it accepts at most 100 requests a minute.",
+          "message": "Das Abfrageintervall in Sekunden (mindestens 30, Standard 120). BaseLinker bewahrt sein Journal nur 3 Tage auf, daher muss das Intervall deutlich kürzer sein, und nimmt höchstens 100 Anfragen pro Minute an."
+        },
+        "app.QmFzZUxpbmtlcg.action.cmVjZWlwdC1kZWxldGVk.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Seit"
+        },
+        "app.QmFzZUxpbmtlcg.action.cmVjZWlwdC1kZWxldGVk.option.c2luY2U.short_desc": {
+          "source": "Only report journal entries from this date/time on",
+          "message": "Nur Journaleinträge ab diesem Datum/dieser Uhrzeit melden"
+        },
+        "app.QmFzZUxpbmtlcg.action.cmVjZWlwdC1kZWxldGVk.option.c2luY2U.desc": {
+          "source": "Report only journal entries from this date/time on. If not provided, the trigger starts from now and does not report older entries. BaseLinker keeps journal entries for only 3 days; with an earlier date, the trigger starts with the oldest entry that is still there.",
+          "message": "Nur Journaleinträge ab diesem Datum/dieser Uhrzeit melden. Ohne Angabe beginnt der Trigger ab jetzt und meldet keine älteren Einträge. BaseLinker bewahrt Journaleinträge nur 3 Tage auf; bei einem früheren Datum beginnt der Trigger mit dem ältesten noch vorhandenen Eintrag."
         },
         "app.QmFzZUxpbmtlcg.action.aW52b2ljZS1lZGl0ZWQ.display_name": {
           "source": "Invoice edited",
@@ -3695,6 +4175,30 @@
           "source": "Fires when an invoice is edited. (Polled from `getJournalList` `log_type` 21.)",
           "message": "Wird ausgelöst, wenn eine Rechnung bearbeitet wird. (Abgefragt von `getJournalList` `log_type` 21.)"
         },
+        "app.QmFzZUxpbmtlcg.action.aW52b2ljZS1lZGl0ZWQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Abfrageintervall"
+        },
+        "app.QmFzZUxpbmtlcg.action.aW52b2ljZS1lZGl0ZWQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "Abfrageintervall in Sekunden"
+        },
+        "app.QmFzZUxpbmtlcg.action.aW52b2ljZS1lZGl0ZWQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120). BaseLinker keeps its journal for only 3 days, so the interval must be well below that, and it accepts at most 100 requests a minute.",
+          "message": "Das Abfrageintervall in Sekunden (mindestens 30, Standard 120). BaseLinker bewahrt sein Journal nur 3 Tage auf, daher muss das Intervall deutlich kürzer sein, und nimmt höchstens 100 Anfragen pro Minute an."
+        },
+        "app.QmFzZUxpbmtlcg.action.aW52b2ljZS1lZGl0ZWQ.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Seit"
+        },
+        "app.QmFzZUxpbmtlcg.action.aW52b2ljZS1lZGl0ZWQ.option.c2luY2U.short_desc": {
+          "source": "Only report journal entries from this date/time on",
+          "message": "Nur Journaleinträge ab diesem Datum/dieser Uhrzeit melden"
+        },
+        "app.QmFzZUxpbmtlcg.action.aW52b2ljZS1lZGl0ZWQ.option.c2luY2U.desc": {
+          "source": "Report only journal entries from this date/time on. If not provided, the trigger starts from now and does not report older entries. BaseLinker keeps journal entries for only 3 days; with an earlier date, the trigger starts with the oldest entry that is still there.",
+          "message": "Nur Journaleinträge ab diesem Datum/dieser Uhrzeit melden. Ohne Angabe beginnt der Trigger ab jetzt und meldet keine älteren Einträge. BaseLinker bewahrt Journaleinträge nur 3 Tage auf; bei einem früheren Datum beginnt der Trigger mit dem ältesten noch vorhandenen Eintrag."
+        },
         "app.QmFzZUxpbmtlcg.action.cGFja2FnZS1zdGF0dXMtY2hhbmdlZA.display_name": {
           "source": "Package status changed",
           "message": "Paketstatus geändert"
@@ -3706,6 +4210,30 @@
         "app.QmFzZUxpbmtlcg.action.cGFja2FnZS1zdGF0dXMtY2hhbmdlZA.desc": {
           "source": "Fires when a courier package's status changes. (Polled from `getJournalList` `log_type` 22.)",
           "message": "Wird ausgelöst, wenn sich der Status eines Kurierpakets ändert. (Abgefragt über `getJournalList` `log_type` 22.)"
+        },
+        "app.QmFzZUxpbmtlcg.action.cGFja2FnZS1zdGF0dXMtY2hhbmdlZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Abfrageintervall"
+        },
+        "app.QmFzZUxpbmtlcg.action.cGFja2FnZS1zdGF0dXMtY2hhbmdlZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Polling interval in seconds",
+          "message": "Abfrageintervall in Sekunden"
+        },
+        "app.QmFzZUxpbmtlcg.action.cGFja2FnZS1zdGF0dXMtY2hhbmdlZA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The polling interval in seconds (minimum 30, default 120). BaseLinker keeps its journal for only 3 days, so the interval must be well below that, and it accepts at most 100 requests a minute.",
+          "message": "Das Abfrageintervall in Sekunden (mindestens 30, Standard 120). BaseLinker bewahrt sein Journal nur 3 Tage auf, daher muss das Intervall deutlich kürzer sein, und nimmt höchstens 100 Anfragen pro Minute an."
+        },
+        "app.QmFzZUxpbmtlcg.action.cGFja2FnZS1zdGF0dXMtY2hhbmdlZA.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Seit"
+        },
+        "app.QmFzZUxpbmtlcg.action.cGFja2FnZS1zdGF0dXMtY2hhbmdlZA.option.c2luY2U.short_desc": {
+          "source": "Only report journal entries from this date/time on",
+          "message": "Nur Journaleinträge ab diesem Datum/dieser Uhrzeit melden"
+        },
+        "app.QmFzZUxpbmtlcg.action.cGFja2FnZS1zdGF0dXMtY2hhbmdlZA.option.c2luY2U.desc": {
+          "source": "Report only journal entries from this date/time on. If not provided, the trigger starts from now and does not report older entries. BaseLinker keeps journal entries for only 3 days; with an earlier date, the trigger starts with the oldest entry that is still there.",
+          "message": "Nur Journaleinträge ab diesem Datum/dieser Uhrzeit melden. Ohne Angabe beginnt der Trigger ab jetzt und meldet keine älteren Einträge. BaseLinker bewahrt Journaleinträge nur 3 Tage auf; bei einem früheren Datum beginnt der Trigger mit dem ältesten noch vorhandenen Eintrag."
         }
       }
     }

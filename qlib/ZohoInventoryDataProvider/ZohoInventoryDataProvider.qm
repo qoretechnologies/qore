@@ -30,7 +30,7 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.67
+%requires(reexport) DataProvider >= 3.70
 %requires(reexport) ZohoInventoryRestClient
 %requires json
 %requires Logger >= 1.12
@@ -1954,6 +1954,10 @@ map printf("Item: %s - %s\n", $1.name, $1.rate),
     @section zohoinventorydataproviderrelnotes Release Notes
 
     @subsection zohoinventorydataproviderv1_8 ZohoInventoryDataProvider v1.8
+    - the triggers use the poll interval of their form; before, they always used the default interval.  A trigger with
+      a shorter interval sends more requests, and these count against the daily limit of the organization
+    - the triggers watch the organization of their form; before, they ignored it.  They go on where they are, and with
+      another organization they start at the current time
     - the Japanese descriptions of line items name the fields \c rate and \c quantity as the API does
 
     @subsection zohoinventorydataproviderv1_6 ZohoInventoryDataProvider v1.6

@@ -50955,6 +50955,30 @@
           "source": "Fires for each contact created or changed in the organisation.\n\nXero positions a contact by `UpdatedDateUTC` and offers no \"created since\" filter, so a contact edited later fires this again. The event carries the contact record Xero returns.",
           "message": "Spustí sa pre každý kontakt vytvorený alebo zmenený v organizácii.\n\nXero určuje pozíciu kontaktu podľa `UpdatedDateUTC` a neponúka filter „created since“, takže kontakt upravený neskôr toto spustí znova. Udalosť nesie záznam o kontakte, ktorý Xero vráti."
         },
+        "app.WGVybw.action.bmV3X2NvbnRhY3Q.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interval sledovania"
+        },
+        "app.WGVybw.action.bmV3X2NvbnRhY3Q.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "Ako často sa dopytovať, v sekundách"
+        },
+        "app.WGVybw.action.bmV3X2NvbnRhY3Q.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Xero, in seconds (minimum 60).\n\nXero allows 60 calls a minute and 5000 a day per organisation, which is what the minimum protects.",
+          "message": "Ako často sa má Xero dopytovať, v sekundách (minimálne 60).\n\nXero povoľuje 60 volaní za minútu a 5000 za deň na organizáciu; tieto limity chráni uvedené minimum."
+        },
+        "app.WGVybw.action.bmV3X2NvbnRhY3Q.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Od"
+        },
+        "app.WGVybw.action.bmV3X2NvbnRhY3Q.option.c2luY2U.short_desc": {
+          "source": "Deliver records changed at or after this time",
+          "message": "Doručiť záznamy zmenené v tomto čase alebo neskôr"
+        },
+        "app.WGVybw.action.bmV3X2NvbnRhY3Q.option.c2luY2U.desc": {
+          "source": "Deliver records changed at or after this time.\n\nWithout it, only records that are changed after the event is started are delivered.",
+          "message": "Doručiť záznamy zmenené v tomto čase alebo neskôr.\n\nBez tejto hodnoty sa doručujú len záznamy zmenené po spustení udalosti."
+        },
         "app.WGVybw.action.bmV3X2JpbGw.display_name": {
           "source": "New bill",
           "message": "Nový prijatý účet"
@@ -50966,6 +50990,30 @@
         "app.WGVybw.action.bmV3X2JpbGw.desc": {
           "source": "Fires for each bill created or changed.\n\nA bill is an invoice of type `ACCPAY`, which is the filter this event applies; a sales invoice (`ACCREC`) does not fire it. The event carries the invoice record Xero returns.",
           "message": "Spustí sa pre každý prijatý účet vytvorený alebo zmenený.\n\nPrijatý účet je faktúra typu `ACCPAY`, čo je filter, ktorý táto udalosť aplikuje; odoslaná faktúra (`ACCREC`) ju nespustí. Udalosť nesie záznam o faktúre, ktorý Xero vráti."
+        },
+        "app.WGVybw.action.bmV3X2JpbGw.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interval sledovania"
+        },
+        "app.WGVybw.action.bmV3X2JpbGw.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "Ako často sa dopytovať, v sekundách"
+        },
+        "app.WGVybw.action.bmV3X2JpbGw.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Xero, in seconds (minimum 60).\n\nXero allows 60 calls a minute and 5000 a day per organisation, which is what the minimum protects.",
+          "message": "Ako často sa má Xero dopytovať, v sekundách (minimálne 60).\n\nXero povoľuje 60 volaní za minútu a 5000 za deň na organizáciu; tieto limity chráni uvedené minimum."
+        },
+        "app.WGVybw.action.bmV3X2JpbGw.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Od"
+        },
+        "app.WGVybw.action.bmV3X2JpbGw.option.c2luY2U.short_desc": {
+          "source": "Deliver records changed at or after this time",
+          "message": "Doručiť záznamy zmenené v tomto čase alebo neskôr"
+        },
+        "app.WGVybw.action.bmV3X2JpbGw.option.c2luY2U.desc": {
+          "source": "Deliver records changed at or after this time.\n\nWithout it, only records that are changed after the event is started are delivered.",
+          "message": "Doručiť záznamy zmenené v tomto čase alebo neskôr.\n\nBez tejto hodnoty sa doručujú len záznamy zmenené po spustení udalosti."
         },
         "app.WGVybw.action.bmV3X2NyZWRpdF9ub3Rl.display_name": {
           "source": "New credit note",
@@ -50979,6 +51027,30 @@
           "source": "Fires for each credit note created or changed.\n\nThe event carries the credit note record Xero returns. The application this module replaces polled credit notes without exporting any way to list or read one; **Find Credit Notes** exists so that this event has a counterpart.",
           "message": "Spustí sa pre každý vytvorený alebo zmenený dobropis.\n\nUdalosť nesie záznam o dobropise, ktorý Xero vráti. Aplikácia, ktorú tento modul nahrádza, dopytovala dobropisy bez exportovania akéhokoľvek spôsobu na ich výpis alebo čítanie; akcia **Find Credit Notes** existuje preto, aby mala táto udalosť svoj náprotivok."
         },
+        "app.WGVybw.action.bmV3X2NyZWRpdF9ub3Rl.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interval sledovania"
+        },
+        "app.WGVybw.action.bmV3X2NyZWRpdF9ub3Rl.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "Ako často sa dopytovať, v sekundách"
+        },
+        "app.WGVybw.action.bmV3X2NyZWRpdF9ub3Rl.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Xero, in seconds (minimum 60).\n\nXero allows 60 calls a minute and 5000 a day per organisation, which is what the minimum protects.",
+          "message": "Ako často sa má Xero dopytovať, v sekundách (minimálne 60).\n\nXero povoľuje 60 volaní za minútu a 5000 za deň na organizáciu; tieto limity chráni uvedené minimum."
+        },
+        "app.WGVybw.action.bmV3X2NyZWRpdF9ub3Rl.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Od"
+        },
+        "app.WGVybw.action.bmV3X2NyZWRpdF9ub3Rl.option.c2luY2U.short_desc": {
+          "source": "Deliver records changed at or after this time",
+          "message": "Doručiť záznamy zmenené v tomto čase alebo neskôr"
+        },
+        "app.WGVybw.action.bmV3X2NyZWRpdF9ub3Rl.option.c2luY2U.desc": {
+          "source": "Deliver records changed at or after this time.\n\nWithout it, only records that are changed after the event is started are delivered.",
+          "message": "Doručiť záznamy zmenené v tomto čase alebo neskôr.\n\nBez tejto hodnoty sa doručujú len záznamy zmenené po spustení udalosti."
+        },
         "app.WGVybw.action.bmV3X2JhbmtfdHJhbnNhY3Rpb24.display_name": {
           "source": "New bank transaction",
           "message": "Nová banková transakcia"
@@ -50990,6 +51062,30 @@
         "app.WGVybw.action.bmV3X2JhbmtfdHJhbnNhY3Rpb24.desc": {
           "source": "Fires for each bank transaction created or changed - money spent or received against a bank account.\n\nThe event carries the bank transaction record Xero returns.",
           "message": "Spustí sa pre každú vytvorenú alebo zmenenú bankovú transakciu – peniaze vydané alebo prijaté na bankovom účte.\n\nUdalosť nesie záznam o bankovej transakcii, ktorý Xero vráti."
+        },
+        "app.WGVybw.action.bmV3X2JhbmtfdHJhbnNhY3Rpb24.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interval sledovania"
+        },
+        "app.WGVybw.action.bmV3X2JhbmtfdHJhbnNhY3Rpb24.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "Ako často sa dopytovať, v sekundách"
+        },
+        "app.WGVybw.action.bmV3X2JhbmtfdHJhbnNhY3Rpb24.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Xero, in seconds (minimum 60).\n\nXero allows 60 calls a minute and 5000 a day per organisation, which is what the minimum protects.",
+          "message": "Ako často sa má Xero dopytovať, v sekundách (minimálne 60).\n\nXero povoľuje 60 volaní za minútu a 5000 za deň na organizáciu; tieto limity chráni uvedené minimum."
+        },
+        "app.WGVybw.action.bmV3X2JhbmtfdHJhbnNhY3Rpb24.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Od"
+        },
+        "app.WGVybw.action.bmV3X2JhbmtfdHJhbnNhY3Rpb24.option.c2luY2U.short_desc": {
+          "source": "Deliver records changed at or after this time",
+          "message": "Doručiť záznamy zmenené v tomto čase alebo neskôr"
+        },
+        "app.WGVybw.action.bmV3X2JhbmtfdHJhbnNhY3Rpb24.option.c2luY2U.desc": {
+          "source": "Deliver records changed at or after this time.\n\nWithout it, only records that are changed after the event is started are delivered.",
+          "message": "Doručiť záznamy zmenené v tomto čase alebo neskôr.\n\nBez tejto hodnoty sa doručujú len záznamy zmenené po spustení udalosti."
         },
         "app.WGVybw.action.bmV3X3BheW1lbnQ.display_name": {
           "source": "New payment",
@@ -51003,6 +51099,30 @@
           "source": "Fires for each payment created or changed against an invoice or a credit note.\n\nThe event carries the payment record Xero returns.",
           "message": "Spustí sa pre každú vytvorenú alebo zmenenú platbu priradenú k faktúre alebo dobropisu.\n\nUdalosť nesie záznam o platbe, ktorý Xero vráti."
         },
+        "app.WGVybw.action.bmV3X3BheW1lbnQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interval sledovania"
+        },
+        "app.WGVybw.action.bmV3X3BheW1lbnQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "Ako často sa dopytovať, v sekundách"
+        },
+        "app.WGVybw.action.bmV3X3BheW1lbnQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Xero, in seconds (minimum 60).\n\nXero allows 60 calls a minute and 5000 a day per organisation, which is what the minimum protects.",
+          "message": "Ako často sa má Xero dopytovať, v sekundách (minimálne 60).\n\nXero povoľuje 60 volaní za minútu a 5000 za deň na organizáciu; tieto limity chráni uvedené minimum."
+        },
+        "app.WGVybw.action.bmV3X3BheW1lbnQ.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Od"
+        },
+        "app.WGVybw.action.bmV3X3BheW1lbnQ.option.c2luY2U.short_desc": {
+          "source": "Deliver records changed at or after this time",
+          "message": "Doručiť záznamy zmenené v tomto čase alebo neskôr"
+        },
+        "app.WGVybw.action.bmV3X3BheW1lbnQ.option.c2luY2U.desc": {
+          "source": "Deliver records changed at or after this time.\n\nWithout it, only records that are changed after the event is started are delivered.",
+          "message": "Doručiť záznamy zmenené v tomto čase alebo neskôr.\n\nBez tejto hodnoty sa doručujú len záznamy zmenené po spustení udalosti."
+        },
         "app.WGVybw.action.bmV3X3B1cmNoYXNlX29yZGVy.display_name": {
           "source": "New purchase order",
           "message": "Nová objednávka"
@@ -51015,6 +51135,30 @@
           "source": "Fires for each purchase order created or changed.\n\nThe event carries the purchase order record Xero returns.",
           "message": "Spustí sa pre každú vytvorenú alebo zmenenú objednávku.\n\nUdalosť nesie záznam o objednávke, ktorý Xero vráti."
         },
+        "app.WGVybw.action.bmV3X3B1cmNoYXNlX29yZGVy.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interval sledovania"
+        },
+        "app.WGVybw.action.bmV3X3B1cmNoYXNlX29yZGVy.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "Ako často sa dopytovať, v sekundách"
+        },
+        "app.WGVybw.action.bmV3X3B1cmNoYXNlX29yZGVy.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Xero, in seconds (minimum 60).\n\nXero allows 60 calls a minute and 5000 a day per organisation, which is what the minimum protects.",
+          "message": "Ako často sa má Xero dopytovať, v sekundách (minimálne 60).\n\nXero povoľuje 60 volaní za minútu a 5000 za deň na organizáciu; tieto limity chráni uvedené minimum."
+        },
+        "app.WGVybw.action.bmV3X3B1cmNoYXNlX29yZGVy.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Od"
+        },
+        "app.WGVybw.action.bmV3X3B1cmNoYXNlX29yZGVy.option.c2luY2U.short_desc": {
+          "source": "Deliver records changed at or after this time",
+          "message": "Doručiť záznamy zmenené v tomto čase alebo neskôr"
+        },
+        "app.WGVybw.action.bmV3X3B1cmNoYXNlX29yZGVy.option.c2luY2U.desc": {
+          "source": "Deliver records changed at or after this time.\n\nWithout it, only records that are changed after the event is started are delivered.",
+          "message": "Doručiť záznamy zmenené v tomto čase alebo neskôr.\n\nBez tejto hodnoty sa doručujú len záznamy zmenené po spustení udalosti."
+        },
         "app.WGVybw.action.bmV3X2VtcGxveWVl.display_name": {
           "source": "New employee",
           "message": "Nový zamestnanec"
@@ -51026,6 +51170,30 @@
         "app.WGVybw.action.bmV3X2VtcGxveWVl.desc": {
           "source": "Fires for each employee added to the organisation's payroll or changed.\n\n**Which payroll API is polled comes from the connection's `payroll_region`**: Australia is served at `payroll.xro/1.0` and New Zealand and the United Kingdom at `payroll.xro/2.0`. A connection with no region set reports that rather than guessing one.\n\nThe application this module replaces polled employees through the **accounting** API, where they do not exist, so this event never fired at all.",
           "message": "Spustí sa pre každého zamestnanca pridaného do mzdového systému organizácie alebo zmeneného.\n\n**Ktoré mzdové rozhranie API sa dopytuje, závisí od parametra `payroll_region` pripojenia**: Austrália je obsluhovaná na `payroll.xro/1.0` a Nový Zéland a Spojené kráľovstvo na `payroll.xro/2.0`. Pripojenie bez nastaveného regiónu to nahlási namiesto toho, aby ho odhadovalo.\n\nAplikácia, ktorú tento modul nahrádza, dopytovala zamestnancov prostredníctvom rozhrania API **accounting**, kde neexistujú, takže táto udalosť sa vôbec nespúšťala."
+        },
+        "app.WGVybw.action.bmV3X2VtcGxveWVl.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interval sledovania"
+        },
+        "app.WGVybw.action.bmV3X2VtcGxveWVl.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "Ako často sa dopytovať, v sekundách"
+        },
+        "app.WGVybw.action.bmV3X2VtcGxveWVl.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Xero, in seconds (minimum 60).\n\nXero allows 60 calls a minute and 5000 a day per organisation, which is what the minimum protects.",
+          "message": "Ako často sa má Xero dopytovať, v sekundách (minimálne 60).\n\nXero povoľuje 60 volaní za minútu a 5000 za deň na organizáciu; tieto limity chráni uvedené minimum."
+        },
+        "app.WGVybw.action.bmV3X2VtcGxveWVl.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Od"
+        },
+        "app.WGVybw.action.bmV3X2VtcGxveWVl.option.c2luY2U.short_desc": {
+          "source": "Deliver records changed at or after this time",
+          "message": "Doručiť záznamy zmenené v tomto čase alebo neskôr"
+        },
+        "app.WGVybw.action.bmV3X2VtcGxveWVl.option.c2luY2U.desc": {
+          "source": "Deliver records changed at or after this time.\n\nWithout it, only records that are changed after the event is started are delivered.",
+          "message": "Doručiť záznamy zmenené v tomto čase alebo neskôr.\n\nBez tejto hodnoty sa doručujú len záznamy zmenené po spustení udalosti."
         }
       }
     }

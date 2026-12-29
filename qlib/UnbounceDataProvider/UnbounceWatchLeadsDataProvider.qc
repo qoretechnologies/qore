@@ -42,8 +42,9 @@ public class UnbounceWatchLeadsDataProvider inherits UnbounceWatchDataProviderBa
             "page_id": <DataProviderOptionInfo>{
                 "display_name": "Page ID",
                 "short_desc": "Page to watch for new leads",
-                "type": AbstractDataProviderType::get(SoftStringOrNothingType),
-                "desc": "The page ID to watch for new leads. Required for polling",
+                "type": AbstractDataProviderType::get(SoftStringType),
+                "desc": "The ID of the page to watch for new leads; Unbounce returns leads by page only",
+                "required": True,
                 "ref_data": "pages",
             },
         };
@@ -52,6 +53,12 @@ public class UnbounceWatchLeadsDataProvider inherits UnbounceWatchDataProviderBa
     private {
         #! The page ID to poll
         *string page_id;
+
+        #! Set if the choice of the watch was returned while the page was not known
+        bool choice_without_page = False;
+
+        #! Protects @ref page_id and @ref choice_without_page until the watch is started
+        Mutex page_lock();
     }
 
     #! Creates the object with a REST client
@@ -71,15 +78,49 @@ public class UnbounceWatchLeadsDataProvider inherits UnbounceWatchDataProviderBa
     }
 
     #! Called when observers are ready; starts polling
+    /** @throw UNBOUNCE-ERROR there is no page, or the page is only given here, after the position of the watch
+        was restored without it: a position could be used for another page, or a right one not be used
+    */
     observersReady() {
-        if (!page_id) {
-            *hash<auto> ctx = DataProviderDataContextHelper::getHash();
-            page_id = ctx.page_id;
-        }
-        if (!page_id) {
-            throw "UNBOUNCE-ERROR", "page_id is required for watching leads";
+        {
+            AutoLock al(page_lock);
+            if (choice_without_page) {
+                throw "UNBOUNCE-ERROR", "page_id must be set before the position of the watch is restored: the "
+                    "position belongs to the page";
+            }
+            if (!bindPageLocked()) {
+                throw "UNBOUNCE-ERROR", "page_id is required for watching leads";
+            }
         }
         AbstractWatchDataProviderBase::observersReady();
+    }
+
+    #! Takes the page from the data context if it is not set yet; returns @ref True if there is a page
+    /** Must be called with @ref page_lock held
+    */
+    private bool bindPageLocked() {
+        if (!page_id.val()) {
+            *hash<auto> ctx = DataProviderDataContextHelper::getHash();
+            if (ctx.page_id.val()) {
+                page_id = ctx.page_id.toString();
+            }
+        }
+        return page_id.val();
+    }
+
+    #! Returns the values of the action that select the records of the feed
+    /** A position in the leads of one page says nothing about those of another one.  A page that is given in the data
+        context is bound here at the latest; if there is none yet, there is no choice, and the watch cannot be started.
+
+        @since %UnbounceDataProvider 1.4
+    */
+    private hash<auto> getWatchChoiceImpl() {
+        AutoLock al(page_lock);
+        if (choice_without_page || !bindPageLocked()) {
+            choice_without_page = True;
+            return {};
+        }
+        return {"page_id": page_id};
     }
 
     #! Fetches leads created since the given date

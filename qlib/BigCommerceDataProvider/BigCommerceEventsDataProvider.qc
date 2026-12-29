@@ -41,6 +41,9 @@ public class BigCommerceEventsDataProvider inherits BigCommerceDataProviderBase 
         #! Constructor options
         const ConstructorOptions = BaseConstructorOptions;
 
+        #! The names of the options that belong to the connection; the actions of the events do not have them
+        const ConnectionOptions = keys BigCommerceDataProviderBase::BaseConstructorOptions;
+
         #! Child event map
         const ChildMap = {
             EVENT_CART_ABANDONED:
@@ -98,12 +101,17 @@ public class BigCommerceEventsDataProvider inherits BigCommerceDataProviderBase 
     }
 
     #! Returns a child data provider
+    /** The child carries the event's option declarations, and has the values of the options that are set on the
+        event's action if it is created to start the event (see
+        @ref DataProvider::DataProviderActionCatalog::createEventProvider()).  It is also created to list the
+        events, before any value is set.
+    */
     private *DataProvider::AbstractDataProvider getChildProviderImpl(string name) {
         *Class cls = ChildMap{name};
         if (!cls) {
             return;
         }
-        return cls.newObject(rest);
+        return DataProviderActionCatalog::createEventProvider(cls, rest, ConnectionOptions);
     }
 
     #! Returns data provider static info

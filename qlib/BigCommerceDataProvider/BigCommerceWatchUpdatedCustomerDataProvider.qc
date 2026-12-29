@@ -58,13 +58,8 @@ public class BigCommerceWatchUpdatedCustomerDataProvider inherits BigCommerceWat
         hash<auto> params = {
             "sort": "date_modified:desc",
             "date_modified:min": formatDateTimeV3(since),
-            "limit": string(DefaultPageSize),
         };
-        hash<auto> response = doGetV3("customers", params);
-        if (response.data.typeCode() == NT_LIST) {
-            return response.data;
-        }
-        return ();
+        return fetchAllPagesV3("customers", params);
     }
 
     #! Returns the timestamp from a record, preferring date_modified for update detection
