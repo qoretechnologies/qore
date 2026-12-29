@@ -39,7 +39,7 @@
 %requires GeminiBodyShape >= 1.5
 
 module GeminiRestClient {
-    version = "1.6";
+    version = "1.7";
     desc = "user module for calling Google Gemini REST API services";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -123,6 +123,10 @@ stream.close();
 
     @section GeminiRestClientRelnotes Release Notes
 
+    @subsection GeminiRestClientv1_7 GeminiRestClient v1.7
+    - a connection to Google's own server that was saved with \c "gemini-2.0-flash-lite" uses
+      \c "gemini-3.5-flash-lite": the replacement of before, \c "gemini-3.1-flash-lite", ends on 7 May 2027
+
     @subsection GeminiRestClientv1_6 GeminiRestClient v1.6
     - the default chat model is \c "gemini-3.5-flash-lite", also of the \c chat-model connection option; Google ended
       the former default, \c "gemini-2.5-flash", on 1 December 2026 and answers requests for it with this model:
@@ -182,7 +186,9 @@ public class GeminiRestClientBase {
         const DefaultChatModel = "gemini-3.5-flash-lite";
 
         #! Chat models that a saved connection can name and that Google has ended, with their replacements
-        /** From https://aistudio.google.com/docs/deprecations, read on 2026-12-28
+        /** From https://aistudio.google.com/docs/deprecations, read on 2026-12-28.  The page names
+            \c "gemini-3.1-flash-lite" for \c "gemini-2.0-flash-lite", but that model ends on 7 May 2027, too, with
+            this replacement.
 
             @since GeminiRestClient 1.6
         */
@@ -191,8 +197,8 @@ public class GeminiRestClientBase {
             "gemini-2.5-pro": "gemini-3.8-flash",
             "gemini-2.0-flash": "gemini-3.6-flash",
             "gemini-2.0-flash-001": "gemini-3.6-flash",
-            "gemini-2.0-flash-lite": "gemini-3.1-flash-lite",
-            "gemini-2.0-flash-lite-001": "gemini-3.1-flash-lite",
+            "gemini-2.0-flash-lite": DefaultChatModel,
+            "gemini-2.0-flash-lite-001": DefaultChatModel,
         };
 
         #! Default data serialization

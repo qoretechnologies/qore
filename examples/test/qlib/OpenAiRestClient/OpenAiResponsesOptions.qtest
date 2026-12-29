@@ -167,6 +167,7 @@ class OpenAiResponsesOptionsTest inherits QUnit::Test {
                 assertTrue(wire.responses, url);
                 assertEq("/v1/responses", wire.target.path, url);
                 assertFalse(wire.body.hasKey("temperature"), url);
+                assertEq(False, wire.body.store, "OpenAI does not keep the answer: " + url);
             }
         }
         foreach string url in ("https://au.api.openai.com.example.com", "https://my-api.openai.com",
