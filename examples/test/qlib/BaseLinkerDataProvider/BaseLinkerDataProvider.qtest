@@ -396,17 +396,61 @@ public class BaseLinkerDataProviderTest inherits QUnit::Test {
             + (journalEntry(5, start + 1), journalEntry(6, start + 2));
         LocalJournalWatch paged(pages, {"since": since});
         paged.page_size = 2;
-        assertEq((), paged.look(), "a page with only old entries reports nothing");
-        assertEq((2,), (map $1.last_log_id, paged.checkpoints), "the cursor is stored once for the old entries");
+        assertEq((5, 6), paged.look(), "a look goes on after pages that have only old entries");
+        assertEq((2, 4, 5, 6), (map $1.last_log_id, paged.checkpoints),
+            "the cursor is stored once for the old entries of a page");
         # a restart between two pages of old entries
         {
-            LocalJournalWatch restarted(pages, {"since": since}, paged.checkpoints.last());
+            LocalJournalWatch restarted(pages, {"since": since}, paged.checkpoints[0]);
             restarted.page_size = 2;
-            assertEq((), restarted.look(), "after a restart the rest of the old entries is not reported");
-            assertEq((5, 6), restarted.look(), "after a restart the new entries are reported");
+            assertEq((5, 6), restarted.look(), "after a restart the rest of the old entries is not reported");
         }
-        assertEq((), paged.look(), "the second page with only old entries reports nothing");
-        assertEq((5, 6), paged.look(), "the entries after the old pages are reported");
+
+        # after the end of the journal the ID alone decides: the clock of the service can be behind that of this host
+        foreach *hash<auto> options in ({"since": since}, NOTHING) {
+            foreach bool restart in (False, True) {
+                string label = sprintf("options %y, restart %y", options, restart);
+                int now = get_epoch_seconds(now_us());
+                int old = options ? start : now;
+                LocalJournalWatch watch((journalEntry(1, old - 7), journalEntry(2, old - 6)), options);
+                assertEq((), watch.look(), label);
+                assertEq(2, watch.checkpoints.last().last_log_id, label);
+                if (restart) {
+                    watch = new LocalJournalWatch(watch.journal, options, watch.checkpoints.last());
+                }
+                watch.journal += journalEntry(3, old - 5);
+                assertEq((3,), watch.look(), label);
+                watch.journal += journalEntry(4, old - 5);
+                assertEq((4,), watch.look(), label);
+                assertEq((), watch.look(), label);
+            }
+        }
+        # an empty journal has an end, too
+        {
+            LocalJournalWatch watch(());
+            assertEq((), watch.look());
+            watch.journal += journalEntry(1, get_epoch_seconds(now_us()) - 5);
+            assertEq((1,), watch.look(), "the first entry after an empty journal is reported");
+        }
+        # as long as the end was not seen, the date counts
+        {
+            LocalJournalWatch watch((journalEntry(1, start),), {"since": since});
+            assertEq((1,), watch.look());
+            watch.journal += journalEntry(2, start - 1);
+            assertEq((), watch.look(), "no look has seen the end before this entry");
+            watch.journal += journalEntry(3, start - 1);
+            assertEq((3,), watch.look(), "the last look has seen the end");
+        }
+        # a start that is still to come goes on counting after the end of the journal
+        {
+            int now = get_epoch_seconds(now_us());
+            LocalJournalWatch watch((journalEntry(1, now - 5),), {"since": now_us() + 1h});
+            assertEq((), watch.look());
+            watch.journal += journalEntry(2, now);
+            assertEq((), watch.look(), "an entry before the start");
+            watch.journal += journalEntry(3, now + 3700);
+            assertEq((3,), watch.look(), "an entry after the start");
+        }
 
         # restored checkpoints
         {
@@ -419,9 +463,11 @@ public class BaseLinkerDataProviderTest inherits QUnit::Test {
         assertEq((3, 4), (new LocalJournalWatch(journal, NOTHING,
             {"version": 1, "last_log_id": 1, "start_secs": start})).look(),
             "entries that were made while the event was stopped are reported");
-        assertThrows("WATCH-CHECKPOINT-ERROR", sub () {
-            new LocalJournalWatch(journal, NOTHING, {"version": 1, "last_log_id": 1, "start_secs": "x"});
-        });
+        foreach hash<auto> bad in ({"start_secs": "x"}, {"start_secs": start, "start_passed": "x"}) {
+            assertThrows("WATCH-CHECKPOINT-ERROR", sub () {
+                new LocalJournalWatch(journal, NOTHING, {"version": 1, "last_log_id": 1} + bad);
+            });
+        }
 
         # the identity has the configured value only
         {

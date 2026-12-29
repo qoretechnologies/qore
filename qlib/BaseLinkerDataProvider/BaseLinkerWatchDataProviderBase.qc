@@ -57,7 +57,9 @@ public const WatchConstructorOptions = BaseLinkerDataProviderBase::BaseConstruct
 
     <tt>getJournalList</tt> has no parameter for a date and returns up to three days of entries when it is first called,
     so the class compares the date of each entry with the start itself: the <tt>since</tt> option, or the time of the
-    first poll without it.  Older entries raise no event, but the cursor passes them.  The start is part of the
+    first poll without it.  Older entries raise no event, but the cursor passes them.  The date only counts until the
+    journal has been read to its end once: every entry that comes later has a higher <tt>log_id</tt> and is reported,
+    whatever its date is, as the clock of the service need not be that of this host.  The start is part of the
     checkpoint; a checkpoint without one, as earlier versions stored it, continues after its cursor without a start.
 */
 public class BaseLinkerWatchDataProviderBase inherits BaseLinkerDataProviderBase,
@@ -73,6 +75,9 @@ public class BaseLinkerWatchDataProviderBase inherits BaseLinkerDataProviderBase
         /** Set by the first poll and not changed after it; not set if a checkpoint without a start was restored
         */
         *int start_secs;
+
+        #! @ref True if the journal has been read to its end since the start: the date does not count any more
+        bool start_passed = False;
 
         #! @ref True if a checkpoint was restored, which then decides if there is a start
         bool restored = False;
@@ -136,12 +141,14 @@ public class BaseLinkerWatchDataProviderBase inherits BaseLinkerDataProviderBase
     private restoreCheckpoint(hash<auto> checkpoint) {
         if (checkpoint.version.typeCode() != NT_INT || checkpoint.version != 1
                 || checkpoint.last_log_id.typeCode() != NT_INT || checkpoint.last_log_id < 0
-                || (exists checkpoint.start_secs && checkpoint.start_secs.typeCode() != NT_INT)) {
+                || (exists checkpoint.start_secs && checkpoint.start_secs.typeCode() != NT_INT)
+                || (exists checkpoint.start_passed && checkpoint.start_passed.typeCode() != NT_BOOLEAN)) {
             throw "WATCH-CHECKPOINT-ERROR", "invalid BaseLinker watch checkpoint; expecting version 1, a "
-                "non-negative last_log_id, and an integer start_secs, if any";
+                "non-negative last_log_id, and an integer start_secs and a boolean start_passed, if any";
         }
         last_log_id = checkpoint.last_log_id;
         start_secs = checkpoint.start_secs;
+        start_passed = checkpoint.start_passed ?? !exists start_secs;
         restored = True;
     }
 
@@ -150,36 +157,58 @@ public class BaseLinkerWatchDataProviderBase inherits BaseLinkerDataProviderBase
         if (log_id < 0) {
             throw "WATCH-CHECKPOINT-ERROR", "cannot persist a negative BaseLinker journal log_id";
         }
-        hash<auto> checkpoint = {
+        hash<auto> checkpoint = cast<hash>({
             "version": 1,
             "last_log_id": int(log_id),
-        };
+        });
         if (exists start_secs) {
             checkpoint.start_secs = start_secs;
+            if (start_passed) {
+                checkpoint.start_passed = True;
+            }
         }
         persistCheckpoint(checkpoint);
         last_log_id = log_id;
     }
 
-    #! Fetches the journal entries after the current cursor
-    /** Of the entries before the start only the last one is returned: it raises no event, and moves the cursor past all
-        of them, so that a page of old entries is not read again
-    */
-    private list<hash<WatchItemInfo>> fetchWatchItems() {
-        if (!restored && !exists start_secs) {
-            # before the request: an entry that is made while it runs is new
-            start_secs = get_epoch_seconds(since ?? now_us());
-        }
+    #! Returns the journal entries after the given <tt>log_id</tt>, or all of them with 0
+    private list<auto> getJournal(softint log_id) {
         hash<auto> params = cast<hash>({
             "logs_types": (getLogType(),),
         });
-        if (last_log_id > 0) {
-            params.last_log_id = last_log_id;
+        if (log_id > 0) {
+            params.last_log_id = log_id;
         }
-        hash<auto> response = callMethod("getJournalList", params);
+        # the documentation does not say if the entry with the given ID is part of the answer
+        return select (callMethod("getJournalList", params).logs ?? ()), int($1.log_id) > log_id;
+    }
+
+    #! Fetches the journal entries after the current cursor
+    /** Of the entries before the start only the last one is returned: it raises no event, and moves the cursor past all
+        of them.  An answer that has only such entries is passed at once, and the next one is read
+    */
+    private list<hash<WatchItemInfo>> fetchWatchItems() {
+        int look_secs = get_epoch_seconds(now_us());
+        if (!restored && !exists start_secs) {
+            # before the request: an entry that is made while it runs is new
+            start_secs = exists since ? get_epoch_seconds(since) : look_secs;
+        }
+        list<auto> entries = getJournal(last_log_id);
+        while (entries) {
+            list<auto> wanted = select entries, !isBeforeStart($1);
+            if (wanted) {
+                break;
+            }
+            # one answer need not have all entries: go on after the older ones
+            commitCheckpoint(max(map int($1.log_id), entries));
+            entries = getJournal(last_log_id);
+        }
+        if (!entries) {
+            passStart(look_secs);
+        }
         list<hash<WatchItemInfo>> items = ();
         *hash<WatchItemInfo> last_old;
-        foreach hash<auto> entry in (response.logs ?? ()) {
+        foreach hash<auto> entry in (entries) {
             hash<WatchItemInfo> item = <WatchItemInfo>{
                 "id": string(entry.log_id),
                 "order_key": int(entry.log_id),
@@ -199,11 +228,26 @@ public class BaseLinkerWatchDataProviderBase inherits BaseLinkerDataProviderBase
         return items;
     }
 
+    #! Called when the journal has been read to its end: the date of later entries does not count
+    /** A start that is still to come goes on counting
+
+        @param look_secs the time when the look began, in epoch seconds
+    */
+    private:internal passStart(int look_secs) {
+        if (start_passed || !exists start_secs || look_secs < start_secs) {
+            return;
+        }
+        start_passed = True;
+        # stored with the cursor; if this fails, the next look does it again
+        on_error start_passed = False;
+        commitCheckpoint(last_log_id);
+    }
+
     #! Returns @ref True if the journal entry was made before the start
     /** An entry without a usable date is reported: a lost event is worse than one too many
     */
     private bool isBeforeStart(hash<auto> entry) {
-        if (!exists start_secs) {
+        if (start_passed || !exists start_secs) {
             return False;
         }
         auto entry_date = entry.date;
