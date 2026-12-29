@@ -237,6 +237,10 @@ public class ColumnarExpressionFilter {
         if (!KnownMaskOps{op} || expr.args.size() < 2) {
             return;
         }
+        # a calculation with a value that is missing has no value; only the evaluation by rows knows that
+        if (any ($1 instanceof hash<DataProviderExpression> && hasMissingValue(block, $1)), expr.args) {
+            return;
+        }
         *hash<auto> comparison = isComparisonOperator(op) ? getDataFrameComparison(leaf, op) : NOTHING;
         if (comparison) {
             field = comparison.field;
@@ -656,11 +660,9 @@ public class ColumnarExpressionFilter {
                         }
                     }
                     return NOTHING;
-                case DP_FUNC_NULLIF: {
-                    auto value = evalDataFrameExpressionValue(df, arg.args[0], row, \column_cache);
-                    return dp_eq(value, evalDataFrameExpressionValue(df, arg.args[1], row, \column_cache))
-                        ? NOTHING : value;
-                }
+                case DP_FUNC_NULLIF:
+                    return dp_nullif(evalDataFrameExpressionValue(df, arg.args[0], row, \column_cache),
+                        evalDataFrameExpressionValue(df, arg.args[1], row, \column_cache));
                 case DP_FUNC_CONCAT:
                     return concatValues(evalDataFrameExpressionValues(df, arg.args, row, \column_cache));
                 case DP_OP_TERNARY:
@@ -1156,11 +1158,9 @@ public class ColumnarExpressionFilter {
                         }
                     }
                     return NOTHING;
-                case DP_FUNC_NULLIF: {
-                    auto value = evalBufferExpressionValueAt(records, arg.args[0], row, \column_cache);
-                    return dp_eq(value, evalBufferExpressionValueAt(records, arg.args[1], row, \column_cache))
-                        ? NOTHING : value;
-                }
+                case DP_FUNC_NULLIF:
+                    return dp_nullif(evalBufferExpressionValueAt(records, arg.args[0], row, \column_cache),
+                        evalBufferExpressionValueAt(records, arg.args[1], row, \column_cache));
                 case DP_FUNC_CONCAT:
                     return concatValues(evalBufferExpressionValues(records, arg.args, row, \column_cache));
                 case DP_OP_TERNARY:
@@ -2568,10 +2568,8 @@ public class ColumnarExpressionFilter {
                     }
                 }
                 return NOTHING;
-            case DP_FUNC_NULLIF: {
-                auto value = getScalarArgumentValue(expr.args[0]);
-                return value == getScalarArgumentValue(expr.args[1]) ? NOTHING : value;
-            }
+            case DP_FUNC_NULLIF:
+                return dp_nullif(getScalarArgumentValue(expr.args[0]), getScalarArgumentValue(expr.args[1]));
             case DP_FUNC_CONCAT:
                 return concatValues((map getScalarArgumentValue($1), expr.args));
             case DP_OP_TERNARY:

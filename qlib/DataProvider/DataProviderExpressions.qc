@@ -801,6 +801,13 @@ bool sub dp_is_missing(auto value) {
     return dp_eq(a, b);
 }
 
+#! Returns the result of \c nullif: no value if both values are equal, otherwise the first one
+/** A missing value is not equal to any other, as in SQL
+*/
+auto sub dp_nullif(auto value, auto other) {
+    return dp_eq3(value, other) ? NOTHING : value;
+}
+
 #! Returns if two values are in the given order, or @ref nothing "NOTHING" (unknown) if one of them is missing
 *bool sub dp_order3(string op, auto a, auto b) {
     if (dp_is_missing(a) || dp_is_missing(b)) {
@@ -5740,7 +5747,7 @@ public const hash<auto> ExtendedExpressionImplementations = {
         },
         "impl": auto sub (hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
             auto val = dp_eval_arg(rec, exp, 0, tc);
-            return dp_eq(val, dp_eval_arg(rec, exp, 1, tc)) ? NOTHING : val;
+            return dp_nullif(val, dp_eval_arg(rec, exp, 1, tc));
         },
     },
 

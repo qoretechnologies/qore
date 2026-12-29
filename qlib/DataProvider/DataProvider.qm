@@ -2637,6 +2637,9 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       @ref DataProvider::AbstractDataProvider::evalGenericConditionOperand() "evalGenericConditionOperand()" and
       @ref DataProvider::AbstractDataProvider::getUnknownField() "getUnknownField()"
       (<a href="https://github.com/qoretechnologies/qore/issues/10169">issue 10169</a>)
+    - behaviour change: \c nullif() gives its first argument if one of the arguments is missing, as in SQL; it gave no
+      value for \c 0, @ref False or an empty string with a missing second argument
+      (<a href="https://github.com/qoretechnologies/qore/issues/10434">issue 10434</a>)
 
     @section dataprovider_v3_70 DataProvider v3.70
     - @ref DataProvider::HashDataType::getInfo() "HashDataType::getInfo()" and

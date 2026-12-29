@@ -133,6 +133,7 @@ public class MissingValuesTest inherits QUnit::Test {
         addTestCase("truth tables", \truthTables());
         addTestCase("comparisons with a missing value", \comparisons());
         addTestCase("written no value", \writtenNoValue());
+        addTestCase("nullif() with a missing value", \nullIf());
         addTestCase("comparisons of the type as well", \strictComparisons());
         addTestCase("lists and ranges", \listsAndRanges());
         addTestCase("a list with an element without a value", \missingElements());
@@ -294,6 +295,30 @@ public class MissingValuesTest inherits QUnit::Test {
         checkDpql("T", "!(@n == 5) || @n == null");
         checkDpql("T", "!@n || @n == null");
         checkDpql("T", "isNull(@n) && !isNotNull(@nl)");
+    }
+
+    nullIf() {
+        hash<DataProviderFieldReference> a({"field": "a"});
+        hash<DataProviderFieldReference> b({"field": "b"});
+        foreach hash<auto> m in (MissingValues.pairIterator()) {
+            foreach hash<auto> v in (Values.pairIterator()) {
+                string label = sprintf("nullif of %s and %s", v.key, m.key);
+                hash<auto> rec = {"a": v.value, "b": m.value};
+                # the first value is not equal to the missing one, whether that is in a field or written
+                foreach auto second in ((b, m.value)) {
+                    hash<DataProviderExpression> first = op(DP_FUNC_NULLIF, (a, second));
+                    assertTrue(AbstractDataProvider::evalGenericExpressionValue(rec, first) === v.value, label);
+                    check("T", rec, op(DP_SEARCH_OP_EQ, (first, v.value)), label);
+                    check("F", rec, op(DP_SEARCH_OP_EQ, (first, NULL)), label + ", no value");
+                }
+                # a missing first value stays missing
+                hash<DataProviderExpression> turned = op(DP_FUNC_NULLIF, (b, a));
+                check("T", rec, op(DP_SEARCH_OP_EQ, (turned, NULL)), label + ", turned round");
+                check("U", rec, op(DP_SEARCH_OP_EQ, (turned, v.value)), label + ", turned round, value");
+                # equal values give no value
+                check("T", rec, op(DP_SEARCH_OP_EQ, (op(DP_FUNC_NULLIF, (a, v.value)), NULL)), v.key + " twice");
+            }
+        }
     }
 
     listsAndRanges() {
