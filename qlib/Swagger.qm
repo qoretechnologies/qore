@@ -5881,6 +5881,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         if (!exists additionalProperties && exists member.additionalProperties) {
             additionalProperties = member.additionalProperties;
         }
+        inheritMapValueSchema(member);
         # schemas composed of each other: the member does not have the properties of its own members yet
         if (member.composing) {
             foreach SchemaObject inherited in (member.allOf) {

@@ -2255,6 +2255,9 @@ public namespace RestSchemaValidator {
         }
 
         private {
+            #! A value schema or a prohibition on extra fields contributed by allOf
+            auto inherited_map_value;
+
             #! The data type of the schema (required), a cache read with getCachedDataType()
             /** The type caches of a shared schema can hold a type of a type build in progress, such as one of the
                 tenant of an isolation domain that its build undoes when it ends: they are therefore private (they were
@@ -2347,6 +2350,27 @@ public namespace RestSchemaValidator {
             return False;
         }
 
+        #! Returns the schema or boolean used to type additional fields of a data provider hash
+        /** A schema-valued \c additionalProperties supplies its full data provider type, including
+            object fields, alternatives and constraints. A composition can inherit a value schema.
+        */
+        private auto getMapValueSchema() {
+            if (inherited_map_value === False) {
+                return False;
+            }
+            return additionalProperties === True && inherited_map_value ? inherited_map_value : additionalProperties;
+        }
+
+        #! Collects the map type without changing the keywords used to validate or convert a value
+        private inheritMapValueSchema(AbstractRestSchemaObject member) {
+            auto other = member.getMapValueSchema();
+            # A closed member rules out additional fields in either order. Otherwise use the
+            # first value schema, unless this object supplies a more specific policy of its own.
+            if (other === False || (!exists inherited_map_value && other instanceof AbstractSchemaObject)) {
+                inherited_map_value = other;
+            }
+        }
+
         #! Factory method to create a HashDataType
         /** Override in modules that need specialized hash data types (e.g., OpenApi3HashDataType).
         */
@@ -2419,7 +2443,12 @@ public namespace RestSchemaValidator {
 
         # process-wide registry getter (qore#8245)
         #! Returns the data type for this schema
-        /** @param required @ref True for the mandatory type, @ref False for the "or nothing" type
+        /** For a map, the type of additional fields includes the fields, alternatives and constraints
+            of the value schema declared in \c additionalProperties. A data provider checking an input
+            against this type can reject a map value that lacks a required field or is outside an enumeration,
+            even if an earlier version of the provider accepted it.
+
+            @param required @ref True for the mandatory type, @ref False for the "or nothing" type
             @param rest a REST client object whose request body defaults (see
             @ref RestClient::AbstractRestClient::preprocessRequestBody() "AbstractRestClient::preprocessRequestBody()")
             become the default values of the fields of the type; for a schema that is shared by every Program (see
@@ -3401,16 +3430,13 @@ public namespace RestSchemaValidator {
             bool built = False;
             on_exit t.finishBuildingFields(built);
             getSchemaObjectFields(t, path, def_body);
-            if (additionalProperties === True) {
+            auto other = getMapValueSchema();
+            if (other === True) {
                 t.setDefaultOtherFieldType(AbstractDataProviderTypeMap."auto");
-            } else if (additionalProperties) {
-                string new_path = path == "/"
-                    ? "/" + additionalProperties.type
-                    : path + "/" + additionalProperties.type;
-                t.setDefaultOtherFieldType(getSchemaType(new_path,
-                    additionalProperties.type, additionalProperties.format,
-                    additionalProperties.items,
-                    !additionalProperties.nullable));
+            } else if (other) {
+                # Build the whole value schema as for a named field. A reference back to this map
+                # finds the type cached above, even before its fields are complete.
+                t.setDefaultOtherFieldType(other.getDataType(!other.nullable));
             } else if (hasCompositionKeywords()) {
                 # For schema composition (oneOf/anyOf/not), allow additional properties since
                 # the composition validation will handle checking

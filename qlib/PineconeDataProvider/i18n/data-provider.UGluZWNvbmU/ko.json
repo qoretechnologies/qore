@@ -4865,6 +4865,366 @@
         "app.UGluZWNvbmU.action.ZGVsZXRl.option.dGFibGU.desc": {
           "source": "The table to work with: `indexes`, `collections`, `backups`, `backup-schedules`, `restore-jobs`, `models`, `namespaces`, `imports`, `vectors` or `documents`",
           "message": "작업할 테이블: `indexes`, `collections`, `backups`, `backup-schedules`, `restore-jobs`, `models`, `namespaces`, `imports`, `vectors` 또는 `documents`"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6RGVuc2VWZWN0b3JGaWVsZCM4NDMyNWIwNWJhYjY2Y2QzMGZmOGFhYjhmYjBmMzVjMjEzM2ViZGQ3MGU0YmM0YjkyYTJlNzJkMGEzZjlkNmIx.field.ZGVzY3JpcHRpb24.display_name": {
+          "source": "Description",
+          "message": "설명"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6RGVuc2VWZWN0b3JGaWVsZCM4NDMyNWIwNWJhYjY2Y2QzMGZmOGFhYjhmYjBmMzVjMjEzM2ViZGQ3MGU0YmM0YjkyYTJlNzJkMGEzZjlkNmIx.field.ZGVzY3JpcHRpb24.short_desc": {
+          "source": "Optional description for this field, at most 256 bytes",
+          "message": "이 필드의 선택적 설명(최대 256바이트)"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6RGVuc2VWZWN0b3JGaWVsZCM4NDMyNWIwNWJhYjY2Y2QzMGZmOGFhYjhmYjBmMzVjMjEzM2ViZGQ3MGU0YmM0YjkyYTJlNzJkMGEzZjlkNmIx.field.ZGVzY3JpcHRpb24.desc": {
+          "source": "Optional description for this field, at most 256 bytes. `null` in responses when none was set.",
+          "message": "이 필드의 선택적 설명입니다(최대 256바이트). 설정되지 않은 경우 응답에서 `null`이 됩니다."
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6RGVuc2VWZWN0b3JGaWVsZCM4NDMyNWIwNWJhYjY2Y2QzMGZmOGFhYjhmYjBmMzVjMjEzM2ViZGQ3MGU0YmM0YjkyYTJlNzJkMGEzZjlkNmIx.field.ZGltZW5zaW9u.display_name": {
+          "source": "Dimension",
+          "message": "차원"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6RGVuc2VWZWN0b3JGaWVsZCM4NDMyNWIwNWJhYjY2Y2QzMGZmOGFhYjhmYjBmMzVjMjEzM2ViZGQ3MGU0YmM0YjkyYTJlNzJkMGEzZjlkNmIx.field.ZGltZW5zaW9u.short_desc": {
+          "source": "The number of dimensions in the dense vectors stored in this field",
+          "message": "이 필드에 저장되는 밀집 벡터의 차원 수"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6RGVuc2VWZWN0b3JGaWVsZCM4NDMyNWIwNWJhYjY2Y2QzMGZmOGFhYjhmYjBmMzVjMjEzM2ViZGQ3MGU0YmM0YjkyYTJlNzJkMGEzZjlkNmIx.field.ZGltZW5zaW9u.desc": {
+          "source": "The number of dimensions in the dense vectors stored in this field.",
+          "message": "이 필드에 저장되는 밀집 벡터의 차원 수입니다."
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6RGVuc2VWZWN0b3JGaWVsZCM4NDMyNWIwNWJhYjY2Y2QzMGZmOGFhYjhmYjBmMzVjMjEzM2ViZGQ3MGU0YmM0YjkyYTJlNzJkMGEzZjlkNmIx.field.bWV0cmlj.display_name": {
+          "source": "Metric",
+          "message": "지표"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6RGVuc2VWZWN0b3JGaWVsZCM4NDMyNWIwNWJhYjY2Y2QzMGZmOGFhYjhmYjBmMzVjMjEzM2ViZGQ3MGU0YmM0YjkyYTJlNzJkMGEzZjlkNmIx.field.bWV0cmlj.short_desc": {
+          "source": "The distance metric used for similarity search",
+          "message": "유사도 검색에 사용되는 거리 지표"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6RGVuc2VWZWN0b3JGaWVsZCM4NDMyNWIwNWJhYjY2Y2QzMGZmOGFhYjhmYjBmMzVjMjEzM2ViZGQ3MGU0YmM0YjkyYTJlNzJkMGEzZjlkNmIx.field.bWV0cmlj.desc": {
+          "source": "The distance metric used for similarity search.\nPossible values: `cosine`, `dotproduct`, or `euclidean`.",
+          "message": "유사도 검색에 사용되는 거리 지표입니다.\n가능한 값: `cosine`, `dotproduct`, 또는 `euclidean`."
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6RGVuc2VWZWN0b3JGaWVsZCM4NDMyNWIwNWJhYjY2Y2QzMGZmOGFhYjhmYjBmMzVjMjEzM2ViZGQ3MGU0YmM0YjkyYTJlNzJkMGEzZjlkNmIx.field.dHlwZQ.display_name": {
+          "source": "Type",
+          "message": "유형"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6RGVuc2VWZWN0b3JGaWVsZCM4NDMyNWIwNWJhYjY2Y2QzMGZmOGFhYjhmYjBmMzVjMjEzM2ViZGQ3MGU0YmM0YjkyYTJlNzJkMGEzZjlkNmIx.field.dHlwZQ.short_desc": {
+          "source": "Identifies this as a dense vector field",
+          "message": "밀집 벡터 필드임을 식별합니다"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6RGVuc2VWZWN0b3JGaWVsZCM4NDMyNWIwNWJhYjY2Y2QzMGZmOGFhYjhmYjBmMzVjMjEzM2ViZGQ3MGU0YmM0YjkyYTJlNzJkMGEzZjlkNmIx.field.dHlwZQ.desc": {
+          "source": "Identifies this as a dense vector field. Must be `dense_vector`.",
+          "message": "밀집 벡터 필드임을 식별합니다. `dense_vector`여야 합니다."
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6RGVuc2VWZWN0b3JGaWVsZCM4NDMyNWIwNWJhYjY2Y2QzMGZmOGFhYjhmYjBmMzVjMjEzM2ViZGQ3MGU0YmM0YjkyYTJlNzJkMGEzZjlkNmIx.field.dHlwZQ.allowed-value.c3RyaW5nOmRlbnNlX3ZlY3Rvcg.display_name": {
+          "source": "dense_vector",
+          "message": "dense_vector"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6U3BhcnNlVmVjdG9yRmllbGQjYjlkZmMwNWViZDI5NjY2NmM2NDQwZGQ5NjI4ZDQyMjEyMWNlODY3NjcwYTkwYThmNjA4NTFhZDJlOTdiMmIyYw.field.ZGVzY3JpcHRpb24.display_name": {
+          "source": "Description",
+          "message": "설명"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6U3BhcnNlVmVjdG9yRmllbGQjYjlkZmMwNWViZDI5NjY2NmM2NDQwZGQ5NjI4ZDQyMjEyMWNlODY3NjcwYTkwYThmNjA4NTFhZDJlOTdiMmIyYw.field.ZGVzY3JpcHRpb24.short_desc": {
+          "source": "Optional description for this field, at most 256 bytes",
+          "message": "이 필드의 선택적 설명(최대 256바이트)"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6U3BhcnNlVmVjdG9yRmllbGQjYjlkZmMwNWViZDI5NjY2NmM2NDQwZGQ5NjI4ZDQyMjEyMWNlODY3NjcwYTkwYThmNjA4NTFhZDJlOTdiMmIyYw.field.ZGVzY3JpcHRpb24.desc": {
+          "source": "Optional description for this field, at most 256 bytes. `null` in responses when none was set.",
+          "message": "이 필드의 선택적 설명입니다(최대 256바이트). 설정되지 않은 경우 응답에서 `null`이 됩니다."
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6U3BhcnNlVmVjdG9yRmllbGQjYjlkZmMwNWViZDI5NjY2NmM2NDQwZGQ5NjI4ZDQyMjEyMWNlODY3NjcwYTkwYThmNjA4NTFhZDJlOTdiMmIyYw.field.dHlwZQ.display_name": {
+          "source": "Type",
+          "message": "유형"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6U3BhcnNlVmVjdG9yRmllbGQjYjlkZmMwNWViZDI5NjY2NmM2NDQwZGQ5NjI4ZDQyMjEyMWNlODY3NjcwYTkwYThmNjA4NTFhZDJlOTdiMmIyYw.field.dHlwZQ.short_desc": {
+          "source": "Identifies this as a sparse vector field",
+          "message": "희소 벡터 필드임을 식별합니다"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6U3BhcnNlVmVjdG9yRmllbGQjYjlkZmMwNWViZDI5NjY2NmM2NDQwZGQ5NjI4ZDQyMjEyMWNlODY3NjcwYTkwYThmNjA4NTFhZDJlOTdiMmIyYw.field.dHlwZQ.desc": {
+          "source": "Identifies this as a sparse vector field. Must be `sparse_vector`.",
+          "message": "희소 벡터 필드임을 식별합니다. `sparse_vector`여야 합니다."
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6U3BhcnNlVmVjdG9yRmllbGQjYjlkZmMwNWViZDI5NjY2NmM2NDQwZGQ5NjI4ZDQyMjEyMWNlODY3NjcwYTkwYThmNjA4NTFhZDJlOTdiMmIyYw.field.dHlwZQ.allowed-value.c3RyaW5nOnNwYXJzZV92ZWN0b3I.display_name": {
+          "source": "sparse_vector",
+          "message": "sparse_vector"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6U3RyaW5nRmllbGQjMTJhMzQ5YTQwOTZkNGNlYmRiZTk4ZmMzMWFmZWExYWU5YzY5MjQxNDkwMjA5NzgxYjEzZjFkZjJkNzdkYmZkMA.field.ZGVzY3JpcHRpb24.display_name": {
+          "source": "Description",
+          "message": "설명"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6U3RyaW5nRmllbGQjMTJhMzQ5YTQwOTZkNGNlYmRiZTk4ZmMzMWFmZWExYWU5YzY5MjQxNDkwMjA5NzgxYjEzZjFkZjJkNzdkYmZkMA.field.ZGVzY3JpcHRpb24.short_desc": {
+          "source": "Optional description for this field, at most 256 bytes",
+          "message": "이 필드의 선택적 설명(최대 256바이트)"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6U3RyaW5nRmllbGQjMTJhMzQ5YTQwOTZkNGNlYmRiZTk4ZmMzMWFmZWExYWU5YzY5MjQxNDkwMjA5NzgxYjEzZjFkZjJkNzdkYmZkMA.field.ZGVzY3JpcHRpb24.desc": {
+          "source": "Optional description for this field, at most 256 bytes.",
+          "message": "이 필드의 선택적 설명입니다(최대 256바이트)."
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6U3RyaW5nRmllbGQjMTJhMzQ5YTQwOTZkNGNlYmRiZTk4ZmMzMWFmZWExYWU5YzY5MjQxNDkwMjA5NzgxYjEzZjFkZjJkNzdkYmZkMA.field.ZnVsbF90ZXh0X3NlYXJjaA.display_name": {
+          "source": "Full text search",
+          "message": "전체 텍스트 검색"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6U3RyaW5nRmllbGQjMTJhMzQ5YTQwOTZkNGNlYmRiZTk4ZmMzMWFmZWExYWU5YzY5MjQxNDkwMjA5NzgxYjEzZjFkZjJkNzdkYmZkMA.field.ZnVsbF90ZXh0X3NlYXJjaA.short_desc": {
+          "source": "Full-text search configuration",
+          "message": "전체 텍스트 검색 구성"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6U3RyaW5nRmllbGQjMTJhMzQ5YTQwOTZkNGNlYmRiZTk4ZmMzMWFmZWExYWU5YzY5MjQxNDkwMjA5NzgxYjEzZjFkZjJkNzdkYmZkMA.field.ZnVsbF90ZXh0X3NlYXJjaA.desc": {
+          "source": "Full-text search configuration. When present, the field is indexed for full-text search.\n`stop_words` requires `stemming: true`. `ngram` cannot be combined with `stemming` or `stop_words`.",
+          "message": "전체 텍스트 검색 구성입니다. 지정되면 필드가 전체 텍스트 검색을 위해 인덱싱됩니다.\n`stop_words`에는 `stemming: true`가 필요합니다. `ngram`은 `stemming` 또는 `stop_words`와 함께 사용할 수 없습니다."
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6ZnVsbF90ZXh0X3NlYXJjaCM2OTMxYzg3MmE2NGMzNTg5YTNkN2U5ZDhjMzBhMjAyN2I2YmZhYjA2MDljMTlkOGE1NTZkMjhlZDUzM2FlN2Q3.field.bGFuZ3VhZ2U.display_name": {
+          "source": "Language",
+          "message": "언어"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6ZnVsbF90ZXh0X3NlYXJjaCM2OTMxYzg3MmE2NGMzNTg5YTNkN2U5ZDhjMzBhMjAyN2I2YmZhYjA2MDljMTlkOGE1NTZkMjhlZDUzM2FlN2Q3.field.bGFuZ3VhZ2U.short_desc": {
+          "source": "The language for text analysis",
+          "message": "텍스트 분석에 사용할 언어"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6ZnVsbF90ZXh0X3NlYXJjaCM2OTMxYzg3MmE2NGMzNTg5YTNkN2U5ZDhjMzBhMjAyN2I2YmZhYjA2MDljMTlkOGE1NTZkMjhlZDUzM2FlN2Q3.field.bGFuZ3VhZ2U.desc": {
+          "source": "The language for text analysis. Defaults to `en` if not specified.",
+          "message": "텍스트 분석에 사용할 언어입니다. 지정하지 않으면 기본값은 `en`입니다."
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6ZnVsbF90ZXh0X3NlYXJjaCM2OTMxYzg3MmE2NGMzNTg5YTNkN2U5ZDhjMzBhMjAyN2I2YmZhYjA2MDljMTlkOGE1NTZkMjhlZDUzM2FlN2Q3.field.bmdyYW0.display_name": {
+          "source": "Ngram",
+          "message": "N-gram"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6ZnVsbF90ZXh0X3NlYXJjaCM2OTMxYzg3MmE2NGMzNTg5YTNkN2U5ZDhjMzBhMjAyN2I2YmZhYjA2MDljMTlkOGE1NTZkMjhlZDUzM2FlN2Q3.field.bmdyYW0.short_desc": {
+          "source": "Character n-gram tokenization for substring matching",
+          "message": "부분 문자열 일치를 위한 문자 n-gram 토큰화"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6ZnVsbF90ZXh0X3NlYXJjaCM2OTMxYzg3MmE2NGMzNTg5YTNkN2U5ZDhjMzBhMjAyN2I2YmZhYjA2MDljMTlkOGE1NTZkMjhlZDUzM2FlN2Q3.field.bmdyYW0.desc": {
+          "source": "Character n-gram tokenization for substring matching. When present, the field is tokenized into character n-grams instead of words. Cannot be combined with `stemming` or `stop_words`.",
+          "message": "부분 문자열 일치를 위한 문자 n-gram 토큰화입니다. 지정되면 필드가 단어가 아닌 문자 n-gram으로 토큰화됩니다. `stemming` 또는 `stop_words`와 함께 사용할 수 없습니다."
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6Km5ncmFtIzk0ZTJmZWZmNWVkMDY5MzhiNDZhOWMyN2I5YWViNTBhYzFhMjE1YjIxZDljNjJhMDI3ZjM1MjVjZGIzZjVlOWY.field.bWF4X2dyYW0.display_name": {
+          "source": "Max gram",
+          "message": "최대 gram"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6Km5ncmFtIzk0ZTJmZWZmNWVkMDY5MzhiNDZhOWMyN2I5YWViNTBhYzFhMjE1YjIxZDljNjJhMDI3ZjM1MjVjZGIzZjVlOWY.field.bWF4X2dyYW0.short_desc": {
+          "source": "Maximum n-gram length",
+          "message": "최대 n-gram 길이"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6Km5ncmFtIzk0ZTJmZWZmNWVkMDY5MzhiNDZhOWMyN2I5YWViNTBhYzFhMjE1YjIxZDljNjJhMDI3ZjM1MjVjZGIzZjVlOWY.field.bWF4X2dyYW0.desc": {
+          "source": "Maximum n-gram length. Must be no less than `min_gram` and at most 10.",
+          "message": "최대 n-gram 길이입니다. `min_gram` 이상 10 이하여야 합니다."
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6Km5ncmFtIzk0ZTJmZWZmNWVkMDY5MzhiNDZhOWMyN2I5YWViNTBhYzFhMjE1YjIxZDljNjJhMDI3ZjM1MjVjZGIzZjVlOWY.field.bWluX2dyYW0.display_name": {
+          "source": "Min gram",
+          "message": "최소 gram"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6Km5ncmFtIzk0ZTJmZWZmNWVkMDY5MzhiNDZhOWMyN2I5YWViNTBhYzFhMjE1YjIxZDljNjJhMDI3ZjM1MjVjZGIzZjVlOWY.field.bWluX2dyYW0.short_desc": {
+          "source": "Minimum n-gram length",
+          "message": "최소 n-gram 길이"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6Km5ncmFtIzk0ZTJmZWZmNWVkMDY5MzhiNDZhOWMyN2I5YWViNTBhYzFhMjE1YjIxZDljNjJhMDI3ZjM1MjVjZGIzZjVlOWY.field.bWluX2dyYW0.desc": {
+          "source": "Minimum n-gram length. Must be at least 1 and no greater than `max_gram`.",
+          "message": "최소 n-gram 길이입니다. 1 이상이고 `max_gram` 이하여야 합니다."
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6Km5ncmFtIzk0ZTJmZWZmNWVkMDY5MzhiNDZhOWMyN2I5YWViNTBhYzFhMjE1YjIxZDljNjJhMDI3ZjM1MjVjZGIzZjVlOWY.field.cHJlZml4X29ubHk.display_name": {
+          "source": "Prefix only",
+          "message": "접두사만"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6Km5ncmFtIzk0ZTJmZWZmNWVkMDY5MzhiNDZhOWMyN2I5YWViNTBhYzFhMjE1YjIxZDljNjJhMDI3ZjM1MjVjZGIzZjVlOWY.field.cHJlZml4X29ubHk.short_desc": {
+          "source": "When 'true', only prefix n-grams anchored at the start of the token are…",
+          "message": "'true'인 경우 토큰 시작 부분에 고정된 접두사 n-gram만 생성됩니다…"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6Km5ncmFtIzk0ZTJmZWZmNWVkMDY5MzhiNDZhOWMyN2I5YWViNTBhYzFhMjE1YjIxZDljNjJhMDI3ZjM1MjVjZGIzZjVlOWY.field.cHJlZml4X29ubHk.desc": {
+          "source": "When `true`, only prefix n-grams anchored at the start of the token are generated (e.g. for autocomplete). Defaults to `false`.",
+          "message": "`true`인 경우 토큰 시작 부분에 고정된 접두사 n-gram만 생성됩니다(예: 자동 완성용). 기본값은 `false`입니다."
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6ZnVsbF90ZXh0X3NlYXJjaCM2OTMxYzg3MmE2NGMzNTg5YTNkN2U5ZDhjMzBhMjAyN2I2YmZhYjA2MDljMTlkOGE1NTZkMjhlZDUzM2FlN2Q3.field.c3RlbW1pbmc.display_name": {
+          "source": "Stemming",
+          "message": "어간 추출"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6ZnVsbF90ZXh0X3NlYXJjaCM2OTMxYzg3MmE2NGMzNTg5YTNkN2U5ZDhjMzBhMjAyN2I2YmZhYjA2MDljMTlkOGE1NTZkMjhlZDUzM2FlN2Q3.field.c3RlbW1pbmc.short_desc": {
+          "source": "Whether to apply stemming during text analysis",
+          "message": "텍스트 분석 시 어간 추출을 적용할지 여부"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6ZnVsbF90ZXh0X3NlYXJjaCM2OTMxYzg3MmE2NGMzNTg5YTNkN2U5ZDhjMzBhMjAyN2I2YmZhYjA2MDljMTlkOGE1NTZkMjhlZDUzM2FlN2Q3.field.c3RlbW1pbmc.desc": {
+          "source": "Whether to apply stemming during text analysis. Defaults to `false`.",
+          "message": "텍스트 분석 시 어간 추출을 적용할지 여부입니다. 기본값은 `false`입니다."
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6ZnVsbF90ZXh0X3NlYXJjaCM2OTMxYzg3MmE2NGMzNTg5YTNkN2U5ZDhjMzBhMjAyN2I2YmZhYjA2MDljMTlkOGE1NTZkMjhlZDUzM2FlN2Q3.field.c3RvcF93b3Jkcw.display_name": {
+          "source": "Stop words",
+          "message": "불용어"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6ZnVsbF90ZXh0X3NlYXJjaCM2OTMxYzg3MmE2NGMzNTg5YTNkN2U5ZDhjMzBhMjAyN2I2YmZhYjA2MDljMTlkOGE1NTZkMjhlZDUzM2FlN2Q3.field.c3RvcF93b3Jkcw.short_desc": {
+          "source": "Whether to filter stop words during text analysis",
+          "message": "텍스트 분석 시 불용어를 필터링할지 여부"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6ZnVsbF90ZXh0X3NlYXJjaCM2OTMxYzg3MmE2NGMzNTg5YTNkN2U5ZDhjMzBhMjAyN2I2YmZhYjA2MDljMTlkOGE1NTZkMjhlZDUzM2FlN2Q3.field.c3RvcF93b3Jkcw.desc": {
+          "source": "Whether to filter stop words during text analysis. Requires `stemming: true`. Defaults to `false`.",
+          "message": "텍스트 분석 시 불용어를 필터링할지 여부입니다. `stemming: true`가 필요합니다. 기본값은 `false`입니다."
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6U3RyaW5nRmllbGQjMTJhMzQ5YTQwOTZkNGNlYmRiZTk4ZmMzMWFmZWExYWU5YzY5MjQxNDkwMjA5NzgxYjEzZjFkZjJkNzdkYmZkMA.field.dHlwZQ.display_name": {
+          "source": "Type",
+          "message": "유형"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6U3RyaW5nRmllbGQjMTJhMzQ5YTQwOTZkNGNlYmRiZTk4ZmMzMWFmZWExYWU5YzY5MjQxNDkwMjA5NzgxYjEzZjFkZjJkNzdkYmZkMA.field.dHlwZQ.short_desc": {
+          "source": "Identifies this as a string field",
+          "message": "문자열 필드임을 식별합니다"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6U3RyaW5nRmllbGQjMTJhMzQ5YTQwOTZkNGNlYmRiZTk4ZmMzMWFmZWExYWU5YzY5MjQxNDkwMjA5NzgxYjEzZjFkZjJkNzdkYmZkMA.field.dHlwZQ.desc": {
+          "source": "Identifies this as a string field. Must be `string`.",
+          "message": "문자열 필드임을 식별합니다. `string`이어야 합니다."
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6U3RyaW5nRmllbGQjMTJhMzQ5YTQwOTZkNGNlYmRiZTk4ZmMzMWFmZWExYWU5YzY5MjQxNDkwMjA5NzgxYjEzZjFkZjJkNzdkYmZkMA.field.dHlwZQ.allowed-value.c3RyaW5nOnN0cmluZw.display_name": {
+          "source": "string",
+          "message": "문자열"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjRMV1p2Y2kxdGIyUmxiQTphZGRpdGlvbmFsUHJvcGVydGllcyNlYjM1OWFhMWJlYzZhYjA2NThiMzczNjAwZGFlMGRkZWYzOWRkNjNiZTVjNTY0NTc3NDkxY2ZmYjZjNzg5ZDJi.field.ZmlsdGVyYWJsZQ.display_name": {
+          "source": "Filterable",
+          "message": "필터 가능"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjRMV1p2Y2kxdGIyUmxiQTphZGRpdGlvbmFsUHJvcGVydGllcyNlYjM1OWFhMWJlYzZhYjA2NThiMzczNjAwZGFlMGRkZWYzOWRkNjNiZTVjNTY0NTc3NDkxY2ZmYjZjNzg5ZDJi.field.ZmlsdGVyYWJsZQ.short_desc": {
+          "source": "Whether the field is indexed and can be used in filters",
+          "message": "필드가 인덱싱되어 필터에 사용할 수 있는지 여부"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjRMV1p2Y2kxdGIyUmxiQTphZGRpdGlvbmFsUHJvcGVydGllcyNlYjM1OWFhMWJlYzZhYjA2NThiMzczNjAwZGFlMGRkZWYzOWRkNjNiZTVjNTY0NTc3NDkxY2ZmYjZjNzg5ZDJi.field.ZmlsdGVyYWJsZQ.desc": {
+          "source": "Whether the field is indexed and can be used in filters. Must be present and must be `true`: omitting it, or sending `false` or `null`, is rejected with `Field '<name>' is set to filterable: false. Only filterable: true is supported.` To leave a field unindexed, omit it from `fields` entirely.",
+          "message": "필드가 인덱싱되어 필터에 사용할 수 있는지 여부입니다. 반드시 지정해야 하며 `true`여야 합니다. 생략하거나 `false` 또는 `null`을 전송하면 `Field '<name>' is set to filterable: false. Only filterable: true is supported.` 오류로 거부됩니다. 필드를 인덱싱하지 않으려면 `fields`에서 완전히 제외하세요."
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjRMV1p2Y2kxdGIyUmxiQTphZGRpdGlvbmFsUHJvcGVydGllcyNlYjM1OWFhMWJlYzZhYjA2NThiMzczNjAwZGFlMGRkZWYzOWRkNjNiZTVjNTY0NTc3NDkxY2ZmYjZjNzg5ZDJi.field.ZmlsdGVyYWJsZQ.allowed-value.Ym9vbDp0cnVl.display_name": {
+          "source": "1",
+          "message": "1"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkyOXVabWxuZFhKbExXbHVaR1Y0OlBhdGNoU2VtYW50aWNUZXh0RmllbGQjYWJiZmQxNzY2NzY0ODQ3MGRhZThkMDAwYTk2MzQ2YzhmZWQ2MDFlMjUzNTE2ZGVhYzNiNjgwNjM5MzI2MmQ0MQ.field.bW9kZWw.display_name": {
+          "source": "Model",
+          "message": "모델"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkyOXVabWxuZFhKbExXbHVaR1Y0OlBhdGNoU2VtYW50aWNUZXh0RmllbGQjYWJiZmQxNzY2NzY0ODQ3MGRhZThkMDAwYTk2MzQ2YzhmZWQ2MDFlMjUzNTE2ZGVhYzNiNjgwNjM5MzI2MmQ0MQ.field.bW9kZWw.short_desc": {
+          "source": "The name of the embedding model",
+          "message": "임베딩 모델 이름"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkyOXVabWxuZFhKbExXbHVaR1Y0OlBhdGNoU2VtYW50aWNUZXh0RmllbGQjYWJiZmQxNzY2NzY0ODQ3MGRhZThkMDAwYTk2MzQ2YzhmZWQ2MDFlMjUzNTE2ZGVhYzNiNjgwNjM5MzI2MmQ0MQ.field.bW9kZWw.desc": {
+          "source": "The name of the embedding model. Cannot be changed once set; only specify to confirm the current model when also updating parameters.",
+          "message": "임베딩 모델 이름입니다. 한 번 설정하면 변경할 수 없으며, 매개변수를 업데이트할 때 현재 모델을 확인하는 경우에만 지정하세요."
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkyOXVabWxuZFhKbExXbHVaR1Y0OlBhdGNoU2VtYW50aWNUZXh0RmllbGQjYWJiZmQxNzY2NzY0ODQ3MGRhZThkMDAwYTk2MzQ2YzhmZWQ2MDFlMjUzNTE2ZGVhYzNiNjgwNjM5MzI2MmQ0MQ.field.cmVhZF9wYXJhbWV0ZXJz.display_name": {
+          "source": "Read parameters",
+          "message": "읽기 매개변수"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkyOXVabWxuZFhKbExXbHVaR1Y0OlBhdGNoU2VtYW50aWNUZXh0RmllbGQjYWJiZmQxNzY2NzY0ODQ3MGRhZThkMDAwYTk2MzQ2YzhmZWQ2MDFlMjUzNTE2ZGVhYzNiNjgwNjM5MzI2MmQ0MQ.field.cmVhZF9wYXJhbWV0ZXJz.short_desc": {
+          "source": "Updated model-specific parameters applied at query time",
+          "message": "쿼리 시 적용되는 업데이트된 모델별 매개변수"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkyOXVabWxuZFhKbExXbHVaR1Y0OlBhdGNoU2VtYW50aWNUZXh0RmllbGQjYWJiZmQxNzY2NzY0ODQ3MGRhZThkMDAwYTk2MzQ2YzhmZWQ2MDFlMjUzNTE2ZGVhYzNiNjgwNjM5MzI2MmQ0MQ.field.cmVhZF9wYXJhbWV0ZXJz.desc": {
+          "source": "Updated model-specific parameters applied at query time.",
+          "message": "쿼리 시 적용되는 업데이트된 모델별 매개변수입니다."
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkyOXVabWxuZFhKbExXbHVaR1Y0OlBhdGNoU2VtYW50aWNUZXh0RmllbGQjYWJiZmQxNzY2NzY0ODQ3MGRhZThkMDAwYTk2MzQ2YzhmZWQ2MDFlMjUzNTE2ZGVhYzNiNjgwNjM5MzI2MmQ0MQ.field.dHlwZQ.display_name": {
+          "source": "Type",
+          "message": "유형"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkyOXVabWxuZFhKbExXbHVaR1Y0OlBhdGNoU2VtYW50aWNUZXh0RmllbGQjYWJiZmQxNzY2NzY0ODQ3MGRhZThkMDAwYTk2MzQ2YzhmZWQ2MDFlMjUzNTE2ZGVhYzNiNjgwNjM5MzI2MmQ0MQ.field.dHlwZQ.short_desc": {
+          "source": "The field type",
+          "message": "필드 유형"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkyOXVabWxuZFhKbExXbHVaR1Y0OlBhdGNoU2VtYW50aWNUZXh0RmllbGQjYWJiZmQxNzY2NzY0ODQ3MGRhZThkMDAwYTk2MzQ2YzhmZWQ2MDFlMjUzNTE2ZGVhYzNiNjgwNjM5MzI2MmQ0MQ.field.dHlwZQ.desc": {
+          "source": "The field type. Must be `semantic_text`.",
+          "message": "필드 유형입니다. `semantic_text`여야 합니다."
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkyOXVabWxuZFhKbExXbHVaR1Y0OlBhdGNoU2VtYW50aWNUZXh0RmllbGQjYWJiZmQxNzY2NzY0ODQ3MGRhZThkMDAwYTk2MzQ2YzhmZWQ2MDFlMjUzNTE2ZGVhYzNiNjgwNjM5MzI2MmQ0MQ.field.dHlwZQ.allowed-value.c3RyaW5nOnNlbWFudGljX3RleHQ.display_name": {
+          "source": "semantic_text",
+          "message": "semantic_text"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkyOXVabWxuZFhKbExXbHVaR1Y0OlBhdGNoU2VtYW50aWNUZXh0RmllbGQjYWJiZmQxNzY2NzY0ODQ3MGRhZThkMDAwYTk2MzQ2YzhmZWQ2MDFlMjUzNTE2ZGVhYzNiNjgwNjM5MzI2MmQ0MQ.field.d3JpdGVfcGFyYW1ldGVycw.display_name": {
+          "source": "Write parameters",
+          "message": "쓰기 매개변수"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkyOXVabWxuZFhKbExXbHVaR1Y0OlBhdGNoU2VtYW50aWNUZXh0RmllbGQjYWJiZmQxNzY2NzY0ODQ3MGRhZThkMDAwYTk2MzQ2YzhmZWQ2MDFlMjUzNTE2ZGVhYzNiNjgwNjM5MzI2MmQ0MQ.field.d3JpdGVfcGFyYW1ldGVycw.short_desc": {
+          "source": "Updated model-specific parameters applied at write time",
+          "message": "쓰기 시 적용되는 업데이트된 모델별 매개변수"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkyOXVabWxuZFhKbExXbHVaR1Y0OlBhdGNoU2VtYW50aWNUZXh0RmllbGQjYWJiZmQxNzY2NzY0ODQ3MGRhZThkMDAwYTk2MzQ2YzhmZWQ2MDFlMjUzNTE2ZGVhYzNiNjgwNjM5MzI2MmQ0MQ.field.d3JpdGVfcGFyYW1ldGVycw.desc": {
+          "source": "Updated model-specific parameters applied at write time.",
+          "message": "쓰기 시 적용되는 업데이트된 모델별 매개변수입니다."
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFc1aGJXVnpjR0ZqWlE6YWRkaXRpb25hbFByb3BlcnRpZXMjZmU0YzQyZGExNzllODg4YTk2ZGZmZmYyYThiNWI2NTJkN2I5YTI4YjkzZTZkYjU2NDY3NjhjZDUwYThlY2E1ZQ.field.ZmlsdGVyYWJsZQ.display_name": {
+          "source": "Filterable",
+          "message": "필터 가능"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFc1aGJXVnpjR0ZqWlE6YWRkaXRpb25hbFByb3BlcnRpZXMjZmU0YzQyZGExNzllODg4YTk2ZGZmZmYyYThiNWI2NTJkN2I5YTI4YjkzZTZkYjU2NDY3NjhjZDUwYThlY2E1ZQ.field.ZmlsdGVyYWJsZQ.short_desc": {
+          "source": "Whether the field is indexed and can be used in filters",
+          "message": "필드가 인덱싱되어 필터에 사용할 수 있는지 여부"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFc1aGJXVnpjR0ZqWlE6YWRkaXRpb25hbFByb3BlcnRpZXMjZmU0YzQyZGExNzllODg4YTk2ZGZmZmYyYThiNWI2NTJkN2I5YTI4YjkzZTZkYjU2NDY3NjhjZDUwYThlY2E1ZQ.field.ZmlsdGVyYWJsZQ.desc": {
+          "source": "Whether the field is indexed and can be used in filters. Must be present and must be `true`: omitting it, or sending `false` or `null`, is rejected with `Field '<name>' is set to filterable: false. Only filterable: true is supported.` To leave a field unindexed, omit it from `fields` entirely.",
+          "message": "필드가 인덱싱되어 필터에 사용할 수 있는지 여부입니다. 반드시 지정해야 하며 `true`여야 합니다. 생략하거나 `false` 또는 `null`을 전송하면 `Field '<name>' is set to filterable: false. Only filterable: true is supported.` 오류로 거부됩니다. 필드를 인덱싱하지 않으려면 `fields`에서 완전히 제외하세요."
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFc1aGJXVnpjR0ZqWlE6YWRkaXRpb25hbFByb3BlcnRpZXMjZmU0YzQyZGExNzllODg4YTk2ZGZmZmYyYThiNWI2NTJkN2I5YTI4YjkzZTZkYjU2NDY3NjhjZDUwYThlY2E1ZQ.field.ZmlsdGVyYWJsZQ.allowed-value.Ym9vbDp0cnVl.display_name": {
+          "source": "1",
+          "message": "1"
+        },
+        "app.UGluZWNvbmU.action.dXBzZXJ0LWRvY3VtZW50cw.option.ZG9jdW1lbnRz.union.U3BhcnNlVmFsdWVzIzQ3NDdiMGYyNzBiMzkxZDI5YzFmMTMzMTQ0ZjI3YzA2MjQxNjA0ZTMyYmI5YWYxYjVkY2M5YTg4OWUxZDUxNjI.field.aW5kaWNlcw.display_name": {
+          "source": "Indices",
+          "message": "인덱스"
+        },
+        "app.UGluZWNvbmU.action.dXBzZXJ0LWRvY3VtZW50cw.option.ZG9jdW1lbnRz.union.U3BhcnNlVmFsdWVzIzQ3NDdiMGYyNzBiMzkxZDI5YzFmMTMzMTQ0ZjI3YzA2MjQxNjA0ZTMyYmI5YWYxYjVkY2M5YTg4OWUxZDUxNjI.field.aW5kaWNlcw.short_desc": {
+          "source": "The indices of the sparse data",
+          "message": "희소 데이터의 인덱스"
+        },
+        "app.UGluZWNvbmU.action.dXBzZXJ0LWRvY3VtZW50cw.option.ZG9jdW1lbnRz.union.U3BhcnNlVmFsdWVzIzQ3NDdiMGYyNzBiMzkxZDI5YzFmMTMzMTQ0ZjI3YzA2MjQxNjA0ZTMyYmI5YWYxYjVkY2M5YTg4OWUxZDUxNjI.field.aW5kaWNlcw.desc": {
+          "source": "The indices of the sparse data.",
+          "message": "희소 데이터의 인덱스입니다."
+        },
+        "app.UGluZWNvbmU.action.dXBzZXJ0LWRvY3VtZW50cw.option.ZG9jdW1lbnRz.union.U3BhcnNlVmFsdWVzIzQ3NDdiMGYyNzBiMzkxZDI5YzFmMTMzMTQ0ZjI3YzA2MjQxNjA0ZTMyYmI5YWYxYjVkY2M5YTg4OWUxZDUxNjI.field.dmFsdWVz.display_name": {
+          "source": "Values",
+          "message": "값"
+        },
+        "app.UGluZWNvbmU.action.dXBzZXJ0LWRvY3VtZW50cw.option.ZG9jdW1lbnRz.union.U3BhcnNlVmFsdWVzIzQ3NDdiMGYyNzBiMzkxZDI5YzFmMTMzMTQ0ZjI3YzA2MjQxNjA0ZTMyYmI5YWYxYjVkY2M5YTg4OWUxZDUxNjI.field.dmFsdWVz.short_desc": {
+          "source": "The corresponding values of the sparse data, which must be with the same…",
+          "message": "희소 데이터의 해당 값으로, 동일한 길이여야 합니다…"
+        },
+        "app.UGluZWNvbmU.action.dXBzZXJ0LWRvY3VtZW50cw.option.ZG9jdW1lbnRz.union.U3BhcnNlVmFsdWVzIzQ3NDdiMGYyNzBiMzkxZDI5YzFmMTMzMTQ0ZjI3YzA2MjQxNjA0ZTMyYmI5YWYxYjVkY2M5YTg4OWUxZDUxNjI.field.dmFsdWVz.desc": {
+          "source": "The corresponding values of the sparse data, which must be with the same length as the indices.",
+          "message": "희소 데이터의 해당 값으로, 인덱스와 동일한 길이여야 합니다."
+        },
+        "app.UGluZWNvbmU.action.dXBkYXRlLWRvY3VtZW50cw.option.ZG9jdW1lbnRz.union.U3BhcnNlVmFsdWVzIzQ3NDdiMGYyNzBiMzkxZDI5YzFmMTMzMTQ0ZjI3YzA2MjQxNjA0ZTMyYmI5YWYxYjVkY2M5YTg4OWUxZDUxNjI.field.aW5kaWNlcw.display_name": {
+          "source": "Indices",
+          "message": "인덱스"
+        },
+        "app.UGluZWNvbmU.action.dXBkYXRlLWRvY3VtZW50cw.option.ZG9jdW1lbnRz.union.U3BhcnNlVmFsdWVzIzQ3NDdiMGYyNzBiMzkxZDI5YzFmMTMzMTQ0ZjI3YzA2MjQxNjA0ZTMyYmI5YWYxYjVkY2M5YTg4OWUxZDUxNjI.field.aW5kaWNlcw.short_desc": {
+          "source": "The indices of the sparse data",
+          "message": "희소 데이터의 인덱스"
+        },
+        "app.UGluZWNvbmU.action.dXBkYXRlLWRvY3VtZW50cw.option.ZG9jdW1lbnRz.union.U3BhcnNlVmFsdWVzIzQ3NDdiMGYyNzBiMzkxZDI5YzFmMTMzMTQ0ZjI3YzA2MjQxNjA0ZTMyYmI5YWYxYjVkY2M5YTg4OWUxZDUxNjI.field.aW5kaWNlcw.desc": {
+          "source": "The indices of the sparse data.",
+          "message": "희소 데이터의 인덱스입니다."
+        },
+        "app.UGluZWNvbmU.action.dXBkYXRlLWRvY3VtZW50cw.option.ZG9jdW1lbnRz.union.U3BhcnNlVmFsdWVzIzQ3NDdiMGYyNzBiMzkxZDI5YzFmMTMzMTQ0ZjI3YzA2MjQxNjA0ZTMyYmI5YWYxYjVkY2M5YTg4OWUxZDUxNjI.field.dmFsdWVz.display_name": {
+          "source": "Values",
+          "message": "값"
+        },
+        "app.UGluZWNvbmU.action.dXBkYXRlLWRvY3VtZW50cw.option.ZG9jdW1lbnRz.union.U3BhcnNlVmFsdWVzIzQ3NDdiMGYyNzBiMzkxZDI5YzFmMTMzMTQ0ZjI3YzA2MjQxNjA0ZTMyYmI5YWYxYjVkY2M5YTg4OWUxZDUxNjI.field.dmFsdWVz.short_desc": {
+          "source": "The corresponding values of the sparse data, which must be with the same…",
+          "message": "희소 데이터의 해당 값으로, 동일한 길이여야 합니다…"
+        },
+        "app.UGluZWNvbmU.action.dXBkYXRlLWRvY3VtZW50cw.option.ZG9jdW1lbnRz.union.U3BhcnNlVmFsdWVzIzQ3NDdiMGYyNzBiMzkxZDI5YzFmMTMzMTQ0ZjI3YzA2MjQxNjA0ZTMyYmI5YWYxYjVkY2M5YTg4OWUxZDUxNjI.field.dmFsdWVz.desc": {
+          "source": "The corresponding values of the sparse data, which must be with the same length as the indices.",
+          "message": "희소 데이터의 해당 값으로, 인덱스와 동일한 길이여야 합니다."
+        },
+        "app.UGluZWNvbmU.action.dXBkYXRlLWRvY3VtZW50cw.option.c2V0X2ZpZWxkcw.union.U3BhcnNlVmFsdWVzIzQ3NDdiMGYyNzBiMzkxZDI5YzFmMTMzMTQ0ZjI3YzA2MjQxNjA0ZTMyYmI5YWYxYjVkY2M5YTg4OWUxZDUxNjI.field.aW5kaWNlcw.display_name": {
+          "source": "Indices",
+          "message": "인덱스"
+        },
+        "app.UGluZWNvbmU.action.dXBkYXRlLWRvY3VtZW50cw.option.c2V0X2ZpZWxkcw.union.U3BhcnNlVmFsdWVzIzQ3NDdiMGYyNzBiMzkxZDI5YzFmMTMzMTQ0ZjI3YzA2MjQxNjA0ZTMyYmI5YWYxYjVkY2M5YTg4OWUxZDUxNjI.field.aW5kaWNlcw.short_desc": {
+          "source": "The indices of the sparse data",
+          "message": "희소 데이터의 인덱스"
+        },
+        "app.UGluZWNvbmU.action.dXBkYXRlLWRvY3VtZW50cw.option.c2V0X2ZpZWxkcw.union.U3BhcnNlVmFsdWVzIzQ3NDdiMGYyNzBiMzkxZDI5YzFmMTMzMTQ0ZjI3YzA2MjQxNjA0ZTMyYmI5YWYxYjVkY2M5YTg4OWUxZDUxNjI.field.aW5kaWNlcw.desc": {
+          "source": "The indices of the sparse data.",
+          "message": "희소 데이터의 인덱스입니다."
+        },
+        "app.UGluZWNvbmU.action.dXBkYXRlLWRvY3VtZW50cw.option.c2V0X2ZpZWxkcw.union.U3BhcnNlVmFsdWVzIzQ3NDdiMGYyNzBiMzkxZDI5YzFmMTMzMTQ0ZjI3YzA2MjQxNjA0ZTMyYmI5YWYxYjVkY2M5YTg4OWUxZDUxNjI.field.dmFsdWVz.display_name": {
+          "source": "Values",
+          "message": "값"
+        },
+        "app.UGluZWNvbmU.action.dXBkYXRlLWRvY3VtZW50cw.option.c2V0X2ZpZWxkcw.union.U3BhcnNlVmFsdWVzIzQ3NDdiMGYyNzBiMzkxZDI5YzFmMTMzMTQ0ZjI3YzA2MjQxNjA0ZTMyYmI5YWYxYjVkY2M5YTg4OWUxZDUxNjI.field.dmFsdWVz.short_desc": {
+          "source": "The corresponding values of the sparse data, which must be with the same…",
+          "message": "희소 데이터의 해당 값으로, 동일한 길이여야 합니다…"
+        },
+        "app.UGluZWNvbmU.action.dXBkYXRlLWRvY3VtZW50cw.option.c2V0X2ZpZWxkcw.union.U3BhcnNlVmFsdWVzIzQ3NDdiMGYyNzBiMzkxZDI5YzFmMTMzMTQ0ZjI3YzA2MjQxNjA0ZTMyYmI5YWYxYjVkY2M5YTg4OWUxZDUxNjI.field.dmFsdWVz.desc": {
+          "source": "The corresponding values of the sparse data, which must be with the same length as the indices.",
+          "message": "희소 데이터의 해당 값으로, 인덱스와 동일한 길이여야 합니다."
         }
       }
     }

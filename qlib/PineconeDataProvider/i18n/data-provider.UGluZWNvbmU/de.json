@@ -4865,6 +4865,366 @@
         "app.UGluZWNvbmU.action.ZGVsZXRl.option.dGFibGU.desc": {
           "source": "The table to work with: `indexes`, `collections`, `backups`, `backup-schedules`, `restore-jobs`, `models`, `namespaces`, `imports`, `vectors` or `documents`",
           "message": "Die Tabelle, mit der gearbeitet werden soll: `indexes`, `collections`, `backups`, `backup-schedules`, `restore-jobs`, `models`, `namespaces`, `imports`, `vectors` oder `documents`"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6RGVuc2VWZWN0b3JGaWVsZCM4NDMyNWIwNWJhYjY2Y2QzMGZmOGFhYjhmYjBmMzVjMjEzM2ViZGQ3MGU0YmM0YjkyYTJlNzJkMGEzZjlkNmIx.field.ZGVzY3JpcHRpb24.display_name": {
+          "source": "Description",
+          "message": "Beschreibung"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6RGVuc2VWZWN0b3JGaWVsZCM4NDMyNWIwNWJhYjY2Y2QzMGZmOGFhYjhmYjBmMzVjMjEzM2ViZGQ3MGU0YmM0YjkyYTJlNzJkMGEzZjlkNmIx.field.ZGVzY3JpcHRpb24.short_desc": {
+          "source": "Optional description for this field, at most 256 bytes",
+          "message": "Optionale Beschreibung dieses Felds mit höchstens 256 Byte"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6RGVuc2VWZWN0b3JGaWVsZCM4NDMyNWIwNWJhYjY2Y2QzMGZmOGFhYjhmYjBmMzVjMjEzM2ViZGQ3MGU0YmM0YjkyYTJlNzJkMGEzZjlkNmIx.field.ZGVzY3JpcHRpb24.desc": {
+          "source": "Optional description for this field, at most 256 bytes. `null` in responses when none was set.",
+          "message": "Optionale Beschreibung dieses Felds mit höchstens 256 Byte. Ohne Beschreibung enthalten Antworten `null`."
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6RGVuc2VWZWN0b3JGaWVsZCM4NDMyNWIwNWJhYjY2Y2QzMGZmOGFhYjhmYjBmMzVjMjEzM2ViZGQ3MGU0YmM0YjkyYTJlNzJkMGEzZjlkNmIx.field.ZGltZW5zaW9u.display_name": {
+          "source": "Dimension",
+          "message": "Dimension"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6RGVuc2VWZWN0b3JGaWVsZCM4NDMyNWIwNWJhYjY2Y2QzMGZmOGFhYjhmYjBmMzVjMjEzM2ViZGQ3MGU0YmM0YjkyYTJlNzJkMGEzZjlkNmIx.field.ZGltZW5zaW9u.short_desc": {
+          "source": "The number of dimensions in the dense vectors stored in this field",
+          "message": "Anzahl der Dimensionen der in diesem Feld gespeicherten dichten Vektoren"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6RGVuc2VWZWN0b3JGaWVsZCM4NDMyNWIwNWJhYjY2Y2QzMGZmOGFhYjhmYjBmMzVjMjEzM2ViZGQ3MGU0YmM0YjkyYTJlNzJkMGEzZjlkNmIx.field.ZGltZW5zaW9u.desc": {
+          "source": "The number of dimensions in the dense vectors stored in this field.",
+          "message": "Anzahl der Dimensionen der in diesem Feld gespeicherten dichten Vektoren."
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6RGVuc2VWZWN0b3JGaWVsZCM4NDMyNWIwNWJhYjY2Y2QzMGZmOGFhYjhmYjBmMzVjMjEzM2ViZGQ3MGU0YmM0YjkyYTJlNzJkMGEzZjlkNmIx.field.bWV0cmlj.display_name": {
+          "source": "Metric",
+          "message": "Metrik"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6RGVuc2VWZWN0b3JGaWVsZCM4NDMyNWIwNWJhYjY2Y2QzMGZmOGFhYjhmYjBmMzVjMjEzM2ViZGQ3MGU0YmM0YjkyYTJlNzJkMGEzZjlkNmIx.field.bWV0cmlj.short_desc": {
+          "source": "The distance metric used for similarity search",
+          "message": "Distanzmetrik für die Ähnlichkeitssuche"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6RGVuc2VWZWN0b3JGaWVsZCM4NDMyNWIwNWJhYjY2Y2QzMGZmOGFhYjhmYjBmMzVjMjEzM2ViZGQ3MGU0YmM0YjkyYTJlNzJkMGEzZjlkNmIx.field.bWV0cmlj.desc": {
+          "source": "The distance metric used for similarity search.\nPossible values: `cosine`, `dotproduct`, or `euclidean`.",
+          "message": "Distanzmetrik für die Ähnlichkeitssuche.\nMögliche Werte: `cosine`, `dotproduct` oder `euclidean`."
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6RGVuc2VWZWN0b3JGaWVsZCM4NDMyNWIwNWJhYjY2Y2QzMGZmOGFhYjhmYjBmMzVjMjEzM2ViZGQ3MGU0YmM0YjkyYTJlNzJkMGEzZjlkNmIx.field.dHlwZQ.display_name": {
+          "source": "Type",
+          "message": "Typ"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6RGVuc2VWZWN0b3JGaWVsZCM4NDMyNWIwNWJhYjY2Y2QzMGZmOGFhYjhmYjBmMzVjMjEzM2ViZGQ3MGU0YmM0YjkyYTJlNzJkMGEzZjlkNmIx.field.dHlwZQ.short_desc": {
+          "source": "Identifies this as a dense vector field",
+          "message": "Kennzeichnet das Feld als Feld für dichte Vektoren"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6RGVuc2VWZWN0b3JGaWVsZCM4NDMyNWIwNWJhYjY2Y2QzMGZmOGFhYjhmYjBmMzVjMjEzM2ViZGQ3MGU0YmM0YjkyYTJlNzJkMGEzZjlkNmIx.field.dHlwZQ.desc": {
+          "source": "Identifies this as a dense vector field. Must be `dense_vector`.",
+          "message": "Kennzeichnet das Feld als Feld für dichte Vektoren. Der Wert muss `dense_vector` sein."
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6RGVuc2VWZWN0b3JGaWVsZCM4NDMyNWIwNWJhYjY2Y2QzMGZmOGFhYjhmYjBmMzVjMjEzM2ViZGQ3MGU0YmM0YjkyYTJlNzJkMGEzZjlkNmIx.field.dHlwZQ.allowed-value.c3RyaW5nOmRlbnNlX3ZlY3Rvcg.display_name": {
+          "source": "dense_vector",
+          "message": "dense_vector"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6U3BhcnNlVmVjdG9yRmllbGQjYjlkZmMwNWViZDI5NjY2NmM2NDQwZGQ5NjI4ZDQyMjEyMWNlODY3NjcwYTkwYThmNjA4NTFhZDJlOTdiMmIyYw.field.ZGVzY3JpcHRpb24.display_name": {
+          "source": "Description",
+          "message": "Beschreibung"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6U3BhcnNlVmVjdG9yRmllbGQjYjlkZmMwNWViZDI5NjY2NmM2NDQwZGQ5NjI4ZDQyMjEyMWNlODY3NjcwYTkwYThmNjA4NTFhZDJlOTdiMmIyYw.field.ZGVzY3JpcHRpb24.short_desc": {
+          "source": "Optional description for this field, at most 256 bytes",
+          "message": "Optionale Beschreibung dieses Felds mit höchstens 256 Byte"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6U3BhcnNlVmVjdG9yRmllbGQjYjlkZmMwNWViZDI5NjY2NmM2NDQwZGQ5NjI4ZDQyMjEyMWNlODY3NjcwYTkwYThmNjA4NTFhZDJlOTdiMmIyYw.field.ZGVzY3JpcHRpb24.desc": {
+          "source": "Optional description for this field, at most 256 bytes. `null` in responses when none was set.",
+          "message": "Optionale Beschreibung dieses Felds mit höchstens 256 Byte. Ohne Beschreibung enthalten Antworten `null`."
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6U3BhcnNlVmVjdG9yRmllbGQjYjlkZmMwNWViZDI5NjY2NmM2NDQwZGQ5NjI4ZDQyMjEyMWNlODY3NjcwYTkwYThmNjA4NTFhZDJlOTdiMmIyYw.field.dHlwZQ.display_name": {
+          "source": "Type",
+          "message": "Typ"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6U3BhcnNlVmVjdG9yRmllbGQjYjlkZmMwNWViZDI5NjY2NmM2NDQwZGQ5NjI4ZDQyMjEyMWNlODY3NjcwYTkwYThmNjA4NTFhZDJlOTdiMmIyYw.field.dHlwZQ.short_desc": {
+          "source": "Identifies this as a sparse vector field",
+          "message": "Kennzeichnet das Feld als Feld für dünn besetzte Vektoren"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6U3BhcnNlVmVjdG9yRmllbGQjYjlkZmMwNWViZDI5NjY2NmM2NDQwZGQ5NjI4ZDQyMjEyMWNlODY3NjcwYTkwYThmNjA4NTFhZDJlOTdiMmIyYw.field.dHlwZQ.desc": {
+          "source": "Identifies this as a sparse vector field. Must be `sparse_vector`.",
+          "message": "Kennzeichnet das Feld als Feld für dünn besetzte Vektoren. Der Wert muss `sparse_vector` sein."
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6U3BhcnNlVmVjdG9yRmllbGQjYjlkZmMwNWViZDI5NjY2NmM2NDQwZGQ5NjI4ZDQyMjEyMWNlODY3NjcwYTkwYThmNjA4NTFhZDJlOTdiMmIyYw.field.dHlwZQ.allowed-value.c3RyaW5nOnNwYXJzZV92ZWN0b3I.display_name": {
+          "source": "sparse_vector",
+          "message": "sparse_vector"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6U3RyaW5nRmllbGQjMTJhMzQ5YTQwOTZkNGNlYmRiZTk4ZmMzMWFmZWExYWU5YzY5MjQxNDkwMjA5NzgxYjEzZjFkZjJkNzdkYmZkMA.field.ZGVzY3JpcHRpb24.display_name": {
+          "source": "Description",
+          "message": "Beschreibung"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6U3RyaW5nRmllbGQjMTJhMzQ5YTQwOTZkNGNlYmRiZTk4ZmMzMWFmZWExYWU5YzY5MjQxNDkwMjA5NzgxYjEzZjFkZjJkNzdkYmZkMA.field.ZGVzY3JpcHRpb24.short_desc": {
+          "source": "Optional description for this field, at most 256 bytes",
+          "message": "Optionale Beschreibung dieses Felds mit höchstens 256 Byte"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6U3RyaW5nRmllbGQjMTJhMzQ5YTQwOTZkNGNlYmRiZTk4ZmMzMWFmZWExYWU5YzY5MjQxNDkwMjA5NzgxYjEzZjFkZjJkNzdkYmZkMA.field.ZGVzY3JpcHRpb24.desc": {
+          "source": "Optional description for this field, at most 256 bytes.",
+          "message": "Optionale Beschreibung dieses Felds mit höchstens 256 Byte."
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6U3RyaW5nRmllbGQjMTJhMzQ5YTQwOTZkNGNlYmRiZTk4ZmMzMWFmZWExYWU5YzY5MjQxNDkwMjA5NzgxYjEzZjFkZjJkNzdkYmZkMA.field.ZnVsbF90ZXh0X3NlYXJjaA.display_name": {
+          "source": "Full text search",
+          "message": "Volltextsuche"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6U3RyaW5nRmllbGQjMTJhMzQ5YTQwOTZkNGNlYmRiZTk4ZmMzMWFmZWExYWU5YzY5MjQxNDkwMjA5NzgxYjEzZjFkZjJkNzdkYmZkMA.field.ZnVsbF90ZXh0X3NlYXJjaA.short_desc": {
+          "source": "Full-text search configuration",
+          "message": "Konfiguration der Volltextsuche"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6U3RyaW5nRmllbGQjMTJhMzQ5YTQwOTZkNGNlYmRiZTk4ZmMzMWFmZWExYWU5YzY5MjQxNDkwMjA5NzgxYjEzZjFkZjJkNzdkYmZkMA.field.ZnVsbF90ZXh0X3NlYXJjaA.desc": {
+          "source": "Full-text search configuration. When present, the field is indexed for full-text search.\n`stop_words` requires `stemming: true`. `ngram` cannot be combined with `stemming` or `stop_words`.",
+          "message": "Konfiguration der Volltextsuche. Ist diese Konfiguration vorhanden, wird das Feld für die Volltextsuche indiziert.\n`stop_words` erfordert `stemming: true`. `ngram` ist nicht mit `stemming` oder `stop_words` kombinierbar."
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6ZnVsbF90ZXh0X3NlYXJjaCM2OTMxYzg3MmE2NGMzNTg5YTNkN2U5ZDhjMzBhMjAyN2I2YmZhYjA2MDljMTlkOGE1NTZkMjhlZDUzM2FlN2Q3.field.bGFuZ3VhZ2U.display_name": {
+          "source": "Language",
+          "message": "Sprache"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6ZnVsbF90ZXh0X3NlYXJjaCM2OTMxYzg3MmE2NGMzNTg5YTNkN2U5ZDhjMzBhMjAyN2I2YmZhYjA2MDljMTlkOGE1NTZkMjhlZDUzM2FlN2Q3.field.bGFuZ3VhZ2U.short_desc": {
+          "source": "The language for text analysis",
+          "message": "Sprache für die Textanalyse"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6ZnVsbF90ZXh0X3NlYXJjaCM2OTMxYzg3MmE2NGMzNTg5YTNkN2U5ZDhjMzBhMjAyN2I2YmZhYjA2MDljMTlkOGE1NTZkMjhlZDUzM2FlN2Q3.field.bGFuZ3VhZ2U.desc": {
+          "source": "The language for text analysis. Defaults to `en` if not specified.",
+          "message": "Sprache für die Textanalyse. Ohne Angabe gilt `en`."
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6ZnVsbF90ZXh0X3NlYXJjaCM2OTMxYzg3MmE2NGMzNTg5YTNkN2U5ZDhjMzBhMjAyN2I2YmZhYjA2MDljMTlkOGE1NTZkMjhlZDUzM2FlN2Q3.field.bmdyYW0.display_name": {
+          "source": "Ngram",
+          "message": "N-Gramm"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6ZnVsbF90ZXh0X3NlYXJjaCM2OTMxYzg3MmE2NGMzNTg5YTNkN2U5ZDhjMzBhMjAyN2I2YmZhYjA2MDljMTlkOGE1NTZkMjhlZDUzM2FlN2Q3.field.bmdyYW0.short_desc": {
+          "source": "Character n-gram tokenization for substring matching",
+          "message": "Zerlegung in Zeichen-N-Gramme für die Teilstringsuche"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6ZnVsbF90ZXh0X3NlYXJjaCM2OTMxYzg3MmE2NGMzNTg5YTNkN2U5ZDhjMzBhMjAyN2I2YmZhYjA2MDljMTlkOGE1NTZkMjhlZDUzM2FlN2Q3.field.bmdyYW0.desc": {
+          "source": "Character n-gram tokenization for substring matching. When present, the field is tokenized into character n-grams instead of words. Cannot be combined with `stemming` or `stop_words`.",
+          "message": "Zerlegung in Zeichen-N-Gramme für die Teilstringsuche. Ist diese Option vorhanden, wird das Feld in Zeichen-N-Gramme statt in Wörter zerlegt. Nicht mit `stemming` oder `stop_words` kombinierbar."
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6Km5ncmFtIzk0ZTJmZWZmNWVkMDY5MzhiNDZhOWMyN2I5YWViNTBhYzFhMjE1YjIxZDljNjJhMDI3ZjM1MjVjZGIzZjVlOWY.field.bWF4X2dyYW0.display_name": {
+          "source": "Max gram",
+          "message": "Max. N-Gramm-Länge"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6Km5ncmFtIzk0ZTJmZWZmNWVkMDY5MzhiNDZhOWMyN2I5YWViNTBhYzFhMjE1YjIxZDljNjJhMDI3ZjM1MjVjZGIzZjVlOWY.field.bWF4X2dyYW0.short_desc": {
+          "source": "Maximum n-gram length",
+          "message": "Maximale Länge der N-Gramme"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6Km5ncmFtIzk0ZTJmZWZmNWVkMDY5MzhiNDZhOWMyN2I5YWViNTBhYzFhMjE1YjIxZDljNjJhMDI3ZjM1MjVjZGIzZjVlOWY.field.bWF4X2dyYW0.desc": {
+          "source": "Maximum n-gram length. Must be no less than `min_gram` and at most 10.",
+          "message": "Maximale Länge der N-Gramme. Muss mindestens `min_gram` und höchstens 10 betragen."
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6Km5ncmFtIzk0ZTJmZWZmNWVkMDY5MzhiNDZhOWMyN2I5YWViNTBhYzFhMjE1YjIxZDljNjJhMDI3ZjM1MjVjZGIzZjVlOWY.field.bWluX2dyYW0.display_name": {
+          "source": "Min gram",
+          "message": "Min. N-Gramm-Länge"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6Km5ncmFtIzk0ZTJmZWZmNWVkMDY5MzhiNDZhOWMyN2I5YWViNTBhYzFhMjE1YjIxZDljNjJhMDI3ZjM1MjVjZGIzZjVlOWY.field.bWluX2dyYW0.short_desc": {
+          "source": "Minimum n-gram length",
+          "message": "Minimale Länge der N-Gramme"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6Km5ncmFtIzk0ZTJmZWZmNWVkMDY5MzhiNDZhOWMyN2I5YWViNTBhYzFhMjE1YjIxZDljNjJhMDI3ZjM1MjVjZGIzZjVlOWY.field.bWluX2dyYW0.desc": {
+          "source": "Minimum n-gram length. Must be at least 1 and no greater than `max_gram`.",
+          "message": "Minimale Länge der N-Gramme. Muss mindestens 1 und höchstens `max_gram` betragen."
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6Km5ncmFtIzk0ZTJmZWZmNWVkMDY5MzhiNDZhOWMyN2I5YWViNTBhYzFhMjE1YjIxZDljNjJhMDI3ZjM1MjVjZGIzZjVlOWY.field.cHJlZml4X29ubHk.display_name": {
+          "source": "Prefix only",
+          "message": "Nur Präfix"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6Km5ncmFtIzk0ZTJmZWZmNWVkMDY5MzhiNDZhOWMyN2I5YWViNTBhYzFhMjE1YjIxZDljNjJhMDI3ZjM1MjVjZGIzZjVlOWY.field.cHJlZml4X29ubHk.short_desc": {
+          "source": "When 'true', only prefix n-grams anchored at the start of the token are…",
+          "message": "Bei 'true' werden nur Präfix-N-Gramme ab dem Tokenanfang…"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6Km5ncmFtIzk0ZTJmZWZmNWVkMDY5MzhiNDZhOWMyN2I5YWViNTBhYzFhMjE1YjIxZDljNjJhMDI3ZjM1MjVjZGIzZjVlOWY.field.cHJlZml4X29ubHk.desc": {
+          "source": "When `true`, only prefix n-grams anchored at the start of the token are generated (e.g. for autocomplete). Defaults to `false`.",
+          "message": "Bei `true` werden nur Präfix-N-Gramme ab dem Tokenanfang erzeugt (z. B. für die Autovervollständigung). Standardwert: `false`."
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6ZnVsbF90ZXh0X3NlYXJjaCM2OTMxYzg3MmE2NGMzNTg5YTNkN2U5ZDhjMzBhMjAyN2I2YmZhYjA2MDljMTlkOGE1NTZkMjhlZDUzM2FlN2Q3.field.c3RlbW1pbmc.display_name": {
+          "source": "Stemming",
+          "message": "Wortstammreduktion"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6ZnVsbF90ZXh0X3NlYXJjaCM2OTMxYzg3MmE2NGMzNTg5YTNkN2U5ZDhjMzBhMjAyN2I2YmZhYjA2MDljMTlkOGE1NTZkMjhlZDUzM2FlN2Q3.field.c3RlbW1pbmc.short_desc": {
+          "source": "Whether to apply stemming during text analysis",
+          "message": "Ob bei der Textanalyse Wörter auf ihren Stamm reduziert werden sollen"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6ZnVsbF90ZXh0X3NlYXJjaCM2OTMxYzg3MmE2NGMzNTg5YTNkN2U5ZDhjMzBhMjAyN2I2YmZhYjA2MDljMTlkOGE1NTZkMjhlZDUzM2FlN2Q3.field.c3RlbW1pbmc.desc": {
+          "source": "Whether to apply stemming during text analysis. Defaults to `false`.",
+          "message": "Ob bei der Textanalyse Wörter auf ihren Stamm reduziert werden sollen. Standardwert: `false`."
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6ZnVsbF90ZXh0X3NlYXJjaCM2OTMxYzg3MmE2NGMzNTg5YTNkN2U5ZDhjMzBhMjAyN2I2YmZhYjA2MDljMTlkOGE1NTZkMjhlZDUzM2FlN2Q3.field.c3RvcF93b3Jkcw.display_name": {
+          "source": "Stop words",
+          "message": "Stoppwörter"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6ZnVsbF90ZXh0X3NlYXJjaCM2OTMxYzg3MmE2NGMzNTg5YTNkN2U5ZDhjMzBhMjAyN2I2YmZhYjA2MDljMTlkOGE1NTZkMjhlZDUzM2FlN2Q3.field.c3RvcF93b3Jkcw.short_desc": {
+          "source": "Whether to filter stop words during text analysis",
+          "message": "Ob bei der Textanalyse Stoppwörter herausgefiltert werden sollen"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6ZnVsbF90ZXh0X3NlYXJjaCM2OTMxYzg3MmE2NGMzNTg5YTNkN2U5ZDhjMzBhMjAyN2I2YmZhYjA2MDljMTlkOGE1NTZkMjhlZDUzM2FlN2Q3.field.c3RvcF93b3Jkcw.desc": {
+          "source": "Whether to filter stop words during text analysis. Requires `stemming: true`. Defaults to `false`.",
+          "message": "Ob bei der Textanalyse Stoppwörter herausgefiltert werden sollen. Erfordert `stemming: true`. Standardwert: `false`."
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6U3RyaW5nRmllbGQjMTJhMzQ5YTQwOTZkNGNlYmRiZTk4ZmMzMWFmZWExYWU5YzY5MjQxNDkwMjA5NzgxYjEzZjFkZjJkNzdkYmZkMA.field.dHlwZQ.display_name": {
+          "source": "Type",
+          "message": "Typ"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6U3RyaW5nRmllbGQjMTJhMzQ5YTQwOTZkNGNlYmRiZTk4ZmMzMWFmZWExYWU5YzY5MjQxNDkwMjA5NzgxYjEzZjFkZjJkNzdkYmZkMA.field.dHlwZQ.short_desc": {
+          "source": "Identifies this as a string field",
+          "message": "Kennzeichnet das Feld als Zeichenkettenfeld"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6U3RyaW5nRmllbGQjMTJhMzQ5YTQwOTZkNGNlYmRiZTk4ZmMzMWFmZWExYWU5YzY5MjQxNDkwMjA5NzgxYjEzZjFkZjJkNzdkYmZkMA.field.dHlwZQ.desc": {
+          "source": "Identifies this as a string field. Must be `string`.",
+          "message": "Kennzeichnet das Feld als Zeichenkettenfeld. Der Wert muss `string` sein."
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjQ6U3RyaW5nRmllbGQjMTJhMzQ5YTQwOTZkNGNlYmRiZTk4ZmMzMWFmZWExYWU5YzY5MjQxNDkwMjA5NzgxYjEzZjFkZjJkNzdkYmZkMA.field.dHlwZQ.allowed-value.c3RyaW5nOnN0cmluZw.display_name": {
+          "source": "string",
+          "message": "string"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjRMV1p2Y2kxdGIyUmxiQTphZGRpdGlvbmFsUHJvcGVydGllcyNlYjM1OWFhMWJlYzZhYjA2NThiMzczNjAwZGFlMGRkZWYzOWRkNjNiZTVjNTY0NTc3NDkxY2ZmYjZjNzg5ZDJi.field.ZmlsdGVyYWJsZQ.display_name": {
+          "source": "Filterable",
+          "message": "Filterbar"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjRMV1p2Y2kxdGIyUmxiQTphZGRpdGlvbmFsUHJvcGVydGllcyNlYjM1OWFhMWJlYzZhYjA2NThiMzczNjAwZGFlMGRkZWYzOWRkNjNiZTVjNTY0NTc3NDkxY2ZmYjZjNzg5ZDJi.field.ZmlsdGVyYWJsZQ.short_desc": {
+          "source": "Whether the field is indexed and can be used in filters",
+          "message": "Ob das Feld indiziert ist und in Filtern verwendet werden kann"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjRMV1p2Y2kxdGIyUmxiQTphZGRpdGlvbmFsUHJvcGVydGllcyNlYjM1OWFhMWJlYzZhYjA2NThiMzczNjAwZGFlMGRkZWYzOWRkNjNiZTVjNTY0NTc3NDkxY2ZmYjZjNzg5ZDJi.field.ZmlsdGVyYWJsZQ.desc": {
+          "source": "Whether the field is indexed and can be used in filters. Must be present and must be `true`: omitting it, or sending `false` or `null`, is rejected with `Field '<name>' is set to filterable: false. Only filterable: true is supported.` To leave a field unindexed, omit it from `fields` entirely.",
+          "message": "Ob das Feld indiziert ist und in Filtern verwendet werden kann. Die Angabe ist erforderlich und muss `true` sein. Fehlt sie oder wird `false` oder `null` gesendet, wird die Anfrage mit folgender Meldung abgelehnt: `Field '<name>' is set to filterable: false. Only filterable: true is supported.` Um ein Feld nicht zu indizieren, lassen Sie es in `fields` ganz weg."
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFdsdVpHVjRMV1p2Y2kxdGIyUmxiQTphZGRpdGlvbmFsUHJvcGVydGllcyNlYjM1OWFhMWJlYzZhYjA2NThiMzczNjAwZGFlMGRkZWYzOWRkNjNiZTVjNTY0NTc3NDkxY2ZmYjZjNzg5ZDJi.field.ZmlsdGVyYWJsZQ.allowed-value.Ym9vbDp0cnVl.display_name": {
+          "source": "1",
+          "message": "1"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkyOXVabWxuZFhKbExXbHVaR1Y0OlBhdGNoU2VtYW50aWNUZXh0RmllbGQjYWJiZmQxNzY2NzY0ODQ3MGRhZThkMDAwYTk2MzQ2YzhmZWQ2MDFlMjUzNTE2ZGVhYzNiNjgwNjM5MzI2MmQ0MQ.field.bW9kZWw.display_name": {
+          "source": "Model",
+          "message": "Modell"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkyOXVabWxuZFhKbExXbHVaR1Y0OlBhdGNoU2VtYW50aWNUZXh0RmllbGQjYWJiZmQxNzY2NzY0ODQ3MGRhZThkMDAwYTk2MzQ2YzhmZWQ2MDFlMjUzNTE2ZGVhYzNiNjgwNjM5MzI2MmQ0MQ.field.bW9kZWw.short_desc": {
+          "source": "The name of the embedding model",
+          "message": "Name des Embedding-Modells"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkyOXVabWxuZFhKbExXbHVaR1Y0OlBhdGNoU2VtYW50aWNUZXh0RmllbGQjYWJiZmQxNzY2NzY0ODQ3MGRhZThkMDAwYTk2MzQ2YzhmZWQ2MDFlMjUzNTE2ZGVhYzNiNjgwNjM5MzI2MmQ0MQ.field.bW9kZWw.desc": {
+          "source": "The name of the embedding model. Cannot be changed once set; only specify to confirm the current model when also updating parameters.",
+          "message": "Name des Embedding-Modells. Nach dem Festlegen nicht mehr änderbar. Nur zur Bestätigung des aktuellen Modells bei gleichzeitiger Aktualisierung der Parameter angeben."
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkyOXVabWxuZFhKbExXbHVaR1Y0OlBhdGNoU2VtYW50aWNUZXh0RmllbGQjYWJiZmQxNzY2NzY0ODQ3MGRhZThkMDAwYTk2MzQ2YzhmZWQ2MDFlMjUzNTE2ZGVhYzNiNjgwNjM5MzI2MmQ0MQ.field.cmVhZF9wYXJhbWV0ZXJz.display_name": {
+          "source": "Read parameters",
+          "message": "Leseparameter"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkyOXVabWxuZFhKbExXbHVaR1Y0OlBhdGNoU2VtYW50aWNUZXh0RmllbGQjYWJiZmQxNzY2NzY0ODQ3MGRhZThkMDAwYTk2MzQ2YzhmZWQ2MDFlMjUzNTE2ZGVhYzNiNjgwNjM5MzI2MmQ0MQ.field.cmVhZF9wYXJhbWV0ZXJz.short_desc": {
+          "source": "Updated model-specific parameters applied at query time",
+          "message": "Aktualisierte modellspezifische Parameter, die bei der Abfrage angewendet werden"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkyOXVabWxuZFhKbExXbHVaR1Y0OlBhdGNoU2VtYW50aWNUZXh0RmllbGQjYWJiZmQxNzY2NzY0ODQ3MGRhZThkMDAwYTk2MzQ2YzhmZWQ2MDFlMjUzNTE2ZGVhYzNiNjgwNjM5MzI2MmQ0MQ.field.cmVhZF9wYXJhbWV0ZXJz.desc": {
+          "source": "Updated model-specific parameters applied at query time.",
+          "message": "Aktualisierte modellspezifische Parameter, die bei der Abfrage angewendet werden."
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkyOXVabWxuZFhKbExXbHVaR1Y0OlBhdGNoU2VtYW50aWNUZXh0RmllbGQjYWJiZmQxNzY2NzY0ODQ3MGRhZThkMDAwYTk2MzQ2YzhmZWQ2MDFlMjUzNTE2ZGVhYzNiNjgwNjM5MzI2MmQ0MQ.field.dHlwZQ.display_name": {
+          "source": "Type",
+          "message": "Typ"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkyOXVabWxuZFhKbExXbHVaR1Y0OlBhdGNoU2VtYW50aWNUZXh0RmllbGQjYWJiZmQxNzY2NzY0ODQ3MGRhZThkMDAwYTk2MzQ2YzhmZWQ2MDFlMjUzNTE2ZGVhYzNiNjgwNjM5MzI2MmQ0MQ.field.dHlwZQ.short_desc": {
+          "source": "The field type",
+          "message": "Feldtyp"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkyOXVabWxuZFhKbExXbHVaR1Y0OlBhdGNoU2VtYW50aWNUZXh0RmllbGQjYWJiZmQxNzY2NzY0ODQ3MGRhZThkMDAwYTk2MzQ2YzhmZWQ2MDFlMjUzNTE2ZGVhYzNiNjgwNjM5MzI2MmQ0MQ.field.dHlwZQ.desc": {
+          "source": "The field type. Must be `semantic_text`.",
+          "message": "Feldtyp. Der Wert muss `semantic_text` sein."
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkyOXVabWxuZFhKbExXbHVaR1Y0OlBhdGNoU2VtYW50aWNUZXh0RmllbGQjYWJiZmQxNzY2NzY0ODQ3MGRhZThkMDAwYTk2MzQ2YzhmZWQ2MDFlMjUzNTE2ZGVhYzNiNjgwNjM5MzI2MmQ0MQ.field.dHlwZQ.allowed-value.c3RyaW5nOnNlbWFudGljX3RleHQ.display_name": {
+          "source": "semantic_text",
+          "message": "semantic_text"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkyOXVabWxuZFhKbExXbHVaR1Y0OlBhdGNoU2VtYW50aWNUZXh0RmllbGQjYWJiZmQxNzY2NzY0ODQ3MGRhZThkMDAwYTk2MzQ2YzhmZWQ2MDFlMjUzNTE2ZGVhYzNiNjgwNjM5MzI2MmQ0MQ.field.d3JpdGVfcGFyYW1ldGVycw.display_name": {
+          "source": "Write parameters",
+          "message": "Schreibparameter"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkyOXVabWxuZFhKbExXbHVaR1Y0OlBhdGNoU2VtYW50aWNUZXh0RmllbGQjYWJiZmQxNzY2NzY0ODQ3MGRhZThkMDAwYTk2MzQ2YzhmZWQ2MDFlMjUzNTE2ZGVhYzNiNjgwNjM5MzI2MmQ0MQ.field.d3JpdGVfcGFyYW1ldGVycw.short_desc": {
+          "source": "Updated model-specific parameters applied at write time",
+          "message": "Aktualisierte modellspezifische Parameter, die beim Schreiben angewendet werden"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkyOXVabWxuZFhKbExXbHVaR1Y0OlBhdGNoU2VtYW50aWNUZXh0RmllbGQjYWJiZmQxNzY2NzY0ODQ3MGRhZThkMDAwYTk2MzQ2YzhmZWQ2MDFlMjUzNTE2ZGVhYzNiNjgwNjM5MzI2MmQ0MQ.field.d3JpdGVfcGFyYW1ldGVycw.desc": {
+          "source": "Updated model-specific parameters applied at write time.",
+          "message": "Aktualisierte modellspezifische Parameter, die beim Schreiben angewendet werden."
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFc1aGJXVnpjR0ZqWlE6YWRkaXRpb25hbFByb3BlcnRpZXMjZmU0YzQyZGExNzllODg4YTk2ZGZmZmYyYThiNWI2NTJkN2I5YTI4YjkzZTZkYjU2NDY3NjhjZDUwYThlY2E1ZQ.field.ZmlsdGVyYWJsZQ.display_name": {
+          "source": "Filterable",
+          "message": "Filterbar"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFc1aGJXVnpjR0ZqWlE6YWRkaXRpb25hbFByb3BlcnRpZXMjZmU0YzQyZGExNzllODg4YTk2ZGZmZmYyYThiNWI2NTJkN2I5YTI4YjkzZTZkYjU2NDY3NjhjZDUwYThlY2E1ZQ.field.ZmlsdGVyYWJsZQ.short_desc": {
+          "source": "Whether the field is indexed and can be used in filters",
+          "message": "Ob das Feld indiziert ist und in Filtern verwendet werden kann"
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFc1aGJXVnpjR0ZqWlE6YWRkaXRpb25hbFByb3BlcnRpZXMjZmU0YzQyZGExNzllODg4YTk2ZGZmZmYyYThiNWI2NTJkN2I5YTI4YjkzZTZkYjU2NDY3NjhjZDUwYThlY2E1ZQ.field.ZmlsdGVyYWJsZQ.desc": {
+          "source": "Whether the field is indexed and can be used in filters. Must be present and must be `true`: omitting it, or sending `false` or `null`, is rejected with `Field '<name>' is set to filterable: false. Only filterable: true is supported.` To leave a field unindexed, omit it from `fields` entirely.",
+          "message": "Ob das Feld indiziert ist und in Filtern verwendet werden kann. Die Angabe ist erforderlich und muss `true` sein. Fehlt sie oder wird `false` oder `null` gesendet, wird die Anfrage mit folgender Meldung abgelehnt: `Field '<name>' is set to filterable: false. Only filterable: true is supported.` Um ein Feld nicht zu indizieren, lassen Sie es in `fields` ganz weg."
+        },
+        "app.UGluZWNvbmU.type.YWN0aW9uOlkzSmxZWFJsTFc1aGJXVnpjR0ZqWlE6YWRkaXRpb25hbFByb3BlcnRpZXMjZmU0YzQyZGExNzllODg4YTk2ZGZmZmYyYThiNWI2NTJkN2I5YTI4YjkzZTZkYjU2NDY3NjhjZDUwYThlY2E1ZQ.field.ZmlsdGVyYWJsZQ.allowed-value.Ym9vbDp0cnVl.display_name": {
+          "source": "1",
+          "message": "1"
+        },
+        "app.UGluZWNvbmU.action.dXBzZXJ0LWRvY3VtZW50cw.option.ZG9jdW1lbnRz.union.U3BhcnNlVmFsdWVzIzQ3NDdiMGYyNzBiMzkxZDI5YzFmMTMzMTQ0ZjI3YzA2MjQxNjA0ZTMyYmI5YWYxYjVkY2M5YTg4OWUxZDUxNjI.field.aW5kaWNlcw.display_name": {
+          "source": "Indices",
+          "message": "Indizes"
+        },
+        "app.UGluZWNvbmU.action.dXBzZXJ0LWRvY3VtZW50cw.option.ZG9jdW1lbnRz.union.U3BhcnNlVmFsdWVzIzQ3NDdiMGYyNzBiMzkxZDI5YzFmMTMzMTQ0ZjI3YzA2MjQxNjA0ZTMyYmI5YWYxYjVkY2M5YTg4OWUxZDUxNjI.field.aW5kaWNlcw.short_desc": {
+          "source": "The indices of the sparse data",
+          "message": "Indizes der dünn besetzten Daten"
+        },
+        "app.UGluZWNvbmU.action.dXBzZXJ0LWRvY3VtZW50cw.option.ZG9jdW1lbnRz.union.U3BhcnNlVmFsdWVzIzQ3NDdiMGYyNzBiMzkxZDI5YzFmMTMzMTQ0ZjI3YzA2MjQxNjA0ZTMyYmI5YWYxYjVkY2M5YTg4OWUxZDUxNjI.field.aW5kaWNlcw.desc": {
+          "source": "The indices of the sparse data.",
+          "message": "Indizes der dünn besetzten Daten."
+        },
+        "app.UGluZWNvbmU.action.dXBzZXJ0LWRvY3VtZW50cw.option.ZG9jdW1lbnRz.union.U3BhcnNlVmFsdWVzIzQ3NDdiMGYyNzBiMzkxZDI5YzFmMTMzMTQ0ZjI3YzA2MjQxNjA0ZTMyYmI5YWYxYjVkY2M5YTg4OWUxZDUxNjI.field.dmFsdWVz.display_name": {
+          "source": "Values",
+          "message": "Werte"
+        },
+        "app.UGluZWNvbmU.action.dXBzZXJ0LWRvY3VtZW50cw.option.ZG9jdW1lbnRz.union.U3BhcnNlVmFsdWVzIzQ3NDdiMGYyNzBiMzkxZDI5YzFmMTMzMTQ0ZjI3YzA2MjQxNjA0ZTMyYmI5YWYxYjVkY2M5YTg4OWUxZDUxNjI.field.dmFsdWVz.short_desc": {
+          "source": "The corresponding values of the sparse data, which must be with the same…",
+          "message": "Die zugehörigen Werte der dünn besetzten Daten. Die Werteliste muss…"
+        },
+        "app.UGluZWNvbmU.action.dXBzZXJ0LWRvY3VtZW50cw.option.ZG9jdW1lbnRz.union.U3BhcnNlVmFsdWVzIzQ3NDdiMGYyNzBiMzkxZDI5YzFmMTMzMTQ0ZjI3YzA2MjQxNjA0ZTMyYmI5YWYxYjVkY2M5YTg4OWUxZDUxNjI.field.dmFsdWVz.desc": {
+          "source": "The corresponding values of the sparse data, which must be with the same length as the indices.",
+          "message": "Die zugehörigen Werte der dünn besetzten Daten. Die Werteliste muss so lang sein wie die Indexliste."
+        },
+        "app.UGluZWNvbmU.action.dXBkYXRlLWRvY3VtZW50cw.option.ZG9jdW1lbnRz.union.U3BhcnNlVmFsdWVzIzQ3NDdiMGYyNzBiMzkxZDI5YzFmMTMzMTQ0ZjI3YzA2MjQxNjA0ZTMyYmI5YWYxYjVkY2M5YTg4OWUxZDUxNjI.field.aW5kaWNlcw.display_name": {
+          "source": "Indices",
+          "message": "Indizes"
+        },
+        "app.UGluZWNvbmU.action.dXBkYXRlLWRvY3VtZW50cw.option.ZG9jdW1lbnRz.union.U3BhcnNlVmFsdWVzIzQ3NDdiMGYyNzBiMzkxZDI5YzFmMTMzMTQ0ZjI3YzA2MjQxNjA0ZTMyYmI5YWYxYjVkY2M5YTg4OWUxZDUxNjI.field.aW5kaWNlcw.short_desc": {
+          "source": "The indices of the sparse data",
+          "message": "Indizes der dünn besetzten Daten"
+        },
+        "app.UGluZWNvbmU.action.dXBkYXRlLWRvY3VtZW50cw.option.ZG9jdW1lbnRz.union.U3BhcnNlVmFsdWVzIzQ3NDdiMGYyNzBiMzkxZDI5YzFmMTMzMTQ0ZjI3YzA2MjQxNjA0ZTMyYmI5YWYxYjVkY2M5YTg4OWUxZDUxNjI.field.aW5kaWNlcw.desc": {
+          "source": "The indices of the sparse data.",
+          "message": "Indizes der dünn besetzten Daten."
+        },
+        "app.UGluZWNvbmU.action.dXBkYXRlLWRvY3VtZW50cw.option.ZG9jdW1lbnRz.union.U3BhcnNlVmFsdWVzIzQ3NDdiMGYyNzBiMzkxZDI5YzFmMTMzMTQ0ZjI3YzA2MjQxNjA0ZTMyYmI5YWYxYjVkY2M5YTg4OWUxZDUxNjI.field.dmFsdWVz.display_name": {
+          "source": "Values",
+          "message": "Werte"
+        },
+        "app.UGluZWNvbmU.action.dXBkYXRlLWRvY3VtZW50cw.option.ZG9jdW1lbnRz.union.U3BhcnNlVmFsdWVzIzQ3NDdiMGYyNzBiMzkxZDI5YzFmMTMzMTQ0ZjI3YzA2MjQxNjA0ZTMyYmI5YWYxYjVkY2M5YTg4OWUxZDUxNjI.field.dmFsdWVz.short_desc": {
+          "source": "The corresponding values of the sparse data, which must be with the same…",
+          "message": "Die zugehörigen Werte der dünn besetzten Daten. Die Werteliste muss…"
+        },
+        "app.UGluZWNvbmU.action.dXBkYXRlLWRvY3VtZW50cw.option.ZG9jdW1lbnRz.union.U3BhcnNlVmFsdWVzIzQ3NDdiMGYyNzBiMzkxZDI5YzFmMTMzMTQ0ZjI3YzA2MjQxNjA0ZTMyYmI5YWYxYjVkY2M5YTg4OWUxZDUxNjI.field.dmFsdWVz.desc": {
+          "source": "The corresponding values of the sparse data, which must be with the same length as the indices.",
+          "message": "Die zugehörigen Werte der dünn besetzten Daten. Die Werteliste muss so lang sein wie die Indexliste."
+        },
+        "app.UGluZWNvbmU.action.dXBkYXRlLWRvY3VtZW50cw.option.c2V0X2ZpZWxkcw.union.U3BhcnNlVmFsdWVzIzQ3NDdiMGYyNzBiMzkxZDI5YzFmMTMzMTQ0ZjI3YzA2MjQxNjA0ZTMyYmI5YWYxYjVkY2M5YTg4OWUxZDUxNjI.field.aW5kaWNlcw.display_name": {
+          "source": "Indices",
+          "message": "Indizes"
+        },
+        "app.UGluZWNvbmU.action.dXBkYXRlLWRvY3VtZW50cw.option.c2V0X2ZpZWxkcw.union.U3BhcnNlVmFsdWVzIzQ3NDdiMGYyNzBiMzkxZDI5YzFmMTMzMTQ0ZjI3YzA2MjQxNjA0ZTMyYmI5YWYxYjVkY2M5YTg4OWUxZDUxNjI.field.aW5kaWNlcw.short_desc": {
+          "source": "The indices of the sparse data",
+          "message": "Indizes der dünn besetzten Daten"
+        },
+        "app.UGluZWNvbmU.action.dXBkYXRlLWRvY3VtZW50cw.option.c2V0X2ZpZWxkcw.union.U3BhcnNlVmFsdWVzIzQ3NDdiMGYyNzBiMzkxZDI5YzFmMTMzMTQ0ZjI3YzA2MjQxNjA0ZTMyYmI5YWYxYjVkY2M5YTg4OWUxZDUxNjI.field.aW5kaWNlcw.desc": {
+          "source": "The indices of the sparse data.",
+          "message": "Indizes der dünn besetzten Daten."
+        },
+        "app.UGluZWNvbmU.action.dXBkYXRlLWRvY3VtZW50cw.option.c2V0X2ZpZWxkcw.union.U3BhcnNlVmFsdWVzIzQ3NDdiMGYyNzBiMzkxZDI5YzFmMTMzMTQ0ZjI3YzA2MjQxNjA0ZTMyYmI5YWYxYjVkY2M5YTg4OWUxZDUxNjI.field.dmFsdWVz.display_name": {
+          "source": "Values",
+          "message": "Werte"
+        },
+        "app.UGluZWNvbmU.action.dXBkYXRlLWRvY3VtZW50cw.option.c2V0X2ZpZWxkcw.union.U3BhcnNlVmFsdWVzIzQ3NDdiMGYyNzBiMzkxZDI5YzFmMTMzMTQ0ZjI3YzA2MjQxNjA0ZTMyYmI5YWYxYjVkY2M5YTg4OWUxZDUxNjI.field.dmFsdWVz.short_desc": {
+          "source": "The corresponding values of the sparse data, which must be with the same…",
+          "message": "Die zugehörigen Werte der dünn besetzten Daten. Die Werteliste muss…"
+        },
+        "app.UGluZWNvbmU.action.dXBkYXRlLWRvY3VtZW50cw.option.c2V0X2ZpZWxkcw.union.U3BhcnNlVmFsdWVzIzQ3NDdiMGYyNzBiMzkxZDI5YzFmMTMzMTQ0ZjI3YzA2MjQxNjA0ZTMyYmI5YWYxYjVkY2M5YTg4OWUxZDUxNjI.field.dmFsdWVz.desc": {
+          "source": "The corresponding values of the sparse data, which must be with the same length as the indices.",
+          "message": "Die zugehörigen Werte der dünn besetzten Daten. Die Werteliste muss so lang sein wie die Indexliste."
         }
       }
     }

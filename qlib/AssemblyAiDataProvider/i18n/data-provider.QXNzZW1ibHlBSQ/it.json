@@ -7962,6 +7962,150 @@
         "app.QXNzZW1ibHlBSQ.action.dHJhbnNjcmliZQ.option.dHJhbnNjcmlwdGlvbl90aW1lb3V0.desc": {
           "source": "Positive polling time budget. Defaults to 30 minutes. A timeout leaves the server job running; use its ID to retrieve or delete it.",
           "message": "Budget positivo per il tempo di votazione. Il valore predefinito è 30 minuti. Un timeout lascia il lavoro del server in esecuzione; utilizzare il suo ID per recuperarlo o eliminarlo."
+        },
+        "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXN0cmVhbWluZy10b2tlbg.option.YWNjZXNz.field.ZW5hYmxlZA.display_name": {
+          "source": "Enabled",
+          "message": "Abilitato"
+        },
+        "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXN0cmVhbWluZy10b2tlbg.option.YWNjZXNz.field.ZW5hYmxlZA.short_desc": {
+          "source": "Set to 'false' to stop the token from opening this product",
+          "message": "Impostare su 'false' per impedire l’accesso al prodotto con il token"
+        },
+        "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXN0cmVhbWluZy10b2tlbg.option.YWNjZXNz.field.ZW5hYmxlZA.desc": {
+          "source": "Set to `false` to stop the token from opening this product.",
+          "message": "Impostare su `false` per impedire l’accesso al prodotto con il token."
+        },
+        "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXN0cmVhbWluZy10b2tlbg.option.YWNjZXNz.field.bW9kZWxz.display_name": {
+          "source": "Models",
+          "message": "Modelli"
+        },
+        "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXN0cmVhbWluZy10b2tlbg.option.YWNjZXNz.field.bW9kZWxz.short_desc": {
+          "source": "Limits per model id",
+          "message": "Limiti per ID modello"
+        },
+        "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXN0cmVhbWluZy10b2tlbg.option.YWNjZXNz.field.bW9kZWxz.desc": {
+          "source": "Limits per model id. Only `llm_gateway` takes `models`.",
+          "message": "Limiti per ID modello. Solo `llm_gateway` accetta `models`."
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOlkzSmxZWFJsTFhOMGNtVmhiV2x1WnkxMGIydGxiZzpNb2RlbExpbWl0I2M1ZmE4YjgyYTIwNDE5MzE0N2E3NGNkNDczNjg4NTRiYzZlODIwNjRhZjRjY2JjNzA0OTVmMGI3YzZlYTFmN2U.field.bWF4X3Byb21wdF9zaXpl.display_name": {
+          "source": "Max prompt size",
+          "message": "Dimensione massima del prompt"
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOlkzSmxZWFJsTFhOMGNtVmhiV2x1WnkxMGIydGxiZzpNb2RlbExpbWl0I2M1ZmE4YjgyYTIwNDE5MzE0N2E3NGNkNDczNjg4NTRiYzZlODIwNjRhZjRjY2JjNzA0OTVmMGI3YzZlYTFmN2U.field.bWF4X3Byb21wdF9zaXpl.short_desc": {
+          "source": "The longest prompt, in characters",
+          "message": "Lunghezza massima del prompt in caratteri"
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOlkzSmxZWFJsTFhOMGNtVmhiV2x1WnkxMGIydGxiZzpNb2RlbExpbWl0I2M1ZmE4YjgyYTIwNDE5MzE0N2E3NGNkNDczNjg4NTRiYzZlODIwNjRhZjRjY2JjNzA0OTVmMGI3YzZlYTFmN2U.field.bWF4X3Byb21wdF9zaXpl.desc": {
+          "source": "The longest prompt, in characters. Unset, 5000.",
+          "message": "Lunghezza massima del prompt in caratteri. Se omessa, si usa 5000."
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOlkzSmxZWFJsTFhOMGNtVmhiV2x1WnkxMGIydGxiZzpNb2RlbExpbWl0I2M1ZmE4YjgyYTIwNDE5MzE0N2E3NGNkNDczNjg4NTRiYzZlODIwNjRhZjRjY2JjNzA0OTVmMGI3YzZlYTFmN2U.field.bWF4X3Rva2Vucw.display_name": {
+          "source": "Max tokens",
+          "message": "Token massimi"
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOlkzSmxZWFJsTFhOMGNtVmhiV2x1WnkxMGIydGxiZzpNb2RlbExpbWl0I2M1ZmE4YjgyYTIwNDE5MzE0N2E3NGNkNDczNjg4NTRiYzZlODIwNjRhZjRjY2JjNzA0OTVmMGI3YzZlYTFmN2U.field.bWF4X3Rva2Vucw.short_desc": {
+          "source": "The largest 'max_tokens' a request may set",
+          "message": "Valore massimo di 'max_tokens' consentito in una richiesta"
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOlkzSmxZWFJsTFhOMGNtVmhiV2x1WnkxMGIydGxiZzpNb2RlbExpbWl0I2M1ZmE4YjgyYTIwNDE5MzE0N2E3NGNkNDczNjg4NTRiYzZlODIwNjRhZjRjY2JjNzA0OTVmMGI3YzZlYTFmN2U.field.bWF4X3Rva2Vucw.desc": {
+          "source": "The largest `max_tokens` a request may set.",
+          "message": "Valore massimo di `max_tokens` consentito in una richiesta."
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOlkzSmxZWFJsTFhOMGNtVmhiV2x1WnkxMGIydGxiZzpNb2RlbExpbWl0I2M1ZmE4YjgyYTIwNDE5MzE0N2E3NGNkNDczNjg4NTRiYzZlODIwNjRhZjRjY2JjNzA0OTVmMGI3YzZlYTFmN2U.field.cnBt.display_name": {
+          "source": "Rpm",
+          "message": "Richieste al minuto"
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOlkzSmxZWFJsTFhOMGNtVmhiV2x1WnkxMGIydGxiZzpNb2RlbExpbWl0I2M1ZmE4YjgyYTIwNDE5MzE0N2E3NGNkNDczNjg4NTRiYzZlODIwNjRhZjRjY2JjNzA0OTVmMGI3YzZlYTFmN2U.field.cnBt.short_desc": {
+          "source": "Requests per minute made with this token",
+          "message": "Richieste al minuto con questo token"
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOlkzSmxZWFJsTFhOMGNtVmhiV2x1WnkxMGIydGxiZzpNb2RlbExpbWl0I2M1ZmE4YjgyYTIwNDE5MzE0N2E3NGNkNDczNjg4NTRiYzZlODIwNjRhZjRjY2JjNzA0OTVmMGI3YzZlYTFmN2U.field.cnBt.desc": {
+          "source": "Requests per minute made with this token. Unset, the model gets 10.",
+          "message": "Richieste al minuto con questo token. Se non specificato, al modello sono consentite 10 richieste al minuto."
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOlkzSmxZWFJsTFhOMGNtVmhiV2x1WnkxMGIydGxiZzpNb2RlbExpbWl0I2M1ZmE4YjgyYTIwNDE5MzE0N2E3NGNkNDczNjg4NTRiYzZlODIwNjRhZjRjY2JjNzA0OTVmMGI3YzZlYTFmN2U.field.dHBt.display_name": {
+          "source": "Tpm",
+          "message": "Token al minuto"
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOlkzSmxZWFJsTFhOMGNtVmhiV2x1WnkxMGIydGxiZzpNb2RlbExpbWl0I2M1ZmE4YjgyYTIwNDE5MzE0N2E3NGNkNDczNjg4NTRiYzZlODIwNjRhZjRjY2JjNzA0OTVmMGI3YzZlYTFmN2U.field.dHBt.short_desc": {
+          "source": "Tokens per minute made with this token",
+          "message": "Token elaborati al minuto con questo token"
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOlkzSmxZWFJsTFhOMGNtVmhiV2x1WnkxMGIydGxiZzpNb2RlbExpbWl0I2M1ZmE4YjgyYTIwNDE5MzE0N2E3NGNkNDczNjg4NTRiYzZlODIwNjRhZjRjY2JjNzA0OTVmMGI3YzZlYTFmN2U.field.dHBt.desc": {
+          "source": "Tokens per minute made with this token. Unset, it is derived from `rpm`.",
+          "message": "Token elaborati al minuto con questo token. Se non specificato, il valore viene ricavato da `rpm`."
+        },
+        "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXZvaWNlLWFnZW50LXRva2Vu.option.YWNjZXNz.field.ZW5hYmxlZA.display_name": {
+          "source": "Enabled",
+          "message": "Abilitato"
+        },
+        "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXZvaWNlLWFnZW50LXRva2Vu.option.YWNjZXNz.field.ZW5hYmxlZA.short_desc": {
+          "source": "Set to 'false' to stop the token from opening this product",
+          "message": "Impostare su 'false' per impedire l’accesso al prodotto con il token"
+        },
+        "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXZvaWNlLWFnZW50LXRva2Vu.option.YWNjZXNz.field.ZW5hYmxlZA.desc": {
+          "source": "Set to `false` to stop the token from opening this product.",
+          "message": "Impostare su `false` per impedire l’accesso al prodotto con il token."
+        },
+        "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXZvaWNlLWFnZW50LXRva2Vu.option.YWNjZXNz.field.bW9kZWxz.display_name": {
+          "source": "Models",
+          "message": "Modelli"
+        },
+        "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXZvaWNlLWFnZW50LXRva2Vu.option.YWNjZXNz.field.bW9kZWxz.short_desc": {
+          "source": "Limits per model id",
+          "message": "Limiti per ID modello"
+        },
+        "app.QXNzZW1ibHlBSQ.action.Y3JlYXRlLXZvaWNlLWFnZW50LXRva2Vu.option.YWNjZXNz.field.bW9kZWxz.desc": {
+          "source": "Limits per model id. Only `llm_gateway` takes `models`.",
+          "message": "Limiti per ID modello. Solo `llm_gateway` accetta `models`."
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOlkzSmxZWFJsTFhadmFXTmxMV0ZuWlc1MExYUnZhMlZ1Ok1vZGVsTGltaXQjYzVmYThiODJhMjA0MTkzMTQ3YTc0Y2Q0NzM2ODg1NGJjNmU4MjA2NGFmNGNjYmM3MDQ5NWYwYjdjNmVhMWY3ZQ.field.bWF4X3Byb21wdF9zaXpl.display_name": {
+          "source": "Max prompt size",
+          "message": "Dimensione massima del prompt"
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOlkzSmxZWFJsTFhadmFXTmxMV0ZuWlc1MExYUnZhMlZ1Ok1vZGVsTGltaXQjYzVmYThiODJhMjA0MTkzMTQ3YTc0Y2Q0NzM2ODg1NGJjNmU4MjA2NGFmNGNjYmM3MDQ5NWYwYjdjNmVhMWY3ZQ.field.bWF4X3Byb21wdF9zaXpl.short_desc": {
+          "source": "The longest prompt, in characters",
+          "message": "Lunghezza massima del prompt in caratteri"
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOlkzSmxZWFJsTFhadmFXTmxMV0ZuWlc1MExYUnZhMlZ1Ok1vZGVsTGltaXQjYzVmYThiODJhMjA0MTkzMTQ3YTc0Y2Q0NzM2ODg1NGJjNmU4MjA2NGFmNGNjYmM3MDQ5NWYwYjdjNmVhMWY3ZQ.field.bWF4X3Byb21wdF9zaXpl.desc": {
+          "source": "The longest prompt, in characters. Unset, 5000.",
+          "message": "Lunghezza massima del prompt in caratteri. Se omessa, si usa 5000."
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOlkzSmxZWFJsTFhadmFXTmxMV0ZuWlc1MExYUnZhMlZ1Ok1vZGVsTGltaXQjYzVmYThiODJhMjA0MTkzMTQ3YTc0Y2Q0NzM2ODg1NGJjNmU4MjA2NGFmNGNjYmM3MDQ5NWYwYjdjNmVhMWY3ZQ.field.bWF4X3Rva2Vucw.display_name": {
+          "source": "Max tokens",
+          "message": "Token massimi"
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOlkzSmxZWFJsTFhadmFXTmxMV0ZuWlc1MExYUnZhMlZ1Ok1vZGVsTGltaXQjYzVmYThiODJhMjA0MTkzMTQ3YTc0Y2Q0NzM2ODg1NGJjNmU4MjA2NGFmNGNjYmM3MDQ5NWYwYjdjNmVhMWY3ZQ.field.bWF4X3Rva2Vucw.short_desc": {
+          "source": "The largest 'max_tokens' a request may set",
+          "message": "Valore massimo di 'max_tokens' consentito in una richiesta"
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOlkzSmxZWFJsTFhadmFXTmxMV0ZuWlc1MExYUnZhMlZ1Ok1vZGVsTGltaXQjYzVmYThiODJhMjA0MTkzMTQ3YTc0Y2Q0NzM2ODg1NGJjNmU4MjA2NGFmNGNjYmM3MDQ5NWYwYjdjNmVhMWY3ZQ.field.bWF4X3Rva2Vucw.desc": {
+          "source": "The largest `max_tokens` a request may set.",
+          "message": "Valore massimo di `max_tokens` consentito in una richiesta."
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOlkzSmxZWFJsTFhadmFXTmxMV0ZuWlc1MExYUnZhMlZ1Ok1vZGVsTGltaXQjYzVmYThiODJhMjA0MTkzMTQ3YTc0Y2Q0NzM2ODg1NGJjNmU4MjA2NGFmNGNjYmM3MDQ5NWYwYjdjNmVhMWY3ZQ.field.cnBt.display_name": {
+          "source": "Rpm",
+          "message": "Richieste al minuto"
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOlkzSmxZWFJsTFhadmFXTmxMV0ZuWlc1MExYUnZhMlZ1Ok1vZGVsTGltaXQjYzVmYThiODJhMjA0MTkzMTQ3YTc0Y2Q0NzM2ODg1NGJjNmU4MjA2NGFmNGNjYmM3MDQ5NWYwYjdjNmVhMWY3ZQ.field.cnBt.short_desc": {
+          "source": "Requests per minute made with this token",
+          "message": "Richieste al minuto con questo token"
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOlkzSmxZWFJsTFhadmFXTmxMV0ZuWlc1MExYUnZhMlZ1Ok1vZGVsTGltaXQjYzVmYThiODJhMjA0MTkzMTQ3YTc0Y2Q0NzM2ODg1NGJjNmU4MjA2NGFmNGNjYmM3MDQ5NWYwYjdjNmVhMWY3ZQ.field.cnBt.desc": {
+          "source": "Requests per minute made with this token. Unset, the model gets 10.",
+          "message": "Richieste al minuto con questo token. Se non specificato, al modello sono consentite 10 richieste al minuto."
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOlkzSmxZWFJsTFhadmFXTmxMV0ZuWlc1MExYUnZhMlZ1Ok1vZGVsTGltaXQjYzVmYThiODJhMjA0MTkzMTQ3YTc0Y2Q0NzM2ODg1NGJjNmU4MjA2NGFmNGNjYmM3MDQ5NWYwYjdjNmVhMWY3ZQ.field.dHBt.display_name": {
+          "source": "Tpm",
+          "message": "Token al minuto"
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOlkzSmxZWFJsTFhadmFXTmxMV0ZuWlc1MExYUnZhMlZ1Ok1vZGVsTGltaXQjYzVmYThiODJhMjA0MTkzMTQ3YTc0Y2Q0NzM2ODg1NGJjNmU4MjA2NGFmNGNjYmM3MDQ5NWYwYjdjNmVhMWY3ZQ.field.dHBt.short_desc": {
+          "source": "Tokens per minute made with this token",
+          "message": "Token elaborati al minuto con questo token"
+        },
+        "app.QXNzZW1ibHlBSQ.type.YWN0aW9uOlkzSmxZWFJsTFhadmFXTmxMV0ZuWlc1MExYUnZhMlZ1Ok1vZGVsTGltaXQjYzVmYThiODJhMjA0MTkzMTQ3YTc0Y2Q0NzM2ODg1NGJjNmU4MjA2NGFmNGNjYmM3MDQ5NWYwYjdjNmVhMWY3ZQ.field.dHBt.desc": {
+          "source": "Tokens per minute made with this token. Unset, it is derived from `rpm`.",
+          "message": "Token elaborati al minuto con questo token. Se non specificato, il valore viene ricavato da `rpm`."
         }
       }
     }

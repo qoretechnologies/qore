@@ -8493,6 +8493,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         if (member.additionalProperties && !exists additionalProperties) {
             additionalProperties = member.additionalProperties;
         }
+        inheritMapValueSchema(member);
         # schemas composed of each other: the member does not have the properties of its own members yet
         if (member.composing) {
             foreach SchemaObject inherited in (member.allOf) {
@@ -8844,13 +8845,29 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         update_shared_cache(self, sub () { alternativeDataType = record.prev; });
     }
 
+    #! Whether the type can be built from just the scalar or array declaration and its constraints
+    private bool hasSimpleType() {
+        if (type == "object" || properties || notSchema) {
+            return False;
+        }
+        # Without an object declaration, additionalProperties alone does not exclude scalars.
+        if (type == "any" && allOf && getMapValueSchema() !== True) {
+            foreach SchemaObject member in (allOf) {
+                if (member.type == "object") {
+                    return False;
+                }
+            }
+        }
+        return True;
+    }
+
     #! Returns @ref True if getDataType() returns a plain scalar or array type, which getAlternativeDataType() builds itself
     private bool isPlainAlternative() {
         return (prefix_items ? False : additional_items)
             && !(discriminatorMapping && !oneOf && !anyOf)
             && !isAllOfWrapper()
             && !((oneOf || anyOf) && !isConstraintOnlyComposition())
-            && type != "object" && !properties && !notSchema;
+            && hasSimpleType();
     }
 
     #! Releases the types and fields that this object caches
@@ -9021,7 +9038,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             }
             return orNothingDataType;
         }
-        if (type != "object" && !properties && !notSchema) {
+        if (hasSimpleType()) {
             # scalar and array types are shared by schemas of the same type and format, so a schema with
             # constraints gets its own copy
             if (required) {
@@ -9315,7 +9332,8 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
     */
     private bool isAllOfWrapper() {
         return described_reference
-            || (allOf.size() == 1 && !own_type && !properties && !oneOf && !anyOf && !notSchema);
+            || (allOf.size() == 1 && !own_type && !properties && !oneOf && !anyOf && !notSchema
+                && additionalProperties === True);
     }
 
     #! Returns @ref True if a schema only describes a use of the one schema it refers to

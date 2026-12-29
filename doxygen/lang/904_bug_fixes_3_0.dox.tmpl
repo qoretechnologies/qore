@@ -2486,6 +2486,9 @@
         (<a href="https://github.com/qoretechnologies/qore/issues/4998">issue 4998</a>)
       - fixed @ref Qore::Reflection::Class::getStaticVariants() "Class::getStaticVariants()" and
         @ref Qore::Reflection::AbstractClass::getVariants() "AbstractClass::getVariants()" omitting static methods
+    - @ref RestSchemaValidator::AbstractRestSchemaObject::getDataType() "getDataType()" now preserves the fields
+      and constraints of Swagger map values declared with \c additionalProperties, so data providers can reject
+      input values that violate those constraints
     - @ref restschemavalidatorintro "RestSchemaValidator", @ref openapi3intro "OpenApi3", and
       @ref swaggerintro "Swagger" modules
       - fixed validating a value holding @ref NULL "NULL" raising \c RUNTIME-OVERLOAD-ERROR
