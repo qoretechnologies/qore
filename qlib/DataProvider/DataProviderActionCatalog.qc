@@ -1469,7 +1469,9 @@ AbstractDataProviderType output_type = action.output_type;
     %DataProvider Program that no sandbox governs, started by the first sandboxed reader that needs it through a
     capability that the module creates when it is loaded (see Qore::SandboxManager::createSystemThreadCall()), so
     that no thread runs until one is needed.  The reader waits for the worker; an interrupt or limit of the reader
-    ends only its wait, and the registration runs to its end for every reader.  An exit hook (register_exit_hook())
+    ends only its wait, and the registration runs to its end for every reader.  If a worker waits, directly or through
+    others, for the thread of the reader, a thread started for this job runs it (since %DataProvider 3.76).  An exit
+    hook (register_exit_hook())
     stops the worker before the library waits for the threads of the process; the readers still waiting for it then
     get \c DATA-PROVIDER-LAZY-WORKER-STOPPED.  A sandboxed reader is refused with \c DATA-PROVIDER-LAZY-INIT-ERROR,
     and the registration stays pending, when there is no worker (after it was stopped, or when the module was
@@ -10919,7 +10921,9 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
 
         A catalog worker or a host thread that runs a job for a thread that runs the initializers (see runOnWorker())
         leaves those registered meanwhile to the next check as well: that thread holds the lock of the initializers and
-        waits for it.
+        waits for it.  So does any other thread that the one that runs the initializers waits for, directly or through
+        others (qore#10132).  A thread that is to run them itself is recorded as waiting for their lock, so that the
+        cycle checks follow this wait too (see waitReaches()); the caller removes the record.
 
         A thread that holds the catalog's lock (in the publisher of publishQualifiedDiscovery()) waits for no other
         thread here: the thread that runs the initializers, also a catalog worker, needs that lock for what they
@@ -10933,7 +10937,6 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
 
         @throw DATA-PROVIDER-LAZY-INIT-ERROR the caller is loading a module, or there is no catalog worker
         @throw DATA-PROVIDER-LAZY-WORKER-STOPPED the catalog worker ended before it ran the initializers
-        @throw SHARED-INIT-CYCLE a catalog worker waits, directly or through others, for this thread
 
         @since %DataProvider 3.21
     */
@@ -10945,7 +10948,16 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
             return True;
         }
         if (own_job || DataProviderActionCatalog::mayPublishBuiltValue()) {
-            return False;
+            # it only tries to take the lock of the initializers
+            if (no_wait) {
+                return False;
+            }
+            # a cancellation is delivered after the wait, as with the wait itself (see checkStaticInit())
+            return !defer_thread_cancel(bool sub () {
+                # the child of a fork() has none of the waits of the parent's threads
+                DataProviderActionCatalog::checkFork();
+                return DataProviderActionCatalog::enterStaticInitWait(gettid());
+            });
         }
         # this thread runs the initializers: the worker would wait for it
         if (Priv::_static_init_running) {
@@ -10983,7 +10995,9 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         callback that the worker runs) does not queue the job, which could wait for this worker: a host
         thread, started for this job only, runs it as a worker does.  The host thread waits for nothing that this
         thread, which waits for it, initializes or builds: the wait is recorded as the one for a worker, so that the
-        cycle checks follow it (see waitReaches()) (qore#6947, qore#8970)
+        cycle checks follow it (see waitReaches()) (qore#6947, qore#8970).  The job of a reader that a worker waits
+        for, directly or through others, is run in the same way: a refusal would end a pending registration that needs
+        the job for good (qore#10132)
 
         A reader that holds the lock of a schema object (in a type build of a REST schema, see
         DataProvider::holdsSchemaLock()) is refused: the worker can need that lock, for the publication of the output
@@ -10992,7 +11006,6 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
 
         @throw DATA-PROVIDER-LAZY-INIT-ERROR the worker needed for this job could not be started, or this thread holds
         the lock of a schema object
-        @throw SHARED-INIT-CYCLE a catalog worker waits, directly or through others, for this thread
         @throw DATA-PROVIDER-LAZY-WORKER-STOPPED the worker was stopped before it ran the job
     */
     private:internal static auto runOnWorker(hash<auto> job) {
@@ -11008,19 +11021,19 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
             id = (++lazy_job_seq).toString();
         }
         # the wait for the worker is registered before the job is queued, so that a worker, which can read an app
-        # that this thread initializes, sees it in its cycle check (see initWaitCycle()); a worker waiting already,
-        # directly or through others, for an app that this thread initializes would never run the job
+        # that this thread initializes, sees it in its cycle check (see initWaitCycle())
         bool on_host_thread = DataProviderActionCatalog::isLazyWorker();
         # no worker takes the job for a host thread: that wait is recorded when the thread is known (see
         # startHostThread())
         if (!on_host_thread) {
             AutoLock al(init_lck);
-            # a cycle of waits, which another order of the threads avoids (qore#7712)
+            # a worker that waits already, directly or through others, for this thread would never run the job, and it
+            # can be the only one: a host thread runs it, as for a worker (qore#7712, qore#10132)
             if (DataProviderActionCatalog::lazyWorkerWaitsFor(gettid())) {
-                throw "SHARED-INIT-CYCLE", sprintf("%s cannot be initialized: a catalog worker waits, directly or "
-                    "through others, for this thread", DataProviderActionCatalog::describeJob(job));
+                on_host_thread = True;
+            } else {
+                init_waits{tkey} = LazyWorkerKey + id;
             }
-            init_waits{tkey} = LazyWorkerKey + id;
         }
         # removing the entries takes no lock and cannot fail, however the wait ends: the wait of a sandboxed reader
         # ends when its sandbox is interrupted, and then this thread cannot take a lock; the wait is removed before
@@ -11191,7 +11204,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
     /** For tests of the cycles of waits: a test knows that a thread waits for an app that another thread initializes
 
         @param tid the thread
-        @param app the app
+        @param app the app; an empty string for the lock of the static initializers
         @param timeout_ms the most to wait, in milliseconds
 
         @return @ref True if the thread waits for the app, @ref False if the time ran out
@@ -11210,9 +11223,12 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         }
         string tkey = tid.toString();
         AutoLock al(init_lck);
-        while (init_waits{tkey} != app) {
+        code waits = bool sub () {
+            return app == "" ? (Priv::StaticInitRun::waits{tkey} ?? False) : (init_waits{tkey} == app);
+        };
+        while (!waits()) {
             if (init_wait_cond.wait(init_lck, timeout_ms)) {
-                return init_waits{tkey} == app;
+                return waits();
             }
         }
         return True;
@@ -12202,6 +12218,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
                 ++catalog_revision;
             }
             init_guests = map {$1.key: $1.value}, init_guests.pairIterator(), $1.key == gettid().toString();
+            Priv::StaticInitRun::waits = {};
             # only this thread runs here
             value_reads = map {$1.key: $1.value}, value_reads.pairIterator(), $1.key == gettid().toString();
             # the parent's worker does not run here; the first sandboxed reader starts one (see startLazyWorker())
@@ -12314,6 +12331,23 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         return DataProviderActionCatalog::waitReaches((map $1.toInt(), keys lazy_workers), tid);
     }
 
+    #! Records that the thread waits for the lock of the static initializers; returns @ref False if it must not, as the
+    #! thread that runs them waits, directly or through others, for it
+    private:internal static bool enterStaticInitWait(int tid) {
+        AutoLock al(init_lck);
+        *int runner = Priv::StaticInitRun::tid;
+        # a job that no worker runs yet is run by another worker unless all of them wait for this thread
+        if (runner && runner != tid && DataProviderActionCatalog::waitReaches((runner,), tid,
+            DataProviderActionCatalog::allWorkersWaitFor(tid))) {
+            return False;
+        }
+        Priv::StaticInitRun::waits{tid.toString()} = True;
+%ifdef QoreDebug
+        init_wait_cond.broadcast();
+%endif
+        return True;
+    }
+
     #! Returns @ref True if waiting for the initialization of the app would close a cycle of waits; init_lck is held
     private:internal static bool initWaitCycle(string app, int tid) {
         *int owner = init_owners{app}.tid;
@@ -12322,12 +12356,18 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
 
     #! Returns @ref True if one of the given threads waits, directly or through others, for the given thread
     /** init_lck is held.  A thread waits for the initialization of an app (for the thread running it), for a job of
-        a catalog worker (for the worker running it), or, if it waits for neither, it reads a lazy value of the catalog
+        a catalog worker (for the worker running it), for the lock of the static initializers (for the thread running
+        them; see enterStaticInitWait()), or, if it waits for none of them, it reads a lazy value of the catalog
         that is not built (the innermost one: it waits for the thread building it, which is one of the other threads
         reading it).  The waits for other LazySharedValue or LazySharedMap objects, which a builder can use, are not
         followed
+
+        @param start the threads
+        @param tid the thread that is searched for
+        @param no_worker_free if a job that no worker runs yet waits for the thread; if not given, it does if the
+        thread is the current one and a worker, or if every worker waits for the thread (see allWorkersWaitFor())
     */
-    private:internal static bool waitReaches(list<int> start, int tid) {
+    private:internal static bool waitReaches(list<int> start, int tid, *bool no_worker_free) {
         hash<string, bool> seen = {};
         list<int> todo = start;
         while (todo) {
@@ -12348,7 +12388,8 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
                     # of a host thread's job is known before the wait for it, see startHostThread())
                     *int worker = lazy_job_running{next.substr(LazyWorkerKey.size())};
                     if (!exists worker) {
-                        if (DataProviderActionCatalog::isLazyWorker() && gettid() == tid) {
+                        if (no_worker_free ?? ((DataProviderActionCatalog::isLazyWorker() && gettid() == tid)
+                                || DataProviderActionCatalog::allWorkersWaitFor(tid))) {
                             return True;
                         }
                         continue;
@@ -12359,11 +12400,34 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
                 }
                 continue;
             }
+            if (Priv::StaticInitRun::waits{tkey}) {
+                if (*int runner = Priv::StaticInitRun::tid) {
+                    push todo, runner;
+                }
+                continue;
+            }
             if (*list<string> reads = value_reads{tkey}) {
                 todo += DataProviderActionCatalog::valueReaders(reads.last(), t);
             }
         }
         return False;
+    }
+
+    #! Returns @ref True if every worker waits, directly or through others, for the thread; init_lck is held
+    /** A worker can also wait through a job that no worker runs yet, which waits for the workers in turn: this is no
+        way out, so such a job is taken to wait for the thread here
+    */
+    private:internal static bool allWorkersWaitFor(int tid) {
+        # a worker that is starting is free
+        if (!lazy_workers || lazy_confirmed_starts || lazy_worker_fork_gen != get_fork_generation()) {
+            return False;
+        }
+        foreach string worker in (keys lazy_workers) {
+            if (!DataProviderActionCatalog::waitReaches((worker.toInt(),), tid, True)) {
+                return False;
+            }
+        }
+        return True;
     }
 
     #! Ends this thread's initialization of an app, and wakes the threads waiting for it
@@ -12900,6 +12964,17 @@ thread_local *int _lazy_reg_id;
 #! True while the current thread runs the static initializers of the data provider module (see
 #! DataProviderActionCatalog::runStaticInitOnWorker()); module-private
 thread_local *bool _static_init_running;
+
+#! The state of the lock of the static initializers of the data provider module; module-private
+class StaticInitRun {
+    public {
+        #! the thread that runs them, which holds the lock
+        static *int tid;
+
+        #! the threads that wait for the lock: TID -> @ref True; see DataProviderActionCatalog::enterStaticInitWait()
+        static hash<string, bool> waits = {};
+    }
+}
 
 #! The fork generation (see Qore::get_fork_generation()) in which the current thread is a host thread that runs a job
 #! for a catalog worker, if it is one (see DataProviderActionCatalog::startHostThread()); module-private

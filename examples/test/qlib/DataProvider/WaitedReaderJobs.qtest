@@ -1,0 +1,865 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires FsUtil
+%requires DataProvider
+
+%exec-class WaitedReaderJobsTest
+
+#! What the registrations of the test saw
+class WaitedRuns {
+    public {
+        #! the runs of each registration or callback, by app
+        static hash<string, int> runs = {};
+
+        #! if a sandbox governed the last run, by app
+        static hash<string, bool> governed = {};
+    }
+}
+
+#! A sandboxed reader gets what it needs from the catalog also when a catalog worker waits for its thread (qore#10132)
+/** A thread runs the pending registration of an action, and a catalog worker, which runs another registration for a
+    sandboxed reader, waits for it.  The registration on the thread calls sandboxed code, which needs what only a thread
+    without a sandbox may run.  No worker can be waited for then, so a thread started for this job runs it
+*/
+public class WaitedReaderJobsTest inherits QUnit::Test {
+    private {
+        #! the bound of every wait
+        const Limit = 60s;
+
+        #! the bound of the waits in the cases where threads that wait for each other would never end
+        const LockLimit = 10s;
+
+        #! the most catalog workers that run at once
+        const MaxWorkers = 4;
+
+        #! what the sandboxed code needs: the function of the reader that reads it, and what it gets
+        const Kinds = {
+            "lazy": {"func": "read", "result": ("inner",)},
+            "action": {"func": "read", "result": ("inner",)},
+            "app": {"func": "read", "result": ("inner",)},
+            "options": {"func": "options", "result": "built"},
+            "output": {"func": "output", "result": "built"},
+        };
+
+        #! the child of processEndTest(): the main thread ends while a host thread runs the job
+        const ChildBody = "
+%requires Mime
+string sub register_app(string prefix) {
+    string app = prefix + get_random_string(8);
+    DataProviderActionCatalog::registerApp(<DataProviderAppInfo>{'name': app, 'display_name': app,
+        'short_desc': app, 'desc': app, 'groups': (AppGroup::DataTransformation,), 'logo': 'data',
+        'logo_mime_type': MimeTypeSvg, 'logo_file_name': 'test.svg', 'dynamic': True});
+    return app;
+}
+sub register_action(string app, string action) {
+    DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{'app': app, 'action': action,
+        'path': '/' + action, 'display_name': action, 'short_desc': action, 'desc': action,
+        'action_code': DPAT_API});
+}
+Program sub get_reader() {
+    Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS, True);
+    p.parse('%requires DataProvider
+string sub read(string app) {
+    try {
+        return (foldl $1 + \",\" + $2, (map $1.action, DataProviderActionCatalog::getActions(app, False))) ?? \"none\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+', 'reader');
+    p.setSandboxManager(new SandboxManager());
+    return p;
+}
+string inner = register_app('inner');
+string outer = register_app('outer');
+string other = register_app('other');
+Queue running();
+# ends only after the exit hook of the catalog has run
+DataProviderActionCatalog::registerLazyAppActions(inner, sub () {
+    running.push(True);
+    printf(\"released: %y\\n\", go.get(60s));
+    register_action(inner, 'inner');
+});
+Queue worker_tid();
+DataProviderActionCatalog::registerLazyAppActions(other, sub () {
+    worker_tid.push(gettid());
+    DataProviderActionCatalog::getActions(outer, False);
+    register_action(other, 'other');
+});
+DataProviderActionCatalog::registerPendingAppAction(outer, 'outer', sub () {
+    background sub () { printf(\"other: %s\\n\", get_reader().callFunction('read', other)); }();
+    printf(\"waits: %y\\n\", DataProviderActionCatalog::waitForInitWait(worker_tid.get(60s), outer, 60s));
+    string result = get_reader().callFunction('read', inner);
+    printf(\"inner: %s\\n\", result);
+    # the main thread ends also if the job was refused
+    running.push(False);
+    register_action(outer, 'outer');
+});
+background sub () {
+    printf(\"outer: %s\\n\", (map $1.action, DataProviderActionCatalog::getActions(outer, False))[0]);
+}();
+printf(\"job runs at the end: %y\\n\", running.get(60s));
+";
+    }
+
+    constructor() : Test("DataProvider jobs of readers that a worker waits for", "1.0") {
+        foreach string kind in (keys Kinds) {
+            addTestCase("a catalog worker waits for the reader: " + kind, \waitedReaderTest(), kind);
+        }
+        addTestCase("the catalog worker that waits runs the static initializers", \staticInitTest());
+        addTestCase("the static initializers wait for a thread that waits for them", \staticInitWaitTest());
+        foreach bool first in (True, False) {
+            string order = first ? "the runner waits first" : "the registration waits first";
+            addTestCase("the static initializers read an app that a worker registers: " + order,
+                \staticInitAppTest(), first);
+            addTestCase("the static initializers need a worker, and none is free: " + order,
+                \staticInitWorkersTest(), first);
+        }
+        addTestCase("the static initializers need a worker, and all wait for a thread that checks them",
+            \staticInitThreadTest());
+        addTestCase("the static initializers need a worker, and a sandboxed reader has one that waits for them",
+            \staticInitFreeWorkerTest());
+        addTestCase("an initializer fails while a thread waits for the static initializers", \staticInitFailureTest());
+        addTestCase("a fork() while a thread waits for the static initializers", \forkTest());
+        addTestCase("the process ends while the job runs", \processEndTest());
+        set_return_value(main());
+    }
+
+    waitedReaderTest(string kind) {
+%ifdef QoreDebug
+        string inner = registerInner(kind);
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(inner);
+        string outer = registerApp("WaitedOuter");
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(outer);
+        string other = registerApp("WaitedOther");
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(other);
+
+        # a worker runs this for a sandboxed reader, and waits for the thread that runs the registration of outer
+        Queue worker_tid();
+        DataProviderActionCatalog::registerLazyAppActions(other, sub () {
+            worker_tid.push(gettid());
+            DataProviderActionCatalog::getActions(outer, False);
+            WaitedReaderJobsTest::registerAction(other, "other");
+        });
+        Program tenant = getReader();
+        Queue other_result();
+        bool waits;
+        auto result;
+        DataProviderActionCatalog::registerPendingAppAction(outer, "outer", sub () {
+            background sub () {
+                other_result.push(WaitedReaderJobsTest::getReader().callFunction("read", other));
+            }();
+            waits = DataProviderActionCatalog::waitForInitWait(worker_tid.get(Limit), outer, Limit);
+            result = tenant.callFunction(Kinds{kind}.func, inner);
+            if (result != Kinds{kind}.result) {
+                throw "WAITED-ERROR", sprintf("the reader got %y", result);
+            }
+            WaitedReaderJobsTest::registerAction(outer, "outer");
+        });
+
+        assertEq(("outer",), map $1.action, DataProviderActionCatalog::getActions(outer, False));
+        assertTrue(waits, "premise: a worker waits for this thread");
+        assertEq(Kinds{kind}.result, result, "what the sandboxed code got");
+        assertEq((), DataProviderActionCatalog::getInitializationFailures((inner, outer, other)));
+        # the worker goes on then
+        assertEq(("other",), other_result.get(Limit));
+        # it ran once, with no sandbox, and the other readers get it as it is
+        assertEq(1, WaitedRuns::runs{inner}, "runs once");
+        assertFalse(WaitedRuns::governed{inner}, "no sandbox");
+        assertEq(Kinds{kind}.result, getReader().callFunction(Kinds{kind}.func, inner));
+        assertEq(1, WaitedRuns::runs{inner}, "is not run again");
+        assertEq(0, DataProviderActionCatalog::dbgGetTrustedDeferredHostJobCount(), "no job is left");
+%else
+        testSkip("needs a debug build (waitForInitWait())");
+%endif
+    }
+
+    #! The worker holds the lock of the initializers while it waits: neither the reader nor the thread that runs the job
+    #! waits for this lock; an initializer registered meanwhile runs at the next check
+    staticInitTest() {
+%ifdef QoreDebug
+        # those registered before this case
+        DataProvider::checkStaticInit();
+        string inner = registerApp("WaitedStaticInner");
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(inner);
+        DataProviderActionCatalog::registerLazyAppActions(inner, sub () {
+            DataProvider::checkStaticInit();
+            WaitedReaderJobsTest::registerAction(inner, "inner");
+        });
+        string outer = registerApp("WaitedStaticOuter");
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(outer);
+        Queue worker_tid();
+        DataProvider::registerStaticInitializer(sub () {
+            worker_tid.push(gettid());
+            DataProviderActionCatalog::getActions(outer, False);
+        });
+        Program tenant = getReader();
+        Queue init_result();
+        bool waits;
+        list<auto> results;
+        int later_runs = 0;
+        DataProviderActionCatalog::registerPendingAppAction(outer, "outer", sub () {
+            background sub () {
+                init_result.push(WaitedReaderJobsTest::getReader().callFunction("static_init"));
+            }();
+            waits = DataProviderActionCatalog::waitForInitWait(worker_tid.get(Limit), outer, Limit);
+            DataProvider::registerStaticInitializer(sub () { ++later_runs; });
+            DataProvider::checkStaticInit();
+            results = (tenant.callFunction("static_init"), tenant.callFunction("read", inner), later_runs);
+            WaitedReaderJobsTest::registerAction(outer, "outer");
+        });
+
+        assertEq(("outer",), map $1.action, DataProviderActionCatalog::getActions(outer, False));
+        assertTrue(waits, "premise: the worker that runs the initializers waits for this thread");
+        assertEq(("done", ("inner",), 0), results);
+        assertEq("done", init_result.get(Limit));
+        DataProvider::checkStaticInit();
+        assertEq(1, later_runs, "the initializer registered meanwhile");
+%else
+        testSkip("needs a debug build (waitForInitWait())");
+%endif
+    }
+
+    #! The thread that runs the job waits for the lock of the initializers first; the worker that has the lock then does
+    #! not wait for the reader, but reads what is registered so far
+    staticInitWaitTest() {
+%ifdef QoreDebug
+        DataProvider::checkStaticInit();
+        string inner = registerApp("WaitedLockInner");
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(inner);
+        Queue job_tid();
+        DataProviderActionCatalog::registerLazyAppActions(inner, sub () {
+            job_tid.push(gettid());
+            DataProvider::checkStaticInit();
+            WaitedReaderJobsTest::registerAction(inner, "inner");
+        });
+        string outer = registerApp("WaitedLockOuter");
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(outer);
+        string other = registerApp("WaitedLockOther");
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(other);
+        Queue worker_tid();
+        DataProviderActionCatalog::registerLazyAppActions(other, sub () {
+            worker_tid.push(gettid());
+            DataProviderActionCatalog::getActions(outer, False);
+            WaitedReaderJobsTest::registerAction(other, "other");
+        });
+        Queue has_lock();
+        Queue go();
+        *list<string> seen;
+        DataProvider::registerStaticInitializer(sub () {
+            has_lock.push(True);
+            go.get(Limit);
+            seen = (map $1.action, DataProviderActionCatalog::getActions(outer, False)) ?? ();
+        });
+        Program tenant = getReader();
+        Queue init_result();
+        Queue other_result();
+        bool waits;
+        bool job_waits;
+        int later_runs = 0;
+        auto result;
+        DataProviderActionCatalog::registerPendingAppAction(outer, "outer", sub () {
+            # a worker has the lock of the initializers, and waits for nothing yet
+            background sub () {
+                init_result.push(WaitedReaderJobsTest::getReader().callFunction("static_init"));
+            }();
+            has_lock.get(Limit);
+            # so that the job below checks the static initializers
+            DataProvider::registerStaticInitializer(sub () { ++later_runs; });
+            # another worker waits for this thread
+            background sub () {
+                other_result.push(WaitedReaderJobsTest::getReader().callFunction("read", other));
+            }();
+            waits = DataProviderActionCatalog::waitForInitWait(worker_tid.get(Limit), outer, Limit);
+            background sub () {
+                on_exit go.push(True);
+                job_waits = DataProviderActionCatalog::waitForInitWait(job_tid.get(Limit), "", Limit);
+            }();
+            result = tenant.callFunction("read", inner);
+            WaitedReaderJobsTest::registerAction(outer, "outer");
+        });
+
+        assertEq(("outer",), map $1.action, DataProviderActionCatalog::getActions(outer, False));
+        assertTrue(waits, "premise: a worker waits for this thread");
+        assertTrue(job_waits, "premise: the job waits for the lock of the initializers");
+        assertEq(("inner",), result);
+        assertEq("done", init_result.get(Limit));
+        assertEq((), seen, "the initializer did not wait for the app");
+        assertEq(("other",), other_result.get(Limit));
+        assertEq(1, later_runs, "the initializer registered meanwhile");
+%else
+        testSkip("needs a debug build (waitForInitWait())");
+%endif
+    }
+
+    #! A registration that a worker runs checks the static initializers, whose runner reads the app of the registration
+    /** @param runner_first True if the runner waits for the app before the registration checks the initializers, False
+        if the registration waits for their lock before the runner reads the app
+    */
+    staticInitAppTest(bool runner_first) {
+%ifdef QoreDebug
+        DataProvider::checkStaticInit();
+        string app = registerApp("WaitedStaticApp");
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+        Queue worker_tid();
+        Queue go_worker();
+        Queue has_lock();
+        Queue go_runner();
+        int later_runs = 0;
+        *list<string> seen;
+        DataProviderActionCatalog::registerLazyAppActions(app, sub () {
+            worker_tid.push(gettid());
+            go_worker.get(LockLimit);
+            DataProvider::checkStaticInit();
+            WaitedReaderJobsTest::registerAction(app, "action");
+        });
+        DataProvider::registerStaticInitializer(sub () {
+            # so that the registration checks the initializers
+            DataProvider::registerStaticInitializer(sub () { ++later_runs; });
+            has_lock.push(gettid());
+            go_runner.get(LockLimit);
+            seen = (map $1.action, DataProviderActionCatalog::getActions(app, False)) ?? ();
+        });
+
+        hash<auto> reader = start(auto sub () {
+            return WaitedReaderJobsTest::getReader().callFunction("read", app);
+        });
+        on_error cancel(reader);
+        int worker = worker_tid.get(LockLimit);
+        hash<auto> runner = start(auto sub () { DataProvider::checkStaticInit(); return "done"; });
+        on_error cancel(runner);
+        assertEq(runner.tid, has_lock.get(LockLimit));
+        bool waits;
+        if (runner_first) {
+            go_runner.push();
+            waits = DataProviderActionCatalog::waitForInitWait(runner.tid, app, LockLimit);
+            go_worker.push();
+        } else {
+            go_worker.push();
+            waits = DataProviderActionCatalog::waitForInitWait(worker, "", LockLimit);
+            go_runner.push();
+        }
+        assertEq("done", getResult(runner), "the thread that runs the initializers");
+        assertEq(("action",), getResult(reader), "the reader");
+        assertTrue(waits, "premise: the first of the two waits");
+        assertEq(runner_first ? ("action",) : (), seen, "what the initializer read");
+        DataProvider::checkStaticInit();
+        assertEq(1, later_runs, "the initializer registered meanwhile");
+        assertEq((), DataProviderActionCatalog::getInitializationFailures((app,)));
+%else
+        testSkip("needs a debug build (waitForInitWait())");
+%endif
+    }
+
+    #! Four sandboxed readers occupy all workers, whose registrations check the static initializers, and an initializer
+    #! needs a worker for sandboxed code
+    /** @param runner_first True if the job of the runner is queued before the registrations check the initializers,
+        False if the registrations wait for their lock before the job is made
+    */
+    staticInitWorkersTest(bool runner_first) {
+%ifdef QoreDebug
+        DataProvider::checkStaticInit();
+        string inner = registerInner("lazy");
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(inner);
+        list<string> apps = map registerApp("WaitedStaticWorker"), xrange(MaxWorkers);
+        on_exit map DataProviderActionCatalog::deregisterDynamicApp($1), apps;
+        Queue worker_tid();
+        Queue go_worker();
+        Queue has_lock();
+        Queue go_runner();
+        int later_runs = 0;
+        auto seen;
+        code before = sub () {
+            worker_tid.push(gettid());
+            go_worker.get(LockLimit);
+            DataProvider::checkStaticInit();
+        };
+        map WaitedReaderJobsTest::registerLater($1, before), apps;
+        Program tenant = getReader();
+        DataProvider::registerStaticInitializer(sub () {
+            has_lock.push(gettid());
+            go_runner.get(LockLimit);
+            seen = tenant.callFunction("read", inner);
+        });
+
+        list<hash<auto>> readers = ();
+        on_error map cancel($1), readers;
+        list<int> workers = ();
+        foreach string app in (apps) {
+            readers += start(auto sub () {
+                return WaitedReaderJobsTest::getReader().callFunction("read", app);
+            });
+            workers += worker_tid.get(LockLimit);
+        }
+        assertEq(MaxWorkers, (map {$1.toString(): True}, workers).size(),
+            "premise: each registration has a worker of its own");
+        hash<auto> runner = start(auto sub () { DataProvider::checkStaticInit(); return "done"; });
+        on_error cancel(runner);
+        assertEq(runner.tid, has_lock.get(LockLimit));
+        DataProvider::registerStaticInitializer(sub () { ++later_runs; });
+        # the number of jobs queued since the process started
+        int queued = 0;
+        while (DataProviderActionCatalog::waitForLazyInitsQueued(queued + 1, 1ms)) {
+            ++queued;
+        }
+        bool waits;
+        if (runner_first) {
+            go_runner.push();
+            waits = DataProviderActionCatalog::waitForLazyInitsQueued(queued + 1, LockLimit);
+            map go_worker.push(), workers;
+        } else {
+            map go_worker.push(), workers;
+            waits = True;
+            foreach int worker in (workers) {
+                waits = DataProviderActionCatalog::waitForInitWait(worker, "", LockLimit) && waits;
+            }
+            go_runner.push();
+        }
+        assertEq("done", getResult(runner), "the thread that runs the initializers");
+        foreach hash<auto> reader in (readers) {
+            assertEq(("action",), getResult(reader), "a reader");
+        }
+        assertTrue(waits, "premise: the first of the two waits");
+        assertEq(("inner",), seen, "what the sandboxed code of the initializer read");
+        DataProvider::checkStaticInit();
+        assertEq(1, later_runs, "the initializer registered meanwhile");
+        assertEq((), DataProviderActionCatalog::getInitializationFailures(apps + inner));
+%else
+        testSkip("needs a debug build (waitForInitWait())");
+%endif
+    }
+
+    #! All workers wait for an app that a thread initializes, an initializer needs a worker for sandboxed code, and the
+    #! thread, which is no worker, checks the static initializers
+    staticInitThreadTest() {
+%ifdef QoreDebug
+        DataProvider::checkStaticInit();
+        string inner = registerInner("lazy");
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(inner);
+        string outer = registerApp("WaitedStaticThread");
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(outer);
+        list<string> apps = map registerApp("WaitedStaticWorker"), xrange(MaxWorkers);
+        on_exit map DataProviderActionCatalog::deregisterDynamicApp($1), apps;
+        Queue worker_tid();
+        code before = sub () {
+            worker_tid.push(gettid());
+            DataProviderActionCatalog::getActions(outer, False);
+        };
+        map WaitedReaderJobsTest::registerLater($1, before), apps;
+        Queue outer_runs();
+        Queue go_outer();
+        int later_runs = 0;
+        *int runs_seen;
+        DataProviderActionCatalog::registerPendingAppAction(outer, "outer", sub () {
+            outer_runs.push();
+            go_outer.get(LockLimit);
+            DataProvider::checkStaticInit();
+            runs_seen = later_runs;
+            WaitedReaderJobsTest::registerAction(outer, "outer");
+        });
+        Program tenant = getReader();
+        auto seen;
+        DataProvider::registerStaticInitializer(sub () { seen = tenant.callFunction("read", inner); });
+
+        hash<auto> thread = start(auto sub () {
+            return map $1.action, DataProviderActionCatalog::getActions(outer, False);
+        });
+        on_error cancel(thread);
+        outer_runs.get(LockLimit);
+        list<hash<auto>> readers = ();
+        on_error map cancel($1), readers;
+        bool waits = True;
+        foreach string app in (apps) {
+            readers += start(auto sub () {
+                return WaitedReaderJobsTest::getReader().callFunction("read", app);
+            });
+            waits = DataProviderActionCatalog::waitForInitWait(worker_tid.get(LockLimit), outer, LockLimit) && waits;
+        }
+        assertTrue(waits, "premise: every worker waits for the thread");
+        int queued = 0;
+        while (DataProviderActionCatalog::waitForLazyInitsQueued(queued + 1, 1ms)) {
+            ++queued;
+        }
+        hash<auto> runner = start(auto sub () { DataProvider::checkStaticInit(); return "done"; });
+        on_error cancel(runner);
+        assertTrue(DataProviderActionCatalog::waitForLazyInitsQueued(queued + 1, LockLimit),
+            "premise: the runner waits for a job that no worker runs");
+        DataProvider::registerStaticInitializer(sub () { ++later_runs; });
+        go_outer.push();
+        assertEq(("outer",), getResult(thread), "the thread that checks the initializers");
+        assertEq("done", getResult(runner), "the thread that runs the initializers");
+        foreach hash<auto> reader in (readers) {
+            assertEq(("action",), getResult(reader), "a reader");
+        }
+        assertEq(("inner",), seen, "what the sandboxed code of the initializer read");
+        assertEq(0, runs_seen, "the initializer registered meanwhile is left to the next check");
+        DataProvider::checkStaticInit();
+        assertEq(1, later_runs, "the initializer registered meanwhile");
+        assertEq((), DataProviderActionCatalog::getInitializationFailures(apps + inner + outer));
+%else
+        testSkip("needs a debug build (waitForInitWait())");
+%endif
+    }
+
+    #! A worker whose reader needs the static initializers waits for them if another worker can run what they need
+    staticInitFreeWorkerTest() {
+%ifdef QoreDebug
+        DataProvider::checkStaticInit();
+        string inner = registerInner("lazy");
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(inner);
+        list<string> apps = map registerApp("WaitedStaticFree"), xrange(MaxWorkers);
+        on_exit map DataProviderActionCatalog::deregisterDynamicApp($1), apps;
+        Queue worker_tid();
+        Queue go_worker();
+        Queue released();
+        code before = sub () {
+            worker_tid.push(gettid());
+            go_worker.get(LockLimit);
+            released.push(gettid());
+        };
+        map WaitedReaderJobsTest::registerLater($1, before), apps;
+        Queue has_lock();
+        Queue go_runner();
+        int later_runs = 0;
+        bool initialized = False;
+        auto seen;
+        Program tenant = getReader();
+        DataProvider::registerStaticInitializer(sub () {
+            # so that the reader below checks the initializers
+            DataProvider::registerStaticInitializer(sub () { ++later_runs; });
+            has_lock.push();
+            go_runner.get(LockLimit);
+            seen = tenant.callFunction("read", inner);
+            initialized = True;
+        });
+
+        # every worker runs a registration that waits for no thread of the catalog
+        list<hash<auto>> readers = ();
+        on_error map cancel($1), readers;
+        foreach string app in (apps) {
+            readers += start(auto sub () {
+                return WaitedReaderJobsTest::getReader().callFunction("read", app);
+            });
+            worker_tid.get(LockLimit);
+        }
+        hash<auto> runner = start(auto sub () { DataProvider::checkStaticInit(); return "done"; });
+        on_error cancel(runner);
+        has_lock.get(LockLimit);
+        int queued = 0;
+        while (DataProviderActionCatalog::waitForLazyInitsQueued(queued + 1, 1ms)) {
+            ++queued;
+        }
+        # the job of the reader is ahead of the one that the initializer needs
+        hash<auto> outside = start(auto sub () {
+            auto rv = WaitedReaderJobsTest::getReader().callFunction("static_init");
+            return {"result": rv, "initialized": initialized};
+        });
+        on_error cancel(outside);
+        bool in_order = DataProviderActionCatalog::waitForLazyInitsQueued(queued + 1, LockLimit);
+        go_runner.push();
+        in_order = DataProviderActionCatalog::waitForLazyInitsQueued(queued + 2, LockLimit) && in_order;
+        # one worker takes the reader's job; the others are still busy
+        go_worker.push();
+        bool waits = DataProviderActionCatalog::waitForInitWait(released.get(LockLimit), "", LockLimit);
+        map go_worker.push(), xrange(MaxWorkers - 1);
+
+        assertEq({"result": "done", "initialized": True}, getResult(outside), "the sandboxed reader");
+        assertEq("done", getResult(runner), "the thread that runs the initializers");
+        foreach hash<auto> reader in (readers) {
+            assertEq(("action",), getResult(reader), "a reader");
+        }
+        assertTrue(in_order, "premise: the order of the jobs");
+        assertTrue(waits, "the worker of the sandboxed reader waits for the lock");
+        assertEq(("inner",), seen, "what the sandboxed code of the initializer read");
+        DataProvider::checkStaticInit();
+        assertEq(1, later_runs, "the initializer registered meanwhile");
+        assertEq((), DataProviderActionCatalog::getInitializationFailures(apps + inner));
+%else
+        testSkip("needs a debug build (waitForInitWait())");
+%endif
+    }
+
+    #! A thread that waits for the lock of the initializers runs those that a failed one left
+    staticInitFailureTest() {
+%ifdef QoreDebug
+        DataProvider::checkStaticInit();
+        Queue has_lock();
+        Queue go_runner();
+        list<int> runs = ();
+        DataProvider::registerStaticInitializer(sub () {
+            DataProvider::registerStaticInitializer(sub () { runs += 2; });
+            has_lock.push();
+            go_runner.get(LockLimit);
+            throw "STATIC-INIT-TEST-ERROR", "the initializer failed";
+        });
+        DataProvider::registerStaticInitializer(sub () { runs += 1; });
+        code check = string sub () { DataProvider::checkStaticInit(); return "done"; };
+        hash<auto> runner = start(check);
+        on_error cancel(runner);
+        has_lock.get(LockLimit);
+        hash<auto> second = start(check);
+        on_error cancel(second);
+        bool waits = DataProviderActionCatalog::waitForInitWait(second.tid, "", LockLimit);
+        go_runner.push();
+        assertEq("STATIC-INIT-TEST-ERROR: the initializer failed", getResult(runner));
+        assertEq("done", getResult(second));
+        assertTrue(waits, "premise: the second thread waits for the lock");
+        assertEq((1, 2), runs, "those that the failed one left, in order");
+%else
+        testSkip("needs a debug build (waitForInitWait())");
+%endif
+    }
+
+    #! Runs code in a thread
+    private hash<auto> start(code c) {
+        Queue result();
+        int tid = background sub () {
+            try {
+                result.push(c());
+            } catch (hash<ExceptionInfo> ex) {
+                result.push(ex.err + ": " + ex.desc);
+            }
+        }();
+        return {"tid": tid, "result": result};
+    }
+
+    #! Returns the result of the thread, or a text if it does not end in time
+    private auto getResult(hash<auto> thread) {
+        try {
+            return thread.result.get(LockLimit);
+        } catch (hash<ExceptionInfo> ex) {
+            return "the thread did not end: " + ex.err;
+        }
+    }
+
+    #! Ends the wait of a thread, so that the process can end
+    private cancel(hash<auto> thread) {
+        try {
+            cancel_thread(thread.tid);
+        } catch (hash<ExceptionInfo> ex) {
+            # the thread has ended
+        }
+    }
+
+    #! The child of the fork() has no record of the wait of a thread that it does not have, whose TID it can use again
+    /** In a process of its own; its output ends when the forked child has ended too
+    */
+    forkTest() {
+%ifdef QoreDebug
+        if (!Option::HAVE_FORK) {
+            testSkip("fork() is not available");
+        }
+        string dir = make_tmp_dir("waited-fork-");
+        on_exit remove_tree(dir);
+        writeFile(dir + "/fork.q", "%modern
+%requires DataProvider
+Queue tid_queue();
+Counter done(1);
+DataProvider::registerStaticInitializer(sub () {
+    # another thread waits for the lock, for this one
+    DataProvider::registerStaticInitializer(sub () {});
+    background sub () {
+        on_exit done.dec();
+        tid_queue.push(gettid());
+        DataProvider::checkStaticInit();
+    }();
+    int tid = tid_queue.get(60s);
+    printf(\"parent: waits: %y\\n\", DataProviderActionCatalog::waitForInitWait(tid, '', 60s));
+    flush();
+    if (!fork()) {
+        # a check that waits for ever ends with the process
+        background sub () {
+            (new Counter(1)).waitForZero(60s);
+            exit(3);
+        }();
+        DataProvider::checkStaticInit();
+        printf(\"child: waits: %y\\n\", DataProviderActionCatalog::waitForInitWait(tid, '', 1ms));
+        flush();
+        exit(0);
+    }
+});
+DataProvider::checkStaticInit();
+if (done.waitForZero(60s)) {
+    printf(\"parent: the other thread still waits\\n\");
+    exit(2);
+}
+");
+        int rc;
+        string text = backquote(sprintf("QORE_MODULE_DIR='%s' '%s' %s '%s' 2>&1",
+            get_script_dir() + "/../../../../qlib" + PathSep + (ENV.QORE_MODULE_DIR ?? ""),
+            TestInterpreter::qore_interpreter(),
+            TestInterpreter::quoted_child_interpreter_options(get_script_path()), dir + "/fork.q"), \rc);
+        assertEq(0, rc, text);
+        assertEq(("child: waits: False", "parent: waits: True"),
+            sort(select (map trim($1), text.split("\n")), $1 != ""));
+%else
+        testSkip("needs a debug build (waitForInitWait())");
+%endif
+    }
+
+    #! The process waits for the job, and the registrations end as they do otherwise
+    processEndTest() {
+%ifdef QoreDebug
+        string dir = make_tmp_dir("waited-reader-");
+        on_exit remove_tree(dir);
+        writeFile(dir + "/body.q", "%modern\n%requires DataProvider\n" + ChildBody);
+        writeFile(dir + "/child.q", "%modern
+printf(\"mode: %d\\n\", int((new Program(PO_MODERN)).getExecMode()));
+our Queue go();
+# the hooks run in the reverse order: this one after the hook of the catalog, which is loaded below
+register_exit_hook(sub () { go.push(True); });
+load_module('DataProvider');
+# a global: the Program lives until the end of the process, after the exit hooks
+our Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, True);
+p.importGlobalVariable('go');
+p.parse(ReadOnlyFile::readTextFile(get_script_dir() + '/body.q'), 'body');
+p.run();
+");
+        string output = dir + "/output.txt";
+        int rc = system(sprintf("QORE_MODULE_DIR='%s' '%s' %s '%s' > '%s' 2>&1",
+            get_script_dir() + "/../../../../qlib" + PathSep + (ENV.QORE_MODULE_DIR ?? ""),
+            TestInterpreter::qore_interpreter(),
+            TestInterpreter::quoted_child_interpreter_options(get_script_path()), dir + "/child.q", output));
+        string text = ReadOnlyFile::readTextFile(output);
+        assertEq(0, rc, text);
+        list<string> lines = map trim($1), text.split("\n");
+        foreach string line in ((sprintf("mode: %d", TestInterpreter::expected_exec_mode(get_script_path())),
+                "waits: True", "job runs at the end: True", "released: True", "inner: inner", "outer: outer",
+                "other: other")) {
+            assertTrue(inlist(line, lines), line + "; output: " + text);
+        }
+%else
+        testSkip("needs a debug build (waitForInitWait())");
+%endif
+    }
+
+    #! Registers an app with what the sandboxed code needs; returns the app
+    private static string registerInner(string kind) {
+        if (kind == "app") {
+            string app = "WaitedInner_" + get_random_string(8);
+            DataProviderActionCatalog::registerPendingApp(app, sub () {
+                WaitedReaderJobsTest::recordRun(app);
+                WaitedReaderJobsTest::registerAppIntern(app);
+                WaitedReaderJobsTest::registerAction(app, "inner");
+            });
+            return app;
+        }
+        string app = registerApp("WaitedInner");
+        code init = sub () {
+            WaitedReaderJobsTest::recordRun(app);
+            WaitedReaderJobsTest::registerAction(app, "inner");
+        };
+        switch (kind) {
+            case "lazy":
+                DataProviderActionCatalog::registerLazyAppActions(app, init);
+                break;
+            case "action":
+                DataProviderActionCatalog::registerPendingAppAction(app, "inner", init);
+                break;
+            case "options":
+                registerAction(app, "inner", {
+                    "get_dynamic_options": sub (reference<hash<DataProviderActionInfo>> info) {
+                        WaitedReaderJobsTest::recordRun(app);
+                        info.desc = "built";
+                    },
+                });
+                break;
+            case "output":
+                registerAction(app, "inner", {"get_output_type": *AbstractDataProviderType sub () {
+                    WaitedReaderJobsTest::recordRun(app);
+                    return new HashDataType("built");
+                }});
+                break;
+        }
+        return app;
+    }
+
+    static recordRun(string app) {
+        WaitedRuns::runs{app} = (WaitedRuns::runs{app} ?? 0) + 1;
+        WaitedRuns::governed{app} = SandboxManager::isSandboxed();
+    }
+
+    #! Returns a sandboxed Program that reads the catalog; its functions return the code of an error
+    static Program getReader() {
+        Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS, True);
+        p.parse("%requires DataProvider
+auto sub check(code c) { try { return c(); } catch (hash<ExceptionInfo> ex) { return ex.err; } }
+auto sub read(string app) {
+    return check(auto sub () { return map $1.action, DataProviderActionCatalog::getActions(app, False); });
+}
+auto sub static_init() {
+    return check(auto sub () { DataProvider::checkStaticInit(); return 'done'; });
+}
+auto sub options(string app) {
+    return check(auto sub () { return DataProviderActionCatalog::checkAppActionOptions(app, 'inner').desc; });
+}
+auto sub output(string app) {
+    return check(auto sub () { return DataProviderActionCatalog::getAppActionEx(app, 'inner').output_type.getName(); });
+}
+", "waited-reader");
+        p.setSandboxManager(new SandboxManager());
+        return p;
+    }
+
+    #! Registers the action of an app for later
+    /** Each registration has a closure with its own app: the closures made in a loop share the variable of the loop
+
+        @param app the app
+        @param before called before the action is registered
+    */
+    static registerLater(string app, code before) {
+        DataProviderActionCatalog::registerLazyAppActions(app, sub () {
+            before();
+            WaitedReaderJobsTest::registerAction(app, "action");
+        });
+    }
+
+    #! Registers an app with a random name
+    private static string registerApp(string prefix) {
+        string app = prefix + "_" + get_random_string(8);
+        registerAppIntern(app);
+        return app;
+    }
+
+    static registerAppIntern(string app) {
+        DataProviderActionCatalog::registerApp(<DataProviderAppInfo>{
+            "name": app,
+            "display_name": app,
+            "short_desc": "waited reader test",
+            "desc": "waited reader test",
+            "groups": (AppGroup::DataTransformation,),
+            "logo": "data",
+            "logo_mime_type": MimeTypeSvg,
+            "logo_file_name": "test.svg",
+            "dynamic": True,
+        });
+    }
+
+    static registerAction(string app, string action, *hash<auto> callbacks) {
+        DataProviderActionCatalog::registerAction(cast<hash<DataProviderActionInfo>>({
+            "app": app,
+            "action": action,
+            "path": "/" + action,
+            "display_name": action,
+            "short_desc": "waited reader test action",
+            "desc": "waited reader test action",
+            "action_code": DPAT_API,
+        } + callbacks));
+    }
+
+    private static writeFile(string path, string text) {
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(text);
+        f.close();
+    }
+}

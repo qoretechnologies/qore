@@ -61,7 +61,7 @@ module DataProvider {
     # of lazy registrations and the restore of a pending one, the second copy of a failure that a stop ended, the
     # removal of a thread's frame of a lazy value or an app, and the wait for the static initializers
     domains = "DATABASE,PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
-    version = "3.75";
+    version = "3.76";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -2611,6 +2611,13 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 */
 /** @page dataprovider_relnotes Release Notes
 
+
+    @section dataprovider_v3_76 DataProvider v3.76
+    - code that a sandbox governs gets what it needs from the catalog also when a catalog worker waits for its thread: a
+      thread that no sandbox governs runs the job then; before, the code got \c SHARED-INIT-CYCLE, and a pending
+      registration that this error ended did not run again; the other reads that would close a cycle of waits still
+      raise \c SHARED-INIT-CYCLE (see @ref dataprovider_lazy_actions;
+      <a href="https://github.com/qoretechnologies/qore/issues/10132">issue 10132</a>)
 
     @section dataprovider_v3_75 DataProvider v3.75
     - fixed @ref DataProvider::DataProviderPipeline "DataProviderPipeline": its destructor releases the processors, the

@@ -3506,12 +3506,14 @@ if (action.data_provider_info) {
         @throw DATA-PROVIDER-LAZY-INIT-ERROR a caller that may not run the initializers is loading a module, or has no
         catalog worker to run them
         @throw DATA-PROVIDER-LAZY-WORKER-STOPPED the catalog worker ended before it ran the initializers
-        @throw SHARED-INIT-CYCLE a catalog worker waits, directly or through others, for the calling thread
 
         @since DataProvider 3.0
     */
     static checkStaticInit() {
         if (ilist) {
+            # set before the wait is recorded; if this thread runs the initializers already, its record is gone
+            string tkey = gettid().toString();
+            on_exit remove Priv::StaticInitRun::waits{tkey};
             # the initializers do not run on the thread of a caller that a sandbox governs (qore#8831)
             bool no_wait = False;
             if (!DataProviderActionCatalog::runStaticInitOnWorker(\no_wait)) {
@@ -3576,8 +3578,15 @@ if (action.data_provider_info) {
             # code that a sandbox governs that the initializers call does not wait for the catalog worker, which
             # would wait for this thread (see DataProviderActionCatalog::runStaticInitOnWorker())
             *bool running = Priv::_static_init_running;
+            *int runner = Priv::StaticInitRun::tid;
+            on_exit {
+                Priv::_static_init_running = running;
+                Priv::StaticInitRun::tid = runner;
+            }
             Priv::_static_init_running = True;
-            on_exit Priv::_static_init_running = running;
+            Priv::StaticInitRun::tid = gettid();
+            # in this order: the thread that has the lock is found at any time
+            remove Priv::StaticInitRun::waits{gettid().toString()};
             int begun = 0;
             on_error {
                 # with one operation: another thread can register an initializer at the same time
