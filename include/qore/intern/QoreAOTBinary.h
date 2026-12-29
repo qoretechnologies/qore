@@ -4708,6 +4708,10 @@ class QoreAOTBinaryDeserializer {
     // Map from hashdecl pointer to pending members
     std::vector<std::pair<TypedHashDecl*, std::vector<PendingHashdeclMember>>> pending_hashdecl_members;
 
+    //! The hashdecls of the binary with a parent that is no parameterized type, and the paths of their parents, which
+    //! resolveHashdeclParents() resolves
+    std::vector<std::pair<TypedHashDecl*, std::string>> pending_hashdecl_parents;
+
     //! The expression default value of a hashdecl member, which is read after the member is added (qore#7493)
     /** The expression can reference functions, global variables, static class members and methods, which are
         registered after the members of the hashdecl (resolveTypes()); it is read by
@@ -5012,6 +5016,17 @@ public:
         before its base class's methods have been deserialized in a
         sibling session. */
     bool resolveAll(std::string& error);
+
+    //! Sets the parents of the hashdecls of the binary, except parameterized ones, which parseInit() resolves
+    /** Run for every binary of a batch once all of them have created their hashdecls, and before anything that can
+        read the members of a hashdecl: the parent of a hashdecl can be in any of the binaries.  A parent that is not
+        found, or that inherits the hashdecl itself, is an error.
+
+        @param error the error, if any
+        @param preload true before the source of a compile is parsed, which can declare a parent itself: only the
+        parents found are set, and the call after the parse reports the others
+    */
+    bool resolveHashdeclParents(std::string& error, bool preload = false);
 
     //! Resolve bases, types, and hashdecl defaults after constant-shell registration.
     bool resolveTypes(std::string& error);
@@ -5676,6 +5691,10 @@ public:
         // Class::staticMethod(), and signature defaults that reference
         // globals declared in sibling script fragments.
         AOT_PHASE_TIME(1, {
+            if (!runSessionPhase("AOT parent hashdecl resolution",
+                    [&error](QoreAOTBinaryDeserializer& sess) {
+                        return sess.resolveHashdeclParents(error);
+                    })) return false;
             if (!runSessionPhase("AOT constant shell registration",
                     [&error](QoreAOTBinaryDeserializer& sess) {
                         return sess.registerConstantShellsPhase(error);
@@ -5877,6 +5896,12 @@ public:
             rebuildRootIndexesOnce();
         }
 
+        if (!runSessionPhase("AOT parent hashdecl resolution",
+                [&error](QoreAOTBinaryDeserializer& sess) {
+                    return sess.resolveHashdeclParents(error);
+                })) {
+            return false;
+        }
         if (!runSessionPhase("AOT constant shell registration",
                 [&error](QoreAOTBinaryDeserializer& sess) {
                     return sess.registerConstantShellsPhase(error);
@@ -6091,9 +6116,19 @@ public:
 
     //! Rebuild root namespace indexes after shell preload so source parsing can
     //! resolve sibling `.qo` declarations before the later resolution pass.
+    /** Also sets the parents of the preloaded hashdecls that are preloaded themselves, as the parse can make a
+        concrete form of a generic hashdecl, which has the parent of the generic one.
+    */
     void rebuildShellIndexes() {
         if (!sessions.empty()) {
             rebuildRootIndexesOnce();
+            // what is not done here is done, or reported, by resolveForSourceParse()
+            std::string ignored;
+            for (auto& sess : sessions) {
+                if (!sess->resolveHashdeclParents(ignored, true)) {
+                    break;
+                }
+            }
         }
     }
 

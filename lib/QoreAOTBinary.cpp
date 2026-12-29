@@ -3008,6 +3008,34 @@ static ConstantEntry* aot_find_constant_by_exact_path(qore_program_private* pp, 
         : nullptr;
 }
 
+//! Returns the hashdecl with exactly the given path from the root namespace, or nullptr if there is none
+/** The path is the one that the compiler wrote, with all namespaces: a hashdecl of the root namespace is only its name,
+    which a lookup by name would also find in any other namespace.  Hashdecls of a parse that has not been committed are
+    found as well.
+*/
+static const TypedHashDecl* aot_find_hashdecl_by_exact_path(qore_program_private* pp, const char* path) {
+    if (path[0] == ':' && path[1] == ':') {
+        path += 2;
+    }
+    NamedScope scope(path);
+    if (!scope.size()) {
+        return nullptr;
+    }
+    qore_root_ns_private::RuntimeNamespaceReadLocker rnl(qore_root_ns_private::get(*pp->RootNS));
+    qore_ns_private* ns = qore_ns_private::get(*pp->RootNS);
+    for (unsigned i = 0; i + 1 < scope.size(); ++i) {
+        if (i && !(i % 100) && qore_check_cancel(nullptr, "AOT hashdecl namespace lookup")) {
+            return nullptr;
+        }
+        QoreNamespace* child = ns->parseFindLocalNamespace(scope[i]);
+        if (!child) {
+            return nullptr;
+        }
+        ns = qore_ns_private::get(*child);
+    }
+    return ns->hashDeclList.find(scope.getIdentifier());
+}
+
 // Resolve a constant FQN (e.g. "Reflection::AutoHashType" or
 // "Some::Class::MEMBER") to its ConstantEntry via the given program, falling
 // back to a class-constant lookup when the name isn't a namespace constant.
@@ -18187,7 +18215,7 @@ bool QoreAOTBinaryDeserializer::rebuildRootIndexes(std::string& error, IndexPhas
 }
 
 bool QoreAOTBinaryDeserializer::resolveTypesAndMembers(std::string& error) {
-    bool ok = registerConstantShellsPhase(error) && resolveTypes(error);
+    bool ok = resolveHashdeclParents(error) && registerConstantShellsPhase(error) && resolveTypes(error);
     // the class injections are checked once the base classes are attached, also if the type resolution failed after
     // attaching some of them, so that no refused class keeps its reference; the first error is reported (a batch of
     // blobs checks them once the type resolution of all of its blobs is done; see QoreAOTBinaryMultiDeserializer)
@@ -20864,13 +20892,8 @@ bool QoreAOTBinaryDeserializer::deserializeHashDecls(std::string& error) {
         return false;
     }
 
-    // Two-pass approach: first create all hashdecls, then resolve parent pointers
-    struct HashdeclInfo {
-        TypedHashDecl* hd;
-        std::string parent_path;
-    };
-    std::vector<HashdeclInfo> hashdecl_list;
-    hashdecl_list.reserve(count);
+    const bool has_parameterized_hashdecl_parents
+        = (reader.getHeader().feature_flags & QORE_AOT_FEAT_HASHDECL_PARAM_PARENTS) != 0;
     qoreAOTReserveAdditional(pending_hashdecl_members, count);
 
     for (uint32_t i = 0; i < count; ++i) {
@@ -21052,42 +21075,66 @@ bool QoreAOTBinaryDeserializer::deserializeHashDecls(std::string& error) {
         hdp->setAOTLoadInit();
 #endif
 
-        // Store for parent resolution pass
-        hashdecl_list.push_back({hd, parent_path ? parent_path : ""});
-    }
-
-    // Second pass: resolve parent hashdecl pointers
-    const bool has_parameterized_hashdecl_parents
-        = (reader.getHeader().feature_flags & QORE_AOT_FEAT_HASHDECL_PARAM_PARENTS) != 0;
-    for (auto& hdi : hashdecl_list) {
-        if (!hdi.parent_path.empty()) {
-            if (has_parameterized_hashdecl_parents && strchr(hdi.parent_path.c_str(), '<')) {
-                QoreParseTypeInfo* parent_pti = qore_parse_type_string_to_pti(hdi.parent_path.c_str());
+        if (parent_path && *parent_path) {
+            if (has_parameterized_hashdecl_parents && strchr(parent_path, '<')) {
+                QoreParseTypeInfo* parent_pti = qore_parse_type_string_to_pti(parent_path);
                 if (!parent_pti) {
                     error = "cannot parse parameterized parent hashdecl path '";
-                    error += hdi.parent_path;
+                    error += parent_path;
                     error += "' for hashdecl '";
-                    error += hdi.hd->getName();
+                    error += name;
                     error += "'";
                     return false;
                 }
-                typed_hash_decl_private::get(*hdi.hd)->setParseParent(parent_pti);
-                continue;
-            }
-
-            // Look up parent by path in the program
-            qore_program_private* pp = qore_program_private::get(*pgm);
-            qore_root_ns_private* rpriv = static_cast<qore_root_ns_private*>(
-                qore_ns_private::get(*pp->RootNS));
-            const qore_ns_private* found_ns = nullptr;
-            const TypedHashDecl* parent = qore_root_ns_private::runtimeFindHashDecl(
-                *rpriv->rns, hdi.parent_path.c_str(), found_ns, LexicalSemanticPolicy{});
-            if (parent) {
-                typed_hash_decl_private::get(*hdi.hd)->setParentHashDecl(parent);
+                hdp->setParseParent(parent_pti);
+            } else {
+                // the parent can be in a binary that is read later (see resolveHashdeclParents())
+                pending_hashdecl_parents.emplace_back(hd, parent_path);
             }
         }
     }
 
+    return true;
+}
+
+bool QoreAOTBinaryDeserializer::resolveHashdeclParents(std::string& error, bool preload) {
+    qore_program_private* pp = qore_program_private::get(*pgm);
+    size_t check_count = 0;
+    for (auto& [hd, parent_path] : pending_hashdecl_parents) {
+        if (check_count && !(check_count % 100) && qore_check_cancel(nullptr, "AOT parent hashdecl resolution")) {
+            error = "AOT parent hashdecl resolution cancelled";
+            return false;
+        }
+        ++check_count;
+        typed_hash_decl_private* hdp = typed_hash_decl_private::get(*hd);
+        if (hdp->getParentHashDecl()) {
+            // set before the source was parsed
+            continue;
+        }
+        const TypedHashDecl* parent = aot_find_hashdecl_by_exact_path(pp, parent_path.c_str());
+        if (!parent) {
+            if (preload) {
+                continue;
+            }
+            error = "cannot resolve parent hashdecl '::" + parent_path + "' for hashdecl '"
+                + hd->getNamespacePath(true) + "'";
+            return false;
+        }
+        // binaries compiled apart can name each other's hashdecls as parents: a parent that closes a cycle is never
+        // set, so the chain walked here always ends
+        const typed_hash_decl_private* parent_priv = typed_hash_decl_private::get(*parent);
+        if (parent_priv == hdp || parent_priv->isDescendantOf(*hdp)) {
+            if (preload) {
+                continue;
+            }
+            error = "circular hashdecl inheritance detected in hashdecl '" + hd->getNamespacePath(true) + "'";
+            return false;
+        }
+        hdp->setParentHashDecl(parent);
+    }
+    if (!preload) {
+        pending_hashdecl_parents.clear();
+    }
     return true;
 }
 

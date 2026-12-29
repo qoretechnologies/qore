@@ -494,18 +494,21 @@ int typed_hash_decl_private::parseInit() {
         }
         if (parentHashDecl) {
             const_cast<typed_hash_decl_private*>(get(*parentHashDecl))->parseInit();
+        }
+    }
 
-            // Check for circular inheritance
-            const typed_hash_decl_private* current = get(*parentHashDecl);
-            while (current) {
-                if (current == this || current->orig == orig) {
-                    parse_error(*loc, "circular hashdecl inheritance detected in hashdecl '%s'", name.c_str());
-                    releaseParentHashDecl();
-                    err = -1;
-                    break;
-                }
-                current = current->parentHashDecl ? get(*current->parentHashDecl) : nullptr;
+    // Check for circular inheritance, also if the loader of an AOT binary set the parent: a parent declared in the
+    // source that is compiled can inherit the hashdecl; the lookups in the parents below end only without a cycle
+    if (parentHashDecl) {
+        const typed_hash_decl_private* current = get(*parentHashDecl);
+        while (current) {
+            if (current == this || current->orig == orig) {
+                parse_error(*loc, "circular hashdecl inheritance detected in hashdecl '%s'", name.c_str());
+                releaseParentHashDecl();
+                err = -1;
+                break;
             }
+            current = current->parentHashDecl ? get(*current->parentHashDecl) : nullptr;
         }
     }
 
