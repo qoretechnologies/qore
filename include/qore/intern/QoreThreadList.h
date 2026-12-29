@@ -283,6 +283,15 @@ public:
     */
     DLLLOCAL QoreCallStackLocationView();
 
+    //! Selects the view that sees the locations in the code of Programs that are not restricted
+    enum TrustedCodeTag { TrustedCode };
+
+    //! The view that sees the locations in the code of Programs that are not restricted, and no other
+    /** It does not depend on the code running on the current thread; a Program that is gone is not seen (fails closed)
+    */
+    DLLLOCAL explicit QoreCallStackLocationView(TrustedCodeTag) : restricted(true), trusted_code(true) {
+    }
+
     //! The view of the call stack of the calling thread given by \a vis
     DLLLOCAL explicit QoreCallStackLocationView(const QoreThreadVisibility& vis);
 
@@ -298,6 +307,18 @@ public:
     DLLLOCAL bool isRestricted() const {
         return restricted;
     }
+
+    //! Returns true if the view sees the locations in the code of Programs that are not restricted only
+    DLLLOCAL bool isTrustedCode() const {
+        return trusted_code;
+    }
+
+    //! Returns true if the Program with ID \a pid exists and is not restricted
+    /** Looks up the Program and its sandbox, so it must not be called with the thread list's lock held
+
+        @throw std::bad_alloc if memory cannot be allocated
+    */
+    DLLLOCAL bool pidTrusted(qore_program_id_t pid);
 
     //! Returns true if the Program with ID \a pid belongs to the tenant of the view
     /** Looks up the Program and its sandbox, so it must not be called with the thread list's lock held
@@ -335,11 +356,13 @@ public:
 private:
     //! false: every location is visible
     bool restricted = false;
+    //! true: the locations in the code of Programs that are not restricted are visible, and no others
+    bool trusted_code = false;
     //! the tenant of the view, or empty
     std::string tenant;
     //! the scope Program of the view, or 0
     qore_program_id_t scope_pgm_id = 0;
-    //! the Programs already looked up for the tenant
+    //! the Programs already looked up for the tenant, or for the view of trusted code
     std::unordered_map<qore_program_id_t, bool> tenant_cache;
 };
 

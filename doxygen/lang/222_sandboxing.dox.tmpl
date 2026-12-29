@@ -711,6 +711,33 @@ class Catalog {
 
     @since %Qore 3.0
 
+    @subsection sandbox_exception_origin Finding Out Whether Trusted Code Raised an Error
+
+    While sandboxed code or code with an isolation domain is on the call stack, a catch block of the host also gets
+    errors without the places (\c file, \c line, \c callstack) that this code does not see. A host that shows a tenant
+    the text of its own errors only, and not that of a module or a remote server, has to know who raised the error. It
+    registers a fixed callback for this with
+    @ref Qore::SandboxManager::createExceptionOriginCall() "SandboxManager::createExceptionOriginCall()" at startup and
+    calls the capability in its catch block:
+
+    @code{.py}
+# trusted startup
+const OwnReason = SandboxManager::createExceptionOriginCall(\Host::ownReason());
+
+try {
+    run_tenant_request();
+} catch (hash<ExceptionInfo> ex) {
+    # the callback judges the error with its real places; only what it returns gets here
+    answer(OwnReason() ?? "the request failed");
+}
+    @endcode
+
+    The callback gets the places in the code of %Programs that are not restricted; every other place stays hidden, also
+    if a restricted %Program gave its source the name of a file of the host. Return a text only if the place of the
+    error and of every @ref rethrow "rethrow" in its call stack is trusted, and never return the places themselves.
+
+    @since %Qore 3.0
+
     @subsection sandbox_capability_domain_relief Declaring the Domains of a System-Policy Capability
 
     A capability of @ref Qore::SandboxManager::createSystemPolicyCall() masks the sandbox policy of its caller, but the

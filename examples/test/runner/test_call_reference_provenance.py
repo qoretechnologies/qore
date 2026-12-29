@@ -50,6 +50,9 @@ EXEMPT = {
         "apply the provenance (or are native callbacks of modules, which run no Qore code of a reference)",
     "ResolvedCallReferenceNode::dispatchLexicalValue": "the base implementation calls execValue(), see above",
     "ResolvedCallReferenceNodeIntern::dispatchNamed": "the base implementation only raises NAMED-CALL-NOT-SUPPORTED",
+    "ExceptionOriginCallReference::dispatchValue": "only code that is not restricted creates it "
+        "(qore_check_capability_creation()); it checks who calls it and runs its fixed callback with execValue(), "
+        "which applies the creation provenance of the callback",
     "SystemThreadCallReference::dispatchValue": "starts its fixed callback in a new system thread that no sandbox "
         "governs (SandboxManager::createSystemThreadCall()); it runs no code of the reference in the calling thread",
 }

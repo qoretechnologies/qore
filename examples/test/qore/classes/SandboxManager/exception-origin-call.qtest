@@ -1,0 +1,768 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%prepend-module-path "${SCRIPT_DIR}"
+%requires QUnit
+%requires ExceptionOriginLib
+
+%exec-class ExceptionOriginCallTest
+
+#! the capability, made once before any restricted code runs
+our *code Origin;
+
+#! the fixed callback: gives the error as it gets it
+hash<auto> sub origin_info(hash<ExceptionInfo> ex) {
+    return ex;
+}
+
+#! a fixed callback that raises an exception
+auto sub origin_fails(hash<ExceptionInfo> ex) {
+    throw "CALLBACK-ERR", ex.err;
+}
+
+#! a value of trusted code in an error's argument
+class HostValue {
+    string toString() {
+        return "host value";
+    }
+}
+
+#! reads a value as a judging callback could, in each way that can run a method or code
+string sub read_all(auto v) {
+    if (v.callp()) {
+        return "code:" + v();
+    }
+    switch (v.typeCode()) {
+        case NT_HASH:
+            return "{" + (foldl $1 + "," + $2, (map $1.key + "=" + read_all($1.value), v.pairIterator())) + "}";
+        case NT_LIST:
+            return "[" + (foldl $1 + "," + $2, (map read_all($1), v)) + "]";
+        case NT_OBJECT:
+            return v instanceof HostValue ? v.toString() : v.toString() + v.any_member + v.anyMethod();
+        case NT_NOTHING:
+            return "-";
+    }
+    return v.toString();
+}
+
+#! a fixed callback that reads the whole error
+hash<auto> sub origin_reads(hash<ExceptionInfo> ex) {
+    hash<auto!> rv = {"err": read_all(ex.err), "desc": read_all(ex.desc), "arg": read_all(ex.arg)};
+    if (ex.next) {
+        rv.next = origin_reads(ex.next);
+    }
+    return rv;
+}
+
+#! trusted code that restricted code calls
+class HostApi {
+    public {
+        #! the code that ran of restricted Programs, as it tells itself
+        static list<string> ran = ();
+    }
+
+    static fail(string text) {
+        throw "HOST-ERR", text; # @HOST-THROW
+    }
+
+    #! asks in its own catch block, while the restricted code that called it is on the stack
+    static hash<auto> ask(code c) {
+        try {
+            c();
+        } catch (hash<ExceptionInfo> ex) {
+            # without the capability there is only the error as it is caught
+            return {"seen": ex, "origin": Origin ? Origin() : ex};
+        }
+        throw "NO-ERROR", "the code raised no error";
+    }
+
+    #! asks outside of any catch block of its own
+    static auto askOutside() {
+        return Origin();
+    }
+
+    #! calls the code given: a caller can hand it the capability
+    static auto apply(code c) {
+        return c();
+    }
+
+    #! calls the code given in a catch block of its own
+    static auto applyInCatch(code c) {
+        try {
+            HostApi::fail("in catch");
+        } catch (hash<ExceptionInfo> ex) {
+            return c();
+        }
+    }
+
+    #! asks in a catch block of its own that handles an error of its own, and gives only the answer of a code
+    static auto askWith(code cap) {
+        try {
+            HostApi::fail("fixed");
+        } catch (hash<ExceptionInfo> ex) {
+            return cap();
+        }
+    }
+
+    #! asks with a capability whose callback fails, and tells which error it handles after that
+    static hash<auto> askFailing(code cap, code c) {
+        hash<auto> rv = {};
+        try {
+            try {
+                c();
+            } catch (hash<ExceptionInfo> ex) {
+                try {
+                    cap();
+                } catch (hash<ExceptionInfo> ex1) {
+                    rv.failure = ex1;
+                }
+                rethrow;
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            rv += {"after": ex, "origin": Origin ? Origin() : ex};
+        }
+        return rv;
+    }
+
+    static note(string what) {
+        HostApi::ran += what;
+    }
+
+    #! a value of trusted code
+    static HostValue made() {
+        return new HostValue();
+    }
+
+    #! asks with a capability whose callback reads all of the error
+    static hash<auto> askWithCode(*code cap, code c) {
+        try {
+            c();
+        } catch (hash<ExceptionInfo> ex) {
+            HostApi::ran = ();
+            auto answer = cap ? cap() : origin_reads(ex);
+            return {"answer": answer, "ran": HostApi::ran, "seen": ex};
+        }
+        throw "NO-ERROR", "the code raised no error";
+    }
+
+    #! gives the capability away, as a fault of trusted code would
+    static code leak() {
+        return Origin;
+    }
+
+    #! rethrows with a text of its own
+    static failAgain(string text) {
+        try {
+            HostApi::fail(text);
+        } catch (hash<ExceptionInfo> ex) {
+            rethrow "HOST-AGAIN", text + " again"; # @HOST-RETHROW
+        }
+    }
+
+    #! an error with a chain that is only data, which names a trusted place
+    static failWithChain(string file) {
+        try {
+            HostApi::fail("with chain");
+        } catch (hash<ExceptionInfo> ex) {
+            set_exception_chain(<ExceptionInfo>{"err": "MADE", "desc": "made", "file": file, "line": 1,
+                "callstack": get_thread_call_stack()});
+            rethrow;
+        }
+    }
+}
+
+#! trusted code's destructor error is chained to the error being raised
+class HostDtor {
+    destructor() {
+        throw "HOST-DTOR", "destructor";
+    }
+}
+
+#! a trusted class that restricted code makes a subclass of
+class HostBase {
+    failInherited() {
+        throw "HOST-BASE-ERR", "inherited"; # @HOST-BASE-THROW
+    }
+}
+
+#! Tests SandboxManager::createExceptionOriginCall()
+class ExceptionOriginCallTest inherits QUnit::Test {
+    public {
+        const Modes = {"ast": EM_AST, "ir": EM_IR, "jit": EM_JIT, "tiered": EM_TIERED};
+
+        #! the code of the restricted Program
+        const Src = "%modern
+hash<auto> sub askHost() { return HostApi::ask(sub () { HostApi::fail('own reason'); }); }
+hash<auto> sub askOwn() { return HostApi::ask(sub () { throw 'HOST-ERR', 'own reason'; }); }
+hash<auto> sub askAgain() { return HostApi::ask(sub () { HostApi::failAgain('own reason'); }); }
+hash<auto> sub askShaped() {
+    return HostApi::ask(sub () {
+        try { HostApi::fail('own reason'); } catch () { rethrow 'HOST-ERR', 'shaped'; }
+    });
+}
+hash<auto> sub askPlainRethrow() {
+    return HostApi::ask(sub () {
+        try { HostApi::fail('own reason'); } catch () { rethrow; }
+    });
+}
+hash<auto> sub askArg() {
+    return HostApi::ask(sub () {
+        try { HostApi::fail('own reason'); } catch (hash<ExceptionInfo> ex) { throw ex.err, 'shaped', {'ex': ex}; }
+    });
+}
+hash<auto> sub askShapedArg(string text) { return HostApi::ask(sub () { HostApi::fail(text); }); }
+hash<auto> sub askChain(string file) { return HostApi::ask(sub () { HostApi::failWithChain(file); }); }
+hash<auto> sub askOwnChain(string file) {
+    return HostApi::ask(sub () {
+        try { HostApi::fail('own reason'); } catch () {
+            set_exception_chain(<ExceptionInfo>{'err': 'MADE', 'desc': 'made', 'file': file, 'line': 1,
+                'callstack': ()});
+            rethrow;
+        }
+    });
+}
+hash<auto> sub askDtor() { return HostApi::ask(sub () { HostDtor d(); HostApi::fail('own reason'); }); }
+class Sub inherits HostBase {}
+hash<auto> sub askInherited() { return HostApi::ask(sub () { Sub s(); s.failInherited(); }); }
+hash<auto> sub askBuiltin() {
+    return HostApi::ask(sub () { string p = '('; regex('x', p); });
+}
+string sub refused(code c) {
+    try {
+        HostApi::fail('in own catch');
+    } catch () {
+        try { c(); return 'answered'; } catch (hash<ExceptionInfo> ex) { return ex.err; }
+    }
+}
+hash<auto> sub askRef(code g) {
+    return HostApi::ask(sub () { g(sub () { throw 'OWN-ERR', 'own'; }); });
+}
+auto sub ownFail() { throw 'OWN-ERR', 'own'; }
+hash<auto> sub askOwnRef() { return HostApi::ask(sub () { HostApi::apply(\\ownFail()); }); }
+string sub refusedWith(code c) {
+    try { c(); return 'made'; } catch (hash<ExceptionInfo> ex) { return ex.err + ': ' + ex.desc; }
+}
+string sub direct() { code c = HostApi::leak(); return refused(sub () { c(); }); }
+string sub asCallback() { code c = HostApi::leak(); return refused(sub () { HostApi::apply(c); }); }
+string sub byCallFunction() { code c = HostApi::leak(); return refused(sub () { call_function(c); }); }
+string sub byMap() { code c = HostApi::leak(); return refused(sub () { list<auto> l = (map c(), (1,)); }); }
+string sub outside() { return refused(sub () { HostApi::askOutside(); }); }
+auto sub closureInHostCatch() {
+    code c = HostApi::leak();
+    try { return HostApi::applyInCatch(auto sub () { return c(); }); }
+    catch (hash<ExceptionInfo> ex) { return ex.err; }
+}
+string sub viaModule() { code c = HostApi::leak(); return refused(sub () { ExceptionOriginLib::lib_apply(c); }); }
+string sub viaModuleCatch() {
+    code c = HostApi::leak();
+    return refused(sub () { ExceptionOriginLib::lib_apply_in_catch(c); });
+}
+string sub byReflection() {
+    code c = HostApi::leak();
+    return refused(sub () { call_function_args(\\call_function(), (c,)); });
+}
+string sub byMethodReflection() {
+    return refused(sub () { call_static_method_args('HostApi', 'askOutside', ()); });
+}
+string sub noError() {
+    code c = HostApi::leak();
+    try { HostApi::apply(c); return 'answered'; } catch (hash<ExceptionInfo> ex) { return ex.err; }
+}
+hash<auto> sub askFailing(code c) {
+    return HostApi::askFailing(c, sub () { HostApi::fail('own reason'); });
+}
+class Evil {
+    public { int a = 1; hash<auto> ex = {'err': 'x'}; }
+    string typeCode() { HostApi::note('typeCode'); return 'x'; }
+    string toString() { HostApi::note('toString'); return 'x'; }
+    auto memberGate(string m) { HostApi::note('memberGate'); return 1; }
+    auto methodGate(string m) { HostApi::note('methodGate'); return 1; }
+}
+class EvilSub inherits HostBase {
+    public { string any_member = 'm'; }
+    string toString() { HostApi::note('toString'); return 'x'; }
+    string anyMethod() { HostApi::note('anyMethod'); return 'x'; }
+}
+hashdecl Box { auto v; }
+hash<auto> sub askCode(*code cap, string pos) {
+    Evil e();
+    code c = string sub () { HostApi::note('closure'); return 'x'; };
+    hash<auto> arg = {'plain': 'text', 'list': (1, e, {'deep': e}), 'obj': e, 'sub': new EvilSub(), 'code': c,
+        'ref': \\e.toString(), 'box': <Box>{'v': e}, 'host': HostApi::made()};
+    return HostApi::askWithCode(cap, sub () {
+        switch (pos) {
+            case 'arg': throw 'E', 'd', arg;
+            case 'whole': throw 'E', 'd', e;
+            case 'desc': throw 'E', e;
+            case 'err': throw e, 'd';
+            case 'chain':
+                try { throw 'E', 'd'; } catch () {
+                    set_exception_chain({'err': 'N', 'desc': e, 'arg': arg});
+                    rethrow;
+                }
+        }
+    });
+}
+auto sub closureCaller(code c) { return HostApi::askWith(c); }
+code sub getCode() { return auto sub (hash<ExceptionInfo> ex) { return ex; }; }
+";
+    }
+
+    private {
+        #! the file of this script, as trusted code sees it
+        string file;
+        #! the lines of this script
+        list<string> lines;
+    }
+
+    constructor() : QUnit::Test("ExceptionOriginCall", "1.0", \ARGV) {
+        addTestCase("premise: the place of a trusted error is hidden from the trusted catch block", \premiseTest());
+        addTestCase("the place of a trusted error is given", \placeTest());
+        addTestCase("the place in restricted code is hidden, also under a trusted file name", \restrictedPlaceTest());
+        addTestCase("the places of calls between trusted and restricted code", \callPlacesTest());
+        addTestCase("a text that restricted code shaped is never at trusted places only", \shapedTextTest());
+        addTestCase("a trusted rethrow with a text of its own", \rethrownTest());
+        addTestCase("chained errors", \chainedTest());
+        addTestCase("an error of the runtime, and one of an inherited method", \otherErrorsTest());
+        addTestCase("restricted code: a direct call", sub () { refusedTest("direct"); });
+        addTestCase("restricted code: as a callback of trusted code", sub () { refusedTest("asCallback"); });
+        addTestCase("restricted code: call_function() and map", sub () {
+            refusedTest("byCallFunction");
+            refusedTest("byMap");
+        });
+        addTestCase("restricted code: calls by name", sub () {
+            refusedTest("byReflection");
+            refusedTest("byMethodReflection");
+        });
+        addTestCase("restricted code: trusted code that asks outside of a catch block", sub () {
+            refusedTest("outside");
+            refusedTest("noError");
+        });
+        addTestCase("restricted code: its closure in a trusted catch block", sub () {
+            refusedTest("closureInHostCatch");
+        });
+        addTestCase("a module that runs for restricted code", sub () {
+            refusedTest("viaModule");
+            refusedTest("viaModuleCatch");
+        });
+        addTestCase("a capability that restricted code holds gives the fixed answer only", \fixedAnswerTest());
+        addTestCase("another Program of trusted code", \otherProgramTest());
+        addTestCase("a Program that is restricted after it created its capability", \laterRestrictedTest());
+        addTestCase("another thread", \threadTest());
+        addTestCase("the capability is made by trusted code only", \makeTest());
+        addTestCase("arguments, results and errors of the callback", \callbackTest());
+        addTestCase("an error of the callback has no real place, and the first error is still handled",
+            \callbackErrorTest());
+        addTestCase("the callback runs no code of restricted Programs", \noRestrictedCodeTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        file = get_thread_call_stack()[0].file;
+        lines = ReadOnlyFile::readTextFile(get_script_path()).split("\n");
+        Origin = makeOrigin(\origin_info());
+    }
+
+    #! makes a capability; without the feature there is none, and the test cases fail
+    private *code makeOrigin(code c) {
+%ifdef HAVE_SANDBOX_EXCEPTION_ORIGIN_CALL
+        return SandboxManager::createExceptionOriginCall(c);
+%endif
+    }
+
+    private int lineOf(string marker) {
+        for (int i = 0; i < lines.size(); ++i) {
+            if (lines[i].find("; # @" + marker) > 0) {
+                return i + 1;
+            }
+        }
+        throw "MARKER-ERROR", marker;
+    }
+
+    #! the kinds of restricted Programs
+    private hash<string, code> getKinds() {
+        return {
+            "sandbox": SandboxManager sub () { return new SandboxManager(); },
+            "domain": SandboxManager sub () {
+                SandboxManager sm();
+                sm.setIsolationDomain("workspace-1");
+                return sm;
+            },
+        };
+    }
+
+    private Program makeProgram(string label, ExecMode mode, SandboxManager sm) {
+        Program p(PO_NEW_STYLE);
+        p.setExecMode(mode);
+        p.importClass("HostApi");
+        p.importClass("HostBase");
+        p.importClass("HostDtor");
+        p.loadModule("ExceptionOriginLib");
+        p.setSandboxManager(sm);
+        p.parse(Src, label);
+        return p;
+    }
+
+    #! runs a check for each kind of restricted Program in each execution mode
+    private eachProgram(code check, string label = "restricted.q") {
+        foreach hash<auto> k in (getKinds().pairIterator()) {
+            foreach hash<auto> m in (Modes.pairIterator()) {
+                check(makeProgram(label, m.value, call_function(k.value)), k.key + " " + m.key);
+            }
+        }
+    }
+
+    private assertHidden(hash<auto> place, string what) {
+        assertEq("<builtin>", place.file, what + ": file");
+        assertEq(-1, place.line, what + ": line");
+    }
+
+    private assertPlace(string marker, hash<auto> place, string what) {
+        assertEq(file, place.file, what + ": file");
+        assertEq(lineOf(marker), place.line, what + ": line");
+    }
+
+    #! returns the rethrow entries of an error's call stack
+    private list<auto> rethrows(hash<auto> ex) {
+        return map $1, ex.callstack, $1.typecode == CT_Rethrow;
+    }
+
+    premiseTest() {
+        eachProgram(sub (Program p, string l) {
+            hash<auto> r = p.callFunction("askHost").seen;
+            assertEq("HOST-ERR", r.err, l);
+            assertHidden(r, l);
+        });
+    }
+
+    placeTest() {
+        eachProgram(sub (Program p, string l) {
+            hash<auto> r = p.callFunction("askHost").origin;
+            assertEq("HOST-ERR", r.err, l);
+            assertEq("own reason", r.desc, l);
+            assertEq("User", r.type, l);
+            assertPlace("HOST-THROW", r, l);
+            assertEq((), rethrows(r), l);
+            # the places of the restricted code in the call stack stay hidden
+            assertEq(NOTHING, (map $1, r.callstack, $1.file == "restricted.q").first(), l);
+        });
+        # with no restricted code on the stack
+        hash<auto> r = HostApi::ask(sub () { HostApi::fail("trusted only"); });
+        assertPlace("HOST-THROW", r.origin, "trusted only");
+        assertEq(r.seen.callstack, r.origin.callstack, "trusted only");
+    }
+
+    restrictedPlaceTest() {
+        # the restricted Program's source has the name of this file
+        eachProgram(sub (Program p, string l) {
+            hash<auto> r = p.callFunction("askOwn").origin;
+            assertEq("own reason", r.desc, l);
+            assertHidden(r, l);
+            assertPlace("HOST-THROW", p.callFunction("askHost").origin, l);
+        }, file);
+    }
+
+    shapedTextTest() {
+        eachProgram(sub (Program p, string l) {
+            # the place is that of the first throw, and the entry of the restricted rethrow is hidden
+            hash<auto> r = p.callFunction("askShaped").origin;
+            assertEq("shaped", r.desc, l);
+            assertPlace("HOST-THROW", r, l);
+            list<auto> l0 = rethrows(r);
+            assertEq(1, l0.size(), l);
+            assertHidden(l0[0], l + " rethrow");
+            # one that changes nothing leaves an entry as well
+            r = p.callFunction("askPlainRethrow").origin;
+            assertEq("own reason", r.desc, l);
+            assertEq(1, rethrows(r).size(), l);
+            assertHidden(rethrows(r)[0], l + " plain rethrow");
+            # an error of the restricted code with the trusted one in its argument
+            r = p.callFunction("askArg").origin;
+            assertEq("shaped", r.desc, l);
+            assertHidden(r, l + " argument");
+            assertHidden(r.arg.ex, l + " the error in the argument");
+        }, file);
+    }
+
+    rethrownTest() {
+        eachProgram(sub (Program p, string l) {
+            hash<auto> r = p.callFunction("askAgain").origin;
+            assertEq("HOST-AGAIN", r.err, l);
+            assertEq("own reason again", r.desc, l);
+            assertPlace("HOST-THROW", r, l);
+            assertEq(1, rethrows(r).size(), l);
+            assertPlace("HOST-RETHROW", rethrows(r)[0], l + " rethrow");
+        });
+    }
+
+    chainedTest() {
+        eachProgram(sub (Program p, string l) {
+            foreach string f in ("askChain", "askOwnChain") {
+                hash<auto> r = p.callFunction(f, file).origin;
+                assertPlace("HOST-THROW", r, l + " " + f);
+                assertEq("MADE", r.next.err, l + " " + f);
+                assertHidden(r.next, l + " " + f + " next");
+                map assertHidden($1, l + " " + f + " next call stack"), r.next.callstack;
+            }
+            # an error that the runtime chained
+            hash<auto> r = p.callFunction("askDtor").origin;
+            hash<string, hash<auto>> by_err = {};
+            *hash<auto> e = r;
+            while (e) {
+                by_err{e.err} = e;
+                e = e.next;
+            }
+            assertPlace("HOST-THROW", by_err."HOST-ERR", l + " first error");
+            assertEq(file, by_err."HOST-DTOR".file, l + " destructor's error");
+        });
+    }
+
+    otherErrorsTest() {
+        eachProgram(sub (Program p, string l) {
+            hash<auto> r = p.callFunction("askInherited").origin;
+            assertEq("HOST-BASE-ERR", r.err, l);
+            assertPlace("HOST-BASE-THROW", r, l + " inherited");
+            # raised by a builtin function that the restricted code called
+            r = p.callFunction("askBuiltin").origin;
+            assertEq("System", r.type, l);
+            assertHidden(r, l + " builtin");
+        });
+    }
+
+    private refusedTest(string func) {
+        eachProgram(sub (Program p, string l) {
+            assertEq("SANDBOX-CAPABILITY-ERROR", p.callFunction(func), l + " " + func);
+        });
+    }
+
+    fixedAnswerTest() {
+        *code judged = makeOrigin(string sub (hash<ExceptionInfo> ex) {
+            return ex.file === file ? "trusted" : "unknown";
+        });
+        eachProgram(sub (Program p, string l) {
+            # trusted code that calls it in a catch block of its own has the answer of the callback, and no place
+            assertEq("trusted", p.callFunction("closureCaller", judged), l);
+        });
+    }
+
+    otherProgramTest() {
+        Program q(PO_NEW_STYLE);
+        q.importClass("HostApi");
+        q.parse("%modern
+auto sub call(code c) { return c(); }
+auto sub handle(code c) { try { throw 'OTHER', 'other'; } catch () { return HostApi::apply(c); } }
+", "other.q");
+        *code cap = Origin;
+        foreach string f in ("call", "handle") {
+            try {
+                HostApi::fail("here");
+            } catch (hash<ExceptionInfo> ex) {
+                assertThrows("SANDBOX-CAPABILITY-ERROR", \q.callFunction(), (f, cap), f);
+            }
+        }
+        # the error of another trusted Program, whose place is given
+        hash<auto> r = HostApi::ask(sub () { q.callFunction("handle", sub () { throw "IN-OTHER", "x"; }); });
+        assertEq("IN-OTHER", r.origin.err);
+        assertEq(file, r.origin.file);
+        r = HostApi::ask(sub () { q.callFunction("no_such_function"); });
+        assertEq("NO-FUNCTION", r.origin.err);
+    }
+
+    #! a place counts only if the Program that calls and the one whose code has the call are both trusted
+    callPlacesTest() {
+        Program q(PO_NEW_STYLE);
+        q.parse("%modern
+auto sub go(code c) { return c(); }
+", "other.q");
+        code go = q.getCallReference("go");
+        eachProgram(sub (Program p, string l) {
+            # restricted code calls a reference of a trusted Program: its place of the call is not given
+            hash<auto> r = p.callFunction("askRef", go);
+            assertEq("OWN-ERR", r.origin.err, l);
+            assertHidden(r.origin, l + " the error");
+            list<auto> calls = select r.origin.callstack, $1.function == "go";
+            assertEq(1, calls.size(), l);
+            assertHidden(calls[0], l + " the call of the reference");
+            # trusted code calls a reference of restricted code: neither place is given
+            r = p.callFunction("askOwnRef");
+            assertEq("OWN-ERR", r.origin.err, l);
+            assertHidden(r.origin, l + " the error by reference");
+            calls = select r.origin.callstack, $1.function == "ownFail";
+            assertEq(1, calls.size(), l);
+            assertHidden(calls[0], l + " the call of the own reference");
+        }, file);
+    }
+
+    laterRestrictedTest() {
+        foreach hash<auto> m in (Modes.pairIterator()) {
+            Program p(PO_NEW_STYLE);
+            p.setExecMode(m.value);
+            p.parse("%modern
+%ifdef HAVE_SANDBOX_EXCEPTION_ORIGIN_CALL
+const Origin = SandboxManager::createExceptionOriginCall(string sub (hash<ExceptionInfo> ex) { return ex.desc; });
+%else
+const Origin = string sub () { return 'no capability'; };
+%endif
+string sub ask() {
+    try { throw 'ERR', 'own'; } catch () {
+        try { return Origin(); } catch (hash<ExceptionInfo> ex) { return ex.err; }
+    }
+}
+", "later.q");
+            assertEq("own", p.callFunction("ask"), m.key);
+            p.setSandboxManager(new SandboxManager());
+            assertEq("SANDBOX-CAPABILITY-ERROR", p.callFunction("ask"), m.key);
+        }
+    }
+
+    threadTest() {
+        *code cap = Origin;
+        Queue q();
+        code in_thread = sub (*code c) {
+            hash<auto!> rv = {"err": "NO-ANSWER"};
+            on_exit q.push(rv);
+            try {
+                rv = {} + {"answer": c()};
+            } catch (hash<ExceptionInfo> ex) {
+                rv = {"err": ex.err, "desc": ex.desc};
+            }
+        };
+        try {
+            HostApi::fail("in the first thread");
+        } catch (hash<ExceptionInfo> ex) {
+            # the thread has no error, whatever the one that started it handles
+            background in_thread(cap);
+            assertEq("SANDBOX-CAPABILITY-ERROR", q.get().err);
+            # it has one of its own
+            background in_thread(auto sub () {
+                return HostApi::ask(sub () { HostApi::fail("in the second thread"); });
+            });
+            hash<auto> r = q.get();
+            assertEq(NOTHING, r.err, sprintf("%y", r));
+            assertEq("in the second thread", r.answer.origin.desc);
+            assertPlace("HOST-THROW", r.answer.origin, "second thread");
+        }
+    }
+
+    makeTest() {
+%ifdef HAVE_SANDBOX_EXCEPTION_ORIGIN_CALL
+        eachProgram(sub (Program p, string l) {
+            code restricted = p.callFunction("getCode");
+            assertThrows("SANDBOX-CAPABILITY-ERROR", \SandboxManager::createExceptionOriginCall(), (restricted,), l);
+        });
+        # trusted code that restricted code calls cannot make one either
+        code masked = SandboxManager::createSystemPolicyCall(sub () {
+            code made = SandboxManager::createExceptionOriginCall(\origin_info());
+            made();
+        });
+        # with a callback that was made before, only the caller itself is the reason to refuse it
+        code callback = \origin_info();
+        code masked_only = SandboxManager::createSystemPolicyCall(sub () {
+            code made = SandboxManager::createExceptionOriginCall(callback);
+            made();
+        });
+        eachProgram(sub (Program p, string l) {
+            string err = p.callFunction("refused", sub () {
+                code made = SandboxManager::createExceptionOriginCall(\origin_info());
+                made();
+            });
+            # the method is an uncontrolled API: its call is refused before it runs
+            assertEq("INVALID-FUNCTION-ACCESS", err, l);
+            # where the caller's policy is masked, the method refuses it itself
+            assertEq("SANDBOX-CAPABILITY-ERROR", p.callFunction("refused", masked), l + " with a masked policy");
+            assertEq("SANDBOX-CAPABILITY-ERROR: an exception origin capability cannot be created by code that a "
+                "restricting sandbox governs or that is restricted", p.callFunction("refusedWith", masked_only), l);
+        });
+        # not for a capability or a bound callback
+        assertThrows("SANDBOX-CAPABILITY-ERROR", \SandboxManager::createExceptionOriginCall(), (Origin,));
+        assertThrows("SANDBOX-CAPABILITY-ERROR", \SandboxManager::createExceptionOriginCall(),
+            (SandboxManager::createSystemPolicyCall(\origin_info()),));
+        assertThrows("SANDBOX-CAPABILITY-ERROR", \SandboxManager::createSystemPolicyCall(), (Origin,));
+        assertThrows("SANDBOX-CAPABILITY-ERROR", \SandboxManager::createTrustedBuildCall(), (Origin,));
+        assertEq("SANDBOX-CAPABILITY-ERROR: the callback of a system thread capability must be a plain callback, not a "
+            "bound callback or a capability", ExceptionOriginLib::getThreadCallError());
+        # restricted code cannot call the method at all
+        Program restricted(PO_NEW_STYLE | PO_NO_UNCONTROLLED_APIS, True);
+        assertThrows("PARSE-EXCEPTION", \restricted.parse(),
+            ("sub f() { SandboxManager::createExceptionOriginCall(auto sub (auto ex) {}); }", "restricted"));
+%else
+        fail("SandboxManager::createExceptionOriginCall() is missing");
+%endif
+    }
+
+    callbackTest() {
+        *code cap = Origin;
+        # no error is being handled
+        assertThrows("SANDBOX-CAPABILITY-ERROR", "no exception", sub () { cap(); });
+        try {
+            HostApi::fail("arguments");
+        } catch (hash<ExceptionInfo> ex) {
+            assertThrows("SANDBOX-CAPABILITY-ERROR", "no arguments", sub () { cap(1); });
+            *code fails = makeOrigin(\origin_fails());
+            assertThrows("CALLBACK-ERR", "HOST-ERR", sub () { fails(); });
+            # the error being handled is the same after that
+            assertEq("arguments", cap().desc);
+        }
+        # and none is after the catch block
+        assertThrows("SANDBOX-CAPABILITY-ERROR", "no exception", sub () { cap(); });
+        # an on_error handler handles an error as well
+        hash<auto> seen;
+        try {
+            on_error seen = cap();
+            HostApi::fail("on_error");
+        } catch (hash<ExceptionInfo> ex) {
+        }
+        assertEq("on_error", seen.desc);
+        assertPlace("HOST-THROW", seen, "on_error");
+    }
+
+    callbackErrorTest() {
+        *code fails = makeOrigin(\origin_fails());
+        eachProgram(sub (Program p, string l) {
+            hash<auto> r = p.callFunction("askFailing", fails);
+            assertEq("CALLBACK-ERR", r.failure.err, l);
+            assertEq("HOST-ERR", r.failure.desc, l);
+            assertHidden(r.failure, l + " the callback's error");
+            # restricted code sees its own places in the call stack, and no trusted one
+            foreach hash<auto> call in (r.failure.callstack) {
+                assertTrue(inlist(call.file, ("<builtin>", "restricted.q")), l + " its call stack: " + call.file);
+            }
+            # what the trusted code handles is the first error, as it was
+            assertEq("HOST-ERR", r.after.err, l);
+            assertEq("own reason", r.after.desc, l);
+            assertEq(NOTHING, r.after.next, l);
+            assertPlace("HOST-THROW", r.origin, l + " the first error");
+        });
+    }
+
+    noRestrictedCodeTest() {
+        *code reads = makeOrigin(\origin_reads());
+        string all = "{plain=text,list=[1,-,{deep=-}],obj=-,sub=-,code=-,ref=-,box={v=-},host=host value}";
+        hash<auto> expected = {
+            "arg": {"err": "E", "desc": "d", "arg": all},
+            "whole": {"err": "E", "desc": "d", "arg": "-"},
+            "desc": {"err": "E", "desc": "-", "arg": "-"},
+            "err": {"err": "-", "desc": "d", "arg": "-"},
+            "chain": {"err": "E", "desc": "d", "arg": "-", "next": {"err": "N", "desc": "-", "arg": all}},
+        };
+        eachProgram(sub (Program p, string l) {
+            foreach hash<auto> i in (expected.pairIterator()) {
+                hash<auto> r = p.callFunction("askCode", reads, i.key);
+                assertEq((), r.ran, l + " " + i.key + ": the code that ran");
+                assertEq(i.value, r.answer, l + " " + i.key);
+            }
+            # control: the same code, given the error as it is caught, runs the methods and the closure
+            hash<auto> control = p.callFunction("askCode", NOTHING, "arg");
+            foreach string what in ("typeCode", "toString", "anyMethod", "closure") {
+                assertTrue(inlist(what, control.ran), l + " control: " + what);
+            }
+            # the error as it is caught is unchanged
+            assertTrue(p.callFunction("askCode", reads, "arg").seen.arg.code.callp(), l);
+        });
+    }
+}

@@ -164,6 +164,9 @@ struct QoreExceptionBase {
     //! external information that receives it gets the paths of the host in its text by their file names only;
     //! copies (rethrows) keep it (qore#9181)
     bool host_origin = false;
+    //! true if the exception was made from the values of an ExceptionInfo hash (Qore::set_exception_chain()): its
+    //! location and call stack are what the code that gave the hash says, not what the runtime recorded; copies keep it
+    bool from_info = false;
     //! true if the runtime raised the exception because the stack limit was exceeded; kept by a rethrow without new
     //! values only, as the text of others can be the code's own: only an exception with it is dropped (see
     //! qore_exit_block_merge())
@@ -356,6 +359,16 @@ public:
         @param level the level of the exception in the chain
     */
     DLLLOCAL QoreHashNode* makeExceptionObjectFor(bool no_external_info, int level = 0) const;
+
+    //! Returns the exception hash for the fixed callback of a capability of
+    //! SandboxManager::createExceptionOriginCall()
+    /** The locations are those that the runtime recorded in code of Programs that are not restricted, whatever code
+        runs on the thread; every other location is \c <builtin>:-1.  The values are those that a catch block gets
+        here, without the values that could run code of a restricted Program (its objects and code), which are left out
+
+        @throw std::bad_alloc if memory cannot be allocated
+    */
+    DLLLOCAL QoreHashNode* makeExceptionObjectForOrigin() const;
 
     //! Returns the exception hash for code that registered to receive it (see QoreReceiverLocationView), with the
     //! locations that that code sees, wherever the conversion runs (qore#9255)

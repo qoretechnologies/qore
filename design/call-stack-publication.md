@@ -198,6 +198,26 @@ Programs, and `makeFromInfo()` for `set_exception_chain()`, which attributes eve
 code that gives it).  The receiving code's view is applied when the hash is made
 (`QoreException::makeExceptionObject()`, the one place that every execution mode, the thread pool and
 `ExceptionSink::getExceptionInfo()` use), so the host catching an exception of restricted code gets every location.
+
+The view is that of the thread, so trusted code that handles an exception while restricted code is on the call stack
+gets `<builtin>:-1` as well.  Trusted code that must know where an exception was raised calls a capability of
+`SandboxManager::createExceptionOriginCall()` in its catch block (`ExceptionOriginCallReference`,
+`lib/CallReferenceNode.cpp`).  It gives its fixed callback the exception as
+`QoreException::makeExceptionObjectForOrigin()` makes it:
+
+- **The view of trusted code** (`QoreCallStackLocationView::TrustedCode`) keeps the locations whose Programs are
+  not restricted (`qore_program_code_is_restricted_or_untrusted()`) and redacts all others, whatever runs on the
+  thread; the file name of a source is the choice of who parses it, so the Program decides and not the name.  A
+  Program that is gone is not seen.
+- **Exceptions made from a hash** (`QoreExceptionBase::from_info`, set by `makeFromInfo()`, kept by copies) have no
+  location in this view, as theirs is only what the hash says.
+- **The values** (`err`, `desc`, `arg`) are those of the catch block without objects and code of restricted Programs
+  (`qore_without_restricted_code()`), so that the callback cannot run such code by reading, converting or releasing one.
+- **Who may call it**: only the code of the Program that created it, while it is not restricted, for an exception that
+  this Program handles on the thread (`QoreException::handler_pgm`).  The other capabilities refuse it as their
+  callback.
+
+Tests: examples/test/qore/classes/SandboxManager/exception-origin-call.qtest.
 An exception that is handed to code later, on another thread or while other code runs, is converted with the view of
 the code that registered to receive it, captured when it registered (`QoreReceiverLocationView`,
 `QoreException::makeExceptionObjectForReceiver()`): the driver exception of an SQL mutation observer event (captured by

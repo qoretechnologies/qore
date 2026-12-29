@@ -30622,9 +30622,25 @@ bool QoreCallStackLocationView::pidInTenant(qore_program_id_t pid) {
     return ok;
 }
 
+bool QoreCallStackLocationView::pidTrusted(qore_program_id_t pid) {
+    assert(pid);
+    auto it = tenant_cache.find(pid);
+    if (it != tenant_cache.end()) {
+        return it->second;
+    }
+    // a Program that is gone has unknown restrictions (fails closed)
+    ProgramRefGuard guard(qore_program_private::getReferencedProgram(pid));
+    bool ok = guard.pgm && !qore_program_code_is_restricted_or_untrusted(guard.pgm);
+    tenant_cache.emplace(pid, ok);
+    return ok;
+}
+
 bool QoreCallStackLocationView::locVisible(qore_program_id_t pid) {
     if (!pid) {
         return false;
+    }
+    if (trusted_code) {
+        return pidTrusted(pid);
     }
     if (scope_pgm_id && pid == scope_pgm_id) {
         return true;
