@@ -307,6 +307,7 @@ class JotformWebhooksTest inherits QUnit::Test {
         }
         addTestCase("a submission that cannot be read for a moment", \temporaryErrorTest());
         addTestCase("a thread that is cancelled", \cancelTest());
+        addTestCase("a stop in a cancelled thread", \cancelledStopTest());
         addTestCase("a trigger that is stopped", \stopTest());
         addTestCase("a trigger that is stopped during its start", \stopDuringStartTest());
         addTestCase("a trigger that is stopped or deleted before there is a webhook", \earlyStopTest());
@@ -1168,6 +1169,35 @@ class JotformWebhooksTest inherits QUnit::Test {
         assertTrue(called);
         assertEq((), (select api.requests, $1 =~ /^POST/));
         assertEq((OtherAddress,), api.hooks);
+        assertNothing(webhook.config);
+    }
+
+    #! Nothing is deleted in a cancelled thread; the next stop deletes the webhook at JotForm, whose ID can be another
+    cancelledStopTest() {
+        makeTrigger(EVENT_NEW_SUBMISSION);
+        assertEq((OtherAddress, Address), api.hooks);
+        Queue results();
+        int tid = background sub () {
+            string rv = "stopped";
+            try {
+                (new Queue()).get(60s);
+            } catch (hash<ExceptionInfo> ex) {
+                try {
+                    provider.stopEvents();
+                } catch (hash<ExceptionInfo> ex1) {
+                    rv = ex1.err;
+                }
+            }
+            clear_thread_cancel();
+            results.push(rv);
+        }();
+        cancel_thread(tid, "test");
+        assertEq("THREAD-CANCELLED", results.get(60s));
+        assertEq((OtherAddress, Address), api.hooks);
+        # another client deletes the first webhook, so the ID changes
+        api.hooks = (Address,);
+        provider.stopEvents();
+        assertEq((), api.hooks);
         assertNothing(webhook.config);
     }
 

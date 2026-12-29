@@ -67,16 +67,18 @@ public class JotformWebhookEventDataProvider inherits JotformDataProviderBase, D
     observersReady() {
         # the trigger can be deleted while it starts, which stops it; its members are gone then
         DataProvider::WebhookTriggerState started = state;
+        string trigger_name = self.className();
+        *LoggerInterface webhook_logger = getLogger();
         *int start = started.start();
         if (!exists start) {
             # another webhook would replace the first one, which nothing would delete
             return;
         }
         try {
-            startWebhook(started, start);
+            startWebhook(started, start, trigger_name, webhook_logger);
         } catch (hash<ExceptionInfo> ex) {
             if (*hash<auto> webhook_info = started.fail(start)) {
-                started.deleteWebhook(webhook_info);
+                started.deleteWebhook(webhook_info, webhook_logger, trigger_name);
             }
             rethrow;
         }
@@ -85,8 +87,11 @@ public class JotformWebhookEventDataProvider inherits JotformDataProviderBase, D
     #! Makes the webhook of the trigger and registers it with the service
     /** @param started the state of the trigger, which is still there if the trigger is deleted meanwhile
         @param start the number of the start
+        @param trigger_name the name of the trigger for the log
+        @param webhook_logger the logger of the trigger
     */
-    private startWebhook(DataProvider::WebhookTriggerState started, int start) {
+    private startWebhook(DataProvider::WebhookTriggerState started, int start, string trigger_name,
+            *LoggerInterface webhook_logger) {
         # Get formID from context if not provided in constructor
         if (!formID) {
             *hash<auto> ctx = DataProvider::DataProviderDataContextHelper::getHash();
@@ -98,8 +103,8 @@ public class JotformWebhookEventDataProvider inherits JotformDataProviderBase, D
             throw "JOTFORM-ERROR", sprintf("formID is required for the %y trigger", getName());
         }
 
-        # this one is still there if the trigger is deleted meanwhile
-        JotformFormWebhooks webhooks(rest, formID, self.className(), getLogger());
+        # this is still there if the trigger is deleted meanwhile
+        JotformFormWebhooks webhooks(rest, formID, trigger_name, webhook_logger);
         # what the error of a registration must not have
         list<auto> hidden = DataProvider::WebhookDelivery::getClientCredentials(rest);
 
@@ -111,7 +116,7 @@ public class JotformWebhookEventDataProvider inherits JotformDataProviderBase, D
         });
         # a delivery can come before the answer to the registration
         if (!started.setWebhook(start, webhook_info)) {
-            started.deleteWebhook(webhook_info);
+            started.deleteWebhook(webhook_info, webhook_logger, trigger_name);
             return;
         }
 
@@ -136,7 +141,7 @@ public class JotformWebhookEventDataProvider inherits JotformDataProviderBase, D
 
         if (!started.setRegistration(start, url)) {
             # stopped while the webhook was registered, so the stop did not know of it
-            webhooks.deleteWebhook(url);
+            started.unregisterWebhook(\webhooks.deleteWebhook(), url, webhook_logger, trigger_name);
         }
     }
 
@@ -346,15 +351,19 @@ public class JotformFormWebhooks inherits Logger::LoggerWrapper {
         # the API takes the address as a form field
         checkResponse(rest.restDoRawRequest("POST", sprintf("/form/%s/webhooks", form),
             "webhookURL=" + encode_url(url, True), {"Content-Type": "application/x-www-form-urlencoded"}));
-        log(LoggerLevel::INFO, "%s: registered webhook %y for form %s", owner, DataProviderWebhook::getMaskedUrl(url),
-            form);
+        # raises nothing, as the state of the trigger must learn of the webhook
+        DataProvider::WebhookDelivery::logRegistration(logger, owner, url, NOTHING, "form " + form);
     }
 
-    #! Deletes the webhook at JotForm; an error is only logged
+    #! Deletes the webhook at JotForm; an error of the service is only logged
     deleteWebhook(string url) {
         try {
             deleteWebhookIntern(url);
         } catch (hash<ExceptionInfo> ex) {
+            if (DataProvider::WebhookDelivery::isStop(ex)) {
+                # the state of the trigger keeps the webhook for the next stop
+                rethrow;
+            }
             log(LoggerLevel::ERROR, "%s: error deleting JotForm webhook: %s", owner,
                 http_get_masked_exception_string(ex));
         }
@@ -387,6 +396,9 @@ public class JotformFormWebhooks inherits Logger::LoggerWrapper {
             try {
                 checkResponse(rest.restDel(sprintf("/form/%s/webhooks/%s", form, id), NOTHING));
             } catch (hash<ExceptionInfo> ex) {
+                if (DataProvider::WebhookDelivery::isStop(ex)) {
+                    rethrow;
+                }
                 # the webhook can have been deleted all the same, if only the answer was lost
                 error = ex;
             }
@@ -394,6 +406,9 @@ public class JotformFormWebhooks inherits Logger::LoggerWrapper {
             try {
                 left = getWebhooks();
             } catch (hash<ExceptionInfo> ex) {
+                if (DataProvider::WebhookDelivery::isStop(ex)) {
+                    rethrow;
+                }
                 error = error ?? ex;
             }
             if (!exists left) {

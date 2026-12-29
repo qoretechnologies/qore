@@ -181,12 +181,12 @@ class LinearWebhooks inherits LinearDataProviderBase {
         }
         string id = DataProvider::WebhookDelivery::getRegistrationId(
             created.typeCode() == NT_HASH ? created.webhook : NOTHING);
-        log(LoggerLevel::INFO, "LinearBaseEventDataProvider: registered webhook %y (ID: %s) for %s",
-            DataProviderWebhook::getMaskedUrl(input.url), id, name);
+        # raises nothing, as the ID must reach the state of the trigger
+        DataProvider::WebhookDelivery::logRegistration(logger, "LinearBaseEventDataProvider", input.url, id, name);
         return id;
     }
 
-    #! Deletes a webhook; an error is only logged
+    #! Deletes a webhook; an error of the service is only logged
     /** @param id the ID of the webhook
     */
     deleteWebhook(string id) {
@@ -194,6 +194,10 @@ class LinearWebhooks inherits LinearDataProviderBase {
             doGraphQL(DeleteWebhookMutation, {"id": id});
             log(LoggerLevel::INFO, "LinearBaseEventDataProvider: deleted Linear webhook %s", id);
         } catch (hash<ExceptionInfo> ex) {
+            if (DataProvider::WebhookDelivery::isStop(ex)) {
+                # the state of the trigger keeps the webhook for the next stop
+                rethrow;
+            }
             log(LoggerLevel::ERROR, "LinearBaseEventDataProvider: error deleting Linear webhook %s: %s", id,
                 http_get_masked_exception_string(ex));
         }

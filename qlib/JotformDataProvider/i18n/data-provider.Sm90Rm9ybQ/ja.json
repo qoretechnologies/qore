@@ -632,8 +632,8 @@
           "message": "新規支払い"
         },
         "app.Sm90Rm9ybQ.action.bmV3LXBheW1lbnQ.short_desc": {
-          "source": "Trigger when a payment is received",
-          "message": "支払いを受信したときにトリガー"
+          "source": "Trigger when a form is submitted with a payment",
+          "message": "支払いを含むフォームが送信されたときに起動します"
         },
         "app.Sm90Rm9ybQ.action.bmV3LXBheW1lbnQ.desc": {
           "source": "Fires when a form with payment integration is submitted with a payment.\n\n**Note:** This trigger only works for payments made through the form UI. The service does not sign its deliveries; the address that receives them is random and new at each start.",

@@ -459,20 +459,23 @@ class GitHubWebhooks {
                 "insecure_ssl": "0",
             },
         }).body);
-        if (logger) {
-            logger.info("GitHubBaseEventDataProvider: webhook %s created on %s at %y for GitHub event %y", id,
-                repository, DataProviderWebhook::getMaskedUrl(url), event);
-        }
+        # raises nothing, as the ID must reach the state of the trigger
+        DataProvider::WebhookDelivery::logRegistration(logger, "GitHubBaseEventDataProvider", url, id,
+            event + " on " + repository);
         return id;
     }
 
-    #! Deletes the hook; an error is only logged
+    #! Deletes the hook; an error of the service is only logged
     /** @param id the ID of the hook
     */
     deleteWebhook(string id) {
         try {
             rest.restDel(path + "/" + encode_url(id, True));
         } catch (hash<ExceptionInfo> ex) {
+            if (DataProvider::WebhookDelivery::isStop(ex)) {
+                # the state of the trigger keeps the webhook for the next stop
+                rethrow;
+            }
             if (logger) {
                 logger.warn("GitHubBaseEventDataProvider: could not delete GitHub webhook %s on %s: %s", id,
                     repository, http_get_masked_exception_string(ex));

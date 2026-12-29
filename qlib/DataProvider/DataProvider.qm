@@ -2567,7 +2567,14 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
     - added @ref DataProvider::WebhookTriggerState::startWebhook() "WebhookTriggerState::startWebhook()" and
       @ref DataProvider::WebhookTriggerState::stopWebhook() "WebhookTriggerState::stopWebhook()", which do all the
       steps of the start and of the stop of a trigger, so that a trigger that is stopped or deleted during its start
-      leaves no webhook
+      leaves no webhook; what could not be deleted in a cancelled thread is deleted by the next stop or by the end of
+      the trigger
+    - added @ref DataProvider::WebhookTriggerState::deleteWebhook() "WebhookTriggerState::deleteWebhook()" and
+      @ref DataProvider::WebhookTriggerState::deleteOrKeepWebhook() "WebhookTriggerState::deleteOrKeepWebhook()",
+      which keep a webhook that the infrastructure could not delete for another try, and
+      @ref DataProvider::WebhookTriggerState::unregisterWebhook() "WebhookTriggerState::unregisterWebhook()", which
+      does the same for the webhook at the service if the thread was cancelled; a callback that deletes webhooks can
+      therefore be called twice for the same webhook
     - added @ref DataProvider::WebhookDelivery::getJsonWithSecret() "WebhookDelivery::getJsonWithSecret()" and
       @ref DataProvider::WebhookDelivery::isSecret() "WebhookDelivery::isSecret()" for services that do not sign their
       webhook deliveries but send a shared secret with them, and
@@ -2575,9 +2582,14 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       which leaves the address and the secret of the webhook out of the error of a registration that failed and gives
       the reason that the service has in its answer; with
       @ref DataProvider::WebhookDelivery::getClientCredentials() "WebhookDelivery::getClientCredentials()", also the
-      login that the service can repeat
+      login that the service can repeat; with the argument \a state, a webhook that cannot be deleted then is kept by
+      the trigger
     - added @ref DataProvider::WebhookDelivery::getRegistrationId() "WebhookDelivery::getRegistrationId()", which takes
-      the ID of a new webhook from the answer of the service whether it is a number or text
+      the ID of a new webhook from the answer of the service whether it is a number or text, and
+      @ref DataProvider::WebhookDelivery::logRegistration() "WebhookDelivery::logRegistration()", which logs it; neither
+      loses the ID if the thread is cancelled meanwhile
+    - added @ref DataProvider::WebhookDelivery::getMaskedText() "WebhookDelivery::getMaskedText()", which leaves values
+      such as the address of a webhook out of a text
     - added @ref DataProvider::WebhookDelivery::isTemporaryError() "WebhookDelivery::isTemporaryError()", which tells if
       the callback of a webhook should raise an error when it cannot read the data of a delivery
     - added the class @ref DataProvider::WebhookTriggerState "WebhookTriggerState" for triggers that can be stopped or

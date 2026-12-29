@@ -121,16 +121,18 @@ public class ShipStationBaseEventDataProvider inherits ShipStationDataProviderBa
     observersReady() {
         # the trigger can be deleted while it starts, which stops it; its members are gone then
         DataProvider::WebhookTriggerState started = state;
+        string trigger_name = self.className();
+        *LoggerInterface webhook_logger = getLogger();
         *int start = started.start();
         if (!exists start) {
             # another webhook would replace the first one, which nothing would delete
             return;
         }
         try {
-            startWebhook(started, start);
+            startWebhook(started, start, trigger_name, webhook_logger);
         } catch (hash<ExceptionInfo> ex) {
             if (*hash<auto> webhook_info = started.fail(start)) {
-                started.deleteWebhook(webhook_info);
+                started.deleteWebhook(webhook_info, webhook_logger, trigger_name);
             }
             rethrow;
         }
@@ -139,8 +141,11 @@ public class ShipStationBaseEventDataProvider inherits ShipStationDataProviderBa
     #! Makes the webhook of the trigger and registers it with the service
     /** @param started the state of the trigger, which is still there if the trigger is deleted meanwhile
         @param start the number of the start
+        @param trigger_name the name of the trigger for the log
+        @param webhook_logger the logger of the trigger
     */
-    private startWebhook(DataProvider::WebhookTriggerState started, int start) {
+    private startWebhook(DataProvider::WebhookTriggerState started, int start, string trigger_name,
+            *LoggerInterface webhook_logger) {
         # Get store_id from context if not provided
         if (!exists store_id) {
             *hash<auto> ctx = DataProvider::DataProviderDataContextHelper::getHash();
@@ -149,8 +154,8 @@ public class ShipStationBaseEventDataProvider inherits ShipStationDataProviderBa
             }
         }
 
-        # this one is still there if the trigger is deleted meanwhile
-        ShipStationWebhooks webhooks(rest, getLogger());
+        # this is still there if the trigger is deleted meanwhile
+        ShipStationWebhooks webhooks(rest, webhook_logger);
         # what the error of a registration must not have
         list<auto> hidden = DataProvider::WebhookDelivery::getClientCredentials(rest);
 
@@ -162,7 +167,7 @@ public class ShipStationBaseEventDataProvider inherits ShipStationDataProviderBa
         });
         # a delivery can come before the answer to the registration
         if (!started.setWebhook(start, webhook_info)) {
-            started.deleteWebhook(webhook_info);
+            started.deleteWebhook(webhook_info, webhook_logger, trigger_name);
             return;
         }
 
@@ -188,7 +193,7 @@ public class ShipStationBaseEventDataProvider inherits ShipStationDataProviderBa
 
         if (!started.setRegistration(start, webhook_id)) {
             # stopped while the webhook was registered, so the stop did not know of it
-            webhooks.deleteWebhook(webhook_id);
+            started.unregisterWebhook(\webhooks.deleteWebhook(), webhook_id, webhook_logger, trigger_name);
         }
     }
 
@@ -808,12 +813,13 @@ class ShipStationWebhooks inherits Logger::LoggerWrapper {
     string registerWebhook(hash<auto> body) {
         string id = DataProvider::WebhookDelivery::getRegistrationId(
             checkResponse(rest.restPost("/webhooks/subscribe", body)));
-        log(LoggerLevel::INFO, "ShipStationBaseEventDataProvider: registered webhook %y (ID: %s) for %s",
-            DataProviderWebhook::getMaskedUrl(body.target_url), id, body.event);
+        # raises nothing, as the ID must reach the state of the trigger
+        DataProvider::WebhookDelivery::logRegistration(logger, "ShipStationBaseEventDataProvider", body.target_url, id,
+            body.event);
         return id;
     }
 
-    #! Deletes a webhook; an error is only logged
+    #! Deletes a webhook; an error of the service is only logged
     /** @param id the ID of the webhook
     */
     deleteWebhook(string id) {
@@ -821,6 +827,10 @@ class ShipStationWebhooks inherits Logger::LoggerWrapper {
             checkResponse(rest.restDel("/webhooks/" + encode_url(id, True), NOTHING));
             log(LoggerLevel::INFO, "ShipStationBaseEventDataProvider: deleted ShipStation webhook %s", id);
         } catch (hash<ExceptionInfo> ex) {
+            if (DataProvider::WebhookDelivery::isStop(ex)) {
+                # the state of the trigger keeps the webhook for the next stop
+                rethrow;
+            }
             log(LoggerLevel::ERROR, "ShipStationBaseEventDataProvider: error deleting ShipStation webhook %s: %s",
                 id, http_get_masked_exception_string(ex));
         }

@@ -246,12 +246,13 @@ class WooCommerceWebhooks inherits WooCommerceDataProviderBase {
     */
     string registerWebhook(hash<auto> body) {
         string id = DataProvider::WebhookDelivery::getRegistrationId(doApiRequest("POST", "webhooks", body).body);
-        log(LoggerLevel::INFO, "WooCommerceBaseEventDataProvider: registered webhook %y (ID: %s) for %s events",
-            DataProviderWebhook::getMaskedUrl(body.delivery_url), id, body.topic);
+        # raises nothing, as the ID must reach the state of the trigger
+        DataProvider::WebhookDelivery::logRegistration(logger, "WooCommerceBaseEventDataProvider", body.delivery_url,
+            id, body.topic);
         return id;
     }
 
-    #! Deletes a webhook; an error is only logged
+    #! Deletes a webhook; an error of the service is only logged
     /** @param id the ID of the webhook
     */
     deleteWebhook(string id) {
@@ -259,6 +260,10 @@ class WooCommerceWebhooks inherits WooCommerceDataProviderBase {
             doDelete(sprintf("webhooks/%s", encode_url(id, True)), {"force": "true"});
             log(LoggerLevel::INFO, "WooCommerceBaseEventDataProvider: deleted WooCommerce webhook %s", id);
         } catch (hash<ExceptionInfo> ex) {
+            if (DataProvider::WebhookDelivery::isStop(ex)) {
+                # the state of the trigger keeps the webhook for the next stop
+                rethrow;
+            }
             log(LoggerLevel::ERROR, "WooCommerceBaseEventDataProvider: error deleting WooCommerce webhook %s: %s", id,
                 http_get_masked_exception_string(ex));
         }

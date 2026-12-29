@@ -264,12 +264,13 @@ class LemlistWebhooks inherits LemlistDataProviderBase {
     */
     string registerWebhook(string path, hash<auto> body) {
         string id = DataProvider::WebhookDelivery::getRegistrationId(doPost(path, body), ("_id", "id"));
-        log(LoggerLevel::INFO, "LemlistBaseEventDataProvider: registered webhook %y (ID: %s) for %s events",
-            DataProviderWebhook::getMaskedUrl(body.targetUrl), id, body.type);
+        # raises nothing, as the ID must reach the state of the trigger
+        DataProvider::WebhookDelivery::logRegistration(logger, "LemlistBaseEventDataProvider", body.targetUrl, id,
+            body.type);
         return id;
     }
 
-    #! Deletes a webhook; an error is only logged
+    #! Deletes a webhook; an error of the service is only logged
     /** @param id the ID of the webhook
     */
     deleteWebhook(string id) {
@@ -277,6 +278,10 @@ class LemlistWebhooks inherits LemlistDataProviderBase {
             doDelete(sprintf("/hooks/%s", encode_url(id, True)));
             log(LoggerLevel::INFO, "LemlistBaseEventDataProvider: deleted Lemlist webhook %s", id);
         } catch (hash<ExceptionInfo> ex) {
+            if (DataProvider::WebhookDelivery::isStop(ex)) {
+                # the state of the trigger keeps the webhook for the next stop
+                rethrow;
+            }
             log(LoggerLevel::ERROR, "LemlistBaseEventDataProvider: error deleting Lemlist webhook %s: %s", id,
                 http_get_masked_exception_string(ex));
         }
