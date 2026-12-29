@@ -52,6 +52,7 @@ class ColumnarExpressionFilterTest inherits QUnit::Test {
         addTestCase("computed numeric function filters", \computedNumericFunctionFilters());
         addTestCase("computed string function filters", \computedStringFunctionFilters());
         addTestCase("computed date function filters", \computedDateFunctionFilters());
+        addTestCase("decimal buffer arithmetic", \decimalBufferArithmetic());
         addTestCase("float columns compared with numbers", \floatNumberComparisonFilters());
         addTestCase("string \"0\" as a condition", \stringZeroConditionFilters());
         addTestCase("contains an empty string", \emptySubstringFilters());
@@ -384,6 +385,41 @@ class ColumnarExpressionFilterTest inherits QUnit::Test {
             "scalar date arithmetic is evaluated once for column-wise comparison");
     }
 
+    #! Decimal arithmetic must agree across shapes, including for a nullable decimal column
+    private decimalBufferArithmetic() {
+        hash<auto> columns = {
+            "id": (1, 2, 3),
+            "amount": (5.5n, 6.25n, NOTHING),
+            "divisor": (5.5n, 6.25n, 7.5n),
+            "qty": new buffer<int64>((2, 2, 2)),
+            "rate": new buffer<float64>((2.2, 2.2, 2.2)),
+            "numerator": new buffer<float64>((12.2, 12.2, 12.2)),
+        };
+        ColumnarResult block = ColumnarResult::fromColumnHash(columns, {
+            "amount": {"schema": {"kind": "decimal128", "precision": 10, "scale": 2, "nullable": True}},
+            "divisor": {"schema": {"kind": "decimal128", "precision": 10, "scale": 2}},
+        });
+        DataFrame::DataFrame frame = DataFrame::DataFrame::fromColumnarResult(block);
+        foreach string text in (
+            "@amount + 2 == 7.5", "@amount - 2 == 3.5", "@amount * 2 == 11",
+            "@amount / 2 == 2.75", "@amount % 2 == 1.5",
+            "12 + @divisor == 17.5", "12 - @divisor == 6.5", "12 * @divisor == 66",
+            "12 / @divisor > 2", "12 % @divisor == 1",
+            "@amount + @qty == 7.5", "@amount - @qty == 3.5", "@amount * @qty == 11",
+            "@amount / @qty == 2.75", "@amount % @qty == 1.5",
+            "@rate + @divisor == 7.7", "@rate - @divisor == -3.3", "@rate * @divisor == 12.1",
+            "@rate / @divisor == 0.4", "@numerator % @divisor == 1.2") {
+            hash<DataProviderExpression> expr = DataProvider::parseDpqlExpression(text);
+            list<int> ids = map $1.id, block.toRows(), AbstractDataProvider::evalGenericExpression($1, expr);
+            assertEq((1,), ids, text + " rows");
+            QoreFilterRecordsProcessor proc({"dpql_where": text});
+            assertEq(ids, dataframeIds(proc.processRecordsShape(frame, DataProviderShape::DataFrameBlock)),
+                text + " DataFrame");
+            assertEq(ids, columnarIds(proc.processRecordsShape(block, DataProviderShape::BufferColumns)),
+                text + " ColumnarResult");
+        }
+    }
+
     private floatNumberComparisonFilters() {
         # a float value compared with a number is the number that its decimal digits give, in every shape:
         # 1.19 == 1.19n although number(1.19) is not 1.19n
@@ -391,6 +427,30 @@ class ColumnarExpressionFilterTest inherits QUnit::Test {
             "id": new buffer<int64>((1, 2, 3)),
             "rate": new buffer<float64>((1.19, 2.5, 0.1)),
         };
+        # Both orders must preserve the decimal scalar in the dense buffer path.
+        foreach string text in ("@rate + toNumber(0.2) == 0.3", "toNumber(0.2) + @rate == 0.3") {
+            QoreFilterRecordsProcessor filter({"dpql_where": text});
+            DataFrame::DataFrame frame(columns);
+            ColumnarResult block = ColumnarResult::fromColumnHash(columns, NOTHING);
+            assertEq((3,), dataframeIds(filter.processRecordsShape(frame, DataProviderShape::DataFrameBlock)));
+            assertEq((3,), columnarIds(filter.processRecordsShape(block, DataProviderShape::BufferColumns)));
+        }
+        ColumnarResult decimal_block = ColumnarResult::fromColumnHash({
+            "id": (1, 2), "price": (0.01n, 0.02n), "qty": (400, 400),
+        }, {"price": {"schema": {"kind": "decimal128", "precision": 10, "scale": 2}}});
+        DataFrame::DataFrame decimal_frame = DataFrame::DataFrame::fromColumnarResult(decimal_block);
+        QoreFilterRecordsProcessor decimal_filter({"dpql_where": "@price * @qty == 4"});
+        assertEq((1,), dataframeIds(decimal_filter.processRecordsShape(decimal_frame,
+            DataProviderShape::DataFrameBlock)));
+        assertEq((1,), columnarIds(decimal_filter.processRecordsShape(decimal_block,
+            DataProviderShape::BufferColumns)));
+        # A mixed decimal-buffer and float expression must not promote the column to binary doubles.
+        ColumnarResult rates = ColumnarResult::fromColumnHash({"id": (1, 2), "rate": (0.1n, 0.2n)},
+            {"rate": {"schema": {"kind": "decimal128", "precision": 10, "scale": 2}}});
+        QoreFilterRecordsProcessor plus({"dpql_where": "@rate + 0.2 == 0.3"});
+        assertEq((1,), columnarIds(plus.processRecordsShape(rates, DataProviderShape::BufferColumns)));
+        assertEq((1,), dataframeIds(plus.processRecordsShape(DataFrame::DataFrame::fromColumnarResult(rates),
+            DataProviderShape::DataFrameBlock)));
         hash<string, list<int>> cases = {
             "==": (1,),
             "!=": (2, 3),

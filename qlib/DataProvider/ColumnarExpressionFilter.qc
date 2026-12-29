@@ -787,6 +787,11 @@ public class ColumnarExpressionFilter {
         return {"value": unwrapComparisonValue(arg), "vector": False};
     }
 
+    private static bool isDecimalOperand(auto value) {
+        return value.typeCode() == NT_NUMBER || (value.typeCode() == NT_BUFFER
+            && inlist(value.fullType(), ("buffer<decimal128>", "buffer<*decimal128>")));
+    }
+
     #! Evaluates a supported arithmetic expression against a ColumnarResult
     private static *hash<auto> evalBufferArithmeticExpression(auto records, hash<DataProviderExpression> expr,
             string op) {
@@ -801,6 +806,11 @@ public class ColumnarExpressionFilter {
                 return;
             }
             if (result.vector || rhs.vector) {
+                # A dense kernel can convert a number scalar to the buffer element type or a
+                # decimal buffer to doubles. Both lose the decimal semantics of the row expression.
+                if (isDecimalOperand(result.value) || isDecimalOperand(rhs.value)) {
+                    return evalBufferExpressionAsList(records, expr);
+                }
                 if (result.value.typeCode() == NT_BUFFER
                         && (!rhs.vector || rhs.value.typeCode() == NT_BUFFER)) {
                     result = {"value": applyArithmetic(op, result.value, rhs.value), "vector": True};

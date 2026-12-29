@@ -73,6 +73,10 @@ public class DpqlListFunctionsTest inherits QUnit::Test {
     }
 
     numericTests() {
+        checkValue(0.3n, "sum(@rows)", (0.1n, 0.2));
+        checkValue(0.15n, "avg(@rows)", (0.1n, 0.2n));
+        checkValue(0.15n, "median(@rows)", (0.1n, 0.2n));
+        checkValue(0.12n, "percentile(@rows, 20)", (0.1n, 0.2n));
         checkValue(6, "sum(@rows)", (1, 2, 3));
         checkValue(3, "avg(@rows)", (2, 4));
         checkValue(1.5n, "avg(@rows)", (1, 2));
