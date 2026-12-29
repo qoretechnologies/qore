@@ -8429,7 +8429,7 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
         or change whether upper and lower case are different
     */
     private *string getConditionCastType(AbstractColumn col) {
-        return col.native_type == "\"char\"" || cast<PgsqlColumn>(col).user_type =~ /\."citext"$/
+        return col.native_type == "\"char\"" || cast<PgsqlColumn>(col).user_type =~ /\.citext$/
             ? NOTHING
             : getStringCastType(col);
     }

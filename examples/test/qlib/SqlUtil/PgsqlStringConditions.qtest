@@ -353,6 +353,10 @@ public class PgsqlStringConditionsTest inherits QUnit::Test {
             t = (new Table(ds, "string_conditions_2")).getTable();
             t.insert({"id": (1, 2), "v": ("ab", "AB")});
             assertEq((1,), PgsqlStringConditionsTest::ids(t, {"v": "ab"}));
+            # the result depends on the search_path if the string is converted to the type of the column
+            string sql;
+            t.selectRows({"columns": ("id",), "where": {"v": "ab"}}, \sql);
+            assertNRegex("::", sql);
             assertEq((2,), PgsqlStringConditionsTest::ids(t,
                 PgsqlStringConditionsTest::exp(DP_SEARCH_OP_EQ, (v, "AB"))));
         }
