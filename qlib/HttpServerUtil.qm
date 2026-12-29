@@ -9999,6 +9999,12 @@ public class AbstractHttpRequestHandler {
         serves every request with its own code.  @ref RestHandler::RestHandler "RestHandler" decides it from the REST
         classes registered on the path of the request, without running any code of these classes.
 
+        A handler that hands its requests to another handler object, such as a
+        @ref RestHandler::RestHandler "RestHandler" of its own, must override this method, as the default return value
+        @ref True is right only for a handler that serves every request with its own code.  If all requests go to one
+        such object, the override returns the result of the isSessionCode() method of that object with the same
+        arguments: a request with a REST class of another owner on its path is then not in a persistent session.
+
         The path is that of the request as the client sent it: a request that a preprocessRequest() method sends to the
         code of another owner by changing the path in the context is refused on the thread of a session, and its
         persistence is not granted.
