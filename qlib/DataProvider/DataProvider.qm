@@ -61,7 +61,7 @@ module DataProvider {
     # of lazy registrations and the restore of a pending one, the second copy of a failure that a stop ended, and the
     # removal of a thread's frame of a lazy value or an app
     domains = "DATABASE,PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
-    version = "3.69";
+    version = "3.70";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -2563,6 +2563,12 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 /** @page dataprovider_relnotes Release Notes
 
 
+    @section dataprovider_v3_70 DataProvider v3.70
+    - @ref DataProvider::HashDataType::getInfo() "HashDataType::getInfo()" and
+      @ref DataProvider::HashDataType::getConfigInfo() "HashDataType::getConfigInfo()" now stop recursion cleanly when
+      a hash type without declared fields refers back to itself through \c default_other_field_type
+      (<a href="https://github.com/qoretechnologies/qore/issues/10429">issue 10429</a>)
+
     @section dataprovider_v3_69 DataProvider v3.69
     - a list argument of an expression that holds only values can have up to 224 lists inside each other
       (@ref DataProvider::DpqlMaxValueLevels "DpqlMaxValueLevels") instead of 128; the limit for expressions is still
@@ -2588,10 +2594,6 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       (<a href="https://github.com/qoretechnologies/qore/issues/10419">issue 10419</a>)
 
     @section dataprovider_v3_68 DataProvider v3.68
-    - @ref DataProvider::HashDataType::getInfo() "HashDataType::getInfo()" and
-      @ref DataProvider::HashDataType::getConfigInfo() "HashDataType::getConfigInfo()" now stop recursion cleanly when
-      a hash type without declared fields refers back to itself through \c default_other_field_type
-      (<a href="https://github.com/qoretechnologies/qore/issues/10429">issue 10429</a>)
     - malformed condition operators are now refused with \c WHERE-ERROR (before records are read or changed on
       search-expression providers, on @ref DataProvider::DefaultRecordIterator "DefaultRecordIterator", and on
       providers that call @ref DataProvider::AbstractDataProviderRecordIterator::checkGenericWhere()
