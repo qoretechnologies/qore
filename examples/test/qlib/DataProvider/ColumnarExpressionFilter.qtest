@@ -112,6 +112,7 @@ class ColumnarExpressionFilterTest inherits QUnit::Test {
         addTestCase("the levels of an expression", \levelFilters());
         addTestCase("missing values", \missingValueFilters());
         addTestCase("columns with and without missing values", \missingValueColumnFilters());
+        addTestCase("conditions whose masks are made of buffers", \bufferMaskFilters());
         addTestCase("one condition for several blocks", \severalBlocksFilters());
         addTestCase("one condition in two threads", \threadFilters());
         addTestCase("comparisons with constants of each type", \constantTypeFilters());
@@ -666,6 +667,69 @@ class ColumnarExpressionFilterTest inherits QUnit::Test {
                     .toList(), label + ": ColumnarResult");
             }
         }
+    }
+
+    #! A mask made for a DataFrame from a buffer finds the same records if its type allows missing values
+    bufferMaskFilters() {
+        hash<DataProviderFieldReference> n = <DataProviderFieldReference>{"field": "n"};
+        hash<DataProviderFieldReference> s = <DataProviderFieldReference>{"field": "s"};
+        # each condition with the records found if each value is there
+        list<list<auto>> conditions = (
+            (DataProvider::parseDpqlExpression("@n in (1, 3)"), (1, 3)),
+            (DataProvider::parseDpqlExpression("@n not in (1, 3)"), (2, 4)),
+            (DataProvider::parseDpqlExpression("@n between 2 and 3"), (2, 3)),
+            (<DataProviderExpression>{"exp": DP_OP_RANGE, "args": (n, 1, 3)}, (1, 2)),
+            (DataProvider::parseDpqlExpression("@n + 1 > 3"), (3, 4)),
+            (DataProvider::parseDpqlExpression("@n >= @three"), (3, 4)),
+            (DataProvider::parseDpqlExpression("@s like \"a%\""), (1, 3)),
+            (<DataProviderExpression>{"exp": DP_OP_REGEX_MATCH, "args": (s, "^b")}, (2, 4)),
+            (<DataProviderExpression>{"exp": DP_OP_REGEX_NMATCH, "args": (s, "^b")}, (1, 3)),
+        );
+        list<int> n_all = (1, 2, 3, 4);
+        list<*int> n_second = (1, NOTHING, 3, 4);
+        list<*int> n_none = (NOTHING, NOTHING, NOTHING, NOTHING);
+        list<string> s_all = ("a1", "b2", "a3", "b4");
+        list<*string> s_second = ("a1", NOTHING, "a3", "b4");
+        list<*string> s_none = (NOTHING, NOTHING, NOTHING, NOTHING);
+        # the columns, and the records without a value
+        hash<auto> kinds = {
+            "buffers without missing values": (new buffer<int64>(n_all), new buffer<string>(s_all), ()),
+            "buffers that can have missing values but have none": (new buffer<*int64>(n_all),
+                new buffer<*string>(s_all), ()),
+            "buffers with a missing value": (new buffer<*int64>(n_second), new buffer<*string>(s_second), (2,)),
+            "buffers with only missing values": (new buffer<*int64>(n_none), new buffer<*string>(s_none), n_all),
+            "lists without missing values": (n_all, s_all, ()),
+            "lists with a missing value": (n_second, s_second, (2,)),
+        };
+        int filters = 0;
+        foreach hash<auto> kind in (kinds.pairIterator()) {
+            hash<auto> columns = {
+                "id": new buffer<int64>(n_all),
+                "n": kind.value[0],
+                "s": kind.value[1],
+                "three": new buffer<int64>((3, 3, 3, 3)),
+            };
+            DataFrame df(columns);
+            ColumnarResult block = ColumnarResult::fromColumnHash(columns);
+            # the whole block, its first row and none of its rows
+            foreach int rows in ((4, 1, 0)) {
+                foreach list<auto> i in (conditions) {
+                    hash<DataProviderExpression> exp = i[0];
+                    list<auto> missing = kind.value[2];
+                    list<auto> expected = select i[1], $1 <= rows && !inlist($1, missing);
+                    string label = sprintf("%s, %d rows: %s", kind.key, rows,
+                        DataProvider::serializeDpqlExpression(exp));
+                    assertEq(expected, ColumnarExpressionFilter::filterDataFrame(df.head(rows), exp).column("id")
+                        .values(), label + ": DataFrame");
+                    assertEq(expected, ColumnarExpressionFilter::filterBufferColumns(block.slice(0, rows), exp)
+                        .getColumn("id").toList(), label + ": ColumnarResult");
+                    assertEq(expected, (map $1.id, df.head(rows).toRecords(),
+                        AbstractDataProviderRecordIterator::matchGeneric($1, exp)), label + ": record");
+                    ++filters;
+                }
+            }
+        }
+        assertEq(162, filters, "each condition was used");
     }
 
     #! Returns the IDs of the records that a processor passes on

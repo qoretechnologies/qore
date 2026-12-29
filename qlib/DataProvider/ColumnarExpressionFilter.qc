@@ -1742,6 +1742,10 @@ public class ColumnarExpressionFilter {
 
     #! Creates a DataFrame RowMask from a list<bool> or buffer<bool>
     private static auto makeDataFrameRowMaskFromMask(auto mask) {
+        # the type of most masks says that each element has a value
+        if (mask.typeCode() == NT_BUFFER && !mask.fullType().equalPartial("buffer<*")) {
+            return makeDataFrameRowMask(mask.toList());
+        }
         # an element without a value is a comparison with a missing value
         return makeDataFrameRowMask(map $1 ?? False, mask.typeCode() == NT_BUFFER ? mask.toList() : mask);
     }
