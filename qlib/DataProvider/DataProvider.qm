@@ -2564,6 +2564,10 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 
 
     @section dataprovider_v3_70 DataProvider v3.70
+    - @ref DataProvider::DataProviderPresentation::buildSourceCatalogs() "DataProviderPresentation::buildSourceCatalogs()"
+      gives the messages of all types that the options of an action reach, in whatever order the options are: if types
+      refer to each other, some messages were missing, depending on the order
+      (<a href="https://github.com/qoretechnologies/qore/issues/10347">issue 10347</a>)
     - @ref DataProvider::AbstractDataProviderType::isMultipleOf() checks numeric multiples beyond 64 bits
       and optionally allows bounded rounding error for calculated floats
     - @ref DataProvider::HashDataType::getInfo() "HashDataType::getInfo()" and
