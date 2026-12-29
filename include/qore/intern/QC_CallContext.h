@@ -190,6 +190,9 @@ private:
     ReferenceHolder<QoreProgram> app;
     //! the Program of the context, referenced while it is entered (EnterProgram)
     ReferenceHolder<QoreProgram> ctx_pgm;
+    //! marks the call that the context is applied in, whose sandboxes can interrupt the work as well; destroyed after
+    //! the installed captures
+    std::optional<QoreCallBoundary> boundary;
     //! the installed captures, in ThreadTask::run()'s order; destroyed in the reverse order
     std::optional<QoreThreadRuntimeParseOptionsHelper> po_helper;
     ProgramThreadCountContextHelper pch;

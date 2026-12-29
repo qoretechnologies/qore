@@ -1520,6 +1520,11 @@ int SandboxManager::getMaxStackSize() {
 /** This sets an interrupt flag that is checked at various points
     during execution. Interrupted code receives a PROGRAM-INTERRUPTED exception.
 
+    The interrupt ends all code that runs inside of the sandbox, also the code of a Program with a sandbox of its own
+    that code of this sandbox calls, and the threads, pool tasks, timers and asynchronous operations that such code
+    started.  It ends nothing else: other callers of the same Program go on, and the interrupt is not requested of the
+    other sandbox.  See @ref sandbox_interrupt_enclosing.
+
     @par Example:
     @code{.py}
 # From another thread:

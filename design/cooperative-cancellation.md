@@ -41,8 +41,8 @@ DLLEXPORT bool qore_check_cancel(ExceptionSink* xsink,
 
 This function:
 1. Checks the per-thread cancellation flag (one atomic load — cheap)
-2. Checks the program-level interrupt via `QoreSandboxManagerHelper`, only while an interrupt is requested of any
-   sandbox manager (see "Cost of a check" below)
+2. Checks the program-level interrupt via `QoreSandboxManagerHelper`, and then that of the enclosing sandboxes, only
+   while an interrupt is requested of any sandbox manager (see "Cost of a check" and "Enclosing sandboxes" below)
 3. Raises the appropriate exception (`THREAD-CANCELLED` or `PROGRAM-INTERRUPTED`) if either is set
 4. Returns `false` with zero overhead when neither is active
 
@@ -171,8 +171,8 @@ normally don't need these — use `qore_check_cancel()` instead.
 // Interrupts and cancel callbacks use the governing sandbox (All); policy checks use Policy.
 QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::All);
 if (smh) {
-    smh->isInterruptRequested();          // non-throwing check
-    smh->checkIOInterrupt(xsink, "op");   // throwing check
+    smh->isInterruptRequested();          // non-throwing check of this sandbox only
+    smh->checkIOInterrupt(xsink, "op");   // throwing check of this sandbox only
     smh->registerCancelCallback(ctx, cb); // register cancel callback
     smh->unregisterCancelCallback(ctx);   // unregister cancel callback
 }
@@ -706,15 +706,56 @@ bool qore_check_cancel(ExceptionSink* xsink, const char* operation) {
         return true;
     }
 
-    // 2. Check program-level interrupt
-    QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::All);
-    if (smh && smh->checkIOInterrupt(xsink, operation)) {
-        return true;
-    }
-
-    return false;
+    // 2. Check program-level interrupt: the governing sandbox and the enclosing ones
+    return qore_check_program_interrupt(xsink, operation);
 }
 ```
+
+### Enclosing sandboxes
+
+Code can run inside of more than one sandbox: a sandboxed Program calls a Program that has a sandbox of its own.  One
+of them governs the thread (`QoreSandboxManagerHelper`), as a rule the innermost.  An interrupt that is requested of
+any of them ends the code: `qore_check_program_interrupt()` asks the governing manager first and then the sandbox of
+each call that the thread is in (`visit_thread_call_sandboxes()`).
+
+- **The request stays where it was made.**  Only the flag of the interrupted manager is read.  Nothing is set in the
+  manager of the inner Program, so other callers of the inner Program go on, and `clearInterrupt()` of the interrupted
+  manager is enough for the code to run again.
+- **Code that catches the exception does not end the request**: the next check raises it again, in the inner code and,
+  when the exception or the call has returned there, in the outer code.
+- **What the code starts takes the enclosing sandboxes with it.**  A thread, a task of a pool, a timer and an
+  asynchronous operation run later, when the calls that enclosed their start are no longer on the thread, so the
+  context that is captured for them (`QoreSandboxContext`) records the enclosing managers with a reference
+  (`QoreEnclosingSandboxes`), each one once and without the governing one.  The provenance of an object or a closure
+  does not record them: what is made in a call and used by somebody else later is not part of that call.
+- **A trusted build and the initialization of a module do not run for their caller**, so the walk ends there
+  (`QoreModuleInitSandboxBarrierHelper`), also for what they start.  Code of the caller that a build calls (a closure
+  that the caller gave it) is part of the caller's call: when code runs in the build that a sandbox governs that
+  governed the caller of the build, the walk goes on below the barrier, by the rule that charges its memory to the
+  caller's call (`QoreSandboxBudgetStack::enterInBuild()`).  With a build in a build, it can be code
+  of the caller of either one, unless it is the inner build's own code (`find_build_caller()`).  A call that only masks
+  a policy (`SandboxManager::createSystemPolicyCall()`) runs for its caller and is ended with it.
+- **An operation that began elsewhere** and is continued on this thread is part of the call that started it only, so the
+  walk ends there.  Two contexts are applied to code that still runs in the call around it, and are marked with a
+  `QoreCallBoundary`, below which the walk goes on:
+  - a governed call (`SandboxManager::callGoverned()`, `callGovernedComposed()`) is part of the call that makes it, and
+    so is what it starts;
+  - work in a call context (`with_call_context()`, `QoreCallContextHelper`) is ended by the sandboxes of the context and
+    by those of the code that runs it.  What the work starts takes those of the context only (see "Interrupts" in
+    design/call-context.md).
+- **Cancel callbacks**: a driver registers its callback with the governing manager.
+  `QoreSandboxManager::registerCancelCallback()` registers it also with each enclosing manager of the calling thread
+  that it does not know yet, and `unregisterCancelCallback()` removes it from all of them, so no module has to know
+  about enclosing sandboxes.  The callback runs at most once for a registration, however many of the managers are
+  interrupted, and however often; with one manager, each request calls it.  The entries are kept in one registry of the
+  process, as the layout of `QoreSandboxManager` is part of the C++ API.
+
+`SandboxManager::isInterruptRequested()` answers for its own manager only.
+
+**Cost**: while no interrupt is requested of any manager, a check does not look for a sandbox at all (see "Cost of a
+check"), with one sandbox or several.  While one is requested somewhere in the process, a check of code in a sandbox
+that is not itself interrupted makes the walk over the calls of its thread in addition to the lookup of the governing
+manager.  A capture makes the walk once, and allocates only if there is an enclosing sandbox.
 
 ### `qore_cancel_thread()` Implementation
 

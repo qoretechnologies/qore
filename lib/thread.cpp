@@ -2156,6 +2156,13 @@ public:
         //! the number of the thread's entries of code compiled in another Program than the one it runs in
         //! (foreign_code_entries) when it was set: only those made since run under it (qore#7202)
         size_t foreign_entries = 0;
+        //! the program context helper that was current when the continued operation of \a sandbox_context began (see
+        //! visit_thread_call_sandboxes())
+        const ProgramThreadCountContextHelper* sandbox_context_pgm_ctx = nullptr;
+        //! for the barrier of a trusted build: the sandboxes that governed its caller (a manager or a composition;
+        //! borrowed from the QoreTrustedBuildChargeHelper of the build), or nullptr: the code that they govern is the
+        //! caller's code in the build
+        const QoreSandboxManager* build_callers = nullptr;
         //! true if the code that the initialization or the build runs for is sandboxed (qore_caller_is_sandboxed()),
         //! also if an outer barrier hides that code: the exceptions raised under the barrier can reach it (qore#9004)
         bool loader_sandboxed = false;
@@ -2285,6 +2292,9 @@ public:
     // the program context that was current when @ref sandbox_context was applied: the Programs entered after it
     // are on the program-context stack above this one
     const ProgramThreadCountContextHelper* sandbox_context_pgm_ctx = nullptr;
+
+    // the innermost governed call or applied call context of the thread, or nullptr; see visit_thread_call_sandboxes()
+    const QoreCallBoundary* call_boundary = nullptr;
 
     // the sandbox inherited from the code that started this thread (background, q_start_thread()), or applied for a
     // task with QoreSandboxCaptureHelper; it governs the thread as the outermost caller of everything the thread
@@ -13927,6 +13937,335 @@ static bool visit_thread_provenance(ThreadData* td, bool policy, bool skip_inher
     return true;
 }
 
+//! Returns true if \a sm is \a in, or one of its members if it is a composition
+static bool qore_sandbox_is_in(const QoreSandboxManager* sm, const QoreSandboxManager* in) {
+    if (sm == in) {
+        return true;
+    }
+    const std::vector<QoreSandboxManager*>* members = QoreSandboxComposition::members(in);
+    return members && std::find(members->begin(), members->end(), sm) != members->end();
+}
+
+//! Returns true if \a sm governs the Program that created the capability of a trusted build, and so the build's own code
+static bool qore_sandbox_is_build_creator(const ThreadData::ModuleInitBarrier& build, const QoreSandboxManager* sm) {
+    assert(build.build);
+    if (!build.build_creator) {
+        return false;
+    }
+    QoreSandboxManager* own_ptr;
+    QoreSandboxManager* creator_ptr;
+    qore_program_private::get(*const_cast<QoreProgram*>(build.build_creator))->getSandboxManagerRefs(own_ptr,
+        creator_ptr);
+    ReferenceHolder<QoreSandboxManager> own(own_ptr, nullptr);
+    ReferenceHolder<QoreSandboxManager> creator(creator_ptr, nullptr);
+    return (own && qore_sandbox_is_in(sm, *own)) || (creator && qore_sandbox_is_in(sm, *creator));
+}
+
+//! Finds the lowest of the innermost trusted builds whose caller's code is code that \a sm governs
+/** Code in a build is code of its caller if \a sm governed the caller when the build began, except for the build's own
+    code, which can have the same sandbox (see QoreSandboxBudgetStack::enterInBuild()).  A build in a build is called by
+    code of the outer build, which can have no sandbox, so each of them is looked at, up to one whose own code it is
+
+    @param td the thread
+    @param sm the sandbox
+    @param depth the number of barriers that the code runs under; not 0
+    @param caller_depth set to the number of the build, if one is found that is lower than its value
+*/
+static void find_build_caller(const ThreadData* td, const QoreSandboxManager* sm, size_t depth,
+        size_t& caller_depth) {
+    if (const std::vector<QoreSandboxManager*>* members = QoreSandboxComposition::members(sm)) {
+        for (const QoreSandboxManager* member : *members) {
+            find_build_caller(td, member, depth, caller_depth);
+        }
+        return;
+    }
+    for (size_t i = depth; i > 0; --i) {
+        const ThreadData::ModuleInitBarrier& b = td->module_init_barriers[i - 1];
+        if (!b.build || b.lift || qore_sandbox_is_build_creator(b, sm)) {
+            return;
+        }
+        if (i < caller_depth && b.build_callers && qore_sandbox_is_in(sm, b.build_callers)) {
+            caller_depth = i;
+        }
+    }
+}
+
+//! Calls \a visit with the sandboxes of a Program, if any; returns false if it ended the walk
+template <typename V>
+static bool visit_program_sandboxes(const QoreProgram* pgm, V& visit) {
+    if (!pgm) {
+        return true;
+    }
+    QoreSandboxManager* own_ptr;
+    QoreSandboxManager* creator_ptr;
+    QoreSandboxManager* pending_ptr;
+    qore_program_private::get(*const_cast<QoreProgram*>(pgm))->getSandboxManagerRefs(own_ptr, creator_ptr, false,
+        nullptr, &pending_ptr, true);
+    ReferenceHolder<QoreSandboxManager> own(own_ptr, nullptr);
+    ReferenceHolder<QoreSandboxManager> creator(creator_ptr, nullptr);
+    ReferenceHolder<QoreSandboxManager> pending(pending_ptr, nullptr);
+    return (!own || visit(*own)) && (!creator || visit(*creator)) && (!pending || visit(*pending));
+}
+
+//! How the walk over the sandboxes of the calls of a thread goes on after a segment
+enum class QoreCallWalk {
+    //! the visitor ended it
+    Ended,
+    //! an operation that began elsewhere: the calls further out are not its own
+    Complete,
+    //! at the boundary where the segment ends
+    Next,
+};
+
+//! Visits the sandboxes of the calls of one segment; see visit_thread_call_sandboxes()
+/** A segment is a part of the calls of a thread: those between two boundaries, or outside of all of them
+
+    @param td the thread
+    @param top where the segment begins: its innermost call
+    @param end the mark that the segment ends at, or nullptr
+    @param mib the barrier that the segment ends at, or nullptr; only used without \a end
+    @param visit called with each manager
+*/
+template <typename V>
+static QoreCallWalk visit_thread_call_segment(ThreadData* td, const QoreThreadCallState& top,
+        const QoreCallBoundary* end, const ThreadData::ModuleInitBarrier* mib, V& visit) {
+    auto visit_ctx = [&visit](const QoreSandboxContext* ctx) -> bool {
+        // borrowed from the context, which outlives the walk
+        if ((ctx->manager && !visit(ctx->manager)) || (ctx->provenance_manager && !visit(ctx->provenance_manager))) {
+            return false;
+        }
+        for (QoreSandboxManager* sm : ctx->enclosing.get()) {
+            if (!visit(sm)) {
+                return false;
+            }
+        }
+        return true;
+    };
+    if (end) {
+        mib = nullptr;
+    }
+
+    // code compiled in another Program than the one it runs in, as in visit_thread_sandbox_stack()
+    const size_t foreign_end = end ? end->below.foreign_entries : (mib ? mib->foreign_entries : 0);
+    for (size_t i = top.foreign_entries; i > foreign_end; --i) {
+        if (!visit_program_sandboxes(td->foreign_code_entries[i - 1], visit)) {
+            return QoreCallWalk::Ended;
+        }
+    }
+
+    // an operation continued in this segment; not one that was before, nor the governed call that the segment is
+    const QoreSandboxContext* continued = top.sandbox_context;
+    if ((mib && continued == mib->sandbox_context)
+        || (end && continued == (end->governed ? end->governed : end->below.sandbox_context))) {
+        continued = nullptr;
+    }
+    // the Programs that the thread has entered: all of them, or those entered since the continued operation or the
+    // boundary began
+    if ((!mib || mib->build || top.pgm_ctx != mib->ctx || top.pgm != mib->pgm)
+        && !visit_program_sandboxes(top.pgm, visit)) {
+        return QoreCallWalk::Ended;
+    }
+    const bool bounded = end || mib;
+    const ProgramThreadCountContextHelper* ctx_end = end ? end->below.pgm_ctx : (mib ? mib->ctx : nullptr);
+    for (const ProgramThreadCountContextHelper* ch = top.pgm_ctx; ch; ch = ch->getOldContext()) {
+        if ((continued && ch == top.sandbox_context_pgm_ctx)
+            || (bounded && (ch == ctx_end || ch->getOldContext() == ctx_end))) {
+            break;
+        }
+        if (!visit_program_sandboxes(ch->getOldProgram(), visit)) {
+            return QoreCallWalk::Ended;
+        }
+    }
+
+    // the objects and callbacks whose code runs, as in visit_thread_provenance()
+    const QoreSandboxProvenanceHelper* provenance_end = end ? end->below.provenance
+        : (mib ? mib->provenance : nullptr);
+    for (const auto* frame = top.provenance; frame && !(bounded && frame == provenance_end);
+            frame = frame->getPrevious()) {
+        QoreSandboxManager* sm = frame->getContext()->manager;
+        if (sm && !visit(sm)) {
+            return QoreCallWalk::Ended;
+        }
+    }
+
+    if (continued) {
+        return visit_ctx(continued) ? QoreCallWalk::Complete : QoreCallWalk::Ended;
+    }
+    if (!mib && top.pgm != top.call_program_context
+        && !(end && top.call_program_context == end->below.call_program_context)
+        && !visit_program_sandboxes(top.call_program_context, visit)) {
+        return QoreCallWalk::Ended;
+    }
+    if (end && end->governed && !visit_ctx(end->governed)) {
+        return QoreCallWalk::Ended;
+    }
+    // that of a call context is the context itself, also where the same context is applied twice
+    const QoreSandboxContext* inherited = top.inherited_sandbox_context;
+    if (inherited && !(mib && inherited == mib->inherited_sandbox_context)
+        && !(end && end->governed && inherited == end->below.inherited_sandbox_context)
+        && !visit_ctx(inherited)) {
+        return QoreCallWalk::Ended;
+    }
+    return QoreCallWalk::Next;
+}
+
+//! Returns the state of the current calls of the thread
+static QoreThreadCallState get_thread_call_state(const ThreadData* td) {
+    return {td->current_pgm, td->current_pgm_ctx, td->sandbox_provenance, td->sandbox_context,
+        td->sandbox_context_pgm_ctx, td->inherited_sandbox_context, td->call_program_context,
+        td->foreign_code_entries.size()};
+}
+
+QoreCallBoundary::QoreCallBoundary(const QoreSandboxContext* governed) : governed(governed) {
+    ThreadData* td = thread_data.get();
+    assert(td);
+    below = get_thread_call_state(td);
+    barriers = td->module_init_barriers.size();
+    prev = td->call_boundary;
+    td->call_boundary = this;
+}
+
+QoreCallBoundary::~QoreCallBoundary() {
+    ThreadData* td = thread_data.get();
+    assert(td && td->call_boundary == this);
+    td->call_boundary = prev;
+}
+
+//! Visits the sandboxes of all calls that the current thread is in, not only those that govern the running code
+/** visit_thread_sandbox_stack() ends with the first Program that has a sandbox of its own, which governs its code
+    alone.  An interrupt also ends the code that runs inside of the interrupted sandbox: this walk goes on to the calls
+    further out, and to those that a continued operation, a task or a thread was started from
+    (QoreSandboxContext::enclosing).
+
+    It ends where the callers' interrupts do not reach the code:
+    - at the initialization of a module;
+    - at a trusted build (SandboxManager::createTrustedBuildCall()), except for the code of its caller that the build
+      calls, such as a closure that the caller gave it: this code is part of the caller's call, as it is for the memory
+      limit.  It is code that a sandbox governs that governed the caller when the build began
+      (QoreSandboxBudgetStack::enterInBuild()).  With a build in a build, it can be code of the caller of either;
+    - at a continued operation, which is part of the call that started it and not of the call whose thread happens to
+      run it.
+
+    A governed call and a call context apply a context, too, but in a call that goes on below them (QoreCallBoundary).
+    A system-policy capability masks only the policy of its caller, so the walk does not end there.
+
+    A sandbox can be visited more than once.  The walk allocates nothing: \a visit is called with each manager
+    (non-null, valid for the call) and returns false to end the walk
+
+    @param td the thread
+    @param capture true for the record of work that continues the code: the walk then ends at a call context
+    @param visit called with each manager
+
+    @return false if \a visit ended the walk, true otherwise
+*/
+template <typename V>
+static bool visit_thread_call_sandboxes(ThreadData* td, bool capture, V& visit) {
+    assert(td);
+    QoreThreadCallState top = get_thread_call_state(td);
+    const QoreCallBoundary* end = td->call_boundary;
+    size_t depth = td->module_init_barriers.size();
+    // the lowest build whose caller's code was found: the walk goes on below it
+    size_t caller_depth = depth + 1;
+    bool first = true;
+    while (true) {
+        // a lift ignores the barriers below it (see qore_module_init_sandbox_barrier())
+        if (depth && td->module_init_barriers[depth - 1].lift) {
+            depth = 0;
+        }
+        const ThreadData::ModuleInitBarrier* mib = depth ? &td->module_init_barriers[depth - 1] : nullptr;
+        auto visit_segment = [&](QoreSandboxManager* sm) -> bool {
+            if (depth) {
+                find_build_caller(td, sm, depth, caller_depth);
+            }
+            return visit(sm);
+        };
+        // code compiled in another Program than the one it runs in, as in visit_thread_sandbox_stack()
+        if (first) {
+            first = false;
+            const QoreProgram* code_pgm = td->runtime_po_state.code_pgm;
+            if (code_pgm && qore_foreign_code_counts(td, mib, nullptr)
+                    && !visit_program_sandboxes(code_pgm, visit_segment)) {
+                return false;
+            }
+        }
+        // the next boundary: a context that was applied under the barrier, or else the barrier
+        const QoreCallBoundary* mark = (end && end->barriers >= depth) ? end : nullptr;
+        switch (visit_thread_call_segment(td, top, mark, mib, visit_segment)) {
+            case QoreCallWalk::Ended:
+                return false;
+            case QoreCallWalk::Complete:
+                return true;
+            case QoreCallWalk::Next:
+                break;
+        }
+        if (mark) {
+            if (capture && !mark->governed) {
+                return true;
+            }
+            top = mark->below;
+            end = mark->prev;
+            continue;
+        }
+        if (!mib || depth < caller_depth) {
+            return true;
+        }
+        // the caller's code belongs to the call that made the build
+        top = {mib->pgm, mib->ctx, mib->provenance, mib->sandbox_context, mib->sandbox_context_pgm_ctx,
+            mib->inherited_sandbox_context, td->call_program_context, mib->foreign_entries};
+        --depth;
+    }
+}
+
+QoreEnclosingSandboxes::QoreEnclosingSandboxes(const QoreEnclosingSandboxes& other) : managers(other.managers) {
+    for (QoreSandboxManager* sm : managers) {
+        sm->ref();
+    }
+}
+
+QoreEnclosingSandboxes::~QoreEnclosingSandboxes() {
+    for (QoreSandboxManager* sm : managers) {
+        sm->deref(nullptr);
+    }
+}
+
+void QoreEnclosingSandboxes::add(QoreSandboxManager* sm, const QoreSandboxManager* known1,
+        const QoreSandboxManager* known2) {
+    assert(sm);
+    if (const std::vector<QoreSandboxManager*>* members = QoreSandboxComposition::members(sm)) {
+        for (QoreSandboxManager* member : *members) {
+            add(member, known1, known2);
+        }
+        return;
+    }
+    if (qore_sandbox_is_in(sm, known1) || qore_sandbox_is_in(sm, known2)
+        || std::find(managers.begin(), managers.end(), sm) != managers.end()) {
+        return;
+    }
+    managers.push_back(sm);
+    sm->ref();
+}
+
+bool QoreEnclosingSandboxes::same(const QoreEnclosingSandboxes& other) const {
+    // neither holds a sandbox twice
+    return managers.size() == other.managers.size()
+        && std::all_of(managers.begin(), managers.end(), [&other](const QoreSandboxManager* sm) {
+            return std::find(other.managers.begin(), other.managers.end(), sm) != other.managers.end();
+        });
+}
+
+void qore_get_enclosing_sandboxes(QoreEnclosingSandboxes& out, const QoreSandboxManager* known1,
+        const QoreSandboxManager* known2, bool capture) {
+    ThreadData* td = thread_data.get();
+    if (!td) {
+        return;
+    }
+    auto collect = [&out, known1, known2](QoreSandboxManager* sm) -> bool {
+        out.add(sm, known1, known2);
+        return true;
+    };
+    visit_thread_call_sandboxes(td, capture, collect);
+}
+
 //! Returns true while no sandbox manager has been created in the process, so that no lookup can find one (qore#7374)
 /** The lookups of the managers that govern the calling code return only managers, which exist only once one was
     created: QoreSandboxManager's constructor sets qore_sandbox_seen_flag (release) before the manager can be
@@ -19478,6 +19817,9 @@ QoreTrustedBuildChargeHelper::QoreTrustedBuildChargeHelper(QoreProgram* creator,
     }
     started = true;
     tid = td->tid;
+    // the barrier of the build was set before (see SandboxBoundCallReference::enterBuild())
+    assert(!td->module_init_barriers.empty() && td->module_init_barriers.back().build);
+    td->module_init_barriers.back().build_callers = callers;
     // the creator's sandboxes, entered as ProgramThreadCountContextHelper enters them: a budget of the creator's
     // call below the floor (its own code called the capability) is charged again, else a budget is started; a budget
     // that cannot be recorded fails the build at its next cancellation point (see QoreSandboxBudgetStack::lose())
@@ -19495,6 +19837,9 @@ QoreTrustedBuildChargeHelper::~QoreTrustedBuildChargeHelper() {
         // the frames entered for the creator are above the floor and on the top of the stack again
         td->sandbox_budgets.leave(tid, this);
         td->sandbox_budgets.resumeCharge();
+        // still the innermost barrier: it is removed after this
+        assert(!td->module_init_barriers.empty() && td->module_init_barriers.back().build);
+        td->module_init_barriers.back().build_callers = nullptr;
     }
     if (callers) {
         callers->deref(nullptr);
@@ -19517,6 +19862,7 @@ QoreModuleInitSandboxBarrierHelper::QoreModuleInitSandboxBarrierHelper(const Qor
         td->module_init_barriers.back().pch_count = td->programContextSaveCount();
         td->module_init_barriers.back().foreign_entries = td->foreign_code_entries.size();
         td->module_init_barriers.back().capture_depth = td->capture_depth;
+        td->module_init_barriers.back().sandbox_context_pgm_ctx = td->sandbox_context_pgm_ctx;
         pushed = true;
     } catch (std::bad_alloc&) {
         // fail closed: no application Program is found for module code while it is active
@@ -19590,6 +19936,7 @@ QoreModuleInitSandboxBarrierHelper::QoreModuleInitSandboxBarrierHelper(bool acti
             td->module_init_barriers.back().pch_count = td->programContextSaveCount();
             td->module_init_barriers.back().foreign_entries = td->foreign_code_entries.size();
             td->module_init_barriers.back().capture_depth = td->capture_depth;
+            td->module_init_barriers.back().sandbox_context_pgm_ctx = td->sandbox_context_pgm_ctx;
             owner.release();
             policy.release();
             pushed = true;
@@ -19628,6 +19975,7 @@ QoreModuleInitSandboxBarrierHelper::QoreModuleInitSandboxBarrierHelper(bool acti
         td->module_init_barriers.back().pch_count = td->programContextSaveCount();
         td->module_init_barriers.back().foreign_entries = td->foreign_code_entries.size();
         td->module_init_barriers.back().capture_depth = td->capture_depth;
+        td->module_init_barriers.back().sandbox_context_pgm_ctx = td->sandbox_context_pgm_ctx;
         pushed = true;
     } catch (std::bad_alloc&) {
         if (sm) {
@@ -20081,6 +20429,11 @@ QoreSandboxContext::QoreSandboxContext(bool capture_budgets) {
     // the budgets and the isolation are referenced last, after everything else that can throw, as the destructor does
     // not run then; capture() itself references nothing unless it succeeds, and the managers are still held above
     if (capture_budgets && td) {
+        // the sandboxes of the calls further out, whose interrupts end the work that continues the code; there are none
+        // where no sandbox governs the code
+        if (current || provenance) {
+            qore_get_enclosing_sandboxes(enclosing, *current, *provenance, true);
+        }
         td->sandbox_budgets.capture(budgets);
         in_build = td->sandbox_budgets.inBuild();
         // the work that continues on another thread runs for the capturing code (qore#6844)
@@ -20170,6 +20523,7 @@ void QoreSandboxContext::copyGoverning(const QoreSandboxContext* src) {
     attest_origin_mask = src->attest_origin_mask;
     // copied first, as they can throw std::bad_alloc; the references below are taken only after that
     program_ids = src->program_ids;
+    enclosing = QoreEnclosingSandboxes(src->enclosing);
     budgets = src->budgets;
     pgm_id = src->pgm_id;
     // a continuation of code in a trusted build stays one, and keeps the restrictions of the code that created it
@@ -22803,16 +23157,21 @@ int64 QoreSandboxCapture::timeLimitRemainingUs() const {
     return min_rem;
 }
 
-bool QoreSandboxCapture::sameSandbox(const QoreSandboxCapture& other) const {
-    return QoreSandboxComposition::same(ctx->manager, other.ctx->manager)
-        && QoreSandboxComposition::same(ctx->policy_manager, other.ctx->policy_manager)
-        && QoreSandboxComposition::same(ctx->provenance_manager, other.ctx->provenance_manager)
-        && QoreSandboxComposition::same(ctx->provenance_policy_manager, other.ctx->provenance_policy_manager)
-        && ctx->program_ids == other.ctx->program_ids
+bool qore_sandbox_context_same_governing(const QoreSandboxContext& a, const QoreSandboxContext& b) {
+    return QoreSandboxComposition::same(a.manager, b.manager)
+        && QoreSandboxComposition::same(a.policy_manager, b.policy_manager)
+        && QoreSandboxComposition::same(a.provenance_manager, b.provenance_manager)
+        && QoreSandboxComposition::same(a.provenance_policy_manager, b.provenance_policy_manager)
+        && a.program_ids == b.program_ids
         // the work of one capture runs with its caller restrictions under the other (qore#6844), and with the
         // restrictions for the Programs that it creates (qore#7039)
-        && ctx->caller_restrictions == other.ctx->caller_restrictions
-        && ctx->caller_program_creation == other.ctx->caller_program_creation;
+        && a.caller_restrictions == b.caller_restrictions
+        && a.caller_program_creation == b.caller_program_creation;
+}
+
+bool QoreSandboxCapture::sameSandbox(const QoreSandboxCapture& other) const {
+    // work that is combined under one capture is ended with the enclosing sandboxes of that capture
+    return qore_sandbox_context_same_governing(*ctx, *other.ctx) && ctx->enclosing.same(other.ctx->enclosing);
 }
 
 namespace {
@@ -23094,6 +23453,8 @@ static QoreValue qore_sandbox_call_governed_intern(const ResolvedCallReferenceNo
         // also the work of the code of another Program that the factory calls (qore#7148)
         holder.ctx->app_id = governed->getProgramId();
     }
+    // the call is part of the call that makes it, whose sandboxes can interrupt it as well
+    QoreCallBoundary boundary(holder.ctx);
     QoreSandboxContextHelper sandbox_helper(*holder.ctx);
     // a call of the governed sandbox: its call budgets (time, CPU, stack, memory) count the factory's work, as they
     // count a call into the governed Program (a call made inside a budget of the manager starts none)
@@ -32534,8 +32895,8 @@ void qore_cancel_after_fork() {
     }
 }
 
-//! Checks the program-level interrupt of the governing sandbox; only called while an interrupt is requested of any
-//! manager (see qore_sandbox_interrupt_count)
+//! Checks the program-level interrupt of the governing sandbox and of the sandboxes of the calls that enclose it; only
+//! called while an interrupt is requested of any manager (see qore_sandbox_interrupt_count)
 static bool qore_check_program_interrupt(ExceptionSink* xsink, const char* operation) {
 #ifdef DEBUG
     ++cancel_sandbox_lookup_count;
@@ -32548,6 +32909,14 @@ static bool qore_check_program_interrupt(ExceptionSink* xsink, const char* opera
             }
         } else if (smh->isInterruptRequested()) {
             return true;
+        }
+        // a sandbox that governs its code alone runs inside of the sandboxes of its callers: a request made at one of
+        // them ends the code as well, without any mark on the governing sandbox, which other callers use
+        if (ThreadData* td = thread_data.get()) {
+            auto check = [xsink, operation](QoreSandboxManager* sm) -> bool {
+                return !(xsink ? sm->checkIOInterrupt(xsink, operation) : sm->isInterruptRequested());
+            };
+            return !visit_thread_call_sandboxes(td, false, check);
         }
     }
     return false;
