@@ -1,0 +1,85 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%append-module-path "${SCRIPT_DIR}/option-members"
+%requires QUnit
+%requires FsUtil
+%requires reflection
+%requires DataProvider
+%requires ProviderIndex
+%requires ProviderIndexUtil
+%requires Util
+%requires ProviderIndexOptionMembersFixture
+%requires ../../ProviderIndexTestHelper.qm
+
+%exec-class ProviderIndexUtilOptionMembersTest
+
+#! Every member that an option can have is the same after the index was written and read
+/** The index keeps the members that are hashes as plain hashes; ProviderIndexUtil::getBaseOptionOverrides() gives them
+    their declared types again.  A new member needs a value in the fixture, and the test fails without one.
+*/
+public class ProviderIndexUtilOptionMembersTest inherits QUnit::Test {
+    constructor() : Test("ProviderIndexUtilOptionMembersTest", "1.0", \ARGV) {
+        addTestCase("the values cover every declared member", \coverTest());
+        addTestCase("the members of an option in an index that was written and read", \indexTest());
+        set_return_value(main());
+    }
+
+    coverTest() {
+        foreach hash<auto> i in ({
+            "DataProvider::BaseOptionInfo": BaseMembers,
+            "DataProvider::DataProviderOptionBaseInfo": ProviderMembers,
+            "DataProvider::ActionOptionBaseInfo": ActionMembers + {"default_view": NOTHING},
+            "ConnectionProvider::ConnectionOptionInfo": ConnectionMembers,
+        }.pairIterator()) {
+            # a declaration gives only its own members, not those of the ones that it inherits
+            list<string> members = ();
+            for (*TypedHash th = TypedHash::forName(i.key); th; th = th.getParentTypedHash()) {
+                members += map $1.getName(), th.getMembers();
+            }
+            assertGt(20, members.size(), i.key);
+            assertEq(sort(members), sort(keys i.value), i.key);
+        }
+    }
+
+    #! compares each member, and the declared type of each
+    private check(hash<auto> expected, *hash<auto> option, string what) {
+        assertEq(NT_HASH, option.typeCode(), what);
+        foreach hash<auto> i in (expected.pairIterator()) {
+            assertEq(i.value, option{i.key}, what + ": " + i.key);
+        }
+        # what has a declared type gets it again
+        assertEq("hash<SensitiveEntriesInfo>", option.sensitive_entries.fullType(), what);
+        foreach string key in (("allowed_values", "element_allowed_values")) {
+            assertEq("hash<AllowedValueInfo>", option{key}[0].fullType(), what + ": " + key);
+        }
+        assertEq("hash<UiMessageInfo>", option.messages[0].fullType(), what);
+    }
+
+    indexTest() {
+        string app = App;
+        TmpDir dir("index-option-members-");
+        code<nothing()> restore_index_dir = ProviderIndexTestHelper::use_provider_index_dir(dir.path, True);
+        on_exit restore_index_dir();
+        ProviderIndex::createDataProviderIndex(NOTHING, dir.path, <ProviderIndexCreateOptions>{
+            "load_known_factories": False,
+            "load_typescript_actions": False,
+            "workers": 0,
+            "apps": (app,),
+        });
+        ProviderIndexUtil::reloadIndex();
+        *list<hash<auto>> actions = ProviderIndexUtil::tryGetActionMetadataForApp(app);
+        assertEq(("every",), (map $1.action, actions), "the action can be read");
+        if (!actions) {
+            return;
+        }
+        check(ActionMembers, actions[0].options.option, "action");
+        check(ProviderMembers, actions[0].data_provider_info.search_options.option, "data provider");
+        *hash<auto> info = ProviderIndexUtil::tryGetAppInfo(app);
+        check(ConnectionMembers, info.connection_options.option, "connection");
+        assertEq("hash<ConnectionPresentationSource>",
+            info.connection_options.option.presentation_sources.desc.fullType());
+    }
+}
