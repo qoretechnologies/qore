@@ -29985,21 +29985,6 @@ static void ut_manager_streaming_abandon_releases_connection(UnitTestCounters& c
     UT_ASSERT(c, closed_by_client.load(), "the server sees the client close the connection");
 }
 
-//! An HTTP/1.1 connection that the manager may reserve two streams of
-/** The second stream models a request that reserved a stream of a multiplexed connection concurrently and has not
-    submitted it yet; the requests of the tests are submitted on the real HTTP/1.1 connection, one at a time.
-*/
-class DLLLOCAL UtTwoStreamH1Connection : public Http1ClientConnection {
-public:
-    DLLLOCAL UtTwoStreamH1Connection(int port, ExceptionSink* xsink, HttpClientConnectionManagerBase* mgr)
-        : Http1ClientConnection("127.0.0.1", port, false, xsink, mgr) {
-    }
-
-    DLLLOCAL int getMaxConcurrentStreams() const override {
-        return 2;
-    }
-};
-
 // The code that takes a stream reservation releases it once, after the submit (qore#7309): requestStreaming()
 // released the reservation of its request twice, as the connection's submit released it too, and so released the
 // reservation of another request of the connection, whose stream could then be reserved by a third request.
@@ -30019,8 +30004,8 @@ static void ut_manager_request_keeps_concurrent_reservation(UnitTestCounters& c)
         opts.connect_timeout_ms = 5000;
         opts.request_timeout_ms = 5000;
         ReferenceHolder<UtCloseQueueManager> mgr(new UtCloseQueueManager(opts, &xsink), &xsink);
-        ReferenceHolder<UtTwoStreamH1Connection> conn(new UtTwoStreamH1Connection(server.port, &xsink, *mgr),
-            &xsink);
+        ReferenceHolder<Http1ClientConnection> conn(
+            new Http1ClientConnection("127.0.0.1", server.port, false, &xsink, *mgr), &xsink);
         UT_ASSERT(c, !xsink, (l + ": the fixtures construct").c_str());
         if (xsink || !mgr || !conn) {
             xsink.clear();
@@ -30040,6 +30025,9 @@ static void ut_manager_request_keeps_concurrent_reservation(UnitTestCounters& c)
             server.wakeUnused();
             return;
         }
+        // the manager may reserve two streams: the second one models a request that reserved a stream of a multiplexed
+        // connection concurrently and has not submitted it yet
+        conn->dbg_max_streams.store(2, std::memory_order_relaxed);
         mgr->addPooledForOrigin(*conn, "127.0.0.1", server.port, false);
 
         // the reservation of another request of the connection, which it has not submitted yet
