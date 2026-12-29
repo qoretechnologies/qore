@@ -45,7 +45,7 @@
 # enable all warnings
 
 module SqlUtil {
-    version = "3.38";
+    version = "3.39";
     desc = "user module for working with SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -814,6 +814,10 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
     @ref TableMapper::RawSqlStatementOutboundMapper "RawSqlStatementOutboundMapper" (qore#9135).
 */
 /** @page sqlutil_relnotes Release Notes for the SqlUtil Module
+
+    @section sqlutilv3_39 SqlUtil v3.39
+    - startsWith, endsWith and contains now match literal text in values and columns
+      (see @ref SqlUtil::sqlutil_text_match() "literal text comparisons", qore#10435)
 
     @section sqlutilv3_38 SqlUtil v3.38
     - the data field of a nullable column whose type has no equivalent in %Qore (ex: \c uuid) is no longer described
@@ -7538,6 +7542,76 @@ int rows_updated = t.update(("counter": uop_divide(2)));
         return in_exprs;
     }
 
+    #! Builds a literal startsWith, endsWith or contains comparison, preserving the driver's case rules
+    /** The complete pattern for a constant is bound once so a prefix can use an index. A column or expression
+        needs per-row escaping. Explicit ESCAPE makes backslashes ordinary characters, including with MySQL's
+        NO_BACKSLASH_ESCAPES. The like operator itself still accepts patterns.
+
+        @since SqlUtil 3.39
+    */
+    public string sub sqlutil_text_match(reference<hash<QueryInfo>> info, int role, list<auto> args,
+            string op, string dialect = "") {
+        AbstractDataProviderType type = AbstractDataProviderTypeMap{op == DP_OP_CONTAINS ? "*string" : "any"};
+        string lhs = info.table.getExpressionArg(\info, role, args[0], type);
+        bool prefix = op != DP_OP_STARTS_WITH;
+        bool suffix = op != DP_OP_ENDS_WITH;
+        string rhs;
+        if (!exists args[1] || args[1].typeCode() == NT_NULL) {
+            rhs = info.table.getExpressionArg(\info, role, args[1], type);
+        } else if (args[1].typeCode() == NT_STRING) {
+            string text = args[1];
+            if (dialect == "mssql") {
+                text =~ s/([!_%\[])/!$1/g;
+            } else {
+                text =~ s/([!_%])/!$1/g;
+            }
+            rhs = info.table.getExpressionArg(\info, role, (prefix ? "%" : "") + text + (suffix ? "%" : ""), type);
+        } else {
+            rhs = info.table.getExpressionArg(\info, role, args[1], type);
+            string operand = rhs;
+            if (dialect == "pgsql") {
+                # Concatenation accepted non-text values, but replace() needs text.
+                rhs = "(" + rhs + ")::text";
+            }
+            # Render the expression once, including any binds. Escape ! before adding any escapes.
+            rhs = "replace(replace(replace(" + rhs + ", '!', '!!'), '_', '!_'), '%', '!%')";
+            if (dialect == "mssql") {
+                rhs = "replace(" + rhs + ", '[', '![')";
+            }
+            if (dialect == "mysql") {
+                rhs = "concat(" + (prefix ? "'%', " : "") + rhs + (suffix ? ", '%'" : "") + ")";
+            } else {
+                string cat = dialect == "mssql" ? " + " : " || ";
+                rhs = (prefix ? "'%'" + cat : "") + rhs + (suffix ? cat + "'%'" : "");
+                if (dialect == "oracle" && args[1] instanceof hash<DataProviderFieldReference>) {
+                    # A column can be a CLOB, which NULLIF cannot compare.
+                    rhs = "case when " + operand + " is not null then " + rhs + " end";
+                } else if (dialect == "oracle") {
+                    # Oracle concatenates NULL as empty. Only NULL can produce just the unescaped wildcards.
+                    rhs = "nullif(" + rhs + (prefix && suffix ? ", '%%')" : ", '%')");
+                }
+            }
+        }
+        string cmp = " like ";
+        if (dialect == "pgsql") {
+            if (args[2]) {
+                cmp = " ilike ";
+            }
+        } else if (dialect == "mysql") {
+            if (!args[2]) {
+                cmp = " like binary ";
+            }
+        } else if (dialect == "mssql") {
+            if (!args[2]) {
+                lhs += " COLLATE Latin1_General_CS_AS";
+            }
+        } else if (args[2]) {
+            lhs = "upper(" + lhs + ")";
+            rhs = "upper(" + rhs + ")";
+        }
+        return lhs + cmp + rhs + " escape '!'";
+    }
+
     #! Default expressions to be supported by all SqlUtil modules
     public const hash<auto> DefaultExpressionMap = {
         # first the "AND" and "OR" "operators"
@@ -9012,19 +9086,13 @@ int rows_updated = t.update(("counter": uop_divide(2)));
                     "optional third argument enables case-insensitive matching (default: False)",
                 "symbol": "contains",
                 "groups": "Comparison",
-                "args": (DataProviderSignatureStringType, DataProviderSignatureStringType,
+                "min_args": 2,
+                "args": (DataProviderSignatureOptionalStringType, DataProviderSignatureOptionalStringType,
                     DataProviderSignatureOptionalBoolType),
                 "return_type": AbstractDataProviderTypeMap."bool",
             },
             "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
-                string exp0 = info.table.getExpressionArg(\info, role, args[0],
-                    AbstractDataProviderTypeMap."string");
-                string exp1 = info.table.getExpressionArg(\info, role, args[1],
-                    AbstractDataProviderTypeMap."string");
-                if (args[2]) {
-                    return sprintf("upper(%s) like '%%' || upper(%s) || '%%'", exp0, exp1);
-                }
-                return sprintf("%s like '%%' || %s || '%%'", exp0, exp1);
+                return sqlutil_text_match(\info, role, args, DP_OP_CONTAINS);
             },
         },
         DP_OP_STARTS_WITH: {
@@ -9042,14 +9110,7 @@ int rows_updated = t.update(("counter": uop_divide(2)));
                 "return_type": AbstractDataProviderTypeMap."bool",
             },
             "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
-                string exp0 = info.table.getExpressionArg(\info, role, args[0],
-                    AbstractDataProviderTypeMap."any");
-                string exp1 = info.table.getExpressionArg(\info, role, args[1],
-                    AbstractDataProviderTypeMap."any");
-                if (args[2]) {
-                    return sprintf("upper(%s) like upper(%s) || '%%'", exp0, exp1);
-                }
-                return sprintf("%s like %s || '%%'", exp0, exp1);
+                return sqlutil_text_match(\info, role, args, DP_OP_STARTS_WITH);
             },
         },
         DP_OP_ENDS_WITH: {
@@ -9067,14 +9128,7 @@ int rows_updated = t.update(("counter": uop_divide(2)));
                 "return_type": AbstractDataProviderTypeMap."bool",
             },
             "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
-                string exp0 = info.table.getExpressionArg(\info, role, args[0],
-                    AbstractDataProviderTypeMap."any");
-                string exp1 = info.table.getExpressionArg(\info, role, args[1],
-                    AbstractDataProviderTypeMap."any");
-                if (args[2]) {
-                    return sprintf("upper(%s) like '%%' || upper(%s)", exp0, exp1);
-                }
-                return sprintf("%s like '%%' || %s", exp0, exp1);
+                return sqlutil_text_match(\info, role, args, DP_OP_ENDS_WITH);
             },
         },
         DP_OP_REPLACE: {

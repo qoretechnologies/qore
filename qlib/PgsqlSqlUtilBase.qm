@@ -26,7 +26,7 @@
 %requires qore >= 1.14
 
 # requires the SqlUtil module
-%requires SqlUtil >= 3.37
+%requires SqlUtil >= 3.39
 
 # requires the DataProvider module, for the description of a value that is not valid in its encoding
 %requires DataProvider >= 3.14
@@ -40,7 +40,7 @@
 # enable all warnings
 
 module PgsqlSqlUtilBase {
-    version = "1.33";
+    version = "1.34";
     desc = "base user module for working with PostgreSQL SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -336,6 +336,10 @@ $function$
 */
 /** @page pgsql_relnotes Release Notes
 
+
+    @section pgsqlsqlutilbasev1_34 PgsqlSqlUtilBase v1.34
+    - startsWith, endsWith and contains now match literal text in values and columns
+      (see @ref SqlUtil::sqlutil_text_match() "literal text comparisons", qore#10435)
 
     @section pgsqlsqlutilbasev1_33 PgsqlSqlUtilBase v1.33
     - a string in a condition on a column of a type such as \c uuid, \c inet, \c bit, \c money, a range or an
@@ -7782,32 +7786,17 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
             },
             DP_OP_CONTAINS: DefaultExpressionMap{DP_OP_CONTAINS} + {
                 "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
-                    string exp0 = info.table.getExpressionArg(\info, role, args[0],
-                        AbstractDataProviderTypeMap."string");
-                    string exp1 = info.table.getExpressionArg(\info, role, args[1],
-                        AbstractDataProviderTypeMap."string");
-                    string op = args[2] ? "ilike" : "like";
-                    return sprintf("%s %s '%%' || %s || '%%'", exp0, op, exp1);
+                    return sqlutil_text_match(\info, role, args, DP_OP_CONTAINS, "pgsql");
                 },
             },
             DP_OP_STARTS_WITH: DefaultExpressionMap{DP_OP_STARTS_WITH} + {
                 "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
-                    string exp0 = info.table.getExpressionArg(\info, role, args[0],
-                        AbstractDataProviderTypeMap."any");
-                    string exp1 = info.table.getExpressionArg(\info, role, args[1],
-                        AbstractDataProviderTypeMap."any");
-                    string op = args[2] ? "ilike" : "like";
-                    return sprintf("%s %s %s || '%%'", exp0, op, exp1);
+                    return sqlutil_text_match(\info, role, args, DP_OP_STARTS_WITH, "pgsql");
                 },
             },
             DP_OP_ENDS_WITH: DefaultExpressionMap{DP_OP_ENDS_WITH} + {
                 "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
-                    string exp0 = info.table.getExpressionArg(\info, role, args[0],
-                        AbstractDataProviderTypeMap."any");
-                    string exp1 = info.table.getExpressionArg(\info, role, args[1],
-                        AbstractDataProviderTypeMap."any");
-                    string op = args[2] ? "ilike" : "like";
-                    return sprintf("%s %s '%%' || %s", exp0, op, exp1);
+                    return sqlutil_text_match(\info, role, args, DP_OP_ENDS_WITH, "pgsql");
                 },
             },
             DP_OP_REPLACE: DefaultExpressionMap{DP_OP_REPLACE} + {

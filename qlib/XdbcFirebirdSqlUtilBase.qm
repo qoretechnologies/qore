@@ -26,7 +26,7 @@
 %requires qore >= 1.14
 
 # requires the SqlUtil module
-%requires SqlUtil >= 3.36
+%requires SqlUtil >= 3.39
 
 # don't use "$" signs for variables and class members, assume local variable scope
 %modern
@@ -242,6 +242,8 @@ table.addForeignConstraint("fk_order_lines_order", "order_id", "orders", "id", {
     - the default value of a column is a value and not its SQL text
       (see @ref sqlutilv3_36 "SqlUtil v3.36"; <a href="https://github.com/qoretechnologies/qore/issues/10274">issue
       10274</a>)
+    - startsWith, endsWith and contains now match literal text in values and columns
+      (see @ref SqlUtil::sqlutil_text_match() "literal text comparisons", qore#10435)
 
     @section xdbcfirebirdsqlutilbasev_0_5 XdbcFirebirdSqlUtilBase Module v0.5
     - a list as a compared value of \c substr was not handled as one value and is refused with \c WHERE-ERROR; see
@@ -2103,44 +2105,26 @@ string sql = db.getSqlIdentifier("Order Date");
                 },
                 DP_OP_CONTAINS: DefaultExpressionMap{DP_OP_CONTAINS} + {
                     "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
-                        # a value compared with a column or an expression has its type
-                        args = firebird_infer_values(args, 2);
-                        string exp0 = info.table.getExpressionArg(\info, role, args[0],
-                            AbstractDataProviderTypeMap."string");
-                        string exp1 = info.table.getExpressionArg(\info, role, args[1],
-                            AbstractDataProviderTypeMap."string");
-                        if (args[2]) {
-                            return sprintf("upper(%s) like '%%' || upper(%s) || '%%'", exp0, exp1);
+                        if (args[1].typeCode() != NT_STRING) {
+                            args = firebird_infer_values(args, 2);
                         }
-                        return sprintf("%s like '%%' || %s || '%%'", exp0, exp1);
+                        return sqlutil_text_match(\info, role, args, DP_OP_CONTAINS, "firebird");
                     },
                 },
                 DP_OP_STARTS_WITH: DefaultExpressionMap{DP_OP_STARTS_WITH} + {
                     "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
-                        # a value compared with a column or an expression has its type
-                        args = firebird_infer_values(args, 2);
-                        string exp0 = info.table.getExpressionArg(\info, role, args[0],
-                            AbstractDataProviderTypeMap."any");
-                        string exp1 = info.table.getExpressionArg(\info, role, args[1],
-                            AbstractDataProviderTypeMap."any");
-                        if (args[2]) {
-                            return sprintf("upper(%s) like upper(%s) || '%%'", exp0, exp1);
+                        if (args[1].typeCode() != NT_STRING) {
+                            args = firebird_infer_values(args, 2);
                         }
-                        return sprintf("%s like %s || '%%'", exp0, exp1);
+                        return sqlutil_text_match(\info, role, args, DP_OP_STARTS_WITH, "firebird");
                     },
                 },
                 DP_OP_ENDS_WITH: DefaultExpressionMap{DP_OP_ENDS_WITH} + {
                     "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
-                        # a value compared with a column or an expression has its type
-                        args = firebird_infer_values(args, 2);
-                        string exp0 = info.table.getExpressionArg(\info, role, args[0],
-                            AbstractDataProviderTypeMap."any");
-                        string exp1 = info.table.getExpressionArg(\info, role, args[1],
-                            AbstractDataProviderTypeMap."any");
-                        if (args[2]) {
-                            return sprintf("upper(%s) like '%%' || upper(%s)", exp0, exp1);
+                        if (args[1].typeCode() != NT_STRING) {
+                            args = firebird_infer_values(args, 2);
                         }
-                        return sprintf("%s like '%%' || %s", exp0, exp1);
+                        return sqlutil_text_match(\info, role, args, DP_OP_ENDS_WITH, "firebird");
                     },
                 },
                 DP_OP_REPLACE: DefaultExpressionMap{DP_OP_REPLACE} + {

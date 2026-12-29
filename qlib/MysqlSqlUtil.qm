@@ -26,7 +26,7 @@
 %requires qore >= 1.0
 
 # requires the SqlUtil module
-%requires SqlUtil >= 3.36
+%requires SqlUtil >= 3.39
 
 # don't use "$" signs for variables and class members, assume local variable scope
 %modern
@@ -39,7 +39,7 @@
 # enable all warnings
 
 module MysqlSqlUtil {
-    version = "1.12";
+    version = "1.13";
     desc = "user module for working with MySQL SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -205,6 +205,10 @@ hash<auto> desc = {
 */
 /** @page mysql_relnotes Release Notes
 
+
+    @section mysqlsqlutilv113 MysqlSqlUtil v1.13
+    - startsWith, endsWith and contains now match literal text in values and columns
+      (see @ref SqlUtil::sqlutil_text_match() "literal text comparisons", qore#10435)
 
     @section mysqlsqlutilv112 MysqlSqlUtil v1.12
     - the default value of a data field for a column is the value of the default, not its SQL text
@@ -2709,35 +2713,17 @@ end";
                 },
                 DP_OP_CONTAINS: DefaultExpressionMap{DP_OP_CONTAINS} + {
                     "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
-                        string exp0 = info.table.getExpressionArg(\info, role, args[0],
-                            AbstractDataProviderTypeMap."string");
-                        string exp1 = info.table.getExpressionArg(\info, role, args[1],
-                            AbstractDataProviderTypeMap."string");
-                        # MySQL LIKE is case-insensitive by default; use BINARY for case-sensitive
-                        string op = args[2] ? "like" : "like binary";
-                        return sprintf("%s %s concat('%%', %s, '%%')", exp0, op, exp1);
+                        return sqlutil_text_match(\info, role, args, DP_OP_CONTAINS, "mysql");
                     },
                 },
                 DP_OP_STARTS_WITH: DefaultExpressionMap{DP_OP_STARTS_WITH} + {
                     "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
-                        string exp0 = info.table.getExpressionArg(\info, role, args[0],
-                            AbstractDataProviderTypeMap."any");
-                        string exp1 = info.table.getExpressionArg(\info, role, args[1],
-                            AbstractDataProviderTypeMap."any");
-                        # MySQL LIKE is case-insensitive by default; use BINARY for case-sensitive
-                        string op = args[2] ? "like" : "like binary";
-                        return sprintf("%s %s concat(%s, '%%')", exp0, op, exp1);
+                        return sqlutil_text_match(\info, role, args, DP_OP_STARTS_WITH, "mysql");
                     },
                 },
                 DP_OP_ENDS_WITH: DefaultExpressionMap{DP_OP_ENDS_WITH} + {
                     "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
-                        string exp0 = info.table.getExpressionArg(\info, role, args[0],
-                            AbstractDataProviderTypeMap."any");
-                        string exp1 = info.table.getExpressionArg(\info, role, args[1],
-                            AbstractDataProviderTypeMap."any");
-                        # MySQL LIKE is case-insensitive by default; use BINARY for case-sensitive
-                        string op = args[2] ? "like" : "like binary";
-                        return sprintf("%s %s concat('%%', %s)", exp0, op, exp1);
+                        return sqlutil_text_match(\info, role, args, DP_OP_ENDS_WITH, "mysql");
                     },
                 },
                 DP_OP_REPLACE: DefaultExpressionMap{DP_OP_REPLACE} + {
