@@ -29,7 +29,24 @@ public namespace ShipStationDataProvider {
 /** This abstract class provides common functionality for all ShipStation webhook-based event providers.
 
     ShipStation webhooks are registered via POST /webhooks/subscribe and deliver events via HTTP POST.
-    The webhook payload contains a resource_url that must be fetched to get the full data.
+    A delivery has no data: it names the orders or shipments of the event with a \c resource_url, and the trigger reads
+    them from there with the login of the connection.
+
+    ShipStation does not sign its deliveries, so a delivery cannot be verified; the address of the webhook is random and
+    new at each start.  The trigger therefore takes nothing but the \c resource_url from a delivery, and only if it is
+    a list of the orders (or, for a shipment event, of the shipments) of ShipStation's own API; it always sends the
+    request to the server of the connection and takes no answer from another one.  Any other delivery is dropped and
+    logged without its content.
+
+    A delivery can stand for many orders or shipments, for example after an import: there is one event for each of
+    them, in the order of the list, for all pages of the list up to a limit of 5,000 orders or shipments and 40
+    pages; what is not read is logged as an error.
+
+    The events are raised one after the other in the thread of the delivery, and ShipStation gets its answer when all
+    of them have been processed, so it can stop waiting for the answer to a large import although there is no error.
+    Reading a page can wait up to 75 seconds if ShipStation's limit for requests is reached.
+    ShipStation gets an error only if no event of the delivery could be processed; an event that fails among others is
+    logged and not sent again, as ShipStation could only repeat the whole delivery with the events that were processed.
 */
 public class ShipStationBaseEventDataProvider inherits ShipStationDataProviderBase, DataProvider::DelayedObservable {
     public {
@@ -46,14 +63,31 @@ public class ShipStationBaseEventDataProvider inherits ShipStationDataProviderBa
     }
 
     private {
+        #! The servers of ShipStation's API, which can be numbered
+        const ApiOriginRegex = "^https://ssapi[0-9]{0,4}\\.shipstation\\.com\\z";
+
+        #! A query with the characters that a URL can have there
+        const QueryRegex = "^[A-Za-z0-9._~!$&'()*+,;=:@/?%-]*\\z";
+
+        #! The number of orders or shipments that are read with one request: the most that ShipStation allows
+        const PageSize = 500;
+
+        #! The most pages that are read for one delivery: the requests that ShipStation allows in one minute
+        const MaxPages = 40;
+
+        #! The most orders or shipments of one delivery that have an event
+        /** The address in a delivery can be any list of the account
+        */
+        const MaxRecords = 5000;
+
+        #! The most errors of observers that the exception for a delivery has, and the most entries named in the log
+        const MaxErrors = 10;
+
         #! Store ID to filter events (optional)
         *int store_id;
 
-        #! Webhook info returned from DataProviderWebhook::createWebhook()
-        *hash<auto> webhook_info;
-
-        #! ShipStation webhook ID (returned when subscribing)
-        *int webhook_id;
+        #! The webhook, and if the trigger is started
+        DataProvider::WebhookTriggerState state();
     }
 
     #! Creates the object with a REST client
@@ -67,7 +101,8 @@ public class ShipStationBaseEventDataProvider inherits ShipStationDataProviderBa
 
     #! Stops observing and deletes the object
     destructor() {
-        stopEventsIntern();
+        # it cannot be started again while the webhook is deleted
+        stopEventsIntern(True);
     }
 
     #! Returns the event type that this provider handles
@@ -84,6 +119,28 @@ public class ShipStationBaseEventDataProvider inherits ShipStationDataProviderBa
 
     #! Called when all observers have been added to the object
     observersReady() {
+        # the trigger can be deleted while it starts, which stops it; its members are gone then
+        DataProvider::WebhookTriggerState started = state;
+        *int start = started.start();
+        if (!exists start) {
+            # another webhook would replace the first one, which nothing would delete
+            return;
+        }
+        try {
+            startWebhook(started, start);
+        } catch (hash<ExceptionInfo> ex) {
+            if (*hash<auto> webhook_info = started.fail(start)) {
+                started.deleteWebhook(webhook_info);
+            }
+            rethrow;
+        }
+    }
+
+    #! Makes the webhook of the trigger and registers it with the service
+    /** @param started the state of the trigger, which is still there if the trigger is deleted meanwhile
+        @param start the number of the start
+    */
+    private startWebhook(DataProvider::WebhookTriggerState started, int start) {
         # Get store_id from context if not provided
         if (!exists store_id) {
             *hash<auto> ctx = DataProvider::DataProviderDataContextHelper::getHash();
@@ -92,13 +149,25 @@ public class ShipStationBaseEventDataProvider inherits ShipStationDataProviderBa
             }
         }
 
+        # this one is still there if the trigger is deleted meanwhile
+        ShipStationWebhooks webhooks(rest, getLogger());
+        # what the error of a registration must not have
+        list<auto> hidden = DataProvider::WebhookDelivery::getClientCredentials(rest);
+
         # Create local webhook endpoint
-        webhook_info = DataProvider::DataProviderWebhook::createWebhook({
+        hash<auto> webhook_info = DataProvider::DataProviderWebhook::createWebhook({
             "method": "POST",
-            "callback": \handleWebhookEvent(),
+            # a delivery to the webhook of an earlier start has no event
+            "callback": auto sub (auto payload) { handleWebhookEvent(payload, start); },
         });
+        # a delivery can come before the answer to the registration
+        if (!started.setWebhook(start, webhook_info)) {
+            started.deleteWebhook(webhook_info);
+            return;
+        }
 
         # Register webhook with ShipStation
+        string webhook_id;
         try {
             hash<auto!> body = {
                 "target_url": webhook_info.url,
@@ -111,20 +180,15 @@ public class ShipStationBaseEventDataProvider inherits ShipStationDataProviderBa
                 body.store_id = store_id;
             }
 
-            hash<auto> response = doPost("/webhooks/subscribe", body);
-
-            # ShipStation returns the webhook ID
-            webhook_id = response.id;
-
-            log(LoggerLevel::INFO, "ShipStationBaseEventDataProvider: registered webhook %y (ID: %d) for %s events",
-                DataProviderWebhook::getMaskedUrl(webhook_info.url), webhook_id, getEventType());
+            webhook_id = webhooks.registerWebhook(body);
         } catch (hash<ExceptionInfo> ex) {
-            # Clean up local webhook on failure
-            if (webhook_info) {
-                DataProvider::DataProviderWebhook::deleteWebhook(webhook_info);
-                remove webhook_info;
-            }
-            rethrow;
+            DataProvider::WebhookDelivery::rethrowRegistrationError(ex, hidden + webhook_info.url, started.fail(start),
+                True, started);
+        }
+
+        if (!started.setRegistration(start, webhook_id)) {
+            # stopped while the webhook was registered, so the stop did not know of it
+            webhooks.deleteWebhook(webhook_id);
         }
     }
 
@@ -159,30 +223,36 @@ public class ShipStationBaseEventDataProvider inherits ShipStationDataProviderBa
     }
 
     #! Stops the webhook and cleans up
-    private stopEventsIntern() {
-        # Delete webhook from ShipStation first
-        if (webhook_id) {
-            try {
-                doDelete(sprintf("/webhooks/%d", webhook_id));
-                log(LoggerLevel::INFO, "ShipStationBaseEventDataProvider: deleted ShipStation webhook %d",
-                    webhook_id);
-            } catch (hash<ExceptionInfo> ex) {
-                log(LoggerLevel::ERROR, "ShipStationBaseEventDataProvider: error deleting ShipStation webhook: %s",
-                    http_get_masked_exception_string(ex));
-            }
-            remove webhook_id;
-        }
-
-        # Delete local webhook endpoint
-        if (webhook_info) {
-            DataProvider::DataProviderWebhook::deleteWebhook(webhook_info);
-            remove webhook_info;
-        }
+    /** @param last if @ref True, the trigger cannot be started again
+    */
+    private stopEventsIntern(bool last = False) {
+        # another thread can delete the trigger at any time, so all that is needed is read first; nothing that can fail
+        # comes before the stop, which deletes the webhook of the infrastructure also if the client is gone
+        DataProvider::WebhookTriggerState stopping = state;
+        auto client = rest;
+        string trigger_name = self.className();
+        *LoggerInterface webhook_logger = getLogger();
+        stopping.stopWebhook(sub (string id) {
+            new ShipStationWebhooks(client, webhook_logger).deleteWebhook(id);
+        }, last, webhook_logger, trigger_name);
     }
 
     #! Handle incoming webhook events from ShipStation
-    private handleWebhookEvent(hash<auto> payload) {
+    /** @param payload the body of the delivery
+        @param start the number of the start that made the webhook
+    */
+    private handleWebhookEvent(auto payload, int start) {
         string event_type = getEventType();
+        if (!state.isCurrent(start)) {
+            log(LoggerLevel::INFO, "handleWebhookEvent: dropping a delivery for %s events: the trigger was stopped",
+                event_type);
+            return;
+        }
+        if (payload.typeCode() != NT_HASH) {
+            log(LoggerLevel::ERROR, "handleWebhookEvent: dropping a delivery for %s events: it is not a JSON object",
+                event_type);
+            return;
+        }
         log(LoggerLevel::DEBUG, "handleWebhookEvent: received %s event", event_type);
 
         # ShipStation webhook payload structure:
@@ -192,61 +262,340 @@ public class ShipStationBaseEventDataProvider inherits ShipStationDataProviderBa
         # }
 
         # Verify the event type matches
-        string received_type = payload.resource_type ?? "";
-        if (received_type && received_type != getWebhookEventType()) {
-            log(LoggerLevel::DEBUG, "handleWebhookEvent: ignoring event type %s (expecting %s)",
-                received_type, getWebhookEventType());
+        auto received_type = payload.resource_type;
+        if (received_type.val() && received_type !== getWebhookEventType()) {
+            log(LoggerLevel::DEBUG, "handleWebhookEvent: ignoring another event type (expecting %s)",
+                getWebhookEventType());
             return;
         }
 
-        # Fetch full data from resource_url
-        hash<auto> event_data;
-        try {
-            event_data = fetchResourceData(payload.resource_url);
-        } catch (hash<ExceptionInfo> ex) {
-            log(LoggerLevel::ERROR, "handleWebhookEvent: error fetching resource data: %s",
-                http_get_masked_exception_string(ex));
+        *string path = getResourcePath(payload.resource_url);
+        if (!path) {
+            log(LoggerLevel::ERROR, "handleWebhookEvent: dropping a delivery for %s events: its \"resource_url\" is "
+                "not a list of %s of the ShipStation API", event_type, getResourceName());
             return;
         }
 
-        # Transform to standard format
-        hash<auto!> transformed = {
-            "event": event_type,
-            "resource_url": payload.resource_url,
-            "resource_type": payload.resource_type,
-        };
+        # all pages are read before the first event: if a page cannot be read for a moment, there is no event, and
+        # ShipStation can send the whole delivery again
+        string resource = getResourceName();
+        *list<auto> records = readRecords(path, start);
+        if (!exists records) {
+            return;
+        }
 
-        # Add event-specific fields
-        transformed += getEventSpecificFields(event_data);
-
-        notifyObservers(event_type, transformed);
+        # one event for each order or shipment
+        int other_store = 0;
+        int processed = 0;
+        int failed = 0;
+        # the first errors of events that could not be processed, and the orders or shipments that they are for
+        list<hash<ExceptionInfo>> errors();
+        list<string> failed_ids();
+        foreach hash<auto> record in (records) {
+            if (!state.isCurrent(start)) {
+                log(LoggerLevel::WARN, "handleWebhookEvent: the trigger was stopped during a delivery; the last %d of "
+                    "the %d %s have no %s event", records.size() - $#, records.size(), resource, event_type);
+                break;
+            }
+            if (!isEventStore(record)) {
+                ++other_store;
+                continue;
+            }
+            try {
+                notifyObservers(event_type, {
+                    "event": event_type,
+                    "resource_url": payload.resource_url,
+                    "resource_type": getWebhookEventType(),
+                } + getEventSpecificFields(record));
+                ++processed;
+            } catch (hash<ExceptionInfo> ex) {
+                # no other event after an observer whose thread or Program is stopped
+                if (ex.err != "OBSERVER-NOTIFICATION-ERROR"
+                    || (ex.arg.typeCode() == NT_LIST
+                        && (select ex.arg, $1.err == "THREAD-CANCELLED" || $1.err == "PROGRAM-INTERRUPTED"))) {
+                    rethrow;
+                }
+                # an event that cannot be processed does not stop the others
+                if (++failed <= MaxErrors) {
+                    push errors, ex;
+                    push failed_ids, getRecordId(record);
+                }
+            }
+        }
+        if (other_store) {
+            log(LoggerLevel::ERROR, "handleWebhookEvent: dropping %d of the %d %s of a delivery for %s events: they "
+                "are not of the store of the trigger", other_store, records.size(), resource, event_type);
+        }
+        if (failed && processed) {
+            # the error of the first observer
+            auto error = errors[0].arg.typeCode() == NT_LIST && errors[0].arg ? errors[0].arg[0] : errors[0];
+            # an error would make ShipStation send the delivery again, with the events that were processed
+            log(LoggerLevel::ERROR, "handleWebhookEvent: %d of the %d %s of a delivery had a %s event that could not "
+                "be processed; they are not sent again: %s %s%s; the first error: %s", failed, records.size(), resource,
+                event_type, getIdKey(), failed_ids.join(", "),
+                failed > MaxErrors ? sprintf(" and %d more", failed - MaxErrors) : "",
+                log_get_masked_exception_code(error));
+        } else if (failed) {
+            throw "OBSERVER-NOTIFICATION-ERROR", sprintf("%d of the %d %s of a delivery had an event that could not be "
+                "processed; the first error: %s", failed, records.size(), resource, errors[0].desc), errors;
+        }
     }
 
-    #! Fetches the full resource data from the resource_url
-    private hash<auto> fetchResourceData(string resource_url) {
-        # The resource_url is a full URL to the ShipStation API
-        # We can use our REST client to fetch it since it has the auth credentials
-        # But we need to extract the path from the URL
+    #! Reads all orders or shipments of a delivery
+    /** @param path the path and the query, from getResourcePath()
+        @param start the number of the start of the trigger when the delivery came
 
-        # Parse the URL to get the path
-        hash<auto> url_info = parse_url(resource_url);
-        string path = url_info.path ?? "";
-        if (url_info.query) {
-            path += "?" + url_info.query;
+        @return the orders or shipments, each one once, or @ref nothing if the trigger was stopped meanwhile; what is
+        missing is in the log
+
+        @throw SHIPSTATION-WEBHOOK-ERROR a page could not be read, but can be there later
+    */
+    private *list<auto> readRecords(string path, int start) {
+        string event_type = getEventType();
+        string resource = getResourceName();
+        string id_key = getIdKey();
+        # with the entries that are ignored
+        int count = 0;
+        # the number that ShipStation has for the list
+        int total = 0;
+        # the entries whose dates cannot be read on this host
+        int unread = 0;
+        # the entries with a text that is no date
+        int invalid = 0;
+        list<auto> records();
+        # a list that changes while it is read can have an order or shipment twice
+        hash<string, bool> seen();
+        for (int page = 1;; ++page) {
+            hash<auto> reply;
+            try {
+                reply = fetchPage(path, page);
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err == "THREAD-CANCELLED" || ex.err == "PROGRAM-INTERRUPTED") {
+                    rethrow;
+                }
+                bool temporary = DataProvider::WebhookDelivery::isTemporaryError(ex);
+                log(LoggerLevel::ERROR, "readRecords: error fetching page %d of the %s of a delivery: %s; the %s %s "
+                    "have no %s event", page, resource, getFetchError(ex), resource,
+                    temporary ? "of the delivery" : "from this page on", event_type);
+                if (temporary) {
+                    throw "SHIPSTATION-WEBHOOK-ERROR", sprintf("the %s of a delivery could not be read from the "
+                        "ShipStation API", resource);
+                }
+                break;
+            }
+            if (!state.isCurrent(start)) {
+                log(LoggerLevel::WARN, "readRecords: the trigger was stopped while the %s of a delivery were read; "
+                    "they have no %s event", resource, event_type);
+                return;
+            }
+            *list<auto> page_records = reply{resource};
+            int size = page_records.size();
+            if (reply.total.typeCode() == NT_INT) {
+                total = max(total, reply.total);
+            }
+            foreach auto record in (page_records) {
+                if (record.typeCode() != NT_HASH) {
+                    ++count;
+                    log(LoggerLevel::ERROR, "readRecords: page %d of the %s of a delivery has an entry of type %y, "
+                        "which is ignored", page, resource, record.type());
+                    continue;
+                }
+                auto id = record{id_key};
+                if (id.typeCode() == NT_INT || id.typeCode() == NT_STRING) {
+                    if (seen{id}) {
+                        continue;
+                    }
+                    seen{id} = True;
+                }
+                ++count;
+                try {
+                    # one by one, as a date that cannot be read is no reason to drop the others
+                    records += ShipStationDateType::convertReply(record);
+                } catch (hash<ExceptionInfo> ex) {
+                    if (ex.err == "THREAD-CANCELLED" || ex.err == "PROGRAM-INTERRUPTED") {
+                        rethrow;
+                    }
+                    if (ex.err != "TYPE-VALUE-ERROR") {
+                        # such as TZINFO-ERROR, if the host has no data for ShipStation's time zone
+                        if (++unread == 1) {
+                            log(LoggerLevel::ERROR, "readRecords: the dates of the %s of a delivery cannot be read on "
+                                "this host: %s; the %s with such dates have no %s event", resource,
+                                log_get_masked_exception_summary(ex), resource, event_type);
+                        }
+                        continue;
+                    }
+                    if (++invalid > MaxErrors) {
+                        continue;
+                    }
+                    # the error starts with the name of the field, which is one of those known here
+                    log(LoggerLevel::ERROR, "readRecords: page %d of the %s of a delivery has an entry (%s %s) whose "
+                        "field %s is no date; it has no %s event", page, resource, id_key,
+                        getRecordId(record),
+                        (log_get_masked_exception_desc(ex) =~ x/^field "(\w+)"/)[0] ?? "?", event_type);
+                }
+            }
+
+            # without the number of pages, a full page can have another one after it
+            if (!size || (reply.pages.typeCode() == NT_INT ? page >= reply.pages : size < PageSize)) {
+                if (total > count) {
+                    log(LoggerLevel::ERROR, "readRecords: ShipStation gave only %d of the %d %s of a delivery; the "
+                        "others have no %s event", count, total, resource, event_type);
+                } else if (!count) {
+                    log(LoggerLevel::WARN, "readRecords: dropping a delivery for %s events: ShipStation has no %s for "
+                        "it", event_type, resource);
+                }
+                break;
+            }
+            if (page == MaxPages || records.size() >= MaxRecords) {
+                # without the number of pages, the limit can be the end of the list
+                if (reply.pages.typeCode() != NT_INT && total && count >= total) {
+                    break;
+                }
+                log(LoggerLevel::ERROR, "readRecords: a delivery has more than %d pages or %d %s; those after page %d "
+                    "have no %s event", MaxPages, MaxRecords, resource, page, event_type);
+                break;
+            }
         }
-
-        log(LoggerLevel::DEBUG, "fetchResourceData: fetching %s", path);
-        hash<auto> response = doGet(path);
-
-        # ShipStation returns different structures depending on the endpoint
-        # For orders, it might be a single order or a list
-        if (response.orders && response.orders.typeCode() == NT_LIST && elements response.orders > 0) {
-            return response.orders[0];
-        } else if (response.shipments && response.shipments.typeCode() == NT_LIST && elements response.shipments > 0) {
-            return response.shipments[0];
+        if (invalid > MaxErrors) {
+            log(LoggerLevel::ERROR, "readRecords: %d of the %s of a delivery have a field that is no date; only the "
+                "first %d are named here; they have no %s event", invalid, resource, MaxErrors, event_type);
         }
+        if (records.size() > MaxRecords) {
+            log(LoggerLevel::ERROR, "readRecords: a delivery has %d %s; those after the first %d have no %s event",
+                records.size(), resource, MaxRecords, event_type);
+            splice records, MaxRecords;
+        }
+        return records;
+    }
 
-        return response;
+    #! Returns the error of a request for a page without anything of the delivery or of the answer
+    private string getFetchError(hash<ExceptionInfo> ex) {
+        return ex.err == "SHIPSTATION-WEBHOOK-ERROR" ? log_get_masked_exception_desc(ex)
+            : log_get_masked_exception_code(ex);
+    }
+
+    #! Returns @ref True if an order or shipment can be of the store of the trigger
+    /** The store in the address of a delivery can be any store of the account.  ShipStation does not say when a record
+        has no store, so such a record is used.
+    */
+    private bool isEventStore(hash<auto> record) {
+        auto event_store = record.advancedOptions.storeId ?? record.storeId;
+        return !store_id || !exists event_store || event_store == store_id;
+    }
+
+    #! Returns the name of the ID of an order or shipment
+    private string getIdKey() {
+        return getResourceName() == "orders" ? "orderId" : "shipmentId";
+    }
+
+    #! Returns the ID of an order or shipment for the log
+    /** A text there can be anything, so only a number is used
+    */
+    private string getRecordId(hash<auto> record) {
+        auto id = record{getIdKey()};
+        return id.typeCode() == NT_INT ? id.toString() : "unknown";
+    }
+
+    #! Returns the name of the list in the API that has the data of the events: \c "orders" or \c "shipments"
+    private string getResourceName() {
+        return getWebhookEventType() =~ /SHIP/ ? "shipments" : "orders";
+    }
+
+    #! Returns the path and the query of the resource of a delivery
+    /** @param resource_url the \c resource_url of the delivery, which can come from anybody who knows the address of
+        the webhook
+
+        @return the path with the query, or @ref nothing if it is not a list of the trigger's resource on a server of
+        ShipStation's API or on the server of the connection
+    */
+    private *string getResourcePath(auto resource_url) {
+        if (resource_url.typeCode() != NT_STRING) {
+            return;
+        }
+        string resource = "/" + getResourceName();
+        *string query;
+        int pos = resource_url.find("?");
+        string address = pos == -1 ? resource_url : resource_url.substr(0, pos);
+        if (pos != -1) {
+            query = resource_url.substr(pos);
+            if (!regex(query, QueryRegex)) {
+                return;
+            }
+            try {
+                # the names of the parameters are decoded later
+                if (!decode_url(query).val()) {
+                    return;
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err == "THREAD-CANCELLED" || ex.err == "PROGRAM-INTERRUPTED") {
+                    rethrow;
+                }
+                return;
+            }
+        }
+        if (address.size() <= resource.size() || address.substr(-resource.size()) != resource) {
+            return;
+        }
+        string origin = address.substr(0, address.size() - resource.size());
+        if (!regex(origin, ApiOriginRegex) && origin != regex_subst(rest.getUrl(), "/+\\z", "")) {
+            return;
+        }
+        return resource + query;
+    }
+
+    #! Returns the path and the query of one page of the resource
+    /** @param path the path and the query, from getResourcePath(); a page and a page size there are replaced
+        @param page the number of the page, from 1
+    */
+    private string getPagePath(string path, int page) {
+        int pos = path.find("?");
+        list<string> params = pos == -1 ? new list<string>() : path.substr(pos + 1).split("&");
+        params = select params, $1.val() && decode_url($1.split("=")[0]).lwr() !~ /^page(size)?$/;
+        push params, sprintf("page=%d", page);
+        push params, sprintf("pageSize=%d", PageSize);
+        return (pos == -1 ? path : path.substr(0, pos)) + "?" + (foldl $1 + "&" + $2, params);
+    }
+
+    #! Returns one page of the orders or shipments of a delivery
+    /** @param path the path and the query, from getResourcePath()
+        @param page the number of the page, from 1
+
+        @return the answer, with the list of orders or shipments
+
+        @throw SHIPSTATION-WEBHOOK-ERROR the server of the connection sent the request on to another address, or gave an
+        error (the argument has the \c status_code then), another page or no list
+    */
+    private hash<auto> fetchPage(string path, int page) {
+        log(LoggerLevel::DEBUG, "fetchPage: fetching page %d of the %s of a delivery", page, getResourceName());
+        hash<auto> response = rest.restDoRequestWithOptions("GET", getPagePath(path, page), NOTHING, NOTHING, {
+            # no other place can give the data of an event: the client does not follow a redirect
+            "redirect_passthru": True,
+            # the client would raise an error that is in the body of the answer, without the status
+            "error_passthru": True,
+            "allow_any_response": True,
+        });
+        int status = response.status_code;
+        if (status >= 300 && status < 400) {
+            # without the address
+            throw "SHIPSTATION-WEBHOOK-ERROR", "the request was redirected; redirects are not followed here";
+        }
+        if (status >= 400) {
+            throw "SHIPSTATION-WEBHOOK-ERROR", sprintf("the answer has the HTTP status %d", status),
+                {"status_code": status};
+        }
+        # the dates are texts here
+        auto reply = response.body;
+        if (reply.typeCode() != NT_HASH) {
+            throw "SHIPSTATION-WEBHOOK-ERROR", sprintf("the answer is not a JSON object (type %y)", reply.type());
+        }
+        if (reply{getResourceName()}.typeCode() != NT_LIST && (exists reply{getResourceName()} || reply.total !== 0)) {
+            throw "SHIPSTATION-WEBHOOK-ERROR", sprintf("the answer has no list of %s", getResourceName());
+        }
+        if (reply.page.typeCode() == NT_INT && reply.page != page && reply{getResourceName()}) {
+            throw "SHIPSTATION-WEBHOOK-ERROR", sprintf("page %d was asked for, but the answer is page %d", page,
+                reply.page);
+        }
+        return reply;
     }
 
     #! Returns event-specific fields from the fetched data
@@ -428,6 +777,75 @@ public class ShipStationBaseEventDataProvider inherits ShipStationDataProviderBa
                 "units": "inches",
             },
         };
+    }
+}
+
+#! Registers and deletes the webhook of a trigger at ShipStation
+/** This is not done by the trigger itself, as the trigger can be deleted while its start still registers the webhook
+*/
+class ShipStationWebhooks inherits Logger::LoggerWrapper {
+    private:internal {
+        #! The REST client
+        ShipStationRestClient::ShipStationRestClientIo rest;
+    }
+
+    #! Creates the object
+    /** @param rest the REST client
+        @param logger the logger of the trigger
+    */
+    constructor(ShipStationRestClient::ShipStationRestClientIo rest, *LoggerInterface logger) {
+        self.rest = rest;
+        # not with setLogger(): this object is made for its trigger, also if a sandbox calls the trigger, and
+        # setLogger() allows no logger of the host then
+        self.logger = logger;
+    }
+
+    #! Registers a webhook with ShipStation
+    /** @param body the body of the request
+
+        @return the ID of the webhook
+    */
+    string registerWebhook(hash<auto> body) {
+        string id = DataProvider::WebhookDelivery::getRegistrationId(
+            checkResponse(rest.restPost("/webhooks/subscribe", body)));
+        log(LoggerLevel::INFO, "ShipStationBaseEventDataProvider: registered webhook %y (ID: %s) for %s",
+            DataProviderWebhook::getMaskedUrl(body.target_url), id, body.event);
+        return id;
+    }
+
+    #! Deletes a webhook; an error is only logged
+    /** @param id the ID of the webhook
+    */
+    deleteWebhook(string id) {
+        try {
+            checkResponse(rest.restDel("/webhooks/" + encode_url(id, True), NOTHING));
+            log(LoggerLevel::INFO, "ShipStationBaseEventDataProvider: deleted ShipStation webhook %s", id);
+        } catch (hash<ExceptionInfo> ex) {
+            log(LoggerLevel::ERROR, "ShipStationBaseEventDataProvider: error deleting ShipStation webhook %s: %s",
+                id, http_get_masked_exception_string(ex));
+        }
+    }
+
+    #! Returns the body of an answer, and raises an exception if the answer is an error, which a client can return, too
+    private static auto checkResponse(hash<auto> response) {
+        auto body = response.body;
+        if (response.status_code >= 300) {
+            *string message;
+            if (body.typeCode() == NT_HASH) {
+                foreach string key in (("Message", "message", "ExceptionMessage")) {
+                    if (body{key}.typeCode() == NT_STRING && body{key}.val()) {
+                        message = body{key};
+                        break;
+                    }
+                }
+            }
+            throw "SHIPSTATION-API-ERROR",
+                message ?? sprintf("ShipStation API error (HTTP %d)", response.status_code), {
+                    "status_code": response.status_code,
+                    "body": body,
+                };
+        }
+        return body;
     }
 }
 

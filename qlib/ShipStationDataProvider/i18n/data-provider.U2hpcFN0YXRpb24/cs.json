@@ -4208,8 +4208,8 @@
           "message": "Spustit při vytvoření nebo aktualizaci objednávky"
         },
         "app.U2hpcFN0YXRpb24.action.b3JkZXItbm90aWZ5.desc": {
-          "source": "Fires when a new order is created or an existing order is updated in ShipStation. Provides order details without line item information.",
-          "message": "Spustí se při vytvoření nové objednávky nebo aktualizaci stávající objednávky v aplikaci ShipStation. Poskytuje podrobnosti o objednávce bez informací o jednotlivých položkách."
+          "source": "Fires when a new order is created or an existing order is updated in ShipStation. Provides order details without line item information. The service does not sign its deliveries; the address that receives them is random and new at each start.",
+          "message": "Spustí se při vytvoření nové objednávky nebo aktualizaci stávající objednávky v aplikaci ShipStation. Poskytuje podrobnosti o objednávce bez informací o jednotlivých položkách. Služba svá doručení nepodepisuje; adresa, která je přijímá, je náhodná a při každém spuštění nová."
         },
         "app.U2hpcFN0YXRpb24.action.b3JkZXItbm90aWZ5.option.c3RvcmVfaWQ.display_name": {
           "source": "Store",
@@ -4232,8 +4232,8 @@
           "message": "Spustit při vytvoření nebo aktualizaci objednávky (včetně položek)"
         },
         "app.U2hpcFN0YXRpb24.action.aXRlbS1vcmRlci1ub3RpZnk.desc": {
-          "source": "Fires when a new order is created or an existing order is updated in ShipStation. Provides full order details including all line items.",
-          "message": "Spustí se při vytvoření nové objednávky nebo aktualizaci stávající objednávky v aplikaci ShipStation. Poskytuje úplné podrobnosti o objednávce včetně všech položek."
+          "source": "Fires when a new order is created or an existing order is updated in ShipStation. Provides full order details including all line items. The service does not sign its deliveries; the address that receives them is random and new at each start.",
+          "message": "Spustí se při vytvoření nové objednávky nebo aktualizaci stávající objednávky v aplikaci ShipStation. Poskytuje úplné podrobnosti o objednávce včetně všech položek. Služba svá doručení nepodepisuje; adresa, která je přijímá, je náhodná a při každém spuštění nová."
         },
         "app.U2hpcFN0YXRpb24.action.aXRlbS1vcmRlci1ub3RpZnk.option.c3RvcmVfaWQ.display_name": {
           "source": "Store",
@@ -4256,8 +4256,8 @@
           "message": "Spustit při vytvoření přepravního štítku"
         },
         "app.U2hpcFN0YXRpb24.action.c2hpcC1ub3RpZnk.desc": {
-          "source": "Fires when a shipping label is generated for an order. Provides shipment details including tracking number, carrier, and shipping address.",
-          "message": "Spustí se při vygenerování přepravního štítku pro objednávku. Poskytuje podrobnosti o zásilce včetně sledovacího čísla, dopravce a doručovací adresy."
+          "source": "Fires when a shipping label is generated for an order. Provides shipment details including tracking number, carrier, and shipping address. The service does not sign its deliveries; the address that receives them is random and new at each start.",
+          "message": "Spustí se při vygenerování přepravního štítku pro objednávku. Poskytuje podrobnosti o zásilce včetně sledovacího čísla, dopravce a doručovací adresy. Služba svá doručení nepodepisuje; adresa, která je přijímá, je náhodná a při každém spuštění nová."
         },
         "app.U2hpcFN0YXRpb24.action.c2hpcC1ub3RpZnk.option.c3RvcmVfaWQ.display_name": {
           "source": "Store",
@@ -4280,8 +4280,8 @@
           "message": "Spustit při vytvoření přepravního štítku (včetně položek)"
         },
         "app.U2hpcFN0YXRpb24.action.aXRlbS1zaGlwLW5vdGlmeQ.desc": {
-          "source": "Fires when a shipping label is generated for an order. Provides full shipment details including tracking number, carrier, shipping address, and all items in the shipment.",
-          "message": "Spustí se při vygenerování přepravního štítku pro objednávku. Poskytuje úplné podrobnosti o zásilce včetně sledovacího čísla, dopravce, doručovací adresy a všech položek v zásilce."
+          "source": "Fires when a shipping label is generated for an order. Provides full shipment details including tracking number, carrier, shipping address, and all items in the shipment. The service does not sign its deliveries; the address that receives them is random and new at each start.",
+          "message": "Spustí se při vygenerování přepravního štítku pro objednávku. Poskytuje úplné podrobnosti o zásilce včetně sledovacího čísla, dopravce, doručovací adresy a všech položek v zásilce. Služba svá doručení nepodepisuje; adresa, která je přijímá, je náhodná a při každém spuštění nová."
         },
         "app.U2hpcFN0YXRpb24.action.aXRlbS1zaGlwLW5vdGlmeQ.option.c3RvcmVfaWQ.display_name": {
           "source": "Store",

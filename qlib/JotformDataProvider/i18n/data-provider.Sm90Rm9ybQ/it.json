@@ -612,8 +612,8 @@
           "message": "Attiva quando un modulo riceve un nuovo invio"
         },
         "app.Sm90Rm9ybQ.action.bmV3LXN1Ym1pc3Npb24.desc": {
-          "source": "Fires when a new submission is received on a form via the JotForm UI.\n\n**Note:** This trigger only works for submissions made through the form UI, not for API-created submissions. This is a JotForm platform limitation.",
-          "message": "Si attiva quando viene ricevuto un nuovo invio su un modulo tramite l'interfaccia utente di JotForm.\n\n**Nota:** questo trigger funziona solo per gli invii effettuati tramite l'interfaccia utente del modulo, non per gli invii creati tramite API. Si tratta di una limitazione della piattaforma JotForm."
+          "source": "Fires when a new submission is received on a form via the JotForm UI.\n\n**Note:** This trigger only works for submissions made through the form UI, not for API-created submissions. This is a JotForm platform limitation. The service does not sign its deliveries; the address that receives them is random and new at each start.",
+          "message": "Si attiva quando viene ricevuto un nuovo invio su un modulo tramite l'interfaccia utente di JotForm.\n\n**Nota:** questo trigger funziona solo per gli invii effettuati tramite l'interfaccia utente del modulo, non per gli invii creati tramite API. Si tratta di una limitazione della piattaforma JotForm. Il servizio non firma le proprie consegne; l'indirizzo che le riceve è casuale e nuovo a ogni avvio."
         },
         "app.Sm90Rm9ybQ.action.bmV3LXN1Ym1pc3Npb24.option.Zm9ybUlE.display_name": {
           "source": "Form",
@@ -636,8 +636,8 @@
           "message": "Attiva quando viene ricevuto un pagamento"
         },
         "app.Sm90Rm9ybQ.action.bmV3LXBheW1lbnQ.desc": {
-          "source": "Fires when a payment is completed on a form with payment integration.\n\n**Note:** This trigger only works for payments made through the form UI.",
-          "message": "Si attiva quando viene completato un pagamento su un modulo con integrazione di pagamento.\n\n**Nota:** questo trigger funziona solo per i pagamenti effettuati tramite l'interfaccia utente del modulo."
+          "source": "Fires when a form with payment integration is submitted with a payment.\n\n**Note:** This trigger only works for payments made through the form UI. The service does not sign its deliveries; the address that receives them is random and new at each start.",
+          "message": "Si attiva quando un modulo con integrazione di pagamento viene inviato con un pagamento.\n\n**Nota:** questo trigger funziona solo per i pagamenti effettuati tramite l'interfaccia utente del modulo. Il servizio non firma le proprie consegne; l'indirizzo che le riceve è casuale e nuovo a ogni avvio."
         },
         "app.Sm90Rm9ybQ.action.bmV3LXBheW1lbnQ.option.Zm9ybUlE.display_name": {
           "source": "Form",

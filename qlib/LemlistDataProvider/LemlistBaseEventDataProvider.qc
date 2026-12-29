@@ -30,6 +30,9 @@ public namespace LemlistDataProvider {
 
     Lemlist webhooks deliver events via HTTP POST to a registered URL.
     The webhook payload contains the event type and lead/campaign metadata.
+
+    Lemlist does not sign its deliveries, but sends the secret that a webhook was registered with back in the body of
+    each one.  Each webhook gets a new secret; a delivery without it is dropped, and the event does not have it.
 */
 public class LemlistBaseEventDataProvider inherits LemlistDataProviderBase, DataProvider::DelayedObservable {
     public {
@@ -48,11 +51,8 @@ public class LemlistBaseEventDataProvider inherits LemlistDataProviderBase, Data
         #! Optional campaign ID to filter events
         *string campaignId;
 
-        #! Webhook info returned from DataProviderWebhook::createWebhook()
-        *hash<auto> webhook_info;
-
-        #! Lemlist webhook ID (returned when subscribing)
-        *string webhook_id;
+        #! The webhook, and if the trigger is started
+        DataProvider::WebhookTriggerState state();
     }
 
     #! Creates the object with a REST client
@@ -76,7 +76,8 @@ public class LemlistBaseEventDataProvider inherits LemlistDataProviderBase, Data
 
     #! Stops observing and deletes the object
     destructor() {
-        stopEventsIntern();
+        # it cannot be started again while the webhook is deleted
+        stopEventsIntern(True);
     }
 
     #! Returns the event type that this provider handles
@@ -93,46 +94,25 @@ public class LemlistBaseEventDataProvider inherits LemlistDataProviderBase, Data
 
     #! Called when all observers have been added to the object
     observersReady() {
-        # Create local webhook endpoint
-        webhook_info = DataProvider::DataProviderWebhook::createWebhook({
-            "method": "POST",
-            "callback": \handleWebhookEvent(),
-        });
-
-        # Register webhook with Lemlist
-        try {
-            hash<auto> body = {
-                "targetUrl": webhook_info.url,
-                "type": getWebhookEventType(),
-            };
-
-            string path = "/hooks";
-            # Optionally filter by campaign: the API's description has the campaign as a query parameter, and its
-            # examples have it in the body
-            if (campaignId) {
-                body.campaignId = campaignId;
-                path += "?" + buildQueryString({"campaignId": campaignId});
-            }
-
-            hash<auto> response = doPost(path, body);
-
-            # Lemlist returns the webhook ID
-            webhook_id = response._id ?? response.id;
-            if (!webhook_id) {
-                log(LoggerLevel::WARN, "LemlistBaseEventDataProvider: webhook registered but no ID returned "
-                    "(response keys: %y) — webhook cannot be cleaned up on stop", keys response);
-            }
-
-            log(LoggerLevel::INFO, "LemlistBaseEventDataProvider: registered webhook %y (ID: %s) for %s events",
-                DataProviderWebhook::getMaskedUrl(webhook_info.url), webhook_id, getEventType());
-        } catch (hash<ExceptionInfo> ex) {
-            # Clean up local webhook on failure
-            if (webhook_info) {
-                DataProvider::DataProviderWebhook::deleteWebhook(webhook_info);
-                remove webhook_info;
-            }
-            rethrow;
+        # the trigger can be deleted during its start, which stops it; its members are gone then
+        DataProvider::WebhookTriggerState started = state;
+        LemlistWebhooks webhooks(rest, getLogger());
+        string path = "/hooks";
+        # Optionally filter by campaign: the API's description has the campaign as a query parameter, and its
+        # examples have it in the body
+        hash<auto> campaign = {};
+        if (campaignId) {
+            campaign.campaignId = campaignId;
+            path += "?" + buildQueryString({"campaignId": campaignId});
         }
+        string event_type = getWebhookEventType();
+        string secret = DataProvider::WebhookDelivery::makeSecret();
+        started.startWebhook({"method": "POST"}, sub (auto payload) { handleWebhookEvent(payload, secret); },
+            DataProvider::WebhookDelivery::getClientCredentials(rest) + secret,
+            string sub (string url) {
+                return webhooks.registerWebhook(path,
+                    {"targetUrl": url, "type": event_type, "secret": secret} + campaign);
+            }, \webhooks.deleteWebhook(), getLogger(), self.className());
     }
 
     #! Called to stop generating events
@@ -193,35 +173,36 @@ public class LemlistBaseEventDataProvider inherits LemlistDataProviderBase, Data
     }
 
     #! Stops the webhook and cleans up
-    private stopEventsIntern() {
-        # Delete webhook from Lemlist first
-        if (webhook_id) {
-            try {
-                doDelete(sprintf("/hooks/%s", encode_url(webhook_id, True)));
-                log(LoggerLevel::INFO, "LemlistBaseEventDataProvider: deleted Lemlist webhook %s", webhook_id);
-            } catch (hash<ExceptionInfo> ex) {
-                log(LoggerLevel::ERROR, "LemlistBaseEventDataProvider: error deleting Lemlist webhook: %s",
-                    http_get_masked_exception_string(ex));
-            }
-            remove webhook_id;
-        }
-
-        # Delete local webhook endpoint
-        if (webhook_info) {
-            DataProvider::DataProviderWebhook::deleteWebhook(webhook_info);
-            remove webhook_info;
-        }
+    /** @param last if @ref True, the trigger cannot be started again
+    */
+    private stopEventsIntern(bool last = False) {
+        # another thread can delete the trigger at any time, so all that is needed is read first; nothing that can fail
+        # comes before the stop, which deletes the webhook of the infrastructure also if the client is gone
+        DataProvider::WebhookTriggerState stopping = state;
+        auto client = rest;
+        string trigger_name = self.className();
+        *LoggerInterface webhook_logger = getLogger();
+        stopping.stopWebhook(sub (string id) {
+            new LemlistWebhooks(client, webhook_logger).deleteWebhook(id);
+        }, last, webhook_logger, trigger_name);
     }
 
     #! Handle incoming webhook events from Lemlist
-    private handleWebhookEvent(hash<auto> payload) {
+    private final handleWebhookEvent(auto payload, string secret) {
         string event_type = getEventType();
+        if (payload.typeCode() != NT_HASH
+            || !DataProvider::WebhookDelivery::isSecret(payload.secret, secret)) {
+            log(LoggerLevel::ERROR, "%s: dropping a delivery for %s: it does not have the secret of the current "
+                "webhook",
+                self.className(), event_type);
+            return;
+        }
         log(LoggerLevel::DEBUG, "handleWebhookEvent: received %s event", event_type);
 
         # Verify the event type matches
-        string received_type = payload.type ?? "";
-        if (!received_type || received_type != getWebhookEventType()) {
-            log(LoggerLevel::DEBUG, "handleWebhookEvent: ignoring event type %s (expecting %s)",
+        auto received_type = payload.type;
+        if (received_type !== getWebhookEventType()) {
+            log(LoggerLevel::DEBUG, "handleWebhookEvent: ignoring event type %y (expecting %s)",
                 received_type, getWebhookEventType());
             return;
         }
@@ -244,6 +225,61 @@ public class LemlistBaseEventDataProvider inherits LemlistDataProviderBase, Data
         };
 
         notifyObservers(event_type, event_data);
+    }
+}
+
+#! Registers and deletes the webhook of a trigger at Lemlist
+/** This is not done by the trigger itself, as the trigger can be deleted while its start still registers the webhook
+*/
+class LemlistWebhooks inherits LemlistDataProviderBase {
+    #! Creates the object
+    /** @param rest the REST client
+        @param logger the logger of the trigger
+    */
+    constructor(LemlistRestClient::LemlistRestClientIo rest, *LoggerInterface logger)
+            : LemlistDataProviderBase(rest) {
+        # not with setLogger(): this object is made for its trigger, also if a sandbox calls the trigger, and
+        # setLogger() allows no logger of the host then
+        self.logger = logger;
+    }
+
+    #! Returns the name of the object
+    string getName() {
+        return "webhooks";
+    }
+
+    #! Returns static provider information
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return <DataProviderInfo>{
+            "name": getName(),
+            "desc": "The webhooks of the Lemlist triggers",
+        };
+    }
+
+    #! Registers a webhook with Lemlist
+    /** @param path the path with the campaign, if there is one
+        @param body the body of the request
+
+        @return the ID of the webhook
+    */
+    string registerWebhook(string path, hash<auto> body) {
+        string id = DataProvider::WebhookDelivery::getRegistrationId(doPost(path, body), ("_id", "id"));
+        log(LoggerLevel::INFO, "LemlistBaseEventDataProvider: registered webhook %y (ID: %s) for %s events",
+            DataProviderWebhook::getMaskedUrl(body.targetUrl), id, body.type);
+        return id;
+    }
+
+    #! Deletes a webhook; an error is only logged
+    /** @param id the ID of the webhook
+    */
+    deleteWebhook(string id) {
+        try {
+            doDelete(sprintf("/hooks/%s", encode_url(id, True)));
+            log(LoggerLevel::INFO, "LemlistBaseEventDataProvider: deleted Lemlist webhook %s", id);
+        } catch (hash<ExceptionInfo> ex) {
+            log(LoggerLevel::ERROR, "LemlistBaseEventDataProvider: error deleting Lemlist webhook %s: %s", id,
+                http_get_masked_exception_string(ex));
+        }
     }
 }
 

@@ -2622,6 +2622,26 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       and
       @ref DataProvider::AbstractDataProviderType::needsImmutableTypeBuild() "AbstractDataProviderType::needsImmutableTypeBuild()"
       for modules that build types from a schema that every %Program shares
+    - added @ref DataProvider::WebhookTriggerState::startWebhook() "WebhookTriggerState::startWebhook()" and
+      @ref DataProvider::WebhookTriggerState::stopWebhook() "WebhookTriggerState::stopWebhook()", which do all the
+      steps of the start and of the stop of a trigger, so that a trigger that is stopped or deleted during its start
+      leaves no webhook
+    - added @ref DataProvider::WebhookDelivery::getJsonWithSecret() "WebhookDelivery::getJsonWithSecret()" and
+      @ref DataProvider::WebhookDelivery::isSecret() "WebhookDelivery::isSecret()" for services that do not sign their
+      webhook deliveries but send a shared secret with them, and
+      @ref DataProvider::WebhookDelivery::rethrowRegistrationError() "WebhookDelivery::rethrowRegistrationError()",
+      which leaves the address and the secret of the webhook out of the error of a registration that failed and gives
+      the reason that the service has in its answer; with
+      @ref DataProvider::WebhookDelivery::getClientCredentials() "WebhookDelivery::getClientCredentials()", also the
+      login that the service can repeat
+    - added @ref DataProvider::WebhookDelivery::getRegistrationId() "WebhookDelivery::getRegistrationId()", which takes
+      the ID of a new webhook from the answer of the service whether it is a number or text
+    - added @ref DataProvider::WebhookDelivery::isTemporaryError() "WebhookDelivery::isTemporaryError()", which tells if
+      the callback of a webhook should raise an error when it cannot read the data of a delivery
+    - added the class @ref DataProvider::WebhookTriggerState "WebhookTriggerState" for triggers that can be stopped or
+      started again while their start still registers the webhook
+    - added the class @ref DataProvider::WebhookDelivery "WebhookDelivery", which checks the signature of a webhook
+      delivery over its bytes and then parses it
 
     @section dataprovider_v3_70_2 DataProvider v3.70.2
     - the error for a start date of a trigger that is no absolute date names the kind of the value instead of the value

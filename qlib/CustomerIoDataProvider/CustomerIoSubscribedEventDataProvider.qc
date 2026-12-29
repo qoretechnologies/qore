@@ -59,7 +59,7 @@ public class CustomerIoSubscribedEventDataProvider inherits CustomerIoBaseEventD
 
     #! Returns the Customer.io webhook metric name
     string getMetricName() {
-        return "subscribed";
+        return "customer_subscribed";
     }
 
     #! Returns the event data type
