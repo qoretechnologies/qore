@@ -71,6 +71,12 @@ module CommandLineValues {
     - @ref CommandLineValues::evaluate_command_line_value()
     - @ref CommandLineValues::evaluate_command_line_value_with_yaml()
 
+    The functions read every form that @ref Util::parse_to_qore_value() "parse_to_qore_value()" and
+    @ref Util::parse_to_qore_value_with_yaml() "parse_to_qore_value_with_yaml()" from the @ref utilintro "Util" module
+    read before %Util 3.15, which limits those functions to plain values.  An error while an expression is evaluated or a
+    file or URL is read is always the error of the call; before %Util 3.15,
+    @ref Util::parse_to_qore_value_with_yaml() "parse_to_qore_value_with_yaml()" could give the text itself instead.
+
     @par Example:
     @code{.py}
 %requires CommandLineValues
@@ -81,11 +87,7 @@ auto v = evaluate_command_line_value(shift ARGV);
     @section commandlinevaluesrelnotes Release Notes
 
     @subsection commandlinevalues_1_0 CommandLineValues 1.0
-    - initial release: the functions read every form that @ref Util::parse_to_qore_value() "parse_to_qore_value()" and
-      @ref Util::parse_to_qore_value_with_yaml() "parse_to_qore_value_with_yaml()" from the @ref utilintro "Util"
-      module read before %Util 3.15, which limits those functions to plain values
-    - an error while an expression is evaluated or a file or URL is read is always the error of the call; before,
-      @ref Util::parse_to_qore_value_with_yaml() "parse_to_qore_value_with_yaml()" could give the text itself instead
+    - initial release
 */
 
 #! main CommandLineValues namespace
