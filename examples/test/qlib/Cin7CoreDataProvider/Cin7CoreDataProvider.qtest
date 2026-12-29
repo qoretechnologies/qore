@@ -755,6 +755,18 @@ public class Cin7CoreDataProviderTest inherits QUnit::Test {
             watch.setCheckpointPersistence(saved.last(), saver);
             watch.look();
             assertEq((record("g2", 6), record("g3", 6)), obs.take(), i.key + ": the rest after a cancelled look");
+
+            # polling is stopped while a record is reported: the others are left for the time after the restart
+            answer(record("g1", 7), record("g2", 7), record("g3", 7));
+            obs.meanwhile = sub () { watch.stopEvents(); };
+            watch.look();
+            obs.meanwhile = NOTHING;
+            assertEq((record("g1", 7),), obs.take(), i.key + ": stopped");
+            watch = i.value.watch();
+            watch.registerObserver(obs);
+            watch.setCheckpointPersistence(saved.last(), saver);
+            watch.look();
+            assertEq((record("g2", 7), record("g3", 7)), obs.take(), i.key + ": the rest after a stop");
         }
 
         # the time is sent in UTC: the same time written in three time zones, and the time now
