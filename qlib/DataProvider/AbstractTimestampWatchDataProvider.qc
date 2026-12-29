@@ -141,6 +141,14 @@ public class AbstractTimestampWatchDataProvider inherits AbstractOrderedWatchDat
             @since DataProvider 3.62
         */
         const ScanOverlap = 5m;
+
+        #! How much older than the start of a look a record has to be for @ref isOlderThanLook()
+        /** The clocks can differ, and a service can list a record a moment after the date that it gives it.  It is less
+            than @ref ScanOverlap, so that the next look lists the record again
+
+            @since DataProvider 3.62
+        */
+        const LookMargin = 1m;
     }
 
     private {
@@ -714,6 +722,24 @@ constructor(RestClientIo::RestClientIo rest, *hash<auto> options)
     */
     private setScanDate(date newest) {
         look_scan_date = newest;
+    }
+
+    #! Returns @ref False if the record is so new that the next look has to report it
+    /** To be called in @ref fetchRecords() by a provider that needs several requests for its list. A record can come
+        into a part of the list that was read already, and a newer one into a part that is read later. If the newer
+        one was reported, the position of the feed would be behind the other one, and it would never be reported. So
+        the provider leaves out both, and the next look lists both.
+
+        @param record the record as returned by the service
+        @param start the time before the first request
+
+        @return @ref False if the date of the record is later than \a start minus @ref LookMargin
+
+        @since DataProvider 3.62
+    */
+    private bool isOlderThanLook(hash<auto> record, date start) {
+        *date record_date = getWatchRecordTimestamp(record);
+        return !exists record_date || record_date <= start - LookMargin;
     }
 
     #! Logs an error in the feed that no exception was raised for

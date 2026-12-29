@@ -72,6 +72,9 @@ class KatanaList {
 
         #! the page that cannot be read
         *int failing_page;
+
+        #! the time that has passed for the watch
+        date passed = 0s;
     }
 
     #! Returns one page
@@ -122,6 +125,10 @@ class LookKatanaWatchPurchaseOrderDeletedDataProvider inherits
     look() {
         pollOnce();
     }
+
+    private bool isOlderThanLook(hash<auto> record, date start) {
+        return KatanaWatchPurchaseOrderDeletedDataProvider::isOlderThanLook(record, start + service.passed);
+    }
 }
 
 #! Watches deleted purchase-order rows one look at a time
@@ -141,6 +148,10 @@ class LookKatanaWatchPurchaseOrderRowDeletedDataProvider inherits
 
     look() {
         pollOnce();
+    }
+
+    private bool isOlderThanLook(hash<auto> record, date start) {
+        return KatanaWatchPurchaseOrderRowDeletedDataProvider::isOlderThanLook(record, start + service.passed);
     }
 }
 
@@ -162,6 +173,10 @@ class LookKatanaWatchPurchaseOrderRowReceivedDataProvider inherits
     look() {
         pollOnce();
     }
+
+    private bool isOlderThanLook(hash<auto> record, date start) {
+        return KatanaWatchPurchaseOrderRowReceivedDataProvider::isOlderThanLook(record, start + service.passed);
+    }
 }
 
 #! Watches deleted sales orders one look at a time
@@ -181,6 +196,10 @@ class LookKatanaWatchSalesOrderDeletedDataProvider inherits
 
     look() {
         pollOnce();
+    }
+
+    private bool isOlderThanLook(hash<auto> record, date start) {
+        return KatanaWatchSalesOrderDeletedDataProvider::isOlderThanLook(record, start + service.passed);
     }
 }
 
@@ -637,6 +656,24 @@ public class KatanaDataProviderTest inherits QUnit::Test {
             obs2.refused = NOTHING;
             restarted.look();
             assertEq((2000,), (map $1.id, obs2.records), i.key);
+
+            # an event comes after its page was read, and a moment later one that is on a later page
+            KatanaList busy();
+            object watch3 = i.value(busy);
+            WatchObserver obs3();
+            watch3.registerObserver(obs3);
+            watch3.setCheckpointPersistence(OldCheckpoint, saver);
+            date moment = now_us();
+            busy.add(10, 1, moment - 2m);
+            busy.add(12, 1, moment);
+            map busy.records[$1]{field} = busy.records[$1].updated_at, (0, 1);
+            watch3.look();
+            assertEq((10,), (map $1.id, obs3.records), i.key + ": the newer one waits for the next look");
+            busy.add(11, 1, moment - 1s);
+            busy.records[2]{field} = busy.records[2].updated_at;
+            busy.passed = 2m;
+            watch3.look();
+            assertEq((10, 11, 12), (map $1.id, obs3.records), i.key + ": none is lost");
         }
     }
 
