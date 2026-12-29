@@ -68,6 +68,12 @@ class FailingConnection inherits WebSocketConnection {
         return WebSocketConnection::gotRawMessage(msg);
     }
 
+    validateIncomingMessage(reference<auto> msg, hash<auto> headers = {}) {
+        if (msg == "invalid") {
+            throw "VALIDATION-ERROR", "invalid message";
+        }
+    }
+
     gotMessage(string msg) {
         messages.push(msg);
         switch (msg) {
@@ -371,7 +377,8 @@ class WebSocketMessageExceptionTest inherits QUnit::Test {
         addTestCase("HTTP/1.1: the client leaves without a close frame", \testLeave());
         foreach string ver in ("1.1", "2.0", "3.0") {
             foreach string how in ("interrupt", "interrupt before the message", "interrupt of an idle connection",
-                    "time limit", "memory limit", "memory limit in a hook", "memory limit in a ping") {
+                    "time limit", "memory limit", "memory limit in a hook", "memory limit in the validation",
+                    "memory limit in a ping") {
                 # the heartbeat of HTTP/1.1 is in the library, and goes on
                 if (ver == "1.1" && how == "interrupt of an idle connection") {
                     continue;
@@ -573,10 +580,10 @@ class WebSocketMessageExceptionTest inherits QUnit::Test {
         Queue msgs();
         WebSocketClient client = connect(ver, msgs);
         FailingConnection conn = handler.registered.get(HangGuard);
-        map client.send($1), ("raw", "hook", "last");
+        map client.send($1), ("raw", "hook", "invalid", "last");
         assertEq("last", msgs.get(HangGuard), "the connection goes on");
         assertEq("last", conn.messages.get(HangGuard));
-        assertTrue(conn.messages.empty(), "the two messages were dropped");
+        assertTrue(conn.messages.empty(), "the three messages were dropped");
         client.disconnect();
         assertEq(WSCC_GoingAway, conn.ended.get(HangGuard)[0]);
     }
@@ -632,6 +639,16 @@ class SandboxedConnection inherits WebSocketConnection {
             }
         }
         return WSC_Process;
+    }
+
+    validateIncomingMessage(reference<auto> msg, hash<auto> headers = {}) {
+        if (msg == \"memory limit in the validation\") {
+            started.push(True);
+            string str = \"" + Secret + "\";
+            while (True) {
+                str += str;
+            }
+        }
     }
 
     gotMessage(string msg) {
