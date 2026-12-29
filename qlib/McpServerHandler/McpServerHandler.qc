@@ -1321,7 +1321,7 @@ handler.registerUiResource("ui://weather/dashboard", "weather_dashboard",
     */
     private hash<HttpResponseInfo> rejectLegacyRequest(hash<auto> cx, hash<auto> hdr, *data b) {
         if (cx.hdr.method == "GET" || cx.hdr.method == "DELETE") {
-            return AbstractHttpRequestHandler::makeResponse(405,
+            return AbstractHttpRequestHandler::makeResponse({"Allow": "POST"}, 405,
                 sprintf("this MCP endpoint only supports POST; MCP protocol sessions and the "
                     "GET event stream were removed in %s", MCP_Version_Latest));
         }
@@ -1665,7 +1665,8 @@ handler.registerUiResource("ui://weather/dashboard", "weather_dashboard",
             if (clientAcceptsSse(hdr)) {
                 return ServerSentEventHandler::handleRequest(cx, hdr, b);
             }
-            return AbstractHttpRequestHandler::makeResponse(405, "Client does not accept SSE responses");
+            return AbstractHttpRequestHandler::makeResponse({"Allow": "GET, POST, DELETE"}, 405,
+                "Client does not accept SSE responses");
         }
 
         # A body carrying an ID and a result or error, but no method, is the client's answer to

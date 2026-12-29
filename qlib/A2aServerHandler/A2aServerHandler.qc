@@ -393,7 +393,7 @@ public class A2aServerHandler inherits JsonRpcHandler, ServerSentEventHandler, H
             return rv;
         }
 
-        return AbstractHttpRequestHandler::makeResponse(405, "Method not allowed");
+        return AbstractHttpRequestHandler::makeResponse({"Allow": "GET, POST"}, 405, "Method not allowed");
     }
 
     #! Creates a new task

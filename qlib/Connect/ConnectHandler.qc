@@ -608,8 +608,10 @@ handler.registerDatagramBidi("Sensor", "Exchange",
 
         # Only POST is valid for Connect RPC
         if (hdr.method != "POST") {
-            return makeErrorResponse(405, CONNECT_ERROR_UNIMPLEMENTED,
+            hash<HttpResponseInfo> response = makeErrorResponse(405, CONNECT_ERROR_UNIMPLEMENTED,
                 sprintf("method %y not allowed; POST required", hdr.method));
+            response.hdr.Allow = "POST";
+            return response;
         }
 
         # Extract service/method from path
