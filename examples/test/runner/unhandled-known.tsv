@@ -1,0 +1,6 @@
+# A test may intentionally print an unhandled exception. Use one tab-separated entry per expected header:
+# path from the source root (without ./), POSIX extended regular expression for the header, reason.
+# Only a header matching both the test path and the expression is ignored. Do not list a whole test directory.
+examples/test/qore/threads/thread-data-lifetime.qtest	unhandled QORE System exception thrown in TID [0-9]+ at .* at <builtin>:-1 [(]Qore builtin code[)]$	The ending thread must refuse the destructor of a deleted Program and report PROGRAM-ERROR.
+examples/test/qore/misc/signal-thread-data-release.qtest	unhandled QORE User exception thrown in TID [0-9]+ at .* in save_and_throw[(][)] .*signal-thread-data-release[.]qtest:71 [(]Qore user code[)][)]$	The cleanup routine throws CLEANUP-ERROR after saving its thread data.
+examples/test/qore/misc/signal-thread-data-release.qtest	unhandled QORE User exception thrown in TID [0-9]+ at .* in SignalThreadDataReleaseTest::<anonymous closure>[(][)] .*signal-thread-data-release[.]qtest:110 [(]Qore user code[)][)]$	The handler throws HANDLER-ERROR to check the destructor of its exception value.
