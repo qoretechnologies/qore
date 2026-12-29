@@ -247,6 +247,18 @@ public class CdsEntityWatchDataProviderBase inherits DataProvider::AbstractTimes
         stopEventsIntern();
     }
 
+    #! Returns the configuration that defines which scan this provider follows
+    /** The condition selects the column that the position refers to, and so the records that come after it.  It is only
+        included if it is not the default one: an event with the default condition keeps the identity, and with it the
+        saved position, that it had before the condition was included.
+
+        @since CdsRestDataProvider 2.11
+    */
+    private *hash<auto> getWatchStreamIdentityImpl() {
+        *hash<auto> rv = AbstractTimestampWatchDataProvider::getWatchStreamIdentityImpl();
+        return condition == CdsWatchCreated ? rv : (rv ?? {}) + {"condition": condition};
+    }
+
     #! Returns the Dataverse column this event positions a record by
     private string getTimestampField() {
         return CdsConditionTimestampField{condition};
@@ -396,6 +408,16 @@ public class CdsEntityWatchDataProviderBase inherits DataProvider::AbstractTimes
     with the table supplied at subscription time.
 */
 public class CdsEntityWatchDataProvider inherits CdsEntityWatchDataProviderBase {
+    public {
+        #! Provider info; the name of a provider is the name of its event
+        const ProviderInfo = <DataProviderInfo>{
+            "name": "entity-watch",
+            "type": "CdsEntityWatchDataProvider",
+            "supports_observable": True,
+            "constructor_options": WatchConstructorOptions,
+        };
+    }
+
     private {
         #! The event raised for each record; also the provider's name
         string event_name;
@@ -451,12 +473,7 @@ public class CdsEntityWatchDataProvider inherits CdsEntityWatchDataProviderBase 
 
     #! Returns data provider static info
     private hash<DataProviderInfo> getStaticInfoImpl() {
-        return <DataProviderInfo>{
-            "name": event_name,
-            "type": "CdsEntityWatchDataProvider",
-            "supports_observable": True,
-            "constructor_options": WatchConstructorOptions,
-        };
+        return cast<hash<DataProviderInfo>>(ProviderInfo + {"name": event_name});
     }
 }
 
@@ -538,6 +555,15 @@ public class CdsCustomEntityWatchDataProvider inherits CdsEntityWatchDataProvide
     constructor(*CdsRestClient::CdsRestClientIo rest, *hash<auto> options)
             : CdsEntityWatchDataProviderBase(rest, options) {
         logical_name = options.entityName;
+    }
+
+    #! Returns the configuration that defines which scan this provider follows, including the entity
+    /** @since CdsRestDataProvider 2.11
+    */
+    private *hash<auto> getWatchStreamIdentityImpl() {
+        return (CdsEntityWatchDataProviderBase::getWatchStreamIdentityImpl() ?? {}) + {
+            "entityName": logical_name,
+        };
     }
 
     #! Returns the data provider name
@@ -664,18 +690,22 @@ public class CdsEventsDataProvider inherits DataProvider::AbstractDataProvider {
     }
 
     #! Returns the given event provider or @ref nothing if the event is unknown
-    /** The child returned here is a <b>template</b>: it carries the event's option declarations, and
-        the values are supplied when a subscription is created.
+    /** The child carries the event's option declarations, and has the values of the options that are set on the
+        event's action if it is created to start the event (see
+        @ref DataProvider::DataProviderActionCatalog::getEventOptionValues()).  It is also created to list the
+        events, before any value is set.
     */
     private *AbstractDataProvider getChildProviderImpl(string name) {
         if (name == CdsCustomEntityWatchDataProvider::EventName) {
-            return new CdsCustomEntityWatchDataProvider(rest);
+            return DataProviderActionCatalog::createEventProvider(
+                Class::forName("CdsRestDataProvider::CdsCustomEntityWatchDataProvider"), rest);
         }
         *hash<auto> info = CdsEntityEvents{name};
         if (!info) {
             return;
         }
-        return new CdsEntityWatchDataProvider(rest, NOTHING, name, info);
+        return new CdsEntityWatchDataProvider(rest, DataProviderActionCatalog::getEventOptionValues(
+            Class::forName("CdsRestDataProvider::CdsEntityWatchDataProvider")), name, info);
     }
 
     #! Returns data provider static info

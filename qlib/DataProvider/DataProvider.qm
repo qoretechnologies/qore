@@ -2413,8 +2413,13 @@ private *AbstractDataProvider getChildProviderImpl(string name) {
       example).  They are not offered on the action, and a value for one of them in the data context is never handed to
       the event.
     - A value in the data context for an option that the event does not declare is ignored.
+    - A value is converted to the type that the event declares for its option, such as the text \c "60" to a number for
+      an option of type \c softint.  A value that this type does not accept is given to the event as it is.
     - An option without a value in the data context keeps the value of the connection, if the parent gives one, or the
       default of the provider.
+    - A parent whose events have a constructor with other arguments gets the values alone from
+      @ref DataProvider::DataProviderActionCatalog::getEventOptionValues()
+      "DataProviderActionCatalog::getEventOptionValues()".
     - The parent also creates the provider to list and to describe the events, when no value is set.  Its constructor
       must therefore accept that a required option is missing; the event raises the error when it is started.
 

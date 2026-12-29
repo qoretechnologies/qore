@@ -7653,10 +7653,50 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         if (!fields && !defaults) {
             return cast<AbstractDataProvider>(cls.newObject(client));
         }
+        return cast<AbstractDataProvider>(cls.newObject(client,
+            DataProviderActionCatalog::getEventOptionValues(cls, excluded, defaults)));
+    }
+
+    #! Returns the values that are set on the action of an event for the options that its data provider declares
+    /** For a parent data provider that cannot create the child for an event with @ref createEventProvider(), because
+        the constructor of the child takes other arguments, too.
+
+        @param cls the class of the event's data provider
+        @param excluded the names of the constructor options that are not options of the event; the same as in the call
+        to @ref getEventActionOptions()
+        @param defaults option values of the connection for options that have no value in the data context
+
+        @return the values for the constructor of the event's data provider, each one converted to the type that is
+        declared for its option; a value that this type does not accept is given as it is; the value of an excluded
+        option in the data context is not among them
+
+        @see @ref dataprovider_event_action_options
+
+        @since %DataProvider 3.67
+    */
+    static *hash<auto> getEventOptionValues(Class cls, softlist<string> excluded = (), *hash<auto> defaults) {
+        hash<auto> fields = DataProviderActionCatalog::getEventOptionFields(cls, excluded);
         *hash<auto> ctx = DataProviderDataContextHelper::getHash(){keys fields};
         # merged into a new hash: the defaults can have a value type that does not accept the values of the action
-        return cast<AbstractDataProvider>(cls.newObject(client,
-            defaults + (map {$1.key: $1.value}, ctx.pairIterator(), exists $1.value)));
+        return defaults + (map {$1.key: DataProviderActionCatalog::getEventOptionValue(fields{$1.key}, $1.value)},
+            ctx.pairIterator(), exists $1.value);
+    }
+
+    #! Returns the value of an option as the first of its declared types that accepts it gives it
+    /** The constructors of the events read the values without a conversion; a value that no type accepts is returned as
+        it is, for the constructor to refuse
+    */
+    private static auto getEventOptionValue(hash<auto> field, auto value) {
+        foreach AbstractDataProviderType type in (field.type) {
+            try {
+                return type.acceptsValue(value);
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err != "TYPE-VALUE-ERROR" && ex.err != "RUNTIME-TYPE-ERROR") {
+                    rethrow;
+                }
+            }
+        }
+        return value;
     }
 
     #! Returns the declared constructor options of the given event provider class without the excluded ones

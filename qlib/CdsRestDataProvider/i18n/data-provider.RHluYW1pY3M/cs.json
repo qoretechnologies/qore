@@ -471,6 +471,58 @@
           "source": "Fires for each account created in the organisation, and, when the condition is `updated`, again on every subsequent change.",
           "message": "Spustí se pro každý účet vytvořený v organizaci a při splnění podmínky `updated` znovu při každé následné změně."
         },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtYWNjb3VudA.option.Y29uZGl0aW9u.display_name": {
+          "source": "Condition",
+          "message": "Stav"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtYWNjb3VudA.option.Y29uZGl0aW9u.short_desc": {
+          "source": "Whether to fire on creation only, or on every change",
+          "message": "Zda se má událost vyvolat jen při vytvoření, nebo při každé změně"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtYWNjb3VudA.option.Y29uZGl0aW9u.desc": {
+          "source": "Whether to fire once per record when it is created (`created`, positioned by `createdon`), or when a record is created and again on every subsequent change (`updated`, positioned by `modifiedon`).",
+          "message": "Zda se má událost vyvolat jednou pro každý záznam při jeho vytvoření (`created`, pozice podle `createdon`), nebo při vytvoření záznamu a znovu při každé další změně (`updated`, pozice podle `modifiedon`)."
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtYWNjb3VudA.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOmNyZWF0ZWQ.display_name": {
+          "source": "Created",
+          "message": "Vytvořeno"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtYWNjb3VudA.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOmNyZWF0ZWQ.desc": {
+          "source": "Fire once per record, when it is created",
+          "message": "Vyvolat jednou pro každý záznam, při jeho vytvoření"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtYWNjb3VudA.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOnVwZGF0ZWQ.display_name": {
+          "source": "Updated",
+          "message": "Aktualizováno"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtYWNjb3VudA.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOnVwZGF0ZWQ.desc": {
+          "source": "Fire when a record is created and again on every change",
+          "message": "Vyvolat při vytvoření záznamu a znovu při každé změně"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtYWNjb3VudA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interval sledování"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtYWNjb3VudA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "Jak často se dotazovat, v sekundách"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtYWNjb3VudA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Dynamics 365, in seconds (minimum 60).\n\nDataverse charges every call against a per-user service-protection limit, which is what the minimum protects.",
+          "message": "Jak často se dotazovat Dynamics 365, v sekundách (minimálně 60).\n\nDataverse započítává každé volání do limitu ochrany služby pro uživatele; právě ten minimum chrání."
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtYWNjb3VudA.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Od"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtYWNjb3VudA.option.c2luY2U.short_desc": {
+          "source": "Deliver records positioned at or after this time",
+          "message": "Doručovat záznamy s pozicí v tomto čase nebo později"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtYWNjb3VudA.option.c2luY2U.desc": {
+          "source": "Deliver records positioned at or after this time.\n\nWithout it the cursor starts at the moment the subscription starts, so nothing already in the organisation is delivered",
+          "message": "Doručovat záznamy s pozicí v tomto čase nebo později.\n\nBez něj začíná kurzor v okamžiku spuštění odběru, takže se nedoručí nic, co už v organizaci je"
+        },
         "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY2FzZQ.display_name": {
           "source": "New or updated case",
           "message": "Nový nebo aktualizovaný případ"
@@ -482,6 +534,58 @@
         "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY2FzZQ.desc": {
           "source": "Fires for each case created in the organisation, and, when the condition is `updated`, again on every subsequent change.\n\nDataverse calls this table `incident`.",
           "message": "Spustí se pro každý případ vytvořený v organizaci a při splnění podmínky `updated` znovu při každé následné změně.\n\nDataverse tuto tabulku nazývá `incident`."
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY2FzZQ.option.Y29uZGl0aW9u.display_name": {
+          "source": "Condition",
+          "message": "Stav"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY2FzZQ.option.Y29uZGl0aW9u.short_desc": {
+          "source": "Whether to fire on creation only, or on every change",
+          "message": "Zda se má událost vyvolat jen při vytvoření, nebo při každé změně"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY2FzZQ.option.Y29uZGl0aW9u.desc": {
+          "source": "Whether to fire once per record when it is created (`created`, positioned by `createdon`), or when a record is created and again on every subsequent change (`updated`, positioned by `modifiedon`).",
+          "message": "Zda se má událost vyvolat jednou pro každý záznam při jeho vytvoření (`created`, pozice podle `createdon`), nebo při vytvoření záznamu a znovu při každé další změně (`updated`, pozice podle `modifiedon`)."
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY2FzZQ.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOmNyZWF0ZWQ.display_name": {
+          "source": "Created",
+          "message": "Vytvořeno"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY2FzZQ.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOmNyZWF0ZWQ.desc": {
+          "source": "Fire once per record, when it is created",
+          "message": "Vyvolat jednou pro každý záznam, při jeho vytvoření"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY2FzZQ.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOnVwZGF0ZWQ.display_name": {
+          "source": "Updated",
+          "message": "Aktualizováno"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY2FzZQ.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOnVwZGF0ZWQ.desc": {
+          "source": "Fire when a record is created and again on every change",
+          "message": "Vyvolat při vytvoření záznamu a znovu při každé změně"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY2FzZQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interval sledování"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY2FzZQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "Jak často se dotazovat, v sekundách"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY2FzZQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Dynamics 365, in seconds (minimum 60).\n\nDataverse charges every call against a per-user service-protection limit, which is what the minimum protects.",
+          "message": "Jak často se dotazovat Dynamics 365, v sekundách (minimálně 60).\n\nDataverse započítává každé volání do limitu ochrany služby pro uživatele; právě ten minimum chrání."
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY2FzZQ.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Od"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY2FzZQ.option.c2luY2U.short_desc": {
+          "source": "Deliver records positioned at or after this time",
+          "message": "Doručovat záznamy s pozicí v tomto čase nebo později"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY2FzZQ.option.c2luY2U.desc": {
+          "source": "Deliver records positioned at or after this time.\n\nWithout it the cursor starts at the moment the subscription starts, so nothing already in the organisation is delivered",
+          "message": "Doručovat záznamy s pozicí v tomto čase nebo později.\n\nBez něj začíná kurzor v okamžiku spuštění odběru, takže se nedoručí nic, co už v organizaci je"
         },
         "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY29udGFjdA.display_name": {
           "source": "New or updated contact",
@@ -495,6 +599,58 @@
           "source": "Fires for each contact created in the organisation, and, when the condition is `updated`, again on every subsequent change.",
           "message": "Spustí se pro každý kontakt vytvořený v organizaci a při splnění podmínky `updated` znovu při každé následné změně."
         },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY29udGFjdA.option.Y29uZGl0aW9u.display_name": {
+          "source": "Condition",
+          "message": "Stav"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY29udGFjdA.option.Y29uZGl0aW9u.short_desc": {
+          "source": "Whether to fire on creation only, or on every change",
+          "message": "Zda se má událost vyvolat jen při vytvoření, nebo při každé změně"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY29udGFjdA.option.Y29uZGl0aW9u.desc": {
+          "source": "Whether to fire once per record when it is created (`created`, positioned by `createdon`), or when a record is created and again on every subsequent change (`updated`, positioned by `modifiedon`).",
+          "message": "Zda se má událost vyvolat jednou pro každý záznam při jeho vytvoření (`created`, pozice podle `createdon`), nebo při vytvoření záznamu a znovu při každé další změně (`updated`, pozice podle `modifiedon`)."
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY29udGFjdA.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOmNyZWF0ZWQ.display_name": {
+          "source": "Created",
+          "message": "Vytvořeno"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY29udGFjdA.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOmNyZWF0ZWQ.desc": {
+          "source": "Fire once per record, when it is created",
+          "message": "Vyvolat jednou pro každý záznam, při jeho vytvoření"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY29udGFjdA.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOnVwZGF0ZWQ.display_name": {
+          "source": "Updated",
+          "message": "Aktualizováno"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY29udGFjdA.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOnVwZGF0ZWQ.desc": {
+          "source": "Fire when a record is created and again on every change",
+          "message": "Vyvolat při vytvoření záznamu a znovu při každé změně"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY29udGFjdA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interval sledování"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY29udGFjdA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "Jak často se dotazovat, v sekundách"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY29udGFjdA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Dynamics 365, in seconds (minimum 60).\n\nDataverse charges every call against a per-user service-protection limit, which is what the minimum protects.",
+          "message": "Jak často se dotazovat Dynamics 365, v sekundách (minimálně 60).\n\nDataverse započítává každé volání do limitu ochrany služby pro uživatele; právě ten minimum chrání."
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY29udGFjdA.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Od"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY29udGFjdA.option.c2luY2U.short_desc": {
+          "source": "Deliver records positioned at or after this time",
+          "message": "Doručovat záznamy s pozicí v tomto čase nebo později"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtY29udGFjdA.option.c2luY2U.desc": {
+          "source": "Deliver records positioned at or after this time.\n\nWithout it the cursor starts at the moment the subscription starts, so nothing already in the organisation is delivered",
+          "message": "Doručovat záznamy s pozicí v tomto čase nebo později.\n\nBez něj začíná kurzor v okamžiku spuštění odběru, takže se nedoručí nic, co už v organizaci je"
+        },
         "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtaW52b2ljZQ.display_name": {
           "source": "New or updated invoice",
           "message": "Nová nebo aktualizovaná faktura"
@@ -506,6 +662,58 @@
         "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtaW52b2ljZQ.desc": {
           "source": "Fires for each invoice created in the organisation, and, when the condition is `updated`, again on every subsequent change.",
           "message": "Spustí se pro každou fakturu vytvořenou v organizaci a při splnění podmínky `updated` znovu při každé následné změně."
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtaW52b2ljZQ.option.Y29uZGl0aW9u.display_name": {
+          "source": "Condition",
+          "message": "Stav"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtaW52b2ljZQ.option.Y29uZGl0aW9u.short_desc": {
+          "source": "Whether to fire on creation only, or on every change",
+          "message": "Zda se má událost vyvolat jen při vytvoření, nebo při každé změně"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtaW52b2ljZQ.option.Y29uZGl0aW9u.desc": {
+          "source": "Whether to fire once per record when it is created (`created`, positioned by `createdon`), or when a record is created and again on every subsequent change (`updated`, positioned by `modifiedon`).",
+          "message": "Zda se má událost vyvolat jednou pro každý záznam při jeho vytvoření (`created`, pozice podle `createdon`), nebo při vytvoření záznamu a znovu při každé další změně (`updated`, pozice podle `modifiedon`)."
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtaW52b2ljZQ.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOmNyZWF0ZWQ.display_name": {
+          "source": "Created",
+          "message": "Vytvořeno"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtaW52b2ljZQ.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOmNyZWF0ZWQ.desc": {
+          "source": "Fire once per record, when it is created",
+          "message": "Vyvolat jednou pro každý záznam, při jeho vytvoření"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtaW52b2ljZQ.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOnVwZGF0ZWQ.display_name": {
+          "source": "Updated",
+          "message": "Aktualizováno"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtaW52b2ljZQ.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOnVwZGF0ZWQ.desc": {
+          "source": "Fire when a record is created and again on every change",
+          "message": "Vyvolat při vytvoření záznamu a znovu při každé změně"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtaW52b2ljZQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interval sledování"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtaW52b2ljZQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "Jak často se dotazovat, v sekundách"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtaW52b2ljZQ.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Dynamics 365, in seconds (minimum 60).\n\nDataverse charges every call against a per-user service-protection limit, which is what the minimum protects.",
+          "message": "Jak často se dotazovat Dynamics 365, v sekundách (minimálně 60).\n\nDataverse započítává každé volání do limitu ochrany služby pro uživatele; právě ten minimum chrání."
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtaW52b2ljZQ.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Od"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtaW52b2ljZQ.option.c2luY2U.short_desc": {
+          "source": "Deliver records positioned at or after this time",
+          "message": "Doručovat záznamy s pozicí v tomto čase nebo později"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtaW52b2ljZQ.option.c2luY2U.desc": {
+          "source": "Deliver records positioned at or after this time.\n\nWithout it the cursor starts at the moment the subscription starts, so nothing already in the organisation is delivered",
+          "message": "Doručovat záznamy s pozicí v tomto čase nebo později.\n\nBez něj začíná kurzor v okamžiku spuštění odběru, takže se nedoručí nic, co už v organizaci je"
         },
         "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtbGVhZA.display_name": {
           "source": "New or updated lead",
@@ -519,6 +727,58 @@
           "source": "Fires for each lead created in the organisation, and, when the condition is `updated`, again on every subsequent change.",
           "message": "Spustí se pro každého zájemce vytvořeného v organizaci a při splnění podmínky `updated` znovu při každé následné změně."
         },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtbGVhZA.option.Y29uZGl0aW9u.display_name": {
+          "source": "Condition",
+          "message": "Stav"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtbGVhZA.option.Y29uZGl0aW9u.short_desc": {
+          "source": "Whether to fire on creation only, or on every change",
+          "message": "Zda se má událost vyvolat jen při vytvoření, nebo při každé změně"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtbGVhZA.option.Y29uZGl0aW9u.desc": {
+          "source": "Whether to fire once per record when it is created (`created`, positioned by `createdon`), or when a record is created and again on every subsequent change (`updated`, positioned by `modifiedon`).",
+          "message": "Zda se má událost vyvolat jednou pro každý záznam při jeho vytvoření (`created`, pozice podle `createdon`), nebo při vytvoření záznamu a znovu při každé další změně (`updated`, pozice podle `modifiedon`)."
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtbGVhZA.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOmNyZWF0ZWQ.display_name": {
+          "source": "Created",
+          "message": "Vytvořeno"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtbGVhZA.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOmNyZWF0ZWQ.desc": {
+          "source": "Fire once per record, when it is created",
+          "message": "Vyvolat jednou pro každý záznam, při jeho vytvoření"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtbGVhZA.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOnVwZGF0ZWQ.display_name": {
+          "source": "Updated",
+          "message": "Aktualizováno"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtbGVhZA.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOnVwZGF0ZWQ.desc": {
+          "source": "Fire when a record is created and again on every change",
+          "message": "Vyvolat při vytvoření záznamu a znovu při každé změně"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtbGVhZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interval sledování"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtbGVhZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "Jak často se dotazovat, v sekundách"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtbGVhZA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Dynamics 365, in seconds (minimum 60).\n\nDataverse charges every call against a per-user service-protection limit, which is what the minimum protects.",
+          "message": "Jak často se dotazovat Dynamics 365, v sekundách (minimálně 60).\n\nDataverse započítává každé volání do limitu ochrany služby pro uživatele; právě ten minimum chrání."
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtbGVhZA.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Od"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtbGVhZA.option.c2luY2U.short_desc": {
+          "source": "Deliver records positioned at or after this time",
+          "message": "Doručovat záznamy s pozicí v tomto čase nebo později"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtbGVhZA.option.c2luY2U.desc": {
+          "source": "Deliver records positioned at or after this time.\n\nWithout it the cursor starts at the moment the subscription starts, so nothing already in the organisation is delivered",
+          "message": "Doručovat záznamy s pozicí v tomto čase nebo později.\n\nBez něj začíná kurzor v okamžiku spuštění odběru, takže se nedoručí nic, co už v organizaci je"
+        },
         "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3Bwb3J0dW5pdHk.display_name": {
           "source": "New or updated opportunity",
           "message": "Nová nebo aktualizovaná příležitost"
@@ -530,6 +790,58 @@
         "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3Bwb3J0dW5pdHk.desc": {
           "source": "Fires for each opportunity created in the organisation, and, when the condition is `updated`, again on every subsequent change.",
           "message": "Spustí se pro každou příležitost vytvořenou v organizaci a při splnění podmínky `updated` znovu při každé následné změně."
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3Bwb3J0dW5pdHk.option.Y29uZGl0aW9u.display_name": {
+          "source": "Condition",
+          "message": "Stav"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3Bwb3J0dW5pdHk.option.Y29uZGl0aW9u.short_desc": {
+          "source": "Whether to fire on creation only, or on every change",
+          "message": "Zda se má událost vyvolat jen při vytvoření, nebo při každé změně"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3Bwb3J0dW5pdHk.option.Y29uZGl0aW9u.desc": {
+          "source": "Whether to fire once per record when it is created (`created`, positioned by `createdon`), or when a record is created and again on every subsequent change (`updated`, positioned by `modifiedon`).",
+          "message": "Zda se má událost vyvolat jednou pro každý záznam při jeho vytvoření (`created`, pozice podle `createdon`), nebo při vytvoření záznamu a znovu při každé další změně (`updated`, pozice podle `modifiedon`)."
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3Bwb3J0dW5pdHk.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOmNyZWF0ZWQ.display_name": {
+          "source": "Created",
+          "message": "Vytvořeno"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3Bwb3J0dW5pdHk.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOmNyZWF0ZWQ.desc": {
+          "source": "Fire once per record, when it is created",
+          "message": "Vyvolat jednou pro každý záznam, při jeho vytvoření"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3Bwb3J0dW5pdHk.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOnVwZGF0ZWQ.display_name": {
+          "source": "Updated",
+          "message": "Aktualizováno"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3Bwb3J0dW5pdHk.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOnVwZGF0ZWQ.desc": {
+          "source": "Fire when a record is created and again on every change",
+          "message": "Vyvolat při vytvoření záznamu a znovu při každé změně"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3Bwb3J0dW5pdHk.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interval sledování"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3Bwb3J0dW5pdHk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "Jak často se dotazovat, v sekundách"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3Bwb3J0dW5pdHk.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Dynamics 365, in seconds (minimum 60).\n\nDataverse charges every call against a per-user service-protection limit, which is what the minimum protects.",
+          "message": "Jak často se dotazovat Dynamics 365, v sekundách (minimálně 60).\n\nDataverse započítává každé volání do limitu ochrany služby pro uživatele; právě ten minimum chrání."
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3Bwb3J0dW5pdHk.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Od"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3Bwb3J0dW5pdHk.option.c2luY2U.short_desc": {
+          "source": "Deliver records positioned at or after this time",
+          "message": "Doručovat záznamy s pozicí v tomto čase nebo později"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3Bwb3J0dW5pdHk.option.c2luY2U.desc": {
+          "source": "Deliver records positioned at or after this time.\n\nWithout it the cursor starts at the moment the subscription starts, so nothing already in the organisation is delivered",
+          "message": "Doručovat záznamy s pozicí v tomto čase nebo později.\n\nBez něj začíná kurzor v okamžiku spuštění odběru, takže se nedoručí nic, co už v organizaci je"
         },
         "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3JkZXI.display_name": {
           "source": "New or updated order",
@@ -543,6 +855,58 @@
           "source": "Fires for each order created in the organisation, and, when the condition is `updated`, again on every subsequent change.\n\nDataverse calls this table `salesorder`.",
           "message": "Spustí se pro každou objednávku vytvořenou v organizaci a při splnění podmínky `updated` znovu při každé následné změně.\n\nDataverse tuto tabulku nazývá `salesorder`."
         },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3JkZXI.option.Y29uZGl0aW9u.display_name": {
+          "source": "Condition",
+          "message": "Stav"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3JkZXI.option.Y29uZGl0aW9u.short_desc": {
+          "source": "Whether to fire on creation only, or on every change",
+          "message": "Zda se má událost vyvolat jen při vytvoření, nebo při každé změně"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3JkZXI.option.Y29uZGl0aW9u.desc": {
+          "source": "Whether to fire once per record when it is created (`created`, positioned by `createdon`), or when a record is created and again on every subsequent change (`updated`, positioned by `modifiedon`).",
+          "message": "Zda se má událost vyvolat jednou pro každý záznam při jeho vytvoření (`created`, pozice podle `createdon`), nebo při vytvoření záznamu a znovu při každé další změně (`updated`, pozice podle `modifiedon`)."
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3JkZXI.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOmNyZWF0ZWQ.display_name": {
+          "source": "Created",
+          "message": "Vytvořeno"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3JkZXI.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOmNyZWF0ZWQ.desc": {
+          "source": "Fire once per record, when it is created",
+          "message": "Vyvolat jednou pro každý záznam, při jeho vytvoření"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3JkZXI.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOnVwZGF0ZWQ.display_name": {
+          "source": "Updated",
+          "message": "Aktualizováno"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3JkZXI.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOnVwZGF0ZWQ.desc": {
+          "source": "Fire when a record is created and again on every change",
+          "message": "Vyvolat při vytvoření záznamu a znovu při každé změně"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3JkZXI.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interval sledování"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3JkZXI.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "Jak často se dotazovat, v sekundách"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3JkZXI.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Dynamics 365, in seconds (minimum 60).\n\nDataverse charges every call against a per-user service-protection limit, which is what the minimum protects.",
+          "message": "Jak často se dotazovat Dynamics 365, v sekundách (minimálně 60).\n\nDataverse započítává každé volání do limitu ochrany služby pro uživatele; právě ten minimum chrání."
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3JkZXI.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Od"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3JkZXI.option.c2luY2U.short_desc": {
+          "source": "Deliver records positioned at or after this time",
+          "message": "Doručovat záznamy s pozicí v tomto čase nebo později"
+        },
+        "app.RHluYW1pY3M.action.bmV3LW9yLXVwZGF0ZWQtb3JkZXI.option.c2luY2U.desc": {
+          "source": "Deliver records positioned at or after this time.\n\nWithout it the cursor starts at the moment the subscription starts, so nothing already in the organisation is delivered",
+          "message": "Doručovat záznamy s pozicí v tomto čase nebo později.\n\nBez něj začíná kurzor v okamžiku spuštění odběru, takže se nedoručí nic, co už v organizaci je"
+        },
         "app.RHluYW1pY3M.action.bmV3LWN1c3RvbS1lbnRpdHk.display_name": {
           "source": "New or updated custom entity",
           "message": "Nová nebo aktualizovaná vlastní entita"
@@ -554,6 +918,70 @@
         "app.RHluYW1pY3M.action.bmV3LWN1c3RvbS1lbnRpdHk.desc": {
           "source": "Fires for each record created or changed in a Dataverse table named when the subscription is created.\n\nThe table is given by its logical name, ex: `account`; its entity set and primary key are read from the organisation's entity definition, so a custom table whose set name is not simply its logical name pluralised works unchanged.",
           "message": "Spustí se pro každý záznam vytvořený nebo změněný v tabulce Dataverse zadané při vytvoření odběru.\n\nTabulka je určena svým logickým názvem, např.: `account`; její sada entit a primární klíč se načítají z definice entit organizace, takže vlastní tabulka, jejíž název sady není pouze logickým názvem v množném čísle, funguje beze změny."
+        },
+        "app.RHluYW1pY3M.action.bmV3LWN1c3RvbS1lbnRpdHk.option.Y29uZGl0aW9u.display_name": {
+          "source": "Condition",
+          "message": "Stav"
+        },
+        "app.RHluYW1pY3M.action.bmV3LWN1c3RvbS1lbnRpdHk.option.Y29uZGl0aW9u.short_desc": {
+          "source": "Whether to fire on creation only, or on every change",
+          "message": "Zda se má událost vyvolat jen při vytvoření, nebo při každé změně"
+        },
+        "app.RHluYW1pY3M.action.bmV3LWN1c3RvbS1lbnRpdHk.option.Y29uZGl0aW9u.desc": {
+          "source": "Whether to fire once per record when it is created (`created`, positioned by `createdon`), or when a record is created and again on every subsequent change (`updated`, positioned by `modifiedon`).",
+          "message": "Zda se má událost vyvolat jednou pro každý záznam při jeho vytvoření (`created`, pozice podle `createdon`), nebo při vytvoření záznamu a znovu při každé další změně (`updated`, pozice podle `modifiedon`)."
+        },
+        "app.RHluYW1pY3M.action.bmV3LWN1c3RvbS1lbnRpdHk.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOmNyZWF0ZWQ.display_name": {
+          "source": "Created",
+          "message": "Vytvořeno"
+        },
+        "app.RHluYW1pY3M.action.bmV3LWN1c3RvbS1lbnRpdHk.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOmNyZWF0ZWQ.desc": {
+          "source": "Fire once per record, when it is created",
+          "message": "Vyvolat jednou pro každý záznam, při jeho vytvoření"
+        },
+        "app.RHluYW1pY3M.action.bmV3LWN1c3RvbS1lbnRpdHk.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOnVwZGF0ZWQ.display_name": {
+          "source": "Updated",
+          "message": "Aktualizováno"
+        },
+        "app.RHluYW1pY3M.action.bmV3LWN1c3RvbS1lbnRpdHk.option.Y29uZGl0aW9u.allowed-value.c3RyaW5nOnVwZGF0ZWQ.desc": {
+          "source": "Fire when a record is created and again on every change",
+          "message": "Vyvolat při vytvoření záznamu a znovu při každé změně"
+        },
+        "app.RHluYW1pY3M.action.bmV3LWN1c3RvbS1lbnRpdHk.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interval sledování"
+        },
+        "app.RHluYW1pY3M.action.bmV3LWN1c3RvbS1lbnRpdHk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "How often to poll, in seconds",
+          "message": "Jak často se dotazovat, v sekundách"
+        },
+        "app.RHluYW1pY3M.action.bmV3LWN1c3RvbS1lbnRpdHk.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "How often to poll Dynamics 365, in seconds (minimum 60).\n\nDataverse charges every call against a per-user service-protection limit, which is what the minimum protects.",
+          "message": "Jak často se dotazovat Dynamics 365, v sekundách (minimálně 60).\n\nDataverse započítává každé volání do limitu ochrany služby pro uživatele; právě ten minimum chrání."
+        },
+        "app.RHluYW1pY3M.action.bmV3LWN1c3RvbS1lbnRpdHk.option.c2luY2U.display_name": {
+          "source": "Since",
+          "message": "Od"
+        },
+        "app.RHluYW1pY3M.action.bmV3LWN1c3RvbS1lbnRpdHk.option.c2luY2U.short_desc": {
+          "source": "Deliver records positioned at or after this time",
+          "message": "Doručovat záznamy s pozicí v tomto čase nebo později"
+        },
+        "app.RHluYW1pY3M.action.bmV3LWN1c3RvbS1lbnRpdHk.option.c2luY2U.desc": {
+          "source": "Deliver records positioned at or after this time.\n\nWithout it the cursor starts at the moment the subscription starts, so nothing already in the organisation is delivered",
+          "message": "Doručovat záznamy s pozicí v tomto čase nebo později.\n\nBez něj začíná kurzor v okamžiku spuštění odběru, takže se nedoručí nic, co už v organizaci je"
+        },
+        "app.RHluYW1pY3M.action.bmV3LWN1c3RvbS1lbnRpdHk.option.ZW50aXR5TmFtZQ.display_name": {
+          "source": "Entity",
+          "message": "Entita"
+        },
+        "app.RHluYW1pY3M.action.bmV3LWN1c3RvbS1lbnRpdHk.option.ZW50aXR5TmFtZQ.short_desc": {
+          "source": "The logical name of the table to watch",
+          "message": "Logický název tabulky, která se má sledovat"
+        },
+        "app.RHluYW1pY3M.action.bmV3LWN1c3RvbS1lbnRpdHk.option.ZW50aXR5TmFtZQ.desc": {
+          "source": "The logical name of the Dataverse table to watch, ex: `account`.\n\nThis is the singular logical name, not the entity set name; the entity set and the primary key are resolved from the organisation's entity definition.",
+          "message": "Logický název tabulky Dataverse, která se má sledovat, např. `account`.\n\nJde o logický název v jednotném čísle, nikoli o název sady entit; sada entit a primární klíč se zjistí z definice entity v organizaci."
         }
       }
     }
