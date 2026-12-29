@@ -176,7 +176,24 @@ public class CsvWriteValuesTest inherits QUnit::Test {
                 assertThrows("CSVSTRINGWRITER-ERROR", "does not contain a boolean", \write(), (type, v),
                     sprintf("%s %y", type, v));
             }
+            # a number format is not for the text that 1 and 0 are written as
+            foreach string format in (".,", ".,2", "?.2") {
+                foreach auto v in ((1, 0, True, False)) {
+                    CsvStringWriter w({"fields": {"v": type}, "number_format": format, "write_headers": False});
+                    w.writeLine({"v": v});
+                    assertEq(v ? "true\n" : "false\n", w.getContent(), sprintf("%s %y %y", type, v, format));
+                }
+            }
+            # a boolean field takes no format or mask of its own
+            foreach string attr in ("format", "mask") {
+                assertThrows("CSVSTRINGWRITER-ERROR", "\"" + attr + "\" attribute was also given", \write(),
+                    ({"type": type, attr: ".,"}, 1), type + " " + attr);
+            }
         }
+        CsvStringWriter w({"fields": {"a": {"type": "bool"}, "b": {"type": "*bool"}, "n": {"type": "int"}},
+            "number_format": ".,", "write_headers": False});
+        w.writeLine({"a": 1, "b": 0, "n": 12345});
+        assertEq("true,false,12.345\n", w.getContent());
     }
 
     private missingTest() {

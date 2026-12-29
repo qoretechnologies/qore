@@ -832,7 +832,7 @@ while (i.next()) {
             return val;
         }
 
-        #! Returns False if the thousands separators of a value are not where the given number format puts them
+        #! Returns False if the separators of a value are not where the given number format puts them
         /** The last group before the decimal separator, the exponent or the end has three digits and every other group
             one to three, so that a value in another format, such as \c "1.5" with the format \c ".,", is not taken as
             15
@@ -841,12 +841,19 @@ while (i.next()) {
             @param fmt a number format: the thousands separator, optionally followed by the decimal separator and the
             number of decimals (ex: \c ".," or \c ".,2")
 
-            @return True if the value has no thousands separator or only such groups
+            @return True if the value has no thousands separator or only such groups, and at most one decimal separator
 
             @since %CsvUtil 1.18
         */
         private static bool hasValidGroups(string val, string fmt) {
             string sep = fmt[0];
+            # with more than one decimal separator, only the start of the value would be read
+            if (fmt.length() > 1) {
+                int pos = val.find(fmt[1]);
+                if (pos >= 0 && val.find(fmt[1], pos + 1) >= 0) {
+                    return False;
+                }
+            }
             if (val.find(sep) < 0) {
                 return True;
             }

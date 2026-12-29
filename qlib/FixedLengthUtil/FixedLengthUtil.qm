@@ -150,7 +150,8 @@ module FixedLengthUtil {
       - a whole number written with a decimal point or an exponent keeps all its digits (ex:
         \c "9007199254740993.0"); it was rounded to a \c float value
       - with a number format, a value whose thousands separators do not separate groups of three digits raises
-        \c FIELD-VALUE-ERROR: \c "1.5" with the format \c ".," was read as \c 15; see @ref fixedlengthnumericvalues
+        \c FIELD-VALUE-ERROR: \c "1.5" with the format \c ".," was read as \c 15.  The same applies to a value with
+        more than one decimal separator: only the start of \c "1,2,3" was read; see @ref fixedlengthnumericvalues
     - a value of a \c "date" field that is not a date raises \c FIELD-VALUE-ERROR with the field; it was
       \c INVALID-DATE without it.  The description of each \c FIELD-VALUE-ERROR of a record begins with the line
       (<a href="https://github.com/qoretechnologies/qore/issues/10419">issue 10419</a>)
@@ -369,10 +370,10 @@ const Specs = (
     With a number format (the field's \c "format" key or the \c "number_format" option), a value read can have the
     format's thousands and decimal separators (ex: \c "1.234,5" with format \c ".,"); an \c "int" value cannot have
     the decimal separator.  If a value has thousands separators, the last group before the decimal separator must have
-    three digits and every other group one to three; other values, such as \c "1.5" with the format \c ".,", raise
-    \c FIELD-VALUE-ERROR.  The writers convert \c "float" and \c "number" values to a number to format them, so a
-    string value written to such a field must be a plain number without separators; a string value of an \c "int"
-    field is written as given, in the number format, if any.
+    three digits and every other group one to three; other values, such as \c "1.5" or \c "1,2,3" with the format
+    \c ".,", raise \c FIELD-VALUE-ERROR.  The writers convert \c "float" and \c "number" values to a number to format
+    them, so a string value written to such a field must be a plain number without separators; a string value of an
+    \c "int" field is written as given, in the number format, if any.
 
     Without a number format, a \c float value is written with the fewest digits that are read back as the same value
     (ex: \c 99999999.99), and a \c number value with all its digits, or 37 of them if it is the result of a

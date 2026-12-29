@@ -573,6 +573,8 @@ public namespace CsvUtil {
                             # databases without a boolean type give the integers 0 and 1
                             if (v.typeCode() == NT_BOOLEAN || v === 0 || v === 1) {
                                 v = v ? "true": "false";
+                                # no longer a number, so that no number format is applied
+                                tc = NT_STRING;
                             } else if (spec.type == "bool" || !isMissing(v)) {
                                 throw errname, sprintf("Line (%d), Column (%d) %s: does not contain a boolean "
                                     "value: %s", lineNo, j,

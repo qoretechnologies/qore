@@ -47,7 +47,9 @@ const WrongGroups = ("1.5", "-1.5", "1.23", "1.2345", "1234.567", "1..000", ".12
     "1.2.345.67", "1.2345.678", "1.5e3");
 
 #! The same with a decimal separator
-const WrongDecimalGroups = ("1,5.000", "1,234.567", "1.234,567.8", "1.5,5", "1.,5", "1.234,5.");
+const WrongDecimalGroups = ("1,5.000", "1,234.567", "1.234,567.8", "1.5,5", "1.,5", "1.234,5.",
+    # more than one decimal separator: only the start of the text was read
+    "1,2,3", "1,,5", "1.234,5,6");
 
 public class FixedLengthChangedValuesTest inherits QUnit::Test {
     public {
