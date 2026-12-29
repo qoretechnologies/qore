@@ -610,9 +610,6 @@ class HttpClientCertRefusalTest inherits QUnit::Test {
     resetBeforeWriteTest(string protocol) {
         skipIfNoDebug();
         checkPrerequisites();
-        if (!Option::HAVE_TLS_READ_AFTER_WRITE_FAILURE) {
-            testSkip("the alert cannot be read after the failed write with this OpenSSL version");
-        }
         # a process of its own: a socket of this process could need the I/O thread that is held here
         ServerProcess server(get_script_path(), get_script_dir() + "reset-server.qr", ("refuse",
             pki.dir + "/localhost.pem", pki.dir + "/localhost.key", protocol == "h2" ? "h2" : "http/1.1"));

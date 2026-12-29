@@ -31225,7 +31225,8 @@ class DLLLOCAL TlsDuplexPollTest {
             if (transport) {
                 BIO_set_callback_ex(transport, nullptr);
                 BIO_set_callback_arg(transport, nullptr);
-                BIO_free(transport);
+                // the transport BIO and the socket BIO under it, if the connection has been closed already
+                BIO_free_all(transport);
             }
             if (sock) {
                 sock->close();
@@ -31544,13 +31545,8 @@ class DLLLOCAL TlsDuplexPollTest {
             client.gate.write_wait = 0;
             client.wire()->dbg_fail_next_drain = true;
             client.write();
-#if QORE_TLS_READ_AFTER_WRITE_FAILURE
             UT_ASSERT(c, xsink && has(describe(client), "operation to retry: none, a write failed; socket: "),
                 "transport state: a failed write");
-#else
-            // the socket is closed after the failed write
-            UT_ASSERT(c, xsink && describe(client) == "; socket: closed", "transport state: a failed write");
-#endif
             xsink.clear();
         }
         {
@@ -31660,12 +31656,89 @@ class DLLLOCAL TlsDuplexPollTest {
             check(!strcmp(err->c_str(), "SOCKET-SSL-ERROR"), "the error is SOCKET-SSL-ERROR");
             xsink.clear();
         }
-#if QORE_TLS_READ_AFTER_WRITE_FAILURE
         server.gate.write_wait = 0;
         check(server.write() == SOCK_POLLIN || server.io == 1, "the peer sends its rest");
         check(client.readAll(1) && !xsink, "what the peer sent can still be read");
-#endif
         xsink.clear();
+    }
+
+    //! What the peer sent is read after the transport failed for staged ciphertext that a read waits for (qore#8477)
+    /** The read must not send the staged ciphertext first, as it does while the connection can be written to: it would
+        get the error of the write again, and never what the peer sent before it closed the connection
+    */
+    static void runReadAfterFailedDrain(UnitTestCounters& c, int version) {
+        for (SslAction action : {READ, PEEK}) {
+            ExceptionSink xsink;
+            End client(&xsink, "client");
+            End server(&xsink, "server");
+            std::string what = std::string(versionName(version)) + get_action_method(action)
+                + " after a failed drain: ";
+            auto check = [&](bool ok, const char* msg) {
+                UT_ASSERT(c, ok, (what + msg).c_str());
+                return ok;
+            };
+            if (!check(connect(client, server, version) && !xsink, "the sockets are connected")) {
+                xsink.clear();
+                continue;
+            }
+            check(!server.write() && server.io == 1, "the peer sends a record");
+            client.gate.write_wait = SOCK_POLLOUT;
+            client.gate.read_wait = SOCK_POLLOUT;
+            check(client.write() == SOCK_POLLOUT && client.staged(), "a record is staged");
+            check(client.read(action) == SOCK_POLLOUT && !client.io, "the operation waits for output");
+            client.gate.write_wait = 0;
+            client.gate.read_wait = 0;
+            client.wire()->dbg_fail_next_drain = true;
+            check(client.write() < 0 && !client.io && xsink, "the write fails");
+            xsink.clear();
+            if (action == PEEK) {
+                check(wait(client, SOCK_POLLIN) && !client.read(PEEK) && client.io == 1 && !xsink,
+                    "the record of the peer is there");
+            }
+            check(client.readAll(1) && !xsink, "the record of the peer is read");
+            check(client.write() < 0 && !client.io && xsink, "a later write fails again");
+            xsink.clear();
+        }
+    }
+
+    //! What the peer sent is read after the transport failed for the answer to a key update (qore#8477)
+    /** OpenSSL sends the answer with the next write, and reads nothing before it is sent
+    */
+    static void runReadAfterFailedKeyUpdate(UnitTestCounters& c) {
+        for (SslAction action : {READ, PEEK}) {
+            ExceptionSink xsink;
+            End client(&xsink, "client");
+            End server(&xsink, "server");
+            std::string what = std::string(get_action_method(action)) + " after a failed key update: ";
+            auto check = [&](bool ok, const char* msg) {
+                UT_ASSERT(c, ok, (what + msg).c_str());
+                return ok;
+            };
+            if (!check(connect(client, server, TLS1_3_VERSION) && !xsink, "the sockets are connected")) {
+                xsink.clear();
+                continue;
+            }
+            check(SSL_key_update(server.wire()->ssl, SSL_KEY_UPDATE_REQUESTED) == 1, "a key update is requested");
+            check(!server.write() && server.io == 1, "the peer sends the request and a record");
+            check(client.readAll(1) && !xsink, "the record is read");
+            check(!server.write() && server.io == 1, "the peer sends another record");
+            client.priv->dbg_tls_transport_write_error.store(EPIPE);
+            check(client.write() < 0 && !client.io && xsink, "the write fails");
+            check(!client.priv->dbg_tls_transport_write_error.load(), "the transport failed");
+            check(SSL_get_state(client.wire()->ssl) != TLS_ST_OK, "the answer to the request was not sent");
+            xsink.clear();
+            if (action == PEEK
+                    && !check(wait(client, SOCK_POLLIN) && !client.read(PEEK) && client.io == 1 && !xsink,
+                        "the other record is there")) {
+                xsink.clear();
+                continue;
+            }
+            // a read that fails closes the socket
+            if (check(client.readAll(1) && !xsink, "the other record is read")) {
+                check(client.write() < 0 && !client.io && xsink, "a later write fails again");
+            }
+            xsink.clear();
+        }
     }
 
     //! The same crossed records on a TLS connection that another TLS connection carries (qore#9719)
@@ -31808,8 +31881,30 @@ class DLLLOCAL TlsDuplexPollTest {
         server.gate.write_wait = 0;
         check(!server.write(rest, rest_size) && server.io == rest_size && !server.staged(),
             "layered TLS: the server sends the rest of its record");
+        (void)BIO_reset(to_client);
         check(client.readAll(1) && client.in[0] == 'z' && !client.tls()->mustRetryRead() && !xsink,
             "layered TLS: the client gets the byte of the inner server");
+
+        // what the inner server sent is read after the transport failed for the answer to a key update of the inner
+        // connection (qore#8477)
+        auto send = [&](const char* byte) -> bool {
+            size_t written = 0;
+            return SSL_write_ex(inner.get(), byte, 1, &written) == 1 && written == 1 && carry();
+        };
+        ok = SSL_key_update(inner.get(), SSL_KEY_UPDATE_REQUESTED) == 1 && send("1") && client.readAll(1)
+            && client.in[0] == '1' && send("2");
+        if (!check(ok && !xsink, "layered TLS: the client reads the request for a key update and a byte")) {
+            xsink.clear();
+            ERR_clear_error();
+            return;
+        }
+        client.priv->dbg_tls_transport_write_error.store(EPIPE);
+        check(client.write() < 0 && !client.io && xsink, "layered TLS: the write fails");
+        check(SSL_get_state(client.tls()->ssl) != TLS_ST_OK && SSL_get_state(client.wire()->ssl) == TLS_ST_OK,
+            "layered TLS: the answer to the request of the inner connection was not sent");
+        xsink.clear();
+        check(client.readAll(1) && client.in[0] == '2' && !xsink,
+            "layered TLS: the client reads what the inner server sent before");
         xsink.clear();
         ERR_clear_error();
     }
@@ -32074,10 +32169,12 @@ public:
             }
             runReadWaitsForOutput(c, version);
             runFailedDrain(c, version);
+            runReadAfterFailedDrain(c, version);
             for (Order order : {Order::Together, Order::ClientFirst, Order::ServerFirst}) {
                 runHttp2Upload(c, order, version);
             }
         }
+        runReadAfterFailedKeyUpdate(c);
         runLayered(c);
         runDescribeTransport(c);
     }
@@ -36271,6 +36368,64 @@ static QoreValue f_dbg_force_ssl_read_refused(const QoreListNode* params, Runtim
         return QoreValue();
     }
     qore_socket_object_private(sock).dbgForceSslReadRefused();
+    return QoreValue();
+}
+
+//! Debug-only: the next write of the TLS transport of a socket fails with the given error number without writing
+/** As a write of the socket that failed with the error: EPIPE, ECONNRESET and ECONNABORTED are recorded as the peer's
+    close or reset of the connection, every other error is passed to OpenSSL (qore#8477).  The write can be one that
+    OpenSSL makes in a handshake, whose errors are all passed to OpenSSL, or in a shutdown.  DEBUG builds only.
+*/
+static QoreValue f_dbg_force_tls_transport_write_error(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    const QoreObject* obj = get_param_value(params, 0).get<const QoreObject>();
+    int64 err = get_param_value(params, 1).getAsBigInt();
+    if (err <= 0 || err > INT_MAX) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_force_tls_transport_write_error() requires a positive "
+            "error number; got %lld", err);
+        return QoreValue();
+    }
+    ReferenceHolder<QoreSocketObject> sock(obj
+        ? reinterpret_cast<QoreSocketObject*>(const_cast<QoreObject*>(obj)->getReferencedPrivateData(CID_SOCKET,
+            xsink))
+        : nullptr, xsink);
+    if (*xsink || !sock) {
+        if (!*xsink) {
+            xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_force_tls_transport_write_error() requires a Socket "
+                "argument");
+        }
+        return QoreValue();
+    }
+    qore_socket_object_private(sock).dbgForceTlsTransportWriteError(static_cast<int>(err));
+    return QoreValue();
+}
+
+//! Debug-only: the write of a TLS 1.3 server's session tickets fails with the given error number without writing
+/** As a write of the socket that failed with the error; it is a write of the handshake, whose errors the TLS
+    transport passes to OpenSSL, which ignores the peer's close or reset of the connection there (qore#8477).  The
+    socket must be the server's socket before its handshake (Socket::upgradeServerToSSL()).  DEBUG builds only.
+*/
+static QoreValue f_dbg_force_tls_ticket_write_error(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    const QoreObject* obj = get_param_value(params, 0).get<const QoreObject>();
+    int64 err = get_param_value(params, 1).getAsBigInt();
+    if (err <= 0 || err > INT_MAX) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_force_tls_ticket_write_error() requires a positive "
+            "error number; got %lld", err);
+        return QoreValue();
+    }
+    ReferenceHolder<QoreSocketObject> sock(obj
+        ? reinterpret_cast<QoreSocketObject*>(const_cast<QoreObject*>(obj)->getReferencedPrivateData(CID_SOCKET,
+            xsink))
+        : nullptr, xsink);
+    if (*xsink || !sock) {
+        if (!*xsink) {
+            xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_force_tls_ticket_write_error() requires a Socket "
+                "argument");
+        }
+        return QoreValue();
+    }
+    qore_socket_object_private(sock).dbgForceTlsTicketWriteError(static_cast<int>(err));
     return QoreValue();
 }
 
@@ -69308,6 +69463,12 @@ void init_debug_functions(QoreNamespace& qns) {
         nothingTypeInfo, 1, QC_SOCKET->getTypeInfo(), QORE_PARAM_NO_ARG, "sock");
     qns.addBuiltinVariant("dbg_force_ssl_read_refused", f_dbg_force_ssl_read_refused, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         nothingTypeInfo, 1, QC_SOCKET->getTypeInfo(), QORE_PARAM_NO_ARG, "sock");
+    qns.addBuiltinVariant("dbg_force_tls_transport_write_error", f_dbg_force_tls_transport_write_error, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 2, QC_SOCKET->getTypeInfo(), QORE_PARAM_NO_ARG, "sock", bigIntTypeInfo,
+        QORE_PARAM_NO_ARG, "err");
+    qns.addBuiltinVariant("dbg_force_tls_ticket_write_error", f_dbg_force_tls_ticket_write_error, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 2, QC_SOCKET->getTypeInfo(), QORE_PARAM_NO_ARG, "sock", bigIntTypeInfo,
+        QORE_PARAM_NO_ARG, "err");
     qns.addBuiltinVariant("dbg_force_staged_write_failure", f_dbg_force_staged_write_failure, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo, 1, QC_SOCKET->getTypeInfo(), QORE_PARAM_NO_ARG, "sock");
     qns.addBuiltinVariant("dbg_tls_write_waits_read", f_dbg_tls_write_waits_read, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
