@@ -489,6 +489,20 @@ or a date, and a \c date-time string property of an object alternative a date
     |\c label|<tt>.3,4</tt> or <tt>.3.4</tt>|<tt>.3.4</tt>|<tt>.a,1,b,2</tt> or <tt>.a.1.b.2</tt>|<tt>.a=1.b=2</tt>
     |\c matrix|<tt>;id=3,4</tt>|<tt>;id=3;id=4</tt>|<tt>;id=a,1,b,2</tt>|<tt>;a=1;b=2</tt>
 
+    @section openapi3_header_parameters Header Parameters
+
+    The value of a header parameter is read in the style \c simple, then converted and checked by the same rules as the
+    text of a path parameter (see @ref openapi3_path_parameters), except that it is not percent-decoded, and that the
+    whitespace around the parts of an array or object is ignored.  If a request has the field in several lines, they
+    have the parts of one array or object.  The handler gets the converted value in the headers of the request.  The
+    names of the fields are compared without regard to case.
+
+    A client can give a header parameter as a value of its type or as the text of the field; the text is checked and
+    sent as it is.  A value for a list of several types is not converted.
+
+    A header parameter with the name \c Accept, \c Content-Type or \c Authorization is ignored, as the OpenAPI
+    Specification requires: its value is not checked, and a request without it is not refused.
+
     @section openapi3_sensitive_schemas Credentials in Values
 
     The \c x-qore-sensitive extension in the schema of a property declares that the value of the property is a
@@ -540,6 +554,11 @@ OpenApi3Schema doc = OpenApi3Loader::fromFile(path, {
       refused a request with such a query parameter.  A server with the schema now also refuses a request without a
       header parameter that is documented as required.  Another letter before the name, and a prefix in a nested line,
       are refused with \c OPENAPI3-SCHEMA-ERROR
+    - header parameters are found without regard to the case of their names, and a server converts their text to the
+      declared type before the check: a required \c X-Limit was always taken as missing by a server, and a number,
+      boolean, or array was refused.  A value that does not fit the schema is now refused, also if it was not checked
+      because of the case of the name; the parameters \c Accept, \c Content-Type and \c Authorization are ignored (see
+      @ref openapi3_header_parameters)
 
     @section openapi3_1_18 OpenApi3 v1.18
     - a \c not is applied to all values, not only to objects, and is evaluated by the text of its schema; a value for
@@ -5176,11 +5195,11 @@ public class OperationObject inherits ObjectBase, ParameterGroup, RestSchemaVali
         # check header parameters; the fields of a request received are under its "headers" key, and also at its
         # top level if they are given there (deprecated; qore#6851)
         bool msg_fields = headers.headers.typeCode() == NT_HASH;
+        hash<string, ParameterObject> header_params = getHeaderParams(real_pio);
         foreach string key in (keys (msg_fields ? headers.headers : headers)) {
-            # find URI parameter object
-            *ParameterObject po = parameters{key} ?? real_pio.parameters{key};
+            *ParameterObject po = header_params{key.lwr()};
             # extra headers are OK
-            if (!po || po.inLoc != "header") {
+            if (!po) {
                 continue;
             }
 
@@ -5290,6 +5309,31 @@ public class OperationObject inherits ObjectBase, ParameterGroup, RestSchemaVali
 
         if (consumes) {
             mime_types = consumes;
+        }
+    }
+
+    #! Returns the header parameters of the operation and of its path by their names in lower case
+    private hash<string, ParameterObject> getHeaderParams(PathItemObject pio) {
+        hash<string, ParameterObject> rv = {};
+        # a parameter of the operation replaces that of the path with its name
+        map rv{$1.key.lwr()} = $1.value, pio.parameters.pairIterator(),
+            $1.value.inLoc == "header" && !parameters{$1.key} && !$1.value.isIgnored();
+        map rv{$1.key.lwr()} = $1.value, parameters.pairIterator(),
+            $1.value.inLoc == "header" && !$1.value.isIgnored();
+        return rv;
+    }
+
+    #! Returns the value of a header field; its name is compared without regard to case
+    private static auto getHeaderField(*hash<auto> headers, string name) {
+        auto rv = http_get_field(headers, name);
+        if (exists rv) {
+            return rv;
+        }
+        name = name.lwr();
+        foreach hash<auto> i in (http_get_fields(headers).pairIterator()) {
+            if (exists i.value && i.key.lwr() == name) {
+                return i.value;
+            }
         }
     }
 
@@ -5565,7 +5609,8 @@ public class OperationObject inherits ObjectBase, ParameterGroup, RestSchemaVali
             hash<string, ParameterObject> parameters, *hash<string, ParameterObject> child_params) {
         foreach hash<auto> ph in (parameters.pairIterator()) {
             # don't check if child params already checked or if it's the single message body param
-            if (child_params{ph.key} || ph.value.inLoc == "body" || ph.value.inLoc == "formData")
+            if (child_params{ph.key} || ph.value.inLoc == "body" || ph.value.inLoc == "formData"
+                || ph.value.isIgnored())
                 continue;
             switch (ph.value.inLoc) {
                 case "query":
@@ -5588,7 +5633,7 @@ public class OperationObject inherits ObjectBase, ParameterGroup, RestSchemaVali
             *reference<hash<string, auto>> cookies) {
         foreach hash<auto> ph in (parameters.pairIterator()) {
             # don't check if child params already checked or if it's the single message body param
-            if (child_params{ph.key} || ph.value.inLoc == "body")
+            if (child_params{ph.key} || ph.value.inLoc == "body" || ph.value.isIgnored())
                 continue;
             if (exists (auto val = ph.value.getDefaultValue())) {
                 switch (ph.value.inLoc) {
@@ -5598,7 +5643,7 @@ public class OperationObject inherits ObjectBase, ParameterGroup, RestSchemaVali
                         break;
                     case "header":
                         # the fields of a request received are under its "headers" key (qore#6851)
-                        if (!exists http_get_field(headers, ph.key))
+                        if (!exists OperationObject::getHeaderField(headers, ph.key))
                             http_set_field(\headers, ph.key, val);
                         break;
                     case "cookie":
@@ -5635,7 +5680,7 @@ public class OperationObject inherits ObjectBase, ParameterGroup, RestSchemaVali
             *hash<string, auto> cookies) {
         foreach hash<auto> ph in (parameters.pairIterator()) {
             # don't check if child params already checked
-            if (child_params{ph.key} || ph.value.inLoc == "body")
+            if (child_params{ph.key} || ph.value.inLoc == "body" || ph.value.isIgnored())
                 continue;
             if (ph.value.required) {
                 switch (ph.value.inLoc) {
@@ -5645,7 +5690,7 @@ public class OperationObject inherits ObjectBase, ParameterGroup, RestSchemaVali
                                 ph.key);
                         break;
                     case "header":
-                        if (!exists http_get_field(headers, ph.key))
+                        if (!exists OperationObject::getHeaderField(headers, ph.key))
                             error("SCHEMA-VALIDATION-ERROR", "request is missing required header parameter %y",
                                 ph.key);
                         break;
@@ -6347,7 +6392,7 @@ public class ParameterBase inherits ObjectBase, RestSchemaValidator::AbstractPar
         if (optional_field(obj_type, oh, "schema", NT_HASH, \schemaObj)) {
             schema = SchemaObject::newSchemaObject(name, schemaObj, openapi3, True, NOTHING,
                 ParameterBase::schemaIdentity(inLoc, name));
-            if (inLoc == "path" || inLoc == "query") {
+            if (inLoc == "path" || inLoc == "query" || inLoc == "header") {
                 severalTypes = openapi3.hasSeveralTypes(schemaObj);
                 severalItemTypes = openapi3.hasSeveralTypes(schemaObj, True);
             }
@@ -6493,6 +6538,17 @@ public class ParameterObject inherits ParameterBase {
             "formData": True,
             "cookie": True,
         };
+
+        #! Names of header parameters whose definition is ignored, in lower case
+        /** OpenAPI 3 describes these fields with the media types of the messages and the security requirements
+
+            @since OpenApi3 1.19
+        */
+        const IgnoredHeaders = {
+            "accept": True,
+            "content-type": True,
+            "authorization": True,
+        };
     }
 
     #! Constructor
@@ -6514,6 +6570,15 @@ public class ParameterObject inherits ParameterBase {
             optional_field(inLoc + " parameter", oh, "allowEmptyValue", NT_BOOLEAN, \allowEmptyValue);
         }
         parseData(oh, openapi3);
+    }
+
+    #! Returns @ref True if the definition of the parameter is ignored, as the OpenAPI Specification requires
+    /** This is so for the header parameters \c Accept, \c Content-Type and \c Authorization
+
+        @since OpenApi3 1.19
+    */
+    bool isIgnored() {
+        return inLoc == "header" && (IgnoredHeaders{name.lwr()} ?? False);
     }
 
     #! Processes the value against the schema definition
@@ -6538,6 +6603,16 @@ public class ParameterObject inherits ParameterBase {
                 schema.items, path, method, name, value, allowEmptyValue);
         } else if (inLoc == "cookie") {
             value = OperationObject::convertCookieArg(self, path, method, name, value);
+        } else if (inLoc == "header") {
+            auto arg = convertHeaderArg(path, method, value);
+            if (serialize && value.typeCode() == NT_STRING && arg.typeCode() != NT_STRING) {
+                # a client can give the text of the field instead of the value: it is checked, and sent as it is
+                schema.check(False, request, path, method, name, \arg);
+                return;
+            }
+            if (!serialize) {
+                value = arg;
+            }
         } else if (inLoc == "path" && !exists value && path) {
             # if we have a path and a missing value then ignore the missing value
             return;
@@ -6668,6 +6743,53 @@ public class ParameterObject inherits ParameterBase {
             return map convertPathScalar(cast<*SchemaObject>(schema.items), path, method, name, decode_url($1)), parts;
         }
 
+        return convertObjectParts(path, method, parts, True);
+    }
+
+    #! Converts the value of a header field to the type its schema declares for it
+    /** The value is read in the style \c simple with the parameter's \c explode value.  Unlike the text of a path
+        parameter, it is not percent-decoded; the whitespace around each part of an array or object is ignored.
+        Integers, numbers and booleans, also those in arrays and objects, are converted like path parameters (see
+        @ref convertPathArg()); any other value is a string, which check() converts according to its format.
+
+        @param path the URI path, for error messages
+        @param method the HTTP method, for error messages
+        @param value the value of the field; for a field with several lines a list, which are the parts of one array
+        or object
+
+        @return the value to validate against the parameter's schema; a value that is not a text, and a value for a
+        schema with a list of several types, is returned as it is
+
+        @throw SCHEMA-VALIDATION-ERROR the text does not have the form of the parameter's style or cannot be read as
+        the type declared for it
+
+        @since OpenApi3 1.19
+    */
+    auto convertHeaderArg(string path, string method, auto value) {
+        if (content || severalTypes || severalItemTypes) {
+            return value;
+        }
+        bool is_list = schema.type == "array";
+        if (!is_list && schema.type != "object") {
+            return value.typeCode() == NT_STRING
+                ? convertPathScalar(schema, path, method, name, value)
+                : value;
+        }
+        if (value.typeCode() == NT_LIST && value && !(map True, value, $1.typeCode() != NT_STRING)) {
+            # the lines of a field have the parts of one value (RFC 9110, section 5.3)
+            value = foldl $1 + "," + $2, value;
+        }
+        if (value.typeCode() != NT_STRING) {
+            return value;
+        }
+        list<string> parts = trim(value) == "" ? () : (map trim($1), value.split(",", False, True));
+        return is_list
+            ? (map convertPathScalar(cast<*SchemaObject>(schema.items), path, method, name, $1), parts)
+            : convertObjectParts(path, method, parts, False);
+    }
+
+    #! Converts the parts of the text of an object to the types of its properties
+    private hash<auto> convertObjectParts(string path, string method, list<string> parts, bool decode) {
         if (explode) {
             # name=value for each property
             list<string> pairs = ();
@@ -6684,9 +6806,9 @@ public class ParameterObject inherits ParameterBase {
         }
         hash<auto!> rv = {};
         for (int i = 0; i < parts.size(); i += 2) {
-            string key = decode_url(parts[i]);
+            string key = decode ? decode_url(parts[i]) : parts[i];
             rv{key} = convertPathScalar(cast<*SchemaObject>(schema.properties{key}), path, method, key,
-                decode_url(parts[i + 1]));
+                decode ? decode_url(parts[i + 1]) : parts[i + 1]);
         }
         return rv;
     }

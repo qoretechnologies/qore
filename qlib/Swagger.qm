@@ -156,6 +156,11 @@ RestHandler handler(NOTHING, swagger);
     @section swagger_2_28 Swagger v2.28
     - the error for a query parameter that is not declared names the declared query parameters only, not those in the
       path or header
+    - header parameters are found without regard to the case of their names, and a server converts their text to the
+      declared type, in the \c collectionFormat of an array, before the check: a required \c X-Limit was always taken as
+      missing by a server, and a number, boolean, or array was refused.  A value that does not fit the declaration is
+      now refused, also if it was not checked because of the case of the name.  A client can give the value or its
+      text, which is checked and sent as it is
 
     @section swagger_2_27 Swagger v2.27
     - the limits of numbers and \c multipleOf are compared with all digits of a float, so that 1234567890.4 is refused
@@ -4403,11 +4408,11 @@ public class OperationObject inherits ParameterGroup, RestSchemaValidator::Abstr
         # check header parameters; the fields of a request received are under its "headers" key, and also at its
         # top level if they are given there (deprecated; qore#6851)
         bool msg_fields = headers.headers.typeCode() == NT_HASH;
+        hash<string, AbstractSwaggerParameterObject> header_params = getHeaderParams(pio);
         foreach string key in (keys (msg_fields ? headers.headers : headers)) {
-            # find URI parameter object
-            *AbstractSwaggerParameterObject po = parameters{key} ?? pio.parameters{key};
+            *AbstractSwaggerParameterObject po = header_params{key.lwr()};
             # extra headers are OK
-            if (!po || po.inLoc != "header") {
+            if (!po) {
                 continue;
             }
 
@@ -4471,6 +4476,31 @@ public class OperationObject inherits ParameterGroup, RestSchemaValidator::Abstr
 
         if (consumes) {
             mime_types = consumes;
+        }
+    }
+
+    #! Returns the header parameters of the operation and of its path by their names in lower case
+    private hash<string, AbstractSwaggerParameterObject> getHeaderParams(PathItemObject pio) {
+        hash<string, AbstractSwaggerParameterObject> rv = {};
+        # a parameter of the operation replaces that of the path with its name
+        map rv{$1.key.lwr()} = $1.value, pio.parameters.pairIterator(),
+            $1.value.inLoc == "header" && !parameters{$1.key};
+        map rv{$1.key.lwr()} = $1.value, parameters.pairIterator(),
+            $1.value.inLoc == "header";
+        return rv;
+    }
+
+    #! Returns the value of a header field; its name is compared without regard to case
+    private static auto getHeaderField(*hash<auto> headers, string name) {
+        auto rv = http_get_field(headers, name);
+        if (exists rv) {
+            return rv;
+        }
+        name = name.lwr();
+        foreach hash<auto> i in (http_get_fields(headers).pairIterator()) {
+            if (exists i.value && i.key.lwr() == name) {
+                return i.value;
+            }
         }
     }
 
@@ -4695,7 +4725,7 @@ public class OperationObject inherits ParameterGroup, RestSchemaValidator::Abstr
                         break;
                     case "header":
                         # the fields of a request received are under its "headers" key (qore#6851)
-                        if (!exists http_get_field(headers, ph.key))
+                        if (!exists OperationObject::getHeaderField(headers, ph.key))
                             http_set_field(\headers, ph.key, val);
                         break;
                     case "formData":
@@ -4723,7 +4753,7 @@ public class OperationObject inherits ParameterGroup, RestSchemaValidator::Abstr
                                 ph.key);
                         break;
                     case "header":
-                        if (!exists http_get_field(headers, ph.key))
+                        if (!exists OperationObject::getHeaderField(headers, ph.key))
                             error("SCHEMA-VALIDATION-ERROR", "request is missing required header parameter %y",
                                 ph.key);
                         break;
@@ -5064,6 +5094,16 @@ public class TypedParameter inherits AbstractSwaggerParameterObject, SchemaBase 
         if (inLoc == "query") {
             value = RestSchemaValidator::AbstractParameterObject::convertQueryArg(type, format, items, path,
                 method, name, value, allowEmptyValue);
+        } else if (inLoc == "header" && exists value) {
+            auto arg = convertHeaderArg(path, method, value);
+            if (serialize && value.typeCode() == NT_STRING && arg.typeCode() != NT_STRING) {
+                # a client can give the text of the field instead of the value: it is checked, and sent as it is
+                SchemaBase::check(False, request, type, format, items, path, method, name, \arg);
+                return;
+            }
+            if (!serialize) {
+                value = arg;
+            }
         } else if (inLoc == "path" && !exists value && path) {
             # if we have a path and a missing value then ignore the missing value
             return;
@@ -5112,6 +5152,39 @@ public class TypedParameter inherits AbstractSwaggerParameterObject, SchemaBase 
         list<string> parts = separator == ","
             ? (map decode_url($1), raw.split(separator, False, True))
             : decode_url(raw).split(separator, False, True);
+        return map convertPathScalar(items.type, items.format, path, method, $1), parts;
+    }
+
+    #! Converts the value of a header field to the type its schema declares for it
+    /** Unlike the text of a path parameter (see convertPathArg()), it is not percent-decoded; the whitespace around
+        each element of an array is ignored
+
+        @param path the URI path, for error messages
+        @param method the HTTP method, for error messages
+        @param value the value of the field; for a field with several lines a list, whose lines have the elements of
+        one array
+
+        @return the value to validate against the parameter's schema; a value that is not a text is returned as it is
+
+        @throw SCHEMA-VALIDATION-ERROR the text cannot be read as the type declared for it
+
+        @since Swagger 2.28
+    */
+    auto convertHeaderArg(string path, string method, auto value) {
+        if (type != "array") {
+            return value.typeCode() == NT_STRING
+                ? convertPathScalar(type, format, path, method, value)
+                : value;
+        }
+        string separator = form_separator(collectionFormat) ?? ",";
+        if (value.typeCode() == NT_LIST && value && !(map True, value, $1.typeCode() != NT_STRING)) {
+            # the lines of a field have the parts of one value (RFC 9110, section 5.3)
+            value = foldl $1 + separator + $2, value;
+        }
+        if (value.typeCode() != NT_STRING) {
+            return value;
+        }
+        list<string> parts = trim(value) == "" ? () : (map trim($1), value.split(separator, False, True));
         return map convertPathScalar(items.type, items.format, path, method, $1), parts;
     }
 

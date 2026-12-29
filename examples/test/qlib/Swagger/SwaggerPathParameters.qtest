@@ -144,6 +144,18 @@ class SwaggerPathParametersTest inherits QUnit::Test {
             (StringArray, {"a": ("a",), "a,b": ("a", "b"), "a%2Cb,c": ("a,b", "c")}, ()),
             ({"type": "array", "items": {"type": "boolean"}}, {"true,false": (True, False)}, ("true,x",)),
         );
+
+        #! Schema, the accepted texts of a header with their values, and the refused texts
+        const Headers = (
+            ({"type": "integer"}, {"5": 5, "-5": -5, "+7": 7},
+                ("abc", "1abc", "", "5.0", "9223372036854775808", "%35", "2024-01-02")),
+            ({"type": "number"}, {"1.5": 1.5, "2e1": 20.0}, ("x", "nan", "")),
+            ({"type": "boolean"}, {"true": True, "false": False}, ("maybe", "")),
+            ({"type": "string"}, {"a,b": "a,b", "%41": "%41"}, ()),
+            (IntArray, {"3": (3,), "3,4": (3, 4), " 3 , 4": (3, 4)}, ("a", "3,b", "3,,4")),
+            (IntArray + {"collectionFormat": "pipes"}, {"3|4": (3, 4)}, ("3,4", "3|b")),
+            (IntArray + {"collectionFormat": "ssv"}, {"3 4": (3, 4)}, ("3,4",)),
+        );
     }
 
     constructor() : Test("SwaggerPathParametersTest", "1.0", \ARGV) {
@@ -152,6 +164,8 @@ class SwaggerPathParametersTest inherits QUnit::Test {
         addTestCase("dates for integers", \integerDateTest());
         addTestCase("empty query values", \emptyQueryTest());
         addTestCase("arrays", \arrayTest());
+        addTestCase("header parameters", \headerTest());
+        addTestCase("required header parameters", \requiredHeaderTest());
         addTestCase("unknown query parameters", \unknownQueryTest());
         addTestCase("undescribed status codes", \undescribedStatusTest());
         addTestCase("server and client", \serverTest());
@@ -226,6 +240,63 @@ class SwaggerPathParametersTest inherits QUnit::Test {
     arrayTest() {
         foreach list<auto> row in (Arrays) {
             check(getSchema("path", row[0]), "/a/", row[1], row[2], sprintf("array %y", row[0].collectionFormat));
+        }
+    }
+
+    #! Header parameters are converted like path parameters and found without regard to the case of their names
+    headerTest() {
+        foreach list<auto> row in (Headers) {
+            SwaggerSchema schema = getSchema("header", row[0]);
+            string label = sprintf("%y", row[0]);
+            foreach hash<auto> i in ((row[1] + (map {$1: Refused}, row[2])).pairIterator()) {
+                *string expected = i.value === Refused ? Refused : NOTHING;
+                foreach string name in ("v", "V") {
+                    # the fields of a request are under "headers", or at the top level of a hash made by user code
+                    foreach bool fields in (True, False) {
+                        hash<auto> hdr = fields ? {"headers": {name: i.key}} : {name: i.key};
+                        string text = sprintf("%s %s %y fields: %y", label, name, i.key, fields);
+                        assertEq(expected, getError(sub () { schema.parseRequest("GET", "/a", NOTHING, \hdr); }),
+                            "server " + text);
+                        if (!expected) {
+                            auto value = fields ? hdr.headers{name} : hdr{name};
+                            assertEq(i.value, value, "server " + text);
+                            assertEq(i.value.typeCode(), value.typeCode(), "server type " + text);
+                        }
+                    }
+                    # a client gives the text or the value
+                    assertEq(expected, getError(sub () {
+                        schema.processRequest("GET", "/a", NOTHING, {name: i.key});
+                    }), "client " + label + " " + i.key);
+                    if (!expected) {
+                        assertNothing(getError(sub () {
+                            schema.processRequest("GET", "/a", NOTHING, {name: i.value});
+                        }), "client value " + label + " " + i.key);
+                    }
+                }
+            }
+        }
+
+        # the lines of a field have the elements of one array
+        hash<auto> hdr = {"headers": {"v": ("3", "4, 5")}};
+        getSchema("header", IntArray).parseRequest("GET", "/a", NOTHING, \hdr);
+        assertEq((3, 4, 5), hdr.headers.v);
+    }
+
+    #! A required header parameter is found by its name in any case, and is missing without the field
+    requiredHeaderTest() {
+        SwaggerSchema schema("", {
+            "swagger": "2.0", "produces": ("application/json",), "info": {"title": "headers", "version": "1"},
+            "paths": {"/a": {
+                "parameters": ({"name": "X-Limit", "in": "header", "required": True, "type": "integer"},),
+                "get": {"responses": {"200": {"description": "ok"}}},
+            }},
+        });
+        foreach hash<auto> i in ({"x-limit": NOTHING, "X-Limit": NOTHING, "x-other": Refused}.pairIterator()) {
+            hash<auto> hdr = {"headers": {i.key: "5"}};
+            assertEq(i.value, getError(sub () { schema.parseRequest("GET", "/a", NOTHING, \hdr); }),
+                "server " + i.key);
+            assertEq(i.value, getError(sub () { schema.processRequest("GET", "/a", NOTHING, {i.key: "5"}); }),
+                "client " + i.key);
         }
     }
 
