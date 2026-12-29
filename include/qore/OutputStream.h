@@ -57,7 +57,7 @@ public:
             return false;
         }
         if (isClosed()) {
-            xsink->raiseException("OUTPUT-STREAM-CLOSED-ERROR", "this %s object has been already closed", getName());
+            raiseClosed(xsink);
             return false;
         }
         return true;
@@ -197,6 +197,14 @@ protected:
       * @brief Constructor.
       */
     OutputStream() = default;
+
+    //! Raises the exception for a call of a stream that has been closed
+    /** The stream can be written by code that does not call check(), as it runs in another thread than the stream's
+        own, so close() and write() of a stream that cannot be used once it has been closed raise it themselves
+    */
+    DLLLOCAL void raiseClosed(ExceptionSink* xsink) {
+        xsink->raiseException("OUTPUT-STREAM-CLOSED-ERROR", "this %s object has been already closed", getName());
+    }
 };
 
 #endif // _QORE_OUTPUTSTREAM_H

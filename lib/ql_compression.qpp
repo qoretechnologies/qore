@@ -44,6 +44,8 @@
 #include <lz4.h>
 #include "qore/intern/ql_compression.h"
 #include "qore/intern/CompressionTransforms.h"
+#include "qore/intern/QoreAllocFailure.h"
+#include "qore/intern/ql_debug.h"
 
 #ifndef QORE_BZ2_WORK_FACTOR
 #define QORE_BZ2_WORK_FACTOR 30
@@ -192,6 +194,24 @@ bool QoreZstdDecoderMemory::checkError(size_t rc, ExceptionSink* xsink) const {
     return true;
 }
 
+// Allocates or grows a buffer for decompressed data; its size comes from the data
+/* @return nullptr if an exception was raised; the present buffer is still valid then
+*/
+static void* realloc_decompression_buffer(void* buf, size_t size, const char* alg, ExceptionSink* xsink) {
+#ifdef DEBUG
+    // test hook: the memory cannot be allocated (dbg_fail_binary_reserve_over())
+    void* p = qore_dbg_binary_reserve_must_fail(size) ? nullptr : realloc(buf, size);
+#else
+    void* p = realloc(buf, size);
+#endif
+    if (!p) {
+        char context[80];
+        snprintf(context, sizeof(context), "%s decompression to a buffer of %zu bytes", alg, size);
+        qore_raise_allocation_failure(xsink, context);
+    }
+    return p;
+}
+
 // The output buffer of a one-shot decompression, bounded by an optional maximum decompressed size
 /* The buffer never grows beyond the maximum size plus one byte; the extra byte detects output beyond the
     maximum without decompressing any further, so a small input that expands to a huge output never allocates more
@@ -269,7 +289,7 @@ public:
         } else {
             ncap = cap * 2;
             if (ncap < cap) {
-                xsink->outOfMemory();
+                qore_raise_allocation_failure(xsink, "decompressed data");
                 return -1;
             }
         }
@@ -287,10 +307,9 @@ public:
             }
         }
         sb.sync(cap + ncap);
-        void* p = realloc(buf, ncap);
+        void* p = realloc_decompression_buffer(buf, ncap, alg, xsink);
         if (!p) {
             sb.sync(cap);
-            xsink->outOfMemory();
             return -1;
         }
         buf = static_cast<char*>(p);
@@ -490,8 +509,7 @@ public:
 
       SimpleRefHolder<BinaryNode> b(new BinaryNode);
 
-      if (b->preallocate(bs)) {
-	 xsink->outOfMemory();
+      if (b->preallocate(bs, xsink)) {
 	 return 0;
       }
 
@@ -1032,8 +1050,7 @@ BinaryNode* qore_brotli(const void* ptr, unsigned long len, int quality, Excepti
     }
 
     SimpleRefHolder<BinaryNode> b(new BinaryNode);
-    if (b->preallocate(max_compressed_size)) {
-        xsink->outOfMemory();
+    if (b->preallocate(max_compressed_size, xsink)) {
         return nullptr;
     }
 
@@ -1140,8 +1157,7 @@ BinaryNode* qore_zstd(const void* ptr, unsigned long len, int level, ExceptionSi
     size_t max_compressed_size = ZSTD_compressBound(len);
 
     SimpleRefHolder<BinaryNode> b(new BinaryNode);
-    if (b->preallocate(max_compressed_size)) {
-        xsink->outOfMemory();
+    if (b->preallocate(max_compressed_size, xsink)) {
         return nullptr;
     }
 
@@ -1277,8 +1293,7 @@ BinaryNode* qore_lz4(const void* ptr, unsigned long len, int acceleration, Excep
     int max_compressed_size = LZ4_compressBound(len);
 
     SimpleRefHolder<BinaryNode> b(new BinaryNode);
-    if (b->preallocate(max_compressed_size)) {
-        xsink->outOfMemory();
+    if (b->preallocate(max_compressed_size, xsink)) {
         return nullptr;
     }
 
@@ -1382,9 +1397,8 @@ static char* qore_unlz4_intern(const BinaryNode* b, int& decoded_size, bool& ter
     QoreSandboxChargeRecord sb;
     sb.sync(buf_size);
     ON_BLOCK_EXIT_OBJ(sb, &QoreSandboxChargeRecord::release);
-    void* buf = malloc(buf_size);
+    void* buf = realloc_decompression_buffer(nullptr, buf_size, "LZ4", xsink);
     if (!buf) {
-        xsink->outOfMemory();
         return nullptr;
     }
 

@@ -938,6 +938,11 @@
     - a stream reader, a transform stream or an encoding conversion stream raises \c STREAM-IN-USE-ERROR if another
       thread, or a method of the stream that it uses, calls it in the middle of a call
     - the line iterators give their current line only in the thread that created them, as documented
+    - an output stream that has been closed is refused with \c OUTPUT-STREAM-CLOSED-ERROR by each method that writes the
+      data that it receives to a stream, such as those of @ref Qore::HTTPClient "HTTPClient",
+      @ref Qore::Socket "Socket" and @ref Qore::FtpClient "FtpClient"
+    - the \c write() method of the stream of a transfer of an @ref Qore::FtpClient "FtpClient" object can use the methods
+      of that object that do not need its connection; the others raise \c FTP-IN-USE-ERROR
     - the @ref yamlintro "yaml" module's @ref Qore::YAML::parse_yaml() "parse_yaml()" parsed a string in another
       encoding than UTF-8 as UTF-8, which raised a parse error; it is converted to UTF-8
       (<a href="https://github.com/qoretechnologies/qore/issues/872">issue 872</a>)
@@ -1338,6 +1343,12 @@
       every execution mode and in compiled code, with a catchable \c MEMORY-ALLOCATION-ERROR exception, where the
       process ended with a segmentation fault or \c std::terminate() (@ref exception_memory "allocation failures";
       <a href="https://github.com/qoretechnologies/qore/issues/7466">issue 7466</a>)
+    - reads of binary data from input streams, files and sockets, sends of chunked data from a stream, crypto and
+      compression functions and other calls that need the memory for a binary value also raise
+      \c MEMORY-ALLOCATION-ERROR if it cannot be allocated, and take nothing from a stream then; binary modules must be
+      built again to get this for the streams that they read
+    - @ref Qore::get_random_bytes() "get_random_bytes()" supports results of 2 GiB and more, and ends when its thread is
+      cancelled
     - an object or a closure of a recursive graph read through a weak reference while another thread decides to collect
       the graph keeps the whole graph, instead of the graph being collected while the value is held (see
       @ref closure_var_collection "collection of the variables of closures"; <a

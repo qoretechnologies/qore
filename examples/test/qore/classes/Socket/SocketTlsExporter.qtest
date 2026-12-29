@@ -123,6 +123,13 @@ class SocketTlsExporterTest inherits QUnit::Test {
         binary longest = c.getTlsExporter(ChannelBinding, 1024);
         assertEq(1024, longest.size(), "the longest value");
         assertEq(longest, s.getTlsExporter(ChannelBinding, 1024), "the longest value: both ends");
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            # the memory for the value cannot be allocated
+            call_function("dbg_fail_binary_reserve_over", 1000);
+            on_exit call_function("dbg_fail_binary_reserve_over", 0);
+            assertThrows("MEMORY-ALLOCATION-ERROR", sub () { c.getTlsExporter(ChannelBinding, 1024); });
+            assertEq(cv, c.getTlsExporter(ChannelBinding, 32), "a value that fits");
+        }
         string label = strmul("L", 249);
         assertEq(c.getTlsExporter(label, 16), s.getTlsExporter(label, 16), "the longest label");
         binary ctx = binary(strmul("c", 65535));

@@ -299,6 +299,17 @@ class UdpPollTest inherits QUnit::Test {
         sock.bindINET("127.0.0.1", "0", True, AF_INET, SOCK_STREAM);
         sock.listen();
         assertThrows("SOCKET-RECVFROM-ERROR", \sock.startPollRecvFrom());
+
+        # an operation that is refused has no part in the statistics of the socket
+        Socket client();
+        client.connectINET("127.0.0.1", sock.getSocketInfo().port, 20s);
+        Socket s = sock.accept(20s);
+        assertThrows("SOCKET-RECVFROM-ERROR", \s.startPollRecvFrom());
+        client.send(<616263>);
+        AbstractPollOperation op = s.startPollRecvBinary(3);
+        drivePollOp(op);
+        assertEq(<616263>, op.getOutput());
+        assertEq(3, s.getUsageInfo().bytes_recv);
     }
 
     #! Test error: sendto on TCP socket should fail

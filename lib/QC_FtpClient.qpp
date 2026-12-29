@@ -224,9 +224,15 @@ nothing FtpClient::connect() {
     @code{.py}
 ftp.disconnect();
     @endcode
+
+    @throw FTP-IN-USE-ERROR the method is called by the \c write() method of the stream that a transfer of this object
+    writes to
 */
 nothing FtpClient::disconnect() {
-   f->disconnect();
+    if (f->disconnect()) {
+        xsink->raiseException("FTP-IN-USE-ERROR", "the connection of this FtpClient object is used by the transfer "
+            "that writes to the stream that makes this call");
+    }
 }
 
 //! Returns a list of files from the FTP server in the server's long format in the current working directory or @ref nothing if the path cannot be found
@@ -576,9 +582,16 @@ ftp.get("file.txt", new FileOutputStream("/tmp/file-1.txt"));
     @throw FTP-RECEIVE-ERROR Incomplete message received on control port
     @throw FTP-FILE-OPEN-ERROR Could not create the local file
     @throw FTP-GET-ERROR There was an error retrieving the file, or the remote path contains a NUL, CR or LF character (since %Qore 3.0)
+    @throw OUTPUT-STREAM-CLOSED-ERROR \a output_stream has been closed
+    @throw FTP-IN-USE-ERROR the method is called by the \c write() method of the stream that a transfer of this object
+    writes to
 
     @note the output stream can be of any class, including a class implemented in %Qore that inherits
     @ref Qore::OutputStream "OutputStream"; a stream that is not I/O-thread safe is written in the calling thread
+
+    @note the \c write() method of a stream that is implemented in %Qore can call the methods of this object that do not use
+    the connection; the others raise \c FTP-IN-USE-ERROR, as the transfer uses it.  If the method deletes this object, the
+    transfer ends with \c OBJECT-ALREADY-DELETED.
 
     @note see FtpClient::connect() for additional exceptions that could be thrown when connections are implicitly established
 
@@ -613,9 +626,16 @@ ftp.get("file.iso", new FileOutputStream(local_path, True), offset);
     @throw FTP-RECEIVE-ERROR Incomplete message received on control port
     @throw FTP-RESTART-ERROR The server does not support restarting the transfer at the given offset
     @throw FTP-GET-ERROR There was an error retrieving the file, or \a offset is negative, or the remote path contains a NUL, CR or LF character (since %Qore 3.0)
+    @throw OUTPUT-STREAM-CLOSED-ERROR \a output_stream has been closed
+    @throw FTP-IN-USE-ERROR the method is called by the \c write() method of the stream that a transfer of this object
+    writes to
 
     @note the output stream can be of any class, including a class implemented in %Qore that inherits
     @ref Qore::OutputStream "OutputStream"; a stream that is not I/O-thread safe is written in the calling thread
+
+    @note the \c write() method of a stream that is implemented in %Qore can call the methods of this object that do not use
+    the connection; the others raise \c FTP-IN-USE-ERROR, as the transfer uses it.  If the method deletes this object, the
+    transfer ends with \c OBJECT-ALREADY-DELETED.
 
     @note see FtpClient::connect() for additional exceptions that could be thrown when connections are implicitly established
 

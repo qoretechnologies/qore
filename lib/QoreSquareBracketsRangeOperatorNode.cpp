@@ -349,7 +349,9 @@ QoreValue QoreSquareBracketsRangeOperatorNode::slice(const QoreValue& seq_value,
             if (start < stop) {
                 bin->append(((char*)seq->get<const BinaryNode>()->getPtr()) + start, length);
             } else {
-                bin->preallocate(length);
+                if (bin->preallocate(length, xsink)) {
+                    return QoreValue();
+                }
                 for (int64 i = start; i >= stop; --i) {
                     char* p = (char*)bin->getPtr() + start - i;
                     *p = ((char*)seq->get<const BinaryNode>()->getPtr())[i];

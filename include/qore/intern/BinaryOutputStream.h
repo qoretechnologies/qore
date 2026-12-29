@@ -56,12 +56,18 @@ public:
    }
 
    DLLLOCAL void close(ExceptionSink* xsink) override {
-      assert(!isClosed());
+      if (isClosed()) {
+         raiseClosed(xsink);
+         return;
+      }
       buf = 0;
    }
 
    DLLLOCAL void write(const void *ptr, int64 count, ExceptionSink *xsink) override {
-      assert(!isClosed());
+      if (isClosed()) {
+         raiseClosed(xsink);
+         return;
+      }
       assert(count >= 0);
       buf->append(ptr, count);
    }

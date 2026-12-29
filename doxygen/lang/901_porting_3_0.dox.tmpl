@@ -2661,6 +2661,8 @@
       with an exception (see \c q_func_t)
     - the three-argument @ref q_get_data(const QoreValue&,const char*&,size_t&) "q_get_data()" overload
       is deprecated in favor of the overload that takes caller-owned string storage
+    - the result of <tt>BinaryNode::preallocate()</tt> must be used: there is no buffer to write to if it is not 0; a
+      new overload with an \c ExceptionSink raises \c MEMORY-ALLOCATION-ERROR
     - \c QoreFile::write() returns \c int64
     - \c QoreProgram::deref() without an \c ExceptionSink releases the Program's own dependency reference with the last
       reference without clearing the Program, so it is never destroyed and its data's destructors never run; release
