@@ -33,7 +33,7 @@
 %requires FileLocationHandler
 
 module UrlDownloader {
-    version = "1.7";
+    version = "1.8";
     desc = "user module for downloading URLs to files with progress reporting";
     author = "David Nichols <david@qore.org>";
     url = "https://qore.org";
@@ -136,7 +136,7 @@ try {
 
     @section urldownloader_relnotes Release Notes
 
-    @subsection urldownloader_v1_7 UrlDownloader v1.7
+    @subsection urldownloader_v1_8 UrlDownloader v1.8
     - security behaviour change: the verification and trust options (\c verify, \c ca_file, \c ca_path and the
       standard TLS client options) apply to \c ftps URLs, which had only the process-wide TLS verification mode;
       \c ssl_pinned_cert is refused for them (see @ref urldownloadertls;

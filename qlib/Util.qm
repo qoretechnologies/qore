@@ -39,7 +39,7 @@
 %requires reflection
 
 module Util {
-    version = "3.15";
+    version = "3.16";
     desc    = "user module for generally useful routines";
     author  = "David Nichols <david@qore.org>";
     url     = "http://qore.org";
@@ -117,6 +117,10 @@ module Util {
 */
 /** @page utilrelnotes Release Notes
 
+
+    @section util_3_16 Util 3.16
+    - @ref Util::mask_diagnostic_url() "mask_diagnostic_url()" masks the login of a URL that is percent-encoded in a path
+      in more forms, also if the URL is encoded more than once or if only a part of it is encoded
 
     @section util_3_15 Util 3.15
     - @ref Util::parse_to_qore_value() "parse_to_qore_value()" and
