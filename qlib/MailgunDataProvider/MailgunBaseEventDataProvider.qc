@@ -308,16 +308,21 @@ public class MailgunBaseEventDataProvider inherits MailgunDataProviderBase, Data
         if (*string refusal = checkDelivery(payload)) {
             return refusal;
         }
-        hash<auto> event_data = getEventData(payload);
         string token = payload.signature.token;
-        switch (tokens.take(token, getDigest(event_data))) {
+        switch (tokens.take(token, getDigest(getEventData(payload)))) {
             case MailgunWebhookTokens::Known:
             case MailgunWebhookTokens::Busy:
-                return event_data.id.val() ? NOTHING : "the same event was accepted before";
+                return hasQueueId(payload) ? NOTHING : "the same event was accepted before";
             case MailgunWebhookTokens::Other:
                 return OtherEventText;
         }
         tokens.confirm(token);
+    }
+
+    #! Returns True if an infrastructure with a queue finds the ID of a delivery, see "id_path" in observersReady()
+    private bool hasQueueId(hash<auto> payload) {
+        auto id = payload."event-data".id;
+        return id.typeCode() == NT_STRING && id != "";
     }
 
     #! Reports the event of a delivery that acceptDelivery() accepted
@@ -328,12 +333,15 @@ public class MailgunBaseEventDataProvider inherits MailgunDataProviderBase, Data
         }
     }
 
-    #! Logs that an event is lost, as Mailgun does not send it again after an answer without an error
+    #! Logs that an event is refused
+    /** It is probably lost, as Mailgun does not send it again after an answer without an error; only an event that was
+        taken in before, and that comes again in another form, is not
+    */
     private logRefusal(string refusal) {
         # without a webhook signing key, the connection has to be changed
         log(has_signing_key && webhook_signing_key.val() ? LoggerLevel::WARN : LoggerLevel::ERROR,
-            "handleWebhookEvent: an event of type %s for the domain %s is refused and lost: %s", getEventType(), domain,
-            refusal);
+            "handleWebhookEvent: an event of type %s for the domain %s is refused and probably lost: %s",
+            getEventType(), domain, refusal);
     }
 
     #! Returns the event of a delivery that was checked

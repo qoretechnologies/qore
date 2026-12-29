@@ -637,8 +637,8 @@ printf("Sent: %s\n", result.id);
     @subsection mailgundataproviderv1_10 MailgunDataProvider v1.10
     - a trigger takes the signed token of a delivery once: the same delivery is ignored if it comes again, and another
       event with the token is refused; an event whose signed time is more than 9 hours away is refused as well
-    - the log has a warning for each event that is refused, as it is lost; it names the webhook signing key of the
-      connection as the likely cause if the signature is wrong
+    - the log has a warning for each event that is refused, as it is probably lost; it names the webhook signing key of
+      the connection as the likely cause if the signature is wrong
     - with an infrastructure that has a queue for deliveries, an event is stored before it is processed (see
       @ref DataProvider::DataProviderWebhook::createWebhook() "DataProviderWebhook::createWebhook()")
 

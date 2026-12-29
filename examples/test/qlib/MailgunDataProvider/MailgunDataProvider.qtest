@@ -1611,7 +1611,8 @@ public class MailgunDataProviderTest inherits QUnit::Test {
             callback(signed + {"event-data": event + other});
             assertEq(1, observer.events.size());
             assertEq(1, appender.messages.size());
-            assertRegex("^WARN .*refused and lost: its token was used for another event", appender.messages[0]);
+            assertRegex("^WARN .*refused and probably lost: its token was used for another event",
+                appender.messages[0]);
             assertNRegex("example-token|event-token|@example", appender.messages[0]);
             appender.messages = ();
         }
@@ -1712,7 +1713,7 @@ public class MailgunDataProviderTest inherits QUnit::Test {
             appender.messages = ();
             callback(signEvent(event, "test-signing-key", NOTHING, row.time));
             assertEq(1, appender.messages.size(), row.time);
-            assertRegex("^WARN .*refused and lost: .*" + row.text, appender.messages[0], row.time);
+            assertRegex("^WARN .*refused and probably lost: .*" + row.text, appender.messages[0], row.time);
         }
 
         # what is no delivery of Mailgun
@@ -1729,14 +1730,14 @@ public class MailgunDataProviderTest inherits QUnit::Test {
             appender.messages = ();
             callback(payload);
             assertEq(1, appender.messages.size(), $#.toString());
-            assertRegex("^WARN .*refused and lost: it", appender.messages[0], $#.toString());
+            assertRegex("^WARN .*refused and probably lost: it", appender.messages[0], $#.toString());
         }
         assertEq((), observer.events);
 
         # the likely cause of a wrong signature
         appender.messages = ();
         callback(signEvent(event, "other-key"));
-        assertRegex("^WARN .*refused and lost: .*webhook signing key of the connection, which is probably wrong",
+        assertRegex("^WARN .*probably lost: .*webhook signing key of the connection, which is probably wrong",
             appender.messages[0]);
         assertNRegex("test-signing-key|other-key", appender.messages[0]);
         cast<DelayedObservable>(source).stopEvents();
@@ -1772,6 +1773,16 @@ public class MailgunDataProviderTest inherits QUnit::Test {
         signed = signEvent({"event": "clicked"}, "test-signing-key");
         assertNothing(call_function(queue.accept, signed));
         assertRegex("accepted before", call_function(queue.accept, signed));
+        # the infrastructure finds no ID in these, so only the token tells as well
+        foreach hash<auto> payload in (
+            signEvent({}, "test-signing-key") - "event-data" + {"id": "4", "event": "clicked"},
+            signEvent({"event": "clicked", "id": ""}, "test-signing-key"),
+            signEvent({"event": "clicked", "id": 5}, "test-signing-key"),
+            signEvent({"event": "clicked", "id": {"a": "6"}}, "test-signing-key"),
+        ) {
+            assertNothing(call_function(queue.accept, payload), $#.toString());
+            assertRegex("accepted before", call_function(queue.accept, payload), $#.toString());
+        }
 
         assertRegex("signature mismatch", call_function(queue.accept, signEvent(event, "other-key")));
         assertRegex("more than 9 hours", call_function(queue.accept,
