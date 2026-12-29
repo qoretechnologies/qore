@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - module loading and thread stack guard during parsing
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 %modern
@@ -30,6 +31,10 @@ class MissingBinaryModuleFailFastTest inherits QUnit::Test {
             \sandboxChosenExceptionIsolationTest());
         addTestCase("S1: init-failed module preserves prior-attempt LOAD-MODULE-ERROR identity",
             \initFailedErrorIdentityTest());
+        addTestCase("retry a parse with more stack", \stackRetryTest());
+        addTestCase("bounded parser chains keep their origin", \boundedOriginTest());
+        addTestCase("parser failures replay, user exceptions retry (qore#9943)", \parserOriginTest());
+        addTestCase("warnings reported separately after a failed load (qore#9943)", \warningSinkTest());
         addTestCase("S1: multi-parse-error leaf preserves full exception chain on replay",
             \multiParseErrorChainTest());
         addTestCase("S2: cross-thread module registration invalidates active cache (P45x)",
@@ -461,6 +466,166 @@ class MissingBinaryModuleFailFastTest inherits QUnit::Test {
         assertTrue(threw);
         assertTrue(saw_leaf_init, "first branch reported original LEAF-INIT");
         assertTrue(saw_prior_attempt, "second branch reported LOAD-MODULE-ERROR (prior attempt, arg=LeafInit8988)");
+    }
+
+    stackRetryTest() {
+        if (!Option::HAVE_STACK_GUARD) {
+            testSkip("no stack guard");
+        }
+        string dir = tmp.path + "/stack";
+        mkdir(dir);
+        string head = "{ version = '1.0'; desc = 't'; author = 't'; url = 'http://x'; license = 'MIT';";
+        # Find a depth where the call fits but the parser needs more stack. Frame sizes vary by build and mode.
+        # Each probe needs a fresh module because a successful load registers it. Limit the search to 15 probes.
+        string nest = strmul("a + ", 400) + "a";
+        for (int i = 0; i < 15; ++i) {
+            writeFile(sprintf("%s/Deep9943x%d.qm", dir, i), sprintf("%%modern\nmodule Deep9943x%d %s }\n"
+                "public int sub deep9943x%d(int a) { return %s; }\n", i, head, i, nest));
+        }
+        writeFile(dir + "/Outer9943.qm", "%modern\nmodule Outer9943 " + head + "\n"
+            "    domains = 'MODULES,EMBEDDED_LOGIC';\n"
+            "    init = sub () {\n"
+            "        our hash<auto> result = {};\n"
+            "        int lo = 0; int hi = 32768;\n"
+            "        for (int i = 0; i < 15; ++i) {\n"
+            "            int depth = (lo + hi) / 2;\n"
+            "            string path = '" + dir + "/Deep9943x' + i + '.qm';\n"
+            "            string first;\n"
+            "            try { first = outer_rec(depth, path); } catch (hash<ExceptionInfo> ex) { first = ex.err; }\n"
+            "            if (first == 'PARSE-STACK-LIMIT-EXCEEDED') {\n"
+            "                result = {'path': path, 'second': outer_rec(0, path)};\n"
+            "                break;\n"
+            "            }\n"
+            "            if (first == 'ok') { lo = depth; } else { hi = depth; }\n"
+            "        }\n    };\n}\n"
+            "string sub outer_rec(int d, string path) {\n"
+            "    if (d > 0) { string r = outer_rec(d - 1, path); return r; }\n"
+            "    try { load_module(path); return 'ok'; } catch (hash<ExceptionInfo> ex) { return ex.err; }\n}\n"
+            "public hash<auto> sub stackResults9943() { return result; }\n");
+        int old = get_default_thread_stack_size();
+        on_exit set_default_thread_stack_size(old);
+        set_default_thread_stack_size(4 * 1024 * 1024);
+        Queue q();
+        background sub () {
+            try {
+                Program p(PO_NEW_STYLE);
+                p.parse(sprintf("%%requires %s/Outer9943.qm\n", dir), "stack");
+                q.push(p.callFunction("stackResults9943"));
+            } catch (hash<ExceptionInfo> ex) {
+                q.push({"error": ex.err, "desc": ex.desc});
+            }
+        }();
+        hash<auto> result = q.get(60s);
+        assertTrue(exists result.path, sprintf("no parse stack error: %y", result));
+        assertEq("ok", result.second);
+%ifdef QoreDebug
+        assertEq(2, dbg_get_module_load_attempts(result.path));
+%endif
+    }
+
+    boundedOriginTest() {
+        string dir = tmp.path + "/bounded";
+        mkdir(dir);
+        string head = "{ version = '1.0'; desc = 't'; author = 't'; url = 'http://x'; license = 'MIT';";
+        string src = "%modern\nmodule Many9943 " + head + " }\n";
+        for (int i = 0; i < 25; ++i) {
+            src += sprintf("public nothing sub bad%d() { rethrow; }\n", i);
+        }
+        writeFile(dir + "/Many9943.qm", src);
+        writeFile(dir + "/Via9943.qm", "%modern\nmodule Via9943 " + head + " }\n%requires Many9943\n");
+        # Catch each load separately because ExceptionInfo exposes at most 20 entries per chain.
+        # The second branch first sees the cached leaf, then its own cached failure.
+        writeFile(dir + "/Warm9943.qm", "%modern\nmodule Warm9943 " + head + " }\n%requires Many9943\n");
+        writeFile(dir + "/Branches9943.qm", "%modern\nmodule Branches9943 " + head
+            + "    domains = 'MODULES,EMBEDDED_LOGIC';\n"
+            "    init = sub () {\n"
+            "        our int notes = 0;\n"
+            "        foreach string name in ('Warm9943', 'Via9943', 'Via9943') {\n"
+            "            try { load_module(name); } catch (hash<ExceptionInfo> ex) {\n"
+            "                *hash<ExceptionInfo> cur = ex;\n"
+            "                while (cur) {\n"
+            "                    if (cur.err == 'RETHROW-NOT-IN-CATCH-BLOCK'\n"
+            "                            && cur.desc =~ /further exceptions? suppressed/) { ++notes; }\n"
+            "                    cur = cur.next;\n"
+            "                }\n"
+            "            }\n"
+            "        }\n    };\n}\n"
+            "public int sub noteCount9943() { return notes; }\n");
+        Program p(PO_NEW_STYLE);
+%ifdef QoreDebug
+        dbg_reset_module_load_attempts();
+%endif
+        p.parse(sprintf("%%prepend-module-path \"%s\"\n%%requires Branches9943\n", dir), "bounded");
+        int notes = p.callFunction("noteCount9943");
+        assertEq(2, notes);
+%ifdef QoreDebug
+        assertEq(1, dbg_get_module_load_attempts("Via9943"));
+%endif
+    }
+
+    parserOriginTest() {
+        string dir = tmp.path + "/origin";
+        mkdir(dir);
+        list<hash<auto>> rows = (
+            {"name": "Unused9943", "body": "public nothing sub f() { int unused9943; }",
+                "err": "UNREFERENCED-VARIABLE", "text": "unused9943", "attempts": 1},
+            {"name": "Rethrow9943", "body": "public nothing sub f() { rethrow; }",
+                "err": "RETHROW-NOT-IN-CATCH-BLOCK", "text": "catch blocks", "attempts": 1},
+            {"name": "Replace9943", "body": "int sub f() { Program p(PO_NEW_STYLE); "
+                "try { p.parse('nothing sub g() { rethrow; }', 'bad'); } catch (hash<ExceptionInfo> ex) { "
+                "rethrow 'UNREFERENCED-VARIABLE', 'replacement'; } return 0; } public const V = f();",
+                "err": "UNREFERENCED-VARIABLE", "text": "replacement", "attempts": 2},
+            {"name": "User9943", "body": "int sub f() { throw 'UNREFERENCED-VARIABLE', 'from user code'; } "
+                "public const V = f();", "err": "UNREFERENCED-VARIABLE", "text": "from user code", "attempts": 2},
+        );
+        foreach hash<auto> row in (rows) {
+            writeFile(dir + "/" + row.name + ".qm", sprintf("%%modern\nmodule %s { version = '1.0'; "
+                "desc = 't'; author = 't'; url = 'http://x'; license = 'MIT'; }\n%s\n", row.name, row.body));
+            Program p(PO_NEW_STYLE);
+            list<string> messages;
+%ifdef QoreDebug
+            dbg_reset_module_load_attempts();
+%endif
+            try {
+                p.parse(sprintf("%%prepend-module-path \"%s\"\n%%requires %s\n%%requires %s\n",
+                    dir, row.name, row.name), row.name);
+            } catch (hash<ExceptionInfo> ex) {
+                *hash<ExceptionInfo> cur = ex;
+                while (cur) {
+                    if (cur.err == row.err) {
+                        messages += cur.desc;
+                    }
+                    cur = cur.next;
+                }
+            }
+            assertEq(2, messages.size(), row.name);
+            assertTrue(index(messages[0], row.text) >= 0, messages[0]);
+            assertEq(messages[0], messages[1], row.name);
+%ifdef QoreDebug
+            assertEq(row.attempts, dbg_get_module_load_attempts(row.name), row.name);
+%endif
+        }
+    }
+
+    warningSinkTest() {
+        # The same warning mask with a separate warning sink must let the second load succeed.
+        string dir = tmp.path + "/sink";
+        mkdir(dir);
+        string head = "{ version = '1.0'; desc = 't'; author = 't'; url = 'http://x'; license = 'MIT';";
+        writeFile(dir + "/Warn9943.qm", "%modern\nmodule Warn9943 " + head + " }\n"
+            "public nothing sub f9943() { int unused9943; }\n");
+        writeFile(dir + "/Sinks9943.qm", "%modern\nmodule Sinks9943 " + head + "\n"
+            "    domains = 'MODULES,EMBEDDED_LOGIC';\n"
+            "    init = sub () {\n"
+            "        string path = '" + dir + "/Warn9943.qm';\n"
+            "        our string first;\n"
+            "        try { load_module(path); } catch (hash<ExceptionInfo> ex) { first = ex.err; }\n"
+            "        our string second = load_module_warn(path).err;\n"
+            "    };\n}\n"
+            "public list<string> sub sinkResults9943() { return (first, second); }\n");
+        Program p(PO_NEW_STYLE);
+        p.parse(sprintf("%%requires %s/Sinks9943.qm\n", dir), "sink");
+        assertEq(("UNREFERENCED-VARIABLE", "UNREFERENCED-VARIABLE"), p.callFunction("sinkResults9943"));
     }
 
     multiParseErrorChainTest() {

@@ -164,6 +164,9 @@ struct QoreExceptionBase {
     //! external information that receives it gets the paths of the host in its text by their file names only;
     //! copies (rethrows) keep it (qore#9181)
     bool host_origin = false;
+
+    //! Set only by ParseException, including warnings promoted to errors (qore#9943)
+    bool parser_origin = false;
     //! true if the runtime raised the exception because the stack limit was exceeded; kept by a rethrow without new
     //! values only, as the text of others can be the code's own: only an exception with it is dropped (see
     //! qore_exit_block_merge())
@@ -466,6 +469,8 @@ public:
                 note->loc_pids = first_omitted->loc_pids;
                 // and its text (the error code) is that of the code that raised that exception (qore#9181)
                 note->host_origin = first_omitted->host_origin;
+                // The suppression note borrows its error code from the head (qore#9943).
+                note->parser_origin = head->parser_origin;
                 if (dropped_sandboxed) {
                     note->sandboxed = true;
                     note->sandboxed_pgm_id = dropped_pgm_id;
@@ -590,6 +595,7 @@ class ParseException : public QoreException {
 public:
     // called for parse exceptions
     DLLLOCAL ParseException(const QoreProgramLocation& loc, const char* err, QoreStringNode* desc) : QoreException(loc, err, desc) {
+        parser_origin = true;
     }
 };
 
