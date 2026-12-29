@@ -61,7 +61,7 @@ module DataProvider {
     # of lazy registrations and the restore of a pending one, the second copy of a failure that a stop ended, and the
     # removal of a thread's frame of a lazy value or an app
     domains = "DATABASE,PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
-    version = "3.68";
+    version = "3.70.1";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -2559,6 +2559,17 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 */
 /** @page dataprovider_relnotes Release Notes
 
+
+    @section dataprovider_v3_70_1 DataProvider v3.70.1
+    - a bulk stream ends with the block that reaches its \c limit, also if it is a full block, and when it raises
+      \c NO-DATA or \c MAX-RECORDS-EXCEEDED, and releases then what it holds; it stayed valid until the next read (see
+      @ref DataProvider::AbstractDataProviderBulkRecordInterface::getShapedValue()
+      "AbstractDataProviderBulkRecordInterface::getShapedValue()";
+      <a href="https://github.com/qoretechnologies/qore/issues/10446">issue 10446</a>)
+    - added @ref DataProvider::AbstractDataProviderRecordIterator::lastRecordImpl()
+      "AbstractDataProviderRecordIterator::lastRecordImpl()" for subclasses that release a resource with the last record
+    - a bulk interface made from a record iterator does not raise \c NO-DATA if the iterator has already returned a
+      record
 
     @section dataprovider_v3_68 DataProvider v3.68
     - malformed condition operators are now refused with \c WHERE-ERROR (before records are read or changed on

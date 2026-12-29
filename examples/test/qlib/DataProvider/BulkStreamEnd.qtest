@@ -1,0 +1,233 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires dataframe
+
+%exec-class BulkStreamEndTest
+
+#! A stream of 5 records in blocks of the given shape that counts how often it reads and ends
+class CountingStream inherits AbstractDataProviderBulkRecordInterface {
+    public {
+        #! the number of records in the stream
+        const Total = 5;
+
+        #! the number of blocks read
+        int reads = 0;
+
+        #! the number of times that the stream ended
+        int ends = 0;
+
+        #! the error to raise at the end of the stream, if any
+        *string end_error;
+
+        #! the error to raise at the next read, if any
+        *string read_error;
+    }
+
+    private {
+        DataProviderShape shape;
+        int pos = 0;
+    }
+
+    constructor(DataProviderShape shape, int block_size, *hash<auto> opts)
+            : AbstractDataProviderBulkRecordInterface(block_size, opts.requires_result, opts.max_records,
+                opts.limit) {
+        self.shape = shape;
+        # a stream with no records
+        if (opts.empty) {
+            pos = Total;
+        }
+    }
+
+    private *auto getShapedValueImpl() {
+        ++reads;
+        if (*string err = remove read_error) {
+            throw err;
+        }
+        list<int> ids = map $1, xrange(pos + 1, min(pos + block_size, Total) + 1);
+        if (!ids) {
+            return;
+        }
+        pos += ids.size();
+        switch (shape) {
+            case DataProviderShape::RowRecords:
+                list<auto> records = ();
+                foreach int id in (ids) {
+                    push records, {"id": id};
+                }
+                return records;
+            case DataProviderShape::HashOfLists:
+                return {"id": ids};
+            case DataProviderShape::BufferColumns:
+                return ColumnarResult::fromColumnHash({"id": ids});
+            case DataProviderShape::DataFrameBlock:
+                return new DataFrame::DataFrame({"id": ids});
+        }
+        throw "UNEXPECTED-SHAPE";
+    }
+
+    private *hash<auto> getValueImpl() {
+        throw "UNEXPECTED-CALL";
+    }
+
+    private markInvalid() {
+        AbstractDataProviderBulkRecordInterface::markInvalid();
+        ++ends;
+        if (end_error) {
+            throw end_error;
+        }
+    }
+}
+
+#! A bulk stream ends with the block that reaches its limit and with an error, and ends only once (qore#10446)
+class BulkStreamEndTest inherits QUnit::Test {
+    private {
+        const Shapes = (
+            DataProviderShape::RowRecords,
+            DataProviderShape::HashOfLists,
+            DataProviderShape::BufferColumns,
+            DataProviderShape::DataFrameBlock,
+        );
+    }
+
+    constructor() : Test("BulkStreamEnd", "1.0") {
+        foreach DataProviderShape shape in (Shapes) {
+            string name = AbstractDataProcessor::shapeName(shape);
+            addTestCase(name + ": the last block ends the stream", \lastBlockTest(), shape);
+            addTestCase(name + ": an error ends the stream", \errorTest(), shape);
+        }
+        addTestCase("an error of the source", \sourceErrorTest());
+        addTestCase("blocks after records", \afterRecordsTest());
+        set_return_value(main());
+    }
+
+    private lastBlockTest(DataProviderShape shape) {
+        # name: block size, options, number of blocks that return records, IDs, does the last block end the stream?
+        hash<string, list<auto>> cases = {
+            "the limit is one block": (1000, {"limit": 1}, 1, (1,), True),
+            "the limit is the block size": (2, {"limit": 2}, 1, (1, 2), True),
+            "the limit is reached with a full block": (2, {"limit": 4}, 2, (1, 2, 3, 4), True),
+            "the limit is reached with a part of a block": (2, {"limit": 3}, 2, (1, 2, 3), True),
+            "the limit is the number of records": (5, {"limit": 5}, 1, (1, 2, 3, 4, 5), True),
+            "the limit is larger than the number of records": (2, {"limit": 9}, 3, (1, 2, 3, 4, 5), True),
+            "the limit is the maximum": (2, {"limit": 4, "max_records": 4}, 2, (1, 2, 3, 4), True),
+            "the limit is less than the maximum": (2, {"limit": 2, "max_records": 4}, 1, (1, 2), True),
+            "the maximum is not reached": (2, {"max_records": 6}, 3, (1, 2, 3, 4, 5), True),
+            "the maximum is reached with a short block": (2, {"max_records": 5}, 3, (1, 2, 3, 4, 5), True),
+            # a block of up to one record more than the maximum is read, so the last block is a short one
+            "the maximum is reached with one block": (1000, {"max_records": 5}, 1, (1, 2, 3, 4, 5), True),
+            # the stream must look for one more record
+            "the maximum is reached with full blocks": (1, {"max_records": 5}, 5, (1, 2, 3, 4, 5), False),
+            "no limit and a full last block": (1, {}, 5, (1, 2, 3, 4, 5), False),
+        };
+        foreach hash<auto> i in (cases.pairIterator()) {
+            CountingStream stream(shape, i.value[0], i.value[1]);
+            list<auto> ids = ();
+            for (int n = 0; n < i.value[2]; ++n) {
+                assertTrue(stream.valid(), i.key);
+                assertEq(0, stream.ends, i.key);
+                ids += map $1.id, getRecords(stream.getShapedValue());
+            }
+            assertEq(i.value[3], ids, i.key);
+            assertEq(i.value[3].size(), stream.getRecordCount(), i.key);
+            assertEq(!i.value[4], stream.valid(), i.key);
+            assertEq(i.value[4] ? 1 : 0, stream.ends, i.key);
+
+            # the end, and nothing is read or ended again after it
+            int reads = stream.reads + (i.value[4] ? 0 : 1);
+            assertNothing(stream.getShapedValue(), i.key);
+            assertNothing(stream.getShapedValue(), i.key);
+            assertNothing(stream.getValue(), i.key);
+            assertFalse(stream.valid(), i.key);
+            assertEq(1, stream.ends, i.key);
+            assertEq(reads, stream.reads, i.key);
+        }
+    }
+
+    private errorTest(DataProviderShape shape) {
+        foreach *string end_error in (NOTHING, "END-ERROR") {
+            CountingStream stream(shape, 1000, {"requires_result": True, "empty": True});
+            stream.end_error = end_error;
+            assertThrows("NO-DATA", \stream.getShapedValue());
+            checkEnded(stream);
+
+            stream = new CountingStream(shape, 2, {"max_records": 4});
+            assertEq(2, getRecords(stream.getShapedValue()).size());
+            assertEq(2, getRecords(stream.getShapedValue()).size());
+            stream.end_error = end_error;
+            assertThrows("MAX-RECORDS-EXCEEDED", \stream.getShapedValue());
+            checkEnded(stream);
+
+            stream = new CountingStream(shape, 1000, {"max_records": 4});
+            stream.end_error = end_error;
+            assertThrows("MAX-RECORDS-EXCEEDED", \stream.getShapedValue());
+            checkEnded(stream);
+        }
+
+        # an error at the end of a stream without another error is reported
+        CountingStream stream(shape, 1000, {"limit": 1});
+        stream.end_error = "END-ERROR";
+        assertThrows("END-ERROR", \stream.getShapedValue());
+        checkEnded(stream);
+    }
+
+    private checkEnded(CountingStream stream) {
+        assertFalse(stream.valid());
+        assertEq(1, stream.ends);
+        assertNothing(stream.getShapedValue());
+        assertEq(1, stream.ends);
+    }
+
+    #! The stream cannot know if its source can be read again after an error, so the source decides
+    private sourceErrorTest() {
+        CountingStream stream(DataProviderShape::HashOfLists, 2, {"limit": 2});
+        stream.read_error = "SOURCE-ERROR";
+        assertThrows("SOURCE-ERROR", \stream.getShapedValue());
+        assertTrue(stream.valid());
+        assertEq(0, stream.ends);
+        assertEq({"id": (1, 2)}, stream.getShapedValue());
+        assertEq(1, stream.ends);
+    }
+
+    #! A record that was already read meets "requires_result"
+    private afterRecordsTest() {
+        DefaultRecordIterator<hash<auto>> iter(new ListIterator(({"id": 1},)), NOTHING, {"requires_result": True});
+        assertTrue(iter.next());
+        assertNothing(iter.getBulkApi().getValue());
+
+        iter = new DefaultRecordIterator<hash<auto>>(new ListIterator(()), NOTHING, {"requires_result": True});
+        assertThrows("NO-DATA", \iter.getBulkApi().getValue());
+    }
+
+    private list<hash<auto>> getRecords(auto block) {
+        return AbstractDataProcessor::hashListToRecords(AbstractDataProviderBulkRecordInterface::toHashList(block));
+    }
+}

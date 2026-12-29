@@ -2395,6 +2395,10 @@
       parsed or is not a hash gave it, and it can hold credentials; they no longer do, and a \c PERMISSION-DENIED one
       names the restricted functional domains (see @ref FileLocationHandler::FileLocationHandler::checkOptions() "FileLocationHandler::FileLocationHandler::checkOptions()";
       <a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>)
+    - fixed an update that was lost although it reported success if it followed a search with a \c limit on the same
+      datasource and the object of the search was kept: the search now ends with its last record; see
+      @ref dbdataprovider_v2_23 "DbDataProvider v2.23"
+      (<a href="https://github.com/qoretechnologies/qore/issues/10446">issue 10446</a>)
 
     @section bug_fixes_3_0_modules Standard Modules
 
