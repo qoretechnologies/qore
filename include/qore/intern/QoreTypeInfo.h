@@ -2976,7 +2976,8 @@ protected:
 
     // returns true if there is no type or if the type can be converted to a scalar value, false if otherwise
     DLLLOCAL virtual bool canConvertToScalarImpl() const {
-        return false;
+        // as for *int and *string, which are the or-nothing types of the values of enums
+        return true;
     }
 
     DLLLOCAL virtual bool hasDefaultValueImpl() const {
