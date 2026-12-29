@@ -723,25 +723,30 @@ public class HttpAsyncSocketIoController {
 
     #! Enqueues a multiplexed resume to run on the host callback dispatcher (zero sandbox context; qore#9767)
     private:internal enqueueServerResume(AbstractPollOperation op, string uh, string state) {
-        pending_server_resumes.push({
-            "op": op,
-            "uh": uh,
-            "state": state,
-        });
         *EventNotifier n;
         {
             AutoLock al(resume_notifier_lock);
             n = resume_notifier;
+            if (!n) {
+                logIntern(LoggerLevel::ERROR,
+                    "cannot enqueue server resume for %y (%s): server resume notifier is not armed", uh, state);
+                throw "HTTP-SERVER-RESUME-ERROR", sprintf("cannot resume %s stream %y: server resume notifier is "
+                    "not armed", state, uh);
+            }
+            pending_server_resumes.push({
+                "op": op,
+                "uh": uh,
+                "state": state,
+            });
         }
-        if (n) {
-            n.notify();
-        }
+        n.notify();
     }
 
     #! Lazily submits the host-owned resume notifier on the host dispatch thread so sandboxed callers can trigger
     #! resumeMultiplexedReading() without capturing their governing sandbox into AsyncIoController::submit() (qore#9767)
-    /** If arming fails, the error is logged at ERROR level and the dispatched request still proceeds; any sandboxed
-        resume enqueued in @ref pending_server_resumes waits until a later request with a streamed body arms a notifier.
+    /** If arming fails, the error is logged at ERROR level and the dispatched request still proceeds; a trusted
+        handler resumes directly, while a sandboxed handler calling @ref enqueueServerResume() fails immediately with
+        \c HTTP-SERVER-RESUME-ERROR instead of enqueuing an undrained resume.
     */
     private:internal ensureServerResumeNotifier() {
         if (!server_resume_multiplexed_call || SandboxManager::isSandboxed()) {
@@ -7827,7 +7832,13 @@ public class HttpAsyncSocketIoController {
         # connection, route the request to it instead of the pool
         *code<nothing()> resume_reading;
         if (body_streaming) {
-            ensureServerResumeNotifier();
+            # Remember whether the connection's own dispatch thread is sandboxed (e.g. a listener added by sandboxed
+            # code): if so, never arm or use the server's authority so the connection stays in its listener's sandbox
+            # (qore#9767).
+            bool connection_sandboxed = SandboxManager::isSandboxed();
+            if (!connection_sandboxed) {
+                ensureServerResumeNotifier();
+            }
             Mutex h3_resume_m();
             Counter h3_resume_once(1);
             resume_reading = sub () {
@@ -7841,7 +7852,21 @@ public class HttpAsyncSocketIoController {
                         }
                     }
                     if (should_resume) {
-                        resumeMultiplexedReadingWithServerAuthority(h3op, uh, HttpConnectionState::Http3);
+                        try {
+                            if (connection_sandboxed) {
+                                resumeMultiplexedReading(h3op, uh, HttpConnectionState::Http3);
+                            } else {
+                                resumeMultiplexedReadingWithServerAuthority(h3op, uh, HttpConnectionState::Http3);
+                            }
+                        } catch () {
+                            # Failed to hand off the resume (e.g. unarmed server resume notifier): release the claim
+                            # so the host dispatch thread's cleanup path can still resume the connection directly.
+                            {
+                                AutoLock al(h3_resume_m);
+                                h3_resume_once.inc();
+                            }
+                            rethrow;
+                        }
                     }
                 });
             };
@@ -12326,12 +12351,19 @@ public class HttpAsyncSocketIoController {
         *Queue custom_body_queue;
         *Counter body_queue_once;
         *Mutex body_queue_m;
+        bool connection_sandboxed = False;
         if (body_streaming) {
-            ensureServerResumeNotifier();
+            # Remember whether the connection's own dispatch thread is sandboxed (e.g. a listener added by sandboxed
+            # code): if so, never arm or use the server's authority for resumes or body-queue operations so the
+            # connection stays in its listener's sandbox (qore#9767).
+            connection_sandboxed = SandboxManager::isSandboxed();
+            if (!connection_sandboxed) {
+                ensureServerResumeNotifier();
+            }
             server_body_queue = new Queue(max_body_queue_size);
             body_queue_once = new Counter(1);
             body_queue_m = new Mutex();
-            if (server_register_body_queue_call && !SandboxManager::isSandboxed()) {
+            if (server_register_body_queue_call && !connection_sandboxed) {
                 SandboxManager::checkProcessWideRegistrationOf("HttpAsyncSocketIoController::body_queue",
                     server_body_queue);
             }
@@ -12346,13 +12378,26 @@ public class HttpAsyncSocketIoController {
                 return True;
             };
             # also in a canceled thread: nobody else resumes the reading once it has been claimed; runs with the
-            # server's own authority so a sandboxed handler resuming the stream does not resubmit the connection
-            # operation under the handler's sandbox (qore#9767)
+            # server's own authority only when the connection itself is host-owned (qore#9767)
             resume_body_once = sub () {
                 defer_thread_cancel(sub () {
                     if (claim_body_resume()) {
-                        resumeMultiplexedReadingWithServerAuthority(dispatch_h2op, dispatch_uh,
-                            HttpConnectionState::Http2);
+                        try {
+                            if (connection_sandboxed) {
+                                resumeMultiplexedReading(dispatch_h2op, dispatch_uh, HttpConnectionState::Http2);
+                            } else {
+                                resumeMultiplexedReadingWithServerAuthority(dispatch_h2op, dispatch_uh,
+                                    HttpConnectionState::Http2);
+                            }
+                        } catch () {
+                            # Failed to hand off the resume (e.g. unarmed server resume notifier): release the claim
+                            # so the host dispatch thread's cleanup path can still resume the connection directly.
+                            {
+                                AutoLock al(body_resume_m);
+                                body_resume_once.inc();
+                            }
+                            rethrow;
+                        }
                     }
                 });
             };
@@ -12452,7 +12497,11 @@ public class HttpAsyncSocketIoController {
                     }
                     if (need_register) {
                         try {
-                            registerServerBodyQueue(dispatch_h2op, dispatch_stream_id, server_body_queue);
+                            if (connection_sandboxed) {
+                                dispatch_h2op.registerStreamQueue(dispatch_stream_id, server_body_queue, NOTHING, True);
+                            } else {
+                                registerServerBodyQueue(dispatch_h2op, dispatch_stream_id, server_body_queue);
+                            }
                         } catch (hash<ExceptionInfo> ex) {
                             {
                                 AutoLock al(body_queue_m);
@@ -12470,7 +12519,11 @@ public class HttpAsyncSocketIoController {
                         AutoLock al(body_queue_m);
                         target = custom_body_queue ?? server_body_queue;
                     }
-                    cancelServerBodyQueue(target, err, desc);
+                    if (connection_sandboxed) {
+                        target.setError(err, desc);
+                    } else {
+                        cancelServerBodyQueue(target, err, desc);
+                    }
                 } : NOTHING,
                 "register_body_queue": body_streaming ? sub (Queue q) {
                     dispatch_h2op.registerStreamQueue(dispatch_stream_id, q, NOTHING, True);
