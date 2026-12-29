@@ -1226,6 +1226,8 @@ public class MailgunDataProviderTest inherits QUnit::Test {
                     .getDataProvider();
                 TestObserver observer();
                 AbstractDataProvider source = startTrigger(provider, action.path, observer);
+                MailgunRestClient::MailgunRestClientIo first_client
+                    = cast<MailgunDataProvider::MailgunDataProviderBase>(source).getRestClient();
                 int requests = handler.requests.size();
                 assertTrue(isReported(observer, event, old_key ?? "test-api-key"), label);
                 assertFalse(isReported(observer, event, "new-key"), label);
@@ -1239,6 +1241,14 @@ public class MailgunDataProviderTest inherits QUnit::Test {
                 assertTrue(isReported(observer, event, "new-key"), label);
                 assertFalse(isReported(observer, event, old_key ?? "test-api-key"), label);
                 assertEq(client, cast<MailgunDataProvider::MailgunDataProviderBase>(source).getRestClient(), label);
+
+                # the client that registered the webhook gets the logger as well, as it can be needed to remove it
+                assertNeq(client, first_client, label);
+                Logger logger("changed", LoggerLevel::getLevelInfo());
+                source.setLogger(logger);
+                assertEq((logger, logger), (client.getLogger(), first_client.getLogger()), label);
+                source.setLogger();
+                assertEq((NOTHING, NOTHING), (client.getLogger(), first_client.getLogger()), label);
 
                 # the key is removed again: the API key of the new client is used
                 source.updateConnectionObjects(changed, getTestClient(port, {"apikey": "other-api-key"}));

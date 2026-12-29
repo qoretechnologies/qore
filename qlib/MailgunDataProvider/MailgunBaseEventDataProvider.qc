@@ -83,6 +83,25 @@ public class MailgunBaseEventDataProvider inherits MailgunDataProviderBase, Data
         stopEventsIntern();
     }
 
+    #! Sets the logger of the data provider and of its REST clients
+    /** A trigger that runs has two of them after a change of its connection: the new one, and the one that registered the
+        webhook, which can be needed to remove it. Each gets the logger only if the calling code may give it to it (see
+        @ref Logger::LoggerWrapper::mayGiveLoggerTo() "LoggerWrapper::mayGiveLoggerTo()"), and keeps its logger
+        otherwise
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code tried to change the logger
+        of a data provider that its sandbox did not create (see
+        @ref Logger::LoggerWrapper::setLogger() "LoggerWrapper::setLogger()")
+    */
+    setLogger(*LoggerInterface logger) {
+        # the client of an unchanged connection is not listed twice
+        *MailgunRestClient::MailgunRestClientIo cur_webhook_rest = webhook_rest;
+        if (cur_webhook_rest && cur_webhook_rest == rest) {
+            remove cur_webhook_rest;
+        }
+        Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (rest, cur_webhook_rest));
+    }
+
     #! Returns the event type that this provider handles
     /** Must be overridden by subclasses */
     abstract string getEventType();
