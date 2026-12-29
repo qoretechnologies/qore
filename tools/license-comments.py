@@ -33,7 +33,7 @@ DOC_COMMENT = re.compile(rb"^[ \t]*(/\*\*(?!/).*?\*/)", re.DOTALL | re.MULTILINE
 LICENSE = re.compile(rb"Permission\s+is\s+hereby\s+granted|SPDX-License-Identifier|WITHOUT\s+WARRANTY"
                      rb"|\A/\*\*\s*(\S+\s+)?Copyright\s+(\(C\)\s+)?[0-9]")
 #: only blank lines, "#" comments and parse directives stand before the first comment of a file
-START = re.compile(rb"\A(?:[ \t]*(?:[#%][^\n]*)?\r?\n)*[ \t]*\Z")
+START = re.compile(rb"\A(?:[ \t]*(?:[#%][^\r\n]*)?\r?\n)*[ \t]*\Z")
 
 COPYRIGHT = rb"Copyright (?:\(C\) )?[0-9][0-9, -]* Qore Technologies, s\.r\.o\."
 MIT = rb"""Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated

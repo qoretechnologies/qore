@@ -25,7 +25,12 @@ def load_tool():
     """Returns the tool as a module, without a bytecode file in the source tree."""
     spec = importlib.util.spec_from_file_location("license_comments", TOOL)
     module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    saved = sys.dont_write_bytecode
+    sys.dont_write_bytecode = True
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        sys.dont_write_bytecode = saved
     return module
 
 
@@ -96,6 +101,8 @@ class LicenseCommentTest(unittest.TestCase):
             "after code": HEAD + "const A = 1;\n/**" + LICENSE + CODE,
             "after another comment": HEAD + "/* text */\n/**" + LICENSE + CODE,
             "twice": good_text + "/**" + LICENSE + "\n",
+            "only a copyright line": HEAD + "/** Test.qc Copyright 2026 Qore Technologies, s.r.o. */" + CODE,
+            "only an SPDX line": HEAD + "/** Reads files\n    SPDX-License-Identifier: MIT\n*/" + CODE,
             "changed license": good_text.replace("free of charge", "for a charge"),
         }
         good = self.add("a.qc", good_text)
@@ -110,6 +117,22 @@ class LicenseCommentTest(unittest.TestCase):
                 self.assertIn("no file changed", result.stdout)
                 self.assertEqual(good_text.encode(), good.read_bytes())
                 self.assertEqual(text.encode(), other.read_bytes())
+
+    def test_modules_directory(self):
+        path = self.tree / "modules/test/qlib/Test.qm"
+        path.parent.mkdir(parents=True)
+        path.write_text("/**" + LICENSE + CODE, encoding="utf-8")
+        self.assertIn("modules/test/qlib/Test.qm: license", self.run_tool("check").stdout)
+        self.assertEqual("1 files changed\n", self.run_tool("change").stdout)
+        self.assertEqual("/*" + LICENSE + CODE, path.read_text(encoding="utf-8"))
+
+    def test_many_lines_before_code(self):
+        # with Windows line ends; the time must not grow with each line in a way that the check does not end
+        self.add("a.qc", "# text\r\n" * 2000 + "const A = 1;\r\n/**" + LICENSE + CODE)
+        result = subprocess.run([sys.executable, "-I", str(TOOL), "check", str(self.tree)], capture_output=True,
+                                text=True, check=False, timeout=60)
+        self.assertEqual(1, result.returncode, result.stderr)
+        self.assertIn("qlib/Test/a.qc:2002: license in a documentation comment that has another form", result.stdout)
 
     def test_other_comments(self):
         texts = {
