@@ -8669,6 +8669,12 @@ class HttpSessionCodeRecord {
         *string stream_key;
         #! True if it cannot be decided whose code opened the session
         bool undecided = False;
+        #! the owners of the objects that serve the requests which code of the request makes itself, by call
+        hash<string, hash<string, bool>> calls = {};
+        #! the number of such calls until now
+        int call_count = 0;
+        #! True if the persistence that the handler has now was set while an object of another owner served such a call
+        bool set_by_other = False;
     }
 
     constructor(AbstractHttpRequestHandler handler, *string key) {
@@ -8750,8 +8756,64 @@ class HttpSessionCodeRecord {
         return True;
     }
 
+    #! notes that code of the request makes a request itself; returns the name of the call
+    string enterCall() {
+        string id = (++call_count).toString();
+        calls{id} = {};
+        return id;
+    }
+
+    #! notes the owners of objects that serve the last one of the requests that code of the request makes
+    noteCall(list<auto> objects) {
+        *string id = (keys calls).last();
+        if (!exists id) {
+            return;
+        }
+        hash<string, bool> marks;
+        try {
+            marks = HttpSessionCodeRecord::getMarks(handler, objects);
+        } catch (hash<ExceptionInfo> ex) {
+            # fails closed: no owner has this mark
+            marks = {"?": True};
+        }
+        calls{id} += marks;
+    }
+
+    #! removes a call that has ended
+    leaveCall(string id) {
+        remove calls{id};
+    }
+
+    #! notes that a handler sets persistence on the thread, which it did not have
+    setsPersistence(object handler) {
+        if (handler === self.handler) {
+            set_by_other = isCallOfOther();
+        }
+    }
+
+    #! returns @ref True if an object of another owner runs in a call, and has not set the persistence of the handler
+    bool isOtherSession(object handler) {
+        return handler === self.handler && !set_by_other && isCallOfOther();
+    }
+
+    #! returns @ref True if a call that is being served has an object of an owner that the request does not have
+    private:internal bool isCallOfOther() {
+        foreach hash<string, bool> marks in (calls.values() ?? ()) {
+            foreach string mark in (keys marks) {
+                if (in_session ? !owners{mark} && mark !== session.stream_owner : !noted{mark}) {
+                    return True;
+                }
+            }
+        }
+        return False;
+    }
+
     #! returns the key of the owners that opened the session; nothing if it cannot be decided, or in a session
     *string getKey() {
+        # an owner that only a call of the request's code has does not open the session of the request
+        if (set_by_other) {
+            return;
+        }
         # a method called for another object after the stream was noted: it is not known which one served the request
         if (!in_session && !undecided && (!stream_key.val() || method_calls == 1)) {
             return HttpSessionCodeRecord::makeKey(noted) + (stream_key.val() ? ";" + stream_key : "");
@@ -8822,6 +8884,26 @@ class HttpSessionCodeRecord {
                 get_class_name(obj));
         }
         return id.toString();
+    }
+}
+
+#! A request that code of a recorded request makes itself, until the object is deleted
+/** Not public: only AbstractHttpRequestHandler::enterSessionCall() makes one
+*/
+class HttpSessionCall {
+    private:internal {
+        HttpSessionCodeRecord record;
+        string id;
+    }
+
+    constructor(HttpSessionCodeRecord record) {
+        self.record = record;
+        id = record.enterCall();
+    }
+
+    destructor() {
+        # each object removes its own call only, whatever the order is
+        record.leaveCall(id);
     }
 }
 
@@ -10192,6 +10274,47 @@ public class AbstractHttpRequestHandler {
         return http_session_code_record ? http_session_code_record.allowStream(handler, stream, path) : True;
     }
 
+    #! Internal: notes that the code of the request on this thread makes a request itself, which this code serves
+    /** @internal
+        For a handler that serves a request which other code calls it for, as
+        @ref RestHandler::RestHandler::handleExternalRequest() "RestHandler::handleExternalRequest()" does.
+        Persistence that is set during the call opens a session only if the objects that serve the call are of the
+        owners of the request.  As with allowSessionCode(), a caller can only lose the persistence of the request.
+
+        @return an object to be deleted when the call has ended; nothing if there is no record of a request on this
+        thread
+
+        @since HttpServerUtil 1.28
+    */
+    static *object enterSessionCall() {
+        return http_session_code_record ? new HttpSessionCall(http_session_code_record) : NOTHING;
+    }
+
+    #! Internal: notes objects that serve the call noted last (see enterSessionCall()), before any code of them runs
+    /** @internal
+        @param objects the objects
+
+        @since HttpServerUtil 1.28
+    */
+    static noteSessionCall(list<auto> objects) {
+        if (http_session_code_record) {
+            http_session_code_record.noteCall(objects);
+        }
+    }
+
+    #! Internal: returns @ref True if a handler's persistence on this thread is not that of the call being served
+    /** @internal
+        For a stream that would end the persistence: @ref True if an object of another owner than those of the request
+        or of its session serves a call (see enterSessionCall()), and the persistence was not set in such a call
+
+        @param handler the handler
+
+        @since HttpServerUtil 1.28
+    */
+    static bool isSessionOfOther(object handler) {
+        return http_session_code_record ? http_session_code_record.isOtherSession(handler) : False;
+    }
+
     #! Returns @ref True if a request is one of the session with the key
     /** The owners of the objects, other than that of the handler, must be exactly those of the key, and the path one of
         the session
@@ -10259,6 +10382,12 @@ public class AbstractHttpRequestHandler {
         another owner is served, but its persistence is not granted.  The same holds if the request ends before an
         object is chosen for it.
 
+        The code of a request can make a request itself, as with
+        @ref RestHandler::RestHandler::handleExternalRequest() "RestHandler::handleExternalRequest()".  This is a part
+        of the request: it opens a session only if the objects that serve it, and its stream, are of the owners that
+        the request has without it.  The persistence that a stream or a method of another owner sets there is not
+        granted, and a stream of another owner does not end the session of the request.
+
         Whose stream serves a request is known only when a method has returned it.  On the thread of a session, a stream
         of an owner that is neither the handler's nor one of the session is refused then: no method of the stream is
         called, and the client gets a \c 503 response which says that a part of the request was executed, so that the
@@ -10284,10 +10413,12 @@ public class AbstractHttpRequestHandler {
         if (p) {
             registerPersistentThread();
         }
+        bool set = False;
         {
             _persistent_mutex.lock();
             on_exit _persistent_mutex.unlock();
             if (p) {
+                set = !_persistent_threads{tid};
                 _persistent_threads{tid} = True;
             } else {
                 remove _persistent_threads{tid};
@@ -10295,6 +10426,8 @@ public class AbstractHttpRequestHandler {
         }
         if (!p) {
             unregisterPersistentThread();
+        } else if (set && http_session_code_record) {
+            http_session_code_record.setsPersistence(self);
         }
     }
 

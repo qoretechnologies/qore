@@ -1662,6 +1662,8 @@ public namespace RestHandler {
         private {
             RestHandler::AbstractRestStreamRequestHandler stream;
             bool deserialized;
+            #! True if the handler's persistence is that of another owner's request, which this stream does not end
+            bool keep_session = False;
         }
 
         #! creates the object with the given attributes
@@ -1677,6 +1679,8 @@ public namespace RestHandler {
                     handler.notifyClosed(c);
                     handler.setPersistent();
                 }
+            } else {
+                keep_session = HttpServer::AbstractHttpRequestHandler::isSessionOfOther(handler);
             }
 
             # set timeout if applicable
@@ -1707,7 +1711,7 @@ public namespace RestHandler {
 
         #! destroys the object and updates the request handler about the status of the persistent connection
         destructor() {
-            if (handler.isPersistent() && !stream.isPersistent()) {
+            if (!keep_session && handler.isPersistent() && !stream.isPersistent()) {
                 handler.notifyClosed();
                 handler.setPersistent(False);
             }
@@ -1828,6 +1832,9 @@ public namespace RestHandler {
     *hash<HttpServer::HttpHandlerResponseInfo> sub rest_check_session_code(*AbstractRestClass cls, string name = "",
             bool registered = False) {
         if (rest_request_depth != 1 || !rest_session_call) {
+            if (cls) {
+                HttpServer::AbstractHttpRequestHandler::noteSessionCall((cls,));
+            }
             return;
         }
         if (cls) {
@@ -1863,6 +1870,7 @@ public namespace RestHandler {
     *hash<HttpServer::HttpHandlerResponseInfo> sub rest_check_session_stream(AbstractRestClass cls,
             AbstractRestStreamRequestHandler stream) {
         if (rest_request_depth != 1 || !rest_session_call) {
+            HttpServer::AbstractHttpRequestHandler::noteSessionCall((stream,));
             return;
         }
         if (!rest_session_call.open_choices
@@ -2920,6 +2928,21 @@ public namespace RestHandler {
             return validator;
         }
 
+        #! Notes that the handler serves a request that the code of the request on the thread makes; see
+        #! AbstractHttpRequestHandler::enterSessionCall()
+        private:internal *object beginNestedRequest() {
+            *object rv = AbstractHttpRequestHandler::enterSessionCall();
+            if (rv) {
+                # restricted code of the handler or of its schema validator serves the call as the classes do
+                foreach *object obj in ((self, validator)) {
+                    if (exists obj && AbstractHttpRequestHandler::objectIsRestricted(obj)) {
+                        AbstractHttpRequestHandler::noteSessionCall((obj,));
+                    }
+                }
+            }
+            return rv;
+        }
+
         #! processes REST API calls outside the HTTP server
         /** Requests will be dispatched to REST classes registered with this object
 
@@ -2950,6 +2973,8 @@ public namespace RestHandler {
             # a part of the request on the thread, if any, and never the outermost request of a server's dispatch
             rest_request_depth += 2;
             on_exit rest_request_depth -= 2;
+            *object session_call = beginNestedRequest();
+            on_exit delete session_call;
 
             if (!Methods{method}) {
                 throw "UNKNOWN-REST-METHOD", sprintf("unsupported HTTP method %y given in REST call %y; known "
@@ -3084,6 +3109,8 @@ public namespace RestHandler {
                     }
                 }
                 rcls = c;
+                # noted before any code of the class runs
+                AbstractHttpRequestHandler::noteSessionCall((c,));
             }
 
             # dummy HttpListenerInterface object
@@ -3136,6 +3163,8 @@ public namespace RestHandler {
             bool outermost = !rest_request_depth;
             ++rest_request_depth;
             on_exit --rest_request_depth;
+            *object session_call = outermost ? NOTHING : beginNestedRequest();
+            on_exit delete session_call;
             if (outermost) {
                 rest_session_call = new RestSessionCall(self,
                     AbstractHttpRequestHandler::objectIsRestricted(validator) ? validator : NOTHING);

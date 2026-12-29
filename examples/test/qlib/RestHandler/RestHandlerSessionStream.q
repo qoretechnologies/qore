@@ -101,6 +101,16 @@ class OwnStreamClass inherits OwnerClass {
     }
 }
 
+#! A REST class that makes requests itself while it serves one, with code of the test
+class CallingClass inherits OwnerClass {
+    constructor(string class_name, hash<string, code> api) : OwnerClass(class_name, api) {
+    }
+
+    hash<HttpHandlerResponseInfo> getInner(hash<auto> cx, *hash<auto> ah) {
+        return RestHandler::makeResponse(200, api.inner(cx, ah));
+    }
+}
+
 #! A REST handler of the owner whose own streams the test gives
 class StreamRestHandler inherits RecordRestHandler {
     private {
@@ -122,6 +132,10 @@ AbstractRestStreamRequestHandler sub make_reporting_stream(hash<auto> cx, *hash<
 
 AbstractRestClass sub make_own_stream_class(string class_name, hash<string, code> api, code closed) {
     return new OwnStreamClass(class_name, api, closed);
+}
+
+AbstractRestClass sub make_calling_class(string class_name, hash<string, code> api) {
+    return new CallingClass(class_name, api);
 }
 
 AbstractRestSchemaValidator sub make_refusing_validator(code run) {

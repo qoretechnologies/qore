@@ -77,6 +77,7 @@ class Api {
             "persist": sub () { persist(); },
             "stop": sub () { handler.setPersistent(False); },
             "persistent": bool sub () { return handler.isPersistent(); },
+            "inner": auto sub (hash<auto> cx, *hash<auto> ah) { return inner(cx, ah); },
         };
     }
 }
@@ -368,6 +369,15 @@ class RestHandlerSessionStreamTest inherits QUnit::Test {
         addTestCase("a handler that dispatches a request twice", \twiceTest());
         addTestCase("the names in a path are compared as a whole", \namesTest());
         addTestCase("a class calls handleExternalRequest() for a stream of another owner", \externalTest());
+        foreach string whose in ("host", "owner") {
+            foreach string way in ("stream", "method", "nested", "handler") {
+                addTestCase(sprintf("code of another owner opens no session in a call of the first request: %s, %s",
+                    whose, way), \callOtherTest(), (whose, way));
+            }
+            addTestCase("the first request's own code opens the session in such a call: " + whose, \callOwnTest(),
+                whose);
+        }
+        addTestCase("a call for a stream of another owner does not end the session", \callEndTest());
         addTestCase("HTTP/2: the streams of two owners on one connection", \h2Test());
 
         # the threads of a server can still release objects of the owners' classes when its test case has ended, and no
@@ -1022,6 +1032,106 @@ class RestHandlerSessionStreamTest inherits QUnit::Test {
         checkThread(s, "h", "h", tid, True);
         checkThread(s, "b", "b", tid, False);
         checkEnd(s, env, tid);
+    }
+
+    #! starts a server with the class "calling" of the host or of the owner a, and the class "a2" of the owner a
+    private hash<StreamSetup> startCalling(string whose) {
+        hash<StreamSetup> env = start();
+        AbstractRestClass c = whose == "host"
+            ? makeStreamClass("calling", env.api)
+            : owner("a").callFunction("make_calling_class", "calling", env.api.get());
+        push held, c;
+        env.handler.addClass(c);
+        env.handler.addClass(make("a", "a2", env.api));
+        return env;
+    }
+
+    #! returns the code that makes a request with a handler; the ID is that of the request that the server dispatches
+    private code calling(RestHandler handler, string path) {
+        return auto sub (hash<auto> cx, *hash<auto> ah) {
+            return handler.handleExternalRequest("GET", path, NOTHING, {"id": cx.id});
+        };
+    }
+
+    #! the call is served, and the persistence that the other owner's code sets ends after the response
+    callOtherTest(string whose, string way) {
+        hash<StreamSetup> env = startCalling(whose);
+        on_exit env.server.stop();
+        RestHandler other(NOTHING, new NullRestSchemaValidator());
+        string answer = "b";
+        switch (way) {
+            case "stream":
+                env.api.inner = calling(env.handler, "other?action=stream;owner=b");
+                answer = "stream";
+                break;
+            case "method":
+                env.api.inner = calling(env.handler, "b?action=begin");
+                break;
+            case "nested": {
+                # the class that is called makes a call itself
+                code last = calling(env.handler, "b?action=begin");
+                code next = calling(env.handler, "other?action=inner");
+                bool first = True;
+                env.api.inner = auto sub (hash<auto> cx, *hash<auto> ah) {
+                    if (first) {
+                        first = False;
+                        return next(cx, ah);
+                    }
+                    return last(cx, ah);
+                };
+                break;
+            }
+            case "handler":
+                # the class sets the persistence of the handler that the server called, not that of its own handler
+                other.addClass(make("b", "b", env.api));
+                env.api.inner = calling(other, "b?action=begin");
+                break;
+        }
+        Socket s = connect(env.port);
+        on_exit s.close();
+        hash<Answer> r = get(s, "calling?action=inner");
+        assertEq((200, answer, True), (r.status, r.name, r.persistent), "the call is served and sets persistence");
+        checkNotGranted(s, env, r.tid);
+    }
+
+    #! the session is that of the owners of the first request, on every path
+    callOwnTest(string whose) {
+        foreach string path in (whose == "host"
+                ? ("other?action=stream;owner=h", "h?action=begin")
+                : ("other?action=stream;owner=a", "a2?action=begin", "h?action=begin")) {
+            hash<StreamSetup> env = startCalling(whose);
+            on_exit env.server.stop();
+            env.api.inner = calling(env.handler, path);
+            Socket s = connect(env.port);
+            on_exit s.close();
+            hash<Answer> r = get(s, "calling?action=inner");
+            assertEq((200, True), (r.status, r.persistent), path + ": the call opens the session");
+            checkThread(s, "h", "h", r.tid, whose == "host");
+            checkThread(s, "a2", "a2", r.tid, whose != "host");
+            checkThread(s, "b", "b", r.tid, False);
+            checkEnd(s, env, r.tid);
+        }
+    }
+
+    #! a stream that is not persistent ends only the session of its owner
+    callEndTest() {
+        hash<StreamSetup> env = startCalling("host");
+        on_exit env.server.stop();
+        Socket s = connect(env.port);
+        on_exit s.close();
+        int tid = get(s, "tx?action=begin").tid;
+        env.api.inner = calling(env.handler, "other?action=stream;owner=b;end=1");
+        hash<Answer> r = get(s, "calling?action=inner");
+        assertEq((200, "stream", tid), (r.status, r.name, r.tid), "the other owner's stream answers the call");
+        checkThread(s, "h", "h", tid, True);
+        assertTrue(get(s, "tx").persistent, "the session has not ended");
+        assertEq(0, env.api.closed.size(), "the close notification did not run");
+        # the host's own stream ends it, as in a request of the client
+        env.api.inner = calling(env.handler, "other?action=stream;owner=h;end=1");
+        r = get(s, "calling?action=inner");
+        assertEq((200, "stream", tid), (r.status, r.name, r.tid), "the host's stream answers the call");
+        assertFalse(get(s, "tx").persistent, "the session has ended");
+        assertEq(0, env.api.closed.size(), "without the close notification");
     }
 
     #! a session on a multiplexed connection only lasts for its request: nothing is refused
