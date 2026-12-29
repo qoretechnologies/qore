@@ -100,12 +100,13 @@ string sub try_elide(int i) {
 
 # a comparison that keeps its exception edge before an arithmetic invoke that loses it, in one block: the handler keeps
 # the edge of the comparison
-int sub try_mixed(*int value, auto a, auto b) {
-    int c = 10;
+float sub try_mixed(*int value, auto a, auto b) {
+    float c = 10.0;
     try {
-        c = 1;
+        c = 1.0;
         bool ne = a != b;
-        int r = (value * 3) + 1;
+        # an int or no value and a float: the lowering keeps the generic operation
+        float r = (value * 3.0) + 1.0;
         c = ne ? r : -r;
     } catch (hash<ExceptionInfo> ex) {
         return -c;
@@ -323,7 +324,7 @@ printf(\"%d %d %d %s %s %d %d %d\\n\", try_ne(3, -1), try_cmp(3, 1), try_key(3, 
         }
         *list<string> same_block;
         foreach list<string> b in (blocks) {
-            if ((select b, $1 =~ /\bne\.any .*exception:/) && (select b, $1 =~ /\bmul\.int\b/)) {
+            if ((select b, $1 =~ /\bne\.any .*exception:/) && (select b, $1 =~ /\bmul\.float\b/)) {
                 same_block = b;
                 break;
             }
