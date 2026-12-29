@@ -220,7 +220,8 @@ int QoreCallContextScope::apply(Mode mode, ExceptionSink* xsink) {
     bool started_by_same_app = !cur.override.app_pgm_id && c.runtime_po.override.app_pgm_id
         && started_by_app_pgm && started_by_app_pgm_id == c.runtime_po.override.app_pgm_id;
     if (cur_restricted) {
-        if (!cur_sandbox.sameSandbox(c.sandbox)) {
+        // the sandboxes that enclose either one do not count: both sets can interrupt the work (QoreCallBoundary)
+        if (!qore_sandbox_context_same_governing(*cur_sandbox.ctx, *c.sandbox.ctx)) {
             xsink->raiseException("PERMISSION-DENIED", "the call context was captured under another sandbox than the "
                 "one that governs the running code, which cannot run work in it");
             return -1;
@@ -270,6 +271,7 @@ int QoreCallContextScope::apply(Mode mode, ExceptionSink* xsink) {
     // the captured context is applied as a thread pool task applies the context of its submission (ThreadTask::run()):
     // the run-time parse options, then the Program (EnterProgram), then the sandbox, then the caller Program; they are
     // restored in the reverse order by the destructor
+    boundary.emplace(nullptr);
     po_helper.emplace(&c.runtime_po);
     if (enter) {
         // an internal entry: a C++ exception of the entry is raised in xsink; decided by the entry, not by the sink,

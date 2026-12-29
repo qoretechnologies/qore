@@ -40,6 +40,12 @@ public:
     //! Returns the members of a composition, or nullptr if the manager is not a composition
     DLLLOCAL static const std::vector<QoreSandboxManager*>* members(const QoreSandboxManager& manager);
 
+    //! Registers a cancel callback with the manager, or with each member of a composition (it is then called once)
+    DLLLOCAL static void addCancelCallback(QoreSandboxManager& sm, void* context,
+        QoreSandboxManager::cancel_callback_t callback);
+    //! Removes the cancel callbacks of \a context from the manager, or from each member of a composition
+    DLLLOCAL static void removeCancelCallback(QoreSandboxManager& sm, void* context);
+
     //! Returns true if the file-system policy of the manager declares the path as the governed code's own
     /** The path is the code's own if it is equal to or below the sandbox root or one of the allowed paths (whole
         components) and not equal to or below one of the denied paths; a composition declares it only if each of its
