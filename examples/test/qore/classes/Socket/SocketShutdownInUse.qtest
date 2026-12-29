@@ -80,6 +80,7 @@ class SocketShutdownInUseTest inherits QUnit::Test {
         addTestCase("the TLS settings of a cancelled thread", \settingsTest());
         addTestCase("the TLS setting of an HTTP client made in a cancelled thread", \clientSettingTest());
         addTestCase("getters of the settings in a cancelled thread", \gettersTest());
+        addTestCase("a getter without a result raises the cancellation", \getterRaisesTest());
         addTestCase("the TLS settings that C++ code makes in a cancelled thread", \cppSettingsTest());
         set_return_value(main());
     }
@@ -419,6 +420,61 @@ class SocketShutdownInUseTest inherits QUnit::Test {
             assertEq(20, (outcomes.value ?? 0) + (outcomes."THREAD-CANCELLED" ?? 0), sprintf("%y", outcomes));
             assertEq(i.value, i.read());
         }
+    }
+
+    #! A getter that has no result yet raises the cancellation
+    getterRaisesTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_async_io_hold_io_commands() requires a debug build");
+        }
+        {
+            (Socket client, Socket server) = connectPair(True);
+            on_exit {
+                client.close();
+                server.close();
+            }
+            checkGetterRaises("getSslVerifyMode", auto sub () { return client.getSslVerifyMode(); });
+            checkGetterRaises("isSslVerifyModeSet", auto sub () { return client.isSslVerifyModeSet(); });
+            checkGetterRaises("getAcceptAllCertificates",
+                auto sub () { return client.getAcceptAllCertificates(); });
+            checkGetterRaises("verifyPeerCertificate", auto sub () { return client.verifyPeerCertificate(); });
+        }
+        FtpServer ftp_server(0, 0, "127.0.0.1");
+        on_exit ftp_server.shutdown();
+        FtpClient ftp("ftps://user:pass@127.0.0.1:" + ftp_server.getPort());
+        ftp.setSslVerifyCert(False);
+        ftp.connect();
+        on_exit ftp.disconnect();
+        checkGetterRaises("FtpClient::verifyPeerCertificate", auto sub () { return ftp.verifyPeerCertificate(); });
+    }
+
+    #! Holds the I/O threads before they take the operation of the getter, until the getter has given it up
+    private checkGetterRaises(string name, code read) {
+        auto value = read();
+        Counter given_up(1);
+        Queue result();
+        {
+            on_exit {
+                call_function("dbg_http_hold_clear");
+                call_function("dbg_async_io_hold_io_commands", False);
+            }
+            call_function("dbg_async_io_hold_io_commands", True);
+            # it only reports that the getter has given the operation up
+            call_function("dbg_http_hold_at", "sync-exec-cancel-queued", given_up, new Counter(0));
+            int tid = background sub () {
+                waitForCancellation();
+                try {
+                    result.push(sprintf("value: %y", read()));
+                } catch (hash<ExceptionInfo> ex) {
+                    result.push(ex.err);
+                }
+                clear_thread_cancel();
+            }();
+            cancel_thread(tid, "test");
+            assertEq(0, given_up.waitForZero(HangTimeout), name + ": the wait for the result has ended");
+        }
+        assertEq("THREAD-CANCELLED", result.get(HangTimeout), name);
+        assertEq(value, read(), name + ": the setting is the same");
     }
 
     #! The C++ methods cannot report a cancellation: they make the settings, and the thread stays cancelled

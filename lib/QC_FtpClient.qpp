@@ -1410,7 +1410,10 @@ if (ftp.isSecure())
     @code{.py}
 if (ftp.isSecure() && (*string str = ftp.verifyPeerCertificate())) {
     printf("certificate: %s: %s\n", str, X509_VerificationReasons{str});
+}
     @endcode
+
+    @throw THREAD-CANCELLED the thread was cancelled before the result was available; nothing is changed
  */
 *string FtpClient::verifyPeerCertificate() [flags=RET_VALUE_ONLY] {
     const char* c = getSSLCVCode(qore_ftp_client_ops(f).verifyPeerCertificate(xsink));
