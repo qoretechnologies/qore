@@ -18650,6 +18650,9 @@ void QoreSocket::setSslVerifyMode(int mode) {
         return;
     }
 
+    // the caller cannot see that a setting was not made: a cancellation of the thread stays pending for the next call
+    // that can report it; the operation waits for a turn of the I/O thread, not for the network
+    QoreCancelDeferralHelper cdh;
     qore_socket_exec_setup_no_exception(this,
         new QoreSocketControllerSetupPollOperation(this,
             QoreSocketControllerSetupPollOperation::ConfigAction::SetSslVerifyMode, mode),
@@ -18669,6 +18672,8 @@ void QoreSocket::acceptAllCertificates(bool accept_all) {
         return;
     }
 
+    // see setSslVerifyMode()
+    QoreCancelDeferralHelper cdh;
     qore_socket_exec_setup_no_exception(this,
         new QoreSocketControllerSetupPollOperation(this,
             QoreSocketControllerSetupPollOperation::ConfigAction::SetAcceptAllCertificates, accept_all),
@@ -18683,6 +18688,8 @@ bool QoreSocket::getAcceptAllCertificates() const {
 }
 
 bool QoreSocket::captureRemoteCertificates(bool set) {
+    // see setSslVerifyMode()
+    QoreCancelDeferralHelper cdh;
     return qore_socket_exec_setup_no_exception(this,
         new QoreSocketControllerSetupPollOperation(this,
             QoreSocketControllerSetupPollOperation::ConfigAction::CaptureRemoteCertificates, set),

@@ -3610,15 +3610,14 @@ public:
     //! outer mutex.
     /** Must be called by the outer @c QoreSocketObject::close() BEFORE it
         acquires @c priv->m.  Without this pre-step, a deadlock arises
-        when another thread is holding @c priv->m (or @c Http2Session::m
-        via an H2 sync poll / send) and is itself blocked in a <tt>::poll</tt>
-        / @c SSL_read / @c SSL_write on this fd — that thread cannot
-        release its mutex until the I/O returns, which in turn requires
-        the fd to be closed or shut down.  The close path is the caller
-        responsible for that shutdown, but it's stuck waiting for the
-        same mutex.  See @c grpc-shutdown-deadlock.md for the full
-        scenario (Socket::close vs an H2 session lock held by an in-flight
-        poll / send).
+        when another thread is holding @c priv->m and is itself blocked in a
+        <tt>::poll</tt> / @c SSL_read / @c SSL_write on this fd — that thread
+        cannot release its mutex until the I/O returns, which in turn
+        requires the fd to be closed or shut down.  The close path is the
+        caller responsible for that shutdown, but it's stuck waiting for the
+        same mutex.  @c Http2Session::m is not held in such a wait: the
+        session receives without it, and it sends with it but never waits for
+        the network then.  See @c grpc-shutdown-deadlock.md for the history.
 
         Two actions, both safe to perform concurrently with any other
         thread's in-flight I/O:
@@ -3626,8 +3625,7 @@ public:
           1. Mark the @ref Http2Session (if any) as closed via
              @ref Http2Session::markClosed.  Loops in
              @c receiveData and stream-completion waits check
-             @ref Http2Session::isSessionClosed and return promptly —
-             releasing @c Http2Session::m.
+             @ref Http2Session::isSessionClosed and return promptly.
 
           2. Issue <tt>::shutdown(fd</tt>, SHUT_RDWR) on the raw fd.  The
              kernel returns any pending blocking @c recv / @c send with
