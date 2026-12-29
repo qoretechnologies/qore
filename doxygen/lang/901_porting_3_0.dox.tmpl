@@ -2339,6 +2339,10 @@
     room in its field, such as <tt>1.0 / 3</tt> in 12 bytes, raises \c FIELD-INPUT-ERROR unless a number format is
     given; see @ref fixedlengthnumericvalues "Numeric Field Values" (issue #10419).
 
+    @par Numeric OpenAPI Cookies
+    The @ref openapi3intro "OpenApi3" client and server raise \c SCHEMA-VALIDATION-ERROR for cookie integers outside
+    the signed 64-bit range and numbers that overflow a floating-point value (issue #10355).
+
     @par Swagger Path and Query Parameters Must Be Values of Their Type
     A client or server with a @ref swaggerintro "Swagger" document refuses a path parameter that is not a value of its
     type, such as \c "abc" for an integer, and a query parameter that is no number or boolean, with
