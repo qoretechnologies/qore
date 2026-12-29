@@ -10,7 +10,8 @@
 
     The rows of weak-object-arguments.q have a local without a declared type, and the arguments of such a call are
     bound when the call runs.  The rows of weak-object-direct-calls.q have a local of a declared type, so that native
-    code calls the function directly; directCallsTest() checks that in the code that qcc makes.
+    code calls the function directly; directCallsTest() checks that in the code that qcc makes.  One of these rows gives
+    a list whose type is not proven to a parameter with a declared type; its arguments can be bound.
 
     The rows of weak-closure-variable-arguments.q have a local that a closure uses as well.  Its read always takes a
     reference, which the call hands over to the parameter: an object, also one in a hash or a list, is destroyed when
@@ -43,10 +44,11 @@ class WeakObjectArgumentsBase inherits QUnit::Test {
 
         #! parts of the output of the AST interpreter for the rows whose calls are direct
         const DirectExpected = (
-            # the global variable keeps the object after the call; the list, which the function took over, is gone
+            # the global variable keeps the object after the call; the lists, which the function took over, are gone
             "destroyed 100\ntaken_read 1 held\ndestroyed 1\nreleased\n",
             "dropped\ndestroyed 100\ndestroyed 1\ntaken_read_drop 1 not held\nreleased\n",
             "dropped\ndestroyed 100\ndestroyed 1\ntaken_static 1 not held\nreleased\n",
+            "destroyed 100\nbound_read 1 held\ndestroyed 1\nreleased\n",
             "borrowed_read 1 held\ndestroyed 1\nreleased\n",
             "dropped\ndestroyed 1\nborrowed_read_drop 1 not held\nreleased\n",
             "dropped\nborrowed_give_back 1 not held\nreleased\ndestroyed 1\n",
@@ -67,13 +69,21 @@ class WeakObjectArgumentsBase inherits QUnit::Test {
             "written 7\nobject_held 1 1\ndestroyed 1\ndropped\n",
         );
 
-        #! the rows whose function takes over the list, but not the object, with the function that each one calls
+        #! the rows whose function takes over the lists, but not the object, with the function that each one calls
         const TakenRows = {
             "row_taken_read": "taken_read",
             "row_taken_read_drop": "taken_read_drop",
             "row_taken_object": "taken_read_drop",
             "row_taken_static": "Calls___static_taken_static",
             "row_taken_method": "Calls__taken_method",
+        };
+
+        #! the rows whose call can bind its arguments, with the function that each one calls
+        /** The list is given to a parameter with a declared type, and the type of a list with evaluated elements is not
+            proven.
+        */
+        const BoundRows = {
+            "row_bound_read": "bound_read",
         };
 
         #! the rows whose function borrows the object, with the function that each one calls
@@ -198,11 +208,17 @@ class WeakObjectArgumentsBase inherits QUnit::Test {
         hash<string, string> bodies = getBodies(r.stderr);
 
         # each row's functions are in the lists above
-        assertEq(sort(keys (TakenRows + BorrowedRows)), sort(keys getRows(bodies)), "the rows");
+        assertEq(sort(keys (TakenRows + BoundRows + BorrowedRows)), sort(keys getRows(bodies)), "the rows");
         foreach hash<auto> row in (TakenRows.pairIterator()) {
             list<string> calls = getDirectCalls(getRows(bodies){row.key} ?? "", row.value);
-            # a direct call that hands over the second argument, the list, and not the first one, the object
-            assertEq(("01",), (map $1 =~ x/\.own\.([01]+)$/[0] ?? "none", calls), row.key + " calls " + row.value);
+            # a direct call that hands over the second and third arguments, the lists, and not the first one, the object
+            assertEq(("011",), (map $1 =~ x/\.own\.([01]+)$/[0] ?? "none", calls), row.key + " calls " + row.value);
+        }
+        foreach hash<auto> row in (BoundRows.pairIterator()) {
+            # no direct call, or one that hands over the list and not the object
+            foreach string call in (getDirectCalls(getRows(bodies){row.key} ?? "", row.value)) {
+                assertRegex("\\.own\\.01$", call, row.key + " calls " + row.value);
+            }
         }
         foreach hash<auto> row in (BorrowedRows.pairIterator()) {
             list<string> calls = getDirectCalls(getRows(bodies){row.key} ?? "", row.value);
