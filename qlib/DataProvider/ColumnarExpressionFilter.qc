@@ -1524,7 +1524,8 @@ public class ColumnarExpressionFilter {
             return negated;
         }
         int opts = 0;
-        if (flags.typeCode() == NT_LIST) {
+        # there is no option if the third argument is missing or is an empty list
+        if (flags.typeCode() == NT_LIST && flags.size()) {
             opts = foldl $1 | $2, (map RegexOpts{$1}, flags);
         }
         softstring value = raw;
@@ -2007,7 +2008,9 @@ public class ColumnarExpressionFilter {
                 if (flags.typeCode() != NT_LIST) {
                     return;
                 }
-                opts = foldl $1 | $2, (map RegexOpts{$1}, flags);
+                if (flags.size()) {
+                    opts = foldl $1 | $2, (map RegexOpts{$1}, flags);
+                }
             }
             return {
                 "expr": args[0].arg,
