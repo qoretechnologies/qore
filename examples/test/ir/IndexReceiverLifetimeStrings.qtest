@@ -1,0 +1,68 @@
+#!/usr/bin/env qore
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - checks a child script in every execution mode and as a qcc executable
+# test-platform: macos - native code generation and linking of the qcc executable
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires ../TestInterpreter.qm
+%requires FsUtil
+%requires ../ExecModeHarness.qm
+
+%include exec-mode-output-test.qc
+
+%exec-class IndexReceiverLifetimeStringsTest
+
+# The element must own its string across the following store. Only the container holds the old
+# string before the lookup, so build it at runtime and keep no alias (#9234).
+class IndexReceiverLifetimeStringsTest inherits ExecModeOutputTest {
+    public {
+        const Script = '%modern
+our hash<string, string> sharedValues;
+class StringReads {
+    private {
+        hash<string, string> member;
+        list<string> items;
+        hash<string, hash<string, string>> nested = {"a": {}};
+    }
+
+    private check(list<auto> pair, string joined) {
+        printf("%s %s %s\n", pair[0], pair[1], joined);
+    }
+
+    run(int n, string k, int i) {
+        member{k} = sprintf("old%d", n);
+        list<auto> pair = (member{k}, member{k} = sprintf("new%d", n));
+        member{k} = sprintf("left%d", n);
+        string joined = member{k} + (member{k} = sprintf("right%d", n));
+        check(pair, joined);
+
+        sharedValues{k} = sprintf("old%d", n);
+        pair = (sharedValues{k}, sharedValues{k} = sprintf("new%d", n));
+        sharedValues{k} = sprintf("left%d", n);
+        joined = sharedValues{k} + (sharedValues{k} = sprintf("right%d", n));
+        check(pair, joined);
+
+        items[i] = sprintf("old%d", n);
+        pair = (items[i], items[i] = sprintf("new%d", n));
+        items[i] = sprintf("left%d", n);
+        joined = items[i] + (items[i] = sprintf("right%d", n));
+        check(pair, joined);
+
+        nested{"a"}{k} = sprintf("old%d", n);
+        pair = (nested{"a"}{k}, nested{"a"}{k} = sprintf("new%d", n));
+        nested{"a"}{k} = sprintf("left%d", n);
+        joined = nested{"a"}{k} + (nested{"a"}{k} = sprintf("right%d", n));
+        check(pair, joined);
+    }
+}
+new StringReads().run(7, "key", 0);
+';
+        const Line = "old7 new7 left7right7\n";
+    }
+
+    constructor() : ExecModeOutputTest("IndexReceiverLifetimeStrings", Script,
+            Line + Line + Line + Line, "keeps the previous string across an indexed assignment") {
+    }
+}

@@ -211,6 +211,11 @@ reference designating the container. The type check excludes weak elements and c
 count alone cannot rule out. A temporary returned by a call or a cast retains its statement lifetime.
 The key, the lookup result and any other references keep their usual lifetimes.
 
+A write can still copy the container in a try block, for class statics or when the value type permits
+objects (including an untyped hash or `hash<auto>`). The compiler examines at most 64 instructions
+after the lookup, including instructions on alternative paths. A later write outside that search
+can still incur a copy.
+
 The statement holds the value as long as it uses it, by what it is used for (David, 2026-11-09):
 
 - the receiver of a chain (a method call, a member or element access, a cast, a call reference and the callee of a
