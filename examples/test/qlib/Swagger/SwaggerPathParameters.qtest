@@ -274,7 +274,8 @@ class SwaggerPathParametersTest inherits QUnit::Test {
 
     mixedTest() {
         foreach list<auto> row in (
-            ({"type": "integer"}, "5"), ({"type": "number"}, "1.5"), ({"type": "boolean"}, "true", "1"),
+            ({"type": "integer"}, "5"), ({"type": "number"}, "1.5"),
+            ({"type": "boolean"}, "true"), ({"type": "boolean"}, "false"),
             ({"type": "string"}, "a%2Cb"), ({"type": "string", "format": "date"}, "2026-03-04"),
             ({"type": "string", "format": "date-time"}, "2026-03-04T05:06:07Z",
                 "2026-03-04T05%3A06%3A07%2B00%3A00")
