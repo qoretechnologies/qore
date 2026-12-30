@@ -1,0 +1,314 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - ONNX Runtime allocates, reads and writes the memory of the tensors
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires ml
+%requires QoreOnnxExport
+
+%exec-class OnnxResultMemoryTest
+
+#! The Tensors that a run of an ONNX model returns keep the memory of their values
+class OnnxResultMemoryTest inherits QUnit::Test {
+    private {
+        #! CPU only, no optimization of the graph
+        const Config = <ML::OnnxSessionConfig>{"providers": (), "graph_optimization_level": 0};
+
+        #! The values of an input
+        const Values = (1.0, 2.0, 3.0, 4.0);
+    }
+
+    constructor() : Test("ONNX result memory", "1.0", \ARGV) {
+        if (!ML::ml_get_capabilities().has_onnx) {
+            addTestCase("ONNX Runtime is not available", sub () { testSkip("no ONNX Runtime support"); });
+            set_return_value(main());
+            return;
+        }
+        addTestCase("an output that is an input: the input as Tensor, buffer and list", \runTensorsTest());
+        addTestCase("an output that is an input: element types", \elementTypesTest());
+        addTestCase("an output that is an input: no elements", \emptyTest());
+        addTestCase("an output that is an input: session pool", \poolTest());
+        addTestCase("an output that is an input: binding", \bindingInputTest());
+        addTestCase("an output that is an input: binding with a preallocated Tensor", \bindingInputOutputTest());
+        addTestCase("a preallocated output: after clearOutputs()", \clearOutputsTest());
+        addTestCase("a preallocated output: after another Tensor is bound", \rebindTest());
+        addTestCase("a preallocated output: after everything else is released", \releaseTest());
+        addTestCase("a preallocated output: the result shares the memory of the Tensor", \sharedMemoryTest());
+        set_return_value(main());
+    }
+
+    #! A model with the input X and the outputs X (the input itself) and Y (a copy of it made by a node)
+    private static binary passModel(int elem_type = QoreOnnxExport::ONNX_FLOAT) {
+        return QoreOnnxExport::OnnxGraphBuilder::serialize(
+            QoreOnnxExport::OnnxGraphBuilder::buildModel("qore-ml-pass",
+                (QoreOnnxExport::OnnxGraphBuilder::makeNode("Identity", ("X",), ("Y",)),),
+                (QoreOnnxExport::OnnxGraphBuilder::makeInput("X", 1, elem_type),),
+                (QoreOnnxExport::OnnxGraphBuilder::makeOutput("X", 1, elem_type),
+                    QoreOnnxExport::OnnxGraphBuilder::makeOutput("Y", 1, elem_type)),
+                ()));
+    }
+
+    #! A model with the input X and the output Y = X + 1
+    private static binary addModel() {
+        return QoreOnnxExport::OnnxGraphBuilder::serialize(
+            QoreOnnxExport::OnnxGraphBuilder::buildModel("qore-ml-add",
+                (QoreOnnxExport::OnnxGraphBuilder::makeNode("Add", ("X", "B"), ("Y",)),),
+                (QoreOnnxExport::OnnxGraphBuilder::makeInput("X", 1),),
+                (QoreOnnxExport::OnnxGraphBuilder::makeOutput("Y", 1),),
+                (QoreOnnxExport::OnnxGraphBuilder::makeTensorFloat("B", (1,), (1.0,)),)));
+    }
+
+    #! A Tensor of its own with one column
+    private static ML::Tensor makeTensor(list<float> values) {
+        return new ML::Tensor(data: new buffer<float32>(values), shape: (values.size(), 1));
+    }
+
+    #! The rows of a Tensor with one column
+    private static list<auto> rows(list<auto> values) {
+        return map ($1,), values;
+    }
+
+    #! Allocates and releases memory of the sizes that the test uses
+    private static churn() {
+        for (int i = 0; i < 64; ++i) {
+            ML::Tensor t = OnnxResultMemoryTest::makeTensor((90.0 + i, 91.0, 92.0, 93.0));
+            t.toList();
+        }
+    }
+
+    #! Writes new values into the memory of \a tensor
+    private static overwrite(ML::Tensor tensor) {
+        ML::OnnxModel model(OnnxResultMemoryTest::addModel(), Config);
+        ML::OnnxIoBinding binding = model.createBinding();
+        binding.bindInput("X", OnnxResultMemoryTest::makeTensor(map 50.0, Values));
+        binding.bindOutputTensor("Y", tensor);
+        binding.run();
+    }
+
+    runTensorsTest() {
+        *ML::OnnxModel model = new ML::OnnxModel(passModel(), Config);
+        *ML::Tensor tensor = makeTensor(Values);
+        *buffer<float32> values = new buffer<float32>(Values);
+        *list<auto> nested = rows(Values);
+
+        *hash<auto> from_tensor = model.runTensors({"X": tensor});
+        hash<auto> from_buffer = model.runTensors({"X": values});
+        hash<auto> from_list = model.runTensors({"X": nested});
+        hash<auto> selected = model.runTensors({"X": nested}, ("X",));
+        # the result is a value of its own: a new value of the input does not change it
+        overwrite(tensor);
+        assertEq(rows(map 51.0, Values), tensor.toList(), "the input was changed");
+        values[0] = 60.0;
+        assertEq(rows(Values), from_tensor.X.toList(), "Tensor: after the input is changed");
+        assertEq(rows(Values), from_buffer.X.toList(), "buffer: after the input is changed");
+
+        auto kept = from_tensor.X.getBuffer();
+        ML::Tensor view = from_tensor.X.sliceRows(1, 2);
+        remove tensor;
+        remove values;
+        remove nested;
+        remove model;
+        churn();
+        foreach hash<auto> i in ({"Tensor": from_tensor, "buffer": from_buffer, "list": from_list}.pairIterator()) {
+            assertEq(("X", "Y"), keys i.value, i.key + ": outputs");
+            assertEq("float32", i.value.X.getDtype(), i.key + ": type");
+            assertEq((4, 1), i.value.X.getShape(), i.key + ": shape");
+            assertEq(rows(Values), i.value.X.toList(), i.key + ": the output that is the input");
+            assertEq(rows(Values), i.value.Y.toList(), i.key + ": the other output");
+        }
+        assertEq(("X",), keys selected);
+        assertEq(rows(Values), selected.X.toList(), "a selected output");
+        remove from_tensor;
+        churn();
+        assertEq(Values, kept.toList(), "a buffer of the result");
+        assertEq(rows((2.0, 3.0)), view.toList(), "a view of the result");
+    }
+
+    elementTypesTest() {
+        foreach list<auto> i in ((
+            (QoreOnnxExport::ONNX_FLOAT, (1.0, 2.0, 3.0), "float32"),
+            (QoreOnnxExport::ONNX_DOUBLE, (1.0, 2.0, 3.0), "float64"),
+            (QoreOnnxExport::ONNX_INT8, (1, -2, 3), "int8"),
+            (QoreOnnxExport::ONNX_INT16, (1, -2, 3), "int16"),
+            (QoreOnnxExport::ONNX_INT32, (1, -2, 3), "int32"),
+            (QoreOnnxExport::ONNX_INT64, (1, -2, 3), "int64"),
+            (QoreOnnxExport::ONNX_UINT8, (1, 2, 3), "int64"),
+            (QoreOnnxExport::ONNX_BOOL, (True, False, True), "bool"),
+            (QoreOnnxExport::ONNX_STRING, ("a", "a longer string than any inline value", ""), "string"),
+        )) {
+            ML::OnnxModel model(passModel(i[0]), Config);
+            hash<auto> plain = model.run({"X": rows(i[1])});
+            hash<auto> result = model.runTensors({"X": rows(i[1])});
+            churn();
+            string label = sprintf("%s (ONNX type %d)", i[2], i[0]);
+            assertEq(i[2], result.X.getDtype(), label + ": type");
+            assertEq(rows(i[1]), result.X.toList(), label + ": the output that is the input");
+            assertEq(rows(i[1]), result.Y.toList(), label + ": the other output");
+            assertEq(plain.Y, plain.X, label + ": run()");
+        }
+    }
+
+    emptyTest() {
+        *ML::OnnxModel model = new ML::OnnxModel(passModel(), Config);
+        *ML::Tensor input = new ML::Tensor(data: new buffer<float32>(()), shape: (0, 1));
+        hash<auto> result = model.runTensors({"X": input});
+        ML::OnnxIoBinding binding = model.createBinding();
+        binding.bindInput("X", input);
+        binding.bindOutputs();
+        hash<auto> bound = binding.run(tensors: True);
+        remove input;
+        remove model;
+        foreach hash<auto> i in ((result, bound)) {
+            assertEq((0, 1), i.X.getShape());
+            assertEq((), i.X.toList());
+            assertEq((0, 1), i.Y.getShape());
+        }
+    }
+
+    poolTest() {
+        *ML::OnnxSessionPool pool = new ML::OnnxSessionPool(passModel(), Config, {"max_sessions": 1});
+        *ML::Tensor input = makeTensor(Values);
+        list<hash<auto>> results = (
+            pool.runTensors({"X": input}),
+            pool.runTensors({"X": rows(Values)}),
+        );
+        push results, pool.runTensorsAsync({"X": input}).get(60s);
+        push results, pool.runTensorsAsync({"X": rows(Values)}).get(60s);
+        overwrite(input);
+        remove input;
+        remove pool;
+        churn();
+        foreach hash<auto> result in (results) {
+            assertEq(rows(Values), result.X.toList(), sprintf("result %d: the output that is the input", $#));
+            assertEq(rows(Values), result.Y.toList(), sprintf("result %d: the other output", $#));
+        }
+    }
+
+    bindingInputTest() {
+        *ML::OnnxModel model = new ML::OnnxModel(passModel(), Config);
+        *ML::OnnxIoBinding binding = model.createBinding();
+        binding.bindOutput("X");
+        *ML::Tensor input = makeTensor(Values);
+        binding.bindInput("X", input);
+        hash<auto> first = binding.run(tensors: True);
+        overwrite(input);
+        assertEq(rows(Values), first.X.toList(), "after the input is changed");
+        remove input;
+
+        # the outputs stay bound: the next runs have other inputs, one with another number of rows
+        binding.bindInputs({"X": rows((5.0, 6.0))});
+        churn();
+        hash<auto> second = binding.run(tensors: True);
+        binding.bindInputs({"X": new buffer<float32>((7.0, 8.0, 9.0))});
+        churn();
+        hash<auto> third = model.runBound(binding, tensors: True);
+        binding.clearInputs();
+        binding.bindInput("X", makeTensor((10.0,)));
+        churn();
+        assertEq({"X": (10.0,)}, binding.run(), "a run that returns lists");
+        remove binding;
+        remove model;
+        churn();
+        assertEq(rows(Values), first.X.toList(), "first run");
+        assertEq(rows((5.0, 6.0)), second.X.toList(), "second run");
+        assertEq(rows((7.0, 8.0, 9.0)), third.X.toList(), "third run");
+    }
+
+    bindingInputOutputTest() {
+        ML::OnnxModel model(passModel(), Config);
+        *ML::OnnxIoBinding binding = model.createBinding();
+        *ML::Tensor output = makeTensor((0.0, 0.0, 0.0, 0.0));
+        *ML::Tensor other = makeTensor((0.0, 0.0, 0.0, 0.0));
+        binding.bindInput("X", makeTensor(Values));
+        binding.bindOutputTensor("X", output);
+        binding.bindOutputTensor("Y", other);
+        hash<auto> result = binding.run(tensors: True);
+        remove binding;
+        remove output;
+        remove other;
+        churn();
+        assertEq(rows(Values), result.X.toList(), "the output that is the input");
+        assertEq(rows(Values), result.Y.toList(), "the other output");
+    }
+
+    clearOutputsTest() {
+        ML::OnnxModel model(addModel(), Config);
+        ML::OnnxIoBinding binding = model.createBinding();
+        *ML::Tensor output = makeTensor((0.0, 0.0, 0.0, 0.0));
+        binding.bindInput("X", makeTensor(Values));
+        binding.bindOutputTensor("Y", output);
+        ML::Tensor result = binding.run(tensors: True).Y;
+        remove output;
+        binding.clearOutputs();
+        churn();
+        assertEq(rows((2.0, 3.0, 4.0, 5.0)), result.toList());
+    }
+
+    rebindTest() {
+        ML::OnnxModel model(addModel(), Config);
+        ML::OnnxIoBinding binding = model.createBinding();
+        *ML::Tensor output = makeTensor((0.0, 0.0, 0.0, 0.0));
+        binding.bindInput("X", makeTensor(Values));
+        binding.bindOutputTensor("Y", output);
+        ML::Tensor first = binding.run(tensors: True).Y;
+        binding.clearOutputs();
+        output = makeTensor((0.0, 0.0));
+        binding.bindInputs({"X": makeTensor((10.0, 20.0))});
+        binding.bindOutputTensor("Y", output);
+        ML::Tensor second = binding.run(tensors: True).Y;
+        # the same name is bound again without clearOutputs()
+        binding.bindOutputTensor("Y", makeTensor((0.0, 0.0)));
+        ML::Tensor third = binding.run(tensors: True).Y;
+        remove output;
+        binding.clearInputs();
+        binding.clearOutputs();
+        churn();
+        assertEq(rows((2.0, 3.0, 4.0, 5.0)), first.toList(), "first Tensor");
+        assertEq(rows((11.0, 21.0)), second.toList(), "second Tensor");
+        assertEq(rows((11.0, 21.0)), third.toList(), "third Tensor");
+    }
+
+    releaseTest() {
+        *ML::OnnxModel model = new ML::OnnxModel(addModel(), Config);
+        *ML::OnnxIoBinding binding = model.createBinding();
+        *ML::Tensor output = makeTensor((0.0, 0.0, 0.0, 0.0));
+        binding.bindInput("X", makeTensor(Values));
+        binding.bindOutputTensor("Y", output);
+        *hash<auto> result = binding.run(tensors: True);
+        hash<auto> bound = model.runBound(binding, tensors: True);
+        auto kept = result.Y.getBuffer();
+        ML::Tensor view = result.Y.sliceRows(1, 2);
+        remove output;
+        remove binding;
+        remove model;
+        remove result;
+        churn();
+        assertEq((2.0, 3.0, 4.0, 5.0), kept.toList(), "a buffer of the result");
+        assertEq(rows((3.0, 4.0)), view.toList(), "a view of the result");
+        assertEq(rows((2.0, 3.0, 4.0, 5.0)), bound.Y.toList(), "the result of runBound()");
+    }
+
+    sharedMemoryTest() {
+        ML::OnnxModel model(addModel(), Config);
+        ML::OnnxIoBinding binding = model.createBinding();
+        ML::Tensor output = makeTensor((0.0, 0.0));
+        binding.bindInput("X", makeTensor((1.0, 2.0)));
+        binding.bindOutputTensor("Y", output);
+        ML::Tensor result = binding.run(tensors: True).Y;
+        assertEq(rows((2.0, 3.0)), result.toList());
+        assertEq(rows((2.0, 3.0)), output.toList());
+        binding.bindInputs({"X": makeTensor((5.0, 6.0))});
+        binding.run();
+        assertEq(rows((6.0, 7.0)), output.toList(), "the bound Tensor has the values of the last run");
+        assertEq(rows((6.0, 7.0)), result.toList(), "the first result shares its memory");
+        # a buffer taken from the result is a value: a change of it changes neither Tensor
+        auto values = result.getBuffer();
+        values[0] = 99.0;
+        assertEq(rows((6.0, 7.0)), result.toList());
+        assertEq(rows((6.0, 7.0)), output.toList());
+    }
+}

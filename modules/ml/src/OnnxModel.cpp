@@ -305,6 +305,66 @@ Ort::MemoryInfo makeOrtMemoryInfo(const QoreBufferDeviceInfo* dev, ExceptionSink
     return Ort::MemoryInfo(name, OrtArenaAllocator, id, OrtMemTypeDefault);
 }
 
+//! The number of bytes of an element of a fixed-width ONNX tensor, or 0 for any other type
+size_t onnxElementByteSize(ONNXTensorElementDataType type) {
+    switch (type) {
+        case ONNX_TENSOR_ELEMENT_DATA_TYPE_BOOL:
+        case ONNX_TENSOR_ELEMENT_DATA_TYPE_INT8:
+        case ONNX_TENSOR_ELEMENT_DATA_TYPE_UINT8:
+            return 1;
+        case ONNX_TENSOR_ELEMENT_DATA_TYPE_INT16:
+        case ONNX_TENSOR_ELEMENT_DATA_TYPE_UINT16:
+        case ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT16:
+        case ONNX_TENSOR_ELEMENT_DATA_TYPE_BFLOAT16:
+            return 2;
+        case ONNX_TENSOR_ELEMENT_DATA_TYPE_INT32:
+        case ONNX_TENSOR_ELEMENT_DATA_TYPE_UINT32:
+        case ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT:
+            return 4;
+        case ONNX_TENSOR_ELEMENT_DATA_TYPE_INT64:
+        case ONNX_TENSOR_ELEMENT_DATA_TYPE_UINT64:
+        case ONNX_TENSOR_ELEMENT_DATA_TYPE_DOUBLE:
+            return 8;
+        default:
+            return 0;
+    }
+}
+
+//! The addresses of the data of a tensor
+struct OnnxMemoryRange {
+    uintptr_t begin = 0;
+    uintptr_t end = 0;
+
+    //! Reads the range of \a value; it stays empty for a value without elements, and for a string tensor, whose
+    //! memory always belongs to the value
+    explicit OnnxMemoryRange(const Ort::Value& value) {
+        if (!value || !value.IsTensor()) {
+            return;
+        }
+        auto info = value.GetTensorTypeAndShapeInfo();
+        size_t element_size = onnxElementByteSize(info.GetElementType());
+        size_t count = info.GetElementCount();
+        if (element_size && count) {
+            begin = reinterpret_cast<uintptr_t>(value.GetTensorRawData());
+            // a range that cannot be represented ends with the address space
+            end = count > (UINTPTR_MAX - begin) / element_size ? UINTPTR_MAX : begin + count * element_size;
+        }
+    }
+
+    bool overlaps(const OnnxMemoryRange& other) const {
+        return begin < other.end && other.begin < end;
+    }
+
+    bool overlapsAny(const std::vector<OnnxMemoryRange>& others) const {
+        for (const OnnxMemoryRange& other : others) {
+            if (overlaps(other)) {
+                return true;
+            }
+        }
+        return false;
+    }
+};
+
 //! Creates an ONNX tensor over an external device pointer (no host copy) for the
 //! directly-wrappable fixed-width numeric types.  Returns a null value for types
 //! that cannot be wrapped zero-copy (caller must check onnxTypeCanWrapExternalOutput).
@@ -734,6 +794,56 @@ struct HeldQoreValue {
     }
 
     QoreValue value;
+};
+
+//! Holds references to Tensors whose memory is in use
+class HeldTensors {
+public:
+    DLLLOCAL HeldTensors() = default;
+    HeldTensors(const HeldTensors&) = delete;
+    HeldTensors& operator=(const HeldTensors&) = delete;
+
+    DLLLOCAL ~HeldTensors() {
+        ExceptionSink xsink;
+        for (QoreTensor* t : tensors) {
+            t->deref(&xsink);
+        }
+    }
+
+    DLLLOCAL void hold(QoreTensor* tensor) {
+        tensors.push_back(tensor);
+        tensor->ref();
+    }
+
+private:
+    std::vector<QoreTensor*> tensors;
+};
+
+//! Owner of the memory of a host output that is returned without a copy
+/** ONNX Runtime owns the memory of an output that it allocated through the value.  The memory of an output that was
+    bound with OnnxIoBinding::bindOutputTensor() belongs to that Tensor, which is held here for as long as a buffer
+    uses the memory.
+*/
+struct OnnxHostOutputOwner {
+    DLLLOCAL OnnxHostOutputOwner(Ort::Value&& n_value, QoreTensor* tensor) : value(std::move(n_value)) {
+        if (tensor) {
+            held_tensor.hold(tensor);
+        }
+    }
+
+    // declared before the value, which is destroyed first
+    HeldTensors held_tensor;
+    Ort::Value value;
+};
+
+//! An output of a binding that was run
+struct OnnxBoundOutput {
+    std::string name;
+    Ort::Value value{nullptr};
+    //! The Tensor that the memory of the output belongs to if it was bound by the caller
+    QoreTensor* bound_tensor = nullptr;
+    //! True if the memory of the output belongs to an input
+    bool input_memory = false;
 };
 
 //! Holds the in-place write pins of the output buffers of one run and releases them in every exit path (qore#9576)
@@ -3870,8 +3980,14 @@ std::unique_ptr<OnnxBoundOrtValue> QoreOnnxModel::prepareOutputTensorValue(const
     bound->shape = std::move(shape);
     Ort::MemoryInfo mem_info = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
     size_t bytes = qore_buffer_element_storage_size(buffer->getElementType()) * buffer->size();
-    bound->value = Ort::Value::CreateTensor(mem_info, buffer->getRawData(), bytes,
-        bound->shape.data(), bound->shape.size(), meta.element_type);
+    try {
+        bound->value = Ort::Value::CreateTensor(mem_info, buffer->getRawData(), bytes,
+            bound->shape.data(), bound->shape.size(), meta.element_type);
+    } catch (const Ort::Exception& e) {
+        xsink->raiseException("ML-ONNX-BINDING-ERROR",
+            "output tensor '%s': cannot use the preallocated Tensor: %s", meta.name.c_str(), e.what());
+        return nullptr;
+    }
     return bound;
 }
 
@@ -3982,7 +4098,8 @@ QoreValue QoreOnnxModel::convertOutputTensor(Ort::Value& tensor, ExceptionSink* 
     }
 }
 
-QoreValue QoreOnnxModel::convertOutputTensorToTensor(Ort::Value&& tensor, ExceptionSink* xsink) {
+QoreValue QoreOnnxModel::convertOutputTensorToTensor(const char* name, Ort::Value&& tensor, bool input_memory,
+        QoreTensor* bound_tensor, ExceptionSink* xsink) {
     if (!tensor.IsTensor()) {
         xsink->raiseException("ML-ONNX-INFERENCE-ERROR", "output is not a tensor");
         return QoreValue();
@@ -4026,6 +4143,12 @@ QoreValue QoreOnnxModel::convertOutputTensorToTensor(Ort::Value&& tensor, Except
     // buffer rather than copying through host memory (Phase C).
     QoreBufferDeviceInfo dev_info;
     if (ortValueToDeviceInfo(tensor, dev_info)) {
+        if (input_memory) {
+            xsink->raiseException("ML-ONNX-DEVICE-BINDING-ERROR",
+                "output '%s' is one of the model's inputs, and its memory on the '%s' device belongs to that input; "
+                "bind the output to host memory", name, qore_buffer_device_kind_name(dev_info.kind));
+            return QoreValue();
+        }
         ReferenceHolder<QoreBufferNode> buffer(
             wrapOnnxDeviceOutput(std::move(tensor), type, buffer_type,
                 static_cast<size_t>(total_elements), dev_info, xsink), xsink);
@@ -4049,9 +4172,11 @@ QoreValue QoreOnnxModel::convertOutputTensorToTensor(Ort::Value&& tensor, Except
     // any tensor output that is not provider device memory is returned as host memory
     db_host_outputs.fetch_add(1, std::memory_order_relaxed);
 
-    if (onnxTypeCanWrapExternalOutput(type)) {
-        std::shared_ptr<Ort::Value> owner = std::make_shared<Ort::Value>(std::move(tensor));
-        const void* data = total_elements ? getOnnxTensorDataPointer(*owner, type) : nullptr;
+    // the memory of an output that is an input of the model belongs to the caller: such an output is copied below
+    if (onnxTypeCanWrapExternalOutput(type) && !input_memory) {
+        std::shared_ptr<OnnxHostOutputOwner> owner = std::make_shared<OnnxHostOutputOwner>(std::move(tensor),
+            bound_tensor);
+        const void* data = total_elements ? getOnnxTensorDataPointer(owner->value, type) : nullptr;
         ReferenceHolder<QoreBufferNode> buffer(
             QoreBufferNode::wrapExternalStorage(buffer_type, false, static_cast<size_t>(total_elements),
                 data, nullptr, owner, 0, xsink), xsink);
@@ -4080,8 +4205,11 @@ QoreValue QoreOnnxModel::convertOutputTensorToTensor(Ort::Value&& tensor, Except
         return qore_ml_tensor_to_object(qore_tensor.release(), getProgram(), xsink);
     }
 
-    ReferenceHolder<QoreBufferNode> buffer(
-        new QoreBufferNode(buffer_type, false, static_cast<size_t>(total_elements)), xsink);
+    ReferenceHolder<QoreBufferNode> buffer(QoreTensor::newBuffer(buffer_type, static_cast<uint64_t>(total_elements),
+        "ONNX tensor output", xsink), xsink);
+    if (!buffer) {
+        return QoreValue();
+    }
     switch (type) {
         case ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT: {
             const float* data = tensor.GetTensorData<float>();
@@ -4445,41 +4573,84 @@ QoreHashNode* qore_ml_onnx_optimize_model(const char* input_path, const char* ou
     return makeOptimizationInfo(input_path, output_path, effective_ort_format, optimizer, xsink);
 }
 
-QoreHashNode* QoreOnnxModel::collectBoundOutputs(Ort::IoBinding& binding, bool return_tensors,
+int QoreOnnxModel::getBoundOutputs(Ort::IoBinding& binding,
+        const std::vector<std::unique_ptr<OnnxBoundOrtValue>>& inputs,
+        const std::vector<std::unique_ptr<OnnxBoundOrtValue>>& outputs, std::vector<OnnxBoundOutput>& result,
         ExceptionSink* xsink) {
-    std::vector<std::string> names;
-    std::vector<Ort::Value> values;
     try {
-        names = binding.GetOutputNames(allocator);
-        values = binding.GetOutputValues(allocator);
+        std::vector<std::string> names = binding.GetOutputNames(allocator);
+        std::vector<Ort::Value> values = binding.GetOutputValues(allocator);
+        if (names.size() != values.size()) {
+            xsink->raiseException("ML-ONNX-BINDING-ERROR",
+                "ONNX Runtime returned %zu bound output names but %zu values",
+                names.size(), values.size());
+            return -1;
+        }
+
+        std::vector<OnnxMemoryRange> input_ranges;
+        input_ranges.reserve(inputs.size());
+        for (const auto& in : inputs) {
+            input_ranges.emplace_back(in->value);
+        }
+        std::vector<OnnxMemoryRange> output_ranges;
+        output_ranges.reserve(outputs.size());
+        for (const auto& out : outputs) {
+            output_ranges.emplace_back(out->value);
+        }
+
+        result.resize(values.size());
+        for (size_t i = 0; i < values.size(); ++i) {
+            OnnxBoundOutput& output = result[i];
+            output.name = std::move(names[i]);
+            output.value = std::move(values[i]);
+            OnnxMemoryRange range(output.value);
+            for (size_t j = 0; j < output_ranges.size(); ++j) {
+                if (range.overlaps(output_ranges[j])) {
+                    output.bound_tensor = outputs[j]->tensor_ref;
+                    break;
+                }
+            }
+            if (output.bound_tensor || !range.overlapsAny(input_ranges)) {
+                continue;
+            }
+            output.input_memory = true;
+            // ONNX Runtime keeps the input as the value of the output; the output is bound again, as the next run can
+            // have another input
+            QoreBufferDeviceInfo dev;
+            Ort::MemoryInfo mem_info = makeOrtMemoryInfo(ortValueToDeviceInfo(output.value, dev) ? &dev : nullptr,
+                xsink);
+            if (*xsink) {
+                return -1;
+            }
+            binding.BindOutput(output.name.c_str(), mem_info);
+        }
     } catch (const Ort::Exception& e) {
         xsink->raiseException("ML-ONNX-BINDING-ERROR",
             "failed to collect bound ONNX outputs: %s", e.what());
-        return nullptr;
+        return -1;
     }
+    return 0;
+}
 
-    if (names.size() != values.size()) {
-        xsink->raiseException("ML-ONNX-BINDING-ERROR",
-            "ONNX Runtime returned %zu bound output names but %zu values",
-            names.size(), values.size());
-        return nullptr;
-    }
-
+QoreHashNode* QoreOnnxModel::convertBoundOutputs(std::vector<OnnxBoundOutput>& outputs, bool return_tensors,
+        ExceptionSink* xsink) {
     ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
-    for (size_t i = 0; i < values.size(); ++i) {
+    for (size_t i = 0; i < outputs.size(); ++i) {
         if (i && !(i % 100) && qore_check_cancel(xsink, "converting bound ONNX outputs")) {
             return nullptr;
         }
+        OnnxBoundOutput& output = outputs[i];
         QoreValue out_val;
         if (return_tensors) {
-            out_val = convertOutputTensorToTensor(std::move(values[i]), xsink);
+            out_val = convertOutputTensorToTensor(output.name.c_str(), std::move(output.value), output.input_memory,
+                output.bound_tensor, xsink);
         } else {
-            out_val = convertOutputTensor(values[i], xsink);
+            out_val = convertOutputTensor(output.value, xsink);
         }
         if (*xsink) {
             return nullptr;
         }
-        rv->setKeyValue(names[i].c_str(), out_val, xsink);
+        rv->setKeyValue(output.name.c_str(), out_val, xsink);
         if (*xsink) {
             return nullptr;
         }
@@ -4532,6 +4703,10 @@ void QoreOnnxIoBinding::bindInputUnlocked(const char* name, QoreValue value, Exc
     if (*xsink) {
         return;
     }
+    // the memory of a bound value must be held here: no allocation can fail after the value is bound
+    std::string bound_name(name);
+    bound_input_names.reserve(bound_input_names.size() + 1);
+    bound_inputs.reserve(bound_inputs.size() + 1);
     try {
         binding->BindInput(name, bound->value);
     } catch (const Ort::Exception& e) {
@@ -4540,7 +4715,7 @@ void QoreOnnxIoBinding::bindInputUnlocked(const char* name, QoreValue value, Exc
         return;
     }
 
-    bound_input_names.push_back(name);
+    bound_input_names.push_back(std::move(bound_name));
     bound_inputs.push_back(std::move(bound));
 }
 
@@ -4737,6 +4912,10 @@ void QoreOnnxIoBinding::bindOutputTensorUnlocked(const char* name, const QoreObj
         return;
     }
     bound->bound_by_restricted = !qore_caller_creates_shared_objects();
+    // the memory of a bound value must be held here: no allocation can fail after the value is bound
+    std::string bound_name(name);
+    bound_output_names.reserve(bound_output_names.size() + 1);
+    bound_outputs.reserve(bound_outputs.size() + 1);
     try {
         binding->BindOutput(name, bound->value);
     } catch (const Ort::Exception& e) {
@@ -4745,7 +4924,7 @@ void QoreOnnxIoBinding::bindOutputTensorUnlocked(const char* name, const QoreObj
         return;
     }
 
-    bound_output_names.push_back(name);
+    bound_output_names.push_back(std::move(bound_name));
     bound_outputs.push_back(std::move(bound));
 }
 
@@ -4794,6 +4973,15 @@ QoreHashNode* QoreOnnxIoBinding::run(const QoreObject* options_obj, bool return_
         return nullptr;
     }
 
+    // an output that is an input of the model does not stay bound to the memory of the input after a run; if it cannot
+    // be bound again, no output is left bound.  Declared before the pins, which use the bound Tensors until they end
+    bool clear_outputs = false;
+    ON_BLOCK_EXIT([this, &clear_outputs]() {
+        if (clear_outputs) {
+            clearOutputsUnlocked();
+        }
+    });
+
     // Re-check the output tensors that a restricted caller bound, whoever runs the binding (closes bind -> share ->
     // run TOCTOU; qore#9576), and pin their storage for the run: a buffer that another object holds is refused, and no
     // reference to the buffer is handed out until the run ends
@@ -4823,6 +5011,7 @@ QoreHashNode* QoreOnnxIoBinding::run(const QoreObject* options_obj, bool return_
     }
 
     auto start = SteadyClock::now();
+    clear_outputs = true;
     try {
         if (qore_options) {
             model->session->Run(qore_options->options, *binding);
@@ -4832,10 +5021,22 @@ QoreHashNode* QoreOnnxIoBinding::run(const QoreObject* options_obj, bool return_
     } catch (const Ort::Exception& e) {
         xsink->raiseException("ML-ONNX-INFERENCE-ERROR",
             "bound inference failed: %s", e.what());
+        // a run that fails can have stored its outputs
+        ExceptionSink outputs_xsink;
+        std::vector<OnnxBoundOutput> outputs;
+        if (!model->getBoundOutputs(*binding, bound_inputs, bound_outputs, outputs, &outputs_xsink)) {
+            clear_outputs = false;
+        }
+        outputs_xsink.clear();
         return nullptr;
     }
 
-    QoreHashNode* rv = model->collectBoundOutputs(*binding, return_tensors, xsink);
+    std::vector<OnnxBoundOutput> outputs;
+    if (model->getBoundOutputs(*binding, bound_inputs, bound_outputs, outputs, xsink)) {
+        return nullptr;
+    }
+    clear_outputs = false;
+    QoreHashNode* rv = model->convertBoundOutputs(outputs, return_tensors, xsink);
     if (!*xsink) {
         model->recordInference(elapsedMilliseconds(start), 1);
     }
@@ -4864,7 +5065,8 @@ QoreHashNode* QoreOnnxModel::runImpl(const QoreHashNode* inputs, bool return_ten
     std::vector<const char*> input_names;
     std::vector<Ort::Value> input_tensors;
 
-    // We need to keep the data buffers alive until after Run()
+    // We need to keep the data buffers alive until after Run() and the conversion of the outputs, which can be inputs
+    HeldTensors held_tensors;
     std::vector<std::unique_ptr<std::vector<float>>> float_buffers;
     std::vector<std::unique_ptr<std::vector<double>>> double_buffers;
     std::vector<std::unique_ptr<std::vector<Ort::Float16_t>>> float16_buffers;
@@ -4900,6 +5102,7 @@ QoreHashNode* QoreOnnxModel::runImpl(const QoreHashNode* inputs, bool return_ten
             if (*xsink) {
                 return nullptr;
             }
+            held_tensors.hold(*tensor_holder);
             direct_buffer = (*tensor_holder)->getBuffer();
             direct_shape = (*tensor_holder)->getShape();
 
@@ -5401,10 +5604,23 @@ QoreHashNode* QoreOnnxModel::runImpl(const QoreHashNode* inputs, bool return_ten
 
     // Run inference
     std::vector<Ort::Value> output_tensors;
+    std::vector<bool> input_memory;
     try {
         output_tensors = session->Run(Ort::RunOptions{nullptr},
             input_names.data(), input_tensors.data(), input_names.size(),
             output_names.data(), output_names.size());
+        // an output that is an input of the model has the memory of the input
+        input_memory.resize(output_tensors.size(), false);
+        if (return_tensors) {
+            std::vector<OnnxMemoryRange> input_ranges;
+            input_ranges.reserve(input_tensors.size());
+            for (const auto& in : input_tensors) {
+                input_ranges.emplace_back(in);
+            }
+            for (size_t i = 0; i < output_tensors.size(); ++i) {
+                input_memory[i] = OnnxMemoryRange(output_tensors[i]).overlapsAny(input_ranges);
+            }
+        }
     } catch (const Ort::Exception& e) {
         xsink->raiseException("ML-ONNX-INFERENCE-ERROR", "inference failed: %s", e.what());
         return nullptr;
@@ -5415,7 +5631,8 @@ QoreHashNode* QoreOnnxModel::runImpl(const QoreHashNode* inputs, bool return_ten
     for (size_t i = 0; i < output_tensors.size(); ++i) {
         QoreValue out_val;
         if (return_tensors) {
-            out_val = convertOutputTensorToTensor(std::move(output_tensors[i]), xsink);
+            out_val = convertOutputTensorToTensor(selected_outputs[i]->name.c_str(), std::move(output_tensors[i]),
+                input_memory[i], nullptr, xsink);
         } else {
             out_val = convertOutputTensor(output_tensors[i], xsink);
         }

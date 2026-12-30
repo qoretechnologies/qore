@@ -29,6 +29,7 @@ class TestConnectionCountTest inherits QUnit::Test {
         addTestCase("reject a foreign TCP connection ahead of our client", \foreignAcceptTest());
         addTestCase("pending connections are attributed before negative assertions", \pendingTest());
         addTestCase("closed TCP client is no longer attributable", \closedBeforeAcceptTest());
+        addTestCase("the owner of a request's client is looked up once for each connection", \ownRequestTest());
         addTestCase("raw loopback listener uses the selected address", \loopbackAddressTest());
         addTestCase("makeToken uniqueness", \makeTokenTest());
         set_return_value(main());
@@ -382,6 +383,36 @@ class TestConnectionCountTest inherits QUnit::Test {
         client.close();
         assertTrue(TestConnectionCount::rejectForeign(accepted));
         assertFalse(accepted.isOpen());
+    }
+
+    #! A connection that was found to be the test's own stays so when its client has gone, another one does not
+    ownRequestTest() {
+        Socket listener();
+        listener.bindINET("127.0.0.1", "0", True, AF_INET);
+        listener.listen();
+        on_exit listener.close();
+        hash<auto> pair = acceptPair(listener);
+        hash<auto> cx = {
+            "id": 1,
+            "listener-id": 1,
+            "peer-info": pair.server.getPeerInfo(False),
+            "socket-info": pair.server.getSocketInfo(False),
+        };
+        hash<auto> unseen = cx + {"id": 2};
+        hash<auto> other_listener = cx + {"listener-id": 2};
+        hash<auto> no_id = cx - "id";
+        assertFalse(TestConnectionCount::foreignTcpRequest(cx), "the test's own client");
+        assertFalse(TestConnectionCount::foreignTcpRequest(no_id), "a request without a connection ID");
+        pair.client.close();
+        pair.server.close();
+        assertFalse(TestConnectionCount::ownsClient(cx."peer-info", cx."socket-info"), "premise: the client has gone");
+        assertFalse(TestConnectionCount::foreignTcpRequest(cx), "a later request of the same connection");
+        assertTrue(TestConnectionCount::foreignTcpRequest(unseen), "another connection from the same port");
+        assertTrue(TestConnectionCount::foreignTcpRequest(other_listener), "a connection of another listener");
+        assertTrue(TestConnectionCount::foreignTcpRequest(no_id), "nothing is kept without a connection ID");
+        # neither HTTP/3 nor a UNIX socket has a TCP client
+        assertFalse(TestConnectionCount::foreignTcpRequest(unseen + {"header-info": {"http3": True}}));
+        assertFalse(TestConnectionCount::foreignTcpRequest(unseen + {"socket-info": {"port": 0}}));
     }
 
     loopbackAddressTest() {
