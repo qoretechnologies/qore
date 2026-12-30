@@ -11984,6 +11984,11 @@ struct QoreModuleCleanupWork : public QoreForkHandler {
         return *state;
     }
 };
+
+// created during static initialization, so that its fork handler is not registered while another registered lock is
+// held: the first command of the module cleanup can be made with the lock of a poll operation held (see
+// design/fork-handlers.md)
+[[maybe_unused]] QoreModuleCleanupWork& module_cleanup_work_init = QoreModuleCleanupWork::get();
 }
 
 void qore_module_cleanup_work_begin() {
@@ -27522,7 +27527,7 @@ static void qore_exit_process_intern(int rc, bool last_thread) {
         if (!QSM.stopForExit()) {
             if (last_thread) {
                 // as below
-                fflush(nullptr);
+                qore_flush_streams_at_exit();
             }
             _Exit(rc);
         }
@@ -27544,8 +27549,8 @@ static void qore_exit_process_intern(int rc, bool last_thread) {
         qore_sandbox_watchdog_stop();
         // as is the condition waker; no other thread can be waiting any more
         qore_stop_cond_waker();
-        // in a child process whose modules use libraries with exit-time code that is not safe after fork(), the
-        // process ends with _exit() after the standard I/O streams are flushed (see qore_fork_child_exit_quickly())
+        // a child process created with fork() ends with _exit() after the standard I/O streams are flushed: exit() is
+        // not safe there (see qore_fork_child_exits_quickly())
         qore_fork_child_quick_exit(rc);
         exit(rc);
     }
@@ -27554,7 +27559,7 @@ static void qore_exit_process_intern(int rc, bool last_thread) {
     if (last_thread) {
         // no thread that runs Qore code is left to write to the streams: their buffers are written as when the last
         // thread of the process ends
-        fflush(nullptr);
+        qore_flush_streams_at_exit();
     }
     _Exit(rc);
 }

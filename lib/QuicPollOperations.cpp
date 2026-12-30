@@ -1766,7 +1766,8 @@ void SocketQuicClientPollOperation::abort(ExceptionSink* xsink) {
         // submitted by the application is dropped: the cache entry is gone,
         // Phase 1 cannot dispatch a Phase 2 send, and the CONNECTION_CLOSE
         // emitted below discards the still-buffered stream data.
-        if (quic_session) {
+        // A session inherited from the parent process is the parent's, which sends this data itself (qore#10143)
+        if (quic_session && !quic_session->isInherited()) {
             ngtcp2_tstamp next_expiry = 0;
             (void)sendPendingPackets(next_expiry, xsink);
             if (*xsink) {

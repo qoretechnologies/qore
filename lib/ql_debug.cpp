@@ -4609,7 +4609,7 @@ int QoreUtForkPipe::waitChild(pid_t pid) {
 */
 static void ut_fork_waits_for_lock_holders(UnitTestCounters& c) {
     static const char* names[] = {
-        "signal_manager", "async_io_singleton", "aot_module_state", "plugin_registry", "time_zones",
+        "signal_manager", "async_io_singleton", "poll_op_stripes", "aot_module_state", "plugin_registry", "time_zones",
         "thread_counters", "exit_admission", "thread_list", "cond_waker", "stack_lck", "external_thread_reaper",
         "u_tld_seq",
         "program_registry", "program_cleanup", "breakpoints", "constant_value_locks", "opaque_target_shards",
