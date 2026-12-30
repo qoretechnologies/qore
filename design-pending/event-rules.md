@@ -98,6 +98,10 @@ them. Obligations are due at a date and time, so they use `now()`. On Linux, ela
 while the host is suspended; a rule then fires later by that time.
 
 ## 5. Working calendar
+
+[WorkCalendar 1.0](../design/work-calendar.md) implements the first step. Range enumeration,
+calendar intersections and alternate gap and overlap policies below remain proposals.
+
 A module of its own, `WorkCalendar`, without a dependency on `DataProvider`. A calendar is a value that does not change:
 ID, time zone, days of the weekend, holidays, extra working days (a Saturday that is worked).
 

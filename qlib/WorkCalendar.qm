@@ -1,0 +1,326 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#! @file WorkCalendar.qm Civil days and deadlines
+
+/*  WorkCalendar.qm Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+
+module WorkCalendar {
+    version = "1.0";
+    desc = "Working days and deadlines in a named time zone";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+/** @mainpage WorkCalendar Module
+    @tableofcontents
+
+    @section workcalendarintro WorkCalendar Module Introduction
+
+    Use @ref WorkCalendar::WorkCalendar to count working days and resolve a wall time in a named region.
+    Supply your own holidays. The calendar reads no clock and does not change the process time zone.
+
+    @code{.q}
+    %requires WorkCalendar
+    WorkCalendar office(<WorkCalendarInfo>{"id": "office", "time_zone": "Europe/Prague",
+        "holidays": {"2027-01-01": "New Year"}});
+    string day = office.addWorkingDays("2026-12-31", 1);
+    date due = office.resolve(day, "06:00:00").instant;
+    # Monday 2027-01-04 at 06:00 in Prague, 05:00 UTC
+    @endcode
+
+    Days are Gregorian YYYY-MM-DD strings in years 0001 through 9999. A missing civil day is always
+    closed. An extra day takes precedence over a holiday, and a holiday over a weekend. These rules
+    and the gap and overlap policies of @ref WorkCalendar::WorkCalendar::resolve are fixed in 1.0.
+    A calendar can be shared between threads. A copy has the same immutable settings. Changing the
+    constructor argument or a returned hash has no effect on the calendar.
+
+    @section workcalendarrelnotes Release Notes
+    @subsection workcalendar_1_0 WorkCalendar 1.0
+    - initial release
+*/
+
+#! Civil calendar arithmetic
+public namespace WorkCalendar {
+    #! The rule that decided the day
+    public enum WorkDayReason : string {
+        Weekday = "weekday",
+        Weekend = "weekend",
+        Holiday = "holiday",
+        ExtraDay = "extra-day",
+        Nonexistent = "nonexistent",
+    }
+
+    #! Configuration for a single region
+    public hashdecl WorkCalendarInfo {
+        #! Application identifier
+        string id;
+        #! Time zone region, for example Europe/Prague
+        string time_zone;
+        #! Distinct ISO weekdays, Monday 1 through Sunday 7
+        list<int> weekend = (6, 7);
+        #! Civil days mapped to holiday names
+        hash<string, string> holidays = {};
+        #! Civil days opened even on a holiday or weekend
+        list<string> extra_days = ();
+    }
+
+    #! The status of one civil day
+    public hashdecl WorkDayInfo {
+        #! True for a weekday or an extra day
+        bool working;
+        #! The winning rule
+        enum<WorkDayReason> reason;
+        #! Set when the holiday rule wins
+        *string holiday_name;
+    }
+
+    #! The result of resolving a wall time
+    public hashdecl WorkTimeInfo {
+        #! Absolute date in the calendar region
+        date instant;
+        #! True when the requested time fell in a gap
+        bool moved;
+        #! True when more than one instant matched
+        bool ambiguous;
+    }
+
+    #! Immutable working calendar for one time zone
+    public final class WorkCalendar {
+        private:internal {
+            TimeZone zone;
+            TimeZone utc(0);
+            hash<string, bool> closed;
+            hash<string, string> holidays;
+            hash<string, bool> extra;
+        }
+
+        #! Validates the complete configuration before use
+        /** @throw WORK-CALENDAR-CONFIG invalid region or weekend
+            @throw WORK-CALENDAR-DAY invalid holiday or extra day
+        */
+        constructor(hash<WorkCalendarInfo> info) {
+            if (!info.time_zone.size()) {
+                throw "WORK-CALENDAR-CONFIG", "empty time_zone entry";
+            }
+            try {
+                zone = new TimeZone(info.time_zone);
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err != "TZINFO-ERROR") {
+                    rethrow;
+                }
+                throw "WORK-CALENDAR-CONFIG", sprintf("unknown time zone '%s'", info.time_zone);
+            }
+            foreach int n in (info.weekend) {
+                if (n < 1 || n > 7 || closed{n.toString()}) {
+                    throw "WORK-CALENDAR-CONFIG", sprintf("invalid or duplicate weekend day %d", n);
+                }
+                closed{n.toString()} = True;
+            }
+            if (closed.size() == 7) {
+                throw "WORK-CALENDAR-CONFIG", "weekend contains all seven days";
+            }
+            foreach string day in (keys info.holidays) {
+                parseDay(day, "holiday");
+            }
+            holidays = info.holidays;
+            foreach string day in (info.extra_days) {
+                parseDay(day, "extra day");
+                extra{day} = True;
+            }
+        }
+
+        #! Returns the civil day of an absolute instant in this region
+        string localDay(date instant) {
+            if (instant.relative()) {
+                throw "WORK-CALENDAR-DAY", "localDay requires an absolute date";
+            }
+            return label(zone.date(instant));
+        }
+
+        #! Returns the applicable rule and the holiday name when a holiday closes the day
+        hash<WorkDayInfo> dayInfo(string day) {
+            date d = parseDay(day);
+            enum<WorkDayReason> reason = classify(d, day);
+            return <WorkDayInfo>{"working": openDay(reason), "reason": reason,
+                "holiday_name": reason == WorkDayReason::Holiday ? holidays{day} : NOTHING};
+        }
+
+        #! Returns whether the given civil day is open
+        bool isWorkingDay(string day) {
+            return openDay(classify(parseDay(day), day));
+        }
+
+        #! Counts in either direction excluding the start day, with zero returning the input unchanged
+        /** @throw WORK-CALENDAR-RANGE the search reaches 36600 civil days or leaves the supported years */
+        string addWorkingDays(string day, int n) {
+            date d = parseDay(day);
+            if (!n) {
+                return day;
+            }
+            int step = n < 0 ? -1 : 1;
+            # Qore loop back edges are cancellation points. Avoid abs(INT_MIN).
+            for (int i = 1; i < 36600; ++i) {
+                d = utc.date(d.getEpochSeconds() + step * 86400);
+                string key = label(d);
+                if (openDay(classify(d, key))) {
+                    n -= step;
+                    if (!n) {
+                        return key;
+                    }
+                }
+            }
+            throw "WORK-CALENDAR-RANGE", "working day search reached 36600 civil days";
+        }
+
+        #! Counts from the beginning (positive) or end (negative) of a month
+        /** @throw WORK-CALENDAR-RANGE the ordinal is zero or absent */
+        string nthWorkingDay(int year, int month, int n) {
+            date d = parseDay(sprintf("%04d-%02d-01", year, month));
+            if (!n) {
+                throw "WORK-CALENDAR-RANGE", "a working day ordinal cannot be zero";
+            }
+            list<string> days = ();
+            for (int i = 0; i < 31 && d.months() == month; ++i) {
+                string key = label(d);
+                if (openDay(classify(d, key))) {
+                    days += key;
+                }
+                d = utc.date(d.getEpochSeconds() + 86400);
+            }
+            if (n > days.size() || n < -days.size()) {
+                throw "WORK-CALENDAR-RANGE", sprintf("no working day %d in %04d-%02d", n, year, month);
+            }
+            return days[n > 0 ? n - 1 : days.size() + n];
+        }
+
+        #! Resolves HH:MM:SS on an existing civil day, including a weekend or holiday
+        /** Returns the earlier instant for a repeated time and the first valid instant after a gap.
+            @throw WORK-CALENDAR-TIME invalid time or no remaining instant on this day
+        */
+        hash<WorkTimeInfo> resolve(string day, string time) {
+            date d = parseDay(day);
+            if (time !~ /\A(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\z/) {
+                throw "WORK-CALENDAR-TIME", sprintf("invalid time '%s'", time);
+            }
+            int wall = d.getEpochSeconds() + substr(time, 0, 2).toInt() * 3600
+                + substr(time, 3, 2).toInt() * 60 + substr(time, 6, 2).toInt();
+            *hash<WorkTimeInfo> result = lookup(wall);
+            if (!result || label(result.instant) != day) {
+                throw "WORK-CALENDAR-TIME", sprintf("no instant on %s at or after %s", day, time);
+            }
+            return result;
+        }
+
+        private:internal date parseDay(string day, string entry = "day") {
+            if (day =~ /\A[0-9]{4}-[0-9]{2}-[0-9]{2}\z/ && substr(day, 0, 4) != "0000") {
+                try {
+                    date d = utc.date(day + "T00:00:00");
+                    if (d.format("YYYY-MM-DD") == day) {
+                        return d;
+                    }
+                } catch (hash<ExceptionInfo> ex) {
+                    if (ex.err != "INVALID-DATE") {
+                        rethrow;
+                    }
+                }
+            }
+            throw "WORK-CALENDAR-DAY", sprintf("invalid %s '%s'", entry, day);
+        }
+
+        private:internal static string label(date d) {
+            if (d.years() < 1 || d.years() > 9999) {
+                throw "WORK-CALENDAR-RANGE", "civil day outside years 0001 through 9999";
+            }
+            return d.format("YYYY-MM-DD");
+        }
+
+        private:internal static bool openDay(enum<WorkDayReason> reason) {
+            return reason == WorkDayReason::Weekday || reason == WorkDayReason::ExtraDay;
+        }
+
+        private:internal enum<WorkDayReason> classify(date d, string day) {
+            # A matching local noon proves existence. Otherwise check the first instant at or after midnight.
+            int noon = d.getEpochSeconds() + 43200;
+            int offset = zone.date(noon).getUtcOffset();
+            if (zone.date(noon - offset).getUtcOffset() != offset) {
+                *hash<WorkTimeInfo> first = lookup(d.getEpochSeconds());
+                if (!first || first.instant.format("YYYY-MM-DD") != day) {
+                    return WorkDayReason::Nonexistent;
+                }
+            }
+            if (extra{day}) {
+                return WorkDayReason::ExtraDay;
+            }
+            if (exists holidays{day}) {
+                return WorkDayReason::Holiday;
+            }
+            return closed{d.isoDayOfWeek().toString()} ? WorkDayReason::Weekend : WorkDayReason::Weekday;
+        }
+
+        # wall is the requested civil time expressed as seconds on a UTC calendar.
+        # Probe both sides of zone changes within one day, the envelope for IANA offsets.
+        # Six hours separates probes, not the resolution of transitions or offsets.
+        private:internal *hash<WorkTimeInfo> lookup(int wall) {
+            *date match;
+            *date moved;
+            bool ambiguous = False;
+            *int previous;
+            for (int probe = wall - 86400; probe <= wall + 86400; probe += 21600) {
+                int offset = zone.date(probe).getUtcOffset();
+                if (previous !== NOTHING && offset == previous) {
+                    continue;
+                }
+                date candidate = zone.date(wall - offset);
+                if (candidate.getUtcOffset() == offset) {
+                    if (match !== NOTHING && match != candidate) {
+                        ambiguous = True;
+                    }
+                    if (match === NOTHING || candidate < match) {
+                        match = candidate;
+                    }
+                } else if (previous !== NOTHING && offset > previous && match === NOTHING) {
+                    # Search for the first second using the new offset. A gap need not last an hour.
+                    int lo = probe - 21600;
+                    int hi = probe;
+                    while (hi - lo > 1) {
+                        int mid = lo + (hi - lo) / 2;
+                        if (zone.date(mid).getUtcOffset() == previous) {
+                            lo = mid;
+                        } else {
+                            hi = mid;
+                        }
+                    }
+                    if (hi + previous <= wall && wall < hi + offset) {
+                        moved = zone.date(hi);
+                    }
+                }
+                previous = offset;
+            }
+            if (match === NOTHING && moved === NOTHING) {
+                return NOTHING;
+            }
+            return <WorkTimeInfo>{"instant": match ?? moved, "moved": match === NOTHING, "ambiguous": ambiguous};
+        }
+    }
+}
