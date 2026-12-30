@@ -36,6 +36,11 @@
 
 #! Ends a publication when another thread waits for it
 class EndPublication inherits Counter {
+    public {
+        #! the number of waits
+        static int waits = 0;
+    }
+
     private {
         string app;
     }
@@ -45,6 +50,7 @@ class EndPublication inherits Counter {
     }
 
     waitForZero() {
+        ++waits;
         CatalogLockReleaseTest::endPublication(app);
     }
 }
@@ -165,14 +171,13 @@ class CatalogLockReleaseTest inherits QUnit::Test {
             "deregister app": sub () { DataProviderActionCatalog::deregisterDynamicApp(app); },
             # the lock is released during the wait and taken again after it
             "wait for a publication": sub () {
-                CatalogLockReleaseTest::startPublication(app);
-                on_exit CatalogLockReleaseTest::endPublication(app);
-                DataProviderActionCatalog::registerPendingAppAction(app, "new", sub () {});
+                CatalogLockReleaseTest::registerDuringPublication(app, new EndPublication(app));
             },
         };
         foreach hash<auto> i in (calls.pairIterator()) {
             addTestCase("depths: " + i.key, \depthTest(), (i.key, i.value));
         }
+        addTestCase("wait for a publication", \waitTest());
         addTestCase("application with many actions", \manyActionsTest());
         addTestCase("cancelled thread", \cancelTest());
         addTestCase("exception while the lock is held", \exceptionTest());
@@ -183,14 +188,21 @@ class CatalogLockReleaseTest inherits QUnit::Test {
     }
 
     #! Reserves an application as a publication in another thread does
-    static startPublication(string app, *Counter done) {
+    static startPublication(string app, Counter done) {
         StaticMember m = Class::forName(Catalog).getStaticMember("publishing");
-        m.setValue({app: {"fork_gen": get_fork_generation(), "done": done ?? new EndPublication(app)}});
+        m.setValue({app: {"fork_gen": get_fork_generation(), "done": done}});
     }
 
     static endPublication(string app) {
         StaticMember m = Class::forName(Catalog).getStaticMember("publishing");
         m.setValue({});
+    }
+
+    #! Registers an action during a publication of its application, which waits; an action for later would not wait
+    static registerDuringPublication(string app, Counter done) {
+        CatalogLockReleaseTest::startPublication(app, done);
+        on_exit CatalogLockReleaseTest::endPublication(app);
+        DataProviderActionCatalog::registerAction(CatalogLockReleaseTest::getAction(app, "new"));
     }
 
     private static hash<DataProviderAppInfo> getAppInfo(string name) {
@@ -408,6 +420,21 @@ class CatalogLockReleaseTest inherits QUnit::Test {
         return str == "ok" ? NOTHING : str;
     }
 
+    #! The call of the cases with a publication waits for it once, and an action for later does not wait
+    private waitTest() {
+        makeApps();
+        int waits = EndPublication::waits;
+        CatalogLockReleaseTest::registerDuringPublication(app, new EndPublication(app));
+        assertEq(waits + 1, EndPublication::waits);
+        {
+            CatalogLockReleaseTest::startPublication(app, new EndPublication(app));
+            on_exit CatalogLockReleaseTest::endPublication(app);
+            DataProviderActionCatalog::registerPendingAppAction(app, "later", sub () {});
+        }
+        assertEq(waits + 1, EndPublication::waits);
+        assertNothing(checkOtherThread(), "released");
+    }
+
     #! The first use of an application whose actions each ask for the application when they are registered
     private manyActionsTest() {
         for (int page = 0; page < Pages; ++page) {
@@ -489,9 +516,7 @@ class CatalogLockReleaseTest inherits QUnit::Test {
                 });
             },
             "in a wait": sub () {
-                CatalogLockReleaseTest::startPublication(app, new CancelledWait());
-                on_exit CatalogLockReleaseTest::endPublication(app);
-                DataProviderActionCatalog::registerPendingAppAction(app, "new", sub () {});
+                CatalogLockReleaseTest::registerDuringPublication(app, new CancelledWait());
             },
         };
         foreach hash<auto> i in (calls.pairIterator()) {
