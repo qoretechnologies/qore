@@ -959,17 +959,17 @@ sub run(string limit, code call) { use_up(limit); call(); }
         assertEq(-1, appender.text.find("may be left"), appender.text);
     }
 
-    #! The end of a trigger is the last try, and a limit of a sandbox applies to it: the error names the webhook
+    #! The end of a trigger is the last try: the destructor is trusted code, which has time after a limit of its caller
     limitedEndTest(string service, string limit) {
         api.id = 77;
         api.deleted = ();
         object trigger = makeTrigger(service);
-        string name = trigger.className();
         trigger.observersReady();
-        *hash<ExceptionInfo> ex = runLimited(limit, sub () { delete trigger; });
-        assertEq(limit, ex.err);
-        assertRegex("; " + name + ": the webhook 77 may be left at the service: delete it in its settings", ex.desc);
-        assertEq((), api.deleted);
+        # the destructor can wait: code over its limit cannot
+        on_delete = sub () { usleep(1); };
+        assertNothing(runLimited(limit, sub () { delete trigger; }));
+        assertNothing(on_delete);
+        assertEq(("77",), api.deleted);
         assertEq(0, webhooks);
     }
 
