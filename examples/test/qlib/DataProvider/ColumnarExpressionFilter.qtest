@@ -419,6 +419,14 @@ class ColumnarExpressionFilterTest inherits QUnit::Test {
             assertEq(ids, columnarIds(proc.processRecordsShape(block, DataProviderShape::BufferColumns)),
                 text + " ColumnarResult");
         }
+        # A single wide product makes the column fall back to the exact scalar expression.
+        ColumnarResult wide = ColumnarResult::fromColumnHash({
+            "id": (1, 2), "amount": (1n, 99999999999999999999999999999999999999n),
+        }, {"amount": {"schema": {"kind": "decimal128", "precision": 38, "scale": 0}}});
+        QoreFilterRecordsProcessor twice({"dpql_where": "@amount * 2 > @amount"});
+        assertEq((1, 2), columnarIds(twice.processRecordsShape(wide, DataProviderShape::BufferColumns)));
+        assertEq((1, 2), dataframeIds(twice.processRecordsShape(DataFrame::DataFrame::fromColumnarResult(wide),
+            DataProviderShape::DataFrameBlock)));
     }
 
     private floatNumberComparisonFilters() {
@@ -428,6 +436,43 @@ class ColumnarExpressionFilterTest inherits QUnit::Test {
             "id": new buffer<int64>((1, 2, 3)),
             "rate": new buffer<float64>((1.19, 2.5, 0.1)),
         };
+        hash<auto> prices = {
+            "id": new buffer<int64>((1, 2, 3)),
+            "price": new buffer<float64>((0.1, 1.22222222222202, 1.222222222222202)),
+            "qty": new buffer<float64>((3.0, 3.0, 3.0)),
+            "expected": new buffer<float64>((0.3, 3.66666666666606, 1.222222222222202 * 3)),
+        };
+        foreach string text in ("@price * @qty == @expected", "@price * 3 == @expected",
+                "3.0 * @price == @expected") {
+            QoreFilterRecordsProcessor filter({"dpql_where": text});
+            DataFrame::DataFrame frame(prices);
+            ColumnarResult block = ColumnarResult::fromColumnHash(prices, NOTHING);
+            assertEq((1, 2, 3), dataframeIds(filter.processRecordsShape(frame, DataProviderShape::DataFrameBlock)));
+            assertEq((1, 2, 3), columnarIds(filter.processRecordsShape(block, DataProviderShape::BufferColumns)));
+        }
+        # the remainder of integers has no form for whole columns
+        hash<auto> counts = {
+            "id": new buffer<int64>((1, 2, 3, 4)),
+            "size": new buffer<int64>((3, 3, 3, 3)),
+            "small": new buffer<int32>((1, 2, 3, 4)),
+            "part": new buffer<*int64>((1, NOTHING, 3, 4)),
+        };
+        foreach hash<auto> i in ({
+            "@id % 2 == 0": (2, 4),
+            "@id % @size == 1": (1, 4),
+            "7 % @id == 1": (2, 3),
+            "@small % @size == 1": (1, 4),
+            "@part % 2 == 1": (1, 3),
+            "@part % @size == 1": (1, 4),
+            "@id % @size + 1 == 2": (1, 4),
+        }.pairIterator()) {
+            QoreFilterRecordsProcessor filter({"dpql_where": i.key});
+            DataFrame::DataFrame frame(counts);
+            ColumnarResult block = ColumnarResult::fromColumnHash(counts, NOTHING);
+            assertEq(i.value, dataframeIds(filter.processRecordsShape(frame, DataProviderShape::DataFrameBlock)),
+                i.key);
+            assertEq(i.value, columnarIds(filter.processRecordsShape(block, DataProviderShape::BufferColumns)), i.key);
+        }
         # Both orders must preserve the decimal scalar in the dense buffer path.
         foreach string text in ("@rate + toNumber(0.2) == 0.3", "toNumber(0.2) + @rate == 0.3") {
             QoreFilterRecordsProcessor filter({"dpql_where": text});

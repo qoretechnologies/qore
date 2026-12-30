@@ -2592,8 +2592,8 @@
           "message": "Spustiť pri zmene stavu zásielky"
         },
         "app.U2VuZENsb3Vk.action.cGFyY2VsLXN0YXR1cy1jaGFuZ2Vk.desc": {
-          "source": "Fires whenever the status of a SendCloud parcel changes. The poll interval is configurable; a minimum interval is enforced to respect SendCloud API limits.",
-          "message": "Spustí sa pri každej zmene stavu zásielky v SendCloud. Interval dopytovania je konfigurovateľný; uplatňuje sa minimálny interval, aby sa dodržali limity SendCloud API."
+          "source": "Fires whenever the status of a SendCloud parcel changes. A parcel that is seen for the first time is only noted. A parcel whose time of change cannot be read is left out and logged. An event that was not completely delivered before a restart comes again. The poll interval is configurable; a minimum interval is enforced to respect SendCloud API limits.",
+          "message": "Spustí sa pri každej zmene stavu zásielky v SendCloud. Zásielka zistená prvýkrát sa iba zaznamená. Zásielka, ktorej čas zmeny sa nedá prečítať, sa vynechá a zapíše do protokolu. Udalosť, ktorá nebola pred reštartom úplne doručená, príde znova. Interval dopytovania je konfigurovateľný; uplatňuje sa minimálny interval, aby sa dodržali limity SendCloud API."
         },
         "app.U2VuZENsb3Vk.action.cGFyY2VsLXN0YXR1cy1jaGFuZ2Vk.option.cG9sbF9pbnRlcnZhbA.display_name": {
           "source": "Poll interval",
@@ -2612,12 +2612,12 @@
           "message": "Dátum začiatku"
         },
         "app.U2VuZENsb3Vk.action.cGFyY2VsLXN0YXR1cy1jaGFuZ2Vk.option.c3RhcnRfZGF0ZQ.short_desc": {
-          "source": "Only report events after this date",
-          "message": "Hlásiť iba udalosti po tomto dátume"
+          "source": "Only report events at or after this date",
+          "message": "Hlásiť iba udalosti od tohto dátumu"
         },
         "app.U2VuZENsb3Vk.action.cGFyY2VsLXN0YXR1cy1jaGFuZ2Vk.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only report events after this date/time. If not provided, starts from now.",
-          "message": "Hlásiť iba udalosti po tomto dátume/čase. Ak nie je zadané, začína sa od aktuálneho okamihu."
+          "source": "Only report events at or after this date/time. If not provided, starts from now.",
+          "message": "Hlásiť iba udalosti od tohto dátumu/času. Ak nie je zadané, začína sa od aktuálneho okamihu."
         },
         "app.U2VuZENsb3Vk.action.cmV0dXJuLXVwZGF0ZWQ.display_name": {
           "source": "Return updated",
@@ -2628,8 +2628,8 @@
           "message": "Spustiť pri vytvorení alebo aktualizácii vrátenia tovaru"
         },
         "app.U2VuZENsb3Vk.action.cmV0dXJuLXVwZGF0ZWQ.desc": {
-          "source": "Fires whenever a return record is created or updated in SendCloud. The poll interval is configurable; a minimum interval is enforced to respect SendCloud API limits.",
-          "message": "Spustí sa pri každom vytvorení alebo aktualizácii záznamu o vrátení tovaru v SendCloud. Interval dopytovania je konfigurovateľný; uplatňuje sa minimálny interval, aby sa dodržali limity SendCloud API."
+          "source": "Fires whenever a return is created in SendCloud, or its status, delivery or refund changes. The returns that are there at the first look are not reported; at most 10,000 returns can be watched. The poll interval is configurable; a minimum interval is enforced to respect SendCloud API limits.",
+          "message": "Spustí sa pri vytvorení vrátenia v SendCloud alebo pri zmene jeho stavu, doručenia alebo vrátenia peňazí. Vrátenia, ktoré existujú pri prvom dopyte, sa nehlásia; možno sledovať najviac 10 000 vrátení. Interval dopytovania je konfigurovateľný; uplatňuje sa minimálny interval, aby sa dodržali limity SendCloud API."
         },
         "app.U2VuZENsb3Vk.action.cmV0dXJuLXVwZGF0ZWQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
           "source": "Poll interval",
@@ -2642,18 +2642,6 @@
         "app.U2VuZENsb3Vk.action.cmV0dXJuLXVwZGF0ZWQ.option.cG9sbF9pbnRlcnZhbA.desc": {
           "source": "Polling interval in seconds (minimum `30`, default `60`)",
           "message": "Interval dotazovania v sekundách (minimum `30`, predvolené `60`)"
-        },
-        "app.U2VuZENsb3Vk.action.cmV0dXJuLXVwZGF0ZWQ.option.c3RhcnRfZGF0ZQ.display_name": {
-          "source": "Start date",
-          "message": "Dátum začiatku"
-        },
-        "app.U2VuZENsb3Vk.action.cmV0dXJuLXVwZGF0ZWQ.option.c3RhcnRfZGF0ZQ.short_desc": {
-          "source": "Only report events after this date",
-          "message": "Hlásiť iba udalosti po tomto dátume"
-        },
-        "app.U2VuZENsb3Vk.action.cmV0dXJuLXVwZGF0ZWQ.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only report events after this date/time. If not provided, starts from now.",
-          "message": "Hlásiť iba udalosti po tomto dátume/čase. Ak nie je zadané, začína sa od aktuálneho okamihu."
         }
       }
     }

@@ -1,0 +1,988 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright 2026 Qore Technologies, s.r.o.
+#
+# Permission is hereby granted, free of charge, to any person obtaining a
+# copy of this software and associated documentation files (the "Software"),
+# to deal in the Software without restriction, including without limitation
+# the rights to use, copy, modify, merge, publish, distribute, sublicense,
+# and/or sell copies of the Software, and to permit persons to whom the
+# Software is furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in
+# all copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+# FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+# DEALINGS IN THE SOFTWARE.
+
+%modern
+%modern
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires dataframe
+%requires reflection
+%requires FsUtil
+%requires ../../TestInterpreter.qm
+%exec-class ProcessorKeepLimitTest
+
+#! Counts what the processors keep, refuses more than "max" values, and holds a lock in both methods
+class CountingLimit inherits AbstractDataKeepLimit {
+    public {
+        const SizeOfValue = 10;
+
+        int max;
+        int count = 0;
+        int size = 0;
+        int asked = 0;
+        int releases = 0;
+        list<auto> values = ();
+        list<bool> governed = ();
+        Mutex lck();
+
+        # called in release() before the counts are changed
+        *code on_release;
+    }
+
+    constructor(int max = 1000) {
+        self.max = max;
+    }
+
+    int keep(string what, auto value) {
+        lck.lock();
+        on_exit lck.unlock();
+        ++asked;
+        push governed, SandboxManager::isSandboxed();
+        if (count >= max) {
+            throw "TEST-LIMIT", sprintf("%s: no more than %d values", what, max);
+        }
+        ++count;
+        size += SizeOfValue;
+        push values, value;
+        return SizeOfValue;
+    }
+
+    int keepSize(string what, int bytes) {
+        return keep(what, bytes);
+    }
+
+    release(string what, int count, int size) {
+        if (on_release) {
+            on_release();
+        }
+        lck.lock();
+        on_exit lck.unlock();
+        ++releases;
+        self.count -= count;
+        self.size -= size;
+    }
+
+    string state() {
+        return sprintf("%d values, size %d", count, size);
+    }
+}
+
+#! Returns an invalid size
+class InvalidLimit inherits AbstractDataKeepLimit {
+    int keep(string what, auto value) {
+        return -1;
+    }
+
+    int keepSize(string what, int bytes) {
+        return -1;
+    }
+
+    release(string what, int count, int size) {
+    }
+}
+
+#! Has a copy() of its own that fails
+class FailingCopyProcessor inherits QoreGroupByProcessor {
+    constructor(hash<auto> opts) : QoreGroupByProcessor(opts) {
+    }
+
+    copy(FailingCopyProcessor old) {
+        throw "TEST-COPY", "no copy";
+    }
+}
+
+#! Uses the methods that ask and give back wrongly
+class MiscountingProcessor inherits QoreGroupByProcessor {
+    constructor(hash<auto> opts) : QoreGroupByProcessor(opts) {
+    }
+
+    giveBackTooMuch() {
+        for (int i = 0; i < 20; ++i) {
+            replaceKept(1000);
+        }
+        acceptKeptRecord();
+    }
+
+    giveBackNegative() {
+        replaceKept(-1000);
+        acceptKeptRecord();
+        releaseAllKept(-5, -5);
+        cancelKeptRecord();
+    }
+
+    hoard() {
+        for (int i = 0; i < 5; ++i) {
+            keepValue("x", i);
+        }
+    }
+}
+
+public class ProcessorKeepLimitTest inherits QUnit::Test {
+    private {
+        const Empty = "0 values, size 0";
+        const AllAggregates = "n=count(),s=sum(v),mi=min(v),ma=max(v),a=avg(v),f=first(v),l=last(w)";
+        const Numbers = "n=count(),s=sum(v),mi=min(v),ma=max(v),a=avg(v)";
+
+        # three groups with three records each
+        list<hash<auto>> records = map ("k": $1 % 3, "v": $1, "w": "w" + $1), xrange(0, 9);
+    }
+
+    constructor() : Test("ProcessorKeepLimit", "1.0") {
+        foreach string shape in (("records", "columns", "frame", "buffers", "list")) {
+            addTestCase("same results with a limit - " + shape, \sameResultsTest(), (shape,));
+            addTestCase("refused at each value - " + shape, \refusedAtEachValueTest(), (shape,));
+        }
+        addTestCase("what is asked for", \askedTest());
+        addTestCase("refusal inside a record", \refusalInsideRecordTest());
+        addTestCase("a refused record leaves no trace", \noTraceTest());
+        addTestCase("no group-by fields", \globalGroupTest());
+        addTestCase("kept block", \keptBlockTest());
+        addTestCase("kept block whose groups are refused", \keptBlockRefusedTest());
+        addTestCase("discard, reuse and end of the processor", \endTest());
+        addTestCase("one limit for two processors", \sharedLimitTest());
+        addTestCase("copy", \copyTest());
+        addTestCase("serialization", \serializeTest());
+        addTestCase("setting the limit", \setterTest());
+        addTestCase("sandboxed code cannot set a limit", \sandboxSetterTest());
+        addTestCase("errors of the limit", \limitErrorsTest());
+        addTestCase("deleted limit", \deletedLimitTest());
+        addTestCase("flush in a cancelled thread", \cancelTest());
+        addTestCase("the submitter's sandbox governs the limit", \submitterSandboxTest());
+        addTestCase("restricted code flushes", \restrictedFlushTest());
+        addTestCase("modules that set a limit", \moduleSetterTest());
+        addTestCase("a trusted module called by sandboxed code", \trustedModuleTest());
+        addTestCase("a library module called by restricted code", \libraryModuleTest());
+        addTestCase("a kept block whose conversion is refused", \refusedConversionTest());
+        addTestCase("a block kept before the limit was set", \lateLimitTest());
+        addTestCase("bulk records after a kept block", \bulkAfterBlockTest());
+        addTestCase("a sandbox limit reached in release()", \releaseTimeLimitTest());
+        addTestCase("counts cannot go below the processor's own", \clampTest());
+        set_return_value(main());
+    }
+
+    private QoreGroupByProcessor processor(*AbstractDataKeepLimit limit, string aggregates = AllAggregates) {
+        QoreGroupByProcessor rv({"group_by": "k", "aggregates": aggregates});
+        if (limit) {
+            rv.setKeepLimit(limit);
+        }
+        return rv;
+    }
+
+    #! submits the records in the given form
+    private static submitAs(QoreGroupByProcessor proc, string shape, list<hash<auto>> recs) {
+        switch (shape) {
+            case "records":
+                map proc.processRecord($1), recs;
+                break;
+            case "list":
+                proc.processRecords(recs);
+                break;
+            case "columns":
+                proc.processRecordsShape(AbstractDataProcessor::recordsToHashList(recs),
+                    DataProviderShape::HashOfLists);
+                break;
+            case "frame":
+                proc.processRecordsShape(new DataFrame(recs), DataProviderShape::DataFrameBlock);
+                break;
+            case "buffers":
+                proc.processRecordsShape(new DataFrame(recs).toColumnarResult(), DataProviderShape::BufferColumns);
+                break;
+        }
+    }
+
+    #! returns the results as sorted text, whatever their shape
+    private static list<string> results(QoreGroupByProcessor proc) {
+        *list<auto> data = proc.flushRecords();
+        return sort((map sprintf("%y", $1), data) ?? ());
+    }
+
+    sameResultsTest(string shape) {
+        foreach string aggregates in ((AllAggregates, Numbers)) {
+            CountingLimit limit();
+            QoreGroupByProcessor with = processor(limit, aggregates);
+            QoreGroupByProcessor without = processor(NOTHING, aggregates);
+            # twice: also after a flush
+            for (int i = 0; i < 2; ++i) {
+                submitAs(with, shape, records);
+                submitAs(without, shape, records);
+                submitAs(with, shape, records);
+                submitAs(without, shape, records);
+                assertGt(0, limit.count, "values are counted");
+                assertEq(limit.count * CountingLimit::SizeOfValue, limit.size);
+                list<string> expected = results(without);
+                assertEq(3, expected.lsize());
+                assertEq(expected, results(with), "same results");
+                assertEq(Empty, limit.state(), "after the flush");
+            }
+        }
+    }
+
+    refusedAtEachValueTest(string shape) {
+        # three groups with a first and a last value each keep nine values
+        for (int max = 0; max < 9; ++max) {
+            CountingLimit limit(max);
+            QoreGroupByProcessor proc = processor(limit);
+            assertThrows("TEST-LIMIT", sprintf("no more than %d values", max), \submitAs(), (proc, shape, records));
+            # the group and its values go together
+            assertEq(max / 3 * 3, limit.count, "only whole records are kept");
+            assertEq(limit.count * CountingLimit::SizeOfValue, limit.size);
+            assertEq(max / 3, results(proc).lsize(), "the groups of the accepted records");
+            assertEq(Empty, limit.state(), "after the flush");
+        }
+        # a last value is asked for before the replaced one goes back
+        CountingLimit limit(9);
+        QoreGroupByProcessor proc = processor(limit);
+        submitAs(proc, "records", records[0..2]);
+        assertEq(9, limit.count);
+        assertThrows("TEST-LIMIT", \submitAs(), (proc, shape, records[3..]));
+        assertEq(9, limit.count);
+        limit.max = 10;
+        submitAs(proc, shape, records[3..]);
+        assertEq(9, limit.count);
+        proc.discardPending();
+        assertEq(Empty, limit.state());
+    }
+
+    askedTest() {
+        CountingLimit limit();
+        QoreGroupByProcessor proc = processor(limit);
+        proc.processRecord(records[0]);
+        assertEq(({"k": 0}, 0, "w0"), limit.values, "the group's values, first and last");
+        proc.processRecord(records[3]);
+        assertEq(({"k": 0}, 0, "w0", "w3"), limit.values, "only the new last value");
+        assertEq(3, limit.count);
+        # a record without a value of the group-by field belongs to no group
+        proc.processRecord({"v": 1, "w": "x"});
+        # a record without the values keeps none
+        proc.processRecord({"k": 7});
+        assertEq(5, limit.asked);
+        assertEq({"k": 7}, limit.values.last());
+        proc.flushRecords();
+        assertEq(Empty, limit.state());
+
+        # aggregates that keep numbers ask only for the group
+        limit = new CountingLimit();
+        proc = processor(limit, Numbers);
+        map proc.processRecord($1), records;
+        assertEq(({"k": 0}, {"k": 1}, {"k": 2}), limit.values);
+    }
+
+    refusalInsideRecordTest() {
+        foreach int room in (xrange(0, 3)) {
+            CountingLimit limit(3 + room);
+            QoreGroupByProcessor proc = processor(limit);
+            proc.processRecord(records[0]);
+            string before = limit.state();
+            assertThrows("TEST-LIMIT", \proc.processRecord(), (records[1],));
+            assertEq(before, limit.state(), "what was asked for with the refused record is given back");
+            assertEq(1, results(proc).lsize());
+        }
+        # two last values: the first is replaced, the second refused; the old values stay
+        CountingLimit limit(4);
+        QoreGroupByProcessor proc = processor(limit, "l1=last(v),l2=last(w)");
+        proc.processRecord(records[0]);
+        assertThrows("TEST-LIMIT", \proc.processRecord(), (records[3],));
+        assertEq(3, limit.count);
+        assertEq(({"k": 0, "l1": 0, "l2": "w0"},), proc.flushRecords());
+        assertEq(Empty, limit.state());
+    }
+
+    noTraceTest() {
+        # the output has the form of the accepted data
+        CountingLimit limit(1);
+        QoreGroupByProcessor proc = processor(limit, Numbers);
+        submitAs(proc, "frame", records);
+        assertThrows("TEST-LIMIT", \proc.processRecord(), (records[0],));
+        assertThrows("TEST-LIMIT", \submitAs(), (proc, "columns", records));
+        *list<auto> data = proc.flushAndCollect();
+        assertEq(1, data.lsize());
+        assertEq(DataProviderShape::DataFrameBlock, AbstractDataProcessor::detectShape(data[0]));
+        assertEq(3, data[0].toRecords().lsize());
+        assertEq(Empty, limit.state());
+
+        # a block that is accepted in part gives the output its form
+        limit.max = 1;
+        proc = new QoreGroupByProcessor({"group_by": "k", "aggregates": "n=count()"});
+        proc.setKeepLimit(limit);
+        assertThrows("TEST-LIMIT", \submitAs(), (proc, "columns", records));
+        assertEq(1, limit.count);
+        data = proc.flushAndCollect();
+        assertEq(1, data.lsize());
+        assertEq(DataProviderShape::HashOfLists, AbstractDataProcessor::detectShape(data[0]));
+        assertEq(Empty, limit.state());
+    }
+
+    globalGroupTest() {
+        CountingLimit limit(0);
+        QoreGroupByProcessor proc({"aggregates": "s=sum(v)"});
+        proc.setKeepLimit(limit);
+        assertThrows("TEST-LIMIT", \proc.processRecord(), (records[0],));
+        limit.max = 1;
+        map proc.processRecord($1), records;
+        assertEq(({},), limit.values);
+        assertEq(1, limit.count);
+        assertEq(({"s": 36.0},), proc.flushRecords());
+        assertEq(Empty, limit.state());
+    }
+
+    keptBlockTest() {
+        foreach string shape in (("frame", "buffers")) {
+            CountingLimit limit(1);
+            QoreGroupByProcessor proc = processor(limit, Numbers);
+            submitAs(proc, shape, records);
+            assertEq(1, limit.count, "the block is one value");
+            assertEq("DataFrame", limit.values[0].className());
+            assertEq(3, results(proc).lsize());
+            assertEq(1, limit.asked, "the flush asks for nothing");
+            assertEq(Empty, limit.state());
+
+            submitAs(proc, shape, records);
+            proc.discardPending();
+            assertEq(Empty, limit.state());
+
+            submitAs(proc, shape, records);
+            delete proc;
+            assertEq(Empty, limit.state());
+
+            limit.max = 0;
+            proc = processor(limit, Numbers);
+            assertThrows("TEST-LIMIT", \submitAs(), (proc, shape, records));
+            assertEq(Empty, limit.state());
+            assertEq((), results(proc));
+        }
+    }
+
+    keptBlockRefusedTest() {
+        # for a moment the block and its three groups are counted
+        CountingLimit limit(3);
+        QoreGroupByProcessor proc = processor(limit, Numbers);
+        QoreGroupByProcessor without = processor(NOTHING, Numbers);
+        submitAs(proc, "frame", records);
+        submitAs(without, "frame", records);
+        for (int i = 0; i < 3; ++i) {
+            assertThrows("TEST-LIMIT", \proc.processRecord(), (records[0],));
+            assertEq("1 values, size 10", limit.state(), "the block stays, its groups go back");
+        }
+        limit.max = 4;
+        proc.processRecord(records[0]);
+        without.processRecord(records[0]);
+        assertEq(3, limit.count);
+        assertEq(results(without), results(proc));
+        assertEq(Empty, limit.state());
+
+        # the way out for a host at its limit
+        limit.max = 3;
+        submitAs(proc, "frame", records);
+        assertThrows("TEST-LIMIT", \proc.processRecord(), (records[0],));
+        proc.discardPending();
+        assertEq(Empty, limit.state());
+        proc.processRecord(records[0]);
+        assertEq(1, results(proc).lsize());
+    }
+
+    endTest() {
+        CountingLimit limit();
+        QoreGroupByProcessor proc = processor(limit);
+        submitAs(proc, "records", records);
+        proc.discardPending();
+        assertEq(Empty, limit.state());
+        assertEq((), results(proc));
+        submitAs(proc, "records", records);
+        assertEq(9, limit.count);
+        delete proc;
+        assertEq(Empty, limit.state(), "a processor that is not flushed");
+        # everything goes back before the first result is passed on
+        proc = processor(limit);
+        submitAs(proc, "records", records);
+        list<string> states;
+        proc.flush(sub (auto rec) {
+            push states, limit.state();
+        });
+        assertEq((Empty, Empty, Empty), states);
+        # an error of the next step does not change that
+        submitAs(proc, "records", records);
+        assertThrows("TEST-NEXT", sub () {
+            proc.flush(sub (auto rec) {
+                throw "TEST-NEXT", "refused";
+            });
+        });
+        assertEq(Empty, limit.state());
+    }
+
+    sharedLimitTest() {
+        CountingLimit limit(12);
+        QoreGroupByProcessor p1 = processor(limit);
+        QoreGroupByProcessor p2 = processor(limit);
+        submitAs(p1, "records", records);
+        p2.processRecord(records[0]);
+        assertThrows("TEST-LIMIT", \p2.processRecord(), (records[1],));
+        assertEq(12, limit.count);
+        delete p1;
+        assertEq(3, limit.count, "the other processor still keeps its values");
+        submitAs(p2, "records", records[1..]);
+        assertEq(3, results(p2).lsize());
+        assertEq(Empty, limit.state());
+    }
+
+    copyTest() {
+        CountingLimit limit();
+        QoreGroupByProcessor proc = processor(limit);
+        submitAs(proc, "records", records);
+        assertThrows("PROCESSOR-ERROR", "cannot be copied", sub () { QoreGroupByProcessor other = proc.copy(); });
+        assertEq(9, limit.count, "the refused copy gives nothing back");
+        QoreGroupByProcessor second = processor(limit);
+        second.processRecord(records[0]);
+        assertThrows("PROCESSOR-ERROR", "cannot be copied", sub () { QoreGroupByProcessor other = proc.copy(); });
+        assertEq(12, limit.count, "nor that of another processor");
+        delete second;
+        assertEq(9, limit.count);
+        proc.discardPending();
+        # a copy has no limit
+        QoreGroupByProcessor other = proc.copy();
+        submitAs(other, "records", records);
+        assertEq(Empty, limit.state());
+        delete other;
+        assertEq(Empty, limit.state());
+        # without a limit a copy takes the kept values along, as before
+        proc = processor();
+        submitAs(proc, "records", records);
+        other = proc.copy();
+        assertEq(results(proc), results(other));
+
+        FailingCopyProcessor failing({"group_by": "k", "aggregates": AllAggregates});
+        failing.setKeepLimit(limit);
+        failing.processRecord(records[0]);
+        assertThrows("PROCESSOR-ERROR", "cannot be copied", sub () { FailingCopyProcessor fc = failing.copy(); });
+        assertEq(3, limit.count);
+        failing.discardPending();
+        assertThrows("TEST-COPY", sub () { FailingCopyProcessor fc = failing.copy(); });
+        failing.processRecord(records[0]);
+        assertEq(3, limit.count);
+        delete failing;
+        assertEq(Empty, limit.state());
+    }
+
+    serializeTest() {
+        CountingLimit limit();
+        QoreGroupByProcessor proc = processor(limit);
+        submitAs(proc, "records", records);
+        assertThrows("PROCESSOR-ERROR", "cannot be serialized", \Serializable::serialize(), (proc,));
+        assertEq(9, limit.count);
+        proc.discardPending();
+        QoreGroupByProcessor other = cast<QoreGroupByProcessor>(
+            Serializable::deserialize(Serializable::serialize(proc)));
+        submitAs(other, "records", records);
+        assertEq(Empty, limit.state(), "a deserialized processor has no limit");
+        proc = processor();
+        submitAs(proc, "records", records);
+        other = cast<QoreGroupByProcessor>(Serializable::deserialize(Serializable::serialize(proc)));
+        assertEq(results(proc), results(other));
+    }
+
+    setterTest() {
+        CountingLimit l1();
+        CountingLimit l2();
+        QoreGroupByProcessor proc = processor(l1);
+        proc.setKeepLimit(l2);
+        submitAs(proc, "records", records);
+        assertEq(Empty, l1.state());
+        assertEq(9, l2.count);
+        assertThrows("PROCESSOR-ERROR", "9 counted values", \proc.setKeepLimit(), (l1,));
+        assertThrows("PROCESSOR-ERROR", "9 counted values", \proc.setKeepLimit());
+        proc.flushRecords();
+        proc.setKeepLimit();
+        submitAs(proc, "records", records);
+        assertEq(Empty, l2.state());
+        # what is kept already is not counted, and not given back
+        proc.setKeepLimit(l1);
+        submitAs(proc, "records", records);
+        assertEq(3, l1.count, "the replaced last values were not counted, their successors are");
+        assertEq(3, results(proc).lsize());
+        assertEq(Empty, l1.state());
+    }
+
+    sandboxSetterTest() {
+        CountingLimit limit();
+        QoreGroupByProcessor proc = processor(limit);
+        Program pgm = sandboxed("
+            auto sub set_limit(auto p, auto l) { p.setKeepLimit(l); return True; }
+            auto sub by_name(auto p, auto l) { call_object_method_args(p, 'setKeepLimit', (l,)); return True; }
+            auto sub get_ref(auto p) { return \\p.setKeepLimit(); }
+            auto sub call_it(code c) { return c(); }
+            auto sub own_processor(auto l) {
+                QoreGroupByProcessor p({'group_by': 'k', 'aggregates': 'n=count()'});
+                p.setKeepLimit(l);
+                return True;
+            }
+            class Sub inherits QoreGroupByProcessor {
+                constructor() : QoreGroupByProcessor({'group_by': 'k', 'aggregates': 'n=count()'}) { }
+                auto set(auto l) { setKeepLimit(l); return True; }
+            }
+            auto sub inherited(auto l) { return new Sub().set(l); }
+            auto sub through_library(auto p) {
+                DataProviderRetryUtil::runWithoutRetries(\\p.setKeepLimit());
+                return True;
+            }
+        ");
+        const string Denied = "PERMISSION-DENIED";
+        assertThrows(Denied, "only trusted code", \pgm.callFunction(), ("set_limit", proc, limit));
+        assertThrows(Denied, "only trusted code", \pgm.callFunction(), ("set_limit", proc, NOTHING));
+        assertThrows(Denied, "only trusted code", \pgm.callFunction(), ("by_name", proc, limit));
+        assertThrows(Denied, "only trusted code", \pgm.callFunction(), ("own_processor", limit));
+        assertThrows(Denied, "only trusted code", \pgm.callFunction(), ("inherited", limit));
+        # a library module that calls it for sandboxed code does not hide who asks
+        assertThrows(Denied, "only trusted code", \pgm.callFunction(), ("through_library", proc));
+        code ref = pgm.callFunction("get_ref", proc);
+        assertThrows(Denied, "only trusted code", ref, (limit,));
+        # the limit is still set
+        proc.processRecord(records[0]);
+        assertEq(3, limit.count);
+        proc.discardPending();
+        # trusted code can set it through a library module
+        DataProviderRetryUtil::runWithoutRetries(\proc.setKeepLimit());
+        proc.setKeepLimit(limit);
+        # trusted code can set it also when sandboxed code calls it
+        assertTrue(pgm.callFunction("call_it", bool sub () {
+            proc.setKeepLimit();
+            return True;
+        }));
+        proc.processRecord(records[0]);
+        assertEq(Empty, limit.state());
+        # no method or member hands the limit out
+        list<string> names = map $1.getName(), Class::forName("DataProvider::AbstractDataProcessor").getMethods(),
+            $1.getName() =~ /limit/i;
+        assertEq(("hasKeepLimit", "setKeepLimit"), sort(names));
+    }
+
+    limitErrorsTest() {
+        QoreGroupByProcessor proc = processor(new InvalidLimit());
+        assertThrows("PROCESSOR-ERROR", "invalid size -1", \proc.processRecord(), (records[0],));
+        assertEq((), results(proc));
+
+        # an exception of release() is ignored
+        CountingLimit limit();
+        int calls = 0;
+        limit.on_release = sub () {
+            ++calls;
+            throw "TEST-RELEASE", "error";
+        };
+        proc = processor(limit);
+        submitAs(proc, "records", records);
+        int replaced = calls;
+        assertEq(6, replaced);
+        assertEq(3, results(proc).lsize());
+        assertEq(replaced + 1, calls);
+        assertEq((), results(proc));
+        submitAs(proc, "records", records[0..0]);
+        delete proc;
+        assertEq(replaced + 2, calls);
+    }
+
+    deletedLimitTest() {
+        CountingLimit limit();
+        QoreGroupByProcessor proc = processor(limit);
+        proc.processRecord(records[0]);
+        delete limit;
+        assertThrows("PROCESSOR-ERROR", "was deleted", \proc.processRecord(), (records[1],));
+        assertEq(1, results(proc).lsize());
+        assertThrows("PROCESSOR-ERROR", "was deleted", \proc.processRecord(), (records[1],));
+        proc.setKeepLimit();
+        proc.processRecord(records[1]);
+        assertEq(1, results(proc).lsize());
+
+        # a new limit after what the deleted one had counted is discarded
+        limit = new CountingLimit();
+        proc.setKeepLimit(limit);
+        proc.processRecord(records[0]);
+        delete limit;
+        proc.discardPending();
+        limit = new CountingLimit();
+        proc.setKeepLimit(limit);
+        proc.processRecord(records[0]);
+        assertEq(3, limit.count);
+        assertEq(1, results(proc).lsize());
+        assertEq(Empty, limit.state());
+    }
+
+    cancelTest() {
+        CountingLimit limit();
+        QoreGroupByProcessor proc = processor(limit);
+        submitAs(proc, "records", records);
+        Counter reached(1);
+        Counter go(1);
+        Counter done(1);
+        *string err;
+        limit.on_release = sub () {
+            reached.dec();
+            go.waitForZero();
+        };
+        int tid = background (sub () {
+            on_exit done.dec();
+            try {
+                proc.flushRecords();
+                # a cancellation point
+                usleep(1000);
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+        })();
+        reached.waitForZero();
+        # the thread is in release() and takes the lock of the limit after its cancellation
+        cancel_thread(tid);
+        go.dec();
+        done.waitForZero();
+        assertEq("THREAD-CANCELLED", err, "the cancellation is not lost");
+        assertEq(Empty, limit.state());
+    }
+
+    submitterSandboxTest() {
+        CountingLimit limit();
+        QoreGroupByProcessor proc = processor(limit, Numbers);
+        proc.processRecord(records[0]);
+        Program pgm = sandboxed("sub submit(auto p, auto rec) { p.processRecord(rec); }");
+        pgm.callFunction("submit", proc, records[1]);
+        assertEq((False, True), limit.governed);
+        assertEq(2, results(proc).lsize());
+    }
+
+    releaseTimeLimitTest() {
+        CountingLimit limit();
+        QoreGroupByProcessor proc = processor(limit);
+        submitAs(proc, "records", records);
+        SandboxManager sm();
+        Program pgm = sandboxed("
+            auto sub run(auto p) {
+                p.flushRecords();
+                while (True) { }
+            }", sm);
+        bool finished = False;
+        limit.on_release = sub () {
+            # longer than the time limit
+            usleep(400ms);
+            finished = True;
+        };
+        sm.setWallTimeLimit(200);
+        *string err;
+        try {
+            pgm.callFunction("run", proc);
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex.err;
+        }
+        sm.setWallTimeLimit(0);
+        assertTrue(finished, "release() is not ended by the limit");
+        assertEq("SANDBOX-TIMEOUT", err, "the limit then ends the submitter's code");
+        assertEq(Empty, limit.state());
+        assertEq((), results(proc));
+    }
+
+    #! the values go back also if code that may not control threads flushes the processor or submits records to it
+    restrictedFlushTest() {
+        foreach int po in ((0, PO_NO_THREAD_CONTROL, PO_NO_THREADS, PO_NO_UNCONTROLLED_APIS)) {
+            foreach bool sandbox in ((False, True)) {
+                CountingLimit limit();
+                QoreGroupByProcessor proc = processor(limit);
+                Program pgm(PO_NEW_STYLE | po);
+                if (sandbox) {
+                    pgm.setSandboxManager(new SandboxManager());
+                }
+                pgm.parse("
+                    sub submit(auto p, auto recs) { foreach auto rec in (recs) { p.processRecord(rec); } }
+                    auto sub flush_it(auto p) { return p.flushRecords(); }
+                    sub discard(auto p) { p.discardPending(); }", "restricted");
+                string label = sprintf("parse options %d, sandbox %y", po, sandbox);
+                pgm.callFunction("submit", proc, records);
+                assertEq(9, limit.count, label);
+                assertEq(3, pgm.callFunction("flush_it", proc).lsize(), label);
+                assertEq(Empty, limit.state(), label);
+                pgm.callFunction("submit", proc, records);
+                pgm.callFunction("discard", proc);
+                assertEq(Empty, limit.state(), label);
+            }
+        }
+    }
+
+    #! the code of a module that is no library module has the rights of the code that loaded it first
+    moduleSetterTest() {
+        TmpDir dir();
+        list<string> paths;
+        foreach string name in (("KeepLimitSandboxModule", "KeepLimitHostModule")) {
+            string path = dir.path + DirSep + name + ".qm";
+            File f();
+            f.open2(path, O_CREAT | O_WRONLY | O_TRUNC, 0600);
+            f.write(sprintf("%%modern
+%%requires DataProvider
+module %s {
+    version = \"1.0\";
+    desc = \"test\";
+    author = \"test\";
+    url = \"http://localhost\";
+}
+public namespace %s {
+public class Setter {
+    auto set(DataProvider::AbstractDataProcessor p, *DataProvider::AbstractDataKeepLimit l) {
+        p.setKeepLimit(l);
+        return True;
+    }
+}
+public class OwnProcessor inherits DataProvider::QoreGroupByProcessor {
+    constructor() : QoreGroupByProcessor({\"group_by\": \"k\", \"aggregates\": \"n=count()\"}) {
+    }
+    auto set(*DataProvider::AbstractDataKeepLimit l) {
+        setKeepLimit(l);
+        return True;
+    }
+}
+}
+", name, name));
+            f.close();
+            push paths, path;
+        }
+        CountingLimit limit();
+        QoreGroupByProcessor proc = processor();
+        foreach string path in (paths) {
+            bool host = $# == 1;
+            Program pgm(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+            if (!host) {
+                SandboxManager sm();
+                sm.addFilesystemAllowedPath(dir.path, QSEC_READ);
+                pgm.setSandboxManager(sm);
+            }
+            pgm.loadModule(path);
+            pgm.parse("auto sub setter() { return new Setter(); } auto sub own() { return new OwnProcessor(); }",
+                "module user");
+            object setter = pgm.callFunction("setter");
+            object own = pgm.callFunction("own");
+            if (host) {
+                assertTrue(setter.set(proc, limit));
+                assertTrue(own.set(limit));
+            } else {
+                assertThrows("PERMISSION-DENIED", \setter.set(), (proc, limit));
+                assertThrows("PERMISSION-DENIED", \own.set(), (limit,));
+            }
+        }
+    }
+
+    clampTest() {
+        CountingLimit limit();
+        QoreGroupByProcessor other = processor(limit);
+        submitAs(other, "records", records);
+        # sandboxed code cannot use the methods that ask and give back
+        foreach string call in (("keepValue('x', 1)", "replaceKept(1)", "acceptKeptRecord()", "cancelKeptRecord()",
+            "releaseAllKept()")) {
+            assertThrows("PARSE-EXCEPTION", "private method", \sandboxed(), (sprintf("
+                class Sub inherits QoreGroupByProcessor {
+                    constructor() : QoreGroupByProcessor({'group_by': 'k', 'aggregates': 'n=count()'}) { }
+                    cheat() { %s; }
+                }", call),));
+        }
+
+        # a trusted class that uses them wrongly gives back only what its processor has counted
+        MiscountingProcessor proc({"group_by": "k", "aggregates": "n=count()"});
+        proc.setKeepLimit(limit);
+        proc.processRecord(records[0]);
+        assertEq(10, limit.count);
+        proc.giveBackTooMuch();
+        assertEq("9 values, size 90", limit.state());
+        proc.processRecord(records[1]);
+        proc.giveBackNegative();
+        assertEq("9 values, size 90", limit.state());
+        # what it asks for and never gives back is given back at its end
+        proc.hoard();
+        assertEq(14, limit.count);
+        delete proc;
+        assertEq("9 values, size 90", limit.state());
+        delete other;
+        assertEq(Empty, limit.state());
+    }
+
+    #! writes a module with a function that sets a limit
+    private static writeSetterModule(string dir) {
+        File f();
+        f.open2(dir + DirSep + "KeepLimitSetter.qm", O_CREAT | O_WRONLY | O_TRUNC, 0600);
+        f.write("%modern
+%requires DataProvider
+module KeepLimitSetter {
+    version = '1.0'; desc = 'test'; author = 'test'; url = 'http://localhost';
+}
+public namespace KeepLimitSetter {
+public sub set_keep_limit(DataProvider::AbstractDataProcessor p, *DataProvider::AbstractDataKeepLimit limit) {
+    p.setKeepLimit(limit);
+}
+}
+");
+        f.close();
+    }
+
+    #! a module of the host can be called by sandboxed code, which must not set or clear a limit this way
+    trustedModuleTest() {
+        TmpDir dir();
+        writeSetterModule(dir.path);
+        foreach bool with_sandbox in ((False, True)) {
+            CountingLimit limit();
+            QoreGroupByProcessor p({"group_by": "k", "aggregates": "n=count()"});
+            Program pgm(PO_NEW_STYLE);
+            # loaded before the sandbox is set, so it has none itself
+            pgm.loadModule(dir.path + DirSep + "KeepLimitSetter.qm");
+            if (with_sandbox) {
+                pgm.setSandboxManager(new SandboxManager());
+            }
+            pgm.parse("sub go(auto p, auto limit) { set_keep_limit(p, limit); }", "caller");
+            if (with_sandbox) {
+                assertThrows("PERMISSION-DENIED", \pgm.callFunction(), ("go", p, limit));
+                p.setKeepLimit(limit);
+                assertThrows("PERMISSION-DENIED", \pgm.callFunction(), ("go", p));
+            } else {
+                pgm.callFunction("go", p, limit);
+            }
+            p.processRecord(records[0]);
+            assertEq(1, limit.count);
+        }
+    }
+
+    #! code that is restricted without a sandbox cannot use a library module for it
+    /** A module is library code if its directory is in the module path when the library is initialized, so this runs in
+        a child process
+    */
+    libraryModuleTest() {
+        TmpDir dir();
+        writeSetterModule(dir.path);
+        string script = dir.path + DirSep + "caller.q";
+        File f();
+        f.open2(script, O_CREAT | O_WRONLY | O_TRUNC, 0600);
+        f.write("%modern
+%requires DataProvider
+%requires KeepLimitSetter
+class Limit inherits AbstractDataKeepLimit {
+    int keep(string what, auto value) { return 1; }
+    int keepSize(string what, int bytes) { return 1; }
+    release(string what, int count, int size) { }
+}
+QoreGroupByProcessor p({'group_by': 'k', 'aggregates': 'n=count()'});
+set_keep_limit(p, new Limit());
+Program pgm(PO_NEW_STYLE | PO_NO_FILESYSTEM);
+pgm.loadModule('KeepLimitSetter');
+pgm.parse('string sub go(auto p) { try { set_keep_limit(p); return \"allowed\"; } '
+    'catch (hash<ExceptionInfo> ex) { return ex.err; } }', 'restricted');
+printf(\"%y %s\\n\", get_module_hash(){'KeepLimitSetter'}.library, pgm.callFunction('go', p));
+");
+        f.close();
+        string qlib = normalize_dir(get_script_dir() + "/../../../../qlib");
+        string cmd = sprintf("env QORE_MODULE_DIR=%s %s %s 2>/dev/null < /dev/null",
+            quote(dir.path + PathSep + qlib + (ENV.QORE_MODULE_DIR ? PathSep + ENV.QORE_MODULE_DIR : "")),
+            quote(TestInterpreter::qore_interpreter()), quote(script));
+        assertEq("True PERMISSION-DENIED\n", backquote(cmd));
+    }
+
+    #! returns a quoted shell argument
+    private static string quote(string str) {
+        return "'" + replace(str, "'", "'\\''") + "'";
+    }
+
+    #! returns the form of the output of a flush in a pipeline
+    private static DataProviderShape flushShape(QoreGroupByProcessor p) {
+        return AbstractDataProcessor::detectShape(p.flushAndCollect()[0]);
+    }
+
+    refusedConversionTest() {
+        hash<auto> more = {"k": (7, 8), "v": (1, 2)};
+        foreach string how in (("lists", "bulk", "record")) {
+            # refused at each of the three groups of the block; some can be accepted before
+            foreach int max in (xrange(1, 4)) {
+                string label = sprintf("%s, %d", how, max);
+                CountingLimit limit(max);
+                QoreGroupByProcessor p({"group_by": "k", "aggregates": Numbers});
+                p.setKeepLimit(limit);
+                p.processRecordsShape(new DataFrame(records), DataProviderShape::DataFrameBlock);
+                assertThrows("TEST-LIMIT", sub () {
+                    switch (how) {
+                        case "lists": p.processRecordsShape(more, DataProviderShape::HashOfLists); break;
+                        case "bulk": p.processRecordsBulk(more); break;
+                        default: p.processRecord({"k": 7, "v": 1}); break;
+                    }
+                });
+                assertEq("1 values, size 10", limit.state(), label);
+                assertEq(DataProviderShape::DataFrameBlock, flushShape(p), label);
+                assertEq(Empty, limit.state(), label);
+            }
+        }
+    }
+
+    lateLimitTest() {
+        foreach int max in (xrange(0, 6)) {
+            string label = "limit " + max;
+            CountingLimit limit(max);
+            QoreGroupByProcessor p({"group_by": "k", "aggregates": Numbers});
+            # a block that was counted before has no effect
+            p.setKeepLimit(new CountingLimit());
+            p.processRecordsShape(new DataFrame(records), DataProviderShape::DataFrameBlock);
+            p.flushRecords();
+            p.setKeepLimit();
+            p.processRecordsShape(new DataFrame(records), DataProviderShape::DataFrameBlock);
+            p.setKeepLimit(limit);
+            code add = sub () { p.processRecord({"k": 7, "v": 1}); };
+            if (max < 4) {
+                assertThrows("TEST-LIMIT", add);
+                # with three values accepted, the groups replace the block, and only the record is refused
+                assertEq(sprintf("%d values, size %d", max == 3 ? 3 : 0, max == 3 ? 30 : 0), limit.state(), label);
+                assertEq(3, p.flushRecords().size(), label);
+            } else {
+                add();
+                assertEq("4 values, size 40", limit.state(), label);
+                assertEq(4, p.flushRecords().size(), label);
+            }
+            assertEq(Empty, limit.state(), label);
+        }
+    }
+
+    bulkAfterBlockTest() {
+        # three groups, then one of them and a new one
+        list<hash<auto>> more = ({"k": 0, "v": 10}, {"k": 5, "v": 20});
+        QoreGroupByProcessor expected({"group_by": "k", "aggregates": Numbers});
+        map expected.processRecord($1), records + more;
+
+        CountingLimit limit(4);
+        QoreGroupByProcessor p({"group_by": "k", "aggregates": Numbers});
+        p.setKeepLimit(limit);
+        p.processRecordsShape(new DataFrame(records), DataProviderShape::DataFrameBlock);
+        p.processRecordsBulk({"k": (0, 5), "v": (10, 20)});
+        assertEq("4 values, size 40", limit.state());
+
+        # the first record is accepted and stays, the second one is refused
+        assertThrows("TEST-LIMIT", \p.processRecordsBulk(), ({"k": (1, 6), "v": (0, 1)},));
+        assertEq("4 values, size 40", limit.state());
+        expected.processRecord({"k": 1, "v": 0});
+        assertEq(expected.flushRecords(), p.flushRecords());
+        assertEq(Empty, limit.state());
+    }
+
+    private static Program sandboxed(string src, SandboxManager sm = new SandboxManager()) {
+        Program pgm(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        pgm.loadModule("DataProvider");
+        pgm.setSandboxManager(sm);
+        pgm.parse(src, "sandboxed");
+        return pgm;
+    }
+}

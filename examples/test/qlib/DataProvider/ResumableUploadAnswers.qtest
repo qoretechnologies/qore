@@ -65,8 +65,13 @@ class UploadHandler inherits AbstractHttpRequestHandler {
             return makeResponse(500, "too many requests");
         }
         hash<auto> answer = (shift answers) ?? {};
+        if (answer.redirect) {
+            return makeResponse(answer.redirect, answer.body, {"Range": "bytes=0-262143",
+                "Content-Type": MimeTypeJson,
+                "Location": url + "/moved?signature=hidden-query-value"});
+        }
         if (answer.status) {
-            return makeResponse(answer.status, "{}", {"Content-Type": MimeTypeJson, "Location": url + "/moved"});
+            return makeResponse(answer.status, answer.body ?? "{}", {"Content-Type": MimeTypeJson, "Location": url + "/moved"});
         }
         *list<*string> m = (hdr."content-range" =~ x/^bytes (\d+)-(\d+)\/(\d+|\*)$/);
         if (m) {
@@ -276,6 +281,31 @@ class ResumableUploadAnswersTest inherits QUnit::Test {
         }
         checkError(kind + "-passthru", "403 after the first chunk", ({"status": 403},), "403", 1);
         checkUpload(kind + "-passthru", "a client that returns error answers", NOTHING, (0, Chunk, Chunk * 2));
+
+        string typed = make_json({"err": "SOCKET-CLOSED", "desc": "test application error"});
+        foreach int code in ((400, 429, 503)) {
+            handler.reset(({"status": code, "body": typed},));
+            assertThrows(kind == "drive" ? "GOOGLE-DRIVE-ERROR" : "REST-REMOTE-ERROR",
+                sub () { uploads{kind}(content); });
+            assertEq(("/session?upload_id=made-up",), handler.paths);
+        }
+
+        # A valid acknowledgement range does not turn a redirect into a receipt.
+        foreach string suffix in (("", "-passthru")) {
+            foreach int code in ((307, 308)) {
+                handler.reset(({"redirect": code, "body": typed},));
+                try {
+                    uploads{kind + suffix}(content);
+                    fail(sprintf("followed a %d with Location", code));
+                } catch (hash<ExceptionInfo> ex) {
+                    assertEq("REST-RESPONSE-ERROR", ex.err);
+                    assertEq({"status_code": code}, ex.arg);
+                    assertRegex("may have acted", ex.desc);
+                    assertFalse(sprintf("%y", ex) =~ /hidden-query-value/);
+                }
+                assertEq(("/session?upload_id=made-up",), handler.paths);
+            }
+        }
 
         # a chunk is not sent to another address
         foreach int code in ((307, 403)) {

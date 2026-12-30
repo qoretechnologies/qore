@@ -76,6 +76,34 @@ DLLLOCAL void qore_httpclient_set_owned_credentials(QoreHttpClientObject& client
 DLLLOCAL void qore_httpclient_set_connection_path(QoreHttpClientObject& client, const char* path, ExceptionSink* xsink);
 DLLLOCAL void qore_httpclient_set_secure(QoreHttpClientObject& client, bool secure, ExceptionSink* xsink);
 
+struct QoreTlsExporterArgs;
+
+//! The information about a connection that HTTPClient gives (qore#9702)
+/** Each function describes one connection and never another one:
+    - if the client is persistent: the connection that it is bound to; \c PERSISTENCE-ERROR is raised if that
+      connection is closed or takes no more requests, also if this happens during the call
+    - otherwise: the connection of the client's own socket (such as after HTTPClient::connectINET());
+      \c SOCKET-NOT-OPEN is raised if it is not open, as each request takes a connection from the pool then
+
+    No value is returned only if the connection that is described has none (for example, as it does not use TLS).
+*/
+DLLLOCAL QoreHashNode* qore_httpclient_get_peer_info(QoreHttpClientObject& client, bool host_lookup,
+    ExceptionSink* xsink);
+DLLLOCAL QoreHashNode* qore_httpclient_get_socket_info(QoreHttpClientObject& client, bool host_lookup,
+    ExceptionSink* xsink);
+DLLLOCAL QoreStringNode* qore_httpclient_get_ssl_cipher_name(QoreHttpClientObject& client, ExceptionSink* xsink);
+DLLLOCAL QoreStringNode* qore_httpclient_get_ssl_cipher_version(QoreHttpClientObject& client, ExceptionSink* xsink);
+DLLLOCAL QoreStringNode* qore_httpclient_get_alpn_protocol(QoreHttpClientObject& client, ExceptionSink* xsink);
+DLLLOCAL QoreObject* qore_httpclient_get_remote_certificate(QoreHttpClientObject& client, ExceptionSink* xsink);
+DLLLOCAL BinaryNode* qore_httpclient_get_tls_exporter(QoreHttpClientObject& client, QoreTlsExporterArgs&& args,
+    ExceptionSink* xsink);
+//! returns -1 if the connection does not use TLS, the server sent no certificate or an exception was raised
+DLLLOCAL long qore_httpclient_verify_peer_certificate(QoreHttpClientObject& client, ExceptionSink* xsink);
+//! The following functions describe the same connection, but have a value of their own if there is none: false or -1
+DLLLOCAL bool qore_httpclient_is_http2(QoreHttpClientObject& client, ExceptionSink* xsink);
+DLLLOCAL bool qore_httpclient_is_quic(QoreHttpClientObject& client);
+DLLLOCAL int qore_httpclient_get_port(QoreHttpClientObject& client, ExceptionSink* xsink);
+
 //! The case-insensitive regular expression matching the names of HTTP headers that carry credentials
 DLLLOCAL extern const char* QORE_HTTP_CREDENTIAL_HEADER_PATTERN;
 //! Returns true if the HTTP header carries credentials (see Qore::HTTPClient::isCredentialHeader())

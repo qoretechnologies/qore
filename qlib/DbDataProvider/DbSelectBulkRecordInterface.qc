@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore DbSelectBulkRecordInterface class definition
 
-/** DbSelectBulkRecordInterface.qc Copyright 2019 - 2026 Qore Technologies, s.r.o.
+/* DbSelectBulkRecordInterface.qc Copyright 2019 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -40,6 +40,14 @@ public class DbSelectBulkRecordInterface inherits AbstractDataProviderBulkRecord
         *hash<auto> record_desc;
     }
 
+    private:internal {
+        #! The identity of the object that the constructor created
+        /** A copy has the members of the original, also this one, but another identity, so the destructor of a copy,
+            also of one that failed, does nothing
+        */
+        *string holder_id;
+    }
+
     #! creates the iterator
     /** @param block_size the number of records in a read block; must be a positive number
         @param ds the datasource to use
@@ -53,6 +61,7 @@ public class DbSelectBulkRecordInterface inherits AbstractDataProviderBulkRecord
     constructor(int block_size, AbstractDatasource ds, *hash<auto> where_cond, hash<auto> select_options)
             : AbstractDataProviderBulkRecordInterface(block_size, select_options.requires_result,
                 select_options.max_records, select_options.limit) {
+        holder_id = get_object_unique_hash(self);
         # a subclass that sandboxed code declares runs SQL of its own as the library's (qore#9135)
         SqlUtil::sqlutil_check_sql_object_class(self);
         if (where_cond) {
@@ -92,11 +101,21 @@ public class DbSelectBulkRecordInterface inherits AbstractDataProviderBulkRecord
     constructor(int block_size, bool release_transaction, AbstractSQLStatement stmt, *bool requires_result,
             *int max_records, *int limit, *hash<string, int> sqlite_fields, *AbstractDatasource ds)
             : AbstractDataProviderBulkRecordInterface(block_size, requires_result, max_records, limit) {
+        holder_id = get_object_unique_hash(self);
         # a subclass that sandboxed code declares runs SQL of its own as the library's (qore#9135)
         SqlUtil::sqlutil_check_sql_object_class(self);
         self.stmt = stmt;
         tx = new DbSearchTransaction(ds, stmt, release_transaction);
         self.sqlite_fields = sqlite_fields;
+    }
+
+    #! Objects of this class cannot be copied
+    /** A copy would share the statement and the transaction of the search with the original
+
+        @throw COPY-ERROR always
+    */
+    copy() {
+        throw "COPY-ERROR", sprintf("a %s cannot be copied", self.className());
     }
 
     #! Ends the transaction automatically if applicable
@@ -106,6 +125,9 @@ public class DbSelectBulkRecordInterface inherits AbstractDataProviderBulkRecord
         @throw SEARCH-CHANGES-LOST changes that data providers made in the transaction were not stored
     */
     destructor() {
+        if (get_object_unique_hash(self) != holder_id) {
+            return;
+        }
         tx.end();
     }
 

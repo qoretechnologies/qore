@@ -42,7 +42,7 @@
 %allow-weak-references
 
 module HttpServerUtil {
-    version = "1.30";
+    version = "1.31";
     desc = "HttpServerUtil class definition";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -517,6 +517,11 @@ class MyHandler inherits AbstractHttpRequestHandler {
     See @subpage httpserverutil_relnotes "HttpServerUtil Module Release Notes" for the changes in each version.
 */
 /** @page httpserverutil_relnotes HttpServerUtil Module Release Notes
+
+    @section httputil1_31 HttpServerUtil 1.31
+    - a message body that cannot grow for lack of memory raises \c SOCKET-RECV-ERROR as before, now that appending
+      binary data raises \c MEMORY-ALLOCATION-ERROR
+      (<a href="https://github.com/qoretechnologies/qore/issues/10028">issue 10028</a>)
 
     @section httputil1_30 HttpServerUtil 1.30
     - @ref HttpServer::AbstractHttpRequestHandler::servesSession() "AbstractHttpRequestHandler::servesSession()" says
@@ -7951,14 +7956,18 @@ public class PendingRequestBody {
     int add(binary part) {
         int old = body.size();
         if (old) {
-            body += part;
+            try {
+                body += part;
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err == "MEMORY-ALLOCATION-ERROR") {
+                    throw "SOCKET-RECV-ERROR", sprintf("the memory for an HTTP message body of %d bytes could not be "
+                        "allocated", old + part.size());
+                }
+                rethrow;
+            }
         } else {
             # the first part is taken as it is, without a copy
             body = part;
-        }
-        if (body.size() != old + part.size()) {
-            throw "SOCKET-RECV-ERROR", sprintf("the memory for an HTTP message body of %d bytes could not be allocated",
-                old + part.size());
         }
         bound.add(part.size());
         return size - body.size();
@@ -8093,14 +8102,20 @@ public class DeferredRequestBody {
         AutoLock al(lck);
         # a part that comes after the dispatch belongs to the body all the same: the thread takes it
         int size = body.size();
-        body += part;
-        if (body.size() != size + part.size()) {
-            error = {
-                "err": "HTTP-BODY-MEMORY-ERROR",
-                "desc": sprintf("the memory for a request body of %d bytes could not be allocated",
-                    size + part.size()),
-            };
-        } else {
+        try {
+            body += part;
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "MEMORY-ALLOCATION-ERROR") {
+                error = {
+                    "err": "HTTP-BODY-MEMORY-ERROR",
+                    "desc": sprintf("the memory for a request body of %d bytes could not be allocated",
+                        size + part.size()),
+                };
+            } else {
+                rethrow;
+            }
+        }
+        if (!error) {
             try {
                 bound.add(part.size());
             } catch (hash<ExceptionInfo> ex) {
@@ -10476,9 +10491,11 @@ public class AbstractHttpRequestHandler {
         thread waits for the request, so the requests of the connection are answered in their order.
 
         @par Requests for the Code of Other Owners
-        A handler that runs the code of other objects, such as a @ref RestHandler::RestHandler "RestHandler" with the
-        REST classes of several services, serves a request with restricted code of another owner than that of the
-        request that opened the session on a thread of its own, too (see isSessionCode()); the session continues.
+        The owner of an object is the restricted %Program that declares its class; all other objects have the host as
+        their owner.  A handler that runs the code of other objects, such as a
+        @ref RestHandler::RestHandler "RestHandler" with the REST classes of several services, serves a request with
+        restricted code of another owner than that of the request that opened the session on a thread of its own, too
+        (see isSessionCode()); the session continues.
         The persistence that is set in such a request is not granted, also when the handler keeps the connection
         dedicated and no request has persistence: the call raises no exception, and the close notification runs once the
         response has been sent.
@@ -12732,10 +12749,14 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
             code recv = sub (hash<auto> part) {
                 if (part.hasKey("data")) {
                     int size = chunks.size();
-                    chunks += part.data;
-                    if (chunks.size() != size + part.data.size()) {
-                        throw "SOCKET-RECV-ERROR", sprintf("the memory for an HTTP message body of %d bytes could not "
-                            "be allocated", size + part.data.size());
+                    try {
+                        chunks += part.data;
+                    } catch (hash<ExceptionInfo> ex) {
+                        if (ex.err == "MEMORY-ALLOCATION-ERROR") {
+                            throw "SOCKET-RECV-ERROR", sprintf("the memory for an HTTP message body of %d bytes could "
+                                "not be allocated", size + part.data.size());
+                        }
+                        rethrow;
                     }
                     bound.add(part.data.size());
                 } else {

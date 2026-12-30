@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! @file DataProviderPresentation.qc language-independent data-provider presentation localization
 
-/** DataProviderPresentation.qc Copyright 2026 Qore Technologies, s.r.o.
+/* DataProviderPresentation.qc Copyright 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),

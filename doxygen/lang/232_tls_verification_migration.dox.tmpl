@@ -317,7 +317,9 @@ sock3.connectUNIXSSL("/run/myservice/tls.sock");
 
     When TLS certificate verification fails, \c SOCKET-SSL-ERROR includes the OpenSSL error text (or a Qore
     verification message, such as for certificate pinning) in the exception description and sets
-    \c ex.arg.ssl_verify_error to the numeric OpenSSL \c X509_V_ERR_* verify result code.
+    \c ex.arg.ssl_verify_error to the numeric OpenSSL \c X509_V_ERR_* verify result code, and
+    \c ex.arg.ssl_verify_depth to the position in the chain of the certificate that was refused (\c 0 = the certificate
+    of the peer).
 
     |!Error|!Cause|!Fix
     |\c SOCKET-SSL-ERROR: \c verify \c error \c 20 (\c unable \c to \c get \c local \c issuer \c certificate)|The server certificate was signed by a private or cluster CA (for example Kubernetes) not in the system trust store, or the server omitted an intermediate CA certificate.|Pass the issuing CA via \c ssl_ca_file, \c ssl_ca_path, or \c ssl_trust_store (or @ref Qore::Socket::setSslCaLocations() "Socket::setSslCaLocations()" / @ref Qore::Socket::setSslTrustStore() "Socket::setSslTrustStore()"), add the CA to the container/system trust bundle, or fix the server's certificate chain.

@@ -47,10 +47,20 @@ bool cst_is_comment(const char* type) {
     return !strcmp(type, "comment") || !strcmp(type, "line_comment");
 }
 
-//! Returns true if a comment is a doc comment (/** or #!)
+//! Returns true if a comment is a doc comment (/** or #!) of the declaration that follows it
+/** A comment that starts with /\**< or #!< documents what precedes it, so it is not a doc comment here and also ends
+    the doc comment of the declaration that follows it.
+*/
 static bool cst_is_doc_comment(const std::string& text) {
-    return (text.size() >= 3 && text[0] == '/' && text[1] == '*' && text[2] == '*')
-        || (text.size() >= 2 && text[0] == '#' && text[1] == '!');
+    size_t marker;
+    if (text.size() >= 3 && text[0] == '/' && text[1] == '*' && text[2] == '*') {
+        marker = 3;
+    } else if (text.size() >= 2 && text[0] == '#' && text[1] == '!') {
+        marker = 2;
+    } else {
+        return false;
+    }
+    return text.size() == marker || text[marker] != '<';
 }
 
 bool CSTDocComments::add(TSNode child) {

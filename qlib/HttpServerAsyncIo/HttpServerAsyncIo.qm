@@ -297,7 +297,7 @@ module HttpServerAsyncIo {
     @section httpserverasyncio_relnotes Release Notes
 
     @subsection httpserverasyncio_v1_24 Version 1.24
-    - a stop of a server or a listener no longer waits for callbacks of sandboxed code that do not belong to it
+    - stopping a server or a listener no longer waits for unrelated callbacks of sandboxed code
 
     @subsection httpserverasyncio_v1_23_1 Version 1.23.1
     - an HTTP/1.1 WebSocket is closed with the code 1011 if messages are left when the thread that processes them as the

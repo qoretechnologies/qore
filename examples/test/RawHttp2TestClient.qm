@@ -148,6 +148,11 @@ public class RawHttp2Client {
         }
     }
 
+    #! Half-closes the sending side of the connection (SHUT_WR)
+    shutdownWrite() {
+        sock.shutdownWrite();
+    }
+
     #! Sends a GET request for @p path and returns its stream ID
     /** The header block uses the static table and literals without Huffman coding: @c :method @c GET,
         @c :scheme @c https (or @c http), @c :path and @c :authority @c localhost
@@ -159,6 +164,21 @@ public class RawHttp2Client {
             + <01> + literalLength("localhost") + binary("localhost");
         sock.send(frame(FrameHeaders, FlagEndStream | FlagEndHeaders, stream_id, block), io_timeout);
         return stream_id;
+    }
+
+    #! Sends a POST request header block without END_STREAM (for streaming request body tests)
+    int post(string path) {
+        int stream_id = next_stream_id;
+        next_stream_id += 2;
+        binary block = (tls ? <8387> : <8386>) + <04> + literalLength(path) + binary(path)
+            + <01> + literalLength("localhost") + binary("localhost");
+        sock.send(frame(FrameHeaders, FlagEndHeaders, stream_id, block), io_timeout);
+        return stream_id;
+    }
+
+    #! Returns True if bytes are available to read on the underlying socket within @p to
+    bool isDataAvailable(timeout to) {
+        return sock.isDataAvailable(to);
     }
 
     #! Sends a GET request for @p path with one more header field, given literally (a malformed name is sent as it is); returns its stream ID
@@ -199,6 +219,11 @@ public class RawHttp2Client {
     #! Sends a DATA frame on the stream
     sendData(int stream_id, binary data, bool end_stream = False) {
         sock.send(frame(FrameData, end_stream ? FlagEndStream : 0, stream_id, data), io_timeout);
+    }
+
+    #! Sends raw bytes on the connection (for malformed-frame tests)
+    sendRaw(binary data) {
+        sock.send(data, io_timeout);
     }
 
     #! Reads frames until the stream ends (END_STREAM or RST_STREAM) or the connection is closed

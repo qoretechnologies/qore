@@ -116,11 +116,6 @@ bool qore_is_narrowed_lvalue(const QoreValue& left) {
         return variable && variable->isAutoType() && !variable->isNoNarrowing()
             && variable->parseGetNarrowedType();
     }
-    if (variable_type == VT_GLOBAL || variable_type == VT_THREAD_LOCAL) {
-        const Var* variable = root->ref.var;
-        return variable && variable->isAutoType() && !variable->isNoNarrowing()
-            && variable->parseGetNarrowedType();
-    }
     return false;
 }
 
@@ -151,14 +146,6 @@ QoreDiagnosticMetadata qore_make_lvalue_type_diagnostic(const QoreValue& left,
         qore_var_t variable_type = root->getType();
         if (variable_type == VT_LOCAL || variable_type == VT_CLOSURE || variable_type == VT_LOCAL_TS) {
             const LocalVar* variable = root->ref.id;
-            if (variable) {
-                declared = variable->getTypeInfo();
-                effective = variable->parseGetNarrowedType();
-                narrowed_loc = variable->parseGetNarrowedLoc();
-                variable_name = variable->getName();
-            }
-        } else if (variable_type == VT_GLOBAL || variable_type == VT_THREAD_LOCAL) {
-            const Var* variable = root->ref.var;
             if (variable) {
                 declared = variable->getTypeInfo();
                 effective = variable->parseGetNarrowedType();
@@ -912,17 +899,13 @@ int QoreAssignmentOperatorNode::parseInitIntern(QoreParseContext& parse_context,
                 }
             }
         }
-        if (vtype == VT_LOCAL || vtype == VT_CLOSURE || vtype == VT_LOCAL_TS) {
+        // Only narrow function-local variables that are neither top-level nor closure/reference-bound;
+        // globals and thread_local variables keep their declared type across statements (issue #10450).
+        if (vtype == VT_LOCAL) {
             LocalVar* lvar = vrn->ref.id;
             if (lvar && lvar->isAutoType()) {
                 // Direct assignment replaces the narrowed type, store location for error messages
                 lvar->parseSetNarrowedType(narrow_type, loc);
-            }
-        } else if (vtype == VT_GLOBAL || vtype == VT_THREAD_LOCAL) {
-            Var* gvar = vrn->ref.var;
-            if (gvar && gvar->isAutoType()) {
-                // Direct assignment replaces the narrowed type, store location for error messages
-                gvar->parseSetNarrowedType(narrow_type, loc);
             }
         }
     }

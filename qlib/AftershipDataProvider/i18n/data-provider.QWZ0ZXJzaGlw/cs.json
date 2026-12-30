@@ -2196,12 +2196,12 @@
           "message": "Datum zahájení"
         },
         "app.QWZ0ZXJzaGlw.action.dHJhY2tpbmctc3RhdHVzLWNoYW5nZWQ.option.c3RhcnRfZGF0ZQ.short_desc": {
-          "source": "Follow trackings updated after this date",
-          "message": "Sledovat zásilky aktualizované po tomto datu"
+          "source": "Follow trackings updated at or after this date",
+          "message": "Sledovat zásilky aktualizované od tohoto data"
         },
         "app.QWZ0ZXJzaGlw.action.dHJhY2tpbmctc3RhdHVzLWNoYW5nZWQ.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Follow trackings that were updated after this date/time. The first status found for a tracking is only recorded, and each later change is reported. If not provided, starts from now.",
-          "message": "Sledovat zásilky, které byly aktualizovány po tomto datu/čase. První zjištěný stav zásilky se pouze zaznamená a hlásí se každá pozdější změna. Není-li zadáno, začíná se od aktuálního okamžiku."
+          "source": "Follow trackings that were updated at or after this date/time. The first status found for a tracking is only recorded, and each later change is reported. If not provided, starts from now.",
+          "message": "Sledovat zásilky, které byly aktualizovány od tohoto data/času. První zjištěný stav zásilky se pouze zaznamená a hlásí se každá pozdější změna. Není-li zadáno, začíná se od aktuálního okamžiku."
         }
       }
     }

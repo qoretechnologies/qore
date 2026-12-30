@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore AbstractDbRecordIterator class definition
 
-/** AbstractDbRecordIterator.qc Copyright 2019 - 2026 Qore Technologies, s.r.o.
+/* AbstractDbRecordIterator.qc Copyright 2019 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -54,6 +54,14 @@ public class AbstractDbRecordIterator inherits AbstractDataProviderRecordIterato
         *hash<auto> record_desc;
     }
 
+    private:internal {
+        #! The identity of the object that the constructor created
+        /** A copy has the members of the original, also this one, but another identity, so the destructor of a copy,
+            also of one that failed, does nothing
+        */
+        *string holder_id;
+    }
+
     #! creates the iterator
     /** @param release_transaction release the transaction with a rollback in the destructor?
         @param stmt the SQL statement to iterate
@@ -65,10 +73,20 @@ public class AbstractDbRecordIterator inherits AbstractDataProviderRecordIterato
             *AbstractDatasource ds)
             : AbstractDataProviderRecordIterator(search_options.requires_result,
                 search_options.max_records, search_options.limit) {
+        holder_id = get_object_unique_hash(self);
         # a subclass that sandboxed code declares runs SQL of its own as the library's (qore#9135)
         SqlUtil::sqlutil_check_sql_object_class(self);
         self.stmt = stmt;
         tx = new DbSearchTransaction(ds, stmt, release_transaction);
+    }
+
+    #! Objects of this class cannot be copied
+    /** A copy would share the statement and the transaction of the search with the original
+
+        @throw COPY-ERROR always
+    */
+    copy() {
+        throw "COPY-ERROR", sprintf("a %s cannot be copied", self.className());
     }
 
     #! Ends the transaction automatically if applicable
@@ -78,6 +96,9 @@ public class AbstractDbRecordIterator inherits AbstractDataProviderRecordIterato
         @throw SEARCH-CHANGES-LOST changes that data providers made in the transaction were not stored
     */
     destructor() {
+        if (get_object_unique_hash(self) != holder_id) {
+            return;
+        }
         tx.end();
     }
 

@@ -208,8 +208,8 @@ public namespace TogetherDataProvider {
 public const AppName = "TogetherAi";
 }
 
-#! App logo loaded from file
 namespace Priv {
+#! App logo loaded from file
 const TogetherLogo = File::readTextFile(get_script_dir() + "/together-ai-logo.svg");
 }
 #! Original exported logo, retained for compatibility
