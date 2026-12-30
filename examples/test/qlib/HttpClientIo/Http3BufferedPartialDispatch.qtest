@@ -469,10 +469,26 @@ class Http3BufferedPartialDispatchTest inherits QUnit::Test {
 
         # Cancel from client thread while I/O thread holds buffered_dispatch[sid] for the partial delivery:
         # cancelStream() must hand HTTP3-CANCELLED to endIoPartialDispatch() without racing execute().
-        stream.cancel();
+        # The cancel then queues the reset of the stream for the I/O thread and waits for it: the I/O thread is released
+        # by another thread once the reset is queued, as otherwise the cancel lasts until the bound of the hold (60 s).
+        Counter reset_queued(1);
+        Counter releaser_done(1);
+        call_function("dbg_http_hold_at", "sync-exec-submitted", reset_queued, new Counter(0),
+            stream.getConnection().getSocket());
         c2_released = True;
-        handler.release_chunk2.push(True);
-        io_release.dec();
+        background sub () {
+            on_exit releaser_done.dec();
+            reset_queued.waitForZero(HangTimeout);
+            handler.release_chunk2.push(True);
+            io_release.dec();
+        }();
+        stream.cancel();
+        bool queued = !reset_queued.getCount();
+        if (!queued) {
+            reset_queued.dec();
+        }
+        assertEq(0, releaser_done.waitForZero(HangTimeout), "the I/O thread was released");
+        assertTrue(queued, "the cancel queued the reset of the stream while the I/O thread was held");
 
         # Connection must stay healthy and usable for subsequent requests
         hash<auto> after = mgr.request(url, "GET", "/warmup");

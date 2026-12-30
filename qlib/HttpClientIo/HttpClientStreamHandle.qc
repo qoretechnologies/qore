@@ -2203,8 +2203,9 @@ if (!checkBinding(stream.getTlsExporter("EXPORTER-Channel-Binding", 32, binary()
 
     #! Cancels the request
     /** @note Safe to call from any thread, including a poll operation's \c continuePoll()
-        running on an async I/O controller worker.  The protocol-level reset is only queued
-        off the I/O thread; the controller's next cycle writes it to the wire.
+        running on an async I/O controller worker.  Off the I/O thread the protocol-level reset is queued for it,
+        and the controller's next cycle writes it to the wire; with HTTP/3 the call also waits until the I/O thread
+        has taken the reset, unless the calling thread runs a \c continuePoll() for the controller.
 
         A cancellation of the calling thread does not stop this method: it is often called when an exception, such as
         \c THREAD-CANCELLED, ends the use of the stream, and the peer must get the reset then as well (qore#9738)

@@ -777,22 +777,24 @@ public class HttpClientConnection inherits HttpClientConnectionBase {
             on_exit close();
             setCloseReason(reason);
             self.setClosed();
-            recordCloseWithManager(reason);
+            closeRecordedWithManager(reason);
         });
     }
 
-    #! Records why the connection is closed with its connection manager, if any, before the connection closes it
+    #! Records why the connection is closed with its connection manager, if any, and closes it
     /** The manager records the connection in the recent closes of its @ref HttpClientConnectionManager::getStats(),
         as when it closes the connection itself; without a manager only the reason is recorded (see
-        @ref setCloseReason()) (qore#9137)
+        @ref setCloseReason()) (qore#9137).  The close is logged after the connection is closed.  An error of the close
+        is not raised.
 
         @param reason why the connection is closed
     */
-    private recordCloseWithManager(string reason) {
+    private closeRecordedWithManager(string reason) {
         if (manager_ref) {
-            HttpClientIoSocketAccess::recordClose(manager_ref, self, reason);
+            HttpClientIoSocketAccess::closeRecorded(manager_ref, self, reason);
         } else {
             setCloseReason(reason);
+            try { close(); } catch () {}
         }
     }
 

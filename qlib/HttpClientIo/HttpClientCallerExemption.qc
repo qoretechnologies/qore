@@ -158,13 +158,13 @@ class HttpClientIoSocketAccess {
         conn.setFailedLegErrorFor(token, error);
     }
 
-    #! Records the close of a connection that the code of this module closes with its manager (qore#9137)
+    #! Records the close of a connection with its manager, which closes it, for the code of this module (qore#9137)
     /** @param mgr the connection manager of the connection
         @param conn the connection that is closed
         @param reason why it is closed
     */
-    static recordClose(HttpClientConnectionManager mgr, HttpClientConnection conn, string reason) {
-        mgr.recordCloseFor(token, conn, reason);
+    static closeRecorded(HttpClientConnectionManager mgr, HttpClientConnection conn, string reason) {
+        mgr.closeRecordedFor(token, conn, reason);
     }
 
     #! Records the close of a connection with its manager and closes it, for the code of this module (qore#9155)
