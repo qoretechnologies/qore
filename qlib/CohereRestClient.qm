@@ -33,7 +33,7 @@
 %requires QoreRagTypes >= 1.4
 
 module CohereRestClient {
-    version = "1.7";
+    version = "1.8";
     desc = "user module for calling Cohere REST services (chat + embed + rerank)";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -104,6 +104,10 @@ module CohereRestClient {
     certificates and a pinned certificate.
 
     @section CohereRestClientRelnotes Release Notes
+
+    @subsection CohereRestClientv1_8 CohereRestClient v1.8
+    - a tool choice in the OpenAI form is sent in Cohere's form: a named choice restricts the tools to that function
+      and requires a tool
 
     @subsection CohereRestClientv1_7 CohereRestClient v1.7
     - @ref QoreRagUtils::CohereEmbedder "CohereEmbedder" sends more than 96 texts, the most that the service

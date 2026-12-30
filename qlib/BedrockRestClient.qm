@@ -42,7 +42,7 @@
 %requires json
 
 module BedrockRestClient {
-    version = "1.9.0";
+    version = "1.10.0";
     desc = "REST client and LLM provider for AWS Bedrock — speaks the unified "
         "Converse API across Anthropic, Llama, Mistral, "
         "Cohere, AI21, Titan, and DeepSeek-on-Bedrock model families";
@@ -184,6 +184,12 @@ hash<ChatResponse> r = p.chat((
     without the opt-out, which keeps its other settings and its trust options (or else takes those of the client).
 
     @section bedrockrestclientrelnotes Release Notes
+
+    @subsection bedrockrestclient_v1_10_0 BedrockRestClient v1.10.0
+    - a tool choice in the OpenAI form is sent in the form of the Converse API together with the tools; models that
+      refuse a forced choice select a tool automatically
+    - the tool choice \c none leaves out the tools of the caller, and raises \c LLM-REQUEST-ERROR before the request
+      is sent if earlier messages have tool calls or results, as the API needs their definitions
 
     @subsection bedrockrestclient_v1_9_0 BedrockRestClient v1.9.0
     - JSON documents of the service are read with at most 224 nesting levels, as \c json_peer_parse_options() of the
