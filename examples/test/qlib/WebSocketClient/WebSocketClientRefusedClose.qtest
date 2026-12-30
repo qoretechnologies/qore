@@ -45,6 +45,43 @@ class EchoConnection inherits WebSocketConnection {
     }
 }
 
+#! tells when a reconnect has made a connection
+class ReconnectingClient inherits TestClient {
+    public {
+        Queue reconnected();
+
+        #! If set, a reconnect waits for \c go before it begins, and between two attempts
+        bool hold = False;
+        Queue held();
+        Queue go();
+    }
+
+    constructor(string url) : TestClient(url, new Queue()) {
+    }
+
+    private waitHeld() {
+        if (hold) {
+            held.push(True);
+            go.get(HangGuard);
+        }
+    }
+
+    private reconnectPreamble() {
+        waitHeld();
+        TestClient::reconnectPreamble();
+    }
+
+    private timeout getReconnectDelay() {
+        waitHeld();
+        return 1ms;
+    }
+
+    private reconnectPostamble() {
+        TestClient::reconnectPostamble();
+        reconnected.push(True);
+    }
+}
+
 #! keeps the warnings and errors that the client logs
 class ErrorAppender inherits LoggerAppenderWithLayout {
     private {
@@ -90,6 +127,9 @@ class WebSocketClientRefusedCloseTest inherits QUnit::Test {
         addTestCase("a borrower in a sandbox does not change the TLS options", \tlsTest());
         addTestCase("the end of a connection never fails", \endTest());
         addTestCase("the release of a data provider with the client of other code never fails", \providerTest());
+        addTestCase("a data provider of sandboxed code gets no client of trusted code", \updateTest());
+        addTestCase("a reconnect made by a borrower does not enable automatic reconnects", \borrowerReconnectTest());
+        addTestCase("a disconnect ends a reconnect for good", \stoppedReconnectTest());
         addTestCase("no new connection manager can be made", \noManagerTest());
         addTestCase("the owner closes the client and uses it again", \ownerTest());
         set_return_value(main());
@@ -281,6 +321,127 @@ class WebSocketClientRefusedCloseTest inherits QUnit::Test {
         DiscordGatewayDataProvider prov(gateway);
         delete prov;
         assertEq(1, gateway.disconnects);
+    }
+
+    #! Only a client of the code that made the provider is disconnected with the provider
+    updateTest() {
+        SandboxManager sm();
+        Program borrower = getBorrower(sm, True, ("WebSocketClient",), "
+            object sub make_client(string url) {
+                return new WebSocketClientWithSerialization({'url': url});
+            }
+            object sub make_provider(object c) {
+                return new WebSocketClientDataProvider({'wsclient': c});
+            }
+            sub drop(object q) {
+                q.get();
+            }
+        ");
+        foreach string dropped_by in ("borrower", "host") {
+            WebSocketClientWithSerialization first = borrower.callFunction("make_client", url);
+            WebSocketClientWithSerialization ws({"url": url});
+            WebSocketClientWithSerialization last = borrower.callFunction("make_client", url);
+            object prov = borrower.callFunction("make_provider", first);
+            assertTrue(first.isOpen(), dropped_by);
+            ws.connect();
+            # the methods of the provider run with the rights of its sandbox: nothing changes
+            assertThrows("SANDBOX-OBJECT-ACCESS-ERROR", sub () { prov.updateConnectionObjects(ws, ws); });
+            assertTrue(first.isOpen(), dropped_by + ": after the refusal");
+            assertTrue(ws.isOpen(), dropped_by + ": the client of the host after the refusal");
+            prov.updateConnectionObjects(last, last);
+            assertFalse(first.isOpen(), dropped_by + ": replaced");
+            assertTrue(last.isOpen(), dropped_by);
+            if (dropped_by == "host") {
+                delete prov;
+            } else {
+                Queue q();
+                q.push(remove prov);
+                borrower.callFunction("drop", q);
+            }
+            assertFalse(last.isOpen(), dropped_by + ": the client of the code that made the provider");
+            assertTrue(ws.isOpen(), dropped_by + ": the client of the host");
+            ws.disconnect();
+        }
+    }
+
+    borrowerReconnectTest() {
+        ReconnectingClient ws(url);
+        assertFalse(ws.isReconnecting(), "before the first connection");
+        ws.connect();
+        assertFalse(ws.isReconnecting(), "connected");
+        ws.disconnect();
+        assertFalse(ws.isReconnecting(), "disconnected");
+        SandboxManager sm();
+        Program borrower = getBorrower(sm, True);
+        ws.hold = True;
+        borrower.callFunction("do_reconnect", ws);
+        ws.held.get(HangGuard);
+        assertTrue(ws.isReconnecting(), "the call of the borrower is being served");
+        ws.hold = False;
+        ws.go.push(True);
+        assertTrue(ws.reconnected.get(HangGuard));
+        checkEcho(ws, "connected by the borrower");
+        assertFalse(ws.getReconnect(), "the owner does not want automatic reconnects");
+        ws.disconnect();
+        assertFalse(ws.isReconnecting());
+        # the owner's call enables them
+        ws.reconnect();
+        assertTrue(ws.reconnected.get(HangGuard));
+        assertTrue(ws.getReconnect());
+        checkEcho(ws, "connected by the owner");
+        ws.disconnect();
+        assertFalse(ws.getReconnect());
+        assertFalse(ws.isReconnecting());
+    }
+
+    #! The owner's disconnect ends a reconnect that waits for its next attempt, also if a later connect() fails
+    stoppedReconnectTest() {
+        # accepts connections and closes them
+        Socket srv();
+        srv.bind("127.0.0.1:0");
+        srv.listen(20);
+        string refusing = sprintf("ws://127.0.0.1:%d", srv.getSocketInfo().port);
+        Counter server(1);
+        background sub () {
+            on_exit server.dec();
+            try {
+                while (True) {
+                    srv.accept().close();
+                }
+            } catch () {
+            }
+        }();
+        on_exit {
+            srv.shutdown();
+            server.waitForZero(HangGuard);
+        }
+        SandboxManager sm();
+        Program borrower = getBorrower(sm, True);
+        foreach string who in ("owner", "borrower") {
+            ReconnectingClient ws(refusing);
+            ws.hold = True;
+            if (who == "owner") {
+                ws.reconnect();
+            } else {
+                borrower.callFunction("do_reconnect", ws);
+            }
+            # before the reconnect begins, and after its first attempt
+            ws.held.get(HangGuard);
+            ws.go.push(True);
+            ws.held.get(HangGuard);
+            ws.disconnect();
+            bool failed;
+            try {
+                ws.connect();
+            } catch () {
+                failed = True;
+            }
+            assertTrue(failed, who);
+            ws.go.push(True);
+            # another attempt would fail and wait as well
+            assertThrows("QUEUE-TIMEOUT", \ws.held.get(), 1s, who);
+            assertFalse(ws.getReconnect(), who);
+        }
     }
 
     noManagerTest() {
