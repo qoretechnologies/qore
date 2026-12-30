@@ -30,14 +30,14 @@
     submit raised an internal error (QUIC-ERROR, HTTP3-STATE-ERROR) instead of the server's.  The manager now closes
     the connection, which waits for its I/O thread, and the request raises the connection's own error.
 
-    The order is fixed with a latch: the creator thread logs the winner of the race right before it
+    The order is fixed with a latch, without sleeps: the creator thread logs the winner of the race right before it
     pools it and reserves its first stream; the test's appender then stops the server, which closes the session, and
     waits until the connection's I/O thread has found that the session ended and holds, with no lock held, before it
     records the session's error and marks the connection closed ("h3-session-ended", which only the poll operation of
     an HTTP/3 client connection reaches, so the server's own error handling in this process cannot take the hold); the
     I/O thread is released when the manager has recorded that it closes the connection, which it does before the close
-    waits for the I/O thread (a thread of the test looks for the record, as the message of
-    HttpClientConnection::close() comes only after that wait), when the request reaches its submit (a manager that did
+    waits for the I/O thread (a debug hook of the manager; the message of HttpClientConnection::close() comes only
+    after that wait), when the request reaches its submit (a manager that did
     not stop it in the reservation window), or when the request's attempt has failed, so that neither a working nor a
     broken manager runs into the 60 s bound of the hold.
 
@@ -93,10 +93,6 @@ class SessionEndLatch inherits LoggerAppenderWithLayout {
         *string winner;
         #! raise an error at the message that the session ended
         bool throwing;
-        #! returns the closes that the manager has recorded
-        *code get_closes;
-        #! the thread that waits for the record of the close
-        Counter watcher();
         #! when the server was told to close its connections, before the I/O thread began to hold
         date hold_after;
         #! the connection's own message that it is closed
@@ -130,8 +126,6 @@ class SessionEndLatch inherits LoggerAppenderWithLayout {
             # the manager logs that the session ended before it closes the connection; the I/O thread is still held
             closed = True;
             closed_id = (params =~ x/connection ([0-9]+) ended/)[0].toInt();
-            watcher.inc();
-            background watchClose();
             if (throwing) {
                 throw "TEST-LOGGER-ERROR", "the test logger refuses the message";
             }
@@ -145,34 +139,20 @@ class SessionEndLatch inherits LoggerAppenderWithLayout {
         }
     }
 
-    #! Releases the I/O thread once the manager has recorded that it closes the connection
+    #! Releases the I/O thread when the manager has recorded that it closes the connection
     /** The manager records the close and then closes the connection, which waits for the I/O thread: the message at the
-        end of the close comes only after the hold, so the release cannot wait for it.  The record is observed while
-        the I/O thread still holds, before the request can raise the session's error, which the I/O thread records
-        once released (qore#9137).  A manager that does not close the connection records nothing, and the hold is
-        released when the request's attempt has failed.
+        end of the close comes only after the hold, so the release cannot wait for it.  This is called between the
+        two, before the request can raise the session's error, which the I/O thread records once released (qore#9137).
+        A manager that does not close the connection records nothing, and the hold is released when the request's
+        attempt has failed.
     */
-    private watchClose() {
-        on_exit watcher.dec();
-        while (io_release.getCount()) {
-            if (select get_closes(), $1.connection_id == closed_id) {
-                # the count stays when the hold ends at its bound: only the time tells that the thread still holds
-                closed_while_held = io_release.getCount() > 0 && (now_us() - hold_after) < HoldBound;
-                SessionEndLatch::release(io_release);
-                return;
-            }
-            usleep(1000);
+    closeRecorded(hash<auto> entry) {
+        if (!exists closed_id || entry.connection_id != closed_id) {
+            return;
         }
-    }
-
-    #! Sets the source of the closes that the manager has recorded
-    setCloses(*code get_closes) {
-        self.get_closes = get_closes;
-    }
-
-    #! Waits until the thread that waits for the record of the close has ended
-    waitForWatcher() {
-        watcher.waitForZero();
+        # the count stays when the hold ends at its bound: only the time tells that the thread still holds
+        closed_while_held = io_release.getCount() > 0 && (now_us() - hold_after) < HoldBound;
+        SessionEndLatch::release(io_release);
     }
 
     bool closeLogged() {
@@ -265,8 +245,12 @@ class HttpClientH3SessionEndedBeforeReserveTest inherits QUnit::Test {
             "max_request_retries": 0,
         });
         on_exit mgr.closeAll();
-        latch.setCloses(list<auto> sub () { return mgr.getStats().recent_closes ?? (); });
-        on_exit latch.setCloses();
+        # the I/O thread is released between the record of the close and the close, which waits for it
+        call_static_method("HttpClientIo::HttpClientConnectionManager", "dbgSetCloseRecordedHook",
+            sub (hash<auto> entry) {
+                latch.closeRecorded(entry);
+            });
+        on_exit call_static_method("HttpClientIo::HttpClientConnectionManager", "dbgSetCloseRecordedHook");
 
         hash<ExceptionInfo> ex;
         bool reached = False;
@@ -277,7 +261,6 @@ class HttpClientH3SessionEndedBeforeReserveTest inherits QUnit::Test {
             ex = ex0;
         }
         SessionEndLatch::release(io_release);
-        latch.waitForWatcher();
         # the case needs HTTP/3 to win the race: the manager has no option to connect with HTTP/3 alone through the
         # path of a race winner, and its HTTP/2 candidate starts 100 ms after HTTP/3 (HappyEyeballsStaggerMs), so a
         # machine too loaded for the local HTTP/3 handshake to complete in that time lets HTTP/2 win; that is reported

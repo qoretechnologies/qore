@@ -1463,6 +1463,10 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         #! (see dbgSetAsyncRaceStepHook(); qore#8891)
         static *code<nothing(string, string)> dbg_async_race_step_hook;
 
+        #! The test hook called when the close of a connection is recorded, before the connection is closed (see
+        #! dbgSetCloseRecordedHook())
+        static *code<nothing(hash<auto>)> dbg_close_recorded_hook;
+
         #! The code called once when the first request is submitted on a connection (see setFirstConnectionCallback())
         *code<nothing()> first_connection_callback;
 
@@ -5443,6 +5447,32 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
                 "context with restricted process control";
         }
         dbg_async_race_step_hook = hook;
+    }
+
+    #! Sets the test hook called when the close of a connection is recorded; a debug build of the library only
+    /** For tests: the hook is process-wide (called for every manager in the process), so only trusted code with
+        process control can set it, and the method exists only in a debug build of the library
+
+        A connection's own message about its close comes only after the close, which waits for the connection's I/O
+        thread: a test that holds that thread releases it in this hook.
+
+        @param hook the hook, called by closeRecorded() with the entry of the close (see @ref getStats()) in the thread
+        that closes the connection, with cancellation deferred, after the close is recorded and before the connection
+        is closed, or @ref nothing to remove it; an exception that it raises is ignored, as nothing may be logged
+        before the close
+
+        @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it
+        @throw PERMISSION-DENIED the caller is restricted from process control by a sandbox; a caller restricted with
+        @ref Qore::PO_NO_PROCESS_CONTROL cannot call the method (its functional domain)
+    */
+    static dbgSetCloseRecordedHook(*code<nothing(hash<auto>)> hook) [dom=PROCESS_CONTROL] {
+        SandboxManager::checkProcessWideRegistrationOf("set the close-recorded hook of HTTP client connection "
+            "managers", hook);
+        if (SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+            throw "PERMISSION-DENIED", "cannot set the close-recorded hook of HTTP client connection managers from a "
+                "context with restricted process control";
+        }
+        dbg_close_recorded_hook = hook;
     }
     #! @endcond
 %endif
@@ -10237,6 +10267,9 @@ printf("%d connection(s) migrated\n", migrated);
                 *hash<auto> entry;
                 try {
                     entry = recordClose(conn, reason);
+                    if (Option::HAVE_LIBRARY_DEBUGGING && dbg_close_recorded_hook) {
+                        dbg_close_recorded_hook(entry);
+                    }
                 } catch (hash<ExceptionInfo> ex) {
                 }
                 *string error;
