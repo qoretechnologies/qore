@@ -4303,7 +4303,8 @@ bool qore_weak_defer_release(RObject* obj, bool closure_var, bool real, int fast
         weak_deferred_releases.push_back({obj, fast, closure_var, real});
     } catch (std::bad_alloc&) {
         // The reserve needs no memory.  What is left: if it is full, too, which takes more releases with no memory in
-        // one hold of the lock than it has entries, the caller makes the release with the lock held
+        // one hold of the lock than it has entries, the caller makes the release with the lock held; a conversion that
+        // runs code is then refused in a destructor that it calls (CONVERSION-ERROR)
         if (weak_deferred_reserve.count == WeakDeferredReserve::Size) {
             return false;
         }
