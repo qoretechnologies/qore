@@ -1,0 +1,464 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}"
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires FsUtil
+%requires QUnit
+%requires Mime
+%requires DataProvider
+%requires CatalogOwnerRollbackFixture
+
+%exec-class PendingActionPublicationTest
+
+#! A type that cannot be published: it holds an object of a sandboxed Program
+/** It is kept here, so that no closure of the test captures it
+*/
+class RefusedType {
+    public {
+        static Program pgm;
+        static AbstractDataProviderType type;
+    }
+
+    static init(string name) {
+        pgm = new Program(PO_NEW_STYLE | PO_NO_UNCONTROLLED_APIS);
+        pgm.setSandboxManager(new SandboxManager());
+        pgm.parse("%modern\nclass SbObj {}\nobject sub mk() { return new SbObj(); }\n", "sandboxed");
+        HashDataType t(name);
+        t.addField(new QoreDataField("f", "f", new Type("auto"), pgm.callFunction("mk")));
+        type = t;
+    }
+}
+
+#! Counts the runs of the registration that holds it, and tells when it is released
+class Tracked {
+    public {
+        static int runs = 0;
+        static int released = 0;
+    }
+
+    destructor() {
+        ++released;
+    }
+
+    run() {
+        ++runs;
+    }
+}
+
+#! An action is registered for later while another thread publishes the app or an action of it
+/** In each case, a thread registers something of the app and is held at the end of its publication, before it stores
+    what it registers; a module is loaded then, whose initialization registers an action of the app for later (see
+    CatalogOwnerRollbackFixture for how the modules are made)
+*/
+public class PendingActionPublicationTest inherits QUnit::Test {
+    private {
+        TmpDir dir();
+        int seq = 0;
+
+        # the longest wait for another thread of the test; a wait that ends by it is a failure
+        const WaitLimit = 60s;
+    }
+
+    constructor() : Test("PendingActionPublication", "1.0") {
+        addTestCase("while another action is published", \otherActionTest());
+        addTestCase("while the app is published for the first time", \appTest());
+        addTestCase("while the same action is published", \sameActionTest());
+        addTestCase("the publication fails", \failedPublicationTest());
+        addTestCase("the load of the module fails afterwards", \failedLoadTest());
+        addTestCase("the load fails while the app is published for the first time", \failedLoadFirstTest());
+        addTestCase("the load fails and the app is not registered, or dynamic", \failedLoadNoContributorTest());
+        addTestCase("the app is removed afterwards", \removedAppTest());
+        addTestCase("code outside of a module does not wait either", \noModuleTest());
+        addTestCase("an action is registered when the last pending one has run", \lastPendingTest());
+        addTestCase("a pending action is replaced when it is about to run", \replacedPendingTest());
+        set_return_value(main());
+    }
+
+    otherActionTest() {
+%ifdef QoreDebug
+        string app = newName("App");
+        regApp(app);
+        int runs = 0;
+        assertEq("OK", publish(app, sub () { regAction(app, "published"); }, sub () {
+            assertNothing(loadModule(pendingModule(app, "added", sub () { ++runs; })));
+            assertEq(0, runs);
+        }));
+        assertEq(("added", "published"), actions(app));
+        assertEq(1, runs);
+        assertEq("later", DataProviderActionCatalog::getAppActionEx(app, "added").short_desc);
+%else
+        testSkip("requires a debug build (dbgSetPublicationHooks())");
+%endif
+    }
+
+    appTest() {
+%ifdef QoreDebug
+        string app = newName("App");
+        int runs = 0;
+        assertEq("OK", publish(app, sub () { regApp(app); }, sub () {
+            assertNothing(loadModule(pendingModule(app, "added", sub () { ++runs; })));
+        }));
+        assertEq(app, DataProviderActionCatalog::getApp(app).name);
+        assertEq(("added",), actions(app));
+        assertEq(1, runs);
+%else
+        testSkip("requires a debug build (dbgSetPublicationHooks())");
+%endif
+    }
+
+    sameActionTest() {
+%ifdef QoreDebug
+        string app = newName("App");
+        regApp(app);
+        int runs = 0;
+        assertEq("OK", publish(app, sub () { regAction(app, "same"); }, sub () {
+            assertNothing(loadModule(pendingModule(app, "same", sub () { ++runs; })));
+        }));
+        assertEq(("same",), actions(app));
+        assertEq("now", DataProviderActionCatalog::getAppActionEx(app, "same").short_desc);
+        assertEq(0, runs, "the pending registration is dropped");
+        # the order without a publication in progress: the action is there already
+        assertEq("APP-ERROR", loadModule(pendingModule(app, "same", sub () { ++runs; })));
+%else
+        testSkip("requires a debug build (dbgSetPublicationHooks())");
+%endif
+    }
+
+    failedPublicationTest() {
+%ifdef QoreDebug
+        string app = newName("App");
+        regApp(app);
+        RefusedType::init(newName("Type"));
+        regAction(app, "refused", {"get_output_type": AbstractDataProviderType sub () { return RefusedType::type; }});
+        int runs = 0;
+        list<string> errors = ();
+        assertEq("ACTION-OUTPUT-TYPE-ERROR", publish(app, sub () {
+            try {
+                DataProviderActionCatalog::getActions(app);
+            } catch (hash<ExceptionInfo> ex) {
+                errors = map $1.error, ex.arg;
+                rethrow;
+            }
+        }, sub () {
+            assertNothing(loadModule(pendingModule(app, "added", sub () { ++runs; })));
+        }));
+        assertEq(("DATA-PROVIDER-REGISTRATION-DENIED",), errors, "premise: the publication failed");
+        assertEq("later", DataProviderActionCatalog::getAppActionEx(app, "added").short_desc);
+        assertEq(1, runs, "the pending registration stays");
+%else
+        testSkip("requires a debug build (dbgSetPublicationHooks())");
+%endif
+    }
+
+    failedLoadTest() {
+%ifdef QoreDebug
+        string app = newName("App");
+        regApp(app);
+        int released = Tracked::released;
+        Queue go();
+        Queue done();
+        assertEq("OK", publish(app, sub () { regAction(app, "published"); }, sub () {
+            assertEq("INIT-FAILED", loadModule(makeModule(sub () {
+                Tracked tracked();
+                regPending(app, "added", sub () { tracked.run(); });
+                # the rollback of the load waits for the publication, so it ends first
+                go.push(True);
+                done.get(WaitLimit);
+                assertEq(released, Tracked::released, "premise: the catalog holds the registration");
+                throw "INIT-FAILED", "after the registration";
+            })));
+            # before the first read, which drops the registrations of a failed module too
+            assertEq(released + 1, Tracked::released, "the rollback removed the registration");
+        }, go, done));
+        assertEq(("published",), actions(app));
+        assertEq(0, Tracked::runs);
+        # the name is free again
+        regAction(app, "added");
+        assertEq(("added", "published"), actions(app));
+%else
+        testSkip("requires a debug build (dbgSetPublicationHooks())");
+%endif
+    }
+
+    #! The app is registered when the load fails, but the module could not be recorded as one of its contributors
+    failedLoadFirstTest() {
+%ifdef QoreDebug
+        string app = newName("App");
+        int released = Tracked::released;
+        Queue go();
+        Queue done();
+        assertEq("OK", publish(app, sub () { regApp(app); }, sub () {
+            assertEq("INIT-FAILED", loadModule(makeModule(sub () {
+                Tracked tracked();
+                regPending(app, "added", sub () { tracked.run(); });
+                go.push(True);
+                done.get(WaitLimit);
+                assertEq(released, Tracked::released, "premise: the catalog holds the registration");
+                throw "INIT-FAILED", "after the registration";
+            })));
+            assertEq(released + 1, Tracked::released, "the rollback removed the registration");
+        }, go, done));
+        assertEq(app, DataProviderActionCatalog::getApp(app).name, "the app of the other thread stays");
+        assertEq((), actions(app));
+        assertEq(0, Tracked::runs);
+%else
+        testSkip("requires a debug build (dbgSetPublicationHooks())");
+%endif
+    }
+
+    #! The module is not recorded as a contributor of the app; no publication is in progress
+    failedLoadNoContributorTest() {
+        foreach bool dynamic in (False, True) {
+            string app = newName("App");
+            if (dynamic) {
+                regApp(app, {"dynamic": True});
+            }
+            int released = Tracked::released;
+            assertEq("INIT-FAILED", loadModule(makeModule(sub () {
+                Tracked tracked();
+                regPending(app, "added", sub () { tracked.run(); });
+                assertEq(released, Tracked::released, "premise: the catalog holds the registration");
+                throw "INIT-FAILED", "after the registration";
+            })));
+            assertEq(released + 1, Tracked::released, "the rollback removed the registration");
+            if (!dynamic) {
+                regApp(app);
+            }
+            assertEq((), actions(app));
+            assertEq(0, Tracked::runs);
+            if (dynamic) {
+                assertEq(app, DataProviderActionCatalog::deregisterDynamicApp(app).name);
+            }
+        }
+    }
+
+    removedAppTest() {
+%ifdef QoreDebug
+        string app = newName("App");
+        regApp(app, {"dynamic": True});
+        int runs = 0;
+        assertEq("OK", publish(app, sub () { regAction(app, "published"); }, sub () {
+            assertNothing(loadModule(pendingModule(app, "added", sub () { ++runs; })));
+        }));
+        assertEq(app, DataProviderActionCatalog::deregisterDynamicApp(app).name);
+        # an app that is registered with the name later does not get the action
+        regApp(app, {"dynamic": True});
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+        assertEq((), actions(app));
+        assertEq(0, runs);
+%else
+        testSkip("requires a debug build (dbgSetPublicationHooks())");
+%endif
+    }
+
+    noModuleTest() {
+%ifdef QoreDebug
+        string app = newName("App");
+        regApp(app);
+        int runs = 0;
+        Queue go();
+        list<string> waited = ();
+        # a wait lets the publication end, so that it is seen here and does not last
+        code wait_hook = sub (string name) {
+            waited += name;
+            go.push(True);
+        };
+        assertEq("OK", publish(app, sub () { regAction(app, "published"); }, sub () {
+            regPending(app, "added", sub () { ++runs; });
+        }, go, NOTHING, wait_hook));
+        assertEq((), waited);
+        assertEq(("added", "published"), actions(app));
+        assertEq(1, runs);
+%else
+        testSkip("requires a debug build (dbgSetPublicationHooks())");
+%endif
+    }
+
+    #! The thread that ran the pending actions of an app removes the app's empty entry without losing a new one
+    lastPendingTest() {
+%ifdef QoreDebug
+        string app = newName("App");
+        regApp(app);
+        int runs = 0;
+        regPending(app, "first", sub () { ++runs; });
+        bool added = False;
+        DataProviderActionCatalog::dbgSetPendingActionsHook(sub (string name, *string action) {
+            if (name != app || action || added) {
+                return;
+            }
+            added = True;
+            # another thread registers an action for later at this time
+            Queue registered();
+            background sub () {
+                on_exit registered.push(True);
+                regPending(app, "second", sub () { ++runs; });
+            }();
+            registered.get(WaitLimit);
+        });
+        on_exit DataProviderActionCatalog::dbgSetPendingActionsHook();
+        assertEq(("first",), actions(app));
+        assertTrue(added, "premise: the action was registered at that time");
+        assertEq(("first", "second"), actions(app));
+        assertEq(2, runs);
+%else
+        testSkip("requires a debug build (dbgSetPendingActionsHook())");
+%endif
+    }
+
+    #! The registration that is there when the thread takes it is run, not the one that was there before
+    replacedPendingTest() {
+%ifdef QoreDebug
+        foreach bool one in (False, True) {
+            string app = newName("App");
+            regApp(app, {"dynamic": True});
+            list<string> runs = ();
+            regPending(app, "action", sub () { runs += "old"; });
+            bool replaced = False;
+            DataProviderActionCatalog::dbgSetPendingActionsHook(sub (string name, *string action) {
+                if (name != app || !action || replaced) {
+                    return;
+                }
+                replaced = True;
+                DataProviderActionCatalog::deregisterDynamicApp(app);
+                regApp(app, {"dynamic": True});
+                regPending(app, "action", sub () { runs += "new"; });
+            });
+            on_exit DataProviderActionCatalog::dbgSetPendingActionsHook();
+            if (one) {
+                assertEq("action", DataProviderActionCatalog::getAppAction(app, "action").action);
+            }
+            assertEq(("action",), actions(app));
+            assertTrue(replaced, "premise: the action was replaced at that time");
+            assertEq(("new",), runs);
+            DataProviderActionCatalog::deregisterDynamicApp(app);
+        }
+%else
+        testSkip("requires a debug build (dbgSetPendingActionsHook())");
+%endif
+    }
+
+%ifdef QoreDebug
+    #! Registers something of an app in another thread, and runs code while its publication holds the app
+    /** @param app the app
+        @param reg code that publishes something of the app; its first publication is held
+        @param held the code that runs in this thread meanwhile
+        @param go the publication ends when this queue has an entry: after \a held, or when that pushes one
+        @param done gets an entry when \a reg has ended
+        @param wait_hook called in a thread that waits for the publication
+
+        @return "OK", or the error of \a reg
+    */
+    private string publish(string app, code reg, code held, Queue go = new Queue(), *Queue done, *code wait_hook) {
+        Queue reached();
+        Queue result();
+        bool first = True;
+        DataProviderActionCatalog::dbgSetPublicationHooks(wait_hook, sub (list<string> apps, *list<string> reserved) {
+            if (first && inlist(app, apps)) {
+                first = False;
+                reached.push(inlist(app, reserved ?? ()));
+                go.get(WaitLimit);
+            }
+        });
+        on_exit DataProviderActionCatalog::dbgSetPublicationHooks();
+        # the thread ends also if an assertion fails
+        on_exit go.push(True);
+        background sub () {
+            string rv = "OK";
+            try {
+                reg();
+            } catch (hash<ExceptionInfo> ex) {
+                rv = ex.err;
+            }
+            if (done) {
+                done.push(True);
+            }
+            result.push(rv);
+        }();
+        assertTrue(reached.get(WaitLimit), "premise: the publication holds the app");
+        held();
+        go.push(True);
+        return result.get(WaitLimit);
+    }
+%endif
+
+    private string newName(string kind) {
+        return sprintf("PendingActionPublication%s%d", kind, ++seq);
+    }
+
+    private regApp(string app, *hash<auto> attributes) {
+        DataProviderActionCatalog::registerApp(cast<hash<DataProviderAppInfo>>({
+            "name": app,
+            "display_name": app,
+            "short_desc": "Test app",
+            "desc": "Test app",
+            "groups": (AppGroup::DataTransformation,),
+            "logo": "data",
+            "logo_mime_type": MimeTypeSvg,
+            "logo_file_name": "test.svg",
+        } + attributes));
+    }
+
+    private regAction(string app, string action, *hash<auto> attributes) {
+        DataProviderActionCatalog::registerAction(cast<hash<DataProviderActionInfo>>({
+            "app": app,
+            "path": "/" + action,
+            "action": action,
+            "display_name": action,
+            "short_desc": "now",
+            "desc": "Test action",
+            "action_code": DPAT_API,
+        } + attributes));
+    }
+
+    #! Registers an action for later; its registration calls the given code first
+    private regPending(string app, string action, code called) {
+        DataProviderActionCatalog::registerPendingAppAction(app, action, sub () {
+            called();
+            regAction(app, action, {"short_desc": "later"});
+        });
+    }
+
+    #! Makes a module that registers an action for later; returns its name
+    private string pendingModule(string app, string action, code called) {
+        return makeModule(sub () { regPending(app, action, called); });
+    }
+
+    #! Makes a module whose initialization runs the given code; returns its name
+    private string makeModule(code init) {
+        string name = newName("Module");
+        CatalogOwnerRollbackFixture::setHook(name, init);
+        File f();
+        f.open2(dir.path + DirSep + name + ".qm", O_CREAT | O_WRONLY | O_TRUNC);
+        f.write("%modern\n"
+            "%requires CatalogOwnerRollbackFixture\n"
+            "module " + name + " {\n"
+            "    version = \"1.0\"; desc = \"test\"; author = \"test\"; url = \"http://qore.org\"; license = \"MIT\";\n"
+            "    init = sub () { CatalogOwnerRollbackFixture::runHook(\"" + name + "\"); };\n"
+            "}\n");
+        f.close();
+        return name;
+    }
+
+    #! Loads a module as the catalog does; returns the error, if any
+    private *string loadModule(string name) {
+        int sp = ImplicitModuleTransaction::savepoint();
+        try {
+            load_module(dir.path + DirSep + name + ".qm");
+        } catch (hash<ExceptionInfo> ex) {
+            ImplicitModuleTransaction::rollback(sp);
+            return ex.err;
+        }
+        ImplicitModuleTransaction::commit(sp);
+        return NOTHING;
+    }
+
+    private list<string> actions(string app) {
+        return sort(map $1.action, DataProviderActionCatalog::getActions(app) ?? ());
+    }
+}

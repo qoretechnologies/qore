@@ -381,6 +381,7 @@ entry never-handed-out+code qlib/DataProvider/DataProviderActionCatalog.qc DataP
 unchecked never-handed-out qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::collectDiscoveryExpectedInventory discovery  # needs the session that beginDiscovery() gave its caller
 entry data-only qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::commitDiscoveryCatalogMutation discovery-revisions
 entry never-handed-out+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::dbgSetDeliveryMarkHook delivery-mark-hook
+entry never-handed-out+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::dbgSetPendingActionsHook publication-test-hooks
 entry never-handed-out+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::dbgSetPublicationHooks publication-test-hooks
 entry never-handed-out+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::dbgSetPublicationOwnerHook publication-test-hooks
 entry never-handed-out+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::dbgSetTrustedDeferredHostStart trusted-deferred-host-start
