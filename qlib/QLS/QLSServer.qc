@@ -4960,10 +4960,15 @@ string name = QLSServer::getBaseTypeName("*Stack<int>");
 
         # Get all references (include declaration) via cross-doc search
         *hash<auto> skippedUntyped;
-        *list<auto> refs = findReferencesCrossDoc(doc, request.params.position, True, NOTHING, \skippedUntyped);
+        *list<auto> refs = findReferencesCrossDoc(doc, request.params.position, True, NOTHING, \skippedUntyped, True);
         if (!exists refs) {
             refs = doc.findReferences(request.params.position, True);
         }
+
+        if (!refs) {
+            return make_jsonrpc_response(jsonRpcVer, request.id, NOTHING);
+        }
+
         if (skippedUntyped) {
             int totalSkipped = 0;
             list<string> fileNames = ();
@@ -4980,10 +4985,6 @@ string name = QLSServer::getBaseTypeName("*Stack<int>");
             push messagesToSend, Notification::showMessage(jsonRpcVer, MessageType.Warning,
                 sprintf("Rename of %y skipped %d occurrence(s) on untyped receiver(s) in %d file(s): %s",
                     symName, totalSkipped, skippedUntyped.size(), join(", ", fileNames)));
-        }
-
-        if (!refs) {
-            return make_jsonrpc_response(jsonRpcVer, request.id, NOTHING);
         }
 
         # Group edits by URI
@@ -6122,6 +6123,7 @@ bool modern = QLSServer::isParsedModernByName("file:///home/user/legacy.q");
 
         # Workspace index first
         foreach hash<auto> i in (workspaceIndex.pairIterator()) {
+            checkCancelled();
             hash<FileLoadInfo> li = i.value.getLoadInfo();
             loadMap{i.key} = li;
             if (li.isModule && li.moduleName && i.key =~ /\.qm$/) {
@@ -6131,6 +6133,7 @@ bool modern = QLSServer::isParsedModernByName("file:///home/user/legacy.q");
         # Standard module index only when the target belongs to a standard module
         if (includeStd && stdModuleIndexLoaded) {
             foreach hash<auto> i in (stdModuleIndex.pairIterator()) {
+                checkCancelled();
                 if (!exists loadMap{i.key}) {
                     hash<FileLoadInfo> li = i.value.getLoadInfo();
                     loadMap{i.key} = li;
@@ -6361,7 +6364,8 @@ bool modern = QLSServer::isParsedModernByName("file:///home/user/legacy.q");
             }
         }
 
-        # For non-module-scoped targets, expand to workspace libraries and files that %requires the module(s)
+        # For non-module-scoped targets, expand to workspace libraries, transitive %include chains,
+        # split-module siblings, and files that %requires the module(s)
         if (!info || info.scope != "module") {
             if (includeWorkspaceAll) {
                 foreach string u in (keys loadMap) {
@@ -6370,9 +6374,43 @@ bool modern = QLSServer::isParsedModernByName("file:///home/user/legacy.q");
                     }
                 }
             }
+            list<string> incQueue = ();
+            code markReachable = sub (string dep) {
+                if (reachable{dep} || !exists loadMap{dep}) {
+                    return;
+                }
+                # Standard installed modules never load workspace files
+                if (!inStd && exists stdModuleIndex{dep}) {
+                    return;
+                }
+                reachable{dep} = True;
+                push uriQueue, dep;
+                push incQueue, dep;
+                *hash<FileLoadInfo> dli = loadMap{dep};
+                if (dli && dli.isModule && dli.moduleName && !targetModules{dli.moduleName}) {
+                    targetModules{dli.moduleName} = True;
+                    push modQueue, dli.moduleName;
+                    foreach string mf in (moduleFiles{dli.moduleName}) {
+                        if (!reachable{mf} && exists loadMap{mf} && (inStd || !exists stdModuleIndex{mf})) {
+                            reachable{mf} = True;
+                            push uriQueue, mf;
+                            push incQueue, mf;
+                        }
+                    }
+                }
+            };
             int mi = 0;
             int ui = 0;
-            while (mi < modQueue.size() || ui < uriQueue.size()) {
+            int ii = 0;
+            while (mi < modQueue.size() || ui < uriQueue.size() || ii < incQueue.size()) {
+                checkCancelled();
+                if (ii < incQueue.size()) {
+                    string cur = incQueue[ii++];
+                    foreach string nb in (keys includeAdj{cur}) {
+                        markReachable(nb);
+                    }
+                    continue;
+                }
                 list<string> dependents = ();
                 if (mi < modQueue.size()) {
                     string m = modQueue[mi++];
@@ -6382,26 +6420,7 @@ bool modern = QLSServer::isParsedModernByName("file:///home/user/legacy.q");
                     dependents = revReqUri{tu} ?? ();
                 }
                 foreach string dep in (dependents) {
-                    if (reachable{dep}) {
-                        continue;
-                    }
-                    # Standard installed modules never load workspace files
-                    if (!inStd && exists stdModuleIndex{dep}) {
-                        continue;
-                    }
-                    reachable{dep} = True;
-                    *hash<FileLoadInfo> dli = loadMap{dep};
-                    if (dli && dli.isModule && dli.moduleName && !targetModules{dli.moduleName}) {
-                        targetModules{dli.moduleName} = True;
-                        push modQueue, dli.moduleName;
-                    }
-                    push uriQueue, dep;
-                    # Also include %include neighbors of each dependent
-                    foreach string nb in (keys includeAdj{dep}) {
-                        if (!reachable{nb} && exists loadMap{nb} && (inStd || !exists stdModuleIndex{nb})) {
-                            reachable{nb} = True;
-                        }
-                    }
+                    markReachable(dep);
                 }
             }
         }
@@ -6443,10 +6462,12 @@ bool modern = QLSServer::isParsedModernByName("file:///home/user/legacy.q");
             graph = getIndexedClassGraph();
         } else {
             foreach FileIndex idx in (workspaceIndex.iterator()) {
+                checkCancelled();
                 idx.addToClassGraph(\graph);
             }
         }
         foreach FileIndex idx in (getOpenDocumentIndexes()) {
+            checkCancelled();
             idx.addToClassGraph(\graph);
         }
         return graph;
@@ -6532,7 +6553,8 @@ bool modern = QLSServer::isParsedModernByName("file:///home/user/legacy.q");
     }
 
     private:internal *list<auto> findReferencesCrossDoc(Document doc, hash<auto> position, bool includeDecl,
-            *reference<hash<string, Document>> searchedDocs, *reference<hash<auto>> skippedUntyped) {
+            *reference<hash<string, Document>> searchedDocs, *reference<hash<auto>> skippedUntyped,
+            bool trackSkipped = False) {
         int startVersion = doc.getVersion();
         *hash<auto> scopeInfo = doc.getReferenceScope(position);
         hash<string, int> openVersions = {};
@@ -6565,8 +6587,11 @@ bool modern = QLSServer::isParsedModernByName("file:///home/user/legacy.q");
                 }
             }
         }
-        *list<auto> rv = doc.findReferencesCrossDoc(position, includeDecl, QLSServer::getTrees(docs),
-            relatedTypes, \skippedUntyped, memberOwner);
+        *list<auto> rv = trackSkipped
+            ? doc.findReferencesCrossDoc(position, includeDecl, QLSServer::getTrees(docs),
+                relatedTypes, \skippedUntyped, memberOwner)
+            : doc.findReferencesCrossDoc(position, includeDecl, QLSServer::getTrees(docs),
+                relatedTypes, NOTHING, memberOwner);
         if (doc.getVersion() != startVersion) {
             throw "QLS-REQUEST-CANCELLED", "document changed during reference search";
         }

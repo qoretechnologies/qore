@@ -1136,7 +1136,8 @@ if (info.docComment) {
     @param line 0-indexed line
     @param col 0-indexed column
     @return hash with keys \c name, \c scope (\c "local", \c "module", or \c "global"), \c kind, \c owner,
-        \c is_public, and \c is_hash_key, or @ref nothing if the position is not an identifier
+        \c enclosing_class, \c qualifier, \c is_public, and \c is_hash_key, or @ref nothing if the position is not
+        an identifier
 
     @since %Qore 3.0.1
  */
@@ -1177,6 +1178,9 @@ if (info.docComment) {
     @param col 0-indexed column
     @param includeDecl whether to include the declaration itself
     @param otherDocs hash mapping URI (string) to AstTree objects for other documents
+    @param relatedTypes optional list of related type names (ancestors/descendants) for member receiver matching
+    @param skippedUntyped optional reference receiving a hash mapping URI to skipped untyped-receiver counts
+    @param memberOwner optional resolved declaring class name promoting an unresolved inherited/qualified member
 
     @return list of location hashes {uri, range}, or NOTHING if none found
 

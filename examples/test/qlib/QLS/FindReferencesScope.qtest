@@ -37,6 +37,11 @@ public class FindReferencesScopeTest inherits QUnit::Test {
         addTestCase("top-level block local variable stays single-file", \testTopLevelBlockLocalScope());
         addTestCase("bare inherited member in subclass and out-of-line method vs top-level call", \testInheritedBareMemberAndOutOfLine());
         addTestCase("callHierarchy/incomingCalls uses scoped references", \testCallHierarchyIncomingCallsScoped());
+        addTestCase("file-scope locals vs closures, named subs, and our globals", \testClosureAndNamedSubScopeBarrier());
+        addTestCase("cross-namespace top-level declarations, rename safety, and our isolation", \testCrossNamespaceDeclarationsAndOurScope());
+        addTestCase("direct Document::findReferencesCrossDoc resolves local class family", \testDirectDocumentFindReferencesCrossDoc());
+        addTestCase("transitive %include chains and split-module dependents of %requires", \testTransitiveIncludeAndSplitModuleDependents());
+        addTestCase("receiver type shadowing and closure/list-assignment typed receivers", \testReceiverTypeShadowingAndClosures());
 
         set_return_value(main());
     }
@@ -133,21 +138,6 @@ public class FindReferencesScopeTest inherits QUnit::Test {
 
     testIssueExampleWithStdModules() {
         TmpDir tmp("qls-9443-issue");
-        string stdDir = tmp.path + "/stdmods";
-        mkdir(stdDir);
-        # Populate fake std module directory with multiple files containing "total"
-        writeFile(stdDir + "/FakeMetrics.qm",
-            "module FakeMetrics { version = \"1.0\"; }\n"
-            + "public namespace FakeMetrics {\n"
-            + "public class Counter { public { int total = 0; } int get() { return total; } }\n"
-            + "public int sub total() { return 42; }\n"
-            + "}\n");
-        writeFile(stdDir + "/FakeReport.qm",
-            "module FakeReport { version = \"1.0\"; }\n"
-            + "public namespace FakeReport {\n"
-            + "public hash<auto> sub summary() { return {\"total\": 1, total: 2}; }\n"
-            + "}\n");
-
         string wsDir = tmp.path + "/ws";
         mkdir(wsDir);
         string scriptPath = wsDir + "/script.q";
@@ -861,5 +851,179 @@ public class FindReferencesScopeTest inherits QUnit::Test {
         # Must report ONLY call_alpha, NOT call_beta!
         assertEq(1, callers.size(), sprintf("expected only call_alpha; got %y", callers));
         assertEq("call_alpha", callers[0].from.name);
+    }
+
+    testClosureAndNamedSubScopeBarrier() {
+        TmpDir tmp("qls-9443-closure-barrier");
+        string p = tmp.path + "/barrier.q";
+        string src = "%modern\n"
+            + "int x = 1;\n"
+            + "int y = x;\n"
+            + "code c = sub() { return x; };\n"
+            + "int sub total() { return 1; }\n"
+            + "int total = total();\n"
+            + "sub helper() {\n"
+            + "    int z = total();\n"
+            + "}\n"
+            + "namespace Ns {\n"
+            + "    our int g = 10;\n"
+            + "    int sub read_g() { return g; }\n"
+            + "}\n";
+        writeFile(p, src);
+        QLS::QLSServer server = startServer(tmp.path);
+        string uri = openDoc(server, p, src);
+
+        # Scenario A: cursor on `x` inside top-level closure (line 3 col 24) must find decl (1), y=x (2), closure x (3)
+        list<auto> closureX = getRefs(server, uri, 3, 24, True);
+        assertEq((1, 2, 3), sort(map $1.range.start.line, closureX),
+            sprintf("top-level closure must resolve outer file-scope local; got %y", closureX));
+
+        # Scenario B: cursor on `int sub total()` (line 4 col 8) must find decl (4), top-level call (5), AND helper call (7)
+        list<auto> fnTotal = getRefs(server, uri, 4, 8, True);
+        assertEq((4, 5, 7), sort(map $1.range.start.line, fnTotal),
+            sprintf("file-scope local total must not mask function total() inside named sub; got %y", fnTotal));
+
+        # Top-level local `int total` (line 5 col 4) must NOT match `total()` inside named sub `helper()` (line 7)
+        list<auto> locTotal = getRefs(server, uri, 5, 4, True);
+        assertEq((5,), sort(map $1.range.start.line, locTotal),
+            sprintf("file-scope local must not leak into named sub; got %y", locTotal));
+
+        # Bare `g` inside `Ns::read_g()` (line 11 col 30) resolves to `our int g` in `Ns` (lines 10, 11)
+        list<auto> nsG = getRefs(server, uri, 11, 30, True);
+        assertEq((10, 11), sort(map $1.range.start.line, nsG));
+    }
+
+    testCrossNamespaceDeclarationsAndOurScope() {
+        TmpDir tmp("qls-9443-cross-ns");
+        string p = tmp.path + "/ns.q";
+        string src = "%modern\n"
+            + "namespace A {\n"
+            + "    int sub work() { return 1; }\n"
+            + "    our int gv = 1;\n"
+            + "}\n"
+            + "namespace B {\n"
+            + "    int sub work() { return 2; }\n"
+            + "    our int gv = 2;\n"
+            + "}\n"
+            + "namespace B {\n"
+            + "    int sub get_b_gv() { return gv; }\n"
+            + "}\n"
+            + "int r1 = A::work();\n"
+            + "int r2 = B::work();\n";
+        writeFile(p, src);
+        QLS::QLSServer server = startServer(tmp.path);
+        string uri = openDoc(server, p, src);
+
+        # Refs on A::work (line 2 col 12): must match ONLY A::work decl (line 2) and A::work() (line 12), NOT B::work (line 6)!
+        list<auto> aWork = getRefs(server, uri, 2, 12, True);
+        assertEq((2, 12), sort(map $1.range.start.line, aWork),
+            sprintf("A::work must not match B::work declaration; got %y", aWork));
+
+        # Rename A::work -> run must touch ONLY lines 2 and 12 (never corrupt B::work on line 6)
+        *hash<auto> edit = doRename(server, uri, 2, 12, "run");
+        assertEq((2, 12), sort(map $1.range.start.line, edit.changes{uri}));
+
+        # Refs on A::gv (line 3 col 12): must NOT leak into second `namespace B` (line 10)!
+        list<auto> aGv = getRefs(server, uri, 3, 12, True);
+        assertEq((3,), sort(map $1.range.start.line, aGv),
+            sprintf("A::gv must not leak across namespace close into B; got %y", aGv));
+
+        # Refs on B::gv (line 7 col 12): matches B::gv decl (line 7) and bare gv in second `namespace B` (line 10)
+        list<auto> bGv = getRefs(server, uri, 7, 12, True);
+        assertEq((7, 10), sort(map $1.range.start.line, bGv),
+            sprintf("B::gv should match bare use in reopened namespace B; got %y", bGv));
+    }
+
+    testDirectDocumentFindReferencesCrossDoc() {
+        string src = "%modern\n"
+            + "class Base { int ping() { return 1; } }\n"
+            + "class Sub inherits Base { int f() { return ping(); } }\n"
+            + "sub call_sub(Sub s) { s.ping(); }\n";
+        QLS::Document doc("file:///tmp/direct_cross_doc.q", src, "qore", 1);
+
+        # Calling Document::findReferencesCrossDoc directly (without QLSServer relatedTypes) must still resolve
+        # Sub inheritance and promote bare inherited `ping()` inside Sub!
+        *list<auto> fromBase = doc.findReferencesCrossDoc({"line": 1, "character": 17}, True, {});
+        assertEq((1, 2, 3), sort(map $1.range.start.line, fromBase),
+            sprintf("direct Document::findReferencesCrossDoc on Base::ping missed Sub; got %y", fromBase));
+
+        *list<auto> fromBareSub = doc.findReferencesCrossDoc({"line": 2, "character": 43}, True, {});
+        assertEq((1, 2, 3), sort(map $1.range.start.line, fromBareSub),
+            sprintf("direct Document::findReferencesCrossDoc on bare Sub::ping failed; got %y", fromBareSub));
+    }
+
+    testTransitiveIncludeAndSplitModuleDependents() {
+        TmpDir tmp("qls-9443-trans-dep");
+        mkdir(tmp.path + "/ModA");
+        mkdir(tmp.path + "/ModB");
+        mkdir(tmp.path + "/app");
+
+        string modAPath = tmp.path + "/ModA/ModA.qm";
+        string modBPath = tmp.path + "/ModB/ModB.qm";
+        string modBSubPath = tmp.path + "/ModB/ModBSub.qc";
+        string appMainPath = tmp.path + "/app/main.q";
+        string appPart1Path = tmp.path + "/app/part1.q";
+        string appPart2Path = tmp.path + "/app/part2.q";
+
+        string modASrc = "%modern\nmodule ModA { version = \"1.0\"; }\n"
+            + "public namespace ModA { public int sub core_fn() { return 1; } }\n";
+        string modBSrc = "%modern\n%requires ModA\nmodule ModB { version = \"1.0\"; }\n";
+        string modBSubSrc = "%modern\npublic namespace ModB { public int sub use_core() { return ModA::core_fn(); } }\n";
+        string appMainSrc = "%modern\n%requires ModA\n%include part1.q\n";
+        string appPart1Src = "%modern\n%include part2.q\n";
+        string appPart2Src = "%modern\nint r = ModA::core_fn();\n";
+
+        writeFile(modAPath, modASrc);
+        writeFile(modBPath, modBSrc);
+        writeFile(modBSubPath, modBSubSrc);
+        writeFile(appMainPath, appMainSrc);
+        writeFile(appPart1Path, appPart1Src);
+        writeFile(appPart2Path, appPart2Src);
+
+        QLS::QLSServer server = startServer(tmp.path);
+        string modAUri = openDoc(server, modAPath, modASrc);
+        string modBSubUri = QLS::Document::getFileUri(modBSubPath);
+        string appPart2Uri = QLS::Document::getFileUri(appPart2Path);
+
+        # Cursor on ModA::core_fn (line 2 col 39): must reach BOTH split-module sibling ModBSub.qc
+        # AND 2-hop %include consumer app/part2.q!
+        list<auto> refs = getRefs(server, modAUri, 2, 39, True);
+        list<string> uris = sort(map $1.uri, refs);
+        assertEq(sort((modAUri, modBSubUri, appPart2Uri)), uris,
+            sprintf("must reach split-module dependent and 2-hop %%include consumer; got %y", uris));
+    }
+
+    testReceiverTypeShadowingAndClosures() {
+        TmpDir tmp("qls-9443-recv-shadow");
+        string p = tmp.path + "/recv.q";
+        string src = "%modern\n"
+            + "class Alpha { public { int val = 1; } }\n"
+            + "class Holder {\n"
+            + "    private { Alpha item; }\n"
+            + "    int f(auto item) { return item.val; }\n"
+            + "}\n"
+            + "sub test(Alpha x) {\n"
+            + "    code c = sub() { int v = x.val; };\n"
+            + "    {\n"
+            + "        auto x = {};\n"
+            + "        auto v2 = x.val;\n"
+            + "    }\n"
+            + "    (Alpha a, Alpha b) = (x, x);\n"
+            + "    int v3 = a.val + b.val;\n"
+            + "}\n";
+        writeFile(p, src);
+        QLS::QLSServer server = startServer(tmp.path);
+        string uri = openDoc(server, p, src);
+
+        # Cursor on Alpha::val (line 1 col 27):
+        # Must match decl (1), closure x.val (7), a.val (13), b.val (13) => 4 total.
+        # Must NOT match shadowed `auto item` (4) or shadowed `auto x` (10)!
+        list<auto> refs = getRefs(server, uri, 1, 27, True);
+        assertEq((1, 7, 13, 13), sort(map $1.range.start.line, refs),
+            sprintf("shadowed auto receivers must not match Alpha::val, closure/list-assign must match; got %y", refs));
+
+        # Starting from closure `x.val` (line 7 col 31) must resolve owner Alpha and find all 4!
+        list<auto> fromClosure = getRefs(server, uri, 7, 31, True);
+        assertEq((1, 7, 13, 13), sort(map $1.range.start.line, fromClosure));
     }
 }
