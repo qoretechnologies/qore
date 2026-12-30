@@ -6,6 +6,7 @@
 # designates; native code reads it through a copy (qore_rt_list_loop_source()), and the copy's storage is made to fail
 
 %modern
+%allow-weak-references
 
 const Size = 5000;
 
