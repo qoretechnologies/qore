@@ -53,11 +53,12 @@ public class SymbolMerger {
         hash<string, hash<auto>> ast_hashdecls();
         hash<string, hash<auto>> ast_enums();
         hash<string, hash<auto>> ast_methods();
+        hash<string, string> ast_namespace_docs = {};
 
         if (exists ast_meta) {
             SymbolMerger::flattenNamespace(ast_meta, \ast_classes,
                 \ast_functions, \ast_constants, \ast_hashdecls, \ast_enums,
-                \ast_methods);
+                \ast_methods, \ast_namespace_docs);
         }
 
         if (!exists doc_index) {
@@ -67,7 +68,7 @@ public class SymbolMerger {
         # walk the reflection tree and enrich with docs
         return SymbolMerger::enrichNamespace(reflection_meta, ast_classes,
             ast_functions, ast_constants, ast_hashdecls, ast_enums,
-            ast_methods, doc_index);
+            ast_methods, ast_namespace_docs, doc_index);
     }
 
     #! Returns the pseudo-classes of the basic types from a qpp doc index
@@ -158,14 +159,19 @@ list<string> string_methods = map $1.name, (select SymbolMerger::extractPseudoCl
             reference<hash<string, hash<auto>>> constants,
             reference<hash<string, hash<auto>>> hashdecls,
             reference<hash<string, hash<auto>>> enums,
-            reference<hash<string, hash<auto>>> methods) {
+            reference<hash<string, hash<auto>>> methods,
+            reference<hash<string, string>> namespace_docs) {
+        if (ns.description) {
+            namespace_docs{ns.full_name} = ns.description;
+        }
         foreach hash<ClassInfo> c in (ns.classes) {
             classes{c.full_name} = c;
             # also index methods
-            foreach hash<MethodInfo> m in (c.instance_methods) {
-                methods{m.full_name} = m;
-            }
-            foreach hash<MethodInfo> m in (c.static_methods) {
+            foreach hash<MethodInfo> m in (c.instance_methods + c.static_methods) {
+                if (exists methods{m.full_name}) {
+                    # the methods are indexed by name, so the line of one of several variants is not known
+                    remove m.source_line;
+                }
                 methods{m.full_name} = m;
             }
         }
@@ -184,7 +190,7 @@ list<string> string_methods = map $1.name, (select SymbolMerger::extractPseudoCl
         # recurse into child namespaces
         foreach hash<NamespaceInfo> child in (ns.namespaces) {
             SymbolMerger::flattenNamespace(child, \classes, \functions,
-                \constants, \hashdecls, \enums, \methods);
+                \constants, \hashdecls, \enums, \methods, \namespace_docs);
         }
     }
 
@@ -197,8 +203,12 @@ list<string> string_methods = map $1.name, (select SymbolMerger::extractPseudoCl
             hash<string, hash<auto>> ast_hashdecls,
             hash<string, hash<auto>> ast_enums,
             hash<string, hash<auto>> ast_methods,
+            hash<string, string> ast_namespace_docs,
             hash<string, hash<auto>> doc_index) {
         hash<NamespaceInfo> result = ns;
+        if (*string desc = ast_namespace_docs{ns.full_name}) {
+            result.description = desc;
+        }
 
         # enrich classes
         list<hash<ClassInfo>> enriched_classes = ();
@@ -246,7 +256,7 @@ list<string> string_methods = map $1.name, (select SymbolMerger::extractPseudoCl
         foreach hash<NamespaceInfo> child in (ns.namespaces) {
             enriched_ns += SymbolMerger::enrichNamespace(child, ast_classes,
                 ast_functions, ast_constants, ast_hashdecls, ast_enums,
-                ast_methods, doc_index);
+                ast_methods, ast_namespace_docs, doc_index);
         }
         result.namespaces = enriched_ns;
 
@@ -333,6 +343,9 @@ list<string> string_methods = map $1.name, (select SymbolMerger::extractPseudoCl
             }
             if (!exists result.see_also && exists ast.see_also) {
                 result.see_also = cast<list<string>>(ast.see_also);
+            }
+            if (!exists result.source_line && exists ast.source_line) {
+                result.source_line = ast.source_line;
             }
             if (!result.is_const_method && exists ast.is_const_method) {
                 result.is_const_method = ast.is_const_method ? True : False;
@@ -521,6 +534,12 @@ list<string> string_methods = map $1.name, (select SymbolMerger::extractPseudoCl
             if (!exists result.description && exists ast.description) {
                 result.description = string(ast.description);
             }
+            hash<string, string> descriptions = map {$1.name: $1.description}, ast.members, $1.description;
+            foreach hash<MemberInfo> m in (\result.members) {
+                if (!exists m.description) {
+                    m.description = descriptions{m.name};
+                }
+            }
         }
 
         # try doc_index as fallback — try full name and base name
@@ -654,6 +673,12 @@ list<string> string_methods = map $1.name, (select SymbolMerger::extractPseudoCl
             hash<auto> ast = ast_enums{ei.full_name};
             if (!exists result.description && exists ast.description) {
                 result.description = string(ast.description);
+            }
+            hash<string, string> descriptions = map {$1.name: $1.description}, ast.values, $1.description;
+            foreach hash<EnumValueInfo> v in (\result.values) {
+                if (!exists v.description) {
+                    v.description = descriptions{v.name};
+                }
             }
         }
 

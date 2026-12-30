@@ -654,8 +654,9 @@ static QoreValue columnar_make_column_value(const QoreListNode* source, const Co
 
     if (shape.dense) {
         if (shape.buffer_type == QoreBufferElementType::Decimal128) {
-            return new QoreBufferNode(shape.buffer_type, shape.nullable, source, xsink,
-                shape.decimal_precision > 0 ? shape.decimal_precision : 38, shape.decimal_scale);
+            ReferenceHolder<QoreBufferNode> rv(new QoreBufferNode(shape.buffer_type, shape.nullable, source, xsink,
+                shape.decimal_precision > 0 ? shape.decimal_precision : 38, shape.decimal_scale), xsink);
+            return *xsink ? QoreValue() : rv.release();
         }
         if (shape.column_type == QoreColumnarColumnType::Int && source && !shape.exact_values) {
             // a scale-0, precision<=18 numeric/decimal column narrows to int64 (see
@@ -762,7 +763,9 @@ static QoreValue columnar_make_column_value(const QoreListNode* source, const Co
             }
             return rv.release();
         }
-        return new QoreBufferNode(shape.buffer_type, shape.nullable, source, xsink);
+        ReferenceHolder<QoreBufferNode> rv(new QoreBufferNode(shape.buffer_type, shape.nullable, source, xsink),
+            xsink);
+        return *xsink ? QoreValue() : rv.release();
     }
     return columnar_make_typed_list(source, shape.element_type, shape.nullable, xsink);
 }
@@ -913,14 +916,25 @@ static QoreValue columnar_filter_value(QoreValue value, QoreValue mask, size_t s
                 if (i && !(i % 100) && qore_check_cancel(xsink, "filtering columnar string buffer column")) {
                     return QoreValue();
                 }
-                if (columnar_mask_at(mask, i, xsink)) {
-                    values->push(source->getReferencedEntry(i, xsink), xsink);
+                bool keep = columnar_mask_at(mask, i, xsink);
+                if (*xsink) {
+                    return QoreValue();
+                }
+                if (keep) {
+                    QoreValue entry = source->getReferencedEntry(i, xsink);
+                    if (*xsink) {
+                        entry.discard(xsink);
+                        return QoreValue();
+                    }
+                    values->push(entry, xsink);
                     if (*xsink) {
                         return QoreValue();
                     }
                 }
             }
-            return new QoreBufferNode(source->getElementType(), source->hasNullableElements(), *values, xsink);
+            ReferenceHolder<QoreBufferNode> rv(
+                new QoreBufferNode(source->getElementType(), source->hasNullableElements(), *values, xsink), xsink);
+            return *xsink ? QoreValue() : rv.release();
         }
 
         // carry the source buffer's decimal precision and scale (ignored for other element types)
@@ -1016,12 +1030,19 @@ static QoreValue columnar_take_value(QoreValue value, const std::vector<size_t>&
                 if (i && !(i % 100) && qore_check_cancel(xsink, "taking columnar string buffer rows")) {
                     return QoreValue();
                 }
-                values->push(source->getReferencedEntry(indices[i], xsink), xsink);
+                QoreValue entry = source->getReferencedEntry(indices[i], xsink);
+                if (*xsink) {
+                    entry.discard(xsink);
+                    return QoreValue();
+                }
+                values->push(entry, xsink);
                 if (*xsink) {
                     return QoreValue();
                 }
             }
-            return new QoreBufferNode(source->getElementType(), source->hasNullableElements(), *values, xsink);
+            ReferenceHolder<QoreBufferNode> rv(
+                new QoreBufferNode(source->getElementType(), source->hasNullableElements(), *values, xsink), xsink);
+            return *xsink ? QoreValue() : rv.release();
         }
 
         // carry the source buffer's decimal precision and scale (ignored for other element types)

@@ -2592,8 +2592,8 @@
           "message": "Activar cuando cambie el estado de un paquete"
         },
         "app.U2VuZENsb3Vk.action.cGFyY2VsLXN0YXR1cy1jaGFuZ2Vk.desc": {
-          "source": "Fires whenever the status of a SendCloud parcel changes. The poll interval is configurable; a minimum interval is enforced to respect SendCloud API limits.",
-          "message": "Se activa cada vez que cambia el estado de un paquete de SendCloud. El intervalo de sondeo es configurable; se aplica un intervalo mínimo para respetar los límites de la API de SendCloud."
+          "source": "Fires whenever the status of a SendCloud parcel changes. A parcel that is seen for the first time is only noted. A parcel whose time of change cannot be read is left out and logged. An event that was not completely delivered before a restart comes again. The poll interval is configurable; a minimum interval is enforced to respect SendCloud API limits.",
+          "message": "Se activa cada vez que cambia el estado de un paquete de SendCloud. Un paquete que se encuentra por primera vez solo se registra. Un paquete cuya hora de cambio no se puede leer se omite y se anota en el registro. Un evento que no se entregó por completo antes de un reinicio vuelve a llegar. El intervalo de sondeo es configurable; se aplica un intervalo mínimo para respetar los límites de la API de SendCloud."
         },
         "app.U2VuZENsb3Vk.action.cGFyY2VsLXN0YXR1cy1jaGFuZ2Vk.option.cG9sbF9pbnRlcnZhbA.display_name": {
           "source": "Poll interval",
@@ -2612,12 +2612,12 @@
           "message": "Fecha de inicio"
         },
         "app.U2VuZENsb3Vk.action.cGFyY2VsLXN0YXR1cy1jaGFuZ2Vk.option.c3RhcnRfZGF0ZQ.short_desc": {
-          "source": "Only report events after this date",
-          "message": "Notificar solo los eventos posteriores a esta fecha"
+          "source": "Only report events at or after this date",
+          "message": "Notificar solo los eventos a partir de esta fecha"
         },
         "app.U2VuZENsb3Vk.action.cGFyY2VsLXN0YXR1cy1jaGFuZ2Vk.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only report events after this date/time. If not provided, starts from now.",
-          "message": "Notificar solo los eventos posteriores a esta fecha/hora. Si no se indica, se empieza desde ahora."
+          "source": "Only report events at or after this date/time. If not provided, starts from now.",
+          "message": "Notificar solo los eventos a partir de esta fecha/hora. Si no se indica, se empieza desde ahora."
         },
         "app.U2VuZENsb3Vk.action.cmV0dXJuLXVwZGF0ZWQ.display_name": {
           "source": "Return updated",
@@ -2628,8 +2628,8 @@
           "message": "Activar cuando se crea o actualiza una devolución"
         },
         "app.U2VuZENsb3Vk.action.cmV0dXJuLXVwZGF0ZWQ.desc": {
-          "source": "Fires whenever a return record is created or updated in SendCloud. The poll interval is configurable; a minimum interval is enforced to respect SendCloud API limits.",
-          "message": "Se activa cada vez que se crea o actualiza un registro de devolución en SendCloud. El intervalo de sondeo es configurable; se aplica un intervalo mínimo para respetar los límites de la API de SendCloud."
+          "source": "Fires whenever a return is created in SendCloud, or its status, delivery or refund changes. The returns that are there at the first look are not reported; at most 10,000 returns can be watched. The poll interval is configurable; a minimum interval is enforced to respect SendCloud API limits.",
+          "message": "Se activa cuando se crea una devolución en SendCloud o cambia su estado, su entrega o su reembolso. Las devoluciones que existen en la primera consulta no se notifican; se pueden supervisar 10 000 devoluciones como máximo. El intervalo de sondeo es configurable; se aplica un intervalo mínimo para respetar los límites de la API de SendCloud."
         },
         "app.U2VuZENsb3Vk.action.cmV0dXJuLXVwZGF0ZWQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
           "source": "Poll interval",
@@ -2642,18 +2642,6 @@
         "app.U2VuZENsb3Vk.action.cmV0dXJuLXVwZGF0ZWQ.option.cG9sbF9pbnRlcnZhbA.desc": {
           "source": "Polling interval in seconds (minimum `30`, default `60`)",
           "message": "Intervalo de sondeo en segundos (mínimo `30`, predeterminado `60`)"
-        },
-        "app.U2VuZENsb3Vk.action.cmV0dXJuLXVwZGF0ZWQ.option.c3RhcnRfZGF0ZQ.display_name": {
-          "source": "Start date",
-          "message": "Fecha de inicio"
-        },
-        "app.U2VuZENsb3Vk.action.cmV0dXJuLXVwZGF0ZWQ.option.c3RhcnRfZGF0ZQ.short_desc": {
-          "source": "Only report events after this date",
-          "message": "Notificar solo los eventos posteriores a esta fecha"
-        },
-        "app.U2VuZENsb3Vk.action.cmV0dXJuLXVwZGF0ZWQ.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only report events after this date/time. If not provided, starts from now.",
-          "message": "Notificar solo los eventos posteriores a esta fecha/hora. Si no se indica, se empieza desde ahora."
         }
       }
     }

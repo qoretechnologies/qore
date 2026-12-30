@@ -3010,7 +3010,8 @@ public:
     DLLLOCAL bool callerReadsNonPublicMembersIntern() const;
 
     //! Returns a copy of the members of the object that the calling code may read as a whole (qore#7033)
-    /** As copyData(), but with the public members only if callerReadsNonPublicMembers() is false
+    /** For formatting: as copyData(), but with the public members only if callerReadsNonPublicMembers() is false or
+        a QoreFormatPublicMembersHelper exists in the thread
     */
     DLLLOCAL QoreHashNode* copyDataForCaller(ExceptionSink* xsink, bool throw_exception = true) const;
 

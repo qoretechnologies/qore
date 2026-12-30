@@ -1276,12 +1276,12 @@
           "message": "Start date"
         },
         "app.QXBvbGxv.action.Y29udGFjdC1jcmVhdGVk.option.c3RhcnRfZGF0ZQ.short_desc": {
-          "source": "Only detect records created after this date",
-          "message": "Only detect records created after this date"
+          "source": "Only detect records created at or after this date",
+          "message": "Only detect records created at or after this date"
         },
         "app.QXBvbGxv.action.Y29udGFjdC1jcmVhdGVk.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only detect records created after this date/time",
-          "message": "Only detect records created after this date/time"
+          "source": "Only detect records created at or after this date/time",
+          "message": "Only detect records created at or after this date/time"
         },
         "app.QXBvbGxv.action.Y29udGFjdC11cGRhdGVk.display_name": {
           "source": "Contact updated",
@@ -1312,12 +1312,12 @@
           "message": "Start date"
         },
         "app.QXBvbGxv.action.Y29udGFjdC11cGRhdGVk.option.c3RhcnRfZGF0ZQ.short_desc": {
-          "source": "Only detect records created after this date",
-          "message": "Only detect records created after this date"
+          "source": "Only detect records created at or after this date",
+          "message": "Only detect records created at or after this date"
         },
         "app.QXBvbGxv.action.Y29udGFjdC11cGRhdGVk.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only detect records created after this date/time",
-          "message": "Only detect records created after this date/time"
+          "source": "Only detect records created at or after this date/time",
+          "message": "Only detect records created at or after this date/time"
         },
         "app.QXBvbGxv.action.YWNjb3VudC1jcmVhdGVk.display_name": {
           "source": "Account created",
@@ -1348,12 +1348,12 @@
           "message": "Start date"
         },
         "app.QXBvbGxv.action.YWNjb3VudC1jcmVhdGVk.option.c3RhcnRfZGF0ZQ.short_desc": {
-          "source": "Only detect records created after this date",
-          "message": "Only detect records created after this date"
+          "source": "Only detect records created at or after this date",
+          "message": "Only detect records created at or after this date"
         },
         "app.QXBvbGxv.action.YWNjb3VudC1jcmVhdGVk.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only detect records created after this date/time",
-          "message": "Only detect records created after this date/time"
+          "source": "Only detect records created at or after this date/time",
+          "message": "Only detect records created at or after this date/time"
         },
         "app.QXBvbGxv.action.ZGVhbC1jcmVhdGVk.display_name": {
           "source": "Deal created",
@@ -1384,12 +1384,12 @@
           "message": "Start date"
         },
         "app.QXBvbGxv.action.ZGVhbC1jcmVhdGVk.option.c3RhcnRfZGF0ZQ.short_desc": {
-          "source": "Only detect records created after this date",
-          "message": "Only detect records created after this date"
+          "source": "Only detect records created at or after this date",
+          "message": "Only detect records created at or after this date"
         },
         "app.QXBvbGxv.action.ZGVhbC1jcmVhdGVk.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Only detect records created after this date/time",
-          "message": "Only detect records created after this date/time"
+          "source": "Only detect records created at or after this date/time",
+          "message": "Only detect records created at or after this date/time"
         }
       }
     }

@@ -473,6 +473,10 @@ bool qore_on_async_io_thread() {
     return on_async_io_thread;
 }
 
+AsyncIoControllerPriv* qore_current_async_io_controller() {
+    return const_cast<AsyncIoControllerPriv*>(current_io_controller);
+}
+
 int AsyncIoControllerPriv::ownIoThreadIndex() const {
     return current_io_controller == this ? current_io_thread_idx : -1;
 }
@@ -13545,6 +13549,13 @@ bool AsyncIoControllerPriv::processCommands(IoThreadContext& t, ExceptionSink* x
         std::vector<Command> batch;
         {
             AutoLocker al(m);
+#ifdef DEBUG
+            // checked with the lock with which the commands are taken: a command that is queued after the hold was set
+            // is never taken while it is set
+            if (t.dbg_hold_commands) {
+                continue;
+            }
+#endif
             t.waiting_in_poll = false;
             t.cmdq.drain(batch);
         }

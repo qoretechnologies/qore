@@ -375,7 +375,7 @@ struct QoreParseContext {
     }
 
     DLLLOCAL const QoreTypeInfo* expressionAnalysisType() const {
-        return analysis.known_type ? analysis.known_type : analysis.narrowed_type;
+        return analysis.known_type;
     }
 
     DLLLOCAL bool expressionHasKnownType() const {
@@ -4070,8 +4070,8 @@ DLLLOCAL int q_check_http_field_name(const char* name, size_t name_len, bool pse
     reach an intermediary that writes the message to HTTP/1.1, where it would end the field and start another one
 
     @param headers a range of name and value pairs of std::string, pseudo-header fields included
-    @param request true for the fields of a request, which can have the pseudo-header fields of a request (see
-    q_check_http_field_name()); false for a response or push promise, which can have none
+    @param request true for the fields of a request or HTTP/2 push promise, which can have request pseudo-header fields
+    (see q_check_http_field_name()); false for a response, which can have none
 
     @return 0 if the fields can be sent, -1 if not and an exception was raised
 */

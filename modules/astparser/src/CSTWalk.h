@@ -202,8 +202,9 @@ DLLLOCAL bool cst_is_comment(const char* type);
 
 //! Finds the doc comment of each child of a node while its children are visited in order
 /** A doc comment is the run of \c /\** and \c #! comments immediately before a declaration, without blank lines
-    between them or before the declaration.  Siblings cannot be visited backwards in constant time, so the comments
-    that precede the next child are recorded as the children are visited.
+    between them or before the declaration.  Comments that document what precedes them (\c /\**< and \c #!<) are not
+    part of it.  Siblings cannot be visited backwards in constant time, so the comments that precede the next child are
+    recorded as the children are visited.
 */
 class CSTDocComments {
 public:

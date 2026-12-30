@@ -212,7 +212,7 @@ public class PdfCoConvertFromPdfDataProvider inherits PdfCoDataProviderBase {
             throw "PDFCO-ERROR", sprintf("unsupported output format: %y; supported formats: %y",
                 output_format, keys ConvertFromPdfFormatMap);
         }
-        return doPost(path, req);
+        return doConversion(path, req);
     }
 
     #! Returns static provider info

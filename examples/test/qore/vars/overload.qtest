@@ -352,12 +352,19 @@ public class OverloadTest inherits QUnit::Test {
     }
 
     issue3441() {
-        # With type narrowing, hash<auto> h = <StatInfo>{} narrows to hash<StatInfo>
-        # and the type mismatch is caught at parse time, not runtime
-        Program p(PO_NEW_STYLE);
-        assertThrows("PARSE-TYPE-ERROR", sub() {
+        # Function-local hash<auto> h = <StatInfo>{} narrows to hash<StatInfo>, catching the mismatch at parse time;
+        # top-level locals are shared with functions/methods (issue #10450), so top-level checks at runtime.
+        {
+            Program p(PO_NEW_STYLE);
+            assertThrows("PARSE-TYPE-ERROR", sub() {
+                p.parse("sub t(hash<string, bool> h) {} sub t(int x) {} sub f() { hash<auto> h = <StatInfo>{}; t(h); }", "");
+            });
+        }
+        {
+            Program p(PO_NEW_STYLE);
             p.parse("sub t(hash<string, bool> h) {} sub t(int x) {} hash<auto> h = <StatInfo>{}; t(h);", "");
-        });
+            assertThrows("RUNTIME-OVERLOAD-ERROR", \p.run());
+        }
     }
 
     unionVariantTest() {

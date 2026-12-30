@@ -279,8 +279,6 @@ private:
     // outlive the Program that made them (issue #6419)
     QoreTypeRefSlot typeInfo;
     QoreTypeRefSlot refTypeInfo;
-    QoreTypeRefSlot narrowedTypeInfo;  // narrowed type from assignment
-    const QoreProgramLocation* narrowedLoc = nullptr;  // location where narrowing occurred
     QoreValue aot_init_expr{};       // preserved declaration initializer for AOT lowering
     uint64_t aot_init_order = 0;     // process-unique parse order for initializer ordering
     bool aot_init_self_storing = false; // initializer IR performs the global-variable store
@@ -846,22 +844,6 @@ public:
 
     DLLLOCAL void setNoNarrowing() {
         no_narrowing = true;
-    }
-
-    DLLLOCAL void parseSetNarrowedType(const QoreTypeInfo* ti, const QoreProgramLocation* loc = nullptr);
-    DLLLOCAL void parseMergeNarrowedType(const QoreTypeInfo* ti);
-
-    DLLLOCAL const QoreTypeInfo* parseGetNarrowedType() const {
-        return narrowedTypeInfo;
-    }
-
-    DLLLOCAL const QoreProgramLocation* parseGetNarrowedLoc() const {
-        return narrowedLoc;
-    }
-
-    DLLLOCAL void parseResetNarrowedType() {
-        narrowedTypeInfo = nullptr;
-        narrowedLoc = nullptr;
     }
 
     //! Returns the module name that defined this variable, or nullptr if not set

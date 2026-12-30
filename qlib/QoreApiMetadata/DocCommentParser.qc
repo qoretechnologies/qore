@@ -134,8 +134,8 @@ public class DocCommentParser {
                 continue;
             }
 
-            # check for tag
-            *list<string> tag_match = (line =~ x/^@(\w+)\s*(.*)/);
+            # check for tag; a command for one word at the start of a line is text and does not end the current tag
+            *list<string> tag_match = (line =~ x/^@(?!(?:a|b|c|e|em|p|ref)\s)(\w+)\s*(.*)/);
             if (exists tag_match) {
                 # flush previous tag
                 DocCommentParser::flushTag(\result, current_tag, current_arg, current_text);

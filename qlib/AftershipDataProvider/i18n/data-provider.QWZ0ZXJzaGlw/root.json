@@ -2196,12 +2196,12 @@
           "message": "Start date"
         },
         "app.QWZ0ZXJzaGlw.action.dHJhY2tpbmctc3RhdHVzLWNoYW5nZWQ.option.c3RhcnRfZGF0ZQ.short_desc": {
-          "source": "Follow trackings updated after this date",
-          "message": "Follow trackings updated after this date"
+          "source": "Follow trackings updated at or after this date",
+          "message": "Follow trackings updated at or after this date"
         },
         "app.QWZ0ZXJzaGlw.action.dHJhY2tpbmctc3RhdHVzLWNoYW5nZWQ.option.c3RhcnRfZGF0ZQ.desc": {
-          "source": "Follow trackings that were updated after this date/time. The first status found for a tracking is only recorded, and each later change is reported. If not provided, starts from now.",
-          "message": "Follow trackings that were updated after this date/time. The first status found for a tracking is only recorded, and each later change is reported. If not provided, starts from now."
+          "source": "Follow trackings that were updated at or after this date/time. The first status found for a tracking is only recorded, and each later change is reported. If not provided, starts from now.",
+          "message": "Follow trackings that were updated at or after this date/time. The first status found for a tracking is only recorded, and each later change is reported. If not provided, starts from now."
         }
       }
     }

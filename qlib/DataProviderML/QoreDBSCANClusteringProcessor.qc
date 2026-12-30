@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore QoreDBSCANClusteringProcessor class definition
 
-/** QoreDBSCANClusteringProcessor.qc Copyright 2026 Qore Technologies, s.r.o.
+/* QoreDBSCANClusteringProcessor.qc Copyright 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),

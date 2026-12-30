@@ -14744,28 +14744,28 @@ static int qore_ir_run_lvalue_path_ternary_round(const QoreIRLValuePathInstructi
                 }
             } else { // NT_BINARY
                 BinaryNode* b = lvh.getValue().get<BinaryNode>();
-                BinaryNode* bout = new BinaryNode;
+                SimpleRefHolder<BinaryNode> bout(new BinaryNode);
                 if (!has_length && !has_substitution) {
-                    b->splice(offset, b->size(), bout);
+                    b->splice(offset, b->size(), *bout);
                 } else {
                     size_t length = static_cast<size_t>(length_val.getAsBigInt());
                     if (!has_substitution) {
-                        b->splice(offset, length, bout);
+                        b->splice(offset, length, *bout);
                     } else {
                         if (replacement_val.getType() == NT_BINARY) {
                             const BinaryNode* b1 = replacement_val.get<const BinaryNode>();
-                            b->splice(offset, length, b1->getPtr(), b1->size(), bout);
+                            b->splice(offset, length, b1->getPtr(), b1->size(), *bout);
                         } else {
                             QoreStringNodeValueHelper sv(replacement_val);
                             if (!sv->strlen()) {
-                                b->splice(offset, length, bout);
+                                b->splice(offset, length, *bout);
                             } else {
-                                b->splice(offset, length, sv->getBuffer(), sv->size(), bout);
+                                b->splice(offset, length, sv->getBuffer(), sv->size(), *bout);
                             }
                         }
                     }
                 }
-                res = bout;
+                res = bout.release();
             }
         }
     }

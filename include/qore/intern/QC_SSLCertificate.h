@@ -75,10 +75,10 @@ struct qore_sslcert_private {
         const ASN1_BIT_STRING* sig;
         const X509_ALGOR* alg;
         X509_get0_signature(&sig, &alg, cert);
-        BinaryNode* rv = new BinaryNode;
+        SimpleRefHolder<BinaryNode> rv(new BinaryNode);
         // ASN1_STRING is opaque in OpenSSL 4
         rv->append(ASN1_STRING_get0_data(sig), ASN1_STRING_length(sig));
-        return rv;
+        return rv.release();
     }
 
     DLLLOCAL EVP_PKEY* getPublicKey() {

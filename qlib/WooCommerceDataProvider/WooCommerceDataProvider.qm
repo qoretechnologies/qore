@@ -30,7 +30,7 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.71
+%requires(reexport) DataProvider >= 3.72
 %requires(reexport) WooCommerceRestClient
 %requires json
 %requires Logger >= 1.12
@@ -38,7 +38,7 @@
 module WooCommerceDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.6";
+    version = "1.7";
     desc = "User module providing a data provider API for WooCommerce e-commerce services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -2321,6 +2321,10 @@ module WooCommerceDataProvider {
     |no-stock|Fires when a product goes out of stock
 
     @section woocommercedataproviderrelnotes Release Notes
+
+    @subsection woocommercedataproviderv1_7 WooCommerceDataProvider v1.7
+    - with a server that has a queue for deliveries, WooCommerce gets its answer before the event is processed, and the
+      resource of a custom action is read again later if it cannot be read for a moment
 
     @subsection woocommercedataproviderv1_6 WooCommerceDataProvider v1.6
     - a trigger that is stopped or deleted during its start deletes its webhook at WooCommerce, a delivery that comes

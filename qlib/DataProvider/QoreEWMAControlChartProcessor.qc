@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore QoreEWMAControlChartProcessor class definition
 
-/** QoreEWMAControlChartProcessor.qc Copyright 2026 Qore Technologies, s.r.o.
+/* QoreEWMAControlChartProcessor.qc Copyright 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -146,9 +146,9 @@ public class QoreEWMAControlChartProcessor inherits AbstractAnalyticsProcessor {
         return ANALYTICS_MODE_RECORD;
     }
 
-    #! Computes EWMA for flush
+    #! Computes EWMA for a supplied window
     hash<auto> analyzeWindow(string field, list<float> values, int total_count) {
-        # during flush, compute EWMA for the last value
+        # Compute EWMA for the last value
         float value = values[values.lsize() - 1];
         list<float> history;
         for (int i = 0; i < values.lsize() - 1; ++i) {

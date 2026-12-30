@@ -216,12 +216,14 @@ class CallReferenceKindsTest(unittest.TestCase):
         self.assertEqual([], problems(classes, table, listed, dups))
         # the scan and the table find what they look for: a changed declaration style would otherwise pass silently
         for name in ("ResolvedCallReferenceNode", "QoreClosureNode", "FunctionCallReferenceNode",
-                     "SandboxBoundCallReference", "SystemThreadCallReference", "ThreadCapabilityGuardReferenceNode",
+                     "SandboxBoundCallReference", "SystemThreadCallReference", "ExceptionOriginCallReference",
+                     "ThreadCapabilityGuardReferenceNode",
                      "ModuleCleanupWorkReferenceNode", "RunTimeObjectMethodReferenceNode"):
             self.assertIn(name, classes)
         self.assertGreaterEqual(len(table), 18, table)
         # the capability kinds are judged by their callback, and the bound kinds are refused
-        for name in ("SandboxBoundCallReference", "SystemThreadCallReference", "ThreadCapabilityGuardReferenceNode"):
+        for name in ("SandboxBoundCallReference", "SystemThreadCallReference", "ExceptionOriginCallReference",
+                     "ThreadCapabilityGuardReferenceNode"):
             self.assertEqual("QCRK_HOLDER", table.get(name), name)
         for name in ("RunTimeObjectMethodReferenceNode", "RunTimeResolvedMethodReferenceNode",
                      "MethodCallReferenceNode", "LocalMethodCallReferenceNode", "RunTimePinnedMemberReferenceNode",

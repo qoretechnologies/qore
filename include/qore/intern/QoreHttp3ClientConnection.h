@@ -175,6 +175,15 @@ public:
 
     DLLEXPORT void closeConnection(ExceptionSink* xsink) override;
 
+    //! Returns the socket of the connection with a new reference, or nullptr if there is none (qore#9702)
+    /** The socket is set when the connection is submitted and does not change before the connection is destroyed; the
+        caller holds a reference to the connection.
+    */
+    DLLLOCAL QoreSocketObject* getReferencedSocket() const;
+
+    //! Returns the QUIC session of the connection, or 0 if there is none (qore#9702)
+    DLLLOCAL int64_t getQuicSessionId() const;
+
 protected:
     DLLLOCAL QoreHashNode* getReferencedErrorInfo() override;
 

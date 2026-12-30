@@ -5171,7 +5171,7 @@ static QORE_INTERN_NOINLINE QORE_INTERN_COLD uint64_t qore_rt_list_index_selecto
 // as qore_rt_list_selector_step() applies one selector after the other, with a loop of its own for each type of
 // sequence, which keeps this common case as fast as it is
 extern "C" DLLEXPORT uint64_t qore_rt_list_index_selectors(uint64_t left_bits, const uint8_t* kinds,
-        int32_t count, const uint64_t* selector_bits, int32_t string_index_char, ExceptionSink* xsink) {
+        int32_t count, const uint64_t* selector_bits, int32_t string_index_char, ExceptionSink* xsink) try {
     QoreValue left = fromBits(left_bits);
     qore_type_t left_type = left.getType();
     // the elements of a reference element are elements of the referenced value (qore#6662)
@@ -5324,7 +5324,7 @@ extern "C" DLLEXPORT uint64_t qore_rt_list_index_selectors(uint64_t left_bits, c
     }
 
     return toBits(QoreValue());
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE(0)
 
 //! Returns the selector value \a i of a step of a list of selectors from an array of the values
 static QORE_INTERN_ALWAYS_INLINE QoreValue qore_rt_selector_value(const uint64_t* selector_vals, int32_t i) {
@@ -5438,9 +5438,9 @@ static QORE_INTERN_ALWAYS_INLINE uint64_t qore_rt_list_selector_step_intern(uint
 }
 
 extern "C" DLLEXPORT uint64_t qore_rt_list_selector_step(uint64_t result_val, uint64_t seq_val, int64_t flags,
-        const uint64_t* selector_vals, int32_t count, ExceptionSink* xsink) {
+        const uint64_t* selector_vals, int32_t count, ExceptionSink* xsink) try {
     return qore_rt_list_selector_step_intern(result_val, seq_val, flags, selector_vals, count, xsink);
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE(0)
 
 uint64_t qore_ir_list_selector_step(uint64_t result_val, uint64_t seq_val, int64_t flags, const QoreValue* slots,
         const QoreIRValue* selector_ids, int32_t count, ExceptionSink* xsink) {
@@ -5726,7 +5726,7 @@ extern "C" DLLEXPORT int64_t qore_rt_selector_iterator_pending(void* iter_ptr) {
 }
 
 extern "C" DLLEXPORT int64_t qore_rt_selector_iterator_feed(void* iter_ptr, int64_t flags, uint64_t first_bits,
-        uint64_t second_bits, ExceptionSink* xsink) {
+        uint64_t second_bits, ExceptionSink* xsink) try {
     // no iterator, as qore_rt_selector_iterator_pending() accepts (qore#6451)
     if (!iter_ptr) {
         return 0;
@@ -5734,7 +5734,7 @@ extern "C" DLLEXPORT int64_t qore_rt_selector_iterator_feed(void* iter_ptr, int6
     return static_cast<QoreRtSelectorIterator*>(reinterpret_cast<FunctionalOperatorInterface*>(iter_ptr))
         ->feed(flags & static_cast<int64_t>(QoreIRListSelectorFlag::Range), fromBits(first_bits),
             fromBits(second_bits), xsink) ? 1 : 0;
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE(1)
 
 extern "C" DLLEXPORT int64_t qore_rt_selector_iterator_next(void* iter_ptr, uint64_t* out_value,
         ExceptionSink* xsink) {
@@ -5860,13 +5860,13 @@ extern "C" DLLEXPORT uint64_t qore_rt_plugin_comparison_op(int opcode, uint64_t 
     return toBits(result);
 }
 
-extern "C" DLLEXPORT uint64_t qore_rt_ternary_op(int opcode, uint64_t a, uint64_t b, uint64_t c, ExceptionSink* xsink) {
+extern "C" DLLEXPORT uint64_t qore_rt_ternary_op(int opcode, uint64_t a, uint64_t b, uint64_t c, ExceptionSink* xsink) try {
     QoreValue va = fromBits(a);
     QoreValue vb = fromBits(b);
     QoreValue vc = fromBits(c);
     QoreValue result = QoreIRInterpreter::evalTernary(static_cast<QoreIROpcode>(opcode), va, vb, vc, xsink);
     return toBits(result);
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE(0)
 
 // --- Variable access helpers ---
 
@@ -9317,22 +9317,22 @@ extern "C" DLLEXPORT uint64_t qore_rt_lvalue_store_opaque(uint64_t lvalue_bits, 
     return toBits(result);
 }
 
-extern "C" DLLEXPORT uint64_t qore_rt_lvalue_unary(int opcode, uint64_t lvalue_bits, ExceptionSink* xsink) {
+extern "C" DLLEXPORT uint64_t qore_rt_lvalue_unary(int opcode, uint64_t lvalue_bits, ExceptionSink* xsink) try {
     QoreValue lvalue = fromBits(lvalue_bits);
     QoreValue result = QoreIRInterpreter::evalLValueUnary(static_cast<QoreIROpcode>(opcode), lvalue, xsink);
     return toBits(result);
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE(0)
 
 extern "C" DLLEXPORT uint64_t qore_rt_lvalue_binary(int opcode, uint64_t lvalue_bits, uint64_t value_bits,
-        ExceptionSink* xsink) {
+        ExceptionSink* xsink) try {
     QoreValue lvalue = fromBits(lvalue_bits);
     QoreValue value = fromBits(value_bits);
     QoreValue result = QoreIRInterpreter::evalLValueBinary(static_cast<QoreIROpcode>(opcode), lvalue, value, xsink);
     return toBits(result);
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE(0)
 
 extern "C" DLLEXPORT uint64_t qore_rt_lvalue_ternary(int opcode, uint64_t lvalue_bits, uint64_t first_bits,
-        uint64_t second_bits, uint64_t third_bits, ExceptionSink* xsink) {
+        uint64_t second_bits, uint64_t third_bits, ExceptionSink* xsink) try {
     QoreValue lvalue = fromBits(lvalue_bits);
     QoreValue first = fromBits(first_bits);
     QoreValue second = fromBits(second_bits);
@@ -9340,7 +9340,7 @@ extern "C" DLLEXPORT uint64_t qore_rt_lvalue_ternary(int opcode, uint64_t lvalue
     QoreValue result = QoreIRInterpreter::evalLValueTernary(static_cast<QoreIROpcode>(opcode), lvalue, first,
         second, third, xsink);
     return toBits(result);
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE(0)
 
 // --- Container construction helpers ---
 
@@ -16957,6 +16957,70 @@ extern "C" DLLEXPORT uint64_t qore_rt_call_function_with_base_aot(
 }
 #endif // QORE_JIT_RUNTIME_GIVEN_ARGS_UNIT
 
+//! What the frame of a call of user code that native code or its runtime helpers push knows of the called code
+/** One value, kept in the frame: the function's block, or for code that has no block at runtime (AOT-compiled code) the
+    owner of the code, with the tag that a debugger sets.  The size of the frame is known to compiled code, so the frame
+    has no member of its own for the owner.
+*/
+struct QoreFrameCode {
+    //! the bit of a frame tagged for a debugger
+    static constexpr uintptr_t DebugTag = 1;
+    //! the bit of a value that holds a QoreProgram
+    static constexpr uintptr_t Program = 2;
+    //! the value for code that was compiled in one unit with the code that calls it, whose frame is the next one
+    static constexpr uintptr_t SameAsCaller = 4;
+    //! the bits that are set if the value is no block
+    static constexpr uintptr_t NoBlock = Program | SameAsCaller;
+
+    //! Returns the value for code without a block that \a pgm compiled; nullptr if it is not known
+    DLLLOCAL static const StatementBlock* fromProgram(const QoreProgram* pgm) {
+        static_assert(alignof(QoreProgram) > NoBlock && alignof(StatementBlock) > NoBlock);
+        return pgm ? reinterpret_cast<const StatementBlock*>(reinterpret_cast<uintptr_t>(pgm) | Program) : nullptr;
+    }
+
+    //! Returns the value for code that was compiled in one unit with the code that calls it
+    DLLLOCAL static const StatementBlock* sameAsCaller() {
+        return reinterpret_cast<const StatementBlock*>(SameAsCaller);
+    }
+
+    //! Returns the value for the code of a user variant
+    DLLLOCAL static QORE_INTERN_ALWAYS_INLINE const StatementBlock* fromVariant(const UserVariantBase* uvb) {
+        const StatementBlock* block = uvb->getStatementBlock();
+        return block ? block : fromProgram(uvb->pgm);
+    }
+
+    //! Returns the block of a value, or nullptr if it has none
+    DLLLOCAL static const StatementBlock* getBlock(const StatementBlock* code) {
+        const uintptr_t bits = reinterpret_cast<uintptr_t>(code) & ~DebugTag;
+        return bits & NoBlock ? nullptr : reinterpret_cast<const StatementBlock*>(bits);
+    }
+
+    //! Returns true if the owner is the one of the next frame's code
+    DLLLOCAL static bool isSameAsCaller(const StatementBlock* code) {
+        return (reinterpret_cast<uintptr_t>(code) & ~DebugTag) == SameAsCaller;
+    }
+
+    //! Returns the Program that compiled the code, or nullptr if it is not known (or isSameAsCaller())
+    DLLLOCAL static const QoreProgram* getOwner(const StatementBlock* code) {
+        const uintptr_t bits = reinterpret_cast<uintptr_t>(code) & ~DebugTag;
+        if (bits & Program) {
+            return reinterpret_cast<const QoreProgram*>(bits & ~NoBlock);
+        }
+        const StatementBlock* block = getBlock(code);
+        return block ? block->getCodeProgram() : nullptr;
+    }
+
+    //! Returns \a code with the debugger's tag
+    DLLLOCAL static const StatementBlock* tag(const StatementBlock* code) {
+        return reinterpret_cast<const StatementBlock*>(reinterpret_cast<uintptr_t>(code) | DebugTag);
+    }
+
+    //! Returns true if \a code has the debugger's tag
+    DLLLOCAL static bool isTagged(const StatementBlock* code) {
+        return reinterpret_cast<uintptr_t>(code) & DebugTag;
+    }
+};
+
 // Stack location for JIT/AOT-executed frames.
 class QoreJITStackLocation : public QoreInternalStackLocation {
 public:
@@ -16986,11 +17050,11 @@ public:
         return pgm ? pgm : saved_pgm;
     }
 
-    //! returns the Program that compiled this frame's code (from StatementBlock::getCodeProgram(); qore#9219)
+    //! returns the Program that compiled this frame's code, or nullptr if it is not known, so that restricted callers
+    //! fail closed (qore#9219)
     DLLLOCAL const QoreProgram* getCodeProgram() const override {
-        const StatementBlock* blk = reinterpret_cast<const StatementBlock*>(
-            reinterpret_cast<uintptr_t>(statements) & ~static_cast<uintptr_t>(1));
-        return blk ? blk->getCodeProgram() : nullptr;
+        assert(!QoreFrameCode::isSameAsCaller(statements));
+        return QoreFrameCode::getOwner(statements);
     }
 
     //! returns the statement of the caller that made the call, as the frames of the AST interpreter do
@@ -17003,16 +17067,16 @@ public:
         attaches, tells this frame from one pushed later at the same address, which is not tagged (issue #6602)
     */
     DLLLOCAL const StatementBlock* debugFrameBlock(bool tag) {
-        uintptr_t bits = reinterpret_cast<uintptr_t>(statements);
+        const StatementBlock* rv = QoreFrameCode::getBlock(statements);
         if (tag) {
-            statements = reinterpret_cast<const StatementBlock*>(bits | 1);
+            statements = QoreFrameCode::tag(statements);
         }
-        return reinterpret_cast<const StatementBlock*>(bits & ~static_cast<uintptr_t>(1));
+        return rv;
     }
 
     //! Returns true if the frame is tagged (see debugFrameBlock())
     DLLLOCAL bool debugFrameTagged() const {
-        return reinterpret_cast<uintptr_t>(statements) & 1;
+        return QoreFrameCode::isTagged(statements);
     }
 
 private:
@@ -17083,12 +17147,29 @@ public:
         return saved_pgm;
     }
 
-    //! returns the Program that compiled this frame's code (from StatementBlock::getCodeProgram(), nullptr for
-    //! frames without a StatementBlock so restricted callers fail closed; qore#9219)
+    //! returns the Program that compiled this frame's code, or nullptr if it is not known, so that restricted callers
+    //! fail closed (qore#9219)
     DLLLOCAL const QoreProgram* getCodeProgram() const override {
-        const StatementBlock* blk = reinterpret_cast<const StatementBlock*>(
-            reinterpret_cast<uintptr_t>(statements) & ~static_cast<uintptr_t>(1));
-        return blk ? blk->getCodeProgram() : nullptr;
+        if (!QoreFrameCode::isSameAsCaller(statements)) {
+            return QoreFrameCode::getOwner(statements);
+        }
+        // not this frame, and not one that has the owner of its caller's code: no recursion
+        const QoreInternalStackLocation* isl
+            = dynamic_cast<const QoreInternalStackLocation*>(getCodeOwnerFrame());
+        assert(isl != this);
+        return isl ? isl->getCodeProgram() : nullptr;
+    }
+
+    DLLLOCAL const QoreStackLocation* getCodeOwnerFrame() const override {
+        const QoreStackLocation* w = this;
+        // a loop: calls of functions of one unit can be nested as deeply as the stack allows
+        while (const QoreNativeCallStackLocation* f = dynamic_cast<const QoreNativeCallStackLocation*>(w)) {
+            if (!QoreFrameCode::isSameAsCaller(f->statements)) {
+                break;
+            }
+            w = f->getNext();
+        }
+        return w;
     }
 
     //! returns the statement of the caller that made the call, as the frames of the AST interpreter do
@@ -17101,16 +17182,16 @@ public:
         attaches, tells this frame from one pushed later at the same address, which is not tagged (issue #6602)
     */
     DLLLOCAL const StatementBlock* debugFrameBlock(bool tag) {
-        uintptr_t bits = reinterpret_cast<uintptr_t>(statements);
+        const StatementBlock* rv = QoreFrameCode::getBlock(statements);
         if (tag) {
-            statements = reinterpret_cast<const StatementBlock*>(bits | 1);
+            statements = QoreFrameCode::tag(statements);
         }
-        return reinterpret_cast<const StatementBlock*>(bits & ~static_cast<uintptr_t>(1));
+        return rv;
     }
 
     //! Returns true if the frame is tagged (see debugFrameBlock())
     DLLLOCAL bool debugFrameTagged() const {
-        return reinterpret_cast<uintptr_t>(statements) & 1;
+        return QoreFrameCode::isTagged(statements);
     }
 
 protected:
@@ -17139,6 +17220,7 @@ private:
     //! the data of the thread, which the caller got once (QoreNativeEntrySlots::thread_data)
     void* thread_data;
     const std::string& call_name;
+    //! what is known of the called code (see QoreFrameCode)
     const StatementBlock* statements;
     // the members below are written by push_native_call_stack_location() before the location is pushed
     //! the location of the call: the location of the frame
@@ -17257,7 +17339,7 @@ static void qore_rt_push_native_call_frame_aot_impl(void* storage, void* thread_
     // never destroyed: code run by static destructors and atexit handlers can still use it (qore#8424)
     static const std::string& unknown_call_name = *new std::string;
     new (storage) QoreAOTNativeCallStackLocation(thread_data, callee ? callee->getCallName() : unknown_call_name,
-        callee ? callee->getStatementBlock() : nullptr, call_loc,
+        callee ? QoreFrameCode::fromVariant(callee) : nullptr, call_loc,
         inline_body && callee ? callee->getAOTBodyLocation() : nullptr);
 }
 
@@ -17302,15 +17384,18 @@ static __attribute__((noinline)) void qore_rt_push_native_call_frame_aot_named_s
         const QoreProgramLocation* call_loc, const QoreProgramLocation* callee_loc) {
     const std::string* name = qore_rt_intern_native_call_name(call_name);
     call_name_cache->store(name, std::memory_order_release);
-    new (storage) QoreAOTNativeCallStackLocation(thread_data, *name, nullptr, call_loc, callee_loc);
+    new (storage) QoreAOTNativeCallStackLocation(thread_data, *name, QoreFrameCode::sameAsCaller(),
+        call_loc, callee_loc);
 }
 
 extern "C" DLLEXPORT void qore_rt_push_native_call_frame_aot_named(void* storage, void* thread_data,
         const char* call_name, std::atomic<const std::string*>* call_name_cache,
         const QoreProgramLocation* call_loc, const QoreProgramLocation* callee_loc) {
     assert(storage && thread_data && call_name && call_name_cache);
+    // the compiler names only the frames of functions of the unit that calls them (emitPushAotInlineCallFrame())
     if (const std::string* name = call_name_cache->load(std::memory_order_acquire)) {
-        new (storage) QoreAOTNativeCallStackLocation(thread_data, *name, nullptr, call_loc, callee_loc);
+        new (storage) QoreAOTNativeCallStackLocation(thread_data, *name, QoreFrameCode::sameAsCaller(),
+            call_loc, callee_loc);
         return;
     }
     qore_rt_push_native_call_frame_aot_named_slow(storage, thread_data, call_name, call_name_cache, call_loc,
@@ -17322,7 +17407,9 @@ extern "C" DLLEXPORT void qore_rt_push_native_closure_call_frame(void* storage) 
     // the name of the frame of a closure call, as an AST call of a closure names it; never destroyed: code run by
     // static destructors and atexit handlers can still use it (qore#8424)
     static const std::string& closure_call_name = *new std::string("<anonymous closure>");
-    new (storage) QoreAOTNativeCallStackLocation(get_thread_data_for_native_calls(), closure_call_name, nullptr);
+    // only the function that makes the closure calls it so (defineAOTClosureNativeDispatch())
+    new (storage) QoreAOTNativeCallStackLocation(get_thread_data_for_native_calls(), closure_call_name,
+        QoreFrameCode::sameAsCaller());
 }
 
 extern "C" DLLEXPORT void qore_rt_pop_native_call_frame(void* storage) {
@@ -17540,7 +17627,7 @@ static thread_local int64 aot_native_method_continuation_count = 0;
 
 //! returns the number of calls of AOT code that dispatches a method by name that took the native entry of the method's
 //! body in this thread (dbg_get_aot_native_method_continuation_count()); for the tests that check that they took it
-int64 qore_rt_dbg_aot_native_method_continuation_count() {
+DLLLOCAL int64 qore_rt_dbg_aot_native_method_continuation_count() {
     return aot_native_method_continuation_count;
 }
 
@@ -17551,7 +17638,7 @@ static std::atomic<int64> aot_native_method_admissions_cleared{0};
 //! returns the number of admissions to the native unary continuation that calls cleared in all threads
 //! (dbg_get_aot_native_method_admissions_cleared()); for the tests that check that a call site that cannot take the
 //! continuation stops looking for it
-int64 qore_rt_dbg_aot_native_method_admissions_cleared() {
+DLLLOCAL int64 qore_rt_dbg_aot_native_method_admissions_cleared() {
     return aot_native_method_admissions_cleared.load(std::memory_order_relaxed);
 }
 #endif
@@ -17701,7 +17788,7 @@ static void execJITWithDeopt(std::optional<QoreJITStackLocation>& frame,
     assert(caller_pgm);
     const QoreProgramLocation* parse_loc = uvb->getUserSignature()->getParseLocation();
     const QoreProgramLocation* call_loc = take_runtime_call_location();
-    frame.emplace(call_name, call_loc ? call_loc : parse_loc, uvb->getStatementBlock(), caller_pgm);
+    frame.emplace(call_name, call_loc ? call_loc : parse_loc, QoreFrameCode::fromVariant(uvb), caller_pgm);
 
     QoreRtReceiverTypeInfoGuard receiver_guard(receiver_type_info);
 
@@ -19476,7 +19563,7 @@ static QORE_INTERN_ALWAYS_INLINE bool qore_rt_try_call_jit_callref_entry_t(const
     {
         QoreRtUserCallOverrideHelper override_helper(nullptr, uvb, caller_pgm);
         // the frame of the call, as JIT code pushes it for a direct call of the fast entry
-        QoreNativeCallStackLocation frame(td, uvb->getCallName(), uvb->getStatementBlock());
+        QoreNativeCallStackLocation frame(td, uvb->getCallName(), QoreFrameCode::fromVariant(uvb));
         {
             // the callee's context, switched inside the frame and restored before it is popped
             std::optional<CalleeContextHelper> context;
@@ -20291,11 +20378,13 @@ static QORE_INTERN_ALWAYS_INLINE QoreCallRefOutcome qore_rt_call_ref_closure_t(c
     }
     fill(raw_args, *entry);
     if (cross_pgm) {
-        return qore_rt_call_ref_invoke_cross(uvb, caller_pgm, nullptr, td, qore_rt_closure_call_name, nullptr, entry,
-            callee_ctx, arg_cleanups, nargs, raw_args, raw_result, ret_kind, xsink);
+        return qore_rt_call_ref_invoke_cross(uvb, caller_pgm, nullptr, td, qore_rt_closure_call_name,
+            QoreFrameCode::fromProgram(uvb->pgm), entry, callee_ctx, arg_cleanups, nargs,
+            raw_args, raw_result, ret_kind, xsink);
     }
-    return qore_rt_call_ref_invoke_entered(td, qore_rt_closure_call_name, nullptr, entry, callee_ctx, arg_cleanups,
-        nargs, raw_args, raw_result, ret_kind, xsink);
+    return qore_rt_call_ref_invoke_entered(td, qore_rt_closure_call_name,
+        QoreFrameCode::fromProgram(uvb->pgm), entry, callee_ctx, arg_cleanups, nargs, raw_args,
+        raw_result, ret_kind, xsink);
 }
 
 //! calls a reference to an AOT function or an AOT closure through its call-reference entry if the call allows it
@@ -20435,12 +20524,12 @@ static QORE_INTERN_ALWAYS_INLINE QoreCallRefOutcome qore_rt_call_ref_t(uint64_t 
     if (admitted.uvb->pgm != admitted.caller_pgm) [[unlikely]] {
         assert(admitted.cross_pgm);
         return qore_rt_call_ref_invoke_cross(admitted.uvb, admitted.caller_pgm, admitted.ref_pgm, admitted.td,
-            admitted.uvb->getCallName(), admitted.uvb->getStatementBlock(), entry, callee_ctx, arg_cleanups, nargs,
-            raw_args, raw_result, ret_kind, xsink);
+            admitted.uvb->getCallName(), QoreFrameCode::fromVariant(admitted.uvb), entry, callee_ctx, arg_cleanups,
+            nargs, raw_args, raw_result, ret_kind, xsink);
     }
     return qore_rt_call_ref_invoke_entered(admitted.td, admitted.uvb->getCallName(),
-        admitted.uvb->getStatementBlock(), entry, callee_ctx, arg_cleanups, nargs, raw_args, raw_result, ret_kind,
-        xsink);
+        QoreFrameCode::fromVariant(admitted.uvb), entry, callee_ctx, arg_cleanups, nargs, raw_args, raw_result,
+        ret_kind, xsink);
 }
 
 //! the kind of value of qore_rt_call_ref_candidate()
@@ -24718,7 +24807,7 @@ int qore_plus_equals_may_bind(LValueHelper& lvh, const QoreValue& right) {
 // documented in QoreIRInterpreter.h
 QORE_INTERN_NOINLINE QoreValue qore_rt_lvalue_compound_with_bind_retry(LVCompoundOp compound_op,
         ValueHolder& rhs_holder, ExceptionSink* xsink, int (*resolve)(LValueHelper& lvh, void* arg),
-        void* resolve_arg, bool& resolve_failed) {
+        void* resolve_arg, bool& resolve_failed) try {
     resolve_failed = false;
     // a store whose check records reference elements is made again after they have been bound with no lvalue lock
     // held; the operand is evaluated once (qore#7391)
@@ -24769,6 +24858,9 @@ QORE_INTERN_NOINLINE QoreValue qore_rt_lvalue_compound_with_bind_retry(LVCompoun
         }
         return res.release();
     } while (retry.again());
+    return QoreValue();
+} catch (const std::bad_alloc&) {
+    qore_raise_allocation_failure(xsink, "compiled code");
     return QoreValue();
 }
 
@@ -25588,11 +25680,11 @@ static QoreValue executeLVListRangeSliceRemoveImpl(LValueHelper& lvh, qore_type_
         SimpleRefHolder<BinaryNode> nb(new BinaryNode);
         bin->splice(start, stop - start + 1, nullptr, 0, *nb);
         if (reverse) {
-            BinaryNode* rb = new BinaryNode;
+            SimpleRefHolder<BinaryNode> rb(new BinaryNode);
             for (size_t i = 0; i < nb->size(); ++i) {
                 rb->append(static_cast<const char*>(nb->getPtr()) + nb->size() - i - 1, 1);
             }
-            nb = rb;
+            nb = rb.release();
         }
         if (is_delete) {
             return QoreValue();
@@ -26615,28 +26707,28 @@ static int qore_rt_lv_path_ternary_round(QoreIRLValuePathInstruction* inst, IRLV
                 }
             } else { // NT_BINARY
                 BinaryNode* b = lvh.getValue().get<BinaryNode>();
-                BinaryNode* bout = new BinaryNode;
+                SimpleRefHolder<BinaryNode> bout(new BinaryNode);
                 if (!has_length && !has_substitution) {
-                    b->splice(offset, b->size(), bout);
+                    b->splice(offset, b->size(), *bout);
                 } else {
                     size_t length = static_cast<size_t>(length_val.getAsBigInt());
                     if (!has_substitution) {
-                        b->splice(offset, length, bout);
+                        b->splice(offset, length, *bout);
                     } else {
                         if (replacement_val.getType() == NT_BINARY) {
                             const BinaryNode* b1 = replacement_val.get<const BinaryNode>();
-                            b->splice(offset, length, b1->getPtr(), b1->size(), bout);
+                            b->splice(offset, length, b1->getPtr(), b1->size(), *bout);
                         } else {
                             QoreStringNodeValueHelper sv(replacement_val);
                             if (!sv->strlen()) {
-                                b->splice(offset, length, bout);
+                                b->splice(offset, length, *bout);
                             } else {
-                                b->splice(offset, length, sv->getBuffer(), sv->size(), bout);
+                                b->splice(offset, length, sv->getBuffer(), sv->size(), *bout);
                             }
                         }
                     }
                 }
-                res = bout;
+                res = bout.release();
             }
         }
     }
@@ -28368,7 +28460,7 @@ static uint64_t qore_rt_call_self_recursive_aot_impl(AotFunctionPtr self_fn,
     // parameters, which hold the arguments, have been released, so that their destructors see the call, as in the
     // AST interpreter (qore#9978)
     std::optional<QoreNativeCallStackLocation> frame;
-    frame.emplace(get_thread_data_for_native_calls(), uvb->getCallName(), uvb->getStatementBlock());
+    frame.emplace(get_thread_data_for_native_calls(), uvb->getCallName(), QoreFrameCode::fromVariant(uvb));
     uint64_t result_bits = 0;
     if (body_locals_ok) {
         ArgvContextHelper argv_helper(argv.release(), xsink);
@@ -31898,7 +31990,8 @@ static QORE_INTERN_ALWAYS_INLINE int qore_rt_try_method_unary(QoreAOTContext* ca
     if (!context.enter(pgm, method, object, variant->getMethodVariantBase(), uvb, receiver_type_info, xsink)) {
         return 0;
     }
-    QoreAOTNativeCallStackLocation frame(get_thread_data_for_native_calls(), uvb->getCallName(), nullptr, call_loc);
+    QoreAOTNativeCallStackLocation frame(get_thread_data_for_native_calls(), uvb->getCallName(),
+        QoreFrameCode::fromVariant(uvb), call_loc);
 #ifdef DEBUG
     ++aot_native_method_continuation_count;
 #endif

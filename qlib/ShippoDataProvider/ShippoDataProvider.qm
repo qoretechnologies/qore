@@ -40,7 +40,7 @@
 module ShippoDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.5";
+    version = "1.6";
     desc = "User module providing a data provider API for Shippo shipping services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -314,7 +314,7 @@ module ShippoDataProvider {
             "display_name": "New parcel",
             "short_desc": "Trigger when a new parcel is created",
             "desc": "Fires when a new parcel is detected in Shippo via polling. Provides parcel details "
-                "including dimensions and weight.",
+                "including dimensions and weight. At most 10,000 parcels can be watched.",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_NEW_PARCEL,
             "options": DataProviderActionCatalog::getEventActionOptions(
@@ -371,7 +371,8 @@ module ShippoDataProvider {
             "display_name": "New order",
             "short_desc": "Trigger when a new order is created",
             "desc": "Fires when a new order is detected in Shippo via polling. Provides order details "
-                "including shipping address, line items, and order status.",
+                "including shipping address, line items, and order status. Orders are found by the time when they "
+                "were placed; an order that is added later with an earlier time is not reported.",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_NEW_ORDER,
             "options": DataProviderActionCatalog::getEventActionOptions(
@@ -453,6 +454,15 @@ if (shipment.rates) {
     @endcode
 
     @section shippodataproviderrelnotes Release Notes
+
+    @subsection shippodataproviderv1_6 ShippoDataProvider v1.6
+    - the events read all pages of the service, in requests of at most 90 days, and report records created in the
+      second of the last one that was reported; before, only the first 100 records were read
+      (<a href="https://github.com/qoretechnologies/qore/issues/10313">issue 10313</a>)
+    - the event for new orders follows \c placed_at, as an order has no time of its creation; before, no order was
+      reported
+    - the event for new parcels reads the complete list, as the service cannot select parcels by their time; a list
+      with more than 10,000 parcels is refused
 
     @subsection shippodataproviderv1_5 ShippoDataProvider v1.5
     - the event actions declare the options of their events, and the values that are set on an action reach its event

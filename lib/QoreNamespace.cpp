@@ -3369,9 +3369,12 @@ QoreValue qore_root_ns_private::parseResolveBarewordIntern(const QoreProgramLoca
             return nullptr;
         }
         //printd(5, "qore_root_ns_private::parseResolveBarewordIntern() %s is an lvar: %p\n", bword, id);
+        // Construct the VarRefNode first so in_closure marks the LocalVar closure-bound
+        // (and clears any stale narrowed type) before reading its parse type (issue #10450).
+        VarRefNode* rv = new VarRefNode(loc, strdup(bword), id, in_closure);
         typeInfo = id->parseGetTypeInfo();
         found = true;
-        return new VarRefNode(loc, strdup(bword), id, in_closure);
+        return rv;
     };
 
     // if bare refs are enabled, first look for a local variable; in a class, a top-level local variable has global

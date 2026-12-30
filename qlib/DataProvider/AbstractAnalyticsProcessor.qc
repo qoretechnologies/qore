@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore AbstractAnalyticsProcessor class definition
 
-/** AbstractAnalyticsProcessor.qc Copyright 2026 Qore Technologies, s.r.o.
+/* AbstractAnalyticsProcessor.qc Copyright 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -655,15 +655,6 @@ public class AbstractAnalyticsProcessor inherits AbstractDataProvider {
         }
     }
 
-    #! Returns the values of the ring buffer of a field from the oldest to the most recent
-    private list<float> getRingList(string field) {
-        int pos = ring_pos{field} ?? 0;
-        if (!pos) {
-            return ring_vals{field} ?? ();
-        }
-        return ring_vals{field}[pos..] + ring_vals{field}[0..(pos - 1)];
-    }
-
     #! Empties the ring buffer of a field
     private clearRing(string field) {
         remove ring_vals{field};
@@ -728,9 +719,19 @@ public class AbstractAnalyticsProcessor inherits AbstractDataProvider {
         if (!configured) {
             return;
         }
+        # A record processor has already emitted every value. Its history only supplies context for
+        # the next record. Replaying it here would duplicate events and advance running state again.
+        if (getAnalyticsMode() == ANALYTICS_MODE_RECORD) {
+            foreach string field in (fields) {
+                buffers{field} = ();
+                clearRing(field);
+            }
+            return;
+        }
+
         list<auto> events;
         foreach string field in (fields) {
-            list<float> values = ring_vals{field} ? getRingList(field) : buffers{field};
+            list<float> values = buffers{field};
             if (values) {
                 window_counts{field}++;
                 hash<auto> event = analyzeWindow(field, values, counts{field});

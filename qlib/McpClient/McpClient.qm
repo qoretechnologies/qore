@@ -30,7 +30,8 @@
 %requires Logger >= 1.12
 %requires DataProvider >= 3.3
 %requires HttpClientIo >= 1.29
-%requires HttpClientStreamingIo >= 1.5
+%requires HttpClientStreamingIo >= 1.14
+%requires AsyncSocketIo >= 3.10
 # masks the request and response data in the log
 %requires HttpServerUtil >= 1.6
 %requires(reexport) ConnectionProvider >= 3.2
@@ -38,7 +39,7 @@
 %modern
 
 module McpClient {
-    version = "1.12";
+    version = "1.13";
     desc = "McpClient module for connecting to MCP servers as a client";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -195,6 +196,12 @@ module McpClient {
     @endcode
 
     @section McpClient_relnotes McpClient Release Notes
+
+    @subsection McpClient_1_13 McpClient v1.13
+    - the notifications of the server belong to the code that created the client: if sandboxed code that the client is
+      lent to starts the listener, the callbacks of the owner are called without the limits of that code, and the
+      notifications go on when it is stopped (if the code that created the client is not sandboxed itself; see
+      @ref HttpClientIo::AbstractOwnedObjects "AbstractOwnedObjects")
 
     @subsection McpClient_1_12 McpClient v1.12
     - copying a client is refused with \c COPY-ERROR; previously the deletion of the copy closed the connections of the

@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore LinkedInDataProvider module definition
 
-/** LinkedInMediaDataProviders.qc Copyright 2026 Qore Technologies, s.r.o.
+/* LinkedInMediaDataProviders.qc Copyright 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
