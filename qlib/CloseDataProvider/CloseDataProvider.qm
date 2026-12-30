@@ -30,6 +30,7 @@
 # strict argument handling
 # enable all warnings
 
+%requires RestClientIo >= 1.42
 %requires(reexport) DataProvider >= 3.70
 %requires(reexport) CloseRestClient
 %requires Logger >= 1.12
@@ -37,7 +38,7 @@
 module CloseDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.7";
+    version = "1.8";
     desc = "User module providing a data provider API for Close CRM";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";

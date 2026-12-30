@@ -217,7 +217,7 @@ public class SmartSheetDataProviderBase inherits DataProvider::AbstractDataProvi
                 }
                 return response.body ?? {};
             } catch (hash<ExceptionInfo> ex) {
-                if (retryRequest(ex, \retries)) {
+                if (retryRequest(method, ex, \retries)) {
                     continue;
                 }
                 rethrow ex.err, getApiErrorDesc(ex), ex.arg;
@@ -268,8 +268,9 @@ public class SmartSheetDataProviderBase inherits DataProvider::AbstractDataProvi
     }
 
     #! Checks if a request should be retried
-    private bool retryRequest(hash<ExceptionInfo> ex, reference<int> retries) {
-        if (retries >= MaxRetries || DataProviderRetryUtil::retriesSuppressed()) {
+    private bool retryRequest(string method, hash<ExceptionInfo> ex, reference<int> retries) {
+        if (retries >= MaxRetries || DataProviderRetryUtil::retriesSuppressed()
+                || !RestClientIo::RestClientIo::canRepeatRequest(method, ex)) {
             return False;
         }
         # Retry on certain socket errors

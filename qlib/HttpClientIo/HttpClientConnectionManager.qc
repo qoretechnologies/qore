@@ -3686,11 +3686,19 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         *code discarded = exists options.max_response_body_size
             ? bool sub (hash<auto> response) { return rf.isFollowed(response.status_code ?? 0); }
             : NOTHING;
+        # A failure of the next hop cannot prove that the original write was never sent.
+        bool answered = False;
+        on_error {
+            if (answered && !isIdempotentMethod(method)) {
+                rethrow $1.err, $1.desc, afterSubmission($1.err, $1.arg);
+            }
+        }
         while (True) {
             # the server of a target of another origin is verified whatever the opt-out of this manager (qore#9124)
             hash<auto> resp = requestIntern(rf.getOrigin(), rf.getMethod(), rf.getPath(),
                 prepareRequestHeadersIntern(rf, auth, \auth_state), rf.getBody(), timeout_ms, decode_text,
                 options.max_response_body_size, discarded, verifiesRedirectTarget(rf));
+            answered = True;
             string request_url = rf.getRequestUrl();
 
             # Process Set-Cookie before checking redirect
@@ -3767,6 +3775,11 @@ HttpClientResponseStream stream = mgr.openStream("https://example.com/file.iso",
             "cookie_jar": o.cookie_jar,
             "cookies": o.cookies,
         });
+        on_error {
+            if (rf.getRedirects() && !isIdempotentMethod(o.method)) {
+                rethrow $1.err, $1.desc, afterSubmission($1.err, $1.arg);
+            }
+        }
         while (True) {
             # the server of a target of another origin is verified whatever the opt-out of this manager (qore#9124)
             HttpClientStreamHandle sh = acquireAndStartRedirectStreaming(rf,
@@ -4449,8 +4462,22 @@ HttpClientStreamHandle stream = mgr.acquireAndStartStreaming(url, "GET", "/event
         # io_timeout option).
         timeout request_limit = timeout_ms ?? opts.request_timeout;
         *int request_deadline = request_limit > 0 ? clock_get_monotonic_us() + request_limit * 1000 : NOTHING;
+        bool previous_submission = False;
+        on_error {
+            if (previous_submission && !isIdempotentMethod(method)) {
+                rethrow $1.err, $1.desc, afterSubmission($1.err, $1.arg);
+            }
+        }
         while (True) {
             *HttpClientStreamHandle stream;
+            # A refusal on its own is repeatable. After resubmission, conservatively retain
+            # the first submission even if it ended with an explicit stream refusal.
+            bool retrying = False;
+            on_exit {
+                if (retrying && stream && stream.isSubmitted()) {
+                    previous_submission = True;
+                }
+            }
             bool expired_before_wait = False;
             try {
                 # the acquisition of the connection is bounded by the request's deadline: the happy-eyeballs race,
@@ -4549,6 +4576,7 @@ HttpClientStreamHandle stream = mgr.acquireAndStartStreaming(url, "GET", "/event
                         remove retried_error;
                         remove retried_stream;
                         attempt_history = withRetriedError(ex, attempt_history);
+                        retrying = True;
                         continue;
                     }
                     # an attempt that failed after a retried one names the error that the retry was for (qore#9114)
@@ -4570,6 +4598,7 @@ HttpClientStreamHandle stream = mgr.acquireAndStartStreaming(url, "GET", "/event
                     # the error of every earlier attempt is kept: the request names the first cause (qore#9114)
                     attempt_history = withRetriedError(ex, attempt_history);
                     retried_stream = stream;
+                    retrying = True;
                     continue;
                 }
                 # An ALPN refusal on a pooled connecting H2 connection in auto mode falls back to HTTP/1.1 once
@@ -4578,6 +4607,7 @@ HttpClientStreamHandle stream = mgr.acquireAndStartStreaming(url, "GET", "/event
                     retried_error = ex;
                     attempt_history = withRetriedError(ex, attempt_history);
                     retried_stream = stream;
+                    retrying = True;
                     continue;
                 }
                 if (resendRequest(url, method, stream, ex, \resend)) {
@@ -4585,6 +4615,7 @@ HttpClientStreamHandle stream = mgr.acquireAndStartStreaming(url, "GET", "/event
                     # the error of every earlier attempt is kept: the request names the first cause (qore#9114)
                     attempt_history = withRetriedError(ex, attempt_history);
                     retried_stream = stream;
+                    retrying = True;
                     continue;
                 }
                 # an attempt that failed after a retried one names the error that the retry was for (qore#9114)
@@ -11027,8 +11058,42 @@ printf("%d connection(s) migrated\n", migrated);
             || err == "HTTPCLIENT-CAPACITY-ERROR";
     }
 
+    #! Records that a previous attempt or a previous hop already submitted the request (qore#10441)
+    /** Only override evidence that could make a later failure look like a refused or unsent request.
+        Leave application exceptions, including typed response arguments, as the caller received them.
+
+        @param err the error code of the later attempt
+        @param arg the exception argument of the later attempt
+        @return the original argument or a copy with the submission evidence, preserving non-hash
+        arguments under \c original_arg
+
+        @since %HttpClientIo 1.51
+    */
+    static auto afterSubmission(string err, auto arg) {
+        if (!inlist(err, ("SOCKET-CONNECT-ERROR", "HTTPCLIENT-CONNECT-ERROR", "HTTP-CLIENT-CONNECT-ERROR"))
+                && !isRefusedRequestErrorStatic(err)
+                && !(arg.typeCode() == NT_HASH && arg.hasKey("request_sent") && arg.request_sent === False)) {
+            return arg;
+        }
+        hash<auto!> rv = arg.typeCode() == NT_HASH ? {} + arg : {};
+        if (arg.typeCode() != NT_HASH) {
+            rv.original_arg = arg;
+        }
+        rv.request_sent = True;
+        return rv;
+    }
+
     #! Internal: checks if a method can be retried after request submission
     private bool isIdempotentMethod(string method) {
+        return isIdempotentMethodStatic(method);
+    }
+
+    #! Returns whether the method alone permits another submission
+    /** @param method the HTTP method
+        @return @ref True for the idempotent methods of RFC 9110
+        @since %HttpClientIo 1.51
+    */
+    static bool isIdempotentMethodStatic(string method) {
         string m = toupper(method);
         return m == "GET"
             || m == "HEAD"
