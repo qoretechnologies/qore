@@ -797,19 +797,13 @@ void qore_set_exception_chain(const QoreHashNode* next, ExceptionSink* xsink) {
     // the new chain is made whole before it replaces the old one, which an error leaves unchanged
     QoreExceptionChainHolder chain(xsink);
     std::string path = "next";
-    int level = 0;
+    int level = 1;
     // each level is held once, and read for its exception and for the next level as the same hash
     ReferenceHolder<QoreHashNode> info(xsink);
     if (next && q_exception_info_hold(next, info, xsink)) {
         return;
     }
     while (info) {
-        // the chain of an exception hash has at most QORE_MAX_EXCEPTIONS exceptions (makeExceptionObjectImpl())
-        if (++level > QORE_MAX_EXCEPTIONS) {
-            xsink->raiseException("SET-EXCEPTION-CHAIN-ERROR", "set_exception_chain(): the chain has more than %d "
-                "exceptions", QORE_MAX_EXCEPTIONS);
-            return;
-        }
         QoreException* e = QoreException::makeFromInfo(**info, path.c_str(), no_external_info, xsink);
         if (!e) {
             assert(*xsink);
@@ -826,6 +820,13 @@ void qore_set_exception_chain(const QoreHashNode* next, ExceptionSink* xsink) {
         }
         if (v.getType() != NT_HASH) {
             q_exception_info_error(xsink, path.c_str(), "next", "an ExceptionInfo hash", v);
+            return;
+        }
+        // the chain of an exception hash has at most QORE_MAX_EXCEPTIONS exceptions (makeExceptionObjectImpl()); a
+        // level above the limit is not held
+        if (++level > QORE_MAX_EXCEPTIONS) {
+            xsink->raiseException("SET-EXCEPTION-CHAIN-ERROR", "set_exception_chain(): the chain has more than %d "
+                "exceptions", QORE_MAX_EXCEPTIONS);
             return;
         }
         // the hash of this level holds that of the next one until it is held itself

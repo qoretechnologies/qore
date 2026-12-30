@@ -84,6 +84,7 @@ sub rewrite() {
         addTestCase("a chain is not changed after it was given", \changedLaterTest());
         addTestCase("an invalid value at each level", \invalidLevelTest());
         addTestCase("the most levels", \levelsTest());
+        addTestCase("one level more than the most is not copied", \aboveLimitTest());
         set_return_value(main());
     }
 
@@ -389,6 +390,42 @@ sub rewrite() {
 %ifdef QoreDebug
             assertEq(designated ? Levels - 1 : 0, copies, label);
 %endif
+        }
+    }
+
+    #! INVARIANT: the level above the limit is an error before it is held or copied, and the chain is unchanged
+    aboveLimitTest() {
+        const int Levels = 21;
+        hash<auto> weak = {};
+        hash<auto> h = {"err": "N" + Levels, "desc": "d"};
+        for (int n = Levels - 1; n > 0; --n) {
+            h = {"err": "N" + n, "desc": "d", "next": h};
+            weak{"w" + n} := h.next;
+        }
+        try {
+            try {
+                on_exit throw "OLD", "old";
+                throw "A", "a";
+            } catch () {
+%ifdef QoreDebug
+                int before = dbg_get_container_copy_count();
+%endif
+                *string err;
+                try {
+                    set_exception_chain(h);
+                } catch (hash<ExceptionInfo> ex) {
+                    err = ex.err;
+                }
+%ifdef QoreDebug
+                int copies = dbg_get_container_copy_count() - before;
+                assertEq(Levels - 2, copies, "each level but the first one and the one above the limit");
+%endif
+                assertEq("SET-EXCEPTION-CHAIN-ERROR", err);
+                rethrow;
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq(("A", "OLD"), (ex.err, ex.next.err));
+            assertNothing(ex.next.next);
         }
     }
 

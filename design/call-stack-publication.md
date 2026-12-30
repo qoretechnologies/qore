@@ -228,11 +228,13 @@ gets `<builtin>:-1` as well.  Trusted code that must know where an exception was
   stack and each entry in the same way (`q_exception_info_hold()`).  A hash or a list that a weak reference designates,
   or did before, is copied once instead (`qore_stable_view_needs_copy()`, `qore_weak_designated_snapshot()`); the copy
   is flat, as the values in it are held in turn.  Any other costs one reference.  At most `QORE_MAX_EXCEPTIONS` levels
-  are read.  Each level is read as it is at one time; a chain that other code changes between two levels can have an
-  earlier state of one and a later state of the next.
+  are read, and a level above the limit is not held.  Each level is read as it is at one time; a chain that other code
+  changes between two levels can have an earlier state of one and a later state of the next.  `err`, `desc` and `arg`
+  only get a reference, as with `throw`: a list or a hash in `arg` that a weak reference designates can still change.
 - **The error that a constant keeps** (`ConstantInitFailure`) has the location of the constant if the error has none.
-  That location is a real one, also if the error was made from a hash, and is seen if the Program that declares the
-  constant is seen as well.
+  That location is a real one, also if the error was made from a hash.  This view shows it only if the Program that
+  declares the constant is seen as well (`entered_pid`), and never if the error was raised in code of another Program
+  that was entered; the view of restricted code does not test that Program.
 - **Only the Programs decide** (`qore_exception_location_for_view()`): the code that raised the exception (`loc_pids`)
   and each call stack entry up to the one whose location an exception without its own takes must be seen, also an entry
   whose source is named `<builtin>`.

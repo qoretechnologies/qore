@@ -1062,8 +1062,9 @@ struct ConstantInitFailure {
             loc.end_column = ce_loc->end_column;
             // a real location, also for an exception made from a hash; it is in the code of the declaring Program
             from_info = false;
+            // if the error was raised in code of another Program that was entered, the location stays hidden
+            loc_pids.entered_pid = loc_pids.entered && loc_pids.entered_pid != declaring_pgm_id ? 0 : declaring_pgm_id;
             loc_pids.entered = true;
-            loc_pids.entered_pid = declaring_pgm_id;
         }
     }
 
