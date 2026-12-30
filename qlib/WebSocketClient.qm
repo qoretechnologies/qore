@@ -2877,7 +2877,8 @@ public class WebSocketClient inherits Logger::LoggerWrapper, ConnectionProvider:
         bool reconnect_automatic = False;
 
         #! The automatic reconnect that a thread is about to start after it has reported a lost connection closed
-        /** It has ended when this thread started the reconnect or makes none; see handleAsyncShutdown()
+        /** It has ended when this thread started the reconnect or makes none, or when an explicit disconnect ended the
+            automatic reconnects; see handleAsyncShutdown()
 
             @since WebSocketClient 2.27
         */
@@ -4945,6 +4946,10 @@ ws.connect();
                 # the time limit ends this one
                 if (!limited) {
                     reconnect = False;
+                    # nor is the one made that a thread is about to start: a later call of reconnect() makes its own
+                    if (reconnect_due) {
+                        reconnect_due.ended = True;
+                    }
                 }
                 reconnect_stopping = True;
                 # connect() ends the stop above; the reconnect must not go on then if the new connection fails
@@ -8342,7 +8347,7 @@ ws.setEventQueue();
     */
     private:internal releaseReconnect(WscReconnect r) {
         if (WebSocketClient::isTimeOver()) {
-            # no lock can be taken when the time of the call is over (qore#10065)
+            # no lock can be taken when the time of the call is over, except in defer_thread_cancel() (qore#10065)
             reconnectTimeOver(r);
             return;
         }
