@@ -487,6 +487,8 @@ or a date, and a \c date-time string property of an object alternative a date
     A boolean must be \c true or \c false and a number must use JSON syntax. For example, with
     <tt>[&quot;integer&quot;, &quot;string&quot;]</tt>, \c 7 gives an integer, while \c 007, \c +7, dates and
     the text \c null stay strings. Each alternative must also meet the limits for its type.
+    Each compatible type receives the format. For example, \c unix-time applies to integers and strings,
+    \c date-time to strings, \c int32 and \c int64 to integers, and \c float and \c double to numbers.
 
     If the document of a service declares a wrong type, such as an integer for an ID that also has letters, a client
     can use a corrected copy of the document, or send the request without this check with
@@ -11004,6 +11006,10 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                 }
                 list<auto!> members = ();
                 list<string> moved = ();
+                *string fmt = oh.hasKey("format") ? checked_field_value("Schema", oh, "format", NT_STRING) : NOTHING;
+                if (exists fmt) {
+                    moved += "format";
+                }
                 foreach string t in (keys types) {
                     hash<auto!> member = {"type": t};
                     list<string> fields = ();
@@ -11013,7 +11019,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                             fields = ("minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "multipleOf");
                             break;
                         case "string":
-                            fields = ("minLength", "maxLength", "pattern", "format");
+                            fields = ("minLength", "maxLength", "pattern");
                             break;
                         case "array":
                             fields = ("items", "prefixItems", "minItems", "maxItems", "uniqueItems");
@@ -11022,6 +11028,13 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                             fields = ("properties", "required", "additionalProperties", "minProperties", "maxProperties",
                                 "patternProperties", "propertyNames", "dependentRequired");
                             break;
+                    }
+                    # Preserve custom string formats. unix-time belongs to both integers and strings.
+                    if (exists fmt && ((t == "integer" && ValidIntFormatsHash{fmt})
+                            || (t == "number" && ValidNumberFormatsHash{fmt})
+                            || (t == "string" && (ValidStringFormatsHash{fmt}
+                                || (!ValidIntFormatsHash{fmt} && !ValidNumberFormatsHash{fmt}))))) {
+                        member.format = fmt;
                     }
                     foreach string field in (fields) {
                         if (oh.hasKey(field)) {
