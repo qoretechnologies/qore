@@ -35,20 +35,35 @@ public const QdrantExpressions = {
     # Logical operators with nesting support
     DP_OP_AND: {
         "exp": AbstractDataProvider::GenericExpressions{DP_OP_AND},
-        "impl": hash<auto> sub (QdrantSearchRecordIterator iter, list<auto> args) {
-            return {"must": map iter.processExpressionArg($1), args};
+        "impl": hash<auto> sub (QdrantSearchRecordIterator iter, list<auto> args, bool negate = False) {
+            list<auto> filters = map iter.processExpressionArg($1, negate), args;
+            return negate ? {"should": filters} : {"must": filters};
         },
     },
     DP_OP_OR: {
         "exp": AbstractDataProvider::GenericExpressions{DP_OP_OR},
-        "impl": hash<auto> sub (QdrantSearchRecordIterator iter, list<auto> args) {
-            return {"should": map iter.processExpressionArg($1), args};
+        "impl": hash<auto> sub (QdrantSearchRecordIterator iter, list<auto> args, bool negate = False) {
+            list<auto> filters = map iter.processExpressionArg($1, negate), args;
+            return negate ? {"must": filters} : {"should": filters};
         },
     },
     DP_SEARCH_OP_NOT: {
         "exp": AbstractDataProvider::GenericExpressions{DP_SEARCH_OP_NOT},
-        "impl": hash<auto> sub (QdrantSearchRecordIterator iter, list<auto> args) {
-            return {"must_not": map iter.processExpressionArg($1), args};
+        "impl": hash<auto> sub (QdrantSearchRecordIterator iter, list<auto> args, bool negate = False) {
+            return iter.processExpressionArg(args[0], !negate);
+        },
+    },
+
+    DP_OP_IS_NULL: {
+        "exp": AbstractDataProvider::GenericExpressions{DP_OP_IS_NULL},
+        "impl": hash<auto> sub (string field) {
+            return {"is_empty": {"key": field}};
+        },
+    },
+    DP_OP_IS_NOT_NULL: {
+        "exp": AbstractDataProvider::GenericExpressions{DP_OP_IS_NOT_NULL},
+        "impl": hash<auto> sub (string field) {
+            return {"must_not": ({"is_empty": {"key": field}},)};
         },
     },
 
@@ -62,7 +77,7 @@ public const QdrantExpressions = {
     DP_SEARCH_OP_NE: {
         "exp": AbstractDataProvider::GenericExpressions{DP_SEARCH_OP_NE},
         "impl": hash<auto> sub (string field, auto value) {
-            return {"must_not": ({"key": field, "match": {"value": value}},)};
+            return {"must_not": ({"is_empty": {"key": field}}, {"key": field, "match": {"value": value}})};
         },
     },
     DP_SEARCH_OP_LT: {
@@ -92,7 +107,7 @@ public const QdrantExpressions = {
     DP_SEARCH_OP_BETWEEN: {
         "exp": AbstractDataProvider::GenericExpressions{DP_SEARCH_OP_BETWEEN},
         "impl": hash<auto> sub (string field, auto lo, auto hi) {
-            return {"key": field, "range": {"gt": lo, "lt": hi}};
+            return {"key": field, "range": {"gte": lo, "lte": hi}};
         },
     },
     DP_SEARCH_OP_IN: {

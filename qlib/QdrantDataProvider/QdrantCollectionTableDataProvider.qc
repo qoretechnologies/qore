@@ -34,6 +34,11 @@ public namespace QdrantDataProvider {
 
     Use the \c filter search option to pass Qdrant filter conditions (\c must, \c should, \c must_not clauses).
 
+    Search expressions compare payload fields. A missing field does not satisfy a comparison, even under
+    negation. \c isNull and equality to \c NULL or \c NOTHING use Qdrant's \c is_empty condition, which matches
+    absent fields, null values and empty arrays. Their opposites require a nonempty field. Range and membership
+    tests reject missing arguments. Both endpoints of \c between are included.
+
     The \c where_cond for update and delete operations must contain the \c id field to identify the point(s) to
     modify.
 

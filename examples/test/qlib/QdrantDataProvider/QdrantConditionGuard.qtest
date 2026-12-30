@@ -56,6 +56,9 @@ class StandInQdrantHandler inherits AbstractHttpRequestHandler {
             "body": doc,
         };
 
+        if (path_only == "collections/items/points/query" && hdr.method == "POST") {
+            return makeJson(200, {"result": {"points": ()}, "status": "ok"});
+        }
         if (path_only == "collections/items/points" && hdr.method == "POST") {
             # the lookup by ID answers each point that exists; a point is repeated as often as its ID is given
             return makeJson(200, {
@@ -112,6 +115,7 @@ public class QdrantConditionGuardTest inherits QUnit::Test {
             \testRefusedConditions());
         addTestCase("the count is the number of points that exist", \testPointCount());
         addTestCase("unknown point fields are refused before writing", \testPointFields());
+        addTestCase("search comparisons with missing payload values", \testSearch());
         set_return_value(main());
     }
 
@@ -153,6 +157,60 @@ public class QdrantConditionGuardTest inherits QUnit::Test {
             "exp": op,
             "args": (<DataProviderFieldReference>{"field": field}, val),
         };
+    }
+
+    testSearch() {
+%ifdef NoJson
+        testSkip("json module is not available");
+%endif
+        QdrantCollectionTableDataProvider dp = getProvider();
+        handler.reset(makeDataset());
+        hash<auto> empty = {"is_empty": {"key": "a"}};
+        hash<auto> eq = {"key": "a", "match": {"value": 50}};
+        hash<auto> ne = {"must_not": (empty, eq)};
+        dp.searchRecords({"a": {"op": ">", "arg": 50}});
+        assertEq({"must": ({"key": "a", "range": {"gt": 50}},)}, handler.requests[-1].body.filter);
+        dp.searchRecords(expr(DP_SEARCH_OP_NE, "a", 50));
+        assertEq(ne, handler.requests[-1].body.filter);
+        hash<DataProviderExpression> both = <DataProviderExpression>{
+            "exp": DP_OP_AND,
+            "args": (expr(DP_SEARCH_OP_EQ, "a", 50), expr(DP_SEARCH_OP_NE, "b", 1)),
+        };
+        dp.searchRecords(<DataProviderExpression>{"exp": DP_SEARCH_OP_NOT, "args": (both,)});
+        assertEq({"should": (ne, {"key": "b", "match": {"value": 1}})}, handler.requests[-1].body.filter);
+        hash<DataProviderExpression> bounds = <DataProviderExpression>{
+            "exp": DP_SEARCH_OP_BETWEEN,
+            "args": (<DataProviderFieldReference>{"field": "a"}, 1, 3),
+        };
+        dp.searchRecords(<DataProviderExpression>{"exp": DP_SEARCH_OP_NOT, "args": (bounds,)});
+        assertEq({"must_not": (empty, {"key": "a", "range": {"gte": 1, "lte": 3}})}, handler.requests[-1].body.filter);
+        dp.searchRecords({"a": NULL});
+        assertEq({"must": (empty,)}, handler.requests[-1].body.filter);
+        dp.searchRecords(expr(DP_SEARCH_OP_NE, "a", NOTHING));
+        assertEq({"must_not": (empty,)}, handler.requests[-1].body.filter);
+        hash<DataProviderExpression> nested = <DataProviderExpression>{"exp": DP_OP_OR, "args": both.args};
+        dp.searchRecords(<DataProviderExpression>{"exp": DP_SEARCH_OP_NOT, "args": (nested,)});
+        assertEq({"must": (ne, {"key": "b", "match": {"value": 1}})}, handler.requests[-1].body.filter);
+        RestClientIo client({"url": url});
+        QdrantSearchRecordIterator direct(client, "items", {"a": NULL});
+        assertEq({"must": (empty,)}, handler.requests[-1].body.filter);
+        assertThrows("WHERE-ERROR", ">", sub () {
+            QdrantSearchRecordIterator invalid(client, "items", {"a": {"op": ">", "arg": 50}});
+        });
+        hash<auto> native = {"must": (eq,)};
+        dp.searchRecords(expr(DP_SEARCH_OP_NE, "a", 50), {"filter": native});
+        assertEq({"must": (ne, native)}, handler.requests[-1].body.filter);
+        int before = handler.requests.size();
+        assertThrows("WHERE-ERROR", "missing argument", \dp.searchRecords(), (expr(DP_SEARCH_OP_IN, "a", (1, NULL)),));
+        assertThrows("WHERE-ERROR", "missing argument", \dp.searchRecords(), (expr(DP_SEARCH_OP_GT, "a", NULL),));
+        assertEq(before, handler.requests.size());
+        foreach string op in (DP_OP_IS_NULL, DP_OP_IS_NOT_NULL) {
+            dp.searchRecords(<DataProviderExpression>{
+                "exp": op, "args": (<DataProviderFieldReference>{"field": "a"},),
+            });
+            assertEq(op == DP_OP_IS_NULL ? {"must": (empty,)} : {"must_not": (empty,)},
+                handler.requests[-1].body.filter);
+        }
     }
 
     testPointFields() {
