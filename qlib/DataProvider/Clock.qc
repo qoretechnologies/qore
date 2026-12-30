@@ -119,6 +119,10 @@ public final class ManualClock inherits AbstractClock {
         limit_ms = waiter_timeout_ms;
     }
 
+    #! A clock and its wait registrations have a single identity
+    private:internal copy() {
+    }
+
     date now() {
         AutoLock al(guard);
         return wall;
