@@ -66,7 +66,7 @@ class PipeWriter {
         Queue results();
     }
 
-    constructor(string path, string head, string rest) {
+    constructor(string path, data head, string rest) {
         background sub () {
             string rv = "written";
             try {
@@ -186,6 +186,8 @@ class ReadPipeProvidersTest inherits QUnit::Test {
     constructor() : QUnit::Test("ReadPipeProviders", "1.0") {
         addTestCase("searches of a pipe", \searchTest());
         addTestCase("the record type of CSV data", \csvTypeTest());
+        addTestCase("a read that fails", \errorTest());
+        addTestCase("a stream of CSV data whose record type cannot be read", \csvStreamTest());
         addTestCase("a provider dropped without a search", \dropTest());
         addTestCase("files that can be read again", \fileTest());
         addTestCase("locations", \locationTest());
@@ -271,6 +273,68 @@ class ReadPipeProvidersTest inherits QUnit::Test {
         assertEq("ITERATOR-THREAD-ERROR", searchElsewhere(provider));
         delete provider;
         assertEq("FILE-WRITE-ERROR", writer.finish());
+    }
+
+    #! Reads all that the provider finds
+    private static readAll(AbstractDataProvider provider) {
+        map $1, provider.searchRecords();
+    }
+
+    #! An error of the first read uses up the stream: it is closed, and the provider cannot be searched again
+    errorTest() {
+        # data that each provider refuses; the rest is more than a pipe holds, so that a pipe that is still open would
+        # not give the writer an error
+        hash<string, hash<auto>> bad = {
+            "HL7 v2": {"head": <4d53487cff0d>, "rest": "", "err": "INVALID-ENCODING"},
+            "EDIFACT": {"head": "x+1'", "rest": "", "err": "EDIFACT-PARSE-ERROR"},
+            "CSV": {"head": "a\0b,x\n1,2\n", "rest": CsvCase.rest, "err": "ABSTRACTCSVITERATOR-ERROR"},
+            "fixed-length": {"head": "ab\n", "rest": FixedCase.rest, "err": "FIXED-LENGTH-UTIL-NON-MATCHING-TYPE"},
+        };
+        foreach hash<auto> c in (bad.pairIterator()) {
+            hash<auto> v = c.value;
+            foreach bool type_first in ((False, True)) {
+                string label = sprintf("%s, record type first: %y", c.key, type_first);
+                string path = makePipe();
+                PipeWriter writer(path, v.head, v.rest);
+                AbstractDataProvider provider = providers{c.key}.make(path);
+                assertEq("head written", writer.start(), label);
+                string used = providers{c.key}.err;
+                bool type_reads = type_first && c.key == "CSV";
+                if (type_first) {
+                    if (type_reads) {
+                        assertThrows(v.err, sub () { provider.getRecordType(); }, NOTHING, label);
+                        # the type is not read from the data after those that caused the error
+                        assertThrows(used, v.err, sub () { provider.getRecordType(); }, NOTHING, label);
+                    } else {
+                        # the type of the others does not come from the data
+                        provider.getRecordType();
+                    }
+                }
+                assertThrows(type_reads ? used : v.err, sub () { ReadPipeProvidersTest::readAll(provider); },
+                    NOTHING, label);
+                # the provider is still there, and the pipe has no reader any more
+                File f();
+                assertThrows("FILE-OPEN2-ERROR", sub () { f.open2(path, O_WRONLY | O_NONBLOCK); }, NOTHING, label);
+                assertEq(v.rest ? "FILE-WRITE-ERROR" : "written", writer.finish(), label);
+                assertThrows(used, "only once", sub () { ReadPipeProvidersTest::readAll(provider); }, NOTHING, label);
+                assertEq(used, searchElsewhere(provider), label);
+            }
+        }
+    }
+
+    csvStreamTest() {
+        hash<auto> opts = {"header_names": True};
+        # the second line would be read as the header if the stream were read again
+        CsvReadDataProvider provider(new StringInputStream("a\0b,x\nc,d\n1,2\n"), opts);
+        assertThrows("ABSTRACTCSVITERATOR-ERROR", sub () { provider.getRecordType(); });
+        assertThrows("CSVREADDATAPROVIDER-ERROR", "ABSTRACTCSVITERATOR-ERROR", sub () { provider.searchRecords(); });
+
+        # a thread that cannot read the iterator does not use up the stream
+        provider = new CsvReadDataProvider(new StringInputStream(CsvCase.head), opts);
+        assertEq("ITERATOR-THREAD-ERROR", searchElsewhere(provider));
+        assertEq(("a", "b"), keys provider.getRecordType());
+        assertEq(({"a": "1", "b": "2"},), (map $1, provider.searchRecords()));
+        assertThrows("CSVREADDATAPROVIDER-ERROR", "searched only once", sub () { provider.searchRecords(); });
     }
 
     dropTest() {

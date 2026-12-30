@@ -241,6 +241,8 @@ module CsvUtil {
     - a path that is not a regular file, such as a named pipe, is opened once by \c CsvReadDataProvider and can be
       searched once; before, the search could wait without an end or miss records
       (<a href="https://github.com/qoretechnologies/qore/issues/10454">issue 10454</a>)
+    - an error while \c CsvReadDataProvider reads the record type from a stream releases the stream, and a later search
+      raises an error; before, it could start after the data that caused the error
 
     @section csvutil_v1_20 Version 1.20
 

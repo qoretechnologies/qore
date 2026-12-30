@@ -497,8 +497,11 @@ public class CsvReadDataProvider inherits DataProvider::AbstractDataProvider {
         #! stable object name for path-backed providers
         *string object_name;
 
-        #! set when the stream of a provider made from a stream has been searched
+        #! set when the stream of a provider made from a stream has been searched, or when reading its type has failed
         bool stream_searched = False;
+
+        #! the error of the read of the record type that has used up the stream, if any
+        *string stream_error;
 
         #! the record type last read
         /** A provider made from a stream reads it once, as its search releases the iterator when it has read every
@@ -714,15 +717,22 @@ public class CsvReadDataProvider inherits DataProvider::AbstractDataProvider {
     /** @throw CSVREADDATAPROVIDER-ERROR the stream has already been searched
     */
     private synchronized AbstractCsvIterator takeStreamIterator() {
-        if (stream_searched) {
-            throw "CSVREADDATAPROVIDER-ERROR", sprintf("%s was made from a stream, which can be searched only once",
-                getName());
-        }
+        checkStreamUnused();
         stream_searched = True;
         AbstractCsvIterator rv = getStreamIterator();
         # the search's record iterator releases it when it has read every record
         remove i;
         return rv;
+    }
+
+    #! Raises an error if the stream has been searched or if reading its record type has failed
+    private:internal checkStreamUnused() {
+        if (stream_searched) {
+            throw "CSVREADDATAPROVIDER-ERROR", sprintf("%s was made from a stream, which can be %s", getName(),
+                stream_error
+                    ? "read only once; the read of its record type has failed with " + stream_error
+                    : "searched only once");
+        }
     }
 
     #! Returns the iterator over the stream, which is made here for a path that can be read only once
@@ -748,12 +758,26 @@ public class CsvReadDataProvider inherits DataProvider::AbstractDataProvider {
 
     #! Returns the record type of a provider made from a stream, read once
     /** The stream is peeked, so that its search still reads every record; the type is kept, as the search releases
-        the iterator once it has read every record
+        the iterator once it has read every record.  An error uses up the stream, as a part of it has been read: the
+        stream is released, and a later read or search is refused
+
+        @throw CSVREADDATAPROVIDER-ERROR the type could not be read before
     */
     private synchronized *hash<string, AbstractDataField> getStreamRecordType() {
         if (!record_type_read) {
-            # the type is always read before the stream is taken by a search (getSearchRecordIterator())
-            record_type = readRecordType(getStreamIterator());
+            checkStreamUnused();
+            try {
+                # the type is always read before the stream is taken by a search (getSearchRecordIterator())
+                record_type = readRecordType(getStreamIterator());
+            } catch (hash<ExceptionInfo> ex) {
+                # in another thread than that of the iterator nothing has been read
+                if (ex.err != "ITERATOR-THREAD-ERROR") {
+                    stream_searched = True;
+                    stream_error = ex.err;
+                    remove i;
+                }
+                rethrow;
+            }
             record_type_read = True;
         }
         return record_type;
