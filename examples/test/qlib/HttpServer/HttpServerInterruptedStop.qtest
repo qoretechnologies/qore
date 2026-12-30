@@ -78,6 +78,31 @@ class ControlledHandler inherits AbstractHttpRequestHandler {
     }
 }
 
+#! Inline handler that runs a callback on the async I/O callback worker thread
+class InlineCallbackHandler inherits AbstractHttpRequestHandler {
+    private {
+        code<nothing()> cb;
+    }
+
+    constructor(code<nothing()> cb) {
+        self.cb = cb;
+    }
+
+    bool canHandleInline(hash<auto> cx, hash<auto> hdr) {
+        return True;
+    }
+
+    hash<HttpResponseInfo> handleInlineRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        cb();
+        return makeResponse(200, "inline-ok", {"Content-Type": "text/plain"});
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        cb();
+        return makeResponse(200, "inline-ok", {"Content-Type": "text/plain"});
+    }
+}
+
 #! Listener subclass whose stop() can be configured to raise an exception
 class FailingStopListener inherits HttpListener {
     public {
@@ -184,6 +209,10 @@ class HttpServerInterruptedStopTest inherits QUnit::Test {
             addTestCase("i: interruption at dbg_stop_phase_hook (" + phase + ")", \phaseStopHookTest(), phase);
         }
         addTestCase("i: interruption at dbg_run_stop_end_hook", \phaseRunStopEndHookTest());
+        addTestCase("i: second stop() waits while first is held in dbg_run_stop_end_hook",
+            \secondStopWaitsWhileRunStopEndHookHoldsTest());
+        addTestCase("i: stop() and stopListenerID() from inline async I/O callback complete cleanly",
+            \stopAndStopListenerFromInlineCallbackTest());
 
         # Review R2 rows: B1, B2, B3 (wall + CPU), B4, S1
         foreach string kind in (("stop", "stopNoWait", "delete")) {
@@ -922,6 +951,107 @@ nothing sub stopOwnServer(HttpServer s, Queue tid_q) {
         server.stop();
         assertFalse(server.getListeners().hasKey(string(l.id)), "listener closed after run_stop_end hook");
         delete server;
+    }
+
+    #! Row i (4): a second stop() arriving while the first is held in dbg_run_stop_end_hook (stopped=True, stopping=True)
+    #! must wait for the first stop to finish rather than returning early
+    private secondStopWaitsWhileRunStopEndHookHoldsTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build for dbgSetRunStopEndHook and dbgSetStopInProgressWaitHook");
+        }
+        ControlledHandler handler();
+        HttpServer server = makeServer(handler);
+        hash<auto> l = addTestListener(server);
+
+        Counter end_entered(1);
+        Counter end_release(1);
+        Counter wait_entered(1);
+        call_static_method("HttpServer", "dbgSetRunStopEndHook", sub (HttpServer s) {
+            if (s === server && end_entered.getCount()) {
+                end_entered.dec();
+                end_release.waitForZero(HangGuard);
+            }
+        });
+        call_static_method("HttpServer", "dbgSetStopInProgressWaitHook", sub (HttpServer s) {
+            if (s === server && wait_entered.getCount()) {
+                wait_entered.dec();
+            }
+        });
+        on_exit {
+            if (end_release.getCount()) {
+                end_release.dec();
+            }
+            call_static_method("HttpServer", "dbgSetRunStopEndHook");
+            call_static_method("HttpServer", "dbgSetStopInProgressWaitHook");
+        }
+
+        Queue first_q();
+        background sub () {
+            try {
+                server.stop();
+                first_q.push("returned");
+            } catch (hash<ExceptionInfo> ex) {
+                first_q.push(ex.err);
+            }
+        }();
+        assertEq(0, end_entered.waitForZero(HangGuard), "first stop() reached dbg_run_stop_end_hook");
+
+        Queue second_tid_q();
+        Queue second_q();
+        background sub () {
+            second_tid_q.push(gettid());
+            try {
+                server.stop();
+                second_q.push("returned");
+            } catch (hash<ExceptionInfo> ex) {
+                second_q.push(ex.err);
+            }
+        }();
+        int second_tid = second_tid_q.get(HangGuard);
+        assertEq(0, wait_entered.waitForZero(3s),
+            "second stop() entered waitForStopInProgress while first stop() is held in dbg_run_stop_end_hook");
+        assertTrue(call_function("dbg_wait_for_cancellable_wait", second_tid, 3000),
+            "second stop() is blocked waiting for the first stop() to finish");
+        assertTrue(second_q.empty(),
+            "second stop() did not return before the first stop() left dbg_run_stop_end_hook");
+
+        end_release.dec();
+        assertEq("returned", first_q.get(HangGuard), "first stop() completed cleanly");
+        assertEq("returned", second_q.get(HangGuard), "second stop() returned cleanly after first ended");
+        assertFalse(server.getListeners().hasKey(string(l.id)), "listener closed after both stops");
+        delete server;
+    }
+
+    #! Row i (5): calling stopListenerID() and stop() on another server from inside an inline async I/O callback
+    #! must run inline rather than spawning a non-callback background thread that deadlocks in flushHostCallbacks()
+    private stopAndStopListenerFromInlineCallbackTest() {
+        ControlledHandler h2();
+        HttpServer srv2 = makeServer(h2);
+        hash<auto> l2a = addTestListener(srv2);
+        hash<auto> l2b = addTestListener(srv2);
+        on_exit try { srv2.stop(); } catch () {}
+
+        Queue cb_res();
+        AbstractHttpRequestHandler inline_handler = new InlineCallbackHandler(sub () {
+            try {
+                srv2.stopListenerID(l2a.id);
+                srv2.stop();
+                cb_res.push("ok");
+            } catch (hash<ExceptionInfo> ex) {
+                cb_res.push(sprintf("%s: %s", ex.err, ex.desc));
+            }
+        });
+        Logger logger("inline-cb-stop-test", LoggerLevel::getLevelError());
+        HttpServer srv1(<HttpServerOptionInfo>{"logger": logger, "drain_timeout": DrainTimeout});
+        srv1.setDefaultHandler("inline", inline_handler);
+        hash<auto> l1 = addTestListener(srv1);
+        on_exit try { srv1.stop(); } catch () {}
+
+        HTTPClient c({"url": "http://127.0.0.1:" + l1.port, "timeout": HangGuard});
+        assertEq("inline-ok", c.get("/trigger"), "inline callback request returned 200");
+        assertEq("ok", cb_res.get(HangGuard), "stopListenerID() and stop() inside inline callback succeeded");
+        assertFalse(srv2.getListeners().hasKey(string(l2a.id)), "listener 2a closed");
+        assertFalse(srv2.getListeners().hasKey(string(l2b.id)), "listener 2b closed");
     }
 
     #! B1: server.stop() called inside listener stopc during stop(), stopNoWait(), or delete must not self-deadlock

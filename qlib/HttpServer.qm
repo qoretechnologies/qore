@@ -4033,16 +4033,20 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
             }
             return;
         }
-        *LoggerInterface lg;
-        try {
-            lg = server.logger;
-        } catch () {
-        }
         *hash<ExceptionInfo> err;
         try {
             server.runStopIntern(drain, False);
         } catch (hash<ExceptionInfo> ex) {
             err = ex;
+        }
+        # Only take a logger reference when there is an error to log, so the background thread holds no reference to
+        # server or server.logger across waiter.finish() in the normal path (e.g. server <-> logger GC cycles; qore#10345)
+        *LoggerInterface lg;
+        if (err) {
+            try {
+                lg = server.logger;
+            } catch () {
+            }
         }
         # Give up the stop thread's reference to HttpServer BEFORE waking callers so the last reference never ends
         # in the system stop thread or after stop() returns (qore#10345)
@@ -4056,6 +4060,7 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
                             get_ex_pos(err), log_get_masked_exception_summary(err));
                     } catch () {
                     }
+                    remove lg;
                 }
                 waiter.finish();
             } else if (!waiter.finish(err) && err && lg) {
@@ -4741,9 +4746,9 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         defer_thread_cancel(sub () {
             Mutex stop_m_pin = stop_m;
             AutoLock al(stop_m_pin);
-            if (stopped) {
-                return;
-            }
+            # check stopping before stopped: stopped is set near the end of teardown (td.marked_stopped), while
+            # stopping stays True until the final on_exit after restoreControllerLogger() and dbg_run_stop_end_hook;
+            # a concurrent stop() in that window must still wait for the in-progress stop to finish (qore#10345)
             if (stopping) {
                 # if the calling thread is running this stop (e.g. from a stopc notification or handler stop()),
                 # return immediately instead of waiting for itself (qore#10345)
@@ -4757,19 +4762,29 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
                 action = "wait";
                 return;
             }
+            if (stopped) {
+                return;
+            }
             stopping = True;
             # Keep the stop in the caller's thread when called inside a request of this server (including inline
             # requests where Priv::current_request is not set; so inline request stop semantics and listener_stopped
-            # thread affinity stay intact; qore#10345)
-            bool own_request = False;
-            foreach auto v in (listeners.iterator()) {
-                *HttpListener l = v;
-                if (l && l.isRequestOfListener()) {
-                    own_request = True;
-                    break;
+            # thread affinity stay intact) or inside an async I/O callback (so flushHostCallbacks() runs on the
+            # callback worker and does not deadlock with another callback worker flushing; qore#8097, #10345)
+            bool run_inline = False;
+            try {
+                run_inline = AsyncIoController::inCallback();
+            } catch () {
+            }
+            if (!run_inline) {
+                foreach auto v in (listeners.iterator()) {
+                    *HttpListener l = v;
+                    if (l && l.isRequestOfListener()) {
+                        run_inline = True;
+                        break;
+                    }
                 }
             }
-            if (own_request) {
+            if (run_inline) {
                 stop_tid = gettid();
                 callStopClaimedHook();
                 action = "inline";
@@ -4804,7 +4819,11 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
             on_exit if (waiter) {
                 waiter.removeWaiter();
             }
-            waitForStopInProgress(False, waiter, started_stop);
+            # release this thread's controller submissions while waiting for the stop thread so a stop called inside a
+            # submission does not deadlock with a callback or controller stop waiting for that submission (qore#8097, #10345)
+            HttpServerAsyncIo::HttpAsyncSocketIoController::callWithThreadSubmissionsReleased(sub () {
+                waitForStopInProgress(False, waiter, started_stop);
+            });
         } else if (action == "inline") {
             HttpServerAsyncIo::HttpAsyncSocketIoController::callWithThreadSubmissionsReleased(sub () {
                 runStopIntern(drain, False);
@@ -5259,9 +5278,16 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
                         waiter.addWaiter();
                     }
                 } else if (l) {
-                    # keep the stop in the caller's thread when the caller holds lm or runs in a request of this
-                    # listener (so HTTP/1.1 post-stop response semantics stay intact; qore#10345)
-                    if (caller_holds_lm || l.isRequestOfListener()) {
+                    # keep the stop in the caller's thread when the caller holds lm, runs in a request of this
+                    # listener (so HTTP/1.1 post-stop response semantics stay intact), or runs in an async I/O
+                    # callback (so flushHostCallbacks() runs on the callback worker and does not deadlock with
+                    # another callback worker flushing; qore#8097, #10345)
+                    bool in_cb = False;
+                    try {
+                        in_cb = AsyncIoController::inCallback();
+                    } catch () {
+                    }
+                    if (caller_holds_lm || in_cb || l.isRequestOfListener()) {
                         run_inline = True;
                     } else {
                         Priv::StopWaiter w = Priv::StopWaiter::make();
@@ -5385,9 +5411,16 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
                         waiter.addWaiter();
                     }
                 } else if (l) {
-                    # keep the stop in the caller's thread when the caller holds lm or runs in a request of this
-                    # listener (so HTTP/1.1 post-stop response semantics stay intact; qore#10345)
-                    if (caller_holds_lm || l.isRequestOfListener()) {
+                    # keep the stop in the caller's thread when the caller holds lm, runs in a request of this
+                    # listener (so HTTP/1.1 post-stop response semantics stay intact), or runs in an async I/O
+                    # callback (so flushHostCallbacks() runs on the callback worker and does not deadlock with
+                    # another callback worker flushing; qore#8097, #10345)
+                    bool in_cb = False;
+                    try {
+                        in_cb = AsyncIoController::inCallback();
+                    } catch () {
+                    }
+                    if (caller_holds_lm || in_cb || l.isRequestOfListener()) {
                         run_inline = True;
                     } else {
                         Priv::StopWaiter w = Priv::StopWaiter::make();
@@ -5441,23 +5474,25 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         queued requests (#7188), releases thread submissions (#8097), and waits outside controller callbacks (#8182).
     */
     private:internal waitForListenerStopWaiter(Priv::StopWaiter waiter) {
-        if (asyncIo) {
-            asyncIo.detachHandlerThread();
-            *int flusher_tid = waiter.waitFlusherTid();
-            *hash<ExceptionInfo> wait_err;
-            asyncIo.waitForStopInProgress(sub () {
-                try {
-                    waiter.wait(True);
-                } catch (hash<ExceptionInfo> ex) {
-                    wait_err = ex;
+        HttpServerAsyncIo::HttpAsyncSocketIoController::callWithThreadSubmissionsReleased(sub () {
+            if (asyncIo) {
+                asyncIo.detachHandlerThread();
+                *int flusher_tid = waiter.waitFlusherTid();
+                *hash<ExceptionInfo> wait_err;
+                asyncIo.waitForStopInProgress(sub () {
+                    try {
+                        waiter.wait(True);
+                    } catch (hash<ExceptionInfo> ex) {
+                        wait_err = ex;
+                    }
+                }, flusher_tid);
+                if (wait_err) {
+                    throw wait_err.err, wait_err.desc, wait_err.arg;
                 }
-            }, flusher_tid);
-            if (wait_err) {
-                throw wait_err.err, wait_err.desc, wait_err.arg;
+            } else {
+                waiter.wait(True);
             }
-        } else {
-            waiter.wait(True);
-        }
+        });
     }
 
     #! starts the shutdown process for a listener based on its listener ID; returns immediately
@@ -22753,8 +22788,11 @@ nothing sub run_listener_stop_thread(hash<auto> box) {
     } catch (hash<ExceptionInfo> ex) {
         err = ex;
     }
-    # Drop the listener reference BEFORE waking callers (qore#10345)
+    # Drop the listener (and logger when there is no error) BEFORE waking callers (qore#10345)
     remove l;
+    if (!err) {
+        remove lg;
+    }
     if (waiter) {
         # Do not pass an interruption/limit error of the stop thread itself to innocent waiters; log it instead
         if (err && Priv::is_interrupt_exception(err)) {
@@ -22764,6 +22802,7 @@ nothing sub run_listener_stop_thread(hash<auto> box) {
                         get_ex_pos(err), log_get_masked_exception_summary(err));
                 } catch () {
                 }
+                remove lg;
             }
             waiter.finish();
         } else if (!waiter.finish(err) && err && lg) {
