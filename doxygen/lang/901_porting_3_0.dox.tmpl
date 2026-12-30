@@ -2235,6 +2235,10 @@
     loggers (the logger itself or any logger below it) and accepts a parent that is already in the logger's chain,
     which it refused before.
 
+    @par OpenAPI 3.1 Lists of Types
+    @ref openapi3intro "OpenApi3" tries the listed types in order for parameter text. With integer before string,
+    \c 007 and \c abc now stay strings. With boolean before integer, \c 1 now gives the integer 1.
+
     @par References in API Documents Are Taken as Written
     The @ref openapi3intro "OpenApi3" and @ref swaggerintro "Swagger" modules replace no environment variables in the
     external references of a document; give the directory of relative references with the \c def_path option (see

@@ -149,11 +149,6 @@ class OpenApi3PathParametersTest inherits QUnit::Test {
         const NoSingleType = (
             (IntOrNull, "5"),
             (IntOrNull, ("5", "6")),
-            ({"type": ("integer", "string")}, "abc"),
-            ({"type": ("integer", "string")}, "5"),
-            ({"type": ("integer", "string")}, ("a", "b")),
-            ({"type": ("number", "string")}, "1.5"),
-            ({"type": ("boolean", "string")}, "true"),
             ({"oneOf": ({"type": "number"}, {"type": "boolean"})}, "1.5"),
             ({"anyOf": ({"type": "array", "items": {"type": "integer"}}, {"type": "null"})}, "3,4"),
             ({"anyOf": ({"type": "array", "items": {"type": "integer"}}, {"type": "null"})}, ("3", "4")),
@@ -229,39 +224,42 @@ class OpenApi3PathParametersTest inherits QUnit::Test {
             (Rgb, {"R=1, on=true": {"R": 1, "on": True}}, ("R,1", "R=x"), True),
         );
 
-        #! Location, schema, the accepted texts with their values, and the refused texts; all as before qore#10342
+        #! Parameter text is tried in declaration order. Only JSON spellings select a non-string scalar.
         const SeveralTypes = (
             ("path", {"type": ("integer", "string")},
-                {"abc": 0, "1abc": 1, "5": 5, "007": 7, "9223372036854775808": 9223372036854775807}, ()),
+                {"abc": "abc", "1abc": "1abc", "5": 5, "007": "007", "9223372036854775808": "9223372036854775808"}, ()),
             ("path", {"type": ("string", "integer")}, {"abc": "abc", "5": "5"}, ()),
-            ("path", {"type": ("number", "string")}, {"abc": 0.0, "1.5x": 1.5}, ()),
-            ("path", {"type": ("number", "null", "string")}, {"abc": 0.0}, ()),
-            ("path", {"type": ("boolean", "string")}, {"auto": False, "true": True}, ()),
-            ("path", {"type": ("boolean", "integer")}, {"1": True, "5": True, "x": False}, ()),
-            ("path", {"type": ("integer", "string"), "minimum": 1}, {"1abc": 1}, ("abc",)),
-            ("path", {"$ref": "#/components/schemas/NumberOrString"}, {"abc": 0.0}, ()),
-            ("path", {"$ref": "#/components/schemas/a~1b"}, {"abc": 0}, ()),
-            ("path", {"allOf": ({"$ref": "#/components/schemas/NumberOrString"},)}, {"abc": 0.0}, ()),
-            ("query", {"type": ("integer", "string")},
-                {"5": 5, "9223372036854775808": 9223372036854775807, "2024-01-02T03:04:05Z": 1704164645}, ("abc", "")),
+            ("path", {"type": ("number", "string")}, {"abc": "abc", "1.5x": "1.5x", "1.5": 1.5}, ()),
+            ("path", {"type": ("number", "null", "string")}, {"null": "null", "abc": "abc"}, ()),
+            ("path", {"type": ("boolean", "string")}, {"auto": "auto", "true": True}, ()),
+            ("path", {"type": ("boolean", "integer")}, {"1": 1, "5": 5, "false": False}, ("x", "null", "007")),
+            ("path", {"type": ("integer", "string"), "minimum": 1}, {"1abc": "1abc", "0": "0"}, ()),
+            ("path", {"$ref": "#/components/schemas/NumberOrString"}, {"abc": "abc"}, ()),
+            ("path", {"$ref": "#/components/schemas/a~1b"}, {"abc": "abc"}, ()),
+            ("path", {"allOf": ({"$ref": "#/components/schemas/NumberOrString"},)}, {"abc": "abc", "5": 5.0}, ()),
+            ("query", {"type": ("integer", "string")}, {"5": 5, "%2B1": "+1", "007": "007",
+                "2024-01-02T03:04:05Z": "2024-01-02T03:04:05Z"}, ()),
             ("query", {"type": ("string", "integer")}, {"abc": "abc", "5": "5"}, ()),
-            ("query", {"type": ("number", "string")}, {"abc": 0.0, "": 0.0}, ()),
-            ("query", {"type": ("boolean", "string")}, {"auto": False, "true": True}, ()),
-            ("query", {"type": ("boolean", "integer")}, {"1": True, "x": False}, ()),
-            ("query", {"$ref": "#/components/schemas/NumberOrString"}, {"abc": 0.0}, ()),
-            ("query", {"type": "array", "items": {"type": ("number", "string")}}, {"1,x": (1.0, 0.0)}, ()),
-            ("query", {"type": "array", "items": {"$ref": "#/components/schemas/NumberOrString"}}, {"x": (0.0,)}, ()),
-            ("query", {"type": ("array", "string"), "items": {"type": "boolean"}}, {"true,x": (True, False)}, ()),
-            ("header", {"type": ("integer", "string")}, {}, ("abc", "5")),
+            ("query", {"type": ("number", "string")}, {"abc": "abc", "1e2": 100.0}, ()),
+            ("query", {"type": ("boolean", "string")}, {"auto": "auto", "true": True}, ()),
+            ("query", {"type": ("boolean", "integer")}, {"1": 1, "false": False}, ("x", "null", "1.5")),
+            ("query", {"$ref": "#/components/schemas/NumberOrString"}, {"abc": "abc"}, ()),
+            ("query", {"type": "array", "items": {"type": ("number", "string")}}, {"1,x": (1.0, "x")}, ()),
+            ("query", {"type": "array", "items": {"$ref": "#/components/schemas/NumberOrString"}}, {"x": ("x",)}, ()),
+            ("query", {"type": ("array", "string"), "items": {"type": "boolean"}}, {"true,x": "true,x"}, ()),
+            ("header", {"type": ("integer", "string")}, {"abc": "abc", "5": 5}, ()),
             ("header", {"type": ("string", "integer")}, {"abc": "abc", "5": "5"}, ()),
-            ("header", {"type": ("number", "string")}, {}, ("abc",)),
-            ("header", {"type": ("boolean", "string")}, {}, ("auto",)),
-            ("header", {"type": ("boolean", "integer")}, {}, ("1",)),
-            ("cookie", {"type": ("integer", "string")}, {"5": 5}, ("abc",)),
+            ("header", {"type": ("number", "string")}, {"abc": "abc", "1.5": 1.5}, ()),
+            ("header", {"type": ("boolean", "string")}, {"auto": "auto", "true": True}, ()),
+            ("header", {"type": ("boolean", "integer")}, {"1": 1}, ("yes",)),
+            ("cookie", {"type": ("integer", "string")}, {"5": 5, "abc": "abc"}, ()),
             ("cookie", {"type": ("string", "integer")}, {"5": "5"}, ()),
-            ("cookie", {"type": ("number", "string")}, {"1.5": 1.5}, ("abc",)),
-            ("cookie", {"type": ("boolean", "string")}, {"true": True}, ("auto",)),
-            ("cookie", {"type": ("boolean", "integer")}, {"1": True}, ("5",)),
+            ("cookie", {"type": ("number", "string")}, {"1.5": 1.5, "abc": "abc"}, ()),
+            ("cookie", {"type": ("boolean", "string")}, {"true": True, "auto": "auto"}, ()),
+            ("cookie", {"type": ("boolean", "integer")}, {"1": 1, "5": 5}, ("yes",)),
+            ("query", {"type": ("integer", "string"), "enum": ("5", 6)}, {"5": "5", "6": 6}, ("7", "bad")),
+            ("query", {"type": ("string", "integer"), "pattern": "^a"}, {"5": 5, "abc": "abc"}, ("bad",)),
+            ("query", {"type": ("boolean", "null", "integer")}, {"0": 0}, ("null", "01", "True")),
         );
     }
 
@@ -273,6 +271,7 @@ class OpenApi3PathParametersTest inherits QUnit::Test {
         addTestCase("styles, arrays and objects", \styleTest());
         addTestCase("path parameters with content", \contentTest());
         addTestCase("OpenAPI 3.1 types", \nullableTest());
+        addTestCase("native values of listed types", \listedBodyTest());
         addTestCase("lists of several types", \severalTypesTest());
         addTestCase("header parameters", \headerTest());
         addTestCase("header fields in several lines", \headerLinesTest());
@@ -401,7 +400,37 @@ class OpenApi3PathParametersTest inherits QUnit::Test {
             "nullable number");
     }
 
-    #! A text for a list of several types is converted to the first one without a check, as before (qore#10388)
+    #! Check native JSON values and the type published for the field
+    listedBodyTest() {
+        foreach auto types in (("string", "integer"), ("integer", "string")) {
+            OpenApi3Schema doc = getSchema("query", {"schema": {"type": types, "minimum": 2, "pattern": "^a"}}, "3.1.0");
+            auto obj = doc.paths.match("/a", "get").getOperation("get", "/a").parameters.v.schema;
+            foreach auto input in (5, "abc") {
+                auto value = input;
+                obj.check(False, True, "/a", "post", "v", \value);
+                assertEq(input, value);
+                assertEq(input, obj.getDataType().acceptsValue(input));
+            }
+            foreach auto input in (1, "bad", False) {
+                auto value = input;
+                assertEq(Refused, getError(sub () { obj.check(False, True, "/a", "post", "v", \value); }));
+            }
+        }
+        auto mixed = getSchema("query", {"schema": {"type": ("object", "string", "null"),
+            "properties": {"x": {"type": "integer"}}, "required": ("x",)}}, "3.1.0");
+        auto schema = mixed.paths.match("/a", "get").getOperation("get", "/a").parameters.v.schema;
+        foreach auto input in ({"x": 1}, "word", NOTHING) {
+            auto value = input;
+            schema.check(False, True, "/a", "post", "v", \value);
+            assertEq(input, value);
+        }
+        foreach auto input in ({"x": "wrong"}, {}, 1) {
+            auto value = input;
+            assertEq(Refused, getError(sub () { schema.check(False, True, "/a", "post", "v", \value); }));
+        }
+    }
+
+    #! Check all four locations and schema copies
     severalTypesTest() {
         foreach list<auto> row in (SeveralTypes) {
             hash<auto> declaration = {"schema": row[1]};
@@ -425,11 +454,11 @@ class OpenApi3PathParametersTest inherits QUnit::Test {
             }
         }
 
-        # the rule is kept by a schema restored from serialized data and by a copy of a parameter; its flags are private
+        # the rule is kept by a schema restored from serialized data and by a copy of a parameter
         hash<auto> number = {"type": ("number", "string")};
         foreach hash<auto> i in ({
-            "severalTypes": (number, {"abc": 0.0, "5": 5.0}),
-            "severalItemTypes": ({"type": "array", "items": number}, {"5,x": (5.0, 0.0)}),
+            "severalTypes": (number, {"abc": "abc", "5": 5.0}),
+            "severalItemTypes": ({"type": "array", "items": number}, {"5,x": (5.0, "x")}),
         }.pairIterator()) {
             OpenApi3Schema original = getSchema("query", {"schema": i.value[0]}, "3.1.0");
             check(cast<OpenApi3Schema>(Serializable::deserialize(original.serialize())), "/a?v=", i.value[1], (),
@@ -440,7 +469,6 @@ class OpenApi3PathParametersTest inherits QUnit::Test {
                 auto value = text;
                 obj.check(False, True, "/a", "get", "v", \value);
                 assertEq(i.value[1]{text}, value, i.key);
-                assertThrows("PRIVATE-MEMBER", auto sub () { return obj{i.key}; }, NOTHING, i.key);
             }
         }
 
@@ -453,7 +481,7 @@ class OpenApi3PathParametersTest inherits QUnit::Test {
                 "responses": {"200": {"description": "ok"}},
             }}},
         }, {"try_import": string sub (string name) { return "{\"Id\": {\"type\": [\"integer\", \"string\"]}}"; }});
-        check(schema, "/a/", {"abc": 0, "5": 5}, (), "external reference");
+        check(schema, "/a/", {"abc": "abc", "5": 5}, (), "external reference");
     }
 
     #! Header parameters are converted like path parameters and found without regard to the case of their names
@@ -506,9 +534,8 @@ class OpenApi3PathParametersTest inherits QUnit::Test {
             ({"schema": {"type": "boolean"}}, ("true", "true"), Refused),
             ({"schema": {"type": ("string", "null")}}, ("a", "b"), "a, b"),
             ({"schema": {"type": ("string", "integer")}}, ("a", "b"), "a, b"),
-            # the first type decides, as for the text of one line
-            ({"schema": {"type": ("integer", "string")}}, ("a", "b"), Refused),
-            ({"schema": {"type": ("integer", "string")}}, ("a",), Refused),
+            ({"schema": {"type": ("integer", "string")}}, ("a", "b"), "a, b"),
+            ({"schema": {"type": ("integer", "string")}}, ("a",), "a"),
             ({"schema": {"anyOf": ({"type": "string"}, {"type": "null"})}}, ("a", "b"), "a, b"),
             # a schema that accepts a list gets the lines
             ({"schema": {"type": ("array", "string"), "items": {"type": "string"}}}, ("a", "b"), ("a", "b")),
