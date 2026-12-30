@@ -113,9 +113,11 @@ auto sub f_foldl_nopos_iter(NoPosIt it) { auto r = foldl $1 + $2, it; return r; 
 auto sub f_hmap_nopos_iter(NoPosIt it) { auto r = map {$1.toString(): $1}, it; return r.size(); }
 auto sub f_chain_nopos_iter(NoPosIt it) { auto r = map $1 * 2, (select it, $1 > 0); return r.size(); }
 # nested loops over iterators and lists (qore#10249)
-auto sub f_nested_outer_iter(NoPosIt it) { auto r = map (map $1 + 1, NoPosIt::of3()).size(), it; return r.size(); }
+auto sub f_nested_outer_iter(NoPosIt it) { auto r = map (map $1 + 1, new It(2)).size(), it; return r.size(); }
 auto sub f_nested_inner_iter(NoPosIt it) { auto r = map (foldl $1 + $2, it), NoPosIt::of2(); return r.size(); }
-auto sub f_nested_list_iter(list<int> l) { auto r = map (foldl $1 + $2, NoPosIt::of3()), l; return r.size(); }
+auto sub f_nested_list_iter(list<int> l) { auto r = map (foldl $1 + $2, NoPosIt::of2()), l; return r.size(); }
+# more than 1000 calls before the 99th element
+auto sub f_nested_calls(NoPosIt it) { auto r = map (map $1 + 1, NoPosIt::of3()).size(), it; return r.size(); }
 # body that never calls anything (qore#10249)
 auto sub f_nocall_map_list(list<int> l) { auto r = map ($1 * 3 + 1), l; return r.size(); }
 auto sub f_nocall_map_iter(NoPosIt it) { auto r = map ($1 * 3 + 1), it; return r.size(); }

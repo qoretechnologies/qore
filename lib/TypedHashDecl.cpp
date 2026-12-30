@@ -1777,6 +1777,20 @@ int typed_hash_decl_private::initHashIntern(QoreHashNode* h, const QoreHashNode*
     return initHashIntern(h, init, nullptr, xsink);
 }
 
+QORE_INTERN_ALWAYS_INLINE int typed_hash_decl_private::checkInitCall(ExceptionSink* xsink) const {
+    if (!xsink) {
+        return 0;
+    }
+    if (hasCodeInit()) {
+        return check_user_call(xsink);
+    }
+#ifdef QORE_MANAGE_STACK
+    return check_stack(xsink);
+#else
+    return 0;
+#endif
+}
+
 int typed_hash_decl_private::initHashIntern(QoreHashNode* h, const QoreHashNode* init,
         const QoreHashNode* overrides, ExceptionSink* xsink) const {
     return initHashInternImpl<false>(h, init, overrides, xsink, {});
@@ -1790,11 +1804,9 @@ int typed_hash_decl_private::initHashIntern(QoreHashNode* h, const QoreHashNode*
 template <bool Lexical>
 QORE_INTERN_ALWAYS_INLINE int typed_hash_decl_private::initHashInternImpl(QoreHashNode* h, const QoreHashNode* init,
         const QoreHashNode* overrides, ExceptionSink* xsink, LexicalSemanticPolicy policy) const {
-#ifdef QORE_MANAGE_STACK
-    if (xsink && check_stack(xsink)) {
+    if (checkInitCall(xsink)) {
         return -1;
     }
-#endif
 
     // Initialize parent members first
     if (parentHashDecl) {
@@ -1978,11 +1990,9 @@ QORE_INTERN_ALWAYS_INLINE int typed_hash_decl_private::initMembersImpl(QoreHashN
 
 int typed_hash_decl_private::initHashInternInPlace(QoreHashNode* h, ExceptionSink* xsink,
         bool values_prechecked) const {
-#ifdef QORE_MANAGE_STACK
-    if (xsink && check_stack(xsink)) {
+    if (checkInitCall(xsink)) {
         return -1;
     }
-#endif
 
     if (parentHashDecl
             && get(*parentHashDecl)->initHashInternInPlace(

@@ -4,7 +4,7 @@
 
   Qore Programming Language
 
-  Copyright (C) 2003 - 2024 Qore Technologies, s.r.o.
+  Copyright (C) 2003 - 2026 Qore Technologies, s.r.o.
 
   Permission is hereby granted, free of charge, to any person obtaining a
   copy of this software and associated documentation files (the "Software"),
@@ -65,6 +65,10 @@ public:
     }
 
     DLLLOCAL QoreValue eval(ExceptionSink* xsink) const {
+        // a call of user code: an expression can evaluate itself more than once without any other call
+        if (check_user_call(xsink)) {
+            return QoreValue();
+        }
         ValueHolder rv(xsink);
         {
             // the expression's code answers the requests of information of the host as a caller restricted from

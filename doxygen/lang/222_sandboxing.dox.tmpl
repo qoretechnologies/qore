@@ -6104,6 +6104,54 @@ try {
 
     Changing the limit affects calls that start afterwards.
 
+    @par Cleanup Code After an Exceeded Limit
+    @parblock
+    Each call of a function, method or closure in the sandbox is a check point for its limits and for
+    @ref Qore::SandboxManager::requestInterrupt() "requestInterrupt()"; creating an object or a hash whose member
+    initializers are code, evaluating a stored expression, and parsing code in a @ref Qore::Program "Program" and
+    running it, count as calls.
+    The first loop or wait after the limit raises the exception, and so does the next check between the elements of
+    @ref map "map", @ref select "select", a fold or a sort in sandboxed code; calls raise it once 1000 of them have
+    been made, or after one second, so that code that releases a lock in a function of its own does so.
+    Cleanup code (@ref on_exit "on_exit", @ref on_error "on_error" and \c catch blocks) still runs once after the
+    exception is raised, and can make up to 1000 such calls within one second, in total for the call into the
+    sandbox; after that each further call raises the exception again.  So sandboxed code makes at most 2000 calls in
+    two seconds after a limit: 1000 calls in one second before the exception, and as many after it.  When the second
+    budget that a sandbox with uncontrolled APIs has for its cleanup is used up as well (see
+    @ref sandbox_program_deletion_limit), its cleanups have as many calls again: once for all of them together, not for
+    each destructor or exit block, and a loop or a wait in such a call raises the exception at once.
+    After an exceeded time limit of the sandbox, the call of a destructor of an existing object of the sandbox is not
+    counted, only the calls that the destructor makes are, so that no destructor is skipped. It can be counted like
+    each other call if a memory limit is exceeded or an interrupt is requested as well, in a trusted build, if the
+    only time limit is a CPU time limit for each period, and for an object that another sandbox created. After an
+    exceeded memory limit, code that frees enough memory goes on normally, and has as many calls again if it exceeds
+    the limit another time; it can make no calls while it uses more than 1/8 of the limit, and more than 1 MiB, above
+    the limit.
+    After @ref Qore::SandboxManager::requestInterrupt() "requestInterrupt()", each thread that was running code of the
+    sandbox can make as many; a thread that is started afterwards can make none.  Only the first exception for
+    a limit or an interrupt has a call stack; the exceptions that follow it have none.  Calls of builtin functions and
+    methods, such as @ref Qore::Thread::Mutex::unlock() "Mutex::unlock()", are not counted.
+
+    Code of the host has calls of its own, so that sandboxed code cannot keep it from releasing its locks or ending
+    its transactions.  Code of the host is all code that runs in a @ref Qore::Program "Program" that is not
+    sandboxed: the methods and closures of the application that sandboxed code calls or that call sandboxed code
+    back, and the @ref qore_modules "user modules" that it uses, but not a module that sandboxed code loads by a
+    path of its own.  A call from sandboxed code into code of the host counts as one of the 1000 calls; the code of
+    the host can then make 1000 calls of its own, and any number more until one second after the limit was found,
+    before a call raises the exception, and 1000 more in its @c catch blocks, and in its exit blocks and destructors
+    after the time of @ref sandbox_limit_cleanup.  So a function or method of the host that
+    sandboxed code calls can go on for a bounded time after the limit.  Loops and waits in it raise the exception at
+    once, as in sandboxed code, but for those of its exit blocks and destructors: these go on for a time of their own,
+    in which their calls are not counted (see @ref sandbox_limit_cleanup).  Cleanup code of the host must not leave its
+    work to another thread: a task or a thread that it starts for sandboxed code after an interrupt does not run.  The
+    task cancel callback and the task error callback that code of the host sets for a thread pool have calls of their
+    own for each task (see
+    @ref Qore::Thread::ThreadPool::setTaskCancelCallback() "ThreadPool::setTaskCancelCallback()"); a cancel callback
+    that is submitted with a task has none.  Cleanup code of the host that needs more calls than that, for example
+    because sandboxed code decides how much there is to release, runs completely in
+    @ref Qore::defer_thread_cancel() "defer_thread_cancel()".
+    @endparblock
+
     @note
     - Native code that does not reach a check point, such as a long regular expression match, a password hash
       derivation (see @ref password_hash_limits), or a blocking call into a library that is not interruptible, is
@@ -6186,9 +6234,12 @@ try {
     hierarchy has a destructor and at least one class governed by that sandbox (via construction, \c copy(), or
     deserialization), starting new threads from code governed by that sandbox, and host-to-sandbox calls all fail with
     \c SANDBOX-TIMEOUT.  Host classes starting threads for their own work continue normally.  \c SANDBOX-TIMEOUT is
-    reported once per expired budget.  Host objects do not start
-    such a scope, and ordinary calls made from host destructors into a sandbox (including host objects held as members
-    of a governed object) and independent sandbox objects held by a host object or container each keep their own limits.
+    reported once per expired budget.  The calls of user code that are left after a limit (see
+    @ref sandbox_resource_limits) are counted for each of the two budgets: the second budget gives the code that used up
+    the first one no new calls, and the code that runs in it has calls of its own once it is used up as well.  Host
+    objects do not start such a scope, and ordinary calls made from host destructors into a sandbox (including host
+    objects held as members of a governed object) and independent sandbox objects held by a host object or container
+    each keep their own limits.
 
     @subsection sandbox_cpu_limit CPU Time Limit
 
@@ -6290,10 +6341,14 @@ foreach hash<SandboxCallCpuInfo> call in (sm.getCallCPUTimes()) {
       runs, and a derivation whose memory does not fit is refused (see @ref password_hash_limits).  The working memory
       of decompression is charged as well.
 
-    When the memory in use exceeds the limit, the thread that exceeded it raises a \c SANDBOX-MEMORY-LIMIT exception
-    (with <tt>arg = {"memory_limit": </tt><em>bytes</em><tt>}</tt>) at its next
+    When the memory in use exceeds the limit, the thread that exceeded it and the other threads that are running calls
+    in the sandbox raise a \c SANDBOX-MEMORY-LIMIT exception (with
+    <tt>arg = {"memory_limit": </tt><em>bytes</em><tt>}</tt>), each at its next
     @ref sandbox_interrupt_check_points "check point", and again at every check point until the memory in use is below
-    the limit.  Unlike a timeout, it can therefore be handled: code that catches the exception and frees memory (or
+    the limit.  This includes a thread of the host that waits for an object that belongs to the sandbox, such as a
+    @ref Qore::Thread::Counter "Counter" that sandboxed code created; to wait for the end of sandboxed threads, give
+    them an object of the host.  A call that starts while the limit is exceeded raises the exception when it allocates
+    memory.  Unlike a timeout, it can therefore be handled: code that catches the exception and frees memory (or
     lets the data that the failed operation created go) can go on.  An allocation itself never fails because of the
     limit; operations that know a large size in advance, such as @ref Qore::strmul() "strmul()" and
     @ref Qore::range() "range()", check it first and raise the exception instead of allocating.  Decompression, such
@@ -6333,8 +6388,12 @@ sm.setMemoryLimit(10 * 1024 * 1024);  # 10MB
       operation cancels it at the end of the 5 seconds instead of at once.
     - The memory is counted from what the call uses at the first cleanup after the limit, until the call is below its
       limit again.  A call with a memory limit and no time limit has no limit for the time of its cleanups.
-    - Only the code of the cleanup itself has this time.  Sandboxed code that it calls, and the exit blocks and
-      destructors of sandboxed code, end at their next check point.
+    - The loops, the waits and the calls of a cleanup go on in this time, any number of them.  After it, a loop or a
+      wait raises the exception, and the calls are counted as for any other code of the host (see
+      @ref sandbox_resource_limits).  A \c catch block is not a cleanup here: its calls are counted from the start.
+    - Only the code of the cleanup itself has this time.  Sandboxed code that it calls has the calls that it has
+      outside of a cleanup; its loops and waits, and those in the exit blocks and destructors of sandboxed code, raise
+      the exception at once.
     - The 5 seconds are not for the code that the sandbox of the limit itself governs, also if the sandbox trusts it
       (@ref Qore::SandboxManager::setUncontrolledApiPolicy() "setUncontrolledApiPolicy(True)"): its cleanups have the
       second budget that @ref sandbox_program_deletion_limit describes, with everything that they call.  A destructor
@@ -6513,6 +6572,8 @@ sm.clearInterrupt();
 
     The interrupt mechanism is checked at:
     - <b>Loop boundaries</b>: while, for, foreach, do-while (checked before each iteration)
+    - <b>Calls</b>: each call of a function, method or closure that is not builtin (after the interrupt was raised,
+      cleanup code can still make a limited number of calls; see @ref sandbox_resource_limits)
     - <b>Operators over lists and iterators</b>: @ref map "map", @ref select "select", @ref foldl "foldl" and
       @ref foldr "foldr" (checked every 100 elements), and @ref Qore::sort() "sort()" and the other sort functions
       (checked every 100 comparisons), in the sandboxed code itself; see below
@@ -6561,6 +6622,8 @@ sm.clearInterrupt();
       Program, the calls of the others go on, and the inner Program can be called again at once.
     - It is requested until @ref Qore::SandboxManager::clearInterrupt() "SandboxManager::clearInterrupt()" is called
       for the same sandbox: code that catches the exception gets it again at its next check point.
+    - Cleanup code of the inner Program can make as many calls as after an interrupt of its own sandbox (see
+      @ref sandbox_resource_limits), also when both sandboxes are interrupted.
     - Threads, @ref Qore::Thread::ThreadPool "ThreadPool" tasks, timers and asynchronous operations that the inner code
       starts are ended with the sandboxes in which they were started, also when the call that started them has returned.
     - Work that is run with @ref Qore::with_call_context() "with_call_context()" is ended with the sandboxes of the

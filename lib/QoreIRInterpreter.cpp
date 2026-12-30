@@ -15056,11 +15056,15 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
         const std::vector<QoreValue>* closure, const std::unordered_set<const LocalVar*>* pre_instantiated_set,
         const LocalVar* excluded_selfid, const StatementBlock* statements, QoreProgram* pgm,
         const IRDirectParams* direct_params, std::vector<QoreValue>* parent_slot_cache, bool handler_frame) {
+    // an exit handler run out of line is no call: it runs also when no more calls can be made (check_user_call())
 #ifdef QORE_MANAGE_STACK
-    if (check_stack(xsink)) {
+    const bool refused = handler_frame ? check_stack(xsink) : check_user_call(xsink);
+#else
+    const bool refused = !handler_frame && check_user_call(xsink);
+#endif
+    if (refused) {
         return false;
     }
-#endif
     // Grab a pooled call frame from the thread-local pool.  After warm-up, this
     // reuses an existing frame (clear+resize only, no heap allocation) — critical
     // for recursive functions like fibonacci where millions of calls would otherwise

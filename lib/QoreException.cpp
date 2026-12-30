@@ -263,7 +263,7 @@ void QoreExceptionBase::init(const char* n_err) {
 #endif
         callStack = new QoreListNode(autoTypeInfo);
         // populate call stack, with the Programs that decide which code sees the location of each entry (qore#9255)
-        const QoreStackLocation* w = get_runtime_stack_location();
+        const QoreStackLocation* w = qore_exceptions_without_call_stack() ? nullptr : get_runtime_stack_location();
         const QoreStackLocation* last = qore_exit_block_call_stack_end();
         while (w) {
             frame_pids.push_back(qore_get_call_stack_frame_pids(w));

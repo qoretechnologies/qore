@@ -66094,6 +66094,13 @@ static QoreValue f_dbg_sandbox_fail_next_budgets(const QoreListNode* params, Run
     return QoreValue();
 }
 
+//! makes the next lookups of the sandboxes that govern a call after an interrupt fail (see check_user_call_limits())
+static QoreValue f_dbg_sandbox_fail_next_lookups(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    qore_sandbox_dbg_fail_next_lookups(static_cast<int>(get_param_value(params, 0).getAsBigInt()));
+    return QoreValue();
+}
+
 //! Returns the number of bytes from the start of the thread's stack to the stack limit in force, or 0 without a limit
 /** An exit block that gets stack beyond the limit has that limit while it runs (see
     design/native-block-exit-handlers.md)
@@ -69263,6 +69270,9 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_set_ascii_prefix_cache", f_dbg_set_ascii_prefix_cache, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         boolTypeInfo, 1, boolTypeInfo, QORE_PARAM_NO_ARG, "enable");
     qns.addBuiltinVariant("dbg_sandbox_fail_next_budgets", f_dbg_sandbox_fail_next_budgets,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
+        bigIntTypeInfo, QORE_PARAM_NO_ARG, "count");
+    qns.addBuiltinVariant("dbg_sandbox_fail_next_lookups", f_dbg_sandbox_fail_next_lookups,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "count");
     qns.addBuiltinVariant("dbg_stack_limit", f_dbg_stack_limit, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);

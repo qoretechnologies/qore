@@ -162,6 +162,7 @@ public:
             return QoreValue();
         }
         SandboxScope sandbox_scope(sandbox_context);
+        pch.noteSandboxApplied();
         // the task's code has the caller of the code that submitted it as its caller (qore#6852)
         QoreCallerProgramScope caller_scope(&caller);
         // a task that the cleanup counts cannot start another one after its deadline (qore#7027)
@@ -187,33 +188,43 @@ public:
 
     //! Runs the cancel callbacks of a task that its pool cancels: the task's own, then the pool's
     /** Both run with the context of the task's submission (its sandbox scope, run-time parse options and caller
-        Program), as the task's own code would have.  The pool's callback gets the task's callable as its only
-        argument and runs with a sink of its own, so that it runs also when the task's own callback raises an
-        exception; its exceptions are then added to \a xsink.  Its second argument is the task's cancel data.
+        Program), as the task's own code would have.  The pool's callback gets the task's callable and its cancel data
+        as its arguments and runs with a sink of its own, so that it runs also when the task's own callback raises an
+        exception; its exceptions are then added to \a xsink.
 
         @param pool_cb the pool's callback for every canceled task (ThreadPool::setTaskCancelCallback()), or nullptr
+        @param host_cb true if the pool's callback is one of the host (see CallbackScope)
         @param xsink the sink for the exceptions of both callbacks
     */
-    DLLLOCAL void cancel(const ResolvedCallReferenceNode* pool_cb, ExceptionSink* xsink) {
+    DLLLOCAL void cancel(const ResolvedCallReferenceNode* pool_cb, bool host_cb, ExceptionSink* xsink) {
         if (!cancelCode && !pool_cb) {
             return;
         }
         QoreModuleCleanupDelegateHelper delegate(sandbox_context.module_cleanup_delegate);
         QoreChainOriginScope origin_scope(sandbox_context.chain_origin);
         QoreThreadRuntimeParseOptionsHelper po_helper(&runtime_po);
-        SandboxScope sandbox_scope(sandbox_context);
-        QoreCallerProgramScope caller_scope(&caller);
         if (cancelCode) {
-            cancelCode->invoke(0, xsink).discard(xsink);
+            ExceptionSink task_xsink;
+            {
+                // the submitter chose this callback, so it pays for the call as for the call of the task's code
+                CallbackScope scope(*this, *cancelCode, false, &task_xsink);
+                if (scope) {
+                    cancelCode->invoke(0, &task_xsink).discard(&task_xsink);
+                }
+            }
+            xsink->assimilate(task_xsink);
         }
         if (pool_cb) {
             ExceptionSink pool_xsink;
             {
-                // the argument list is released in the submitter's context, before the scopes above end
-                ReferenceHolder<QoreListNode> args(new QoreListNode(autoTypeInfo), &pool_xsink);
-                args->push(code->refRefSelf(), &pool_xsink);
-                args->push(cancel_data.refSelf(), &pool_xsink);
-                pool_cb->invoke(*args, &pool_xsink).discard(&pool_xsink);
+                CallbackScope scope(*this, *pool_cb, host_cb, &pool_xsink);
+                if (scope) {
+                    // the argument list is released in the submitter's context, before the scope ends
+                    ReferenceHolder<QoreListNode> args(new QoreListNode(autoTypeInfo), &pool_xsink);
+                    args->push(code->refRefSelf(), &pool_xsink);
+                    args->push(cancel_data.refSelf(), &pool_xsink);
+                    pool_cb->invoke(*args, &pool_xsink).discard(&pool_xsink);
+                }
             }
             xsink->assimilate(pool_xsink);
         }
@@ -224,13 +235,15 @@ public:
         released; the callback runs with the context of the task's submission, as cancel() does, and gets the task's
         callable, its cancel data and the exception's information (an ExceptionInfo hash).  It runs with a sink of its
         own: if it returns a value that is true as a boolean and raises no exception, the task's exception is handled
-        and removed from \a xsink, with any further exceptions of the task; otherwise it stays there, and the callback's exceptions are added after it, so that
-        the worker reports them all as the unhandled exceptions of the task.
+        and removed from \a xsink, with any further exceptions of the task; otherwise it stays there, and the
+        callback's exceptions are added after it, so that the worker reports them all as the unhandled exceptions of
+        the task.
 
         @param pool_cb the pool's task error callback
+        @param host_cb true if the pool's callback is one of the host (see CallbackScope)
         @param xsink the sink with the task's exception (its first exception is the one given to the callback)
     */
-    DLLLOCAL void error(const ResolvedCallReferenceNode* pool_cb, ExceptionSink* xsink);
+    DLLLOCAL void error(const ResolvedCallReferenceNode* pool_cb, bool host_cb, ExceptionSink* xsink);
 
     //! Appends the Qore values held by the task to \a rv for the sandbox trusted-value check; returns false if the
     //! task carries a sandbox context (fails closed)
@@ -293,6 +306,53 @@ protected:
 
     private:
         std::optional<QoreSandboxContextHelper> helper;
+    };
+
+    //! The context of a callback for the task: the Program of the callback, and then what the submitter's context has
+    /** The Program is entered before the submitter's sandbox is applied, as for the task's code (see run()): its
+        thread entry handler and its thread initialization do not run in that sandbox, the callback does.
+
+        A callback of the pool that code of the host set is cleanup of the host, not a call that the submitter's code
+        makes.  If it is code of the host, it has calls of its own after a limit or an interrupt of the sandbox, as the
+        abort() and onComplete() methods of an asynchronous operation have (see ThreadData::takeHostRestCall()).  The
+        submitter's code pays for a callback that sandboxed code can choose: one given with the task, or one of the
+        pool that sandboxed code set, or that was set by code of which this can't be told.  A callback that is
+        sandboxed code has what is left for its sandbox.
+    */
+    class CallbackScope {
+    public:
+        //! Enters the context
+        /** @param task the task
+            @param cb the callback
+            @param own_calls true for a callback of the pool that code of the host set
+            @param xsink an empty sink, for the exceptions of entering the Program (the callback must not be called
+            then) and of leaving it; it must outlive this object
+        */
+        DLLLOCAL CallbackScope(const ThreadTask& task, const ResolvedCallReferenceNode& cb, bool own_calls,
+                ExceptionSink* xsink) {
+            assert(!*xsink);
+            // a callback that is builtin code has no Program
+            pch.set(xsink, cb.getProgram(), true);
+            if (*xsink) {
+                return;
+            }
+            sandbox_scope.emplace(task.sandbox_context);
+            if (!own_calls) {
+                pch.noteSandboxApplied();
+            }
+            caller_scope.emplace(&task.caller);
+        }
+
+        //! Returns true if the callback can be called
+        DLLLOCAL explicit operator bool() const {
+            return caller_scope.has_value();
+        }
+
+    private:
+        // left in the reverse order
+        ProgramThreadCountContextHelper pch;
+        std::optional<SandboxScope> sandbox_scope;
+        std::optional<QoreCallerProgramScope> caller_scope;
     };
 };
 
@@ -513,6 +573,8 @@ protected:
         releases it after the cancellations, and it cannot be set once the pool has stopped
     */
     ResolvedCallReferenceNode* task_cancel_cb = nullptr;
+    //! True if code of the host set \a task_cancel_cb (see setTaskCallback()); as \a task_cancel_cb with \a m held
+    bool task_cancel_cb_host = false;
 
     //! The callback called for every task that raises an exception (setTaskErrorCallback()), or nullptr (qore#8116)
     /** Read and written with \a m held, like \a task_cancel_cb: a worker takes a reference of its own to call it
@@ -520,6 +582,8 @@ protected:
         worker has ended, and releases it with \a task_cancel_cb; it cannot be set once the pool is stopping
     */
     ResolvedCallReferenceNode* task_error_cb = nullptr;
+    //! True if code of the host set \a task_error_cb; as \a task_cancel_cb_host
+    bool task_error_cb_host = false;
 
     //! The process that created the pool (see inForkedChild())
     const unsigned fork_generation = qore_fork_get_generation();
@@ -659,8 +723,11 @@ protected:
     }
 
     //! Sets \a slot, a task callback of the pool, to \a cb; see setTaskCancelCallback() and setTaskErrorCallback()
-    DLLLOCAL int setTaskCallback(ResolvedCallReferenceNode*& slot, const char* meth, ResolvedCallReferenceNode* cb,
-            qore_program_id_t caller_pgm_id, ExceptionSink* xsink) {
+    /** \a slot_host is set to \a caller_host: the code that sets the callback chooses it.  The pool's creation does not
+        tell: a Program can get its sandbox afterwards
+    */
+    DLLLOCAL int setTaskCallback(ResolvedCallReferenceNode*& slot, bool& slot_host, const char* meth,
+            ResolvedCallReferenceNode* cb, qore_program_id_t caller_pgm_id, bool caller_host, ExceptionSink* xsink) {
         // the new callback, until the pool takes it, then the one that it replaces; released without the lock, as its
         // release can run destructors
         ReferenceHolder<ResolvedCallReferenceNode> holder(cb, xsink);
@@ -681,6 +748,7 @@ protected:
             }
             old = slot;
             slot = holder.release();
+            slot_host = caller_host;
         }
         holder = old;
         return 0;
@@ -1308,22 +1376,25 @@ public:
     //! Sets the callback called for every task that the pool cancels, replacing any; see QC_ThreadPool.qpp
     /** @param cb the callback, whose reference the pool takes over (also on error), or nullptr to clear it
         @param caller_pgm_id the ID of the Program of the calling code, which must be the one that created the pool
+        @param caller_host true if the code that made the call is known and not sandboxed
         @param xsink for the exception raised and for the release of the callback that was replaced
 
         @return 0 for OK, -1 if the caller is not the Program that created the pool or if the pool is stopping (an
         exception is raised)
     */
     DLLLOCAL int setTaskCancelCallback(ResolvedCallReferenceNode* cb, qore_program_id_t caller_pgm_id,
-            ExceptionSink* xsink) {
-        return setTaskCallback(task_cancel_cb, "setTaskCancelCallback", cb, caller_pgm_id, xsink);
+            bool caller_host, ExceptionSink* xsink) {
+        return setTaskCallback(task_cancel_cb, task_cancel_cb_host, "setTaskCancelCallback", cb, caller_pgm_id,
+            caller_host, xsink);
     }
 
     //! Sets the callback called for every task that raises an exception, replacing any; see QC_ThreadPool.qpp
     /** As setTaskCancelCallback() (qore#8116)
     */
     DLLLOCAL int setTaskErrorCallback(ResolvedCallReferenceNode* cb, qore_program_id_t caller_pgm_id,
-            ExceptionSink* xsink) {
-        return setTaskCallback(task_error_cb, "setTaskErrorCallback", cb, caller_pgm_id, xsink);
+            bool caller_host, ExceptionSink* xsink) {
+        return setTaskCallback(task_error_cb, task_error_cb_host, "setTaskErrorCallback", cb, caller_pgm_id,
+            caller_host, xsink);
     }
 
     //! Calls the task error callback, if any, for a task that the calling worker ran and that left an exception or a

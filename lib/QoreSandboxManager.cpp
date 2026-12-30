@@ -3189,6 +3189,39 @@ int qore_sandbox_manager_check_change(const QoreSandboxManager* sm, const char* 
     return -1;
 }
 
+//! guards the rests of every manager; a leaf lock that is taken when an interrupt is requested or cleared, and by each
+//! call of the code of a sandbox that is interrupted
+static QoreNeverDestroyed<std::mutex> qore_interrupt_rest_lock_storage;
+static std::mutex& qore_interrupt_rest_lock = qore_interrupt_rest_lock_storage.value;
+
+//! holds the lock of the rests across fork()
+static QoreNeverDestroyed<QoreForkStdMutex> interrupt_rest_fork_handler(qore_interrupt_rest_lock, QFLR_LEAF,
+    "sandbox_interrupt_rests");
+
+//! What a thread that has found the requested interrupt has left
+struct QoreSandboxInterruptRest {
+    //! of the sandboxed code
+    QoreSandboxRest rest;
+    //! true once the interrupt was reported to code that was started after it, which has no rest
+    bool late_reported = false;
+    //! the monotonic time at which the time of the code of the host ends, or 0 before the thread found the interrupt
+    int64 host_deadline_us = 0;
+};
+
+//! Returns true if the code that the thread runs was started after the interrupt with the given serial
+/** Such code has nothing to clean up and gets no calls after the interrupt.  A thread of a pool runs code of both kinds
+    one after the other
+*/
+static bool qore_started_after_interrupt(uint64_t serial) {
+    return qore_get_thread_interrupt_serial() >= serial;
+}
+
+//! The rests of the threads that have found the requested interrupt
+struct QoreSandboxInterruptRests {
+    //! by TID: a thread that reuses the TID of an ended one continues its rest
+    std::map<int, QoreSandboxInterruptRest> threads;
+};
+
 QoreSandboxManager::~QoreSandboxManager() {
     {
         QoreSandboxSerials& serials = qore_sandbox_serials();
@@ -3200,6 +3233,8 @@ QoreSandboxManager::~QoreSandboxManager() {
     if (interrupt_flags.load(std::memory_order_seq_cst) & QSB_INTR_REQUESTED) {
         qore_sandbox_interrupt_count.fetch_sub(1, std::memory_order_seq_cst);
     }
+    delete mem_account->interrupt_rests;
+    mem_account->interrupt_rests = nullptr;
     {
         std::lock_guard<std::mutex> lck(untrusted_creators_lock);
         untrusted_creators.erase(this);
@@ -3655,7 +3690,14 @@ bool QoreSandboxManager::getCPUPeriodLimit(int64& limit_ms, int64& period_ms) co
 }
 
 void QoreSandboxManager::setMemoryLimit(int64 bytes) {
-    mem_account->limit.store(bytes > 0 ? bytes : 0, std::memory_order_relaxed);
+    // in one order with the use that other threads add (QoreSandboxCharge::add()): they see the new limit, or their use
+    // is seen here
+    mem_account->limit.store(bytes > 0 ? bytes : 0, std::memory_order_seq_cst);
+    std::atomic_thread_fence(std::memory_order_seq_cst);
+    // no allocation finds a limit that is set below the memory in use
+    if (mem_account->isOverLimit()) {
+        thread_list.requestSandboxMemoryLimit(mem_account->getMask());
+    }
 }
 
 int64 QoreSandboxManager::getMemoryLimit() const {
@@ -4085,6 +4127,7 @@ void qore_sandbox_manager_ops::releaseThreadSlotQuietImpl(QoreSandboxManager* b)
 }
 
 std::atomic<int> qore_sandbox_interrupt_count{0};
+std::atomic<uint64_t> qore_sandbox_interrupt_serial{0};
 
 // see QoreClassIntern.h (qore#6842)
 std::atomic<bool> qore_sandboxed_code_present{false};
@@ -4454,7 +4497,20 @@ void QoreSandboxManager::requestInterrupt() {
     if (!(interrupt_flags.load(std::memory_order_seq_cst) & QSB_INTR_REQUESTED)) {
         QoreSandboxInterruptCleanup::reset(*this);
     }
-    if (interrupt_flags.fetch_or(QSB_INTR_REQUESTED, std::memory_order_seq_cst) & QSB_INTR_REQUESTED) {
+    bool requested;
+    {
+        // with the lock that clearInterrupt() holds, so that a new interrupt always has a serial of its own
+        std::lock_guard<std::mutex> lock(qore_interrupt_rest_lock);
+        requested = interrupt_flags.load(std::memory_order_seq_cst) & QSB_INTR_REQUESTED;
+        if (!requested) {
+            // a new interrupt: a thread that starts from now on has a serial that is not less (see
+            // startInterruptRest())
+            mem_account->interrupt_serial.store(
+                qore_sandbox_interrupt_serial.fetch_add(1, std::memory_order_seq_cst) + 1, std::memory_order_seq_cst);
+            interrupt_flags.fetch_or(QSB_INTR_REQUESTED, std::memory_order_seq_cst);
+        }
+    }
+    if (requested) {
         // the bit was already set and counted
         qore_sandbox_interrupt_count.fetch_sub(1, std::memory_order_seq_cst);
     }
@@ -4470,7 +4526,16 @@ void QoreSandboxManager::requestInterrupt() {
 }
 
 void QoreSandboxManager::clearInterrupt() {
-    if (interrupt_flags.fetch_and(~QSB_INTR_REQUESTED, std::memory_order_seq_cst) & QSB_INTR_REQUESTED) {
+    bool cleared;
+    {
+        // the rests of the threads end with the interrupt that they belong to
+        std::lock_guard<std::mutex> lock(qore_interrupt_rest_lock);
+        cleared = interrupt_flags.fetch_and(~QSB_INTR_REQUESTED, std::memory_order_seq_cst) & QSB_INTR_REQUESTED;
+        if (mem_account->interrupt_rests) {
+            mem_account->interrupt_rests->threads.clear();
+        }
+    }
+    if (cleared) {
         qore_sandbox_interrupt_count.fetch_sub(1, std::memory_order_seq_cst);
     }
     QoreSandboxInterruptCleanup::reset(*this);
@@ -4485,6 +4550,123 @@ bool QoreSandboxManager::isInterruptRequested() const {
         }
     }
     return interrupt_flags.load(std::memory_order_seq_cst) & QSB_INTR_REQUESTED;
+}
+
+template <typename F>
+bool qore_sandbox_manager_ops::withInterruptRest(const QoreSandboxManager* b, bool create, F f) {
+    // each interrupted member must grant the call: a rest that is new gives none that another one refuses
+    if (const auto* managers = QoreSandboxComposition::members(b)) {
+        for (auto* manager : *managers) {
+            if (manager->isInterruptRequested() && !withInterruptRest(manager, create, f)) {
+                return false;
+            }
+        }
+        return true;
+    }
+    const int tid = q_gettid();
+    std::lock_guard<std::mutex> lock(qore_interrupt_rest_lock);
+    QoreSandboxInterruptRest* rest = nullptr;
+    if (b->interrupt_flags.load(std::memory_order_seq_cst) & QoreSandboxManager::QSB_INTR_REQUESTED) {
+        if (b->mem_account->interrupt_rests) {
+            auto i = b->mem_account->interrupt_rests->threads.find(tid);
+            if (i != b->mem_account->interrupt_rests->threads.end()) {
+                rest = &i->second;
+            }
+        }
+        if (!rest && create) {
+            if (!b->mem_account->interrupt_rests) {
+                b->mem_account->interrupt_rests = new QoreSandboxInterruptRests;
+            }
+            rest = &b->mem_account->interrupt_rests->threads[tid];
+        }
+    }
+    return f(rest, b->mem_account->interrupt_serial.load(std::memory_order_seq_cst));
+}
+
+int64 qore_sandbox_manager_ops::noteInterruptFoundImpl(const QoreSandboxManager* b, bool& known, bool& added) {
+    int64 rv = INT64_MAX;
+    try {
+        withInterruptRest(b, true, [&](QoreSandboxInterruptRest* r, uint64_t serial) {
+            if (r) {
+                if (qore_started_after_interrupt(serial)) {
+                    known = true;
+                }
+                if (r->host_deadline_us) {
+                    known = true;
+                } else {
+                    r->host_deadline_us = q_get_monotonic_us() + QORE_SANDBOX_REST_US;
+                    added = true;
+                }
+                rv = std::min(rv, r->host_deadline_us);
+            }
+            return true;
+        });
+    } catch (const std::bad_alloc&) {
+        // no memory for the note: the code of the host has its counted calls only
+        known = true;
+        rv = 0;
+    }
+    return rv;
+}
+
+bool qore_sandbox_manager_ops::isInterruptFoundImpl(const QoreSandboxManager* b) {
+    bool rv = false;
+    withInterruptRest(b, false, [&rv](QoreSandboxInterruptRest* r, uint64_t serial) {
+        rv = rv || (r && r->host_deadline_us) || qore_started_after_interrupt(serial);
+        return true;
+    });
+    return rv;
+}
+
+void qore_sandbox_manager_ops::startInterruptRestImpl(const QoreSandboxManager* b) {
+    try {
+        withInterruptRest(b, true, [](QoreSandboxInterruptRest* r, uint64_t serial) {
+            if (r) {
+                if (qore_started_after_interrupt(serial)) {
+                    r->late_reported = true;
+                } else {
+                    r->rest.start();
+                }
+            }
+            return true;
+        });
+    } catch (const std::bad_alloc&) {
+        // no memory for the rest: the next call is refused as well and tries again
+    }
+}
+
+bool qore_sandbox_manager_ops::isInterruptReportedImpl(const QoreSandboxManager* b) {
+    // any of the interrupts: only the first report has a call stack
+    bool rv = false;
+    withInterruptRest(b, false, [&rv](QoreSandboxInterruptRest* r, uint64_t serial) {
+        rv = rv || (r && (qore_started_after_interrupt(serial) ? r->late_reported : r->rest.isReported()));
+        return true;
+    });
+    return rv;
+}
+
+int64 qore_sandbox_manager_ops::getInterruptRestDeadlineImpl(const QoreSandboxManager* b) {
+    int64 rv = INT64_MAX;
+    withInterruptRest(b, false, [&rv](QoreSandboxInterruptRest* r, uint64_t) {
+        if (const int64 deadline = r ? r->rest.getDeadline() : 0) {
+            rv = std::min(rv, deadline);
+        }
+        return true;
+    });
+    return rv;
+}
+
+bool qore_sandbox_manager_ops::takeInterruptRestCallImpl(const QoreSandboxManager* b) {
+    return withInterruptRest(b, false, [](QoreSandboxInterruptRest* r, uint64_t serial) {
+        if (!r) {
+            return false;
+        }
+        if (qore_started_after_interrupt(serial)) {
+            return false;
+        }
+        r->rest.find();
+        return r->rest.takeCall();
+    });
 }
 
 //! The registrations of cancel callbacks at the sandboxes that enclose the governing one
@@ -4625,8 +4807,17 @@ void QoreSandboxManager::unregisterCancelCallback(void* context) {
 
 bool QoreSandboxManager::checkIOInterrupt(ExceptionSink* xsink, const char* operation) const {
     if (isInterruptRequested()) {
-        xsink->raiseException("PROGRAM-INTERRUPTED",
-            "program execution was interrupted during %s", operation);
+        qore_sandbox_manager_ops ops(this);
+        // also the interrupt of another sandbox that the code runs in: code can interrupt a sandbox of its own again
+        // and again
+        const bool reported = ops.isInterruptReported() || qore_thread_interrupt_reported();
+        {
+            // the first report in the thread has a call stack, those that follow in its cleanup code have none
+            QoreLimitReportHelper report(!reported);
+            xsink->raiseException("PROGRAM-INTERRUPTED",
+                "program execution was interrupted during %s", operation);
+        }
+        ops.startInterruptRest();
         return true;
     }
     return false;
@@ -4989,16 +5180,25 @@ int qore_program_private::setOwnSandboxManager(QoreSandboxManager* sm, bool addi
     QoreSandboxManager* old;
     // a manager set or removed can make the Program's code restricted (qore#7303)
     QoreRestrictionChangeHelper rch;
+    // the closed standard descriptors are reopened only once the call is allowed, and before anything is changed
+    // (qore#8347); without the lock, as the exception that it can raise looks up the thread's sandbox manager
+    if (sm && refill_xsink) {
+        {
+            AutoLocker al(sm_lock);
+            QoreSandboxManager* cur = sandbox_manager.load(std::memory_order_relaxed);
+            if (no_replace && cur && cur != sm) {
+                return -1;
+            }
+        }
+        if (qore_refill_standard_descriptors(refill_xsink)) {
+            return -2;
+        }
+    }
     {
         AutoLocker al(sm_lock);
         QoreSandboxManager* cur = sandbox_manager.load(std::memory_order_relaxed);
         if (no_replace && cur && cur != sm) {
             return -1;
-        }
-        // the closed standard descriptors are reopened only once the call is allowed, and before anything is
-        // changed (qore#8347)
-        if (sm && refill_xsink && qore_refill_standard_descriptors(refill_xsink)) {
-            return -2;
         }
         if (sm) {
             // its isolation domain is fixed from now on

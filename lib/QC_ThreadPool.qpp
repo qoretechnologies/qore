@@ -314,25 +314,26 @@ void ThreadPoolThread::endInForkedChild(const QoreReferenceProgramEntry& entry, 
     qore_set_thread_ending();
 }
 
-void ThreadTask::error(const ResolvedCallReferenceNode* pool_cb, ExceptionSink* xsink) {
+void ThreadTask::error(const ResolvedCallReferenceNode* pool_cb, bool host_cb, ExceptionSink* xsink) {
     QoreException* e = qore_exception_sink_ops(xsink).getException();
     assert(e);
     // the context of the task's submission, as for its cancel callbacks (see cancel())
     QoreModuleCleanupDelegateHelper delegate(sandbox_context.module_cleanup_delegate);
     QoreThreadRuntimeParseOptionsHelper po_helper(&runtime_po);
-    SandboxScope sandbox_scope(sandbox_context);
-    QoreCallerProgramScope caller_scope(&caller);
     // the callback's own exceptions, which are added after the task's
     ExceptionSink cb_xsink;
-    bool handled;
+    bool handled = false;
     {
-        // the argument list and the return value are released in the submitter's context, before the scopes above end
-        ReferenceHolder<QoreListNode> args(new QoreListNode(autoTypeInfo), &cb_xsink);
-        args->push(code->refRefSelf(), &cb_xsink);
-        args->push(cancel_data.refSelf(), &cb_xsink);
-        args->push(e->makeExceptionObject(), &cb_xsink);
-        ValueHolder rv(pool_cb->invoke(*args, &cb_xsink), &cb_xsink);
-        handled = !cb_xsink && rv->getAsBool();
+        CallbackScope scope(*this, *pool_cb, host_cb, &cb_xsink);
+        if (scope) {
+            // the argument list and the return value are released in the submitter's context, before the scope ends
+            ReferenceHolder<QoreListNode> args(new QoreListNode(autoTypeInfo), &cb_xsink);
+            args->push(code->refRefSelf(), &cb_xsink);
+            args->push(cancel_data.refSelf(), &cb_xsink);
+            args->push(e->makeExceptionObject(), &cb_xsink);
+            ValueHolder rv(pool_cb->invoke(*args, &cb_xsink), &cb_xsink);
+            handled = !cb_xsink && rv->getAsBool();
+        }
     }
     if (handled) {
         // the callback handled the task's exception
@@ -347,9 +348,11 @@ void ThreadPool::runTaskErrorCallback(ThreadTask& task, ExceptionSink* xsink) {
         return;
     }
     ResolvedCallReferenceNode* cb;
+    bool host_cb;
     {
         AutoLocker al(m);
         cb = task_error_cb;
+        host_cb = task_error_cb_host;
         if (!cb) {
             return;
         }
@@ -359,7 +362,7 @@ void ThreadPool::runTaskErrorCallback(ThreadTask& task, ExceptionSink* xsink) {
     // a cancellation request aimed at the task ended with it: it does not interrupt the callback (see
     // ThreadPoolThread::worker())
     end_thread_cancellation();
-    task.error(cb, xsink);
+    task.error(cb, host_cb, xsink);
     // the release can run destructors: their exceptions are reported with the task's
     cb->deref(xsink);
 }
@@ -669,6 +672,7 @@ void ThreadPool::worker(ExceptionSink* xsink) {
     // cancellations; it cannot be set again, as the pool is stopped
     ReferenceHolder<ResolvedCallReferenceNode> pool_cancel_cb(task_cancel_cb, xsink);
     task_cancel_cb = nullptr;
+    const bool host_cancel_cb = task_cancel_cb_host;
     // the task error callback is taken over as well: every worker has ended, so none calls it any more (qore#8116)
     ReferenceHolder<ResolvedCallReferenceNode> pool_error_cb(task_error_cb, xsink);
     task_error_cb = nullptr;
@@ -701,7 +705,7 @@ void ThreadPool::worker(ExceptionSink* xsink) {
         // not keep the cancel callbacks of the other tasks from running; its exceptions are reported as unhandled
         // exceptions of this thread before the next task is canceled, as a worker reports the exceptions of a task
         ExceptionSink cancel_xsink;
-        i->cancel(*pool_cancel_cb, &cancel_xsink);
+        i->cancel(*pool_cancel_cb, host_cancel_cb, &cancel_xsink);
         i->del(&cancel_xsink);
         cancel_xsink.handleExceptions();
         // a cancellation request aimed at this thread (cancel_thread()) while it ran the callbacks of this task ends
@@ -1123,7 +1127,10 @@ tp.submit(task: sub () { call_function(arg); });
     called after this one); an exception that it raises is reported as an unhandled exception of the pool's thread
     (on standard error) before the next task is canceled, and the cancel callbacks of the other tasks still run;
     for a pool with a task cancel callback, @ref Qore::Thread::ThreadPool::stop() "ThreadPool::stop()" and the
-    destructor return when the cancel callbacks have run (see @ref threadpool_stop_waits)
+    destructor return when the cancel callbacks have run (see @ref threadpool_stop_waits); if sandboxed code submits
+    the task, a call of this callback after an exceeded limit or an interrupt counts as one of the calls that its
+    sandbox has left, and can raise the exception for the limit instead: cleanup that must run belongs into the
+    pool's task cancel callback
     @param cancel_data an optional value that the pool gives its task cancel callback with the task if it cancels the
     task (the callback's second argument; see
     @ref Qore::Thread::ThreadPool::setTaskCancelCallback() "ThreadPool::setTaskCancelCallback()"), and its task error
@@ -1217,7 +1224,9 @@ tp.submit(sub () { queued.dec(); doWork(); });
       exception
     - with the context of the task's submission, as the task and its own \a cancel_callback would run: the sandbox
       of the code that submitted the task (see @ref sandbox_resources), its run-time parse options and its caller
-      @ref Qore::Program "Program"
+      @ref Qore::Program "Program"; after an exceeded limit or an interrupt of that sandbox, a callback that code
+      that is not sandboxed set has calls of its own for each task, so that it can clean up (see
+      @ref sandbox_resource_limits)
 
     In the callback, @ref Qore::Thread::ThreadPool::submit() "ThreadPool::submit()" and this method raise
     \c THREADPOOL-ERROR, as the pool has stopped, and @ref Qore::Thread::ThreadPool::stop() "ThreadPool::stop()",
@@ -1278,8 +1287,10 @@ nothing ThreadPool::setTaskCancelCallback(*code cancel_callback) {
             "ThreadPool::setTaskCancelCallback()", xsink)) {
         return QoreValue();
     }
+    // the code that made the call, which can be sandboxed code with a call reference of the pool's owner
+    const bool host = !qore_builtin_caller_is_sandboxed();
     tp->setTaskCancelCallback(cancel_callback ? cancel_callback->refRefSelf() : nullptr,
-        getProgram()->getProgramId(), xsink);
+        getProgram()->getProgramId(), host, xsink);
     rs.end();
 }
 
@@ -1311,7 +1322,8 @@ tp.submit(sub () { req.run(); }, NOTHING, req);
       submission, as the task would run: the sandbox of the code that submitted the task (see
       @ref sandbox_resources), its run-time parse options and its caller @ref Qore::Program "Program"; a request of
       @ref Qore::cancel_thread() "cancel_thread()" aimed at the task ends with the task, and does not interrupt the
-      callback
+      callback; after an exceeded limit or an interrupt of that sandbox, the callback has the calls that a task cancel
+      callback has
     - by the pool's own threads only: a task of the pool that calls
       @ref Qore::Thread::ThreadPool::stop() "ThreadPool::stop()" or
       @ref Qore::Thread::ThreadPool::stopWait() "ThreadPool::stopWait()" gets \c THREADPOOL-ERROR, and so does the
@@ -1372,8 +1384,10 @@ nothing ThreadPool::setTaskErrorCallback(*code error_callback) {
             "ThreadPool::setTaskErrorCallback()", xsink)) {
         return QoreValue();
     }
+    // the code that made the call, which can be sandboxed code with a call reference of the pool's owner
+    const bool host = !qore_builtin_caller_is_sandboxed();
     tp->setTaskErrorCallback(error_callback ? error_callback->refRefSelf() : nullptr,
-        getProgram()->getProgramId(), xsink);
+        getProgram()->getProgramId(), host, xsink);
     rs.end();
 }
 

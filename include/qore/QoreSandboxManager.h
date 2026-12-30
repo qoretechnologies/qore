@@ -841,9 +841,10 @@ public:
         A call into the sandbox (see setWallTimeLimit()) charges the memory of the storage it creates if the sandbox
         has a memory limit when the call starts; a change of a non-zero limit takes effect at once.
 
-        When the memory in use exceeds the limit, the thread that exceeded it raises \c SANDBOX-MEMORY-LIMIT at its
-        next cancellation point, and again at every cancellation point until the memory in use is below the limit
-        (code that catches the exception and frees memory can therefore go on).  An allocation never fails because of
+        When the memory in use exceeds the limit, the thread that exceeded it and the other threads that are running
+        calls in the sandbox raise \c SANDBOX-MEMORY-LIMIT, each at its next cancellation point, and again at every
+        cancellation point until the memory in use is below the limit (code that catches the exception and frees memory
+        can therefore go on).  An allocation never fails because of
         the limit; operations that know the size of a large allocation in advance check it first and raise
         \c SANDBOX-MEMORY-LIMIT instead of allocating.  The limit can be exceeded by at most one operation plus the
         memory that threads have reserved for their allocations (a small part of the limit near the limit).
@@ -2677,7 +2678,7 @@ private:
     Without this, the work of a sandboxed caller runs with no sandbox at all, or under the sandbox of whichever
     caller happened to start the worker.
 
-    The object is immutable after construction and may be shared between threads.
+    What the object captured does not change, and the object may be shared between threads.
 
     @par Example:
     @code{.cpp}
