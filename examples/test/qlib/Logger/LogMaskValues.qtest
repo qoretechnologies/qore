@@ -102,6 +102,13 @@ public class LogMaskValuesTest inherits QUnit::Test {
         assertEq(strmul(strmul("<masked> ", 23) + "<masked>\n", 500), text, "each value is replaced once");
 
         string plain = strmul("a masked text ", 1000);
-        assertEq(plain, log_mask_values(plain, map $1, "<masked>".split("")), "single letters");
+        # values below the minimum length are ignored: single letters are also parts of ordinary words
+        string masked = "<masked>";
+        list<string> letters = map masked.substr($1, 1), xrange(0, masked.length());
+        assertEq(8, letters.size(), "each letter is a value of its own");
+        foreach string letter in (letters) {
+            assertEq(1, letter.length(), "a single letter");
+        }
+        assertEq(plain, log_mask_values(plain, letters), "single letters");
     }
 }
