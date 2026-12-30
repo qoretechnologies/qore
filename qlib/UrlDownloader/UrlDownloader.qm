@@ -33,7 +33,7 @@
 %requires FileLocationHandler
 
 module UrlDownloader {
-    version = "1.8";
+    version = "1.9";
     desc = "user module for downloading URLs to files with progress reporting";
     author = "David Nichols <david@qore.org>";
     url = "https://qore.org";
@@ -115,7 +115,9 @@ module UrlDownloader {
       \c ssl_ca_path) or \c ssl_trust_store; a download with more than one of them raises \c DOWNLOAD-ERROR
     - they are read when the download starts; if they cannot be read, the download raises \c DOWNLOAD-ERROR
     - a certificate cannot be pinned: a download with \c ssl_pinned_cert raises \c DOWNLOAD-ERROR
-    - no client certificate is sent
+    - client certificates cannot be sent: a download with any client certificate or key option (\c client_cert,
+      \c client_key, \c ssl_cert_path, \c ssl_cert_data, \c ssl_cert_der when true, \c ssl_key_path, \c ssl_key_data,
+      \c ssl_key_der when true, or \c ssl_key_password) raises \c DOWNLOAD-ERROR
 
     @section urldownloaderusage Usage
 
@@ -135,6 +137,12 @@ try {
     @endcode
 
     @section urldownloader_relnotes Release Notes
+
+    @subsection urldownloader_v1_9 UrlDownloader v1.9
+    - security behaviour change: \c ftps downloads now refuse client certificate and key options (\c client_cert,
+      \c client_key, \c ssl_cert_path, \c ssl_cert_data, \c ssl_cert_der when true, \c ssl_key_path, \c ssl_key_data,
+      \c ssl_key_der when true, \c ssl_key_password) with \c DOWNLOAD-ERROR instead of silently ignoring them (see
+      @ref urldownloadertls)
 
     @subsection urldownloader_v1_8 UrlDownloader v1.8
     - security behaviour change: the verification and trust options (\c verify, \c ca_file, \c ca_path and the
