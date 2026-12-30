@@ -270,9 +270,32 @@ public class SquarespaceDataProviderBase inherits DataProvider::AbstractDataProv
     #! Formats a date/time value to ISO 8601 UTC format for Squarespace API
     /** @param dt the date/time value
         @return the formatted date string in ISO 8601 UTC format
+
+        @throw SQUARESPACE-DATE-ERROR the value is a duration
     */
     static string formatDateTime(date dt) {
+        # it would become a date near 1970
+        if (!dt.absolute()) {
+            throw "SQUARESPACE-DATE-ERROR", sprintf("a date is required; the value is a duration: %y", dt);
+        }
         return gmtime(dt).format("YYYY-MM-DDTHH:mm:SS.ms") + "Z";
+    }
+
+    #! Returns the given request body with the values of the given fields in ISO 8601 UTC format
+    /** @param req the request body
+        @param fields the names of date fields; a field that has no date value is not changed
+
+        @return the request body for Squarespace
+
+        @since SquarespaceDataProvider 1.7
+    */
+    static hash<auto> formatDates(hash<auto> req, softlist<string> fields) {
+        foreach string field in (fields) {
+            if (req{field}.typeCode() == NT_DATE) {
+                req{field} = formatDateTime(req{field});
+            }
+        }
+        return req;
     }
 
     #! Returns the query parameters for the records that were modified in a range of time

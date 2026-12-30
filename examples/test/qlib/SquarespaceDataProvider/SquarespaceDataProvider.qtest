@@ -272,6 +272,126 @@ class ClosingSquarespaceServer {
     }
 }
 
+#! A server that refuses what the documentation of Squarespace excludes and gives one record per page
+class DocumentedSquarespaceHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! the requests received: method, path, params, body
+        list<hash<auto>> requests = ();
+        #! the orders of the shop
+        list<hash<auto>> orders = ();
+        #! called before a list of orders is answered
+        *code on_orders;
+    }
+
+    private {
+        #! the records of the pages not sent yet by cursor
+        hash<auto> pages = {};
+
+        const UtcDate = "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]+Z$";
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
+        *list<*string> parts = cx.raw_path =~ x/^\/?([^?]*)(?:\?(.*))?$/;
+        string path = parts[0];
+        *string query = parts[1];
+        hash<auto> params = map {$1.split("=")[0]: decode_url($1.split("=")[1])}, (query ?? "").split("&"), $1.val();
+        push requests, {
+            "method": hdr.method,
+            "path": path,
+            "params": params,
+            "body": body ? parse_json(body.toString()) : NOTHING,
+        };
+        if (hdr.method == "POST") {
+            if (*string err = checkBody(requests.last().body)) {
+                return answer(400, {"type": "INVALID_REQUEST_ERROR", "message": err});
+            }
+            return <HttpResponseInfo>{"code": 204, "hdr": {}};
+        }
+        if (*string err = check(path, params)) {
+            return answer(400, {"type": "INVALID_REQUEST_ERROR", "message": err});
+        }
+        if (path == "1.0/commerce/orders") {
+            if (on_orders) {
+                on_orders();
+            }
+            list<auto> found = params.cursor ? remove pages{params.cursor} : (select orders,
+                (!params.modifiedAfter || date($1.modifiedOn) >= date(params.modifiedAfter))
+                && (!params.modifiedBefore || date($1.modifiedOn) <= date(params.modifiedBefore)));
+            hash<auto!> pagination = {"hasNextPage": found.size() > 1};
+            if (found.size() > 1) {
+                string cursor = "c" + requests.size();
+                pages{cursor} = found[1..];
+                pagination.nextPageCursor = cursor;
+            }
+            return answer(200, {"result": found ? (found[0],) : (), "pagination": pagination});
+        }
+        if (path =~ /^1.0\/commerce\/transactions\//) {
+            string ids = path.split("/").last();
+            return answer(200, {
+                "documents": ids == "none" ? () : (map ("id": $1, "total": 10), ids.split(",")),
+            });
+        }
+        return answer(200, {"products": (), "inventory": (), "documents": (), "pagination": {"hasNextPage": False}});
+    }
+
+    private static hash<HttpResponseInfo> answer(int code, hash<auto> body) {
+        return <HttpResponseInfo>{
+            "code": code,
+            "hdr": {"Content-Type": MimeTypeJson},
+            "body": make_json(body),
+        };
+    }
+
+    #! Returns the date in a request body that the documentation excludes
+    private *string checkBody(*hash<auto> body) {
+        foreach hash<auto> h in (({"date": body.createdOn}, {"date": body.fulfilledOn})
+                + ((map ("date": $1.shipDate, "shipment": True), (body.fulfillments ?? ()) + (body.shipments ?? ()))
+                    ?? ())) {
+            if (exists h."date" && !regex(h."date", UtcDate)) {
+                return "a date is not an ISO 8601 UTC date";
+            }
+        }
+    }
+
+    #! Returns what the documentation of a search excludes
+    private *string check(string path, hash<auto> params) {
+        if (params.cursor && params.size() > 1) {
+            return "cursor cannot be used with other parameters";
+        }
+        foreach string key in (("modifiedAfter", "modifiedBefore")) {
+            if (exists params{key} && !regex(params{key}, UtcDate)) {
+                return key + " is not an ISO 8601 UTC date";
+            }
+        }
+        if (path == "1.0/commerce/orders" && (exists params.modifiedAfter) != (exists params.modifiedBefore)) {
+            return "modifiedAfter and modifiedBefore are required together";
+        }
+    }
+}
+
+#! A trigger that looks when it is told to and keeps the events
+class LookingOrdersTrigger inherits SquarespaceWatchOrdersDataProvider, Observer {
+    public {
+        list<string> events = ();
+    }
+
+    constructor(SquarespaceRestClient::SquarespaceRestClientIo rest, *date start)
+            : SquarespaceWatchOrdersDataProvider(rest, start ? {"start_date": start} : NOTHING) {
+        registerObserver(self);
+    }
+
+    look() {
+        pollOnce();
+    }
+
+    update(string event_id, hash<auto> data_) {
+        push events, data_.id;
+    }
+}
+
 #! A client whose first request fails before it is sent
 class UnsentSquarespaceClient inherits SquarespaceRestClient::SquarespaceRestClientIo {
     public {
@@ -324,6 +444,7 @@ public class SquarespaceDataProviderTest inherits QUnit::Test {
             "lineItems": (
                 {
                     "lineItemType": "PHYSICAL_PRODUCT",
+                    "variantId": "v1",
                     "quantity": 1,
                     "unitPricePaid": {"currency": "EUR", "value": "10.00"},
                 },
@@ -351,6 +472,12 @@ public class SquarespaceDataProviderTest inherits QUnit::Test {
         addTestCase("ranges of time in requests", \testRequestRanges());
         addTestCase("the idempotency key of an order and of a stock adjustment", \idempotencyKeyTests());
         addTestCase("a repeated request has the same idempotency key", \repeatedIdempotencyKeyTests());
+
+        addTestCase("orders, shipments and stock adjustments as documented", \documentedRequestTests());
+        addTestCase("the period of a search is sent in UTC", \searchPeriodTests());
+        addTestCase("the trigger for orders sends a period and misses no order", \ordersTriggerTests());
+        addTestCase("the trigger for orders starts at the date of its form", \ordersTriggerStartTests());
+        addTestCase("a transaction by its ID", \transactionByIdTests());
 
         # Integration tests (require Squarespace credentials)
         addTestCase("integration tests", \integrationTests());
@@ -1303,9 +1430,9 @@ public class SquarespaceDataProviderTest inherits QUnit::Test {
             "1.0/commerce/inventory/adjustments"), (map $1.path, handler.requests));
         map assertRegex(IdempotencyKey, $1.key ?? "", $1.path), handler.requests;
         assertEq(4, (map {$1.key: True}, handler.requests).size(), "each request has a key of its own");
-        # the bodies are sent as before
+        # the body of each request
         assertEq("A-1", handler.requests[0].body.externalOrderReference);
-        assertEq({"decrementQuantity": ({"variantId": "v1", "quantity": 2},)}, handler.requests[2].body);
+        assertEq({"decrementOperations": ({"variantId": "v1", "quantity": 2},)}, handler.requests[2].body);
         map assertEq("Bearer test-token", $1.authorization), handler.requests;
 
         # the other requests have no such header
@@ -1412,6 +1539,306 @@ public class SquarespaceDataProviderTest inherits QUnit::Test {
                 assertEq(handler.requests[0].key, handler.requests[1].key, step.cls);
                 assertEq(handler.requests[0].body, handler.requests[1].body, step.cls);
             }
+        }
+    }
+
+    #! Starts a server with the given handler and returns it with a client
+    private hash<auto> startServer(AbstractHttpRequestHandler handler) {
+        HttpServer server(<HttpServerOptionInfo>{
+            "logger": new Logger("server", LoggerLevel::getLevelError()),
+        });
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        server.setHandler("squarespace", "", NOTHING, handler);
+        server.setDefaultHandler("squarespace", handler);
+        return {
+            "server": server,
+            "rest": new SquarespaceRestClient::SquarespaceRestClientIo({
+                "url": "http://127.0.0.1:" + port,
+                "token": "test-token",
+            }),
+        };
+    }
+
+    #! The names and the values of the requests are those of the documentation
+    documentedRequestTests() {
+        DocumentedSquarespaceHandler handler();
+        hash<auto> h = startServer(handler);
+        on_exit h.server.stop();
+
+        SquarespaceUpdateStockDataProvider stock(h.rest);
+        stock.doRequest({"variant_id": "v1", "quantity": 2});
+        stock.doRequest({"variant_id": "v1", "quantity": 3, "operation": "INCREMENT"});
+        stock.doRequest({"variant_id": "v2", "quantity": 4, "operation": "DECREMENT"});
+        assertEq((
+            {"incrementOperations": ({"variantId": "v1", "quantity": 2},)},
+            {"incrementOperations": ({"variantId": "v1", "quantity": 3},)},
+            {"decrementOperations": ({"variantId": "v2", "quantity": 4},)},
+        ), (map $1.body, handler.requests));
+
+        # an order as it was saved before: nothing is lost, and the required list is there
+        handler.requests = ();
+        SquarespaceCreateOrderDataProvider order(h.rest);
+        date created = 2026-12-01T10:00:00.5+01:00;
+        order.doRequest(Order + {"createdOn": created});
+        assertEq(Order + {"createdOn": "2026-12-01T09:00:00.500Z", "fulfillments": ()}, handler.requests[0].body);
+
+        # a line item type of a saved order is sent as it is
+        hash<auto> item = {
+            "lineItemType": "PHYSICAL",
+            "quantity": 1,
+            "unitPricePaid": {"currency": "EUR", "value": "10.00"},
+        };
+        order.doRequest(Order + {"lineItems": (item,)});
+        assertEq((item,), handler.requests[1].body.lineItems);
+
+        # the new fields
+        hash<auto> money = {"currency": "EUR", "value": "4.00"};
+        hash<auto> shipment = {"carrierName": "Post", "service": "Parcel", "trackingNumber": "T-1"};
+        hash<auto> more = {
+            "fulfillmentStatus": "FULFILLED",
+            "shopperFulfillmentNotificationBehavior": "SKIP",
+            "shippingLines": ({"method": "Parcel", "amount": money},),
+            "discountLines": ({"name": "Sale", "promoCode": "S20", "amount": money},),
+            "lineItems": (
+                item + {"lineItemType": "PHYSICAL_PRODUCT", "variantId": "v1", "nonSaleUnitPrice": money},
+                item + {"lineItemType": "CUSTOM", "title": "Gift wrap"},
+            ),
+        };
+        order.doRequest(Order + more + {
+            "fulfilledOn": 2026-12-01T12:30:00+01:00,
+            "fulfillments": (shipment + {"shipDate": 2026-12-01T11:00:00+01:00},),
+        });
+        hash<auto> body = handler.requests[2].body;
+        assertEq("2026-12-01T11:30:00.000Z", body.fulfilledOn);
+        assertEq((shipment + {"shipDate": "2026-12-01T10:00:00.000Z"},), body.fulfillments);
+        map assertEq($1.value, body{$1.key}, $1.key), more.pairIterator();
+
+        # what Squarespace requires is refused with the name of the field before anything is sent
+        handler.requests = ();
+        assertThrows("SQUARESPACE-ORDER-ERROR", "fulfilledOn", sub () {
+            order.doRequest(Order + {"fulfillmentStatus": "FULFILLED"});
+        });
+        foreach string field in (keys shipment) {
+            string desc;
+            try {
+                order.doRequest(Order + {"fulfillments": (shipment - field + {"shipDate": created},)});
+            } catch (hash<ExceptionInfo> ex) {
+                desc = ex.desc;
+            }
+            assertRegex(field, desc ?? "");
+        }
+        assertEq((), handler.requests);
+        order.doRequest(Order + {"fulfillmentStatus": "PENDING"});
+        assertEq("PENDING", handler.requests[0].body.fulfillmentStatus);
+
+        # a date can be given as text; a duration is refused
+        handler.requests = ();
+        order.doRequest(Order + {"createdOn": "2026-12-01T10:00:00+01:00"});
+        assertEq("2026-12-01T09:00:00.000Z", handler.requests[0].body.createdOn);
+        assertThrows("SQUARESPACE-DATE-ERROR", "duration", sub () { order.doRequest(Order + {"createdOn": 7D}); });
+        assertEq(1, handler.requests.size());
+
+        # the shipments of an order; a saved step without the other fields is sent as before
+        handler.requests = ();
+        SquarespaceFulfillOrderDataProvider fulfill(h.rest);
+        fulfill.doRequest({
+            "order_id": "o1",
+            "shouldSendNotification": False,
+            "shipments": (shipment + {"shipDate": created}, {"shipDate": created}),
+        });
+        assertEq({
+            "shouldSendNotification": False,
+            "shipments": (
+                shipment + {"shipDate": "2026-12-01T09:00:00.500Z"},
+                {"shipDate": "2026-12-01T09:00:00.500Z"},
+            ),
+        }, handler.requests[0].body);
+
+        # an image of a variant; the answer has no body
+        SquarespaceAssignProductImageDataProvider assign(h.rest);
+        assertEq({}, assign.doRequest({"product_id": "p1", "image_id": "i1", "variant_id": "v1"}));
+        assertEq("v2/commerce/products/p1/variants/v1/image", handler.requests[1].path);
+        assertEq({"imageId": {"present": True, "value": "i1"}}, handler.requests[1].body);
+    }
+
+    #! Searches send dates in UTC; Squarespace requires both dates for orders and none beside a cursor
+    searchPeriodTests() {
+        DocumentedSquarespaceHandler handler();
+        hash<auto> h = startServer(handler);
+        on_exit h.server.stop();
+        SquarespaceDataProvider::SquarespaceDataProvider provider(h.rest);
+
+        date start = 2026-12-01T10:00:00.5+01:00;
+        date end = 2026-12-03T10:00:00+01:00;
+        hash<auto> period = {
+            "modifiedAfter": "2026-12-01T09:00:00.500Z",
+            "modifiedBefore": "2026-12-03T09:00:00.000Z",
+        };
+        foreach string name in (("orders", "products", "inventory", "transactions")) {
+            AbstractDataProvider prov = provider.getChildProviderEx(name);
+            map $1, prov.searchRecords(NOTHING, {"modified_after": start, "modified_before": end});
+            assertEq(period, handler.requests.last().params, name);
+            map $1, prov.searchRecords();
+            assertEq({}, handler.requests.last().params, name);
+            if (name != "orders") {
+                map $1, prov.searchRecords(NOTHING, {"modified_after": start});
+                assertEq(period{"modifiedAfter",}, handler.requests.last().params, name);
+            }
+            map $1, prov.searchRecords(NOTHING, {
+                "modified_after": "2026-12-01T10:00:00.5+01:00",
+                "modified_before": "2026-12-03T10:00:00+01:00",
+            });
+            assertEq(period, handler.requests.last().params, name + ": text");
+            # a duration is no date; before, all records since 1970 were found
+            int count = handler.requests.size();
+            foreach string option in (("modified_after", "modified_before")) {
+                assertThrows("SQUARESPACE-DATE-ERROR", "duration", sub () {
+                    map $1, prov.searchRecords(NOTHING, {option: -7D});
+                });
+            }
+            assertEq(count, handler.requests.size(), name + ": nothing is sent");
+        }
+
+        AbstractDataProvider orders = provider.getChildProviderEx("orders");
+        handler.orders = map ("id": "o" + $1, "modifiedOn": sprintf("2026-12-02T0%d:00:00.000Z", $1)), xrange(1, 4);
+        handler.requests = ();
+        # one end only: the other one is taken once and is on the first page only
+        date before = now_us();
+        assertEq(("o1", "o2", "o3"), (map $1.id, orders.searchRecords(NOTHING, {"modified_after": start})));
+        date after = now_us();
+        assertEq(3, handler.requests.size());
+        assertEq(period.modifiedAfter, handler.requests[0].params.modifiedAfter);
+        date sent = date(handler.requests[0].params.modifiedBefore);
+        assertTrue(sent >= before - 1ms && sent <= after, "the end is the current time");
+        assertEq((("cursor",), ("cursor",)), (map keys $1.params, handler.requests[1..]));
+
+        handler.requests = ();
+        assertEq(("o1", "o2", "o3"), (map $1.id, orders.searchRecords(NOTHING, {"modified_before": end})));
+        assertEq({"modifiedAfter": "1970-01-01T00:00:00.000Z"} + period{"modifiedBefore",},
+            handler.requests[0].params);
+
+        # a start in the future: the end is after it
+        handler.requests = ();
+        assertEq((), (map $1.id, orders.searchRecords(NOTHING, {"modified_after": 2999-01-01Z})) ?? ());
+        assertEq({
+            "modifiedAfter": "2999-01-01T00:00:00.000Z",
+            "modifiedBefore": "2999-01-01T00:00:00.001Z",
+        }, handler.requests[0].params);
+
+        # other filters are kept
+        handler.requests = ();
+        map $1, orders.searchRecords(NOTHING, {"fulfillment_status": "PENDING", "customer_id": "c1"});
+        assertEq({"customerId": "c1", "fulfillmentStatus": "PENDING"}, handler.requests[0].params);
+    }
+
+    #! An order that changes after the end of the period has been taken comes with the next look
+    ordersTriggerTests() {
+        DocumentedSquarespaceHandler handler();
+        hash<auto> h = startServer(handler);
+        on_exit h.server.stop();
+
+        date start = 2026-12-01T10:00:00+01:00;
+        handler.orders = ({"id": "o1", "modifiedOn": "2026-12-01T09:30:00.000Z"},);
+        # while the first look is on its way, another order comes in
+        date changed;
+        handler.on_orders = sub () {
+            if (!exists changed) {
+                changed = date(handler.requests[0].params.modifiedBefore) + 1ms;
+                push handler.orders, {
+                    "id": "o2",
+                    "modifiedOn": SquarespaceDataProviderBase::formatDateTime(changed),
+                };
+            }
+        };
+        LookingOrdersTrigger trigger(h.rest, start);
+        trigger.look();
+        assertEq(("o1",), trigger.events);
+        # an order of exactly the start is one of the records after the time that is sent
+        assertEq("2026-12-01T08:59:59.999Z", handler.requests[0].params.modifiedAfter);
+        assertEq(("modifiedAfter", "modifiedBefore"), keys handler.requests[0].params);
+        while (now_us() <= changed + 1ms) {
+            usleep(1ms);
+        }
+        trigger.look();
+        assertEq(("o1", "o2"), trigger.events);
+        trigger.look();
+        assertEq(("o1", "o2"), trigger.events, "no order is reported twice");
+    }
+
+    #! The start date of the form is sent in UTC, and after a restart the trigger goes on at its position
+    ordersTriggerStartTests() {
+        DocumentedSquarespaceHandler handler();
+        hash<auto> h = startServer(handler);
+        on_exit h.server.stop();
+
+        # one order before the start, one of exactly the start, and a later one
+        handler.orders = (
+            {"id": "o1", "modifiedOn": "2026-12-01T08:59:59.000Z"},
+            {"id": "o2", "modifiedOn": "2026-12-01T09:00:00.000Z"},
+            {"id": "o3", "modifiedOn": "2026-12-01T09:30:00.250Z"},
+        );
+        *hash<auto> position;
+        code<nothing(hash<auto>)> saver = nothing sub (hash<auto> checkpoint) {
+            position = checkpoint;
+        };
+        # the start as a date, and as the texts that a form can have, in time zones east and west of UTC
+        foreach auto start in ((2026-12-01T10:00:00+01:00, "2026-12-01T10:00:00+01:00", "2026-12-01T04:00:00-05:00")) {
+            DataProviderDataContextHelper dch({"start_date": start});
+            string desc = sprintf("%y", start);
+            delete position;
+            handler.requests = ();
+            LookingOrdersTrigger first(h.rest);
+            first.setCheckpointPersistence(NOTHING, saver);
+            first.look();
+            assertEq(("o2", "o3"), first.events, desc);
+            assertEq("2026-12-01T08:59:59.999Z", handler.requests[0].params.modifiedAfter, desc);
+            assertEq(2026-12-01T09:30:00.25Z, position.last_check, desc);
+
+            # the same start date after a restart
+            handler.requests = ();
+            LookingOrdersTrigger second(h.rest);
+            second.setCheckpointPersistence(position, saver);
+            second.look();
+            assertEq((), second.events, desc);
+            assertEq("2026-12-01T09:30:00.249Z", handler.requests[0].params.modifiedAfter, desc);
+        }
+
+        # an earlier start date after a restart: the trigger goes back to it
+        {
+            DataProviderDataContextHelper dch({"start_date": 2026-12-01T09:00:00+01:00});
+            handler.requests = ();
+            LookingOrdersTrigger third(h.rest);
+            third.setCheckpointPersistence(position, saver);
+            third.look();
+            assertEq(("o1", "o2", "o3"), third.events);
+            assertEq("2026-12-01T07:59:59.999Z", handler.requests[0].params.modifiedAfter);
+        }
+    }
+
+    #! The record is the transaction; the list of the answer stays for saved automations
+    transactionByIdTests() {
+        DocumentedSquarespaceHandler handler();
+        hash<auto> h = startServer(handler);
+        on_exit h.server.stop();
+
+        SquarespaceTransactionsDataProvider transactions(h.rest);
+        list<hash<auto>> recs = map $1, transactions.searchRecords(NOTHING, {"transaction_id": "t1"});
+        assertEq(1, recs.size());
+        assertEq("t1", recs[0].id);
+        assertEq("t1", recs[0].documents[0].id);
+        # the fields can be used in a condition
+        assertEq(1, (map $1, transactions.searchRecords({"id": "t1"}, {"transaction_id": "t1"})).size());
+        # several IDs, or an answer without transactions, are one record with the list: the action takes only one record
+        foreach hash<auto> i in ((
+            {"ids": "t1", "documents": ("t1",)},
+            {"ids": "t1,t2", "documents": ("t1", "t2")},
+            {"ids": "none", "documents": ()},
+        )) {
+            hash<auto> options = {"transaction_id": i.ids};
+            assertEq(1, (map $1, transactions.searchRecords(NOTHING, options)).size(), i.ids);
+            *hash<auto> rec = transactions.searchSingleRecord(NOTHING, options);
+            assertEq(i.documents, (map $1.id, rec.documents) ?? (), i.ids);
+            assertEq(i.ids == "t1" ? "t1" : NOTHING, rec.id, i.ids);
         }
     }
 }

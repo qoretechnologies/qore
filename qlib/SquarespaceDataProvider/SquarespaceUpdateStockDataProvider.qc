@@ -109,9 +109,9 @@ public class SquarespaceUpdateStockDataProvider inherits SquarespaceDataProvider
 
         string key;
         if (operation == "DECREMENT") {
-            key = "decrementQuantity";
+            key = "decrementOperations";
         } else {
-            key = "incrementQuantity";
+            key = "incrementOperations";
         }
 
         hash<auto> body = {
