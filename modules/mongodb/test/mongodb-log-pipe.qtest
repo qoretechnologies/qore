@@ -1,0 +1,87 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - open(2) of a named pipe without a reader
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires Util
+%requires FsUtil
+%requires mongodb
+%requires ../../../examples/test/TestInterpreter.qm
+
+%exec-class MongoLogPipeTest
+
+#! The driver's structured log to a named pipe (MONGODB_LOG_PATH)
+/** The stream is opened once for the process, by the first entry. A pipe without a reader must not make the threads
+    that log wait for one: the log then goes to stderr. With a reader, the entries go to the pipe. The client asks a
+    port where nothing listens, so no MongoDB server is needed; the driver logs its search for the server. The
+    entries about connections are not asked for: the driver logs the creation of the client before the module can
+    set its handler of the log, and opens the path itself for that.
+*/
+class MongoLogPipeTest inherits QUnit::Test {
+    constructor() : QUnit::Test("MongoLogPipeTest", "1.0") {
+        addTestCase("a pipe without a reader", \noReaderTest());
+        addTestCase("a pipe with a reader", \readerTest());
+        set_return_value(main());
+    }
+
+    noReaderTest() {
+        checkDriver();
+        TmpDir dir("mongodb-log-pipe-");
+        string path = dir.path + "/log";
+        assertEq(0, mkfifo(path));
+        Queue done();
+        startChild(path, done);
+        *string out;
+        try {
+            out = done.get(60s);
+        } catch (hash<ExceptionInfo> ex) {
+            # the open waits: open both ends, so that the child ends
+            File f();
+            f.open2(path, O_RDWR | O_NONBLOCK);
+            done.get(60s);
+        }
+        assertRegex("Failed to open log file '" + path + "'", out ?? "the child did not end");
+        assertRegex("ended: MONGODB-", out ?? "");
+    }
+
+    readerTest() {
+        checkDriver();
+        TmpDir dir("mongodb-log-pipe-");
+        string path = dir.path + "/log";
+        assertEq(0, mkfifo(path));
+        # opened for reading and writing: the open does not wait, and the entries of a child that has ended are kept
+        File f();
+        f.open2(path, O_RDWR | O_NONBLOCK);
+        Queue done();
+        startChild(path, done);
+        string out = done.get(60s);
+        assertFalse(out =~ /Failed to open log file/, "the pipe is opened");
+        assertRegex("ended: MONGODB-", out);
+        assertTrue(f.isDataAvailable(0));
+        assertRegex("[Ss]erver", f.readLine() ?? "", "the entries are in the pipe");
+    }
+
+    #! runs a client that logs to the path in a process of its own, whose output goes to the queue
+    private static startChild(string path, Queue done) {
+        string cmd = sprintf("MONGODB_LOG_SERVER_SELECTION=debug MONGODB_LOG_PATH='%s' '%s' "
+            "'%s/mongodb-log-pipe-child.q' 2>&1", path, TestInterpreter::qore_interpreter(), get_script_dir());
+        background sub () {
+            try {
+                done.push(backquote(cmd));
+            } catch (hash<ExceptionInfo> ex) {
+                done.push(ex.err + ": " + ex.desc);
+            }
+        }();
+    }
+
+    private checkDriver() {
+        if (compare_version(mongodb_get_driver_version(), "1.30.0") < 0) {
+            testSkip("libmongoc has no structured log before 1.30.0");
+        }
+    }
+}

@@ -50,6 +50,9 @@
 namespace QoreDataFrameNS {
 
 //! Opens a Parquet file for reading with O_CLOEXEC and moves the descriptor off 0-2 (qore#8639)
+/** O_NONBLOCK changes nothing for a regular file.  The open of a named pipe would wait for a writer, although a pipe
+    cannot be read as a Parquet file, whose metadata is at its end
+*/
 static int openParquetReadFd(const std::string& path, ExceptionSink* xsink) {
     int flags = O_RDONLY;
 #ifdef O_CLOEXEC
@@ -57,6 +60,8 @@ static int openParquetReadFd(const std::string& path, ExceptionSink* xsink) {
 #endif
 #ifdef _WIN32
     flags |= _O_BINARY;
+#else
+    flags |= O_NONBLOCK;
 #endif
     int fd;
     do {

@@ -1211,6 +1211,8 @@
     - data of any size can be written to an encrypting or decrypting
       @ref Qore::TransformOutputStream "TransformOutputStream" in one call,
       with each cipher that processes data in parts
+    - a cancellation, a program interrupt or a sandbox limit ends the wait of the \c history_save() and \c history_load()
+      functions of the \c linenoise module for the other end of a named pipe (see @ref cancel_open "Cancellation Points")
 
     @section bug_fixes_3_0_threads Threads, Programs and Runtime
 
