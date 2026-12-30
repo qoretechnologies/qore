@@ -344,7 +344,10 @@ public class ApolloDataProviderBase inherits DataProvider::AbstractDataProvider 
                 checkResponse(response);
                 return response.body ?? {};
             } catch (hash<ExceptionInfo> ex) {
-                if (retryRequest(ex, \retries, method)) {
+                # Search reads are repeatable. Enrichment and match requests can spend credits.
+                bool read_only = method == "POST" && inlist(path, (
+                    "accounts/search", "contacts/search", "mixed_companies/search", "mixed_people/api_search"));
+                if (retryRequest(ex, \retries, method, read_only)) {
                     continue;
                 }
                 rethrow;
@@ -357,9 +360,10 @@ public class ApolloDataProviderBase inherits DataProvider::AbstractDataProvider 
         @param retries reference to retry counter
         @return True if the request should be retried
     */
-    private bool retryRequest(hash<ExceptionInfo> ex, reference<int> retries, string method) {
+    private bool retryRequest(hash<ExceptionInfo> ex, reference<int> retries, string method,
+            bool read_only = False) {
         if (retries >= MaxRetries || DataProviderRetryUtil::retriesSuppressed()
-                || !RestClientIo::RestClientIo::canRepeatRequest(method, ex)) {
+                || !RestClientIo::RestClientIo::canRepeatRequest(method, ex, read_only)) {
             return False;
         }
         # Retry on certain socket errors
