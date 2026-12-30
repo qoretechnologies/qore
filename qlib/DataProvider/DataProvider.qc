@@ -1913,6 +1913,7 @@ class MyProvider {
         map type_cache.markBuiltin($1), paths;
     }
 
+    # process-wide registry getter (qore#8245)
     #! Returns the per-tenant read view of the type cache for the calling code, or @ref nothing to use the
     #! process-wide cache directly (qore#10127)
     /** Code that is not sandboxed, and sandboxed code that is not tenant-isolated (\c QSEL_CODE_SAFETY, which runs
