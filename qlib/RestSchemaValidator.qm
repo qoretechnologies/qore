@@ -4500,6 +4500,10 @@ public namespace RestSchemaValidator {
                     pairs += key + encode_url(string(i.value), True);
                     continue;
                 }
+                # An empty collection contributes no pair, even when other parameters follow it.
+                if (!i.value) {
+                    continue;
+                }
                 *string sep = separators{i.key};
                 string delim = sep ? (sep == "," ? sep : encode_url(sep, True)) : separator + key;
                 pairs += key + (map encode_url(string($1), True), i.value).join(delim);

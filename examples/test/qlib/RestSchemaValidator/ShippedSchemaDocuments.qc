@@ -138,6 +138,8 @@ class ShippedSchemaDocumentsBase inherits QUnit::Test {
                 object op = pio.getOperation(method.lwr(), path.key);
                 hash<auto> params = (pio.parameters ?? {}) + (op.parameters ?? {});
                 *string array;
+                string array_value;
+                string scalar_value;
                 *string scalar;
                 foreach auto p in (params.iterator()) {
                     if (p.inLoc != "query") {
@@ -146,14 +148,17 @@ class ShippedSchemaDocumentsBase inherits QUnit::Test {
                     auto item = schema instanceof OpenApi3Schema ? p.schema : p;
                     if (item.type == "array") {
                         array = p.name;
+                        array_value = (keys item.items.enumValues)[0] ?? "1";
                     } else if (inlist(item.type, ("integer", "number", "string", "boolean"))) {
                         scalar = p.name;
+                        scalar_value = (keys item.enumValues)[0] ?? "1";
                     }
                 }
                 if (!array || !scalar) {
                     continue;
                 }
-                string uri = path.key + "?" + encode_url(array, True) + "=1&" + encode_url(scalar, True) + "=1";
+                string uri = path.key + "?" + encode_url(array, True) + "=" + encode_url(array_value, True)
+                    + "&" + encode_url(scalar, True) + "=" + encode_url(scalar_value, True);
                 try {
                     schema.processRequest(method, uri);
                 } catch (hash<ExceptionInfo> ex) {

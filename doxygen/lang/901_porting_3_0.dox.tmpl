@@ -2344,10 +2344,10 @@
     the signed 64-bit range and numbers that overflow a floating-point value (issue #10355).
 
     @par Query Array Separators
-    The @ref openapi3intro "OpenApi3" and @ref swaggerintro "Swagger" clients and servers keep an escaped comma
-    (\c %2C) inside a string item. Use a literal comma between CSV items. Numeric, boolean and date items still
-    accept escaped commas as CSV separators. A comma no longer separates items when another delimiter is declared.
-    For example, an integer array declared as \c pipeDelimited rejects \c 1,2. Use \c 1%7C2 (issue #10355).
+    @ref openapi3intro "OpenApi3" and @ref swaggerintro "Swagger" keep \c %2C in string items. Use literal commas
+    between CSV items. Numeric, boolean and date items still accept escaped commas as CSV separators.
+    An integer array with \c pipeDelimited rejects \c 1,2. Use \c 1%7C2. For Swagger \c collectionFormat
+    \c multi, use <tt>?m=1&amp;m=2</tt> for integers. The form <tt>?m=1,2</tt> is refused (issue #10355).
 
     @par Data Provider Path Parameters
     OpenApi3DataProvider now sends object values and \c label and \c matrix parameters in the \c path field where it

@@ -222,14 +222,15 @@ class SwaggerPathParametersTest inherits QUnit::Test {
 
     mixedTest() {
         foreach list<auto> row in (
-            ({"type": "integer"}, "5"), ({"type": "number"}, "1.5"), ({"type": "boolean"}, "true"),
+            ({"type": "integer"}, "5"), ({"type": "number"}, "1.5"), ({"type": "boolean"}, "true", "1"),
             ({"type": "string"}, "a%2Cb"), ({"type": "string", "format": "date"}, "2026-03-04"),
-            ({"type": "string", "format": "date-time"}, "2026-03-04T05:06:07Z")
+            ({"type": "string", "format": "date-time"}, "2026-03-04T05:06:07Z",
+                "2026-03-04T05%3A06%3A07%2B00%3A00")
         ) {
             SwaggerSchema schema = mixedSchema(row[0]);
             foreach string sep in ("&", ";") {
                 string uri = schema.processRequest("GET", "/a?v=a,b" + sep + "n=" + row[1]).uri_path;
-                assertTrue(uri.find(sep + "n=") > 0, row[1]);
+                assertEq("/a?v=a,b" + sep + "n=" + (row[2] ?? row[1]), uri, row[1]);
             }
         }
     }
@@ -241,9 +242,13 @@ class SwaggerPathParametersTest inherits QUnit::Test {
 
     emptyItemsTest() {
         hash<auto> array = {"type": "array", "items": {"type": "integer"}};
+        assertEq("/a?", getSchema("query", array).processRequest("GET", "/a?v=").uri_path);
+        assertEq("/a?n=5", mixedSchema({"type": "integer"}).processRequest("GET", "/a?v=&n=5").uri_path);
         check(getSchema("query", array), "/a?v=", {"": (), "1,": (1,), "1%2C2": (1, 2)}, (), "integer");
         check(getSchema("query", array + {"collectionFormat": "pipes"}), "/a?v=",
             {"1%7C2": (1, 2)}, ("1,2",), "pipes");
+        check(getSchema("query", array + {"collectionFormat": "multi"}), "/a?v=",
+            {"1&v=2": (1, 2)}, ("1,2",), "multi");
         array.items = {"type": "number"};
         check(getSchema("query", array), "/a?v=", {"1%2c2": (1.0, 2.0)}, (), "number");
         array.items = {"type": "boolean"};
