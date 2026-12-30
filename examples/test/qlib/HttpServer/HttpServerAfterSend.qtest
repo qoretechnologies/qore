@@ -446,6 +446,8 @@ l50Xb2GWQesIt9k5jF5IOw==
         addTestCase("HTTP/2 connection closed before the result is delivered", \h2ClosedBeforeResultTest());
         addTestCase("HTTP/2 server stopped before the result is delivered", \h2StoppedBeforeResultTest());
         addTestCase("HTTP/3 server stopped before the result is delivered", \h3StoppedBeforeResultTest());
+        addTestCase("HTTP/1.1 listener stopped before the result is handled", \h1ListenerStoppedBeforeResultTest());
+        addTestCase("HTTP/1.1 controller stopped before the result is handled", \h1ControllerStoppedBeforeResultTest());
         set_return_value(main());
     }
 
@@ -861,10 +863,14 @@ l50Xb2GWQesIt9k5jF5IOw==
     }
 
     #! returns a server of its own for a test that stops its listener, with one TLS listener for HTTP/1.1, HTTP/2 and HTTP/3
-    private HttpServer getOwnServer(reference<hash<auto>> info) {
+    /** @param info the listener's information
+        @param drain_timeout the time that a stop waits for the connections, if not the default
+    */
+    private HttpServer getOwnServer(reference<hash<auto>> info, *timeout drain_timeout) {
         Logger logger("after-send-own", LoggerLevel::getLevelInfo());
         logger.addAppender(capture);
-        HttpServer rv(<HttpServerOptionInfo>{"logger": logger});
+        HttpServer rv(<HttpServerOptionInfo>{"logger": logger} + (exists drain_timeout
+            ? <HttpServerOptionInfo>{"drain_timeout": drain_timeout} : NOTHING));
         rv.setHandler("after-send", "/as/", NOTHING, handler);
         info = rv.addListener(<HttpListenerOptionInfo>{
             "node": "127.0.0.1",
@@ -925,6 +931,76 @@ l50Xb2GWQesIt9k5jF5IOw==
         release.dec();
         assertEq(0, stopped.waitForZero(60s), "the listener has stopped");
         # waits for the callbacks of the server
+        delete own;
+        assertEq(0, recorder.results.size(), "the callback is called only once");
+    }
+
+    h1ListenerStoppedBeforeResultTest() {
+        foreach string name in (("stream", "stream-length")) {
+            h1StoppedBeforeResultTest(name, True);
+        }
+    }
+
+    h1ControllerStoppedBeforeResultTest() {
+        foreach string name in (("stream", "stream-length")) {
+            h1StoppedBeforeResultTest(name, False);
+        }
+    }
+
+    #! the client has the complete HTTP/1.1 response, and the server stops before a worker handles the send's end
+    /** The worker is held before it reads the connection's entry, so that the stop is always first.
+
+        @param name the case of the response
+        @param listener True: only the listener stops; False: the async I/O controller of the server
+        stops
+    */
+    private h1StoppedBeforeResultTest(string name, bool listener) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the end of a send can only be held in debug builds");
+        }
+        hash<auto> info;
+        HttpServer own = getOwnServer(\info, 0);
+        Counter reached(1);
+        Counter release(1);
+        bool released;
+        on_exit if (!released) {
+            release.dec();
+        }
+        call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetConnectionUpdateHook",
+            sub (HttpServerAsyncIo::HttpAsyncSocketIoController controller, string point, string uh) {
+                if (point == "response-written") {
+                    reached.dec();
+                    release.waitForZero(60s);
+                }
+            });
+        on_exit call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetConnectionUpdateHook");
+
+        string id = getId(name);
+        HTTPClient hc({
+            "url": "https://127.0.0.1:" + info.port,
+            "ssl_verify_cert": False,
+            "http_version": "1.1",
+            "timeout": 30s,
+        });
+        hc.setHttp2Mode("disabled");
+        checkResponse(name, send(hc, "/as/" + name, id));
+        assertEq(0, reached.waitForZero(30s), "a worker is about to handle the end of the send");
+        assertEq(0, recorder.results.size(), "the result has not been reported");
+
+        Counter stopped(1);
+        background sub () {
+            on_exit stopped.dec();
+            if (listener) {
+                own.stopListenerID(info.id);
+            } else {
+                own.getHttpAsyncIo().stop();
+            }
+        }();
+        # the stop reports the response while the worker is still held
+        assertSent(id);
+        released = True;
+        release.dec();
+        assertEq(0, stopped.waitForZero(60s), "the stop returns");
         delete own;
         assertEq(0, recorder.results.size(), "the callback is called only once");
     }

@@ -1274,13 +1274,14 @@ public class HttpAsyncSocketIoController {
         remove the entry there, as the close of a listener's connections or a stop of the controller does
         (qore#8044); and when a response that an operation of its own sent is complete, before the connection is kept
         or closed (\c "response-sent"), so that a test can start a drain there; and before a response waits for its
-        delay (\c "response-delayed"), so that a test can delete the async target there.  It is process-wide (it is
-        called by every controller in the process), so only trusted code with process control can set it, and the
-        method exists only in a debug build of the library
+        delay (\c "response-delayed"), so that a test can delete the async target there; and, before the entry is read,
+        when the operation that sent a response is complete (\c "response-written"), so that a test can have another
+        thread close the connection there.  It is process-wide (it is called by every controller in the process), so
+        only trusted code with process control can set it, and the method exists only in a debug build of the library
 
         @param hook the hook, called with the controller, where it is called (\c "stream-start", \c "header-read",
-        \c "response-sent" or \c "response-delayed") and the unique hash of the connection, or @ref nothing to remove
-        it; an exception that it raises is ignored
+        \c "response-sent", \c "response-delayed" or \c "response-written") and the unique hash of the connection, or
+        @ref nothing to remove it; an exception that it raises is ignored
 
         @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it, or the hook records sandbox
         provenance, runs code of a sandboxed Program, or cannot be checked (governed trusted code creates hooks in
@@ -2871,6 +2872,8 @@ public class HttpAsyncSocketIoController {
                     "cancelling and closing connection socket " + get_object_unique_hash(sock), ex);
             }
         }
+        # before the wait below, which waits for the completions
+        reportSentResponses(detached_connections);
         # Wait for all pending onComplete/abort callbacks to be processed before
         # stopping the handler pool. Cancelled WebSocket operations have their
         # onComplete dispatched asynchronously via QoreCallDispatcher. The handler
@@ -3019,6 +3022,7 @@ public class HttpAsyncSocketIoController {
                     "cancelling and closing late connection socket " + get_object_unique_hash(sock), ex);
             }
         }
+        reportSentResponses(race_connections);
         # test hook (a debug build of the library only): the last flush of the callbacks is about to be made
         if (Option::HAVE_LIBRARY_DEBUGGING && dbg_stop_phase_hook) {
             callStopPhaseHook("last-flush");
@@ -3193,6 +3197,7 @@ public class HttpAsyncSocketIoController {
                 }
             }
         }
+        reportSentResponses(conns);
         # the completions of the cancelled operations have run when the stop returns
         try {
             flushStoppedOwners(NOTHING, keys conns);
@@ -3268,6 +3273,37 @@ public class HttpAsyncSocketIoController {
         }
         if (!watched) {
             dispatchResponseSendResult(target, after_send, False);
+        }
+    }
+
+    #! Returns @ref True "True" if a connection's operation has sent its HTTP/1.x response completely
+    /** @param cinfo the entry of the connection; its operation must have been canceled or be complete
+    */
+    private:internal static bool isResponseSent(hash<HttpActiveConnectionInfo> cinfo) {
+        if (cinfo.state != HttpConnectionState::SendStreamResponse || !cinfo.stream_op) {
+            return False;
+        }
+        string state = cinfo.stream_op.getState();
+        return state == "sent" || state == "stream-complete";
+    }
+
+    #! Reports the HTTP/1.x responses of closed connections that were sent before the connections were closed
+    /** Called after the entries of the connections have been removed and their operations canceled.  The completion of
+        an operation that has sent its response can still wait for a thread then; it finds no entry, and reports
+        nothing.  A response that was not sent is reported when its entry is released.
+
+        @param conns the entries that have been removed, by the unique hashes of the connections
+    */
+    private:internal reportSentResponses(*hash<string, hash<HttpActiveConnectionInfo>> conns) {
+        foreach hash<auto> i in (conns.pairIterator()) {
+            try {
+                hash<HttpActiveConnectionInfo> cinfo = cast<hash<HttpActiveConnectionInfo>>(i.value);
+                if (cinfo.after_send && HttpAsyncSocketIoController::isResponseSent(cinfo)) {
+                    dispatchResponseSendResult(cinfo.target, cinfo.after_send, True);
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                HttpAsyncSocketIoController::logShutdownExceptionOf(self, "reporting the response of " + i.key, ex);
+            }
         }
     }
 
@@ -5269,6 +5305,7 @@ public class HttpAsyncSocketIoController {
             }
         }
         cancelDelayedResponses(conn_keys);
+        reportSentResponses(conns);
         # the streams of the connections have ended
         endSseStreams(conns);
         if (h3) {
@@ -9525,7 +9562,8 @@ public class HttpAsyncSocketIoController {
                 }
             }
             if (cancel_cinfo.after_send && orig_state == HttpConnectionState::SendStreamResponse) {
-                dispatchResponseSendResult(cancel_cinfo.target, cancel_cinfo.after_send, False);
+                dispatchResponseSendResult(cancel_cinfo.target, cancel_cinfo.after_send,
+                    HttpAsyncSocketIoController::isResponseSent(cancel_cinfo));
             }
             # an SSE stream whose operation was canceled (by the removal of its listener) has ended, as have the
             # streams of a canceled HTTP/2 connection
@@ -9536,6 +9574,12 @@ public class HttpAsyncSocketIoController {
             return;
         }
 
+        # test hook (a debug build of the library only): another thread can close the connection here
+        if (Option::HAVE_LIBRARY_DEBUGGING && dbg_conn_update_hook
+                && orig_state == HttpConnectionState::SendStreamResponse) {
+            callConnectionUpdateHook("response-written", uh);
+        }
+
         *hash<HttpActiveConnectionInfo> cinfo;
         {
             AutoReadLock al(m_pin);
@@ -9543,6 +9587,7 @@ public class HttpAsyncSocketIoController {
         }
 
         if (!cinfo) {
+            # the code that removed the entry has reported the response (see reportSentResponses())
             logIntern(LoggerLevel::DEBUG, "connection gone for %s during %y callback", uh, orig_state);
             return;
         }

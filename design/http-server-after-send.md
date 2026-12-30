@@ -110,12 +110,19 @@ recorded there, and with `False` otherwise.  A callback is removed from its hash
 it is called exactly once.  Only that thread takes the record of the response, too: a result that is delivered after the
 close has taken the callbacks finds no callback and leaves the record, which the close may not have read yet.
 
+**HTTP/1.x**: the operation that sent the response is complete when the client has the response, and a worker reports it
+in `handleConnectionResult()`.  A stop of the listener or of the controller can remove the connection's entry before
+that worker reads it.  The code that removes the entries then reports the responses that were sent
+(`reportSentResponses()`, which asks each operation for its state after it was canceled), and the worker finds no entry.
+`HttpAfterSendHolder::claim()` makes sure that only one of them calls the callback.
+
 ## Tests
 
 `examples/test/qlib/HttpServer/HttpServerAfterSend.qtest` covers every message body form over HTTP/1.1 (keep-alive
 and close), HTTP/1.0, HTTP/2 and HTTP/3, persistent sessions, inline handlers, the client going away on each
 transport, a client that closes its HTTP/2 or HTTP/3 connection before the response is watched, a connection that ends
-after the response was sent but before a worker delivers its result (the worker is held), callback exceptions,
+after the response was sent but before a worker delivers its result (the worker is held; over HTTP/1.1 for a stop of the
+listener and of the controller), callback exceptions,
 responses that are not sent as returned (and an invalid handler response being answered with a single error
 response), and — with a raw client socket that does
 not read until the callback has run — that the complete response can be read from the client socket when the
