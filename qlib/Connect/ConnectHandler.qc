@@ -84,7 +84,7 @@ public class ConnectHandler inherits HttpServer::AbstractHttpRequestHandler {
     private {
         #! Codec registry: codec name -> codec instance
         hash<string, AbstractConnectCodec> m_codecs;
-        #! Default codec (used when no specific codec is requested)
+        #! Initial codec registered by the constructor or setDefaultCodec()
         AbstractConnectCodec m_default_codec;
         #! Method registry: "service/method" -> method info
         hash<string, hash<ConnectServerMethodInfo>> m_methods;
@@ -103,7 +103,9 @@ public class ConnectHandler inherits HttpServer::AbstractHttpRequestHandler {
 
     #! Create a Connect handler
     /** @param auth optional authenticator (use new AbstractAuthenticator() for no auth)
-        @param codec optional default codec (defaults to YamlConnectCodec)
+        @param codec optional initial codec registered in the codec registry (defaults to
+        @ref YamlConnectCodec); requests must carry a matching Connect \c Content-Type header
+        (requests with a missing or unsupported \c Content-Type are answered with HTTP 415)
     */
     constructor(*HttpServer::AbstractAuthenticator auth, *AbstractConnectCodec codec)
             : HttpServer::AbstractHttpRequestHandler(auth) {
@@ -421,8 +423,15 @@ handler.registerDatagramBidi("Sensor", "Exchange",
         m_codecs{codec.name()} = codec;
     }
 
-    #! Set the default codec
-    /** @param codec the default codec (also added to registry if not present)
+    #! Register a codec and record it as the handler's default codec
+    /** Registers \a codec in the handler's codec registry if not already present.
+
+        @note Since %Connect 1.26, @ref handleRequest() selects the codec solely from the request's
+        \c Content-Type header and answers requests with a missing or unsupported \c Content-Type
+        with HTTP 415 rather than falling back to the default codec; this method is retained for API
+        compatibility and ensures \a codec is registered.
+
+        @param codec the codec to register
     */
     setDefaultCodec(AbstractConnectCodec codec) {
         m_default_codec = codec;
