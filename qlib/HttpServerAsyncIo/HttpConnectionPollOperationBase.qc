@@ -70,7 +70,10 @@ public class HttpConnectionPollOperationBase inherits AbstractPollOperation<auto
             dispatch user code
 
         @throw PERMISSION-DENIED the controller or the target is an object of a class of code that may not control
-        threads, as their methods are called on other threads (see @ref sandbox_thread_callables); nothing is set
+        threads, as their methods are called on other threads (see @ref sandbox_thread_callables)
+
+        @note after an exception the completion context is undefined, and the operation must not be submitted: set
+        the context again or drop the operation
     */
     setCompletionContext(HttpAsyncSocketIoController controller, string uh, string state,
             *HttpAsyncTarget target) {
@@ -78,6 +81,16 @@ public class HttpConnectionPollOperationBase inherits AbstractPollOperation<auto
         check_thread_callable(controller, "HttpConnectionPollOperationBase::setCompletionContext()");
         if (target) {
             check_thread_callable(target, "HttpConnectionPollOperationBase::setCompletionContext()");
+        }
+        # the objects that are replaced are released when all new values are set: the destructor of one of them can
+        # raise an exception, which would otherwise end this call with a part of the context set
+        *HttpAsyncSocketIoController old_controller;
+        if (completion_controller !== controller) {
+            old_controller = completion_controller;
+        }
+        *HttpAsyncTarget old_target;
+        if (completion_target !== target) {
+            old_target = completion_target;
         }
         # The controller owns this operation for as long as the connection is registered, and
         # removes it on close, so this back-reference can never hold a collectable cycle: while

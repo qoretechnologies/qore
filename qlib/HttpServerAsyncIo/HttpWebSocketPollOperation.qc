@@ -245,15 +245,27 @@ public class HttpWebSocketPollOperation inherits HttpWebSocketPollOperationBase,
     */
     setCompletionContext(HttpAsyncSocketIoController controller, string uh, string state,
             *HttpAsyncTarget target) {
+        # the objects that are replaced are released when the fields and the flags are set, and not with
+        # dispatch_mutex held: see HttpConnectionPollOperationBase::setCompletionContext()
+        *HttpAsyncSocketIoController old_controller;
+        if (completion_controller !== controller) {
+            old_controller = completion_controller;
+        }
+        *HttpAsyncTarget old_target;
+        if (completion_target !== target) {
+            old_target = completion_target;
+        }
         # the fields of the context are set before the flags: a frame notification that runs in between sees the
         # controller and the target set and the flags not yet, and submits a drainer, as it does once the flags are
         # set; none sees the flags set without the fields
         HttpConnectionPollOperationBase::setCompletionContext(controller, uh, state, target);
         # pinned for the method: see @ref httpasyncio_lock_pin
         Mutex dm_pin = dispatch_mutex;
-        AutoLock al(dispatch_mutex);
-        completion_context_set = True;
-        completion_target_set = exists target;
+        {
+            AutoLock al(dispatch_mutex);
+            completion_context_set = True;
+            completion_target_set = exists target;
+        }
     }
 
     #! Returns @ref True if the completion context was set and its controller, or the target that it was given, is
