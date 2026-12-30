@@ -1271,7 +1271,8 @@ pipeline.append(new QoreFilterRecordsProcessor({
     @par Missing Values in Conditions
     A condition on a missing value is unknown, as in SQL, and only a condition that is \c true finds, updates or deletes
     a record.  A value is missing if it is @ref nothing or @ref null, or if the record does not have the field; empty
-    text, \c 0 and \c false are values.
+    text, \c 0 and \c false are values.  A data provider can be stricter in an update or a delete than in a search and
+    leave out more records with a missing value; its documentation says so.
     - every comparison with a missing value is unknown, also \c !=, <tt>not in</tt> and the text operators, and also if
       both values are missing: <tt>\@n != 5</tt> does not find a record without \c n
     - \c ! keeps an unknown condition unknown: <tt>!(\@n == 5)</tt> does not find a record without \c n either
@@ -1280,8 +1281,8 @@ pipeline.append(new QoreFilterRecordsProcessor({
     - \c in is \c true if a value of the list is equal; if there is none and the list has a missing value, it is unknown
     - \c listContains and \c listContainsAny follow the same rule, and are unknown without a list: use
       <tt>\@tags == null || !listContains(\@tags, &quot;x&quot;)</tt> to find the records without a list as well
-    - \c +, \c -, \c * and <tt>/</tt> with a missing operand have no value, also for text and dates, so a comparison
-      with the result is unknown; a division by zero is an error
+    - \c +, \c -, \c *, <tt>/</tt> and <tt>%</tt> with a missing operand have no value, also for text and dates, so a
+      comparison with the result is unknown; a division by zero is an error
     - a function that needs a value has none without it: with \c n missing, <tt>upr(\@n) == &quot;A&quot;</tt>,
       <tt>abs(\@n) \> 1</tt>, <tt>\@n[0] == 1</tt> and <tt>any \@id == 1, \@n</tt> are unknown, and so are
       <tt>toInt(\@n) == 0</tt> and <tt>length(\@n) == 0</tt>; an empty list and empty text have the length \c 0, so

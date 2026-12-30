@@ -59,8 +59,13 @@ class RestSchemaRecordWriteCondition {
             DP_EXPR_TEMPLATE: True,
         };
 
-        # the operators and functions that have a result for an operand without a value
+        # the operators and functions that have a result for an operand without a value: the ones that ask for it, and
+        # the ones that pass over it
         const MissingOps = {
+            DP_FUNC_CONCAT: True,
+            DP_FUNC_GREATEST: True,
+            DP_FUNC_LEAST: True,
+            DP_FUNC_FORMAT: True,
             DP_FUNC_COALESCE: True,
             DP_FUNC_NULLIF: True,
             DP_FUNC_IS_BLANK: True,

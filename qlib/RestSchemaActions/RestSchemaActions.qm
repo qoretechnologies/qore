@@ -510,6 +510,9 @@ module RestSchemaActions {
       its updates and deletes, so that such a record fits neither the comparison nor its negation; a field that a
       record does not have is a missing value and no error (see @ref restschemarecordfilter_types and
       @ref dpql_missing_values)
+    - behaviour change: an update or a delete with \c concat, \c greatest, \c least or \c format in its condition
+      takes the records that a search with the same condition finds, also if an argument of the function is missing
+      (see @ref restschemarecordfilter_write)
 
     @section restschemaactionsv1_16 RestSchemaActions v1.16
     - functions of fields in the conditions of table reads and writes are evaluated for each record locally

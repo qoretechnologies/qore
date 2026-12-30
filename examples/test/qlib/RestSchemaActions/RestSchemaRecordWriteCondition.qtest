@@ -177,6 +177,7 @@ public class RestSchemaRecordWriteConditionTest inherits QUnit::Test {
         addTestCase("functions of fields in a condition", \functionTest());
         addTestCase("records without a value", \missingValueTest());
         addTestCase("a search and an update with the same condition", \searchedAndChangedTest());
+        addTestCase("functions that pass over a missing value", \passedOverTest());
         addTestCase("a filter for a value inside of an object", \recordFieldTest());
         addTestCase("words with a meaning of their own", \specialWordTest());
         addTestCase("values of template references", \templateTest());
@@ -467,6 +468,60 @@ public class RestSchemaRecordWriteConditionTest inherits QUnit::Test {
             assertEq(row[1], (map $1.id, t.searchRecords(row[0])).join(""), label + ": search");
             check(row[1], row[0], label, NOTHING, NOTHING, records);
         }
+    }
+
+    #! checks which records a search finds and which ones an update and a delete with the same condition change
+    private checkBoth(string found, string changed, string cond, list<hash<auto>> records) {
+        RestSchemaTableDataProvider t = table(new StoreClient(records));
+        assertEq(found, ((map $1.id, t.searchRecords(parse(cond))) ?? ()).join(""), cond + ": search");
+        check(changed, parse(cond), cond, NOTHING, NOTHING, records);
+    }
+
+    passedOverTest() {
+        # "d" has no values; "z" has 0 and empty text, and no milestone
+        list<hash<auto>> records = Records + {"id": "z", "name": "z", "status": "",
+            "created": "2026-03-01T12:00:00Z", "changed": "2026-03-02T12:00:00Z", "count": 0, "ready": False};
+        # the condition, the records for which it is true, and the ones for which its negation is true
+        foreach list<string> row in ((
+            ('concat(@name, @status) == "d"', "d", "abcz"),
+            ('greatest(@count, 3) == 3', "dz", "abc"),
+            ('least(@count, 10) == 10', "bcd", "az"),
+            ('format("%s-%s", @name, @status) like "d-%"', "d", "abcz"),
+            # as a condition
+            ('greatest(@count, 0)', "abc", "dz"),
+            ('least(@count, 10)', "abcd", "z"),
+            # a calculation without a value is passed over too
+            ('greatest(@count + 1, 3) == 3', "dz", "abc"),
+            ('concat(@count + 1, "x") == "x"', "d", "abcz"),
+            # the question if there is a value: "greatest" has none if all arguments are missing, and "concat" always
+            # has one
+            ('greatest(@count, @milestone.id) == null', "d", "abcz"),
+            ('concat(@count) == null', "", "abcdz"),
+        )) {
+            # a table does not take "like" or a function as its outermost operator
+            checkBoth(row[1], row[1], '@name != "none" && ' + row[0], records);
+            checkBoth(row[2], row[2], "!(" + row[0] + ")", records);
+        }
+        # a calculation without a value: neither the comparison nor its negation takes "d", unless another part does
+        foreach list<string> row in ((
+            ('(@count + 1) == 5', "", "abcz", "d"),
+            ('(@count + 1) == 6', "a", "bcz", "ad"),
+            ('(@count + 1) != 5', "abcz", "", "abcdz"),
+            ('(@count + 1) not in (5, 6)', "bcz", "a", "bcdz"),
+        )) {
+            checkBoth(row[1], row[1], row[0], records);
+            checkBoth(row[2], row[2], "!(" + row[0] + ")", records);
+            checkBoth(row[1], row[1], row[0] + ' || @name == "none"', records);
+            checkBoth(row[3], row[3], row[0] + ' || @name == "d"', records);
+        }
+        # an update and a delete leave out a record that a search finds
+        checkBoth("d", "", '(@count + 1) == null', records);
+        checkBoth("d", "", 'trim(@name, @status) == "d"', records);
+        checkBoth("z", "", 'round(@count, @milestone.id) == 0', records);
+        checkBoth("z", "", 'format_number(@count, ",", ".", @milestone.id) == "0.00"', records);
+        # an error is not a missing value: nothing is written, also not for "a", which comes first and fits
+        checkRefused("DIVISION-BY-ZERO", parse('@name != "none" && concat(@name, 5 / @count) like "a%"'), "an error", 1,
+            NOTHING, NOTHING, records);
     }
 
     recordFieldTest() {

@@ -122,8 +122,15 @@ public hashdecl RestSchemaRecordFilterSplit {
       @ref null changes such a record.  A name that the record type does not have is refused before anything is read
     - A comparison of a field with another field or with a calculation is unknown for a record without a value in one of
       them, so that neither it nor its negation with \c not fits.  This is also so in a part of \c or; only operators
-      and functions that are meant for a missing value, such as \c coalesce, \c is_blank and \c has-value, have a
-      result
+      and functions that are meant for a missing value, such as \c coalesce, \c is_blank and \c has-value, or that pass
+      over it (\c concat, \c greatest, \c least and \c format) have a result.  These four pass over a
+      calculation without a value as well: <tt>concat(\@count + 1, "x") == "x"</tt> fits a record without \c count.
+      \c greatest and \c least have no value if all of their arguments are missing, so
+      <tt>greatest(\@low, \@high) == null</tt> fits such a record
+    - An update or a delete is stricter than a search in two cases and leaves out a record that the search finds: if the
+      condition asks if a calculation has a value (ex: <tt>(\@count + 1) == null</tt> for a record without \c count),
+      and if only an optional argument of another function is missing (ex: <tt>round(\@price, \@digits) == 5</tt> for a
+      record without \c digits)
     - A value must have the type of its field.  A field that has an object or a list cannot be compared with a single
       value; if the option of an API takes one value of an object, such as the title of a milestone, the table declares
       it in @ref RestSchemaActions::RestSchemaRecordFilterInfo::record_field "record_field", and it is compared if the
