@@ -108,7 +108,7 @@ public class AbstractDataKeepLimit {
     #! Called in place of keep() for a part of the data of a file or stream, before the part is kept
     /** The part counts as one value.  Its size is that of the text; the records parsed from it need several times
         as much memory: about 14 times for a JSON list of hashes with three short values, and about 7 times if
-        there are longer texts.
+        there are longer texts; EDIFACT data need 11 to 14 times as much while they are split into segments.
 
         @param what the kind of the object that asks, as for keep()
         @param bytes the size of the part in bytes; if a file is unpacked while it is read, that of the unpacked data
@@ -317,6 +317,10 @@ public class AbstractDataProcessor inherits Qore::Serializable {
           read and for the rest, and once for all inline data; they are given back when the iterator with the records
           ends, also if the provider ended before or has another limit then: such an iterator does not count as a kept
           value here
+        - \c "edifact-read" asks for the text in the same way, as @ref EdifactUtil::EdifactReadDataProvider
+          "EdifactReadDataProvider" keeps all segments until the iterator ends
+        - \c "fixed-length-write" asks once for each record if it was created without a path and a stream; the text
+          stays in memory until the provider ends
 
         A data provider raises the exception of the limit as it raises the others of the same call:
         @ref AbstractDataProvider::createRecord() "createRecord()" raises \c CREATE-RECORD-ERROR with the text of the

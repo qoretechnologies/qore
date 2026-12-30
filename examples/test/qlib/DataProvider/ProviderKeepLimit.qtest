@@ -29,6 +29,8 @@
 %requires QUnit
 %requires DataProvider
 %requires CsvUtil
+%requires EdifactUtil
+%requires FixedLengthUtil
 %requires JsonFileDataProvider
 %requires YamlDocumentDataProvider
 %requires FsUtil
@@ -197,6 +199,13 @@ class FlagWriter inherits JsonFileWriteDataProvider {
     }
 }
 
+#! Writes to a stream with a writer of its own
+class OwnFixedLengthWriter inherits FixedLengthWriteDataProvider {
+    constructor(hash<auto> opts, OutputStream stream, hash<auto> spec) : FixedLengthWriteDataProvider(opts) {
+        writer = new FixedLengthWriter(stream, spec);
+    }
+}
+
 #! Reads its data itself
 class OwnReader inherits JsonFileReadDataProvider {
     constructor() : JsonFileReadDataProvider({"data": "[]"}) {
@@ -269,6 +278,12 @@ public class ProviderKeepLimitTest inherits QUnit::Test {
         addTestCase("a search before another one reads", \outerSearchTest());
         addTestCase("searches that read at one time", \parallelReadTest());
         addTestCase("a derived class that reads", \derivedReadTest());
+        addTestCase("fixed-length text written in memory", \fixedLengthTest());
+        addTestCase("fixed-length text that is not kept", \fixedLengthNotKeptTest());
+        addTestCase("EDIFACT data", \edifactTest());
+        addTestCase("EDIFACT data in blocks", \edifactBlocksTest());
+        addTestCase("errors while EDIFACT data are read", \edifactErrorsTest());
+        addTestCase("EDIFACT iterators", \edifactIteratorTest());
         addTestCase("counting object", \counterTest());
         addTestCase("sandboxed code", \sandboxTest());
         set_return_value(main());
@@ -827,6 +842,197 @@ public class ProviderKeepLimitTest inherits QUnit::Test {
         assertEq((10,), limit.values, "the text of the derived class is counted");
         assertEq(({"a": 1},), map $1, i);
         delete i;
+        assertEq(Empty, limit.state());
+    }
+
+    #! the text cannot be taken, so all records stay counted until the provider ends
+    fixedLengthTest() {
+        const hash<auto> Spec = {"r": {"id": {"length": 2, "type": "int"}, "name": {"length": 6, "type": "string"}}};
+        list<hash<auto>> lines = map ("type": "r", "record": $1), records;
+        CountingLimit limit(3);
+        FixedLengthWriteDataProvider p({"spec": Spec});
+        p.setKeepLimit(limit);
+        map p.createRecord($1), lines[0..2];
+        assertEq(lines[0..2], limit.values);
+        assertEq(("fixed-length-write",), keys limit.kinds);
+        for (int i = 0; i < 2; ++i) {
+            assertThrows("CREATE-RECORD-ERROR", "TEST-LIMIT: .*no more than 3", \p.createRecord(), (lines[3],));
+            assertEq(3, limit.count);
+        }
+        p.finishCreate();
+        p.commit();
+        assertEq(3, limit.count, "nothing takes the text");
+        # a record that cannot be written
+        limit.max = 10;
+        assertThrows("CREATE-RECORD-ERROR", "FIELD-", \p.createRecord(),
+            ({"type": "r", "record": {"id": 100000, "name": "x"}},));
+        assertEq("3 values, size 30", limit.state());
+        assertEq(4, limit.values.size(), "it was asked for");
+        delete p;
+        assertEq(Empty, limit.state());
+    }
+
+    fixedLengthNotKeptTest() {
+        const hash<auto> Spec = {"r": {"id": {"length": 2, "type": "int"}, "name": {"length": 6, "type": "string"}}};
+        list<hash<auto>> lines = map ("type": "r", "record": $1), records;
+        string path = dir.path + DirSep + "fixed.txt";
+        CollectingStream stream();
+        CountingLimit limit(0);
+        foreach object p in (
+            new FixedLengthWriteDataProvider({"spec": Spec, "path": path}),
+            new FixedLengthWriteDataProvider({"spec": Spec, "stream": stream}),
+            new FixedLengthWriteDataProvider(path + "2", Spec),
+            new FixedLengthWriteDataProvider(stream, Spec),
+            new OwnFixedLengthWriter({"spec": Spec}, stream, Spec),
+        ) {
+            p.setKeepLimit(limit);
+            map p.createRecord($1), lines;
+            p.finishCreate();
+        }
+        assertEq((), limit.values);
+        assertEq(5 * 3 * (2 + 6 + 1), stream.data.size());
+        assertEq(5 * (2 + 6 + 1), ReadOnlyFile::readTextFile(path).size());
+
+        # without a limit
+        FixedLengthWriteDataProvider p({"spec": Spec});
+        assertEq(lines, map p.createRecord($1), lines);
+    }
+
+    private static list<auto> segments(AbstractIterator i) {
+        return map $1.raw, i;
+    }
+
+    private static string edifact(int size) {
+        return "BGM+1'FTX+AAA+++" + strmul("x", size) + "'DTM+2'";
+    }
+
+    edifactTest() {
+        string text = "UNH+1+ORDERS:D:96A:UN'" + edifact(10);
+        string path = dir.path + DirSep + "data.edi";
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC, 0600);
+        f.write(text);
+        f.close();
+        hash<string, code> cases = {
+            "path argument": auto sub (*hash<auto> o) { return new EdifactReadDataProvider(path, o); },
+            "path": auto sub (*hash<auto> o) { return new EdifactReadDataProvider({"path": path} + o); },
+            "location": auto sub (*hash<auto> o) {
+                return new EdifactReadDataProvider({"path": "file://" + path} + o);
+            },
+            "data": auto sub (*hash<auto> o) { return new EdifactReadDataProvider({"data": text} + o); },
+            "stream": auto sub (*hash<auto> o) {
+                return new EdifactReadDataProvider({"stream": new BinaryInputStream(binary(text))} + o);
+            },
+        };
+        foreach hash<auto> c in (cases.pairIterator()) {
+            CountingLimit limit();
+            EdifactReadDataProvider p = c.value();
+            p.setKeepLimit(limit);
+            assertEq((), limit.values, "nothing is kept before the search");
+            AbstractDataProviderRecordIterator i = p.searchRecords();
+            assertEq((text.size(),), limit.values, c.key);
+            assertEq(("edifact-read",), keys limit.kinds);
+            assertEq(sprintf("1 values, size %d", text.size()), limit.state());
+            AbstractDataProviderRecordIterator i2 = c.value().searchRecords();
+            assertEq(segments(i2), segments(i), c.key);
+            assertEq(1, limit.count, "the segments are kept to the end of the iterator");
+            delete i;
+            assertEq(Empty, limit.state());
+
+            # the iterators have the options of the provider, with and without a limit
+            foreach bool limited in (False, True) {
+                p = c.value({"skip_service_segments": True});
+                if (limited) {
+                    p.setKeepLimit(new CountingLimit());
+                }
+                assertEq(("BGM", "FTX", "DTM"), (map $1.tag, p.searchRecords()), c.key + ": service segments skipped");
+            }
+
+            p = c.value();
+            limit = new CountingLimit(0);
+            p.setKeepLimit(limit);
+            assertThrows("TEST-LIMIT", \p.searchRecords());
+            assertEq(Empty, limit.state());
+        }
+    }
+
+    edifactBlocksTest() {
+        # a four-byte character lies across the border of the two blocks; the data are not larger, as they are split
+        # character by character
+        string value = strmul("x", MiB - 13) + "\xc3\xa9\xf0\x9f\x98\x80\xc3\xa9";
+        binary data = binary("BGM+1'FTX+" + value + "'DTM+2'");
+        assertEq(0x80, data[MiB] & 0xc0, "the second block starts within a character");
+        CountingLimit limit();
+        EdifactReadDataProvider p({"stream": new SlowStream(data, 4096), "encoding": "UTF-8"});
+        p.setKeepLimit(limit);
+        AbstractDataProviderRecordIterator i = p.searchRecords();
+        assertEq((MiB, data.size() - MiB), limit.values);
+        list<auto> found = segments(i);
+        assertEq(3, found.size());
+        assertTrue("FTX+" + value == found[1]);
+        assertEq(data.size(), limit.size);
+        delete i;
+        assertEq(Empty, limit.state());
+
+        # refused in the middle: the rest is not read
+        data = binary(strmul("x", 3 * MiB));
+        limit = new CountingLimit(1);
+        TestInputStream stream(data);
+        p = new EdifactReadDataProvider({"stream": stream});
+        assertEq(3 * MiB, stream.data.size(), "the constructor reads nothing");
+        p.setKeepLimit(limit);
+        assertThrows("TEST-LIMIT", \p.searchRecords());
+        assertEq(MiB, stream.data.size());
+        assertEq(Empty, limit.state());
+    }
+
+    edifactErrorsTest() {
+        # the errors are the same with and without a limit
+        hash<auto> cases = {
+            "TEST-READ": {"stream": new TestInputStream(binary(edifact(10)), True)},
+            "INPUT-STREAM-ERROR": {"stream": new PartStream((binary("BGM+1'"), binary(), binary("DTM+2'")))},
+            "INVALID-ENCODING": {"stream": new BinaryInputStream(binary("FTX+") + <ff> + binary("'")),
+                "encoding": "UTF-8"},
+        };
+        foreach bool limited in ((False, True)) {
+            foreach hash<auto> c in (cases.pairIterator()) {
+                CountingLimit limit();
+                switch (c.key) {
+                    case "TEST-READ": c.value.stream.data = binary(edifact(10)); break;
+                    case "INPUT-STREAM-ERROR":
+                        c.value.stream.parts = (binary("BGM+1'"), binary(), binary("DTM+2'"));
+                        break;
+                    default: c.value.stream = new BinaryInputStream(binary("FTX+") + <ff> + binary("'")); break;
+                }
+                EdifactReadDataProvider p(c.value);
+                if (limited) {
+                    p.setKeepLimit(limit);
+                }
+                assertThrows(c.key, \p.searchRecords());
+                assertThrows("EDIFACT-READ-ERROR", "searched only once", \p.searchRecords());
+                assertEq(Empty, limit.state(), c.key);
+            }
+        }
+        # a location that cannot be read is an error of the constructor
+        assertThrows("FILE-OPEN2-ERROR", sub () { new EdifactReadDataProvider(dir.path + "/missing.edi"); });
+        assertThrows("EDIFACT-READ-ERROR", sub () { new EdifactReadDataProvider({}); });
+    }
+
+    edifactIteratorTest() {
+        string text = edifact(10);
+        CountingLimit limit();
+        EdifactReadDataProvider p({"data": text});
+        p.setKeepLimit(limit);
+        AbstractDataProviderRecordIterator i1 = p.searchRecords();
+        AbstractDataProviderRecordIterator i2 = p.searchRecords();
+        assertEq(2, limit.count);
+        delete p;
+        assertEq(2, limit.count, "the iterators outlive the provider");
+        delete i2;
+        assertEq(1, limit.count);
+        assertTrue(i1.next());
+        assertEq("BGM", i1.getValue().tag);
+        delete i1;
         assertEq(Empty, limit.state());
     }
 
