@@ -3506,29 +3506,34 @@ RestClientIo::RestClientIo rest = cast<RestClientIo::RestClientIo>(lent.copyWith
         #! Removes the logger of this client and of its masking logger without any check (see
         #! Logger::LoggerOwnerDelegation::dropLoggerForDelegation())
         private dropLoggerForDelegation() {
-            # removed also if the lock cannot be acquired (such as in a thread that is being cancelled), as the client
-            # must not keep it; without the lock, this can race a writer that holds it, which can then rebuild the
-            # masking logger with the logger that it read before (a residual, see
-            # Logger::LoggerOwnerDelegation::delegateLoggerToCaller())
-            # what the client held is released after the lock
+            # what the client held is released when this method returns, after the lock and the deferral
             hash<auto> old;
-            {
-                bool locked;
-                try {
-                    log_state_lock.lock();
-                    locked = True;
-                } catch (hash<ExceptionInfo> ex) {
-                    # removed without the lock
-                }
-                on_exit if (locked) {
-                    log_state_lock.unlock();
-                }
-                old = {"logger": remove logger, "log_masker": log_masker};
-                if (log_masker) {
-                    log_masker = new MaskingLoggerWrapper(NOTHING,
-                        (RestDiagnostics::getUrlPathTextMask(url_path_mask),));
-                }
+            try {
+                # the cancellation of the thread is deferred as in setLoggerIntern(), so that a thread that is being
+                # cancelled takes the lock too, and no writer can rebuild the masking logger with the removed logger
+                old = defer_thread_cancel(\dropLoggerIntern());
+            } catch (hash<ExceptionInfo> ex) {
+                # removed also if the lock cannot be acquired, as the client must not keep the logger
+                old = removeLoggerIntern();
             }
+        }
+
+        #! Removes the logger with \c log_state_lock held; returns what the client held, for the caller to release
+        private:internal hash<auto> dropLoggerIntern() {
+            log_state_lock.lock();
+            on_exit log_state_lock.unlock();
+            return removeLoggerIntern();
+        }
+
+        #! Removes the logger of the client and of its masking logger, if any; returns what the client held
+        private:internal hash<auto> removeLoggerIntern() {
+            # made before anything is removed, so that an error releases nothing here
+            *MaskingLoggerWrapper masker = log_masker
+                ? new MaskingLoggerWrapper(NOTHING, (RestDiagnostics::getUrlPathTextMask(url_path_mask),))
+                : NOTHING;
+            hash<auto> old = {"logger": remove logger, "log_masker": log_masker};
+            log_masker = masker;
+            return old;
         }
 
         #! Gives this client back a logger that it had (see

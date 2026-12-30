@@ -5631,6 +5631,12 @@ if (provider.supportsRequestObservation()) {
         leaving a stale logger on the client; in that case this provider and the clients that were in the initial
         list already have the new logger while the newly-created lazy client keeps its prior logger.
 
+        The providers of SendCloud and of signed Google Cloud Storage URLs use @ref True "True" in the post-step too:
+        their \c setLogger() gives a client the logger only if the calling code may give it, and a client that was
+        created meanwhile is treated as those in the list, of which
+        @ref Logger::LoggerWrapper::setLoggerAndGiveTo() "LoggerWrapper::setLoggerAndGiveTo()" leaves out the same ones.
+        A client error is raised with both values.
+
         @param client the lazily-created client; nothing is done if @ref nothing or identical to \a fallback_client
         @param fallback_client optional primary client whose logger is used when this provider has no logger of its
         own; pass @ref nothing to synchronize strictly to this provider's own logger

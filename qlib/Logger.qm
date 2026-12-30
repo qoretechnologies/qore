@@ -6178,7 +6178,7 @@ public enum LogQueryMasking : string {
     \c ticket, \c pgt and \c pgtId are those of the tickets of the CAS protocol (since Logger 1.10)
 
     \c upload_id is the parameter of the session URI of a resumable upload, which needs no other login (since Logger
-    1.13)
+    1.14)
 
     @since Logger 1.3, as the implementation of \c HttpSensitiveQueryParamNames of the \c HttpServerUtil module
 */
@@ -7325,7 +7325,11 @@ public const LogMaskValueMinLength = 8;
 
     All values are looked for in the original text, never in a text with replacements, so the result does not depend on
     their order.  Values that overlap or touch in the text are replaced together: also when a value is a part of
-    another one, nothing of either stays readable.
+    another one, or overlaps with itself, nothing of either stays readable.
+
+    A text from outside can be invalid in its encoding: nothing is masked then, and an exception is raised.  The caller
+    must not use the text in this case, as @ref MaskingLoggerWrapper::maskText() does, which gives \c "<masked>" when
+    a mask raises an exception.
 
     @par Example:
     @code{.py}
@@ -7337,6 +7341,9 @@ string text = log_mask_values("no upload first-id-tail", ("first-id", "first-id-
     @param values the values to mask; values shorter than @ref LogMaskValueMinLength are ignored
 
     @return the masked text, which is never longer than \a text; if no value is found, \a text itself
+
+    @throw INVALID-ENCODING \a text or a value is not valid in its encoding, UTF-8
+    @throw ENCODING-CONVERSION-ERROR \a text or a value is not valid in its encoding, another one than UTF-8
 
     @since %Logger 1.14
 */
@@ -7352,11 +7359,21 @@ public string sub log_mask_values(string text, *softlist<string> values) {
         }
         done{value} = True;
         string part = force_encoding(convert_encoding(value, "UTF-8"), "ISO-8859-1");
+        string reversed = reverse(part);
         int size = part.size();
-        int pos = 0;
-        while ((pos = octets.find(part, pos)) >= 0) {
-            found += (pos << 32) | (pos + size);
-            pos += size;
+        int pos = octets.find(part);
+        while (pos >= 0) {
+            int first = pos;
+            int last = pos + size;
+            # occurrences that overlap or touch are one range.  Of those that start in the last one or directly after
+            # it, only the last is looked at: two turns go on by more than the size of the value, so that the work is
+            # linear in the size of the text also for a text such as "aaaa..."
+            while ((pos = octets.find(part, pos + 1)) >= 0 && pos <= last) {
+                string window = octets.substr(pos, last - pos + size);
+                pos += window.size() - size - reverse(window).find(reversed);
+                last = pos + size;
+            }
+            found += (first << 32) | last;
         }
     }
     if (!found) {

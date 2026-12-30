@@ -64,13 +64,48 @@ class CancellingManager inherits HttpClientConnectionManager {
     }
 }
 
-#! a client whose logger is given back as after a revocation of a delegation
+#! the lock of a client's logger, which calls code before it is released
+class ObservedMutex inherits Mutex {
+    public {
+        #! the errors of lock()
+        list<string> errors = ();
+        #! called with the lock held
+        *code<nothing()> held;
+        #! True if lock() raises an error without acquiring the lock
+        bool fail = False;
+    }
+
+    lock() {
+        try {
+            if (fail) {
+                throw "LOCK-ERROR", "raised by the test";
+            }
+            Mutex::lock();
+        } catch (hash<ExceptionInfo> ex) {
+            errors += ex.err;
+            rethrow;
+        }
+    }
+
+    unlock() {
+        if (held) {
+            held();
+        }
+        Mutex::unlock();
+    }
+}
+
+#! a client whose logger is given back as after a revocation of a delegation, or removed if that fails
 class RestoringClient inherits RestClientIo {
     constructor(HttpClientConnectionManager mgr) : RestClientIo({"url": "http://127.0.0.1:1"}, mgr) {
     }
 
     giveBack(*LoggerInterface logger) {
         RestClientIo::setLoggerForDelegation(logger);
+    }
+
+    drop() {
+        RestClientIo::dropLoggerForDelegation();
     }
 }
 
@@ -89,6 +124,9 @@ public class RestClientIoLoggerChangeCancelTest inherits QUnit::Test {
                 \cancelTest(), (mask, True));
             addTestCase("setLogger() of " + what + " that clears the logger: a cancellation in between",
                 \cancelClearTest(), (mask,));
+            addTestCase("dropLoggerForDelegation() of " + what + " in a cancelled thread", \cancelDropTest(), (mask,));
+            addTestCase("dropLoggerForDelegation() of " + what + " whose lock cannot be acquired",
+                \failedLockDropTest(), (mask,));
         }
         addTestCase("a cancellation before the change changes nothing", \cancelBeforeTest());
         addTestCase("an error of the manager's setLogger() leaves the client's logger", \managerErrorTest());
@@ -197,6 +235,59 @@ public class RestClientIoLoggerChangeCancelTest inherits QUnit::Test {
         assertEq(NOTHING, managerLogger(mgr), "the manager has no logger");
         checkClient("after the change", c, NOTHING, mask);
         checkArrives(r);
+    }
+
+    #! a thread that is cancelled already removes the logger with the lock held, so that no writer that holds it can
+    #! store what it built from the removed logger
+    cancelDropTest(bool mask) {
+        CancellingManager mgr();
+        on_exit mgr.closeAll();
+        RestoringClient c = client(mgr, mask);
+        ObservedMutex m = observeLock(c);
+        list<bool> removed = ();
+        m.held = sub () {
+            removed += m.lockOwner() && !exists clientLogger(c);
+        };
+        hash<auto> r = change(sub () {
+            request_cancel();
+            c.drop();
+        });
+        remove m.held;
+        assertEq((), m.errors, "the lock is acquired in the cancelled thread");
+        assertEq((True,), removed, "the logger is removed when the lock is released");
+        checkClient("after the removal", c, NOTHING, mask);
+        checkArrives(r);
+        # the lock is free: another thread changes the logger
+        Counter done(1);
+        background sub () {
+            on_exit done.dec();
+            c.setLogger(second);
+        }();
+        done.waitForZero();
+        checkClient("after the next change", c, second, mask);
+    }
+
+    #! the client does not keep the logger if its lock cannot be acquired: it is removed without the lock
+    failedLockDropTest(bool mask) {
+        CancellingManager mgr();
+        on_exit mgr.closeAll();
+        RestoringClient c = client(mgr, mask);
+        ObservedMutex m = observeLock(c);
+        m.fail = True;
+        c.drop();
+        m.fail = False;
+        assertEq(("LOCK-ERROR",), m.errors, "the lock was asked for once");
+        checkClient("after the removal", c, NOTHING, mask);
+        c.setLogger(second);
+        checkClient("after the next change", c, second, mask);
+    }
+
+    #! gives the client a lock that the test observes
+    private static ObservedMutex observeLock(object c) {
+        ObservedMutex m();
+        cast<Reflection::NormalMember>(Reflection::Class::forName("RestClientIo::RestClientIo")
+            .getMember("log_state_lock")).setValue(c, m);
+        return m;
     }
 
     #! only the store in the client is deferred: a thread that is cancelled already changes neither of the two
