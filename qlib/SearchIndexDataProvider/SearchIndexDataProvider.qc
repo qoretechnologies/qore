@@ -166,6 +166,46 @@ public const AbstractDataProviderType SoftBoolDataProviderStringType = AbstractD
 
 #! Common NDJSON helpers for search-index bulk APIs
 public class SearchIndexBulkUtil {
+    public {
+        #! Document metadata fields that cannot be included inside a document body in OpenSearch or Elasticsearch
+        const hash<string, bool> MetadataFields = {
+            "_id": True,
+            "_score": True,
+            "_index": True,
+            "_type": True,
+            "_version": True,
+            "_seq_no": True,
+            "_primary_term": True,
+            "_routing": True,
+            "_source": True,
+            "_field_names": True,
+            "_ignored": True,
+            "_meta": True,
+            "_size": True,
+            "_tier": True,
+            "_doc_count": True,
+        };
+    }
+
+    #! Separates the document ID and strips read-only engine metadata fields from a record hash
+    /** @param rec input record hash (may include \c _id, \c _score, or other read-only metadata fields)
+        @return hash with keys:
+        - \c id (*string): stringified \c _id value if present and not @ref nothing
+        - \c doc (hash<auto>): document body with \c _id and all read-only metadata fields removed
+    */
+    static public hash<auto> prepareDocumentRecord(hash<auto> rec) {
+        hash<auto!> doc = {} + rec;
+        *auto raw_id = remove doc._id;
+        *string doc_id = exists raw_id ? string(raw_id) : NOTHING;
+        foreach string meta_key in (keys MetadataFields) {
+            remove doc{meta_key};
+        }
+        return {
+            "id": doc_id,
+            "doc": doc,
+        };
+    }
+
     #! Formats explicit bulk operation hashes as newline-delimited JSON
     /** @param operations list of operation hashes with <tt>action</tt> and optional document metadata
         @param error_prefix error prefix to use when validation fails
@@ -258,12 +298,14 @@ public class SearchIndexBulkUtil {
         int count = first.lsize();
         for (int i = 0; i < count; ++i) {
             hash<auto> record = map {$1: records{$1}[i]}, keys records;
-            *string doc_id = remove record._id;
+            hash<auto> prep = SearchIndexBulkUtil::prepareDocumentRecord(record);
+            *string doc_id = prep.id;
+            hash<auto> doc = prep.doc;
 
             hash<auto> action_meta = {
                 "_index": index,
             };
-            if (doc_id) {
+            if (exists doc_id) {
                 action_meta._id = doc_id;
             }
 
@@ -274,9 +316,9 @@ public class SearchIndexBulkUtil {
 
             if (action != "delete") {
                 if (action == "update") {
-                    writer.write({"doc": record});
+                    writer.write({"doc": doc});
                 } else {
-                    writer.write(record);
+                    writer.write(doc);
                 }
             }
         }
@@ -325,7 +367,7 @@ public class SearchIndexBulkOperation inherits DataProvider::AbstractDataProvide
         list<auto> items = writeBlock(records);
         hash<auto!> written = {"_id": (map $1._id, items)};
         foreach string field in (keys records) {
-            if (field != "_id") {
+            if (!SearchIndexBulkUtil::MetadataFields{field}) {
                 written{field} = records{field}.typeCode() == NT_LIST ? records{field}
                     : AbstractDataProcessor::repeatValue(records{field}, items.size());
             }
@@ -348,7 +390,7 @@ public class SearchIndexBulkOperation inherits DataProvider::AbstractDataProvide
     }
 
     private bool groupByFieldSet() {
-        return action == "index" || action == "update";
+        return action == "index" || action == "create" || action == "update";
     }
 
     private flushEmptyRecordsImpl(int count) {

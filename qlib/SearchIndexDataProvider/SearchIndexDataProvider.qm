@@ -35,7 +35,7 @@
 %requires NdjsonDataProvider
 
 module SearchIndexDataProvider {
-    version = "1.4";
+    version = "1.5";
     desc = "user module providing common data provider helpers for REST search-index backends";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -61,6 +61,11 @@ module SearchIndexDataProvider {
     - O(n) newline-delimited JSON formatting for bulk document operations
 
     @section searchindexdataprovider_relnotes Release Notes
+
+    @subsection searchindexdataprovider_v1_5 SearchIndexDataProvider v1.5
+    - added @ref SearchIndexDataProvider::SearchIndexBulkUtil::prepareDocumentRecord()
+      "SearchIndexBulkUtil::prepareDocumentRecord()" to separate \c _id and strip read-only search engine metadata
+      fields from document bodies in single and bulk write operations
 
     @subsection searchindexdataprovider_v1_4 SearchIndexDataProvider v1.4
     - adds shared buffered writes and ordered bulk results
