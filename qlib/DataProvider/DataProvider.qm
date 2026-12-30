@@ -2657,6 +2657,12 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       such as the address of a webhook out of a text
     - added @ref DataProvider::WebhookDelivery::isTemporaryError() "WebhookDelivery::isTemporaryError()", which tells if
       the callback of a webhook should raise an error when it cannot read the data of a delivery
+    - added the key \c delivery_queue to the configuration of
+      @ref DataProvider::DataProviderWebhook::createWebhook() "DataProviderWebhook::createWebhook()", for an
+      infrastructure that stores a delivery, answers the service at once, and processes the delivery later, with
+      @ref DataProvider::WebhookReadLimit "WebhookReadLimit",
+      @ref DataProvider::WebhookDelivery::throwReadError() "WebhookDelivery::throwReadError()" and
+      @ref DataProvider::WebhookDelivery::getCheckedJson() "WebhookDelivery::getCheckedJson()"
     - added the class @ref DataProvider::WebhookTriggerState "WebhookTriggerState" for triggers that can be stopped or
       started again while their start still registers the webhook
     - added the class @ref DataProvider::WebhookDelivery "WebhookDelivery", which checks the signature of a webhook

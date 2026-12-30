@@ -1087,6 +1087,8 @@ printf("Created order: %d\n", result.orderId);
     @section shipstationdataproviderrelnotes Release Notes
 
     @subsection shipstationdataproviderv1_5 ShipStationDataProvider v1.5
+    - with a server that has a queue for deliveries, ShipStation gets its answer before the orders or shipments are
+      read; they are read again later if they cannot be read for a moment
     - the log line of a delivery of which some events failed names the orders or shipments; an order or shipment that
       does not have the form of the API is logged and left out, and the others of the delivery have their events
     - the triggers read only orders and shipments of the API that the connection uses; a delivery for which ShipStation
