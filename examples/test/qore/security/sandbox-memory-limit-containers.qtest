@@ -10,7 +10,7 @@
 
 %exec-class SandboxMemoryLimitContainersTest
 
-#! the memory of queues, channels and tree maps counts for the memory limit of a sandbox
+#! the memory of queues, channels, tree maps and numbers counts for the memory limit of a sandbox
 /** No case uses more than a few times the limit, whether the memory is counted or not.  The values are integers and
     strings of at most six characters, so that nothing else that is counted hides what is not
 */
@@ -19,6 +19,7 @@ class SandboxMemoryLimitContainersTest inherits QUnit::Test {
         const Limit = 8 * 1024 * 1024;
 
         const Source = "
+our list<auto> kept = ();
 our Queue q();
 public sub push(Queue queue, int count) {
     for (int i = 0; i < count; ++i) {
@@ -61,7 +62,13 @@ public sub put(TreeMap<int> tm, int count) {
         tm.put(sprintf('/%05d', i), i);
     }
 }
+public sub numbers(int count, string value) {
+    for (int i = 0; i < count; ++i) {
+        kept += number(value);
+    }
+}
 public sub drop() {
+    kept = ();
     q.clear();
 }
 ";
@@ -82,6 +89,7 @@ public sub drop() {
         addTestCase("a copy of a queue", \queueCopyTest());
         addTestCase("a channel", \channelTest());
         addTestCase("a tree map", \treeMapTest());
+        addTestCase("numbers", \numberTest());
         addTestCase("no limit", \noLimitTest());
         set_return_value(main());
     }
@@ -259,9 +267,19 @@ public sub drop() {
         assertEq(start, sm.getMemoryUsage());
     }
 
+    numberTest() {
+        # a number of this size has the highest precision: about 1 KB for each number
+        assertThrows("SANDBOX-MEMORY-LIMIT", \p.callFunction(), ("numbers", 30000, "1e2000"));
+        checkReleased("numbers with a high precision");
+        p.callFunction("numbers", 1000, "1e2000");
+        assertGe(1000 * 1024, sm.getMemoryUsage() - start);
+        checkReleased("some numbers");
+    }
+
     noLimitTest() {
         sm.setMemoryLimit(0);
         p.callFunction("push", p.callFunction("getQueue"), 1000);
+        p.callFunction("numbers", 100, "1e2000");
         assertEq(start, sm.getMemoryUsage(), "nothing is counted without a limit");
         # what was made without a limit is not given back to one that is set later
         sm.setMemoryLimit(Limit);

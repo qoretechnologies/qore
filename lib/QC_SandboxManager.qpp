@@ -1550,12 +1550,12 @@ list<hash<SandboxCallCpuInfo>> SandboxManager::getCallCPUTimes() {
 //! Sets the memory limit of the sandbox
 /** @param max_memory_bytes the limit in bytes; 0 = unlimited
 
-    The limit applies to the memory held by the values (strings, lists, hashes, objects, binary data, buffers,
+    The limit applies to the memory held by the values (strings, lists, hashes, objects, binary data, buffers, numbers,
     and the entries of queues, channels and tree maps) that code governed by the sandbox created and that are still
     alive, wherever they are now: data passed out of the sandbox stays charged to it until it is freed.  Memory
-    allocated inside third-party libraries or by the interpreter itself is not counted.  With nested sandboxes, the memory is also charged to every
-    enclosing sandbox call with a memory limit; if a memory limit is set while a call into the sandbox is already
-    running without one, nested entries into the sandbox start enforcing it.
+    allocated inside third-party libraries or by the interpreter itself is not counted.  With nested sandboxes,
+    the memory is also charged to every enclosing sandbox call with a memory limit; if a memory limit is set while a
+    call into the sandbox is already running without one, nested entries into the sandbox start enforcing it.
 
     When the memory in use exceeds the limit, the thread that exceeded it and the other threads that are running calls
     in the sandbox raise \c SANDBOX-MEMORY-LIMIT, each at its next cancellation point, and again at every cancellation

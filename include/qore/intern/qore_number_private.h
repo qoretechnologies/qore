@@ -35,6 +35,7 @@
 
 #ifdef _QORE_LIB_INTERN
 #include "qore/intern/config.h"
+#include "qore/intern/QoreSandboxMemory.h"
 #endif
 
 #include <cmath>
@@ -128,20 +129,37 @@ typedef int (*q_mpfr_unary_nr_func_t)(mpfr_t, const mpfr_t);
 
 struct qore_number_private_intern {
     mpfr_t num;
+    //! what the number is charged to in the sandbox memory accounting
+    QoreSandboxChargeRecord sb;
 
     DLLLOCAL qore_number_private_intern() {
         mpfr_init2(num, QORE_DEFAULT_PREC);
+        syncCharge();
+    }
+
+    //! Accounts the memory of the number, which depends on its precision
+    /** Called whenever the precision is set: the significand of a number with the highest precision is a hundred times
+        the size of its place in a list
+    */
+    DLLLOCAL void syncCharge() {
+        sb.sync(sizeof(QoreNumberNode) + sizeof(qore_number_private_intern)
+            + mpfr_custom_get_size(mpfr_get_prec(num)));
     }
 
     DLLLOCAL qore_number_private_intern(mpfr_prec_t prec) {
         if (prec > QORE_MAX_PREC)
             prec = QORE_MAX_PREC;
         mpfr_init2(num, prec);
+        syncCharge();
     }
 
     DLLLOCAL ~qore_number_private_intern() {
+        sb.release();
         mpfr_clear(num);
     }
+
+    DLLLOCAL qore_number_private_intern(const qore_number_private_intern&) = delete;
+    DLLLOCAL qore_number_private_intern& operator=(const qore_number_private_intern&) = delete;
 
     DLLLOCAL void checkPrec(q_mpfr_binary_func_t func, const mpfr_t r) {
         mpfr_prec_t prec;
@@ -156,6 +174,7 @@ struct qore_number_private_intern {
         }
         if (prec > mpfr_get_prec(num)) {
             mpfr_prec_round(num, prec, QORE_MPFR_RND);
+            syncCharge();
         }
     }
 
@@ -163,6 +182,7 @@ struct qore_number_private_intern {
         if (prec > QORE_MAX_PREC)
             prec = QORE_MAX_PREC;
         mpfr_prec_round(num, prec, QORE_MPFR_RND);
+        syncCharge();
     }
 
     DLLLOCAL static void do_divide_by_zero(ExceptionSink* xsink) {
