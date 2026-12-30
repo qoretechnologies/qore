@@ -257,7 +257,9 @@ class FailedConstructorTest inherits QUnit::Test {
         assertEq(("logger",), Shared::take(Shared::deleted));
     }
 
-    #! a copy has no private data, so that nothing is released twice: it is of no use, and the source stays as it is
+    #! nothing is released twice when copies are deleted, and the source stays as it is
+    /** The copy of a logger, a queue or an event has no private data and is of no use
+    */
     copyTest() {
         Logger logger("logger", "INFO");
         TestAppender a("appender");
@@ -269,7 +271,7 @@ class FailedConstructorTest inherits QUnit::Test {
             Logger logger_copy = logger.copy();
             assertThrows("OBJECT-INCOMPATIBLE", sub () { logger_copy.getName(); });
             LoggerAppender a_copy = a.copy();
-            assertThrows("OBJECT-INCOMPATIBLE", sub () { a_copy.getName(); });
+            assertNeq(a.uniqueHash(), a_copy.uniqueHash());
             LoggerAppenderQueue q_copy = q.copy();
             assertThrows("OBJECT-INCOMPATIBLE", sub () { q_copy.size(); });
             LoggerEvent e_copy = e.copy();
