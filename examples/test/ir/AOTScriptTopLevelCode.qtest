@@ -245,6 +245,7 @@ sub run() {
         addTestCase("%exec-class with a namespace path creates the class in every kind of executable",
             \testQualifiedExecClass());
         addTestCase("only an object of a source with %exec-class records the class", \testExecClassRecord());
+        addTestCase("the objects of a batch are named for paths of any length", \testObjectNames());
         addTestCase("negative: sources without an entry function or with two classes", \testNoStart());
 
         set_return_value(main());
@@ -594,6 +595,46 @@ namespace My {
         }
     }
 
+    #! checks the names of the objects of a batch whose sources have paths of 128 and 129 bytes and a longer one
+    testObjectNames() {
+        checkQcc();
+        TmpDir tmp("qore-aot-top-level-");
+        string base = realpath(tmp.path);
+        foreach int size in ((128, 129, base.size() + 160)) {
+            # the length of the directory that gives "/cls.qr" and "/abc.qr" in it a path of the wanted size
+            int len = size - base.size() - 1 - "/cls.qr".size();
+            if (len < 1) {
+                # the temporary directory is too long for this size: the last one is always checked
+                continue;
+            }
+            string dir = base + "/" + strmul("d", len);
+            mkdir(dir);
+            string cls = writeFile(dir + "/cls.qr", "%exec-class Cls\nclass Cls {\n    constructor() {\n"
+                "        printf(\"%s\\n\", abc());\n    }\n}\n");
+            string abc = writeFile(dir + "/abc.qr", "string sub abc() {\n    return \"abc\";\n}\n");
+            string label = sprintf("path of %d bytes", size);
+            assertEq(size, cls.size(), label);
+            hash<auto> rv = run(dir, sprintf("%s %s -c --output-dir=%s %s %s", env, qcc_bin, dir, abc, cls));
+            assertEq(0, rv.rc, label + ": " + rv.err);
+            foreach string src in (cls, abc) {
+                string obj = batchObject(src);
+                assertRegex(size > 128 ? "^_h[0-9a-f]{32}_[A-Za-z0-9_]{93}\\.qo$" : "^_[A-Za-z0-9_]{127}\\.qo$",
+                    basename(obj), label);
+                assertTrue(is_file(obj), label + ": " + obj);
+                rv = run(dir, sprintf("%s %s --dump-info --dump-sections %s", env, qcc_bin, obj));
+                assertEq(0, rv.rc, label + ": " + rv.err);
+                assertEq(src == cls, rv.out.find("exec class: Cls\n") >= 0, obj);
+            }
+            # the objects are linked and run
+            string exe = dir + "/exe";
+            rv = run(dir, sprintf("%s %s -o %s %s %s", env, qcc_bin, exe, batchObject(cls), batchObject(abc)));
+            assertEq(0, rv.rc, label + ": " + rv.err);
+            rv = run(dir, sprintf("%s %s", env, exe));
+            assertEq("abc\n", rv.out, label + ": " + rv.err);
+            assertEq(0, rv.rc, label);
+        }
+    }
+
     testNoStart() {
         checkQcc();
         TmpDir tmp("qore-aot-top-level-");
@@ -690,8 +731,17 @@ namespace My {
     }
 
     #! the object that a batch compile of several sources writes for a source to the source's directory
+    /** It is named for the canonical path of the source (qore_aot_script_source_id()): the path with every character
+        outside [A-Za-z0-9_] replaced by "_", or, when that is longer than 128 bytes, "_h", 32 hex digits of the
+        SHA-256 digest of the path, "_" and the last 93 bytes of the replaced path.
+    */
     private string batchObject(string path) {
-        return dirname(path) + "/" + regex_subst(path, "[^A-Za-z0-9_]", "_", RE_Global) + ".qo";
+        string canonical = realpath(path);
+        string id = regex_subst(canonical, "[^A-Za-z0-9_]", "_", RE_Global);
+        if (id.size() > 128) {
+            id = "_h" + SHA256(canonical).substr(0, 32) + "_" + id.substr(id.size() - 93);
+        }
+        return dirname(path) + "/" + id + ".qo";
     }
 
     private string writeFile(string path, string text) {
