@@ -48,7 +48,7 @@
 %requires json
 
 module RestClientIo {
-    version = "1.42";
+    version = "1.43";
     desc = "REST client over HTTP/1.1, HTTP/2, and HTTP/3 connections";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -289,7 +289,7 @@ resp = rc.restGet("/api/data");
 
     @section restclientio_relnotes Release Notes
 
-    @subsection restclientio_v1_42 Version 1.42
+    @subsection restclientio_v1_43 Version 1.43
     - added @ref RestClientIo::RestClientIo::updateToken() "RestClientIo::updateToken()", which gives a client a renewed
       token unless it has this token or a newer one already
     - @ref RestClientIo::RestClientIo::setToken() "RestClientIo::setToken()" sends the token in the header of the option
@@ -9828,7 +9828,7 @@ rest.addSensitiveHeaders("Qorus-Token");
             @param token_type the token type (e.g. \c "Bearer")
             @param token the access token
 
-            @since %RestClientIo 1.42
+            @since %RestClientIo 1.43
         */
         private string getTokenHeaderValue(string token_type, string token) {
             return sprintf("%s %s", token_type, token);
@@ -9937,7 +9937,7 @@ rest.addSensitiveHeaders("Qorus-Token");
 
             @return @ref True if the client holds this token or a newer one
 
-            @since %RestClientIo 1.42
+            @since %RestClientIo 1.43
         */
         bool updateToken(string token_type, string token, *string new_refresh_token, *date token_expiry) {
             # asked here, as setToken() sees this module as its caller

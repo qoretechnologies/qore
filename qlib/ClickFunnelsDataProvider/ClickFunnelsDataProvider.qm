@@ -29,7 +29,7 @@
 
 %requires(reexport) DataProvider >= 3.74
 
-%requires RestClientIo >= 1.42
+%requires RestClientIo >= 1.43
 %requires(reexport) ClickFunnelsRestClient
 %requires Logger >= 1.12
 

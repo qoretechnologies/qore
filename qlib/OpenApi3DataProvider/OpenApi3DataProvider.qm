@@ -35,7 +35,7 @@
 %requires(reexport) DataProvider >= 3.74
 %requires RestSchemaValidator >= 2.22
 %requires(reexport) OpenApi3 >= 1.12
-%requires(reexport) RestClientIo >= 1.42
+%requires(reexport) RestClientIo >= 1.43
 %requires HttpClientIo >= 1.6
 %requires Logger >= 1.7
 

@@ -27,7 +27,7 @@
 
 %requires(reexport) ConnectionProvider >= 2.2
 %requires(reexport) DataProvider >= 3.74
-%requires RestClientIo >= 1.42
+%requires RestClientIo >= 1.43
 %requires(reexport) FhirRestClient
 %requires(reexport) Mime
 %requires Util

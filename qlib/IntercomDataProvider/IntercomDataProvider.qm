@@ -32,7 +32,7 @@
 %requires(reexport) DataProvider >= 3.74
 %requires(reexport) RestSchemaActions >= 1.12
 %requires IntercomRestClient
-%requires RestClientIo >= 1.42
+%requires RestClientIo >= 1.43
 
 %requires yaml
 

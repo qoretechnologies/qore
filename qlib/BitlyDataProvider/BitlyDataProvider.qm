@@ -29,7 +29,7 @@
 
 %requires(reexport) DataProvider >= 3.74
 %requires(reexport) BitlyRestClient
-%requires RestClientIo >= 1.42
+%requires RestClientIo >= 1.43
 %requires Logger >= 1.12
 
 module BitlyDataProvider {

@@ -33,7 +33,7 @@
 %requires(reexport) DataProvider >= 3.74
 %requires(reexport) RestSchemaActions >= 1.12
 %requires GitHubRestClient
-%requires RestClientIo >= 1.42
+%requires RestClientIo >= 1.43
 %requires Util
 
 %requires json >= 3.0

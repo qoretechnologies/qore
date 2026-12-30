@@ -30,7 +30,7 @@
 %requires(reexport) DataProvider >= 3.74
 
 %requires HttpUtil >= 1.4
-%requires RestClientIo >= 1.42
+%requires RestClientIo >= 1.43
 %requires(reexport) SendCloudRestClient >= 1.1
 %requires json
 %requires Logger >= 1.12

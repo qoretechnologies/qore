@@ -57,7 +57,7 @@
 %requires json
 
 module RestClient {
-    version = "2.56";
+    version = "2.57";
     desc = "user module for calling REST services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -512,7 +512,7 @@ auto status = rest.get("/status", NOTHING, \info, {"Authorization": NOTHING}).bo
 */
 /** @page restclientrelnotes Release Notes
 
-    @section restclientv2_56 RestClient v2.56
+    @section restclientv2_57 RestClient v2.57
     - added @ref RestClient::RestClient::updateToken() "RestClient::updateToken()", which gives a client a renewed token
       unless it has this token or a newer one already
     - @ref RestClient::RestClient::setToken() "RestClient::setToken()" sends the token in the header of the option
@@ -7812,7 +7812,7 @@ public class AbstractRestClient inherits Serializable, Qore::Thread::AbstractPoo
         @param hdr the headers that the client is created with
         @param token_header the name of the header in which the client sends its token, if not \c Authorization
 
-        @since RestClient 2.56
+        @since RestClient 2.57
     */
     static bool hasLastingAuthorization(*hash<auto> hdr, *string token_header) {
         auto value = hdr.Authorization ?? hdr.authorization;
@@ -7929,7 +7929,7 @@ public class AbstractRestClient inherits Serializable, Qore::Thread::AbstractPoo
 
         @return @ref True if the client holds this token or a newer one
 
-        @since %RestClient 2.56
+        @since %RestClient 2.57
     */
     bool updateToken(string token_type, string token, *string refresh_token, *date token_expiry) {
         setToken(token_type, token, refresh_token, token_expiry);
@@ -10437,7 +10437,7 @@ rest.addSensitiveHeaders("Qorus-Token");
         @param token_type the token type (e.g. \c "Bearer")
         @param token the access token
 
-        @since %RestClient 2.56
+        @since %RestClient 2.57
     */
     private string getTokenHeaderValue(string token_type, string token) {
         return sprintf("%s %s", token_type, token);
@@ -12252,7 +12252,7 @@ date refresh = RestClient::RestClient::getTokenRefreshTime(now_us(), now_us() + 
 
         @return @ref True if the client holds this token or a newer one
 
-        @since %RestClient 2.56
+        @since %RestClient 2.57
     */
     bool updateToken(string token_type, string token, *string refresh_token, *date token_expiry) {
         # asked here, as setToken() sees this module as its caller
