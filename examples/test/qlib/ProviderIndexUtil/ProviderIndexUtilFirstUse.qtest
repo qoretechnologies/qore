@@ -308,6 +308,25 @@ auto sub run(code c) {
     }
 
 %ifdef QoreDebug
+    #! Cancels the current thread from another one; returns when the request is there
+    /** A thread cannot cancel itself.  The wait does not see the request, so the caller goes on until its next
+        cancellation point.
+    */
+    private static cancelThisThread() {
+        int tid = gettid();
+        defer_thread_cancel(sub () {
+            Counter done(1);
+            background sub () {
+                on_exit done.dec();
+                cancel_thread(tid, "test");
+            }();
+            done.waitForZero(60s);
+        });
+        if (!thread_cancelled()) {
+            throw "TEST-ERROR", "the thread is not cancelled";
+        }
+    }
+
     #! A reader that is ended before it opens any of the files of the index does not leave the others waiting
     /** @param how \c "cancel": the thread of the reader is cancelled; \c "limit": the sandbox of the reader reaches
         its time limit; otherwise its sandbox is interrupted
@@ -326,6 +345,8 @@ auto sub run(code c) {
             # each round ends the reader at the next file, until it has read them all
             int file = 0;
             bool reached;
+            # the errors that ended the reader
+            hash<string, bool> errors = {};
             do {
                 ++file;
                 string label = sprintf("%s, file %d", i.key, file);
@@ -341,7 +362,7 @@ auto sub run(code c) {
                     opened.inc();
                     if (opened.getCount() == file) {
                         if (how == "cancel") {
-                            cancel_thread(gettid());
+                            ProviderIndexUtilFirstUseTest::cancelThisThread();
                         } else if (how == "limit") {
                             # ended by the limit
                             sleep(20s);
@@ -359,6 +380,7 @@ auto sub run(code c) {
                             a.pgm.callFunction(i.key, Apps[0]);
                         } catch (hash<ExceptionInfo> ex) {
                             # depends on where the reader was ended
+                            errors{ex.err} = True;
                         }
                         # also in a cancelled thread
                         defer_thread_cancel(sub () {
@@ -372,6 +394,9 @@ auto sub run(code c) {
                 call_function(i.value, callHost(i.key, label), label + ": the host");
             } while (reached);
             assertGt(1, file, i.key + ": the reader was ended at a file");
+            if (how == "cancel") {
+                assertEq(("THREAD-CANCELLED",), keys errors, i.key + ": how the reader was ended");
+            }
         }
     }
 %endif
