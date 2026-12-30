@@ -17,12 +17,13 @@ class EchoConnection inherits WebSocketConnection {
         Queue greeted;
     }
 
-    constructor(EchoHandler handler) : WebSocketConnection(handler) {
+    #! With \a current False, the connection belongs to an earlier attempt, and nobody hears of it
+    constructor(EchoHandler handler, bool current) : WebSocketConnection(handler) {
         echo = handler;
-        closed = handler.closed;
-        held = handler.held;
+        closed = current ? handler.closed : new Queue();
+        held = current ? handler.held : new Queue();
         release = handler.release;
-        greeted = handler.greeted;
+        greeted = current ? handler.greeted : new Queue();
     }
 
     registered() {
@@ -76,8 +77,19 @@ class EchoHandler inherits WebSocketHandler {
         bool refuse = False;
     }
 
+    private {
+        #! the number of the attempt, which is the path of its requests
+        int attempt = 0;
+        #! protects the queues and the number of the attempt
+        Mutex attempt_lock();
+    }
+
     #! Makes new queues: a late event of a connection of the attempt before goes to the old ones
+    /** The server can get a request of the attempt before only after this call; its path tells it
+    */
     reset() {
+        AutoLock al(attempt_lock);
+        ++attempt;
         opened = new Queue();
         closed = new Queue();
         held = new Queue();
@@ -89,8 +101,13 @@ class EchoHandler inherits WebSocketHandler {
         refuse = False;
     }
 
+    #! Returns the path for the requests of this attempt
+    string getPath() {
+        return sprintf("/%d", attempt);
+    }
+
     hash<auto> handleRequest(hash<auto> cx, hash<auto> hdr, *data b) {
-        if (refuse) {
+        if (refuse && isCurrent(cx)) {
             refused.push(True);
             return {"code": 503, "body": "no connection is accepted"};
         }
@@ -98,9 +115,18 @@ class EchoHandler inherits WebSocketHandler {
     }
 
     WebSocketConnection getConnectionImpl(hash<auto> cx, hash<auto> hdr, string cid) {
-        EchoConnection rv(self);
-        opened.push(rv);
+        AutoLock al(attempt_lock);
+        bool current = isCurrent(cx);
+        EchoConnection rv(self, current);
+        if (current) {
+            opened.push(rv);
+        }
         return rv;
+    }
+
+    #! Returns True if the request was made in this attempt
+    private bool isCurrent(hash<auto> cx) {
+        return cx.url.path == attempt.toString();
     }
 }
 
@@ -500,6 +526,8 @@ nothing sub set_fast() { cast<SlowClient>(own).setFast(); }
 
     constructor(string name, int part) : QUnit::Test(name, "1.0") {
         self.part = part;
+        addPartCase(1, "a request of an attempt that was too late is not taken for one of the next attempt",
+            \lateRequestTest());
         foreach string proto in (keys Connections) {
             addPartCase(1, proto + ": the connection of a lent client goes on after the limit of the call",
                 \lentTest(), proto);
@@ -688,6 +716,25 @@ nothing sub set_fast() { cast<SlowClient>(own).setFast(); }
         checkEcho(client, messages, "the client connects again for its owner");
         client.disconnect();
         assertFalse(client.isOpen());
+    }
+
+    #! The server gets the request of an attempt that was too late only when the next attempt has begun
+    lateRequestTest() {
+        hash<auto> opts = getOptions("HTTP/1.1");
+        echo.reset();
+        Queue messages();
+        code cb = sub (*data msg) { messages.push(msg); };
+        WebSocketClient late(cb, opts);
+        late.connect();
+        on_exit late.disconnect();
+        # the server answers the handshake before it makes the connection: the echo tells that this is done
+        checkEcho(late, messages, "the server has the late connection");
+        assertEq(0, echo.opened.size());
+        WebSocketClient client(cb, getOptions("HTTP/1.1"));
+        client.connect();
+        on_exit client.disconnect();
+        checkEcho(client, messages, "the server has the connection of the next attempt");
+        assertEq(1, echo.opened.size());
     }
 
     #! The messages that arrive with the handshake are delivered while the call of the borrower runs
@@ -1256,7 +1303,7 @@ nothing sub run_with(AsyncSocketIo::ApplicationDelivery delivery, code<nothing()
     private hash<auto> getOptions(string name) {
         hash<auto> info = Connections{name};
         hash<auto> opts = {
-            "url": info.tls ? tls_url : url,
+            "url": (info.tls ? tls_url : url) + echo.getPath(),
             "ssl_verify_cert": False,
             "timeout": 60s,
         };
