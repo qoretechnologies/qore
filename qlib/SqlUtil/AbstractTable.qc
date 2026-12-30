@@ -8552,7 +8552,11 @@ string sql = table.getSelectSql(sh, \args);
         foreach auto cv in (info.query_hash.columns) {
             switch (cv.typeCode()) {
                 case NT_STRING: {
-                    string cn = getColumnNameIntern(info, cv);
+                    int arg_start = info.args.size();
+                    string cn = getColumnNameIntern(\info, cv);
+                    if (info.args.size() > arg_start) {
+                        info.select_column_args{coll.size()} = info.args[arg_start..];
+                    }
                     if (info.query_hash.superquery) {
                         subquery_column_map{cv} = True;
                     }
@@ -8564,7 +8568,11 @@ string sql = table.getSelectSql(sh, \args);
                 case NT_HASH: {
                     if ((cv instanceof hash<DataProviderExpression>)
                         || (cv instanceof hash<DataProviderFieldReference>)) {
+                        int arg_start = info.args.size();
                         string val = getExpressionArg(\info, ER_Field, cv, AbstractDataProviderTypeMap."any");
+                        if (info.args.size() > arg_start) {
+                            info.select_column_args{coll.size()} = info.args[arg_start..];
+                        }
                         ce += val;
                         coll += AbstractTable::getSelectExpressionWithoutAliasIntern(info, cv) ?? val;
                     } else {
@@ -8576,8 +8584,12 @@ string sql = table.getSelectSql(sh, \args);
                                 "operator; keys provided: %s", getDesc(), $# + 1, info.query_hash.columns.lsize(),
                                 DataProvider::AbstractDataProvider::getErrorNames(cv.keys()));
                         try {
+                            int arg_start = info.args.size();
                             string expr;
                             string val = doColumnOperatorIntern(\info, cv, \expr);
+                            if (info.args.size() > arg_start) {
+                                info.select_column_args{coll.size()} = info.args[arg_start..];
+                            }
                             ce += val;
                             coll += expr;
                         } catch (hash<ExceptionInfo> ex) {
@@ -8737,6 +8749,7 @@ string sql = table.getSelectSql(sh, \args);
                 "join_map": info.join_map,
                 "column_prefix": an,
                 "pseudo_column_map": info.pseudo_column_map,
+                "pseudo_column_args": info.pseudo_column_args,
                 # include reference data
                 "expression_map": info.expression_map,
 
@@ -8883,7 +8896,7 @@ string sql = table.getSelectSql(sh, \args);
         getSelectWhereSqlIntern(\info, \sql);
 
         if (info.query_hash.groupby) {
-            list ce = getGroupByListUnlocked(info, coll);
+            list ce = getGroupByListUnlocked(\info, coll);
             sql += " group by " + (foldl $1 + ", " + $2, ce.iterator());
         }
 
@@ -8906,14 +8919,17 @@ string sql = table.getSelectSql(sh, \args);
                         "(value: %s)", getDesc(), DataProvider::AbstractDataProvider::getErrorName(key),
                         value[0].type(), DataProvider::AbstractDataProvider::getErrorValue(value[0]));
                 }
+                int col_arg_start = info.args.size();
                 *hash<auto> psch_copy = info.pseudo_column_map;
-                string hstr = doColumnOperatorIntern(\info, value[0], NOTHING, getColumnExpressionIntern(\info, key),
-                    key);
+                string cve = getColumnExpressionIntern(\info, key);
+                *list<auto> cve_args = info.args.size() > col_arg_start ? info.args[col_arg_start..] : NOTHING;
+                string hstr = doColumnOperatorIntern(\info, value[0], NOTHING, cve, key);
+                replayColumnOperatorArgsIntern(\info, value[0], NOTHING, cve_args);
                 if (psch_copy != info.pseudo_column_map) {
                     throw "HAVING-ERROR", sprintf("%s: cannot use column operator functions in the having clause "
                         "with column alias specifications", getDesc());
                 }
-                hl += doWhereExpressionIntern(\info, hstr, value[1]);
+                hl += evalWhereExpressionIntern(\info, col_arg_start, hstr, value[1]);
             }
             if (hl) {
                 sql += " having " + (foldl $1 + " and " + $2, hl);
@@ -8984,7 +9000,7 @@ string sql = table.getSelectSql(sh, \args);
 
                 doSelectOrderByWithOffsetSqlInternImpl(\info, \sql, coll);
             } else {
-                doSelectOrderBySqlIntern(info, \sql, coll);
+                doSelectOrderBySqlIntern(\info, \sql, coll);
             }
         } else if (info.query_hash.limit) {
             doSelectLimitOnlyInternImpl(\info, \sql);
@@ -10106,7 +10122,7 @@ string sql = table.getSelectSql(sh, \args);
             AbstractDataProviderType expected_type) {
         if (arg instanceof hash<DataProviderFieldReference>) {
             # FIXME: check type
-            return getColumnNameIntern(info, arg.field);
+            return getColumnNameIntern(\info, arg.field);
         }
         if (arg instanceof hash<DataProviderExpression>) {
             if (!arg.exp) {
@@ -10147,12 +10163,12 @@ string sql = table.getSelectSql(sh, \args);
         return from;
     }
 
-    private list<auto> getGroupByListUnlocked(hash<QueryInfo> info, list<auto> coll) {
-        return getGroupOrderByListIntern(info, "groupby", coll);
+    private list<auto> getGroupByListUnlocked(reference<hash<QueryInfo>> info, list<auto> coll) {
+        return getGroupOrderByListIntern(\info, "groupby", coll);
     }
 
-    private list<auto> getOrderByListIntern(hash<QueryInfo> info, list<auto> coll) {
-        return getGroupOrderByListIntern(info, "orderby", coll);
+    private list<auto> getOrderByListIntern(reference<hash<QueryInfo>> info, list<auto> coll) {
+        return getGroupOrderByListIntern(\info, "orderby", coll);
     }
 
     #! returns True if the name is a column alias of a distinct column (ex: <tt>cop_as(cop_distinct("x"), "y")</tt>)
@@ -10161,7 +10177,7 @@ string sql = table.getSelectSql(sh, \args);
         return def.typeCode() == NT_STRING && def =~ /^distinct\s+/i;
     }
 
-    private list<auto> getGroupOrderByListIntern(hash<QueryInfo> info, string key, list<auto> coll) {
+    private list<auto> getGroupOrderByListIntern(reference<hash<QueryInfo>> info, string key, list<auto> coll) {
         list<auto> ce = ();
 
         code do_int = sub (int cv) {
@@ -10176,7 +10192,10 @@ string sql = table.getSelectSql(sh, \args);
                     throw "SELECT-ERROR", sprintf("%s %d: %s does not support numeric column offsets for the %s "
                         "expression, and %d column%s %s given in the select argument", key, cv, ds.getDriverName(),
                         key, coll.size(), coll.size() == 1 ? "" : "s", coll.size() == 1 ? "was" : "were");
-                # the SQL of the column's expression, without its alias
+                # the SQL of the column's expression, without its alias (plus its bound args if any, qore#9798)
+                if (info.select_column_args{cv - 1}) {
+                    info.args += info.select_column_args{cv - 1};
+                }
                 ce += coll[cv - 1];
             }
         };
@@ -10191,7 +10210,7 @@ string sql = table.getSelectSql(sh, \args);
                         # database accepts in "order by"; its definition is not an expression
                         ce += getAliasSqlName(cv);
                     } else {
-                        ce += getColumnNameIntern(info, cv);
+                        ce += getColumnNameIntern(\info, cv);
                     }
                     break;
                 }
@@ -10344,16 +10363,54 @@ string sql = table.getSelectSql(sh, \args);
             case NT_HASH:
                 return doColumnOperatorIntern(\info, cvc);
             case NT_STRING:
-                return getColumnNameIntern(info, cvc);
+                return getColumnNameIntern(\info, cvc);
         }
         throw "SELECT-ERROR", sprintf("%s: column operator hash %s has an invalid \"column\" key; expecting a string "
             "column specification or a column operator description hash", getDesc(),
             DataProvider::AbstractDataProvider::getErrorValue(cvc));
     }
 
+    #! Replays bound arguments of a column expression when a column operator declares that its SQL template repeats
+    #! its column operand more than once via \c column_uses (e.g. MSSQL COP_TRUNC_DATE) (qore#9798)
+    private:internal static replayColumnOperatorArgsIntern(reference<hash<QueryInfo>> info, auto cop, auto arg,
+            *list<auto> cve_args) {
+        if (!cve_args || cop.typeCode() != NT_STRING || DataProvider::AbstractDataProvider::isEncodingInvalid(cop)) {
+            return;
+        }
+        *code<int(auto)> cu = info.column_operator_map{cop}.column_uses;
+        if (!cu) {
+            return;
+        }
+        int uses = cu(arg);
+        for (int k = 1; k < uses; ++k) {
+            info.args += cve_args;
+        }
+    }
+
+    #! Records bound arguments for any alias added to info.pseudo_column_map by a column operator (e.g. cop_as())
+    #! (qore#9798)
+    private:internal static recordPseudoColumnArgsIntern(reference<hash<QueryInfo>> info, int arg_start,
+            *hash<auto> prev_pcm) {
+        if (info.args.size() <= arg_start || info.pseudo_column_map == prev_pcm) {
+            return;
+        }
+        list<auto> alias_args = info.args[arg_start..];
+        foreach string k in (keys info.pseudo_column_map) {
+            if (!prev_pcm.hasKey(k) || prev_pcm{k} != info.pseudo_column_map{k}) {
+                info.pseudo_column_args{k} = alias_args;
+            }
+        }
+    }
+
     private string doColumnOperatorIntern(reference<hash<QueryInfo>> info, hash<auto> cvc) {
-        return doColumnOperatorIntern(\info, cvc.cop, cvc.arg,
-            (cvc.column ? getColumnExpressionIntern(\info, cvc.column) : NOTHING), cvc.column);
+        int cve_arg_start = info.args.size();
+        *hash<auto> prev_pcm = info.pseudo_column_map;
+        *string cve = cvc.column ? getColumnExpressionIntern(\info, cvc.column) : NOTHING;
+        *list<auto> cve_args = info.args.size() > cve_arg_start ? info.args[cve_arg_start..] : NOTHING;
+        string sql = doColumnOperatorIntern(\info, cvc.cop, cvc.arg, cve, cvc.column);
+        replayColumnOperatorArgsIntern(\info, cvc.cop, cvc.arg, cve_args);
+        recordPseudoColumnArgsIntern(\info, cve_arg_start, prev_pcm);
+        return sql;
     }
 
     #! Returns the SQL of a column operator and gives the SQL of its expression without any alias that it gives
@@ -10367,8 +10424,14 @@ string sql = table.getSelectSql(sh, \args);
     */
     private:internal string doColumnOperatorIntern(reference<hash<QueryInfo>> info, hash<auto> cvc,
             reference<string> expr) {
-        return doColumnOperatorIntern(\info, cvc.cop, cvc.arg,
-            (cvc.column ? getColumnExpressionIntern(\info, cvc.column) : NOTHING), cvc.column, \expr);
+        int cve_arg_start = info.args.size();
+        *hash<auto> prev_pcm = info.pseudo_column_map;
+        *string cve = cvc.column ? getColumnExpressionIntern(\info, cvc.column) : NOTHING;
+        *list<auto> cve_args = info.args.size() > cve_arg_start ? info.args[cve_arg_start..] : NOTHING;
+        string sql = doColumnOperatorIntern(\info, cvc.cop, cvc.arg, cve, cvc.column, \expr);
+        replayColumnOperatorArgsIntern(\info, cvc.cop, cvc.arg, cve_args);
+        recordPseudoColumnArgsIntern(\info, cve_arg_start, prev_pcm);
+        return sql;
     }
 
     #! Returns the SQL of the expression of a select-list column given as an expression that gives it an alias
@@ -10439,7 +10502,7 @@ string sql = table.getSelectSql(sh, \args);
                             "operator %y; got type %y instead (value: %s)", getDesc(), cop, arg.type(),
                             DataProvider::AbstractDataProvider::getErrorValue(arg));
                     }
-                    arg = getColumnNameIntern(info, arg);
+                    arg = getColumnNameIntern(\info, arg);
                 }
             }
         } else if (cmd.columnargs) {
@@ -10449,7 +10512,7 @@ string sql = table.getSelectSql(sh, \args);
             }
             foreach auto narg in (\arg.args) {
                 switch (narg.typeCode()) {
-                    case NT_STRING: narg = getColumnNameIntern(info, narg); break;
+                    case NT_STRING: narg = getColumnNameIntern(\info, narg); break;
                     case NT_HASH: narg = doColumnOperatorIntern(\info, narg); break;
                     # HACK: for COP_OVER. We need to handle situation when arg can be NOTHING
                     #       but also we have to validate non-NOTHING args to real columns.
@@ -10510,7 +10573,7 @@ string sql = table.getSelectSql(sh, \args);
         @param prefer_column if @ref True "True", a designator that is both a column of the table and a column alias
         of the query names the column, as in SQL; used for where clauses (issue #1747)
     */
-    private string getColumnNameIntern(hash<QueryInfo> info, string column_name, bool prefer_column = False) {
+    private string getColumnNameIntern(reference<hash<QueryInfo>> info, string column_name, bool prefer_column = False) {
         # remove any disposable unique prefix
         column_name =~ s/^[0-9]+://;
 
@@ -10545,19 +10608,22 @@ string sql = table.getSelectSql(sh, \args);
                     "table %y); known columns: %y", getDesc(), table_prefix, column_name, table_prefix,
                     col_table.getMessageName(),
                     keys col_table.describeIntern());
-        } else if (!has_own_column && column_name =~ /^_/) {
-            # return the name if it's a "technical name" (starts with "_", without a table.column prefix and not a
-            # column of this table), as an identifier, so that it cannot change the SQL
-            return getColumnSqlName(column_name);
         } else if (info.pseudo_column_map{column_name} && !(prefer_column && has_own_column)) {
             if (info.pseudo_column_map{column_name}.typeCode() == NT_STRING) {
-                # substitute aliases with their actual definition
+                # substitute aliases with their actual definition, re-binding any expression arguments (qore#9798)
+                bool has_expr_args = exists info.pseudo_column_args{column_name};
+                if (has_expr_args) {
+                    info.args += info.pseudo_column_args{column_name};
+                }
                 column_name = info.pseudo_column_map{column_name};
                 # issue #6332: DISTINCT applies to the select list, so where an alias of a distinct column is used
                 # in an expression (a where clause or group by), it stands for the column, which already has its
                 # table prefix in a join
                 if (column_name =~ /^distinct\s+/i) {
                     return regex_subst(column_name, "^distinct\\s+", "", RE_Caseless);
+                }
+                if (has_expr_args) {
+                    return column_name;
                 }
             } else if (!getPseudoColumnHash(){column_name}) {
                 # a reference to an alias is the alias as an SQL identifier, as the select list gives it, never its
@@ -10566,6 +10632,10 @@ string sql = table.getSelectSql(sh, \args);
             }
             # issue #4214: use table prefixes in a join for pseudocolumns
             return use_prefix ? sprintf("%s.%s", getSqlName(), column_name) : column_name;
+        } else if (!has_own_column && column_name =~ /^_/) {
+            # return the name if it's a "technical name" (starts with "_", without a table.column prefix and not a
+            # column or declared alias of this query), as an identifier, so that it cannot change the SQL
+            return getColumnSqlName(column_name);
         } else if (info.subquery_column_map) {
             if (!info.subquery_column_map.hasKey(column_name) && !info.pseudo_column_map{column_name}) {
                 throw "COLUMN-ERROR", sprintf("%s: query references unknown column %y; known columns from subquery: "
@@ -10844,16 +10914,42 @@ string sql = table.getSelectSql(sh, \args);
         }
     }
 
+    #! Evaluates a where or having expression after its column operand has been rendered, capturing the operand's
+    #! bound arguments for operators that repeat the operand (e.g. OP_NE, Firebird split OP_IN) and removing them if
+    #! the operator drops the operand (e.g. op_in(()) -> "1 != 1") (qore#9798)
+    private:internal string evalWhereExpressionIntern(reference<hash<QueryInfo>> info, int col_arg_start, string cn,
+            auto we, *string column_name, *string cprefix) {
+        *list<auto> col_args = info.args.size() > col_arg_start ? info.args[col_arg_start..] : NOTHING;
+        *list<auto> prev_where_col_args = info.where_col_args;
+        bool prev_where_col_dropped = info.where_col_dropped;
+        info.where_col_args = col_args;
+        info.where_col_dropped = False;
+        on_exit {
+            info.where_col_args = prev_where_col_args;
+            info.where_col_dropped = prev_where_col_dropped;
+        }
+        string expr = doWhereExpressionIntern(\info, cn, we, column_name, cprefix);
+        # If the operator dropped the column operand (e.g. op_in(()) -> "1 != 1"), remove its unused bound args
+        if (col_args && info.where_col_dropped) {
+            splice info.args, col_arg_start, col_args.size();
+        }
+        return expr;
+    }
+
     private *list<string> getWhereClauseListIntern(reference<hash<QueryInfo>> info, *hash<auto> cond, *string cprefix) {
         if (!cond) {
             return;
         }
 
-        return
-            map doWhereExpressionIntern(\info, cprefix && !info.join_map
-                ? sprintf("%s.%s", cprefix, getColumnSqlName(regex_subst($1.key, "^[0-9]+:", "")))
-                : getColumnNameIntern(info, $1.key, True), $1.value, $1.key, cprefix),
-            cond.pairIterator();
+        list<string> rv = ();
+        foreach hash<auto> i in (cond.pairIterator()) {
+            int col_arg_start = info.args.size();
+            string cn = cprefix && !info.join_map
+                ? sprintf("%s.%s", cprefix, getColumnSqlName(regex_subst(i.key, "^[0-9]+:", "")))
+                : getColumnNameIntern(\info, i.key, True);
+            rv += evalWhereExpressionIntern(\info, col_arg_start, cn, i.value, i.key, cprefix);
+        }
+        return rv;
     }
 
     #! Returns the column that a column designator in a where clause names, if it names a column of a table
@@ -10959,7 +11055,20 @@ string sql = table.getSelectSql(sh, \args);
                         "\"arg\" keys as its argument; got %s instead", getDesc(), cn,
                         DataProvider::AbstractDataProvider::getErrorValue(we.arg));
                 }
+                int cop_arg_start = info.args.size();
                 string ccn = doColumnOperatorIntern(\info, cmd.column_cop, we.arg.cop_arg, cn, column_name);
+                replayColumnOperatorArgsIntern(\info, cmd.column_cop, we.arg.cop_arg, info.where_col_args);
+                *list<auto> cop_args = info.args.size() > cop_arg_start ? info.args[cop_arg_start..] : NOTHING;
+                if (cop_args) {
+                    *list<auto> prev_where_col_args = info.where_col_args;
+                    info.where_col_args = (prev_where_col_args ?? ()) + cop_args;
+                    on_exit info.where_col_args = prev_where_col_args;
+                    string expr = doWhereExpressionIntern(\info, ccn, we.arg.arg, NOTHING, cprefix);
+                    if (info.where_col_dropped) {
+                        splice info.args, cop_arg_start, cop_args.size();
+                    }
+                    return expr;
+                }
                 return doWhereExpressionIntern(\info, ccn, we.arg.arg, NOTHING, cprefix);
             }
 
@@ -10970,7 +11079,7 @@ string sql = table.getSelectSql(sh, \args);
                 if (!we.arg || we.arg.typeCode() != NT_STRING)
                     throw "WHERE-ERROR", sprintf("%s: operator hash for key %y expects a string column name; got "
                         "type %y instead", getDesc(), cn, we.arg.type());
-                we.arg = getColumnNameIntern(info, we.arg);
+                we.arg = getColumnNameIntern(\info, we.arg);
             } else if (column_name) {
                 *string sql = getWhereColumnComparisonIntern(\info, cn, column_name, cprefix, we.op, we.arg);
                 if (exists sql) {
@@ -11021,8 +11130,8 @@ string sql = table.getSelectSql(sh, \args);
         return wl ? ("(" + (foldl $1 + " and " + $2, wl) + ")") : "";
     }
 
-    private doSelectOrderBySqlIntern(hash<QueryInfo> info, reference<string> sql, list<auto> coll) {
-        list<auto> ce = getOrderByListIntern(info, coll);
+    private doSelectOrderBySqlIntern(reference<hash<QueryInfo>> info, reference<string> sql, list<auto> coll) {
+        list<auto> ce = getOrderByListIntern(\info, coll);
         list<string> ol;
         for (int i = 0; i < ce.size(); ++i) {
             string entry = ce[i];
@@ -12033,7 +12142,7 @@ int ucnt = table.updateDpql({"counter": "@counter + 1"}, '@status == "active"');
             auto value = i.getValue();
             string exp = sprintf("%s = ", getColumnSqlName(key));
             if (value instanceof hash<DataProviderFieldReference>) {
-                exp += getColumnNameIntern(qinfo, value.field);
+                exp += getColumnNameIntern(\qinfo, value.field);
             } else if (value instanceof hash<DataProviderExpression>) {
                 exp += getExpressionIntern(\qinfo, ER_Field, value, getColumnDataType(key));
             } else if (value.typeCode() == NT_HASH && value.hasKey("cop")) {
@@ -12123,7 +12232,8 @@ int ucnt = table.updateDpql({"counter": "@counter + 1"}, '@status == "active"');
                     throw "UPDATE-ERROR", sprintf("%s: expecting a string column designation for update operator %y; "
                         "got type %y instead", getDesc(), uh.uop, uh.arg.type());
                 }
-                uh.arg = getColumnNameIntern(<QueryInfo>{}, uh.arg);
+                hash<QueryInfo> empty_info();
+                uh.arg = getColumnNameIntern(\empty_info, uh.arg);
             }
         } else if (cmd.columnargs) {
             if (uh.arg.typeCode() != NT_LIST) {
@@ -12132,7 +12242,11 @@ int ucnt = table.updateDpql({"counter": "@counter + 1"}, '@status == "active"');
             }
             foreach auto narg in (\uh.arg) {
                 switch (narg.typeCode()) {
-                    case NT_STRING: narg = getColumnNameIntern(<QueryInfo>{}, narg); break;
+                    case NT_STRING: {
+                        hash<QueryInfo> empty_info();
+                        narg = getColumnNameIntern(\empty_info, narg);
+                        break;
+                    }
                     case NT_HASH: {
                         hash<QueryInfo> info();
                         narg = doColumnOperatorIntern(\info, narg);

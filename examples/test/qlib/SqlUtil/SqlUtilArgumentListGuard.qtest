@@ -114,6 +114,14 @@ class SqlUtilArgumentListGuardTest inherits QUnit::Test {
                 "AbstractTable.qc selectDeleteOthersKeys: args += getRowBindArgs(bound);": 1,
                 "AbstractTable.qc getUpsertSelectFirst: args = (typed ? getRowBindArgs(row{compare_sql.keys()}) : "
                     "row{compare_sql.keys()}.values()) + args;": 1,
+                "AbstractTable.qc getColumnNameIntern: info.args += info.pseudo_column_args{column_name};": 1,
+                "AbstractTable.qc getGroupOrderByListIntern: info.args += info.select_column_args{cv - 1};": 1,
+                "AbstractTable.qc evalWhereExpressionIntern: splice info.args, col_arg_start, col_args.size();": 1,
+                "AbstractTable.qc doWhereExpressionIntern: splice info.args, cop_arg_start, cop_args.size();": 1,
+                "AbstractTable.qc replayColumnOperatorArgsIntern: info.args += cve_args;": 1,
+                "OracleSqlUtilBase.qm doSelectForUpdateWithLimitSqlIntern: info.args += sort_args;": 1,
+                "SqlUtil.qm OP_NE: info.args += info.where_col_args;": 1,
+                "XdbcFirebirdSqlUtilBase.qm OP_IN: info.args += info.where_col_args;": 1,
             },
             "a string or a type and no value": {
                 "PgsqlSqlUtilBase.qm readObjects: args += key{$1}, cols;": 1,
