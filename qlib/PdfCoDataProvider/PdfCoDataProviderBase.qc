@@ -246,8 +246,8 @@ public class PdfCoDataProviderBase inherits DataProvider::AbstractDataProvider {
         @throw PDFCO-API-ERROR if the response indicates an error
         @throw PDFCO-JOB-TIMEOUT if the job does not complete within the polling limit
     */
-    hash<auto> doPost(string path, *hash<auto> body) {
-        hash<auto> response = doRestRequestWith(rest, "POST", path, body);
+    hash<auto> doPost(string path, *hash<auto> body, bool replay_safe = False) {
+        hash<auto> response = doRestRequestWith(rest, "POST", path, body, replay_safe);
         return body."async" ? response.body : waitForJobIfNeeded(response).body;
     }
 
@@ -365,7 +365,7 @@ public class PdfCoDataProviderBase inherits DataProvider::AbstractDataProvider {
         while (attempts < MaxJobPollAttempts) {
             ++attempts;
             sleep(JobPollInterval);
-            hash<auto> poll = doRestRequestWith(rest, "POST", "job/check", {"jobId": resp.jobId});
+            hash<auto> poll = doRestRequestWith(rest, "POST", "job/check", {"jobId": resp.jobId}, True);
             hash<auto> check = poll.body;
             switch (check.status) {
                 case "success":
@@ -407,7 +407,7 @@ public class PdfCoDataProviderBase inherits DataProvider::AbstractDataProvider {
         @throw PDFCO-API-ERROR if the response indicates an error
     */
     private hash<auto> doRestRequestWith(PdfCoRestClient::PdfCoRestClientIo client, string method,
-            string path, auto body = NOTHING) {
+            string path, auto body = NOTHING, bool replay_safe = False) {
         int retries = 0;
         while (True) {
             try {
@@ -423,7 +423,7 @@ public class PdfCoDataProviderBase inherits DataProvider::AbstractDataProvider {
                 }
                 return response;
             } catch (hash<ExceptionInfo> ex) {
-                if (retryRequest(ex, \retries)) {
+                if (retryRequest(method, ex, \retries, replay_safe)) {
                     continue;
                 }
                 rethrow;
@@ -432,8 +432,10 @@ public class PdfCoDataProviderBase inherits DataProvider::AbstractDataProvider {
     }
 
     #! Checks if a request should be retried
-    private bool retryRequest(hash<ExceptionInfo> ex, reference<int> retries) {
-        if (retries >= MaxRetries || DataProviderRetryUtil::retriesSuppressed()) {
+    private bool retryRequest(string method, hash<ExceptionInfo> ex, reference<int> retries,
+            bool replay_safe = False) {
+        if (retries >= MaxRetries || DataProviderRetryUtil::retriesSuppressed()
+                || !RestClientIo::RestClientIo::canRepeatRequest(method, ex, replay_safe)) {
             return False;
         }
         if (DataProviderRetryUtil::isRetriableTransportError(ex, RetrySet)) {
