@@ -2640,6 +2640,12 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
     - static initializers of modules that have not begun when
       @ref DataProvider::DataProvider::checkStaticInit() "DataProvider::checkStaticInit()" ends early, also because its
       thread is cancelled, run at the next check, in their order and before those registered in the meantime
+    - @ref DataProvider::AbstractDataProviderType::getInfo() "AbstractDataProviderType::getInfo()" describes a type that
+      several alternatives of a union refer to once for all of them, not again for each alternative; behaviour change:
+      equal types of a hashdecl in several alternatives have the same \c unique_key now, so they are restored as one
+      type
+    - fixed a type graph that is made while a type is described: it could refer to a type that its table does not
+      describe
 
     @section dataprovider_v3_74 DataProvider v3.74
     - @ref DataProvider::SensitiveOptionEntries "SensitiveOptionEntries" takes a value of more than
