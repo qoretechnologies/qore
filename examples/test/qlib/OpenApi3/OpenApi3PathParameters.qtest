@@ -265,6 +265,10 @@ class OpenApi3PathParametersTest inherits QUnit::Test {
     constructor() : Test("OpenApi3PathParametersTest", "1.0", \ARGV) {
         addTestCase("boolean query spelling", \booleanWireTest());
         addTestCase("override inherited header", \overrideHeaderTest());
+        addTestCase("exploded property named for the query parameter", \ownNameTest());
+        addUnknownKeyCases(False);
+        addUnknownKeyCases(True);
+        addTestCase("semicolon between object arguments", \separatorTest());
         addTestCase("object query values", \objectQueryTest());
         addTestCase("scalar alternatives", \alternativeTest());
         addTestCase("path parameters by type", \scalarTest(), "path");
@@ -818,6 +822,67 @@ class OpenApi3PathParametersTest inherits QUnit::Test {
                 }), sprintf("status %d, default response: %y", code, has_default));
             }
         }
+    }
+
+    private ownNameTest() {
+        auto doc = getSchema("query", {"schema": {"type": "object", "properties": {
+            "v": {"type": "string"}, "n": {"type": "integer"},
+        }}});
+        auto param = doc.paths.match("/a", "get").getOperation("get", "/a").parameters.v;
+        hash<auto> hdr;
+        foreach string text in ("hello", "") {
+            hash<auto> obj = {"v": text, "n": 7};
+            string uri = "/a?" + param.writeQueryObject(obj);
+            assertEq({"v": obj}, doc.parseRequest("GET", uri, NOTHING, \hdr).query);
+            string wire = doc.processRequest("GET", "/a?n=7&v=" + text).uri_path;
+            assertEq({"v": obj}, doc.parseRequest("GET", wire, NOTHING, \hdr).query);
+        }
+        auto open = getSchema("query", {"schema": {"type": "object", "additionalProperties": {"type": "integer"}}});
+        assertEq({"v": {}}, open.parseRequest("GET", "/a?v=", NOTHING, \hdr).query);
+        assertEq({"v": {"extra": 7}}, open.parseRequest("GET", "/a?extra=7", NOTHING, \hdr).query);
+    }
+
+    private addUnknownKeyCases(bool client) {
+        string side = client ? "client" : "server";
+        addTestCase(side + " undeclared query key beside a named object",
+            sub () { unknownKeyTest(client, "form", False, True, "v=id,7"); });
+        addTestCase(side + " undeclared query key beside a deep object",
+            sub () { unknownKeyTest(client, "deepObject", True, True, "v%5Bid%5D=7"); });
+        addTestCase(side + " undeclared query key beside a closed form object",
+            sub () { unknownKeyTest(client, "form", True, False, "id=7"); });
+    }
+
+    private unknownKeyTest(bool client, string style, bool explode, bool extra, string args) {
+        auto doc = getSchema("query", {"style": style, "explode": explode, "schema": {"type": "object",
+            "properties": {"id": {"type": "integer"}}, "additionalProperties": extra}});
+        hash<auto> hdr;
+        string uri = "/a?" + args + "&undeclared=99";
+        *string msg;
+        try {
+            if (client) {
+                doc.processRequest("GET", uri);
+            } else {
+                doc.parseRequest("GET", uri, NOTHING, \hdr);
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq(Refused, ex.err);
+            msg = ex.desc;
+        }
+        assertRegex("No query parameter named .*undeclared", msg ?? "", uri);
+    }
+
+    private separatorTest() {
+        hash<auto> obj = {"in": "query", "explode": False, "schema": {"type": "object"}};
+        OpenApi3Schema doc("", {
+            "openapi": "3.0.3", "info": {"title": "parameters", "version": "1"},
+            "paths": {"/a": {"get": {
+                "parameters": (obj + {"name": "f1"}, obj + {"name": "f2"},
+                    {"name": "x", "in": "query", "schema": {"type": "integer"}}),
+                "responses": {"200": {"description": "ok"}},
+            }}},
+        });
+        string uri = "/a?x=1;f1=a,2;f2=b,3";
+        assertEq(uri, doc.processRequest("GET", uri).uri_path);
     }
 
     #! A server answers a refused value with 400 without a call of the REST class, and a client does not send it

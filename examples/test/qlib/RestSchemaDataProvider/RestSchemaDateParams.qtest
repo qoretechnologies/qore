@@ -132,7 +132,7 @@ class RestSchemaDateParamsTest inherits QUnit::Test {
         auto op = oa.paths.match("/flags/true");
         OpenApi3RequestDataProvider oap(oa, rest, path, op, op.getOperation("get", path));
         SwaggerSchema sw = SwaggerLoader::fromString(makeSwaggerSchema({path: {
-            "parameters": ({"name": "X-Flag", "in": "header", "required": True} + flag,),
+            "parameters": ({"name": "X-Flag", "in": "header", "required": True, "enum": (False,)} + flag,),
             "get": {
             "parameters": (
                 {"name": "enabled", "in": "path", "required": True} + flag,
@@ -151,6 +151,8 @@ class RestSchemaDateParamsTest inherits QUnit::Test {
             assertTrue(fields.hasKey("x-flag"));
             if (provider instanceof SwaggerRequestDataProvider) {
                 auto args = req;
+                # The inherited spelling must not run the overridden boolean constraint.
+                args.header."X-Flag" = True;
                 auto vars = remove args.path;
                 provider.doRequest(args, {"path_vars": vars});
             } else {
@@ -159,6 +161,17 @@ class RestSchemaDateParamsTest inherits QUnit::Test {
             assertEq("flags/true?v=false&values=true,false", handler.paths.get());
             assertEq(("true", "false,true"), handler.fields.get());
         }
+        # Accept the inherited spelling alone, but use the operation's value if both are supplied.
+        auto args = req;
+        auto vars = remove args.path;
+        args.header."X-Flag" = remove args.header."x-flag";
+        swp.doRequest(args, {"path_vars": vars});
+        handler.paths.get();
+        assertEq(("true", "false,true"), handler.fields.get());
+        args.header."x-flag" = False;
+        swp.doRequest(args, {"path_vars": vars});
+        handler.paths.get();
+        assertEq(("false", "false,true"), handler.fields.get());
         req.query.filter = {"n": 7, "note": "a,b"};
         oap.doRequest(req);
         assertEq("flags/true?v=false&values=true,false&n=7&note=a%2Cb", handler.paths.get());

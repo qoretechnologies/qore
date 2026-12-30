@@ -1257,14 +1257,9 @@ public class ParameterGroup inherits Qore::Serializable {
         */
         hash<string, ParameterObject> parameters();
 
-        #! The object-valued query parameter that collects undeclared query arguments, if any
-        /** An object-valued query parameter can act as a catch-all: a query argument the operation
-            does not declare is folded into it, which is how an API that accepts arbitrary
-            \c "name[key]=value" arguments is described.
-
-            That only works when there is <b>exactly one</b> such parameter, because otherwise there is
-            no unambiguous destination — so this is set only in that case, and cleared as soon as a
-            second object-valued query parameter is declared.
+        #! The sole object-valued query parameter in this group, if any
+        /** Only an exploded form object that allows additional properties can collect undeclared query
+            arguments. It must be the only object-valued query parameter after operation overrides.
 
             @see @ref query_objs for every object-valued query parameter, however many there are
         */
@@ -3392,13 +3387,14 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
 
         # rebuild URI query after processing
         if (h.params) {
+            string query_arg_separator = (path =~ x/([;&])/)[0] ?? ";";
             list<string> object_args = ();
             foreach string name in (keys h.params) {
                 *ParameterObject param = op.parameters{name} ?? pio.parameters{name};
                 if (param.content) {
                     h.params{name} = param.serializeContent(h.params{name});
                 } else if (param.schema.type == "object" && h.params{name}.typeCode() == NT_HASH) {
-                    string part = param.writeQueryObject(remove h.params{name});
+                    string part = param.writeQueryObject(remove h.params{name}, query_arg_separator);
                     if (part.val()) {
                         object_args += part;
                     }
@@ -3407,10 +3403,10 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
             foreach string key in (keys h.params) {
                 h.params{key} = RestSchemaValidator::AbstractParameterObject::wireBooleans(h.params{key});
             }
-            string query_arg_separator = (path =~ x/([;&])/)[0] ?? ";";
             rv.uri_path = make_uri_query(cast<hash<UriQueryInfo>>(h), query_arg_separator);
             if (object_args) {
-                rv.uri_path += (rv.uri_path.find("?") < 0 ? "?" : query_arg_separator) + join("&", object_args);
+                rv.uri_path += (rv.uri_path.find("?") < 0 ? "?" : query_arg_separator)
+                    + join(query_arg_separator, object_args);
             }
         }
 
@@ -5143,7 +5139,7 @@ public class OperationObject inherits ObjectBase, ParameterGroup, RestSchemaVali
         return value.toString();
     }
 
-    #! Group object properties before validation. Only a sole object can collect unclaimed fields.
+    #! Group object properties before validation. Collect exploded fields separately as one can have its object's name.
     readQueryObjects(string uri, PathItemObject pio, reference<hash<UriQueryInfo>> h) {
         if ((!query_objs && !pio.query_objs) || !h.params) {
             return;
@@ -5162,7 +5158,7 @@ public class OperationObject inherits ObjectBase, ParameterGroup, RestSchemaVali
         # Split the raw value so that an encoded comma stays in the corresponding key or value.
         foreach hash<UriQueryParamInfo> pair in (parse_uri_query_params(uri.substr(uri.find("?") + 1))) {
             *ParameterObject po = objects{pair.name};
-            if (po) {
+            if (po && !(po.style == "form" && po.explode)) {
                 if (h.params{pair.name}.typeCode() != NT_STRING || !exists pair.value || po.style == "deepObject") {
                     error("SCHEMA-VALIDATION-ERROR", "invalid object query parameter %y", pair.name);
                 }
@@ -5170,8 +5166,10 @@ public class OperationObject inherits ObjectBase, ParameterGroup, RestSchemaVali
                 h.params{pair.name} = po.readQueryPairs(path, method, raw);
             }
         }
+        hash<string, hash<auto>> grouped;
         foreach string key in (keys h.params) {
-            if (parameters{key} || pio.parameters{key}) {
+            *ParameterObject named = objects{key};
+            if ((parameters{key} || pio.parameters{key}) && !(named && named.style == "form" && named.explode)) {
                 continue;
             }
             *string owner;
@@ -5184,7 +5182,7 @@ public class OperationObject inherits ObjectBase, ParameterGroup, RestSchemaVali
                         continue;
                     }
                     prop = key.substr(prefix.size(), key.size() - prefix.size() - 1);
-                } else if (!po.explode || !po.schema.properties{key}) {
+                } else if (po.style != "form" || !po.explode || !po.schema.properties{key}) {
                     continue;
                 }
                 if (exists owner) {
@@ -5192,16 +5190,30 @@ public class OperationObject inherits ObjectBase, ParameterGroup, RestSchemaVali
                 }
                 owner = item.key;
             }
+            if (!exists owner && named && h.params{key} === "") {
+                # An empty named argument stands for {} unless it names a declared property.
+                remove h.params{key};
+                if (!grouped.hasKey(key)) {
+                    grouped{key} = {};
+                }
+                continue;
+            }
             if (!exists owner && objects.size() == 1) {
-                owner = objects.firstKey();
+                ParameterObject only = objects.firstValue();
+                if (only.style == "form" && only.explode && only.schema.additionalProperties) {
+                    owner = only.name;
+                }
             }
             if (exists owner) {
-                if (h.params{owner} && h.params{owner}.hasKey(prop)) {
+                if (grouped{owner} && grouped{owner}.hasKey(prop)) {
                     error("SCHEMA-VALIDATION-ERROR", "duplicate query property %y", prop);
                 }
-                h.params{owner}{prop} = objects{owner}.readQueryProperty(path, method, prop, remove h.params{key});
+                grouped{owner}{prop} = objects{owner}.readQueryProperty(path, method, prop, remove h.params{key});
+            } else if (named) {
+                error("SCHEMA-VALIDATION-ERROR", "No query parameter named %y defined for this path and method", key);
             }
         }
+        h.params += grouped;
     }
 
     #! processes a REST API client-side request to the operation
@@ -6945,7 +6957,7 @@ public class ParameterObject inherits ParameterBase {
     }
 
     #! Serialize a query object with delimiters outside the encoded property names and values.
-    string writeQueryObject(hash<auto> value) {
+    string writeQueryObject(hash<auto> value, string separator = "&") {
         list<string> parts = ();
         foreach hash<auto> item in (value.pairIterator()) {
             string key = encode_url(style == "deepObject" ? name + "[" + item.key + "]" : item.key, True);
@@ -6956,7 +6968,7 @@ public class ParameterObject inherits ParameterBase {
                 parts += (key, text);
             }
         }
-        return explode || style == "deepObject" ? join("&", parts) : encode_url(name, True) + "=" + join(",", parts);
+        return explode || style == "deepObject" ? join(separator, parts) : encode_url(name, True) + "=" + join(",", parts);
     }
 
     #! Converts the parts of the text of an object to the types of its properties

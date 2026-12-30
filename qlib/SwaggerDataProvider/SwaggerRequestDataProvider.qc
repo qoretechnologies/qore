@@ -138,8 +138,23 @@ public class SwaggerRequestDataProvider inherits SwaggerDataProviderBase {
             # Swagger advertises request headers as strings. Format native booleans before a soft string
             # conversion turns them into digits or rejects a list. Leave explicitly supplied text alone.
             if (req.typeCode() == NT_HASH && req.header.typeCode() == NT_HASH) {
+                hash<auto> headers;
                 foreach auto field in ((pio.parameters + op.parameters).iterator()) {
-                    if (field.inLoc == "header" && field instanceof TypedParameter) {
+                    if (field.inLoc != "header") {
+                        continue;
+                    }
+                    string key = field.name.lwr();
+                    # The operation follows the path. Only its spelling is published in the request type.
+                    if (headers{key} && req.header.hasKey(headers{key}.name)) {
+                        auto inherited = remove req.header{headers{key}.name};
+                        if (!req.header.hasKey(field.name)) {
+                            req.header{field.name} = inherited;
+                        }
+                    }
+                    headers{key} = field;
+                }
+                foreach auto field in (headers.iterator()) {
+                    if (field instanceof TypedParameter) {
                         auto value = req.header{field.name};
                         if ((field.type == "boolean" && value.typeCode() == NT_BOOLEAN)
                                 || (field.type == "array" && field.items.type == "boolean"
