@@ -149,6 +149,8 @@ public class DpqlSerializer {
         /** @since DataProvider 3.4
         */
         hash<string, string> name_to_symbol;
+        #! Map of lowercase DPQL symbol to expression name (shared with DpqlParser)
+        hash<string, string> symbol_to_name();
         #! Cached set of reserved identifiers
         *hash<string, bool> reserved_identifiers;
 
@@ -191,6 +193,7 @@ public class DpqlSerializer {
         self.expressions = expressions;
         if (expressions) {
             buildNameToSymbolMap();
+            symbol_to_name = DpqlParser::getSymbolToNameMap(expressions);
         }
     }
 
@@ -298,6 +301,8 @@ public class DpqlSerializer {
         written without changing the expression's meaning
         @throw DPQL-SERIALIZE-ERROR the expression has more than @ref DpqlMaxExpressionLevels levels
         (since %DataProvider 3.51)
+        @throw DPQL-SERIALIZE-ERROR a function-call expression has neither a symbol nor a name that parses back to
+        the same expression (since %DataProvider 3.73)
     */
     string serialize(hash<DataProviderExpression> exp) {
         DpqlParser::checkLevels("DPQL-SERIALIZE-ERROR", exp);
@@ -759,24 +764,27 @@ public class DpqlSerializer {
         return result;
     }
 
-    #! Returns True if \a sym tokenizes as a single DPQL identifier usable as a function call name
-    private static bool isCallIdentifier(string sym) {
-        if (!sym.val() || sym !~ /^[\p{L}_](?:[\p{L}\p{N}_]|-(?=[\p{L}]))*$/) {
-            return False;
+    #! Resolves the DPQL function call name for an expression, verifying it parses back to the same expression
+    /** Uses @ref DpqlParser::isCallNameFor() so reader and writer share one definition of a valid call name.
+        Tries the expression's display symbol first, then its internal name; throws \c DPQL-SERIALIZE-ERROR naming
+        the expression if neither parses back to \a name.
+    */
+    private string resolveCallName(string name) {
+        *string mapped = name_to_symbol{name};
+        if (mapped && DpqlParser::isCallNameFor(mapped, name, symbol_to_name)) {
+            return mapped;
         }
-        switch (sym.lwr()) {
-            case "true":
-            case "false":
-            case "null":
-                return False;
+        if (DpqlParser::isCallNameFor(name, name, symbol_to_name)) {
+            return name;
         }
-        return True;
+        throw "DPQL-SERIALIZE-ERROR", sprintf("expression %y cannot be serialized as a DPQL function call: "
+            "neither its symbol (%y) nor its name parses back to %y", name, mapped, name);
     }
 
     #! Serializes a function call using the DPQL symbol
-    /** Uses the symbol from the expression map when it is a valid DPQL call identifier, falling back to the
-        internal name otherwise (for example, @ref DP_OP_TERNARY has display symbol \c "?:" for UI/catalogue
-        rendering, which is not a valid function call name in DPQL).
+    /** Uses the symbol from the expression map when @ref DpqlParser::isCallNameFor() confirms it parses back to the
+        same expression, falling back to the internal name otherwise (for example, @ref DP_OP_TERNARY has display
+        symbol \c "?:" for UI/catalogue rendering, which is not a valid function call name in DPQL).
 
         @param name the name of the function or operator
         @param args the arguments
@@ -784,17 +792,16 @@ public class DpqlSerializer {
 
         @throw DPQL-SERIALIZE-ERROR an argument that must be written as a literal is not one, such as the format
         string of \c format, so the DPQL would not parse
+        @throw DPQL-SERIALIZE-ERROR neither the expression's symbol nor its internal name parses back to \a name
 
         @since DataProvider 3.4 symbol-based output; DataProvider 3.18 arguments that must be written as literals
-        are checked
+        are checked; DataProvider 3.73 call names are validated through @ref DpqlParser::isCallNameFor()
     */
     private string serializeFunctionCall(string name, list<auto> args, *list<string> texts) {
         if (*hash<DpLiteralArgIssue> issue = dp_definition_literal_arg_issue(name, expressions{name}, args)) {
             throw "DPQL-SERIALIZE-ERROR", issue.msg;
         }
-        # Use symbol for DPQL output only when it is a valid function-call identifier
-        *string mapped = name_to_symbol{name};
-        string sym = (mapped && DpqlSerializer::isCallIdentifier(mapped)) ? mapped : name;
+        string sym = resolveCallName(name);
         list<string> arg_strs = ();
         for (int i = 0; i < args.size(); ++i) {
             int context_prec = DpqlSerializer::getListElementContext(i, args.size());

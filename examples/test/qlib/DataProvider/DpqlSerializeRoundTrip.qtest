@@ -27,6 +27,11 @@
 
 %requires QUnit
 %requires DataProvider
+%requires CdsRestDataProvider
+%requires SalesforceRestDataProvider
+%requires ServiceNowRestDataProvider
+%requires MewsRestDataProvider
+%requires QdrantDataProvider
 
 %exec-class DpqlSerializeRoundTripTest
 
@@ -34,7 +39,10 @@ class DpqlSerializeRoundTripTest inherits QUnit::Test {
     constructor() : Test("DpqlSerializeRoundTripTest", "1.0", \ARGV) {
         addTestCase("ternary round-trip and unchanged catalogue symbol", \testTernaryRoundTrip());
         addTestCase("all registered GenericExpressions serialize and parse back identically", \testAllRegisteredExpressions());
-        addTestCase("non-identifier and keyword display symbols fall back to expression name", \testCustomNonIdentifierSymbols());
+        addTestCase("non-identifier, keyword, and prefix-operator symbols fall back to name", \testCustomNonIdentifierSymbols());
+        addTestCase("duplicate symbols and shadowed names preserve identity or throw", \testSymbolAndNameCollisions());
+        addTestCase("unusable symbol and name throw DPQL-SERIALIZE-ERROR naming expression", \testUnserializableNamesThrow());
+        addTestCase("provider-defined expression tables serialize and parse back identically", \testProviderExpressionTables());
         addTestCase("null, negative numbers, quoted strings, and nested precedence", \testEdgeCasesAndPrecedence());
         set_return_value(main());
     }
@@ -190,8 +198,30 @@ class DpqlSerializeRoundTripTest inherits QUnit::Test {
         assertEq(exps.size() - 1, checked, "every registered writable expression was verified");
     }
 
+    private hash<DataProviderExpressionInfo> makeUnaryFn(string name, *string sym) {
+        hash<DataProviderExpressionInfo> rv = <DataProviderExpressionInfo>{
+            "type": DET_Function,
+            "name": name,
+            "display_name": name,
+            "short_desc": "Test function " + name,
+            "desc": "Test function " + name,
+            "groups": "Logical",
+            "args": (DataProviderSignatureAnyType,),
+            "return_type": AbstractDataProviderTypeMap."any",
+        };
+        if (exists sym) {
+            rv.symbol = sym;
+        }
+        return rv;
+    }
+
     private testCustomNonIdentifierSymbols() {
-        hash<string, hash<DataProviderExpressionInfo>> custom = AbstractDataProvider::GenericExpressions + {
+        # Custom entries before GenericExpressions test prefix-operator symbols owned by GenericExpressions;
+        # entries after GenericExpressions test non-identifier, keyword, and valid custom symbols
+        hash<string, hash<DataProviderExpressionInfo>> custom = {
+            "prefix_map_sym": makeUnaryFn("prefix_map_sym", "map"),
+            "prefix_count_sym": makeUnaryFn("prefix_count_sym", "count"),
+        } + AbstractDataProvider::GenericExpressions + {
             "null_coalesce": <DataProviderExpressionInfo>{
                 "type": DET_Operator,
                 "name": "null_coalesce",
@@ -203,18 +233,16 @@ class DpqlSerializeRoundTripTest inherits QUnit::Test {
                 "args": (DataProviderSignatureAnyType, DataProviderSignatureAnyType),
                 "return_type": AbstractDataProviderTypeMap."any",
             },
-            "kw_null_fn": <DataProviderExpressionInfo>{
-                "type": DET_Function,
-                "name": "kw_null_fn",
-                "display_name": "kw_null_fn",
-                "short_desc": "Keyword symbol test",
-                "desc": "Tests fallback when display symbol is a DPQL keyword",
-                "symbol": "null",
-                "groups": "Logical",
-                "args": (DataProviderSignatureAnyType,),
-                "return_type": AbstractDataProviderTypeMap."any",
-            },
+            "kw_null_fn": makeUnaryFn("kw_null_fn", "null"),
+            "kw_true_fn": makeUnaryFn("kw_true_fn", "TRUE"),
+            "kw_false_fn": makeUnaryFn("kw_false_fn", "False"),
+            "kw_exists_lwr": makeUnaryFn("kw_exists_lwr", "exists"),
+            "kw_exists_upr": makeUnaryFn("kw_exists_upr", "EXISTS"),
+            "hyphen_non_ascii": makeUnaryFn("hyphen_non_ascii", "foo-\u00e9"),
+            "combining_mark": makeUnaryFn("combining_mark", "e\u0301"),
+            "valid_hyphen": makeUnaryFn("valid_hyphen", "my-fn"),
         };
+
         hash<DataProviderExpression> e1 = <DataProviderExpression>{
             "exp": "null_coalesce",
             "args": (<DataProviderFieldReference>{"field": "a"}, 42),
@@ -223,13 +251,182 @@ class DpqlSerializeRoundTripTest inherits QUnit::Test {
         assertEq("null_coalesce(@a, 42)", s1);
         assertEq(e1, DataProvider::parseDpqlExpression(s1, custom));
 
-        hash<DataProviderExpression> e2 = <DataProviderExpression>{
-            "exp": "kw_null_fn",
+        # Every invalid/keyword/prefix-operator symbol falls back to the expression name and round-trips
+        list<string> fallback_names = (
+            "kw_null_fn",
+            "kw_true_fn",
+            "kw_false_fn",
+            "kw_exists_lwr",
+            "kw_exists_upr",
+            "hyphen_non_ascii",
+            "prefix_map_sym",
+            "prefix_count_sym",
+        );
+        foreach string ename in (fallback_names) {
+            hash<DataProviderExpression> e = <DataProviderExpression>{
+                "exp": ename,
+                "args": (<DataProviderFieldReference>{"field": "a"},),
+            };
+            string s = DataProvider::serializeDpqlExpression(e, custom);
+            assertEq(ename + "(@a)", s, sprintf("%s must fall back to name", ename));
+            assertEq(e, DataProvider::parseDpqlExpression(s, custom),
+                sprintf("%s must round-trip cleanly", ename));
+        }
+
+        # Hyphen followed by ASCII letter and combining marks (\p{M}) ARE valid DPQL identifiers per DpqlTokenizer
+        hash<DataProviderExpression> e_ok = <DataProviderExpression>{
+            "exp": "valid_hyphen",
             "args": (<DataProviderFieldReference>{"field": "a"},),
         };
-        string s2 = DataProvider::serializeDpqlExpression(e2, custom);
-        assertEq("kw_null_fn(@a)", s2);
-        assertEq(e2, DataProvider::parseDpqlExpression(s2, custom));
+        string s_ok = DataProvider::serializeDpqlExpression(e_ok, custom);
+        assertEq("my-fn(@a)", s_ok);
+        assertEq(e_ok, DataProvider::parseDpqlExpression(s_ok, custom));
+
+        hash<DataProviderExpression> e_comb = <DataProviderExpression>{
+            "exp": "combining_mark",
+            "args": (<DataProviderFieldReference>{"field": "a"},),
+        };
+        string s_comb = DataProvider::serializeDpqlExpression(e_comb, custom);
+        assertEq("e\u0301(@a)", s_comb);
+        assertEq(e_comb, DataProvider::parseDpqlExpression(s_comb, custom));
+    }
+
+    private testSymbolAndNameCollisions() {
+        # Two expressions sharing one display symbol: winner uses symbol, loser falls back to its own name
+        hash<string, hash<DataProviderExpressionInfo>> dup_map = AbstractDataProvider::GenericExpressions + {
+            "dup_first": makeUnaryFn("dup_first", "shared_sym"),
+            "dup_second": makeUnaryFn("dup_second", "shared_sym"),
+        };
+        hash<DataProviderExpression> e_first = <DataProviderExpression>{
+            "exp": "dup_first",
+            "args": (<DataProviderFieldReference>{"field": "a"},),
+        };
+        hash<DataProviderExpression> e_second = <DataProviderExpression>{
+            "exp": "dup_second",
+            "args": (<DataProviderFieldReference>{"field": "a"},),
+        };
+        string s_first = DataProvider::serializeDpqlExpression(e_first, dup_map);
+        string s_second = DataProvider::serializeDpqlExpression(e_second, dup_map);
+        assertEq("dup_first(@a)", s_first);
+        assertEq("shared_sym(@a)", s_second);
+        assertEq(e_first, DataProvider::parseDpqlExpression(s_first, dup_map));
+        assertEq(e_second, DataProvider::parseDpqlExpression(s_second, dup_map));
+
+        # Expression whose symbol is unusable AND whose name is another expression's symbol must throw
+        hash<string, hash<DataProviderExpressionInfo>> shadowed_map = AbstractDataProvider::GenericExpressions + {
+            "alias_target": makeUnaryFn("alias_target", "??"),
+            "owner_expr": makeUnaryFn("owner_expr", "alias_target"),
+        };
+        hash<DataProviderExpression> e_shadowed = <DataProviderExpression>{
+            "exp": "alias_target",
+            "args": (<DataProviderFieldReference>{"field": "a"},),
+        };
+        assertThrows("DPQL-SERIALIZE-ERROR", "alias_target",
+            \DataProvider::serializeDpqlExpression(), (e_shadowed, shadowed_map));
+
+        # Duplicate symbol loser whose name is ALSO another expression's symbol must throw
+        hash<string, hash<DataProviderExpressionInfo>> double_collision = AbstractDataProvider::GenericExpressions + {
+            "taken_name": makeUnaryFn("taken_name", "same_sym"),
+            "winner_expr": makeUnaryFn("winner_expr", "same_sym"),
+            "taker_expr": makeUnaryFn("taker_expr", "taken_name"),
+        };
+        hash<DataProviderExpression> e_taken = <DataProviderExpression>{
+            "exp": "taken_name",
+            "args": (<DataProviderFieldReference>{"field": "a"},),
+        };
+        assertThrows("DPQL-SERIALIZE-ERROR", "taken_name",
+            \DataProvider::serializeDpqlExpression(), (e_taken, double_collision));
+    }
+
+    private testUnserializableNamesThrow() {
+        list<hash<auto>> bad_cases = (
+            {"name": "tenant.calc", "sym": "??"},
+            {"name": "ns::fn", "sym": NOTHING},
+            {"name": "null", "sym": "null"},
+            {"name": "EXISTS", "sym": "exists"},
+            {"name": "foo-\u00e9", "sym": "foo-\u00e9"},
+            {"name": DP_FUNC_WILDCARD_ITEM, "sym": NOTHING},
+        );
+        foreach hash<auto> row in (bad_cases) {
+            hash<string, hash<DataProviderExpressionInfo>> emap = AbstractDataProvider::GenericExpressions + {
+                row.name: makeUnaryFn(row.name, row.sym),
+            };
+            hash<DataProviderExpression> expr = <DataProviderExpression>{
+                "exp": row.name,
+                "args": (<DataProviderFieldReference>{"field": "a"},),
+            };
+            assertThrows("DPQL-SERIALIZE-ERROR", row.name,
+                \DataProvider::serializeDpqlExpression(), (expr, emap));
+        }
+    }
+
+    private hash<string, hash<DataProviderExpressionInfo>> extractExpressionMap(hash<auto> raw) {
+        hash<string, hash<DataProviderExpressionInfo>> rv();
+        foreach hash<auto> i in (raw.pairIterator()) {
+            if (i.value instanceof hash<DataProviderExpressionInfo>) {
+                rv{i.key} = i.value;
+            } else if (i.value.typeCode() == NT_HASH && i.value.exp instanceof hash<DataProviderExpressionInfo>) {
+                rv{i.key} = i.value.exp;
+            }
+        }
+        return rv;
+    }
+
+    private testProviderExpressionTables() {
+        # Explicit check for CDSRest ODATA_OP_NULL: symbol "is_null" serializes and parses back to "null"
+        hash<string, hash<DataProviderExpressionInfo>> odata =
+            extractExpressionMap(CDSRestDataProvider::ODataExpressions);
+        assertEq("is_null", odata{CDSRestDataProvider::ODATA_OP_NULL}.symbol);
+        hash<DataProviderExpression> odata_null = <DataProviderExpression>{
+            "exp": CDSRestDataProvider::ODATA_OP_NULL,
+            "args": (<DataProviderFieldReference>{"field": "status"},),
+        };
+        string odata_null_dpql = DataProvider::serializeDpqlExpression(odata_null, odata);
+        assertEq("is_null(@status)", odata_null_dpql);
+        assertEq(odata_null, DataProvider::parseDpqlExpression(odata_null_dpql, odata));
+
+        # Sweep every provider-defined expression table
+        hash<string, hash<string, hash<DataProviderExpressionInfo>>> tables = {
+            "CDSRest": odata,
+            "Salesforce": extractExpressionMap(SalesforceRestDataProvider::SoqlExpressions),
+            "ServiceNow": extractExpressionMap(ServiceNowRestDataProvider::ServiceNowTableDataProvider::Expressions),
+            "Mews": extractExpressionMap(MewsRestDataProvider::MewsRestTableDataProvider::Expressions),
+            "Qdrant": extractExpressionMap(QdrantDataProvider::QdrantExpressions),
+        };
+        foreach hash<auto> t in (tables.pairIterator()) {
+            string label = t.key;
+            hash<string, hash<DataProviderExpressionInfo>> emap = t.value;
+            assertTrue(emap.size() > 0, sprintf("%s expression map must be non-empty", label));
+            foreach hash<auto> pair in (emap.pairIterator()) {
+                string ename = pair.key;
+                if (ename == DP_FUNC_WILDCARD_ITEM) {
+                    continue;
+                }
+                hash<DataProviderExpression> expr = buildSampleExpression(ename, pair.value);
+                # "in" and "not in" with a list argument need a list of values (handled by buildSampleExpression
+                # unless the provider declared a single Any arg)
+                if ((ename == DP_SEARCH_OP_IN || ename == DP_OP_NOT_IN) && expr.args.size() == 2
+                        && expr.args[1].typeCode() != NT_LIST) {
+                    expr.args[1] = ("a", "b");
+                }
+                # Salesforce SOQL_OP_NOT_IN uses "not in" (with a space) rather than DP_OP_NOT_IN ("not-in"),
+                # which cannot be serialized as a DPQL function call and must raise DPQL-SERIALIZE-ERROR
+                if (label == "Salesforce" && ename == SalesforceRestDataProvider::SOQL_OP_NOT_IN) {
+                    assertThrows("DPQL-SERIALIZE-ERROR", "not in",
+                        \DataProvider::serializeDpqlExpression(), (expr, emap));
+                    continue;
+                }
+                string serialized = DataProvider::serializeDpqlExpression(expr, emap);
+                hash<DataProviderExpression> reparsed = DataProvider::parseDpqlExpression(serialized, emap);
+                if (ename == DP_SEARCH_OP_REGEX) {
+                    assertEq(DP_OP_REGEX_MATCH, reparsed.exp, sprintf("%s/%s -> %y", label, ename, serialized));
+                    assertEq(expr.args, reparsed.args, sprintf("%s/%s args -> %y", label, ename, serialized));
+                } else {
+                    assertEq(expr, reparsed,
+                        sprintf("%s/%s serialized as %y must round-trip identically", label, ename, serialized));
+                }
+            }
+        }
     }
 
     private testEdgeCasesAndPrecedence() {
