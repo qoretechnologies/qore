@@ -2656,6 +2656,9 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       started again while their start still registers the webhook
     - added the class @ref DataProvider::WebhookDelivery "WebhookDelivery", which checks the signature of a webhook
       delivery over its bytes and then parses it
+    - added @ref DataProvider::Observable::handoverObserversOf() "Observable::handoverObserversOf()", with which trusted
+      code hands over the observers of an object that was created for sandboxed code
+      (<a href="https://github.com/qoretechnologies/qore/issues/10065">issue 10065</a>)
 
     @section dataprovider_v3_70_2 DataProvider v3.70.2
     - the error for a start date of a trigger that is no absolute date names the kind of the value instead of the value
