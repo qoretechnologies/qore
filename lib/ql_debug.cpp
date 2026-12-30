@@ -40759,6 +40759,37 @@ static QoreValue f_dbg_socket_set_nonblocking(const QoreListNode* params, Runtim
     }
     return (fl & O_NONBLOCK) != 0;
 }
+
+//! Sets \c SO_RCVBUF on the descriptor of a socket (qore#9967); returns the resulting buffer size, or nothing if
+//! the socket has no descriptor
+static QoreValue f_dbg_socket_set_rcvbuf(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    QoreObject* obj = const_cast<QoreObject*>(get_param_value(params, 0).get<const QoreObject>());
+    int64 sz = get_param_value(params, 1).getAsBigInt();
+    if (sz <= 0 || sz > INT_MAX) {
+        return xsink->raiseException("DBG-SOCKET-RCVBUF-ERROR", "invalid SO_RCVBUF size: " QLLD, sz);
+    }
+    ReferenceHolder<QoreSocketObject> sock(
+        static_cast<QoreSocketObject*>(obj->getReferencedPrivateData(CID_SOCKET, xsink)), xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    qore_socket_private* sp = qore_socket_private::get(*my_socket_priv::getPriv(**sock)->socket);
+    qore_socket_private::IoUseHelper io_use(*sp);
+    int fd = io_use.getDescriptor();
+    if (fd == QORE_INVALID_SOCKET) {
+        return QoreValue();
+    }
+    int opt = static_cast<int>(sz);
+    if (setsockopt(fd, SOL_SOCKET, SO_RCVBUF, reinterpret_cast<const char*>(&opt), sizeof(opt)) < 0) {
+        return xsink->raiseErrnoException("DBG-SOCKET-RCVBUF-ERROR", errno, "cannot set SO_RCVBUF on the socket");
+    }
+    int actual = 0;
+    socklen_t len = sizeof(actual);
+    if (getsockopt(fd, SOL_SOCKET, SO_RCVBUF, reinterpret_cast<char*>(&actual), &len) < 0) {
+        return opt;
+    }
+    return actual;
+}
 #endif
 
 //! Calls \a call while the reopening of a closed standard descriptor on the null device fails in this thread
@@ -71218,6 +71249,9 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_socket_set_nonblocking", f_dbg_socket_set_nonblocking, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK | QDOM_NETWORK, boolOrNothingTypeInfo, 2, QC_SOCKET->getTypeInfo(), QORE_PARAM_NO_ARG, "sock",
         boolTypeInfo, QORE_PARAM_NO_ARG, "on");
+    qns.addBuiltinVariant("dbg_socket_set_rcvbuf", f_dbg_socket_set_rcvbuf, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK | QDOM_NETWORK, bigIntOrNothingTypeInfo, 2, QC_SOCKET->getTypeInfo(), QORE_PARAM_NO_ARG, "sock",
+        bigIntTypeInfo, QORE_PARAM_NO_ARG, "size");
     qns.addBuiltinVariant("dbg_pipe_cloexec", f_dbg_pipe_cloexec, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashTypeInfo, 1,
         boolTypeInfo, QORE_PARAM_NO_ARG, "nonblock");
 #endif

@@ -1346,6 +1346,7 @@ private:
     SimpleRefHolder<BinaryNode> body;
     bool is_connect = false;
     bool initialized = false;
+    bool peer_eof = false;
     bool controller_deferred_init = false;
     int controller_deferred_tid = -1;
 
