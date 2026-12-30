@@ -204,6 +204,9 @@ const Operations = {
     "unset variable": string sub () { return substitute_env_vars("a${QGOV_UNSET}b"); },
     "no reference": string sub () { return substitute_env_vars("5 $ or $5 or ${ or $("); },
     "path": string sub () { return substitute_path_env_vars("/$QGOV_NAME/data.txt"); },
+    "path in braces": string sub () { return substitute_path_env_vars("/${QGOV_NAME}/data.txt"); },
+    "path in parentheses": string sub () { return substitute_path_env_vars("/$(QGOV_NAME)/data.txt"); },
+    "path without a reference": string sub () { return substitute_path_env_vars("/5 $ or $5 or $_x or ${ or $("); },
     "file URL": string sub () { return get_file_from_url("file://$QGOV_DIR/data.txt"); },
     "location": string sub () { return FileLocationHandler::getTextFileFromLocation("file://$QGOV_DIR/data.txt"); },
     "location without a scheme": string sub () {

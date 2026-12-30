@@ -50,8 +50,8 @@ public namespace ConnectionProvider {
     getExtendedInfo(), getExtendedInfoAsData(), getConfigHash(), ping(), startPollConnect() and startPollRequest()
     give the URL as <tt>file://</tt> (with the connection's scheme) and the \c path of the \c url_hash as
     <tt>"/"</tt>, and the \c CONNECTION-ERROR of get() does not name the directory; the data provider of the
-    connection gives it the paths of its responses and errors relative to the connection's directory (see its
-    documentation).  The \c url, \c safe_url, \c real_url and \c urlh members are public, and reading them is not
+    connection gives it the paths of its responses relative to the connection's directory, and errors without it (see
+    its documentation).  The \c url, \c safe_url, \c real_url and \c urlh members are public, and reading them is not
     restricted (<a href="https://github.com/qoretechnologies/qore/issues/7945">issue 7945</a>); neither is the
     location of getFileLocationRedirect(), which the file location handlers use to reach the file, and the path of
     the @ref Qore::Dir "Dir" that get() returns (qore#7954).  As such code is given <tt>file://</tt> as the URL, a

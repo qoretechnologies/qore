@@ -128,6 +128,9 @@ module Util {
     - added @ref Util::substitute_path_env_vars() "substitute_path_env_vars()",
       @ref Util::env_vars_allowed() "env_vars_allowed()" and
       @ref Util::has_env_reference() "has_env_reference()"
+    - the path of a \c file URL given to @ref Util::get_file_from_url() "get_file_from_url()" has the same references as
+      a string of @ref Util::substitute_env_vars() "substitute_env_vars()": <tt>\${NAME}</tt> and <tt>\$(NAME)</tt>
+      are replaced as well, and a name that begins with a digit or an underscore, such as in \c $5, is no reference
     - added the classes @ref Util::EnvReferenceProof "EnvReferenceProof" and
       @ref Util::EnvReferenceGrant "EnvReferenceGrant", with which a host permits the replacement for the file
       locations that it gave (see @ref util_env_subst_grants "the permission")
@@ -4533,7 +4536,8 @@ public data sub get_local_file(string path, *hash<UrlRetrievalOptions> options) 
 }
 
 #! Retrieves file data from the given URL
-/** File paths expand <tt>\$NAME</tt> to the environment value or an empty string if unset or inaccessible.
+/** File paths expand <tt>\$NAME</tt>, <tt>\${NAME}</tt> and <tt>\$(NAME)</tt> to the environment value or an empty
+    string if unset or inaccessible.
 
     @param url the URL for the file
     @param options retrieval options
@@ -4748,13 +4752,15 @@ public string sub substitute_env_vars_with_escape(string str) {
 }
 
 #! Substitutes the environment variables in a file path or in a reference to a file and returns the path
-/** Library code that reads a file for its caller uses it for a path that supports only the plain syntax \c $NAME
+/** Library code that reads a file for its caller uses it for a path.  A path has the same references as a string of
+    substitute_env_vars(); a \c $ that does not begin one, such as in <tt>"a$5"</tt>, is an ordinary character for any
+    calling code.
 
-    Unlike in substitute_env_vars(), references in the value of a variable are not looked for as such.
+    Unlike in substitute_env_vars(), references in the value of a variable are not replaced.
 
     @param path the path to process
 
-    @return the path with each \c $NAME replaced with the value of the variable; undefined variables are replaced with
+    @return the path with each reference replaced with the value of the variable; undefined variables are replaced with
     empty strings; the calling code decides about the values as for
     @ref util_env_subst_callers "substitute_env_vars()"
 
@@ -4771,9 +4777,21 @@ public string sub substitute_path_env_vars(string path) {
     if (path.find("$") < 0) {
         return path;
     }
-    hash<auto> env = get_env_for_caller(regex_extract(path, "(\\$\\w+)")[0]);
-    map path = replace(path, "\$" + $1, env.$1 ?? ""), (path =~ x/\$(\w+)/g);
-    return path;
+    *list<*string> refs = regex_extract(path, "(" + EnvReferencePattern + ")", RE_Global);
+    if (!refs) {
+        return path;
+    }
+    hash<auto> env = get_env_for_caller(refs[0]);
+    # one pass from left to right: a value is not searched, and "$A" is not replaced in "$AB"; the encoding of the path
+    # is kept
+    string rv = path.substr(0, 0);
+    foreach string ref in (refs) {
+        int pos = path.find(ref);
+        rv += path.substr(0, pos);
+        rv += env{(ref =~ x/^\$[{(]?(.*?)[)}]?$/s)[0]} ?? "";
+        path = path.substr(pos + ref.length());
+    }
+    return rv + path;
 }
 
 #! Returns @ref True "True" if the calling code gets values of the host's environment variables from library code

@@ -146,9 +146,9 @@ bool sub may_show(object dp) {
         }
     }
 
-    #! the root directory is resolved to hide it in the error of an operation
+    #! an error of an operation is changed so that it does not name the root directory
     operationTest() {
-        # not locked: the root directory is resolved only for an error
+        # not locked
         CancellationProbeProvider expanded({"root": root, "lock": False});
         expanded.setRootExpanded();
         CancellationProbeProvider locked({"root": root, "lock": True});
@@ -166,12 +166,12 @@ bool sub may_show(object dp) {
                     # an ordinary error that names the root directory
                     h = p.callFunction("operation", d.value, False, "TEST-ERROR", "file " + root + "/x");
                     assertEq("TEST-ERROR", h.err, label);
-                    assertEq(shown ? "file " + root + "/x" : "file x", h.desc, label);
+                    assertEq(shown ? "file " + root + "/x" : "the request failed", h.desc, label);
                     if (shown) {
                         continue;
                     }
                     assertNoRoot(h, label);
-                    # the same error, and the deadline passes before the root directory is resolved for it
+                    # the same error, and the deadline passes before its text is changed
                     h = p.callFunction("operation", d.value, True, "TEST-ERROR", "file " + root + "/x");
                     assertEq("THREAD-CANCELLED", h.err, label + ", ordinary error");
                     assertTrue(h.own, label + ", ordinary error");
@@ -226,16 +226,15 @@ bool sub may_show(object dp) {
             p.parse(Source, label);
             code interrupt = sub () { sm.requestInterrupt(); };
             code clear = sub () { sm.clearInterrupt(); };
-            foreach hash<auto> h in ((
-                p.callFunction("interrupted", locked, "resolveRootAfter", interrupt, clear),
-                p.callFunction("interrupted", expanded, "failAfter", interrupt, clear,
-                    ("TEST-ERROR", "file " + root + "/x")),
-            )) {
-                assertEq("PROGRAM-INTERRUPTED", h.err, label);
-                assertEq(Cancelled, h.desc, label);
-                assertNothing(h.arg, label);
-                assertNoRoot(h, label);
-            }
+            hash<auto> h = p.callFunction("interrupted", locked, "resolveRootAfter", interrupt, clear);
+            assertEq(("PROGRAM-INTERRUPTED", Cancelled, NOTHING), (h.err, h.desc, h.arg), label);
+            assertNoRoot(h, label);
+            # while an error of an operation is changed: the interruption's own text
+            h = p.callFunction("interrupted", expanded, "failAfter", interrupt, clear,
+                ("TEST-ERROR", "file " + root + "/x"));
+            assertEq(("PROGRAM-INTERRUPTED", NOTHING), (h.err, h.arg), label);
+            assertRegex("^program execution was interrupted", h.desc, label);
+            assertNoRoot(h, label);
         }
     }
 
@@ -256,8 +255,9 @@ bool sub may_show(object dp) {
             p.parse(Source, label);
             checkRefused(p.callFunction("child", fdp, "list", False), "FILESYSTEM-ACCESS-DENIED", label + ", child");
             checkRefused(p.callFunction("resolve", locked, False), "FILESYSTEM-ACCESS-DENIED", label + ", resolve");
+            # an error of an operation: the root directory is not used to change its text
             checkRefused(p.callFunction("operation", expanded, False, "TEST-ERROR", "file " + root + "/x"),
-                "TEST-ERROR", label + ", operation");
+                "TEST-ERROR", label + ", operation", "the request failed");
         }
     }
 
@@ -273,9 +273,9 @@ bool sub may_show(object dp) {
     }
 
     #! checks an ordinary error of the root directory given to code that the root directory is not shown to
-    private checkRefused(hash<auto> h, string err, string label) {
+    private checkRefused(hash<auto> h, string err, string label, string desc = NoRoot) {
         assertEq(err, h.err, label);
-        assertEq(NoRoot, h.desc, label);
+        assertEq(desc, h.desc, label);
         assertNothing(h.arg, label);
         assertNoRoot(h, label);
     }

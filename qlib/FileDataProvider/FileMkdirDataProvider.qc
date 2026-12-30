@@ -70,6 +70,7 @@ public class FileMkdirDataProvider inherits FileDataProviderBase {
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
         # the paths are the caller's input (qore#7806)
         checkCallerFileAccess();
+        string given = req.path;
         if (isConfined()) {
             checkPath(\req.path, new FileProviderKey());
         }
@@ -80,10 +81,10 @@ public class FileMkdirDataProvider inherits FileDataProviderBase {
         bool exclusive = req.exclusive ?? False;
         bool created = runConfined(bool sub () {
             return FileMkdirDataProvider::makeDir(req.path, req.mode, exclusive);
-        });
+        }, given);
         return {
             # relative to the root directory for code restricted from external information (qore#7954)
-            "path": getResponsePath(req.path),
+            "path": getResponsePath(req.path, given),
             "created": created,
         };
     }

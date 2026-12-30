@@ -79,6 +79,7 @@ class EnvVarsGovernedCallersTest inherits QUnit::Test {
         # the text without a reference to a variable, the same for each caller
         hash<string, string> plain = {
             "no reference": "5 $ or $5 or ${ or $(",
+            "path without a reference": "/5 $ or $5 or $_x or ${ or $(",
             "location of another scheme": "checked",
             "options of a location": "checked",
         };
@@ -88,6 +89,8 @@ class EnvVarsGovernedCallersTest inherits QUnit::Test {
             "text in parentheses": Name,
             "unset variable": "ab",
             "path": "/" + Name + "/data.txt",
+            "path in braces": "/" + Name + "/data.txt",
+            "path in parentheses": "/" + Name + "/data.txt",
             "file URL": "file data",
             "location": "file data",
             "location without a scheme": "file data",

@@ -31,7 +31,7 @@
 %modern
 
 module FsUtil {
-    version = "1.5";
+    version = "1.6";
     desc = "user module providing file system related functionality";
     author = "Tomas Heger";
     url = "http://qore.org";
@@ -81,6 +81,9 @@ module FsUtil {
     @ref FsUtil::WinPathHandler
 
     @section fsutil_relnotes Release Notes
+
+    @subsection fsutil_v1_6 Version 1.6
+    - an exception for an error of the system has the error number as its argument
 
     @subsection fsutil_v1_5 Version 1.5
     - added @ref FsUtil::walk() to visit directory trees in top-down or bottom-up order (issue #3000)
@@ -464,7 +467,8 @@ bool b = path_exists("/tmp/broken_link", True);  # False (target doesn't exist)
                     continue;
                 } else {
                     # another (unexpected) error
-                    throw "DIR-WRITE-ERROR", sprintf("Directory %y couldn't be created: %s", tmp_path, strerror(err));
+                    throw "DIR-WRITE-ERROR", sprintf("Directory %y couldn't be created: %s", tmp_path,
+                        strerror(err)), err;
                 }
             }
         }
@@ -543,7 +547,7 @@ bool b = path_exists("/tmp/broken_link", True);  # False (target doesn't exist)
                 } else {
                     # another (unexpected) error
                     throw "FILE-WRITE-ERROR", sprintf("File %y couldn't be created: %s",
-                                                      tmp_file.path, strerror(err));
+                                                      tmp_file.path, strerror(err)), err;
                 }
             }
         }
@@ -666,7 +670,8 @@ bool b = path_exists("/tmp/broken_link", True);  # False (target doesn't exist)
     #! The implementation of remove_file() for the code of the module, without the caller check
     sub remove_file_intern(string path) {
         if (unlink(path) != 0) {
-            throw "REMOVE-FILE-ERROR", sprintf("Unable to remove %s: %s", path, strerror());
+            int errnum = errno();
+            throw "REMOVE-FILE-ERROR", sprintf("Unable to remove %s: %s", path, strerror(errnum)), errnum;
         }
     }
 
@@ -739,7 +744,8 @@ bool b = path_exists("/tmp/broken_link", True);  # False (target doesn't exist)
 
         # directory specified by path should be empty now
         if (rmdir(parent)) {
-            throw "REMOVE-TREE-ERROR", sprintf("failed to remove directory %y: %s", parent, strerror());
+            int errnum = errno();
+            throw "REMOVE-TREE-ERROR", sprintf("failed to remove directory %y: %s", parent, strerror(errnum)), errnum;
         }
     }
 
@@ -1001,7 +1007,7 @@ FsUtil::walk(".", sub (string path, list<string> dirs, list<string> files) {
                 return False;
             }
 
-            throw "FILE-STAT-ERROR", sprintf("Couldn't stat path: %s", strerror());
+            throw "FILE-STAT-ERROR", sprintf("Couldn't stat path: %s", ex.desc), ex.arg;
         }
 
         if (!exists stat1 || !exists stat2) {
@@ -1009,7 +1015,8 @@ FsUtil::walk(".", sub (string path, list<string> dirs, list<string> files) {
                 return False;
             }
 
-            throw "FILE-STAT-ERROR", sprintf("Couldn't stat path: %s", strerror());
+            int errnum = errno();
+            throw "FILE-STAT-ERROR", sprintf("Couldn't stat path: %s", strerror(errnum)), errnum;
         }
 
         return (stat1.inode == stat2.inode &&
@@ -1065,7 +1072,8 @@ FsUtil::walk(".", sub (string path, list<string> dirs, list<string> files) {
         src_dir.chdir(source);
         *hash<StatInfo> src_stat = follow_symlinks ? hstat(source) : hlstat(source);
         if (!exists src_stat) {
-            throw "DIR-STAT-ERROR", sprintf("Couldn't stat source path %y: %s", source, strerror());
+            int errnum = errno();
+            throw "DIR-STAT-ERROR", sprintf("Couldn't stat source path %y: %s", source, strerror(errnum)), errnum;
         }
 
         # check and prepare the destination directory
@@ -1228,7 +1236,8 @@ FsUtil::walk(".", sub (string path, list<string> dirs, list<string> files) {
         # prepare the source
         *hash<StatInfo> src_stat = follow_symlinks ? hstat(source) : hlstat(source);
         if (!exists src_stat) {
-            throw "FILE-STAT-ERROR", sprintf("Couldn't stat source path %y: %s", source, strerror());
+            int errnum = errno();
+            throw "FILE-STAT-ERROR", sprintf("Couldn't stat source path %y: %s", source, strerror(errnum)), errnum;
         }
 
         # prepare the destination
@@ -1448,7 +1457,9 @@ create_file_no_replace("/var/spool/out/invoice.pdf", sub (File f) { f.write(pdf)
 %endif
         write(f);
         if (f.close()) {
-            throw "FILE-WRITE-ERROR", sprintf("cannot close %y after writing it: %s", tmp_path, strerror());
+            int errnum = errno();
+            throw "FILE-WRITE-ERROR", sprintf("cannot close %y after writing it: %s", tmp_path,
+                strerror(errnum)), errnum;
         }
         if (exact_mode) {
             chmod(tmp_path, mode);
@@ -1505,8 +1516,9 @@ create_file_no_replace("/var/spool/out/invoice.pdf", sub (File f) { f.write(pdf)
         linked = True;
         # the file has its name now: an error closing it is reported, as an error of the write that it would be
         if (f.close()) {
+            int errnum = errno();
             throw "FILE-WRITE-ERROR", sprintf("%y was created, but closing it after writing it failed: %s", path,
-                strerror());
+                strerror(errnum)), errnum;
         }
     }
 
@@ -1717,7 +1729,8 @@ create_file_no_replace("/var/spool/out/invoice.pdf", sub (File f) { f.write(pdf)
         # prepare the source
         *hash<StatInfo> src_stat = hlstat(source);
         if (!exists src_stat) {
-            throw "FILE-STAT-ERROR", sprintf("Couldn't stat source path %y: %s", source, strerror());
+            int errnum = errno();
+            throw "FILE-STAT-ERROR", sprintf("Couldn't stat source path %y: %s", source, strerror(errnum)), errnum;
         }
 
         # prepare the destination
@@ -1828,7 +1841,8 @@ create_file_no_replace("/var/spool/out/invoice.pdf", sub (File f) { f.write(pdf)
         }
         *hash<StatInfo> src_stat = hlstat(source);
         if (!exists src_stat) {
-            throw "DIR-STAT-ERROR", sprintf("Couldn't stat source path %y: %s", source, strerror());
+            int errnum = errno();
+            throw "DIR-STAT-ERROR", sprintf("Couldn't stat source path %y: %s", source, strerror(errnum)), errnum;
         }
 
         # create destination directory

@@ -4067,7 +4067,10 @@ SandboxManager::checkPublishedObjects({"entry": h});
     permission gives values of environment variables only, not access to files.  A copy of a connection or of a
     client that the borrower makes does not have it; the copy() of a data provider keeps it, for the same text only.
     It holds for library code written in Qore that reads the location itself; code in other languages that opens
-    files, and code that is called with the location, does not get it.  A host lends the connection rather than a
+    files, and code that is called with the location, does not get it.  A module that is found only through the module
+    path of a script (\c %%prepend-module-path) is the application's own code and not library code: it does not get the
+    permission in a governed call, so a host whose objects are lent like this has the directory of its modules in the
+    process-wide module path (such as with \c QORE_MODULE_DIR).  A host lends the connection rather than a
     client that it created from it: such a client works with the values, and its options show them.
 
     An object that a library class makes for its owner at the first request, whoever makes it (see
@@ -4199,8 +4202,8 @@ SandboxManager::checkPublishedObjects({"entry": h});
       and OpenSearch logger appenders is left out for an appender that such code created
     - the host directories of the file data providers and connections that the host lends: a
       @ref FileDataProvider::FileDataProvider "FileDataProvider" locked to its root directory (also the data provider
-      of a file connection) gives the paths of its responses and of its errors (their texts, their arguments and the
-      exceptions chained to them) relative to its root directory, and names the root directory in none of them, and a
+      of a file connection) gives the paths of its responses relative to its root directory, and its errors (their
+      texts, their arguments and the exceptions chained to them) name only the paths of the request, and a
       @ref ConnectionProvider::FilesystemConnection "FilesystemConnection" shows its directory as the root directory
       in its URL methods, its information and its ping results and does not name it in its errors (see
       @ref filedataprovider_root_lock)
