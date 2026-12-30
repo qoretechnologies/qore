@@ -30,6 +30,15 @@
 
 %exec-class ExpressionTypesTest
 
+#! Gives access to the calculation with whole columns
+class ColumnCalculation inherits ColumnarExpressionFilter {
+    #! Returns the first value that an expression gives for a block of columns
+    static auto first(ColumnarResult block, hash<DataProviderExpression> exp) {
+        auto column = evalBufferExpressionValue(block, exp).value;
+        return column.typeCode() == NT_BUFFER ? column.toList()[0] : column[0];
+    }
+}
+
 #! The type rules of expressions: one set of rules for DPQL validation, expression verification and evaluation
 /** qoretechnologies/qorus#713: every user of expression types works out the type of an expression with
     ExpressionTypes, and the type it gives is the type of the value that evaluating the expression gives.
@@ -66,6 +75,7 @@ class ExpressionTypesTest inherits QUnit::Test {
     constructor() : Test("ExpressionTypes", "1.0", \ARGV) {
         addTestCase("literal, field and template types", \valueTypeTest());
         addTestCase("arithmetic types are the types of the values that evaluation gives", \arithmeticTest());
+        addTestCase("numeric types are the types of the results for values and columns", \numericResultTest());
         addTestCase("arithmetic that cannot combine its operands", \arithmeticMismatchTest());
         addTestCase("operators and functions", \expressionTest());
         addTestCase("keys and indexes", \accessorTest());
@@ -98,6 +108,57 @@ class ExpressionTypesTest inherits QUnit::Test {
         # no template type callback is registered here
         assertNothing(ExpressionTypes::getType(<DataProviderTemplateReference>{"tmpl_context": "local",
             "tmpl_value": "x"}));
+    }
+
+    #! The type of a result depends on the types of the operands only, not on their values
+    private numericResultTest() {
+        const hash<auto> Operands = {
+            "int": {"left": (7, 8), "right": (2, 3)},
+            "float": {"left": (7.0, 7.5), "right": (2.0, 2.5)},
+            "number": {"left": (7n, 7.5n), "right": (2n, 2.5n)},
+        };
+        hash<auto> buffers = {
+            "int": auto sub (int v) { return new buffer<int64>((v, v)); },
+            "float": auto sub (float v) { return new buffer<float64>((v, v)); },
+            "number": auto sub (number v) { return new buffer<decimal128>((v, v)); },
+        };
+        hash<DataProviderFieldReference> left_field = <DataProviderFieldReference>{"field": "l"};
+        hash<DataProviderFieldReference> right_field = <DataProviderFieldReference>{"field": "r"};
+        int checked = 0;
+        foreach string op in (DP_OP_PLUS, DP_OP_MINUS, DP_OP_MULT, DP_OP_DIV, DP_OP_MOD) {
+            foreach string left in (keys Operands) {
+                foreach string right in (keys Operands) {
+                    foreach auto l in (Operands{left}.left) {
+                        foreach auto r in (Operands{right}.right) {
+                            string desc = sprintf("%s %y %s %s %y", left, l, op, right, r);
+                            code calc = auto sub (auto a, auto b) {
+                                return <DataProviderExpression>{"exp": op, "args": (a, b)};
+                            };
+                            string kind = ExpressionTypes::getKind(ExpressionTypes::getType(calc(l, r)));
+                            assertEq(ExpressionTypes::getArithmeticResultKind(op, left, right), kind, desc);
+                            string type = ValueTypeNames{kind};
+                            hash<auto> rec = {"l": l, "r": r};
+                            assertEq(type, AbstractDataProvider::evalGenericExpressionValue(rec, calc(l, r), NOTHING)
+                                .type(), desc);
+                            assertEq(type, AbstractDataProvider::evalGenericExpressionValue(rec,
+                                calc(left_field, right_field), NOTHING).type(), desc + ": fields");
+                            ColumnarResult block = ColumnarResult::fromColumnHash({
+                                "l": buffers{left}(l),
+                                "r": buffers{right}(r),
+                            }, NOTHING);
+                            assertEq(type, ColumnCalculation::first(block, calc(left_field, right_field)).type(),
+                                desc + ": two columns");
+                            assertEq(type, ColumnCalculation::first(block, calc(left_field, r)).type(),
+                                desc + ": a column and a value");
+                            assertEq(type, ColumnCalculation::first(block, calc(l, right_field)).type(),
+                                desc + ": a value and a column");
+                            ++checked;
+                        }
+                    }
+                }
+            }
+        }
+        assertEq(5 * 9 * 4, checked);
     }
 
     arithmeticTest() {
