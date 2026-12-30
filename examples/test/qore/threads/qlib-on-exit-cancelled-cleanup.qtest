@@ -751,12 +751,19 @@ class QlibOnExitCancelledCleanupTest inherits QUnit::Test {
         while (!exists getPrivateMember(srv, "HttpServer::HttpServer", "stop_tid") && now_us() < deadline) {
             usleep(2ms);
         }
-        assertEq(tid, getPrivateMember(srv, "HttpServer::HttpServer", "stop_tid"),
-            "runStop() must have recorded stop_tid before waiting");
+        # stop() runs the stop in a thread of its own and waits for it (qore#10345)
+        *int stop_tid = getPrivateMember(srv, "HttpServer::HttpServer", "stop_tid");
+        assertEq(Type::Int, stop_tid.type(), "runStop() must have recorded stop_tid before waiting");
+        assertNeq(tid, stop_tid, "the stop runs in a thread of its own");
 
         cancel_thread(tid);
         assertEq("THREAD-CANCELLED", q.get(15s));
 
+        # the stop goes on in its own thread; another stop() waits until it has ended
+        if (cst.getCount() > 0) {
+            cst.dec();
+        }
+        srv.stop();
         assertFalse(getPrivateMember(srv, "HttpServer::HttpServer", "stopping"),
             "HttpServer stopping must be False after cancelled runStop()");
         assertNothing(getPrivateMember(srv, "HttpServer::HttpServer", "stop_tid"),
