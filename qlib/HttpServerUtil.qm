@@ -523,6 +523,8 @@ class MyHandler inherits AbstractHttpRequestHandler {
       "AbstractHttpRequestHandler::restrictRequestSocket()" for a handler that chooses the code that serves a request
       while the request is served
     - a stream request of a class of a restricted %Program gets the same socket from every handler
+    - added @ref HttpServer::AbstractHttpSocketHandlerInterface::checkConnectionClass()
+      "AbstractHttpSocketHandlerInterface::checkConnectionClass()" for socket handlers
 
     @section httputil1_32 HttpServerUtil 1.32
     - the information that @ref HttpServer::http_get_client_exception_info() "http_get_client_exception_info()" gives
@@ -13545,6 +13547,34 @@ public class AbstractHttpSocketHandlerInterface {
 
         #! the lock of @ref server_grants
         Mutex grant_lock();
+    }
+
+    #! Checks that a handler can have a connection object of the class of the given object
+    /** The connection objects of a handler whose class is not of a restricted %Program are of such classes as well (see
+        @ref Qore::SandboxManager::isFromRestrictedProgram() "SandboxManager::isFromRestrictedProgram()").  The class
+        of the object decides, also if it inherits a class of the host, not the code that created or holds the object.
+        A handler of a restricted %Program can have connection objects of any class.
+
+        No other method of a refused object is called, but its destructor is, when the object is released.
+
+        @param handler the handler of the connection
+        @param conn the connection object
+        @param err the error code of the exception
+
+        @throw err the handler cannot have the connection object, or it cannot be decided
+
+        @since HttpServerUtil 1.33
+    */
+    static checkConnectionClass(object handler, object conn, string err) {
+        try {
+            if (!SandboxManager::isFromRestrictedProgram(conn) || SandboxManager::isFromRestrictedProgram(handler)) {
+                return;
+            }
+        } catch () {
+            # fails closed: refused below
+        }
+        throw err, sprintf("a connection object of class %y of a restricted Program cannot serve a connection of the "
+            "handler of class %y", get_class_name(conn), get_class_name(handler));
     }
 
     #! Grants the start of a connection on the current thread to this handler; for the HTTP server only
