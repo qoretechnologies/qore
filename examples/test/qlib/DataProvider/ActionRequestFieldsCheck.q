@@ -484,6 +484,14 @@ class ActionRequestFieldsCheck {
     private static list<string> getEventDifferences(hash<DataProviderAppInfo> app, hash<DataProviderActionInfo> action,
             AbstractDataProvider prov, list<string> connection) {
         list<string> rv = ();
+        *hash<string, bool> supported = prov.getSupportedReferenceData();
+        foreach hash<auto> field in (action.options.pairIterator()) {
+            if (*string name = field.value.ref_data) {
+                if (!supported{name}) {
+                    rv += sprintf("missing reference data %s for event option %s", name, field.key);
+                }
+            }
+        }
         foreach hash<auto> i in ((prov.getInfo().constructor_options - connection).pairIterator()) {
             # The parent selects the event type from the path.
             if (i.key == "event_type" && ((app.name == "Linear" && action.action =~ /^issue-(created|updated)$/)

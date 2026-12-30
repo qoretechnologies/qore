@@ -9,6 +9,19 @@
 %requires GitHubDataProvider
 %requires InstantlyDataProvider
 %requires InstantlyRestClient
+%requires ../../TestConnectionCount.qm
+%requires ../../RestActionTestServer.qm
+%requires GitHubRestClient
+%requires GitLabRestClient
+%requires GitLabDataProvider
+%requires ConfluenceRestClient
+%requires ConfluenceDataProvider
+%requires BitbucketRestClient
+%requires BitbucketDataProvider
+%requires KlaviyoRestClient
+%requires KlaviyoDataProvider
+%requires UnstructuredRestClient
+%requires UnstructuredDataProvider
 %requires QUnit
 %requires reflection
 
@@ -18,6 +31,7 @@ class WebhookActionOptionsTest inherits QUnit::Test {
     constructor() : Test("Webhook action options", "1.0", \ARGV) {
         addTestCase("the repository and actions of a GitHub event", \githubTest());
         addTestCase("the campaign of an Instantly event", \instantlyTest());
+        addTestCase("the choices of the event forms", \choicesTest());
         set_return_value(main());
     }
 
@@ -64,6 +78,44 @@ class WebhookActionOptionsTest inherits QUnit::Test {
             }
             assertNothing(member(parent.getChildProviderEx(name), "campaign_id"));
         }
+    }
+
+    private choicesTest() {
+        RestActionServer server();
+        hash<auto> opts = {"url": server.url, "token": "sample"};
+        GitHubEventsDataProvider gh(new GitHubRestClient::GitHubRestClientIo(opts));
+        GitLabEventsDataProvider gl(new GitLabRestClient::GitLabRestClientIo(opts + {"hostname": server.url}));
+        BitbucketEventsDataProvider bb(new BitbucketRestClient::BitbucketRestClientIo(opts));
+        ConfluenceEventsDataProvider cf(new ConfluenceRestClient::ConfluenceRestClientIo(opts
+            + {"cloud_id": "sample"}));
+        KlaviyoEventsDataProvider kl(new KlaviyoRestClient::KlaviyoRestClientIo(opts));
+        UnstructuredPlatformEventsDataProvider us(new UnstructuredRestClient::UnstructuredPlatformRestClientIo(
+            {"platform_url": server.url, "apikey": "sample"}));
+        checkChoices(server, us.getChildProviderEx("job-finished"), UnstructuredPlatformManifest::RefWorkflow,
+            ({"id": "sample", "name": "demo"},), "sample");
+        checkChoices(server, kl.getChildProviderEx("new_list_profile"), KlaviyoManifest::RefList,
+            {"data": ({"type": "list", "id": "sample", "attributes": {"name": "demo"}},)}, "sample");
+        checkChoices(server, gh.getChildProviderEx("new_repository_issue"), GitHubManifest::RefOwner,
+            ({"owner": {"login": "sample"}},), "sample");
+        checkChoices(server, gh.getChildProviderEx("new_repository_issue"), GitHubManifest::RefRepository,
+            ({"name": "demo"},), "demo", {"owner": "sample"});
+        checkChoices(server, gl.getChildProviderEx("new_issue"), GitLabManifest::RefProject,
+            ({"id": 42, "name_with_namespace": "demo"},), "42");
+        checkChoices(server, bb.getChildProviderEx("new_commit"), BitbucketManifest::RefWorkspace,
+            {"values": ({"workspace": {"slug": "sample"}},)}, "sample");
+        checkChoices(server, cf.getChildProviderEx("new_page"), ConfluenceManifest::RefSpace,
+            {"results": ({"id": "42", "name": "demo"},)}, "42");
+    }
+
+    private checkChoices(RestActionServer server, AbstractDataProvider event, string name, auto body,
+            string expected, *hash<auto> opts) {
+        assertTrue(event.getSupportedReferenceData(){name}, name);
+        # Without a configured response the server returns 404.
+        assertThrows("REFERENCE-DATA-ERROR", \event.getReferenceData(), (name, opts));
+        string path = server.takeRequest().path;
+        server.handler.setAnswer("GET " + path, body);
+        assertEq(expected, event.getReferenceData(name, opts)[0].value.toString(), name);
+        assertEq(path, server.takeRequest().path);
     }
 
     private static auto member(AbstractDataProvider event, string name) {

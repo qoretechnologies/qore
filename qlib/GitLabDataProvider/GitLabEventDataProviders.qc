@@ -121,6 +121,20 @@ public class GitLabWatchDataProviderBase inherits DataProvider::AbstractTimestam
         }
     }
 
+    #! Returns the choices declared by this event's constructor options
+    *hash<string, bool> getSupportedReferenceData() {
+        return map {$1.value.ref_data: True}, getInfo().constructor_options.pairIterator(),
+            $1.value.ref_data.val();
+    }
+
+    #! Use the manifest's listing action with the event's client and the current form values
+    private *list<hash<AllowedValueInfo>> getReferenceDataImpl(string type, *hash<auto> action_opts) {
+        if (rest && getSupportedReferenceData(){type}) {
+            string action = GitLabManifest::ReferenceData{type}.action;
+            return new GitLabDataProvider(rest).getChildProviderEx(action).getReferenceData(type, action_opts);
+        }
+    }
+
     #! Stops the polling thread
     destructor() {
         stopEventsIntern();

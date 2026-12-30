@@ -6029,7 +6029,7 @@
         },
         "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfaXNzdWU.option.cmVwbw.display_name": {
           "source": "Repository",
-          "message": "Repository"
+          "message": "Repository da monitorare"
         },
         "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfaXNzdWU.option.cmVwbw.short_desc": {
           "source": "The name of the repository to watch",
@@ -6077,7 +6077,7 @@
         },
         "app.R2l0aHVi.action.bmV3X3B1bGxfcmVxdWVzdA.option.cmVwbw.display_name": {
           "source": "Repository",
-          "message": "Repository"
+          "message": "Repository da monitorare"
         },
         "app.R2l0aHVi.action.bmV3X3B1bGxfcmVxdWVzdA.option.cmVwbw.short_desc": {
           "source": "The name of the repository to watch",
@@ -6125,7 +6125,7 @@
         },
         "app.R2l0aHVi.action.bmV3X3Jldmlld19yZXF1ZXN0.option.cmVwbw.display_name": {
           "source": "Repository",
-          "message": "Repository"
+          "message": "Repository da monitorare"
         },
         "app.R2l0aHVi.action.bmV3X3Jldmlld19yZXF1ZXN0.option.cmVwbw.short_desc": {
           "source": "The name of the repository to watch",
@@ -6173,7 +6173,7 @@
         },
         "app.R2l0aHVi.action.bmV3X2NvbW1pdA.option.cmVwbw.display_name": {
           "source": "Repository",
-          "message": "Repository"
+          "message": "Repository da monitorare"
         },
         "app.R2l0aHVi.action.bmV3X2NvbW1pdA.option.cmVwbw.short_desc": {
           "source": "The name of the repository to watch",
@@ -6221,7 +6221,7 @@
         },
         "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfYnJhbmNo.option.cmVwbw.display_name": {
           "source": "Repository",
-          "message": "Repository"
+          "message": "Repository da monitorare"
         },
         "app.R2l0aHVi.action.bmV3X3JlcG9zaXRvcnlfYnJhbmNo.option.cmVwbw.short_desc": {
           "source": "The name of the repository to watch",
@@ -6269,7 +6269,7 @@
         },
         "app.R2l0aHVi.action.bmV3X3JlbGVhc2U.option.cmVwbw.display_name": {
           "source": "Repository",
-          "message": "Repository"
+          "message": "Repository da monitorare"
         },
         "app.R2l0aHVi.action.bmV3X3JlbGVhc2U.option.cmVwbw.short_desc": {
           "source": "The name of the repository to watch",
@@ -6317,7 +6317,7 @@
         },
         "app.R2l0aHVi.action.bmV3X2NvbW1pdF9jb21tZW50.option.cmVwbw.display_name": {
           "source": "Repository",
-          "message": "Repository"
+          "message": "Repository da monitorare"
         },
         "app.R2l0aHVi.action.bmV3X2NvbW1pdF9jb21tZW50.option.cmVwbw.short_desc": {
           "source": "The name of the repository to watch",
