@@ -110,7 +110,7 @@ class ProtobufLibraryConflictTest inherits QUnit::Test {
     testIsolated() {
         checkOtherLib();
         string out = run((other_lib,));
-        if (glibc) {
+        if (glibc && !TestInterpreter::links_jemalloc(qore_bin)) {
             # the module and its library are bound to each other only
             assertEq("OK 42", out);
         } else {
@@ -123,6 +123,10 @@ class ProtobufLibraryConflictTest inherits QUnit::Test {
         checkOtherLib();
         list<string> preload = (other_lib,);
         # without glibc, the module is never isolated (see testIsolated())
+        if (glibc && TestInterpreter::links_jemalloc(qore_bin)) {
+            # Never mix the test allocator's __libc_malloc with jemalloc's C++ operators.
+            testSkip("system jemalloc already prevents isolation in the preceding case");
+        }
         if (glibc) {
             if (!allocator) {
                 testSkip("the preloaded allocator of the module isolation test was not built");
