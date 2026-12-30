@@ -23,6 +23,9 @@
     types of containers and compares calls with values of an or-nothing enum type; its output must be the one in
     EnumOrNothingTypes.expected in every execution mode, on the IR tier and in programs compiled with qcc -O0 and -O3,
     with the module that exports a typedef of an enum used from its source and compiled.
+
+    EnumOrNothingScalar.q gives a value of the or-nothing type of an enum, and one of the or-nothing type of its base
+    type, to the operators that take a number, a string or an index: the results are the same and there is no warning.
 */
 class EnumOrNothingTypesTest inherits QUnit::Test {
     private {
@@ -31,6 +34,8 @@ class EnumOrNothingTypesTest inherits QUnit::Test {
         string qore_bin = TestInterpreter::qore_interpreter();
         string fixture = get_script_dir() + "/EnumOrNothingTypes.q";
         string expected = ReadOnlyFile::readTextFile(get_script_dir() + "/EnumOrNothingTypes.expected");
+        string scalar_fixture = get_script_dir() + "/EnumOrNothingScalar.q";
+        string scalar_expected = ReadOnlyFile::readTextFile(get_script_dir() + "/EnumOrNothingScalar.expected");
     }
 
     constructor() : QUnit::Test("the or-nothing types of enums", "1.0", \ARGV) {
@@ -46,6 +51,16 @@ class EnumOrNothingTypesTest inherits QUnit::Test {
         addTestCase("qcc -O0", sub () { checkQcc(0, get_script_dir()); });
         addTestCase("qcc -O3", sub () { checkQcc(3, get_script_dir()); });
         addTestCase("module compiled with qcc", \testCompiledModule());
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            string execution_mode = mode;
+            addTestCase("operators, execution mode " + mode, sub () {
+                checkOutput(scalar_expected, sprintf("%s --enable-debug --exec-mode=%s %s", shellQuote(qore_bin),
+                    execution_mode, shellQuote(scalar_fixture)));
+            });
+        }
+        addTestCase("operators, qcc -O0", sub () { checkScalarQcc(0); });
+        addTestCase("operators, qcc -O3", sub () { checkScalarQcc(3); });
+        addTestCase("operators that refuse or warn", \testScalarControls());
 
         set_return_value(main());
     }
@@ -76,6 +91,44 @@ class EnumOrNothingTypesTest inherits QUnit::Test {
         assertEq(0, r.rc, "exit status: " + r.out);
         assertEq(expected, r.stdout);
         assertEq("", r.stderr, "stderr");
+    }
+
+    #! runs a command and checks its output, with nothing on stderr
+    private checkOutput(string expected_output, string cmd) {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(cmd);
+        assertEq(0, r.rc, "exit status: " + r.out);
+        assertEq(expected_output, r.stdout);
+        assertEq("", r.stderr, "stderr");
+    }
+
+    #! compiles the fixture of the operators with qcc and checks the output of the program
+    private checkScalarQcc(int opt) {
+        TmpDir tmp("qore-enum-scalar-");
+        string program = tmp.path + "/enum-scalar";
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s -O%d -o %s %s",
+            shellQuote(TestInterpreter::require_qcc_compiler()), opt, shellQuote(program),
+            shellQuote(scalar_fixture)), NOTHING, "QORE_JIT_TIMING=1");
+        assertEq(0, r.rc, "the fixture compiled: " + r.out);
+        assertEq("", r.stderr, "no warning of the compile");
+        checkOutput(scalar_expected, shellQuote(program));
+    }
+
+    #! a type that does not convert to a scalar is refused, or has a warning, as before
+    testScalarControls() {
+        TmpDir tmp("qore-enum-scalar-");
+        foreach hash<auto> i in ({
+            "string s = \"a\";\n*hash<auto> h;\ns += h;\n": "types with the += operator",
+            "*hash<auto> h;\nauto r = h .. 3;\n": "PARSE-TYPE-ERROR",
+        }.pairIterator()) {
+            string script = tmp.path + "/control.q";
+            File f();
+            f.open2(script, O_WRONLY | O_CREAT | O_TRUNC);
+            f.write("%modern\n%enable-all-warnings\n" + i.key);
+            f.close();
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s --exec-mode=ast %s",
+                shellQuote(qore_bin), shellQuote(script)));
+            assertTrue(r.stderr.find(i.value) != -1, i.value + ": " + r.out);
+        }
     }
 
     #! the fixture uses its module compiled with qcc
