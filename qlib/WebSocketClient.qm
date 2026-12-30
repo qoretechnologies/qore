@@ -35,7 +35,7 @@
 %requires(reexport) WebSocketUtil >= 1.6
 %requires Util >= 1.0
 %requires(reexport) ConnectionProvider >= 3.26
-%requires(reexport) DataProvider >= 3.71
+%requires(reexport) DataProvider >= 3.72
 %requires(reexport) Logger >= 1.12
 %requires AsyncSocketIo >= 3.11
 %requires ProducerClose >= 1.3
@@ -545,9 +545,11 @@ foreach hash<DataProviderDebugInfo> debug in (info) {
       stays connected for the trusted code when the provider is deleted, unless the same trusted code created the
       provider
     - @ref WebSocketClient::WebSocketClientDataProviderBase::updateConnectionObjects() "updateConnectionObjects()"
-      connects the new client once; it connected the client of a provider that raises events twice, connected a client
-      that was already connected again, and connected the client of a delayed provider before its observers were ready;
-      if the old client cannot be disconnected, it keeps its observers
+      connects the new client once, and not if it is connected already or if the provider is a delayed one whose
+      observers are not ready yet (@ref WebSocketClient::WebSocketClientDataProviderBase::observersReady()
+      "observersReady()" then connects it, also if it is connected already); it connected the client of a provider that
+      raises events twice; if the old client cannot be disconnected, it keeps its observers
+    - a client of a data provider that is replaced while another thread starts or reconnects it does not stay connected
     - fixed @ref WebSocketClient::WebSocketClient::reconnect() "reconnect()": it could return @ref True without a
       reconnect while another reconnect, stopped or failed, was still ending
     - @ref WebSocketClient::WebSocketClient::reconnect() "reconnect()" takes the place of an automatic reconnect that
@@ -11190,7 +11192,7 @@ public class WebSocketClientDataProviderBase inherits DataProvider::AbstractData
         #! Observers ready flag
         bool observers_ready;
 
-        #! Serializes concurrent connection updates
+        #! Serializes the replacement of the client by concurrent changes; not held while a client connects
         transient Mutex update_lock();
     }
 
@@ -11338,7 +11340,7 @@ public class WebSocketClientDataProviderBase inherits DataProvider::AbstractData
         # start() can block while the handshake completes; do not leave required
         # provider state updates after that lifecycle boundary.
         observers_ready = True;
-        client.observersReady();
+        startClient(client, stop_call, sub (WebSocketClientWithSerialization c) { c.observersReady(); });
     }
 
     #! Returns True if the object is currently connected
@@ -11348,7 +11350,55 @@ public class WebSocketClientDataProviderBase inherits DataProvider::AbstractData
 
     #! Initiate a reconnect action on the client
     reconnect() {
-        client.reconnect();
+        startClient(client, stop_call, sub (WebSocketClientWithSerialization c) { c.reconnect(); });
+    }
+
+    #! Starts a client of this object, and stops it again if it was replaced meanwhile
+    /** Called without a lock: an observer that the start calls can change the connection.  A change that ends during
+        the start disconnected the client before the start connected it again; either this method or the change,
+        whichever looks last, finds the client connected.
+    */
+    private:internal startClient(WebSocketClientWithSerialization c, *code<nothing()> stop, code start) {
+        *LoggerInterface l = logger;
+        on_exit {
+            bool current;
+            try {
+                current = c === client;
+            } catch (hash<ExceptionInfo> ex) {
+                # an observer deleted this object
+                if (ex.err != "OBJECT-ALREADY-DELETED") {
+                    rethrow;
+                }
+            }
+            if (!current) {
+                WebSocketClientDataProviderBase::stopReplacedClient(c, stop, l);
+            }
+        }
+        start(c);
+    }
+
+    #! Stops a client that is not the client of a provider any more, if a start that ran beside the change connected it
+    /** @param c the client
+        @param stop the call that disconnects it, if the provider had one
+        @param l the logger for an error, which must not hide the result of the calling method
+    */
+    private:internal static stopReplacedClient(WebSocketClientWithSerialization c, *code<nothing()> stop,
+            *LoggerInterface l) {
+        if (!c.isOpen() && !c.isReconnecting()) {
+            return;
+        }
+        try {
+            if (stop) {
+                stop();
+            } else {
+                c.disconnect();
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            if (l) {
+                l.error("WebSocketClientDataProvider: a client that was replaced cannot be disconnected: %s: %s",
+                    ex.err, ex.desc);
+            }
+        }
     }
 
     #! Opts in to in-place connection updates
@@ -11384,7 +11434,12 @@ public class WebSocketClientDataProviderBase inherits DataProvider::AbstractData
         client and the new client, or the class of the provider is a class of sandboxed code, or its creator was
         restricted as above, and the sandbox of the provider did not create both clients; nothing was changed
         @throw WEBSOCKET-ACTION-TIMEOUT the old client could not be disconnected; the provider keeps it with its
-        observers
+        observers; those that the new client had itself are lost if the provider had observers
+
+        @note
+        - An exception of the new client's connection attempt is raised as well: the provider has the new client then,
+          which is not connected; @ref reconnect() or another call of this method connects it.
+        - An observer can call this method while the new client connects; the last change counts.
     */
     updateConnectionObjects(object conn, object connobj) {
         SandboxManager::checkObjectOwnedByCaller(self, "change the connection of");
@@ -11393,45 +11448,54 @@ public class WebSocketClientDataProviderBase inherits DataProvider::AbstractData
                 "\"WebSocketClientWithSerialization\" object; got %y instead", self.className(), connobj.className());
         }
         WebSocketClientWithSerialization new_client = cast<WebSocketClientWithSerialization>(connobj);
-        AutoLock al(update_lock);
-        # the client that is judged is also the one that is replaced
-        WebSocketClientWithSerialization old_client = client;
-        *code<nothing()> stop_old = stop_call;
-        # decided before anything is changed
-        code replace = getReplaceCall(old_client, new_client);
-        # the logger, read once, is passed on only to a client that may get it; any other one keeps its own
-        *LoggerInterface l = logger;
-        if (l && Logger::LoggerWrapper::mayGiveLoggerTo(new_client, l, self)) {
-            Logger::LoggerWrapper::setLoggerOf(new_client, l, self);
-        }
-        info("WebSocketClientDataProvider: replacing WebSocket client object %y (%s) with %y (%s)",
-            old_client.uniqueHash(), old_client.getSafeUrl(), new_client.uniqueHash(), new_client.getSafeUrl());
-        # a copy shares the client and its observers with the original, which keeps both
-        bool shared = get_object_unique_hash(self) != holder_id;
-        # shut down the old client's I/O explicitly, then destroy it by reference count (clean
-        # async-shutdown drain while valid) rather than force-deleting it while in-flight async I/O
-        # callbacks still log through it
-        if (!shared) {
-            replace(old_client, new_client, stop_old);
-        }
-        # one step: a thread that is cancelled here leaves the new client with the call that stops it
-        defer_thread_cancel(sub () {
-            if (!shared || new_client !== old_client) {
-                # also a copy has a client of its own from now on
-                holder_id = get_object_unique_hash(self);
+        *code<nothing()> stop_new;
+        # the lock is not held while the new client connects: its observers can change the connection again
+        {
+            AutoLock al(update_lock);
+            # the client that is judged is also the one that is replaced
+            WebSocketClientWithSerialization old_client = client;
+            *code<nothing()> stop_old = stop_call;
+            # decided before anything is changed
+            code replace = getReplaceCall(old_client, new_client);
+            # the logger, read once, is passed on only to a client that may get it; any other one keeps its own
+            *LoggerInterface l = logger;
+            if (l && Logger::LoggerWrapper::mayGiveLoggerTo(new_client, l, self)) {
+                Logger::LoggerWrapper::setLoggerOf(new_client, l, self);
             }
-            client = new_client;
-            takeStopCall();
-        });
-        remove old_client;
+            info("WebSocketClientDataProvider: replacing WebSocket client object %y (%s) with %y (%s)",
+                old_client.uniqueHash(), old_client.getSafeUrl(), new_client.uniqueHash(), new_client.getSafeUrl());
+            # a copy shares the client and its observers with the original, which keeps both
+            bool shared = get_object_unique_hash(self) != holder_id;
+            # shut down the old client's I/O explicitly, then destroy it by reference count (clean
+            # async-shutdown drain while valid) rather than force-deleting it while in-flight async I/O
+            # callbacks still log through it
+            if (!shared) {
+                replace(old_client, new_client, stop_old);
+            }
+            # one step: a thread that is cancelled here leaves the new client with the call that stops it
+            defer_thread_cancel(sub () {
+                if (!shared || new_client !== old_client) {
+                    # also a copy has a client of its own from now on
+                    holder_id = get_object_unique_hash(self);
+                }
+                client = new_client;
+                takeStopCall();
+            });
+            # connected again by a start that ran beside the change
+            if (!shared && new_client !== old_client) {
+                WebSocketClientDataProviderBase::stopReplacedClient(old_client, stop_old, l);
+            }
+            remove old_client;
+            stop_new = stop_call;
+        }
         # with the rights of the provider: the new client connects only where the sandbox of the provider may
-        if (client.isOpen()) {
+        if (new_client.isOpen()) {
             info("WebSocketClientDataProvider: new WebSocket client is already connected");
         } else if (observers_ready) {
             # connects the client
-            client.observersReady();
+            startClient(new_client, stop_new, sub (WebSocketClientWithSerialization c) { c.observersReady(); });
         } else if (!(self instanceof DelayedObservable)) {
-            client.connect();
+            startClient(new_client, stop_new, sub (WebSocketClientWithSerialization c) { c.connect(); });
         }
     }
 

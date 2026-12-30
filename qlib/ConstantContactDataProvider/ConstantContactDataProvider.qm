@@ -32,7 +32,7 @@
 
 %requires(reexport) DataProvider >= 3.72
 %requires(reexport) ConstantContactRestClient
-%requires RestClientIo
+%requires RestClientIo >= 1.36
 %requires Logger >= 1.12
 
 module ConstantContactDataProvider {

@@ -33,7 +33,7 @@
 %requires(reexport) DataProvider >= 3.72
 %requires(reexport) RestSchemaActions
 %requires StripeRestClient >= 1.2
-%requires RestClientIo
+%requires RestClientIo >= 1.36
 
 %requires json >= 3.0
 

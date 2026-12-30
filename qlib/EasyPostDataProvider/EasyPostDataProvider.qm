@@ -38,7 +38,7 @@
 
 %requires(reexport) DataProvider >= 3.72
 %requires(reexport) RestClient
-%requires(reexport) RestClientIo
+%requires(reexport) RestClientIo >= 1.36
 %requires EasyPostRestClient
 %requires json >= 3.0
 

@@ -86,7 +86,7 @@ module FilePoller {
 %allow-weak-references
 
 %requires Util >= 3.2
-%requires DataProvider >= 3.14
+%requires DataProvider >= 3.72
 
 /** @mainpage FilePoller Module
 
@@ -195,6 +195,10 @@ module FilePoller {
     @subsection file_poller_2_6 FilePoller v2.6
     - a running event source takes over a changed connection with
       @ref DataProvider::AbstractDataProvider::updateConnectionObjects() "updateConnectionObjects()"
+    - a module that trusted code loaded by its path can change the directory of a data provider that was created in a
+      sandbox like the trusted code itself; the call raised \c PERMISSION-DENIED (see
+      @ref FilePoller::FilePollerDataProviderBase::updateConnectionObjects()
+      "FilePollerDataProviderBase::updateConnectionObjects()")
 
     @subsection file_poller_2_5 FilePoller v2.5
     - the polling thread ends without a type error when its weak reference to the poller has expired
@@ -1557,8 +1561,9 @@ public class FilePollerDataProviderBase inherits DataProvider::AbstractDataProvi
         provider that was created in a sandbox
 
         @note Trusted code can change the directory of a provider that was created in a sandbox under the policy of
-        that sandbox, as its handlers then have only the access of that sandbox.  The call must come from trusted
-        code itself, not through a module.  It is refused with \c PERMISSION-DENIED:
+        that sandbox, as its handlers then have only the access of that sandbox.  The code of a module that is not a
+        library module (loaded by its path) counts as the code that loaded the module first; a call that a library
+        module makes is refused.  It is also refused with \c PERMISSION-DENIED:
         - if the code of another sandbox called the trusted code; also if the code of the same sandbox did, when
           trusted code created the provider for it
         - for a provider of a class of sandboxed code

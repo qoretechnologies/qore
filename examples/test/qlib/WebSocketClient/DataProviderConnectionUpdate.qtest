@@ -26,6 +26,12 @@ class OfflineClient inherits WebSocketClient::WebSocketClientWithSerialization {
         #! gets the ID of the thread that asks for the call that stops the client; the thread waits for \c go then
         *Queue asked;
         Counter go(1);
+        #! connect() and disconnect() change \c open
+        bool live = False;
+        #! called once by connect(), before the client is connected
+        *code connecting;
+        #! called once by disconnect(), after the client is disconnected
+        *code disconnected;
     }
 
     constructor() : WebSocketClientWithSerialization({"url": "ws://127.0.0.1:1"}) {
@@ -33,6 +39,12 @@ class OfflineClient inherits WebSocketClient::WebSocketClientWithSerialization {
 
     hash<auto> connect(*hash<auto> opts, *reference<hash<auto>> info) {
         ++connects;
+        if (*code call = remove connecting) {
+            call();
+        }
+        if (live) {
+            open = True;
+        }
         return {};
     }
 
@@ -54,6 +66,12 @@ class OfflineClient inherits WebSocketClient::WebSocketClientWithSerialization {
         }
         ++disconnects;
         WebSocketClientWithSerialization::disconnect();
+        if (live) {
+            open = False;
+        }
+        if (*code call = remove disconnected) {
+            call();
+        }
     }
 }
 
@@ -99,6 +117,10 @@ class DataProviderConnectionUpdateTest inherits QUnit::Test {
         addTestCase("the new client connects once", \connectTest());
         addTestCase("a client that cannot be disconnected", \failedDisconnectTest());
         addTestCase("the thread of the change is cancelled", \cancelledTest());
+        addTestCase("the connection is changed while the new client connects", \nestedTest());
+        addTestCase("the old client is started during a change", \startedAgainTest());
+        addTestCase("the client is changed during its start", \changedInStartTest());
+        addTestCase("the provider is deleted during the start of its client", \deletedInStartTest());
         set_return_value(main());
     }
 
@@ -181,6 +203,64 @@ class DataProviderConnectionUpdateTest inherits QUnit::Test {
         assertEq(0, second.disconnects);
         delete provider;
         assertEq(1, second.disconnects);
+    }
+
+    private OfflineClient getLiveClient() {
+        OfflineClient rv();
+        rv.live = True;
+        return rv;
+    }
+
+    #! An observer of the new client, for example, can change the connection again
+    nestedTest() {
+        OfflineClient first = getLiveClient();
+        OfflineClient second = getLiveClient();
+        OfflineClient third = getLiveClient();
+        TestDelayedProvider provider(first);
+        provider.observersReady();
+        second.connecting = sub () { provider.updateConnectionObjects(third, third); };
+        provider.updateConnectionObjects(second, second);
+        assertTrue(provider.current() === third);
+        assertEq((False, False, True), (first.open, second.open, third.open));
+        assertEq(1, third.connects);
+        delete provider;
+        assertFalse(third.open);
+    }
+
+    #! A start that found the old client connects it after the change disconnected it
+    startedAgainTest() {
+        OfflineClient first = getLiveClient();
+        OfflineClient second = getLiveClient();
+        TestDelayedProvider provider(first);
+        provider.observersReady();
+        first.disconnected = sub () {
+            provider.observersReady();
+            assertTrue(first.open);
+        };
+        provider.updateConnectionObjects(second, second);
+        assertTrue(provider.current() === second);
+        assertEq((False, True), (first.open, second.open));
+        assertEq(1, second.connects);
+    }
+
+    #! A change that ends before the start of the old client does
+    changedInStartTest() {
+        OfflineClient first = getLiveClient();
+        OfflineClient second = getLiveClient();
+        TestDelayedProvider provider(first);
+        first.connecting = sub () { provider.updateConnectionObjects(second, second); };
+        provider.observersReady();
+        assertTrue(provider.current() === second);
+        assertEq((False, True), (first.open, second.open));
+        assertEq(1, second.connects);
+    }
+
+    deletedInStartTest() {
+        OfflineClient first = getLiveClient();
+        TestDelayedProvider provider(first);
+        first.connecting = sub () { delete provider; };
+        provider.observersReady();
+        assertFalse(first.open);
     }
 
     #! A provider changes its connection, also when its client has no observer

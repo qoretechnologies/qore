@@ -198,7 +198,7 @@ module EmpathicBuildingDataProvider {
       @ref DataProvider::AbstractDataProvider::updateConnectionObjects() "updateConnectionObjects()", and a renewed
       token with @ref DataProvider::AbstractDataProvider::updateConnectionToken() "updateConnectionToken()"
     - a changed connection raises an event for an unchanged sensor reading only if the server or the login is
-      another one
+      another one than that of the connection before it; a client that has only a token does not tell its login
 
     @subsection empathicbuildingdataprovider_v1_13 EmpathicBuildingDataProvider v1.13
     - calling \c setLogger() on a data provider now updates its REST client(s) atomically via

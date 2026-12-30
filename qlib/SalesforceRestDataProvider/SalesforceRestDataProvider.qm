@@ -33,7 +33,7 @@
 %requires(reexport) DataProvider >= 3.72
 %requires(reexport) SalesforceRestClient >= 2.2
 # all Salesforce REST I/O runs on the async socket I/O controller
-%requires RestClientIo
+%requires RestClientIo >= 1.36
 %requires Logger >= 1.12
 
 # The Salesforce Pub/Sub API event source lives in module-grpc, because it is gRPC + Avro and this
