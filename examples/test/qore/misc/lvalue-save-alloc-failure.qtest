@@ -255,63 +255,92 @@ hashdecl MadeOuter {
     list<hash<Made>> infos;
 }
 
-hash<auto> sub weak_convert() {
+# the store makes these members: a and n of the hashdecl in the attempt with the lock held, which ends where the
+# initializer would run, then those of the exception that ends it (their number depends on the call stack; one that is
+# refused changes nothing, as the exception is dropped), then all three of the hashdecl in the conversion with no lock
+# held and, for += of a hash, one in the converted operand and one in the hash that is changed
+hash<auto> sub weak_convert(string kind) {
     hash<auto> rv;
-    foreach string kind in (\"element\", \"list\", \"hash\", \"hashdecl\") {
-        int wrong = 0;
-        int refused = 0;
-        int stored = 0;
-        for (int i = 1; i <= 20; ++i) {
-            auto target;
-            switch (kind) {
-                case \"element\":
-                case \"list\": target = new list<list<hash<Made>>>(); break;
-                case \"hash\": target = new hash<string, list<hash<Made>>>(); break;
-                case \"hashdecl\": target = <MadeOuter>{}; break;
-            }
-            auto w := target;
-            hash<auto> e = {\"a\": i, \"r\": new Reader()};
-            list<auto> v = (e,);
-            remove e;
-            dtors = 0;
-            *string err;
-            # debug-builtin-guard: the test skips without library debugging (Option::HAVE_LIBRARY_DEBUGGING)
-            call_function(\"dbg_fail_allocation\", i, -1);
-            try {
-                switch (kind) {
-                    case \"element\": push w, v; break;
-                    case \"list\": w += (v,); break;
-                    case \"hash\": w += {\"m\": v}; break;
-                    case \"hashdecl\": w += {\"infos\": v}; break;
-                }
-            } catch (hash<ExceptionInfo> ex) {
-                err = ex.err;
-            }
-            # debug-builtin-guard: the test skips without library debugging (Option::HAVE_LIBRARY_DEBUGGING)
-            call_function(\"dbg_fail_allocation\", 0, -1);
-            remove v;
-            bool is_stored = kind == \"hashdecl\" ? target.infos.size() > 0 : target.size() > 0;
-            if (err) {
-                ++refused;
-                if (err != \"MEMORY-ALLOCATION-ERROR\") {
-                    rv{kind + \" error\"} = err;
-                }
-            } else {
-                ++stored;
-            }
-            # the object is released with the value if nothing was stored
-            if (is_stored != !err || dtors != (err ? 1 : 0)) {
-                ++wrong;
-            }
-            remove w;
-            remove target;
-            if (dtors != 1) {
-                ++wrong;
-            }
+    int wrong = 0;
+    int refused = 0;
+    int stored = 0;
+    # more than the members that any of the stores makes
+    for (int i = 1; i <= 100; ++i) {
+        auto target;
+        switch (kind) {
+            case \"element\":
+            case \"list\": target = new list<list<hash<Made>>>(); break;
+            case \"hash\": target = new hash<string, list<hash<Made>>>(); break;
+            case \"hashdecl\": target = <MadeOuter>{}; break;
         }
-        rv{kind} = {\"wrong\": wrong, \"refused\": refused > 0, \"stored\": stored > 0};
+        auto w := target;
+        hash<auto> e = {\"a\": i, \"r\": new Reader()};
+        list<auto> v = (e,);
+        remove e;
+        # the operand is made before the allocations fail: only the store can be refused
+        auto operand;
+        switch (kind) {
+            case \"element\": operand = v; break;
+            case \"list\": operand = (v,); break;
+            case \"hash\": operand = {\"m\": v}; break;
+            case \"hashdecl\": operand = {\"infos\": v}; break;
+        }
+        remove v;
+        dtors = 0;
+        *string err;
+        # debug-builtin-guard: the test skips without library debugging (Option::HAVE_LIBRARY_DEBUGGING)
+        call_function(\"dbg_fail_allocation\", i, -1);
+        try {
+            if (kind == \"element\") {
+                push w, operand;
+            } else {
+                w += operand;
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            # the hook fails one creation only, so that of the members of this hash is not refused
+            err = ex.err;
+        }
+        # debug-builtin-guard: the test skips without library debugging (Option::HAVE_LIBRARY_DEBUGGING)
+        call_function(\"dbg_fail_allocation\", 0, -1);
+        remove operand;
+        bool is_stored = kind == \"hashdecl\" ? target.infos.size() > 0 : target.size() > 0;
+        if (err) {
+            ++refused;
+            if (err != \"MEMORY-ALLOCATION-ERROR\") {
+                rv.error = err;
+            }
+        } else {
+            ++stored;
+        }
+        # the object is released with the value if nothing was stored
+        if (is_stored != !err || dtors != (err ? 1 : 0)) {
+            ++wrong;
+        }
+        remove w;
+        remove target;
+        if (dtors != 1) {
+            ++wrong;
+        }
     }
-    return rv + {\"other\": read_in_other_thread()};
+    return rv + {\"wrong\": wrong, \"refused\": refused, \"stored\": stored > 0,
+        \"other\": read_in_other_thread()};
+}
+
+# a function for each kind of store, as the result of each function is printed before the next one is called
+hash<auto> sub weak_convert_element() {
+    return weak_convert(\"element\");
+}
+
+hash<auto> sub weak_convert_list() {
+    return weak_convert(\"list\");
+}
+
+hash<auto> sub weak_convert_hash() {
+    return weak_convert(\"hash\");
+}
+
+hash<auto> sub weak_convert_hashdecl() {
+    return weak_convert(\"hashdecl\");
 }
 ";
 
@@ -336,14 +365,11 @@ const Expected = {
     # the object is stored or released once, whichever allocation fails
     "weak_release": {"wrong": 0, "stored": True, "refused": True, "other": "read 5"},
     "weak_replaced": {"wrong": 0, "stored": 8, "other": "read 5"},
-    # nothing is stored if the conversion of the value cannot get memory
-    "weak_convert": {
-        "element": {"wrong": 0, "refused": True, "stored": True},
-        "list": {"wrong": 0, "refused": True, "stored": True},
-        "hash": {"wrong": 0, "refused": True, "stored": True},
-        "hashdecl": {"wrong": 0, "refused": True, "stored": True},
-        "other": "read 5",
-    },
+    # nothing is stored if a member that the conversion or the store makes is refused; each of them is, once
+    "weak_convert_element": {"wrong": 0, "refused": 5, "stored": True, "other": "read 5"},
+    "weak_convert_list": {"wrong": 0, "refused": 5, "stored": True, "other": "read 5"},
+    "weak_convert_hash": {"wrong": 0, "refused": 7, "stored": True, "other": "read 5"},
+    "weak_convert_hashdecl": {"wrong": 0, "refused": 7, "stored": True, "other": "read 5"},
 };
 
 public class LvalueSaveAllocFailureTest inherits QUnit::Test {
