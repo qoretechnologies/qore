@@ -29,6 +29,15 @@ start_postgres() {
     export QORE_DB_NAME=postgres
     export QORE_DB_HOST=`qore -ne 'printf("%s", (map $1.address, get_netif_list(), $1.family == AF_INET && $1.address !~ /^127/ && $1.address !~ /\.0$/)[0]);'`
     export QORE_DB_CONNSTR_PGSQL=pgsql:${QORE_DB_USER}/${QORE_DB_PASS}@${QORE_DB_NAME}%${QORE_DB_HOST}
+    _pg_xtrace=0
+    case $- in *x*) _pg_xtrace=1; set +x;; esac
+    _pgjdbc_jar="${QORE_PGJDBC_JAR:-/usr/share/java/postgresql.jar}"
+    if [ -r "${_pgjdbc_jar}" ]; then
+        export QORE_DB_CONNSTR_JDBC_PGSQL="jdbc:${QORE_DB_USER}/${QORE_DB_PASS}@db{url=jdbc:postgresql://${QORE_DB_HOST}:5432/${QORE_DB_NAME},classpath=${_pgjdbc_jar}}"
+    fi
+    unset _pgjdbc_jar
+    [ "${_pg_xtrace}" = 1 ] && set -x
+    unset _pg_xtrace
 
     # make sure we can access the DB
     qore -nX "(new Datasource(\"${QORE_DB_CONNSTR_PGSQL}\")).getServerVersion()"
@@ -54,16 +63,23 @@ setup_postgres_on_host() {
     echo export QORE_DB_CONNSTR_PGSQL=${systemdb} >> "${env_file}"
     echo export QORE_DB_CONNSTR=${systemdb} >> "${env_file}"
 
-    # Companion role without TEMP privilege for PgsqlPartitionAlignment.qtest (qore#8788);
-    # never print the connection string even when xtrace is enabled.
+    # Companion role without TEMP privilege for PgsqlPartitionAlignment.qtest (qore#8788), and optional JDBC
+    # PostgreSQL datasource when postgresql.jar is present (silent when missing); never print either connection string
+    # even when xtrace is enabled.
     _pg_xtrace=0
     case $- in *x*) _pg_xtrace=1; set +x;; esac
+    _pgjdbc_jar="${QORE_PGJDBC_JAR:-/usr/share/java/postgresql.jar}"
     {
         echo '{ _qore_env_x=0; case $- in *x*) _qore_env_x=1; set +x;; esac; } 2>/dev/null'
         printf "export QORE_DB_CONNSTR_PGSQL_NOTEMP='pgsql:%s/qore@%s%%%s'\n" \
             "${notemp_user}" "${user}" "${RUNNER_HOST:=pgsql}"
+        if [ -r "${_pgjdbc_jar}" ]; then
+            printf "export QORE_DB_CONNSTR_JDBC_PGSQL='jdbc:%s/qore@db{url=jdbc:postgresql://%s:5432/%s,classpath=%s}'\n" \
+                "${user}" "${RUNNER_HOST:=pgsql}" "${user}" "${_pgjdbc_jar}"
+        fi
         echo '{ [ "$_qore_env_x" = 1 ] && set -x; unset _qore_env_x; } 2>/dev/null'
     } >> "${env_file}"
+    unset _pgjdbc_jar
     [ "${_pg_xtrace}" = 1 ] && set -x
     unset _pg_xtrace
 
