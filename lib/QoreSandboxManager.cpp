@@ -10991,7 +10991,7 @@ private:
     QoreValueLimit exceeded_kind = QoreValueLimit::Depth;
 
     //! Returns the list or hash to read for \a n: \a n itself, or a copy of one that a weak reference designates (see
-    //! the constructor), or nullptr if it cannot be copied now, which stops the collection as a limit does
+    //! the constructor), or nullptr if it cannot be copied, which stops the collection as a limit does
     const AbstractQoreNode* getReadable(const AbstractQoreNode* n) {
         if (!held || !qore_weak_designated_container(n)) [[likely]] {
             return n;

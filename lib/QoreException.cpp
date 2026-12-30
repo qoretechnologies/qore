@@ -1096,7 +1096,7 @@ static void qore_dbg_host_path_scrub_hold_point() {
 
     A list or hash that a weak reference designates is changed in place for all its holders, also while it is read
     here, and one that a weak reference designated before can be designated again: a copy of it is scrubbed, and the
-    receiving code gets a copy in any case, or no value if the copy cannot be made, so that no later change through a
+    receiving code gets a copy in any case, made with the lock of these changes, so that no later change through a
     weak reference reaches it.  A weak reference to a list or hash itself gives no value: it can lead back to a value
     that it is in.
 
@@ -1305,7 +1305,7 @@ private:
         // made with the lock of the changes through weak references
         ValueHolder copy(qore_weak_designated_snapshot(n, false, &xs), &xs);
         if (xs) {
-            // this thread cannot wait for the lock now: no value is given
+            // no value is given for one that could not be copied
             xs.clear();
             return QoreValue();
         }
@@ -1571,7 +1571,7 @@ private:
         value of another type, no value for a list or hash beyond the depth limit)
     */
     DLLLOCAL QoreValue scrubList(const QoreListNode& list, unsigned depth, bool& changed) {
-        // the list is read twice, and can change through a weak reference (qore#9670)
+        // the list is read twice; one that can change is a copy already (scrubDesignated()): none is made here
         QoreWeakReadSnapshot<QoreListNode, qore_list_private> snapshot(&list, &release_xsink);
         const QoreListNode& l = **snapshot;
         ReferenceHolder<QoreListNode> rv(&release_xsink);

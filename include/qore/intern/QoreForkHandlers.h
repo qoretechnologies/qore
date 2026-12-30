@@ -88,7 +88,7 @@ enum QoreForkLockRank : int {
     QFLR_MODULE_RESET = 60,
     //! the lock that serializes the writes through weak references to lists and hashes and the copies of these (see
     //! qore_weak_write_lock()): held by a lvalue helper while it changes the container, with the lock of the lvalue
-    //! that holds the weak reference held, and while code of the change runs; reset only (never acquired)
+    //! that holds the weak reference held; no Qore code runs meanwhile; reset only (never acquired)
     QFLR_WEAK_WRITE = 70,
     //! the lock that serializes the deferred initialization of closures: held while a closure is initialized, which can
     //! take any lock; reset only (never acquired)

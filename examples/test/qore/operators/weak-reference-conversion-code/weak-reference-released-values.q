@@ -69,6 +69,12 @@ list<auto> sub operand(string name) {
     return l;
 }
 
+#! a closure that holds the last reference to an object in a variable that it captures
+code sub holder(string name) {
+    Waiting o(name);
+    return string sub () { return o.name; };
+}
+
 sub replaced() {
     hash<auto> h = {};
     auto w := h;
@@ -90,6 +96,10 @@ sub replaced() {
     row("pop", sub () { pop wl; });
     wl += operand("spliced");
     row("splice", sub () { splice wl, 0, 1; });
+    wl += operand("extracted");
+    row("extract", sub () { extract wl, 0, 1; });
+    w.o = holder("captured");
+    row("closure replaced", sub () { w.o = 1; });
     printf("%y %y\n", h, l);
 }
 
@@ -102,6 +112,7 @@ sub refused() {
     row("push refused", sub () { push wl, operand("pushed"); });
     row("unshift refused", sub () { unshift wl, operand("unshifted"); });
     row("splice refused", sub () { splice wl, 0, 0, operand("spliced in"); });
+    row("extract refused", sub () { extract wl, 0, 0, operand("extracted in"); });
     row("+= refused", sub () { wl += operand("added"); });
     row("+= of a hash refused", sub () { w += {"x": operand("merged")}; });
     row("+= of an object to a number", sub () { w.k[0] += new Waiting("operand"); });

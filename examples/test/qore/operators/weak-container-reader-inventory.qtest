@@ -78,6 +78,8 @@ public class WeakContainerReaderInventoryTest inherits QUnit::Test {
         const Changes = "changes the container that it designates; what a strong writer does is not the subject of "
             "this test";
         const Local = "changes a variable; it reads its operand like the operator without the assignment";
+        const Numbers = "calculates with numbers and buffers and gives NOTHING for a list or a hash, which it does not "
+            "read";
         const Base = "a base class or a part of another operator, with no syntax of its own";
 
         #! the functions, by signature
@@ -166,6 +168,8 @@ public class WeakContainerReaderInventoryTest inherits QUnit::Test {
             "splice(list<auto>, softint, softint, softlist<auto>)":
                 auto sub () { return splice(gl, 1, 2, gstrings); },
             "strlen(auto)": auto sub () { return strlen(gl); },
+            "try_decimal_buffer_op(auto, auto, string)": Numbers,
+            "try_decimal_float_op(auto, auto, string)": Numbers,
             "type(auto)": auto sub () { return type(gl); },
             "typename(auto)": auto sub () { return typename(gl); },
             "vprintf(string, auto)": Printed,
