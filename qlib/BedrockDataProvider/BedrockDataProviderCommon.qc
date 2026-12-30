@@ -610,7 +610,8 @@ public class BedrockDataProviderCommon inherits DataProvider::AbstractDataProvid
                 return rest.restDoRawRequest(method.upr(), path, exists body ? binary(make_json(body)) : NOTHING,
                     {"Content-Type": MimeTypeJson, "Accept": MimeTypeJson} + (hdr ?? {}));
             } catch (hash<ExceptionInfo> ex) {
-                if (DataProviderRetryUtil::isRetriableTransportError(ex, RetrySet) && ++retries < MaxIoRetries) {
+                if (DataProviderRetryUtil::isRetriableTransportError(ex, RetrySet)
+                        && RestClientIo::RestClientIo::canRepeatRequest(method, ex) && ++retries < MaxIoRetries) {
                     warn("Bedrock transient error: %s; retrying", log_get_masked_exception_summary(ex));
                     continue;
                 }
