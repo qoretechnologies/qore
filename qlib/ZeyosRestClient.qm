@@ -26,14 +26,14 @@
 
 %modern
 
-%requires(reexport) RestClient >= 2.12
+%requires(reexport) RestClient >= 2.52
 %requires(reexport) RestClientIo
 %requires(reexport) ConnectionProvider >= 3.1
 
 %requires json
 
 module ZeyosRestClient {
-    version = "1.3";
+    version = "1.4";
     desc = "user module for calling zeyos.com REST services";
     author = "Alzhan Turlybekov <alzhan.turlybekov@qoretechnologies.com>, David Nichols <david.nichols@qoretechnologies.com>";
     url = "http://qore.org";
@@ -89,6 +89,10 @@ printf("Response body: %Y\n", response.body);
     @endcode
 
     @section Zeyosrestclientrelnotes Release Notes
+
+    @subsection Zeyosrestclientv1_4 ZeyosRestClient v1.4
+    - threads that use one client share one login or renewal of its token (see @ref restclient_token_state;
+      <a href="https://github.com/qoretechnologies/qore/issues/9980">issue 9980</a>)
 
     @subsection Zeyosrestclientv1_3 ZeyosRestClient v1.3
     - clients that the connection creates for code it is lent to no longer expose the host's logger and update
@@ -255,11 +259,9 @@ ZeyosRestClient zeyos(
         }
     }
 
-    #! Checks if a login is necessary; if so, then the login is performed
-    private checkLogin(*reference<hash<auto>> info) {
-        if (!token) {
-            loginIntern(\info);
-        }
+    #! Returns @ref True if the client must log in before it sends a request
+    private bool needsLogin() {
+        return !token;
     }
 
     #! logs in an sets the token for further communication

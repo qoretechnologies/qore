@@ -197,19 +197,14 @@ class HookClient inherits RestClient::RestClient {
     }
 }
 
-#! Renews its token once before a request
+#! Renews its first token before a request
 class RenewingClient inherits RestClient::RestClient {
-    private {
-        bool renewed;
-    }
-
     constructor(hash<auto> opts) : RestClient(opts, True) {
     }
 
     bool requiresRefresh() {
-        bool rv = !renewed;
-        renewed = True;
-        return rv;
+        # a renewal asks again before it requests the token
+        return getToken() == "invented-1";
     }
 }
 
