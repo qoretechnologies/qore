@@ -56,7 +56,7 @@ DLLLOCAL TypedHashDecl* init_hashdecl_DataBreakpointInfo(QoreNamespace& ns);
 #include <optional>
 
 // class needed to handle calls from C++ to Qore script instance
-class QoreDebugProgramWithQoreObject: public QoreDebugProgram {
+class QoreDebugProgramWithQoreObject: public QoreDebugProgram, public AbstractDestructorPrivateData {
 private:
    QoreObject* qo;
 
@@ -159,6 +159,10 @@ public:
    DLLLOCAL QoreDebugProgramWithQoreObject(QoreObject* n_qo): qo(n_qo) {
       qore_debug_program_private::setCallbackObject(this, n_qo);
       //printd(5, "QoreDebugProgramWithCoreObject::QoreDebugProgramWithCoreObject() this: %p, qo: %p\n", this, n_qo);
+   }
+   //! Detaches the Programs, as the destructor of the class does, for an object whose constructor failed
+   DLLLOCAL virtual void objectReleased(ExceptionSink* xsink) override {
+      qore_debug_program_private::objectDeleted(this, xsink);
    }
    DLLLOCAL virtual void refForCallback() override {
       qo->ref();

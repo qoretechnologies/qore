@@ -1,0 +1,173 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%allow-debugger
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+
+%exec-class DebugProgramFailedConstructorTest
+
+#! records the functions that the debugged Programs enter
+class Recorder inherits DebugProgram {
+    public {
+        Queue events;
+    }
+
+    constructor(Queue events) {
+        self.events = events;
+    }
+
+    onAttach(ProgramControl pgm, reference rs, reference rts) {
+        rs = DebugStep;
+    }
+
+    onDetach(ProgramControl pgm, reference rs, reference rts) {
+    }
+
+    onStep(ProgramControl pgm, int block, *int sid, *int bid, reference flow, reference rs, reference rts) {
+        rs = DebugStep;
+    }
+
+    onFunctionEnter(ProgramControl pgm, int sid, reference rs, reference rts) {
+        rs = DebugStep;
+        events.push("enter");
+    }
+
+    onFunctionExit(ProgramControl pgm, int sid, reference value, reference rs, reference rts) {
+        rs = DebugStep;
+    }
+
+    onException(ProgramControl pgm, int sid, hash<auto> ex, reference dismiss, reference rs, reference rts) {
+        rs = DebugStep;
+    }
+
+    onExit(ProgramControl pgm, int sid, reference value, reference rs, reference rts) {
+        rs = DebugStep;
+    }
+}
+
+#! adds Programs in its constructor, which fails
+class FailedDebugger inherits Recorder {
+    constructor(Queue events, list<Program> programs, bool run) : Recorder(events) {
+        map addProgram(DebugProgramFailedConstructorTest::control($1)), programs;
+        if (run) {
+            # the callbacks are made in this thread, and have ended when the constructor fails
+            map events.push($1.callFunction("value")), programs;
+        }
+        throw "TEST-ERROR", "constructor";
+    }
+}
+
+#! its constructor fails while another thread is in a callback
+class BusyDebugger inherits Recorder {
+    private {
+        Queue go;
+    }
+
+    constructor(Queue events, Queue go, Queue results, Program p) : Recorder(events) {
+        self.go = go;
+        addProgram(DebugProgramFailedConstructorTest::control(p));
+        background BusyDebugger::runProgram(p, results);
+        # the other thread is in the callback
+        events.get(60s);
+        background BusyDebugger::endCallback(go);
+        throw "TEST-ERROR", "constructor";
+    }
+
+    onFunctionEnter(ProgramControl pgm, int sid, reference rs, reference rts) {
+        # the members cannot be used any more when the object has been deleted
+        Queue my_events = events;
+        Queue my_go = go;
+        my_events.push("in callback");
+        my_go.get(60s);
+        my_events.push("callback ends");
+        rs = DebugStep;
+    }
+
+    static runProgram(Program p, Queue results) {
+        results.push(p.callFunction("value"));
+    }
+
+    static endCallback(Queue go) {
+        go.push(True);
+    }
+}
+
+#! A debugger whose constructor fails is detached from its Programs, as one whose destructor runs
+/** The Programs run without it afterwards, and another debugger can be used
+*/
+class DebugProgramFailedConstructorTest inherits QUnit::Test {
+    constructor() : Test("DebugProgramFailedConstructor", "1.0", \ARGV) {
+        addTestCase("Programs added by a constructor that fails", \failedTest(), False);
+        addTestCase("Programs that ran in the constructor", \failedTest(), True);
+        addTestCase("a callback in another thread", \busyTest());
+        addTestCase("the constructor does not fail", \successTest());
+        set_return_value(main());
+    }
+
+    static Program getProgram(int value) {
+        Program p(PO_NEW_STYLE);
+        p.parse(sprintf("int sub value() { return %d; }", value), "debugged");
+        return p;
+    }
+
+    static ProgramControl control(Program p) {
+        return ProgramControl::resolveProgramId(p.getProgramId());
+    }
+
+    #! the Program runs without callbacks, and another debugger gets them once it is added
+    checkDetached(Program p, int value) {
+        Queue events();
+        assertEq(value, p.callFunction("value"));
+        Recorder other(events);
+        other.addProgram(control(p));
+        assertEq(value, p.callFunction("value"));
+        assertEq(1, events.size(), "the other debugger gets the event");
+        assertEq(1, other.getAllPrograms().size());
+        delete other;
+        assertEq(value, p.callFunction("value"));
+        assertEq(1, events.size(), "a deleted debugger gets no event");
+    }
+
+    failedTest(bool run) {
+        Queue events();
+        list<Program> programs = (getProgram(1), getProgram(2));
+        assertThrows("TEST-ERROR", "constructor", sub () { FailedDebugger d(events, programs, run); });
+        list<auto> found = map events.get(0), xrange(0, events.size());
+        assertEq(run ? ("enter", 1, "enter", 2) : (), found);
+        checkDetached(programs[0], 1);
+        checkDetached(programs[1], 2);
+        assertEq(0, events.size(), "the failed debugger gets no event any more");
+    }
+
+    #! the callback holds the object: the Program is detached when both the callback and the constructor have ended
+    busyTest() {
+        Queue events();
+        Queue go();
+        Queue results();
+        Program p = getProgram(3);
+        assertThrows("TEST-ERROR", "constructor", sub () { BusyDebugger d(events, go, results, p); });
+        assertEq("callback ends", events.get(60s));
+        # neither the constructor nor the callback holds the object any more
+        assertEq(3, results.get(60s));
+        checkDetached(p, 3);
+        assertEq(0, events.size());
+    }
+
+    #! the destructor detaches them as before
+    successTest() {
+        Queue events();
+        Program p = getProgram(4);
+        Recorder d(events);
+        d.addProgram(control(p));
+        assertEq(4, p.callFunction("value"));
+        assertEq("enter", events.get(60s));
+        delete d;
+        assertEq(4, p.callFunction("value"));
+        assertEq(0, events.size());
+        checkDetached(p, 4);
+    }
+}

@@ -10963,6 +10963,7 @@ public:
     DLLLOCAL void addProgram(QoreProgram* pgm, ExceptionSink *xsink) {
         if (!pgm->priv->checkAllowDebugging(xsink))
             return;
+        bool refused;
         {
             QoreAutoRWWriteLocker al(&tlock);
             qore_program_map_t::iterator i = qore_program_map.find(pgm);
@@ -10970,17 +10971,17 @@ public:
                 (int)(i != qore_program_map.end()));
             if (i != qore_program_map.end())
                 return;  // already exists
-            pgm->ref();
-            try {
-                // fork() waits for the change (see qore_program_private_base::recordLock())
-                pgm->priv->attachDebug(this, [this, pgm] () {
-                    QORE_DBG_RECORD_CHANGE(QPRS_DEBUG_PROGRAMS, pgm->priv);
-                    qore_program_map.insert(qore_program_map_t::value_type(pgm, pgm->priv));
-                });
-            } catch (...) {
-                pgm->deref();
-                throw;
+            // a call that still runs in another thread when the object of the debugger is deleted attaches no Program
+            // any more: nothing would detach it
+            refused = object_deleted;
+            if (!refused) {
+                attachProgramUnlocked(pgm);
             }
+        }
+        if (refused) {
+            xsink->raiseException("OBJECT-ALREADY-DELETED", "cannot add a Program to a debugger whose object was "
+                "deleted");
+            return;
         }
         // the warning for the Program's AOT code compiled without debugging, in the thread that adds the Program,
         // without the locks, as it calls the debugger (qore#7789); the reference of the map keeps the Program
@@ -11425,17 +11426,45 @@ public:
         qore_counter_ops(debug_program_counter).waitForZero();
     }
 
+    //! Ends the debugger when its object is deleted, with or without the destructor of the class
+    /** detaches all Programs and waits for the callbacks in progress; no Program can be added afterwards
+    */
+    DLLLOCAL static void objectDeleted(QoreDebugProgram* dpgm, ExceptionSink* xsink) {
+        {
+            QoreAutoRWWriteLocker al(&dpgm->priv->tlock);
+            dpgm->priv->object_deleted = true;
+        }
+        dpgm->priv->waitForTerminationAndClear(xsink);
+    }
+
     DLLLOCAL int getInterruptedCount() {
         return debug_program_counter.getCount();
     }
 
 private:
+    //! attaches a Program that the map does not have; called with the write lock held
+    DLLLOCAL void attachProgramUnlocked(QoreProgram* pgm) {
+        pgm->ref();
+        try {
+            // fork() waits for the change (see qore_program_private_base::recordLock())
+            pgm->priv->attachDebug(this, [this, pgm] () {
+                QORE_DBG_RECORD_CHANGE(QPRS_DEBUG_PROGRAMS, pgm->priv);
+                qore_program_map.insert(qore_program_map_t::value_type(pgm, pgm->priv));
+            });
+        } catch (...) {
+            pgm->deref();
+            throw;
+        }
+    }
+
     // thread variable data lock, for accessing the program list variable
     mutable QoreRWLock tlock;
     QoreDebugProgram* dpgm;
     QoreObject* callback_obj = nullptr;
     qore_program_map_t qore_program_map;
     mutable QoreCounter debug_program_counter;  // number of thread calls from program instance.
+    //! set under the write lock when the object of the debugger is deleted (see objectDeleted())
+    bool object_deleted = false;
 };
 
 inline qore_debug_program_private* qore_program_private::getDebugProgram(AutoQoreCounterDec& ad,
