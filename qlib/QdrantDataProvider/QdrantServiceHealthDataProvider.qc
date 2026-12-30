@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore QdrantServiceHealthDataProvider class definition
 
-/** QdrantServiceHealthDataProvider.qc Copyright 2026 Qore Technologies, s.r.o.
+/* QdrantServiceHealthDataProvider.qc Copyright 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),

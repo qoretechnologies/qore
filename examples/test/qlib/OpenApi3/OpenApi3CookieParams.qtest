@@ -108,6 +108,17 @@ class OpenApi3CookieParamsTest inherits QUnit::Test {
         assertThrows("SCHEMA-VALIDATION-ERROR", "integer",
             \s.parseRequest(), ("GET", "/a", NOTHING, \hdr));
 
+        foreach string wire in ("9223372036854775808", "-9223372036854775809") {
+            hdr = {"cookie": "sid=" + wire};
+            assertThrows("SCHEMA-VALIDATION-ERROR", "64 bits",
+                \s.parseRequest(), ("GET", "/a", NOTHING, \hdr));
+            assertThrows("SCHEMA-VALIDATION-ERROR", "64 bits",
+                \s.processRequest(), ("GET", "/a", NOTHING, {"Cookie": "sid=" + wire}));
+        }
+
+        hdr = {"cookie": "sid=2026-03-04"};
+        assertThrows("SCHEMA-VALIDATION-ERROR", "integer", \s.parseRequest(), ("GET", "/a", NOTHING, \hdr));
+
         # Valid integer cookie value -> succeeds
         hdr = {"cookie": "sid=42"};
         hash<RestRequestServerInfo> req = s.parseRequest("GET", "/a", NOTHING, \hdr);

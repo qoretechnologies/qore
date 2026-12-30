@@ -1,0 +1,96 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - its checks run in child qore and qcc processes across every execution mode
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires ../../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../../ExecModeHarness.qm
+
+%exec-class GlobalAutoNarrowingTest
+
+#! Regression test for issue #10450: globals, thread_local, top-level locals, and closure/reference-bound locals
+class GlobalAutoNarrowingTest inherits QUnit::Test {
+    public {
+        const Expected = (
+            "ex1-fwd: ok",
+            "ex1-rev: ok",
+            "ex2-fwd: \"a1\"",
+            "ex2-rev: \"a1\"",
+            "ex3-fwd: 5 RUNTIME-TYPE-ERROR",
+            "ex3-rev: 5 RUNTIME-TYPE-ERROR",
+            "tl: \"a1\" 5 [1, 5]",
+            "glist: [1, 5]",
+            "glist-eq: True False",
+            "toplocal-methods: \"a1\" 5 [1, 5]",
+            "toplocal-call: 5",
+            "closure-mut: 5",
+            "closure-uncalled: 5",
+            "closure-after-reassign: 5",
+            "closure-auto: \"a1\"",
+            "bg-mut: 5",
+            "ref-hash: 5",
+            "ref-auto: \"a1\"",
+            "foreach-global: \"a1\"",
+            "auto-no-narrow: hash|hash<auto>|list<auto>",
+            "child-reparse: \"a1\"|5|\"a1\"|5|5",
+        );
+    }
+
+    private {
+        string qore_bin;
+        string libqore_dir;
+        string worker;
+    }
+
+    constructor() : QUnit::Test("GlobalAutoNarrowing", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        worker = get_script_dir() + DirSep + "global-auto-narrowing-worker.q";
+
+        addTestCase("each execution mode", \testExecModes());
+        addTestCase("compiled executable", \testCompiled());
+
+        set_return_value(main());
+    }
+
+    testExecModes() {
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            string cmd = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s %s --exec-mode=%s %s",
+                libqore_dir, libqore_dir, qore_bin, mode, worker);
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(cmd);
+            ExecModeHarness::check_loader_warnings(r);
+            ExecModeHarness::check_native(r);
+            assertEq(0, r.rc, sprintf("%s exit code (stderr: %s)", mode, r.stderr));
+            assertEq("", r.stderr, sprintf("%s stderr", mode));
+            checkOutput(mode, r.stdout);
+        }
+    }
+
+    testCompiled() {
+        TmpDir tmp("qore-global-auto-narrowing-");
+        string exe = tmp.path + DirSep + "global_auto_narrowing";
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        hash<ExecModeHarness::ModeRunResult> build_r = ExecModeHarness::run_command(
+            sprintf("QORE_LIBDIR=%s %s -o %s %s", libqore_dir, qcc_bin, exe, worker));
+        assertEq(0, build_r.rc, sprintf("qcc build failed: stdout=%s stderr=%s", build_r.stdout, build_r.stderr));
+        assertTrue(is_file(exe), "compiled executable exists");
+
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(
+            sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s %s", libqore_dir, libqore_dir, exe));
+        ExecModeHarness::check_loader_warnings(r);
+        assertEq(0, r.rc, sprintf("qcc executable exit code (stderr: %s)", r.stderr));
+        assertEq("", r.stderr, "qcc executable stderr");
+        checkOutput("qcc", r.stdout);
+    }
+
+    private checkOutput(string label, string out) {
+        list<string> lines = (select out.split("\n"), $1);
+        assertEq(Expected, lines, label + ": " + out);
+    }
+}

@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! @file AbstractOwnedObjects.qc base class of classes that keep what they make for the first request
 
-/** AbstractOwnedObjects.qc Copyright 2026 Qore Technologies, s.r.o.
+/* AbstractOwnedObjects.qc Copyright 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),

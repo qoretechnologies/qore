@@ -355,6 +355,7 @@ public class OrderedWatchDataProviderTest inherits QUnit::Test {
         addTestCase("an item that blocks the feed is reported and cleared", \blockedItemReportingTest());
         addTestCase("blocked-item handler validation and isolation", \blockedItemHandlerTest());
         addTestCase("timestamp cursor ordering and checkpoints", \timestampWatchTest());
+        addTestCase("timestamp default start second and fractional start_date", \timestampDefaultStartSecondTest());
         addTestCase("records that a timestamp feed lists twice", \timestampRepetitionTest());
         addTestCase("timestamp checkpoint validation", \timestampCheckpointValidationTest());
         addTestCase("a feed of which no record can be reported logs one error", \unusableRecordsTest());
@@ -763,6 +764,105 @@ public class OrderedWatchDataProviderTest inherits QUnit::Test {
             "only the record with a usable position was delivered");
         assertEq(("ok",), obs3.getIds());
         assertEq(6, unpositioned.infos.size(), "every skipped record was reported rather than dropped silently");
+    }
+
+    #! Without a start date, the cursor starts at the whole second; an explicit fractional start_date is kept
+    timestampDefaultStartSecondTest() {
+        TimeZone old = TimeZone::get();
+        on_exit TimeZone::set(old);
+        TimeZone::set(new TimeZone(7200));
+
+        # Default start: cut to whole second, stream identity stays NOTHING across polls
+        date before = now();
+        MockTimestampWatchProvider provider();
+        date after = now();
+        date start_pos = provider.getLastCheck();
+        assertEq(0, get_microseconds(start_pos), "default start has no fractional seconds");
+        assertTrue(start_pos >= before && start_pos <= after, "default start is within the current whole second");
+        assertEq(start_pos, provider.getScanDate(), "initial scan date matches default start");
+        assertEq({"start_date": NOTHING}, provider.getWatchStreamIdentity(), "default stream identity is NOTHING");
+
+        RecordingObserver obs();
+        provider.registerObserver(obs);
+        *hash<auto> saved;
+        provider.setCheckpointPersistence(NOTHING, sub (hash<auto> checkpoint) {
+            saved = checkpoint;
+        });
+
+        # Whole-second UTC timestamps as returned by services with second precision
+        string sec_before = gmtime(start_pos - 1s).format("YYYY-MM-DDTHH:mm:SS") + "Z";
+        string sec_start = gmtime(start_pos).format("YYYY-MM-DDTHH:mm:SS") + "Z";
+        string sec_after = gmtime(start_pos + 1s).format("YYYY-MM-DDTHH:mm:SS") + "Z";
+
+        # First cycle: record from the second before is skipped, record in the start second is delivered once
+        provider.records = (
+            {"id": "before", "created_at": sec_before},
+            {"id": "in-sec-1", "created_at": sec_start},
+        );
+        assertEq(1, provider.runCycle().dispatched, "record in the start second is delivered");
+        assertEq(("in-sec-1",), obs.getIds(), "only the start-second record is delivered");
+        assertEq(start_pos, provider.getLastCheck());
+        assertEq(("in-sec-1",), provider.getLastIds());
+        assertEq({"start_date": NOTHING}, provider.getWatchStreamIdentity(),
+            "stream identity does not change after polling");
+
+        # Second cycle: the delivered record is not delivered twice; another record in the start second is delivered
+        obs.events = ();
+        provider.records = (
+            {"id": "before", "created_at": sec_before},
+            {"id": "in-sec-1", "created_at": sec_start},
+            {"id": "in-sec-2", "created_at": sec_start},
+        );
+        assertEq(1, provider.runCycle().dispatched, "a second record in the start second is delivered once");
+        assertEq(("in-sec-2",), obs.getIds());
+        assertEq(0, provider.runCycle().dispatched, "nothing in the start second is delivered twice");
+
+        # Restart with saved checkpoint: neither start-second record is repeated, and a later record is delivered
+        MockTimestampWatchProvider restarted();
+        RecordingObserver obs2();
+        restarted.registerObserver(obs2);
+        restarted.setCheckpointPersistence(saved, sub (hash<auto> checkpoint) {});
+        assertEq(start_pos, restarted.getLastCheck(), "restored cursor keeps start second");
+        assertEq(("in-sec-1", "in-sec-2"), sort(restarted.getLastIds()));
+        restarted.records = (
+            {"id": "before", "created_at": sec_before},
+            {"id": "in-sec-1", "created_at": sec_start},
+            {"id": "in-sec-2", "created_at": sec_start},
+            {"id": "after", "created_at": sec_after},
+        );
+        assertEq(1, restarted.runCycle().dispatched, "only the newer record is delivered after restart");
+        assertEq(("after",), obs2.getIds());
+        assertEq(0, restarted.runCycle().dispatched, "nothing is delivered twice after restart");
+
+        # Explicit fractional start_date: precision is preserved in cursor, identity, and filtering
+        date frac = 2026-07-29T10:00:00.500000Z;
+        MockTimestampWatchProvider frac_prov(frac);
+        assertEq(frac, frac_prov.getLastCheck(), "fractional start_date keeps its microseconds");
+        assertEq({"start_date": frac}, frac_prov.getWatchStreamIdentity(),
+            "fractional start_date keeps its stream identity");
+        RecordingObserver frac_obs();
+        frac_prov.registerObserver(frac_obs);
+        *hash<auto> frac_saved;
+        frac_prov.setCheckpointPersistence(NOTHING, sub (hash<auto> checkpoint) {
+            frac_saved = checkpoint;
+        });
+        frac_prov.records = (
+            {"id": "whole-sec", "created_at": "2026-07-29T10:00:00Z"},
+            {"id": "just-before", "created_at": 2026-07-29T10:00:00.499999Z},
+            {"id": "exact", "created_at": 2026-07-29T10:00:00.500000Z},
+            {"id": "just-after", "created_at": 2026-07-29T10:00:00.500001Z},
+        );
+        assertEq(2, frac_prov.runCycle().dispatched, "records at or after fractional start_date are delivered");
+        assertEq(("exact", "just-after"), frac_obs.getIds());
+        assertEq(0, frac_prov.runCycle().dispatched, "fractional start_date delivers nothing twice");
+        assertEq(2026-07-29T10:00:00.500001Z, frac_saved.last_check);
+
+        MockTimestampWatchProvider frac_restarted(frac);
+        RecordingObserver frac_obs2();
+        frac_restarted.registerObserver(frac_obs2);
+        frac_restarted.setCheckpointPersistence(frac_saved, sub (hash<auto> checkpoint) {});
+        frac_restarted.records = frac_prov.records;
+        assertEq(0, frac_restarted.runCycle().dispatched, "fractional checkpoint delivers nothing twice on restart");
     }
 
     #! A record with the same ID and time as another one in the list is delivered once

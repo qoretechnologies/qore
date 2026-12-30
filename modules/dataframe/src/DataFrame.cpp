@@ -1867,7 +1867,7 @@ QoreDataFrame* QoreDataFrame::fromMatrix(const QoreListNode* matrix,
 QoreDataFrame* QoreDataFrame::selectRows(const std::vector<int64_t>& indices,
         ExceptionSink* xsink) const {
     // Caller must hold lock
-    auto* df = new QoreDataFrame();
+    std::unique_ptr<QoreDataFrame> df(new QoreDataFrame());
     int64_t count = (int64_t)indices.size();
     df->n_rows = count;
 
@@ -1875,7 +1875,6 @@ QoreDataFrame* QoreDataFrame::selectRows(const std::vector<int64_t>& indices,
     if (identity_selection) {
         for (int64_t i = 0; i < count; ++i) {
             if (i && !(i % 100) && qore_check_cancel(xsink, "checking DataFrame row selection")) {
-                delete df;
                 return nullptr;
             }
             if (indices[i] != i) {
@@ -1887,11 +1886,9 @@ QoreDataFrame* QoreDataFrame::selectRows(const std::vector<int64_t>& indices,
     if (!identity_selection) {
         int64_t contiguous_start = 0;
         if (getContiguousSelectionRange(indices, n_rows, contiguous_start, xsink)) {
-            delete df;
             return sliceRows(contiguous_start, count, xsink);
         }
         if (*xsink) {
-            delete df;
             return nullptr;
         }
     }
@@ -1899,7 +1896,6 @@ QoreDataFrame* QoreDataFrame::selectRows(const std::vector<int64_t>& indices,
     for (const auto& src_col : columns) {
         if (df->columns.size() && !(df->columns.size() % 100)
                 && qore_check_cancel(xsink, "selecting DataFrame rows")) {
-            delete df;
             return nullptr;
         }
 
@@ -1907,63 +1903,78 @@ QoreDataFrame* QoreDataFrame::selectRows(const std::vector<int64_t>& indices,
         if (identity_selection) {
             new_data = src_col.data;
         } else if (src_col.data->hasDenseBuffer()) {
-            // the buffer of the selected rows has the decimal precision and scale of the source buffer, so that
-            // each decimal value of the source can be stored in it
-            ReferenceHolder<QoreBufferNode> buffer(new QoreBufferNode(src_col.data->dense_buffer_type,
-                src_col.data->dense_buffer->hasNullableElements(), static_cast<size_t>(count),
-                src_col.data->dense_buffer->getDecimalPrecision(), src_col.data->dense_buffer->getDecimalScale()),
-                xsink);
             const QoreBufferNode* src_buffer = src_col.data->dense_buffer;
             QoreBufferElementType element_type = src_col.data->dense_buffer_type;
-            // a fixed-width element is copied as it is stored, not as a Qore value, which a buffer cannot always
-            // store again: a buffer<float32> does not accept a NaN or infinite value; a bool buffer is bit-packed,
-            // and a string buffer does not store its elements in place
-            size_t width = element_type == QoreBufferElementType::Bool || element_type == QoreBufferElementType::String
-                ? 0 : qore_buffer_element_storage_size(element_type);
-            const uint8_t* src_data = width ? static_cast<const uint8_t*>(src_buffer->getRawData()) : nullptr;
-            uint8_t* dst_data = src_data && count ? static_cast<uint8_t*>(buffer->getRawData()) : nullptr;
-            if (dst_data) {
+            ReferenceHolder<QoreBufferNode> buffer(xsink);
+            if (element_type == QoreBufferElementType::String) {
+                // build the string buffer once from all selected values instead of rebuilding storage per row
+                ReferenceHolder<QoreListNode> values(new QoreListNode(src_buffer->getElementTypeInfo()), xsink);
                 for (int64_t i = 0; i < count; ++i) {
                     if (i && !(i % 100) && qore_check_cancel(xsink, "selecting dense DataFrame rows")) {
-                        delete df;
                         return nullptr;
                     }
-                    memcpy(dst_data + static_cast<size_t>(i) * width,
-                        src_data + static_cast<size_t>(indices[i]) * width, width);
+                    QoreValue entry = src_buffer->getReferencedEntry(static_cast<size_t>(indices[i]), xsink);
+                    if (*xsink) {
+                        entry.discard(xsink);
+                        return nullptr;
+                    }
+                    values->push(entry, xsink);
+                    if (*xsink) {
+                        return nullptr;
+                    }
                 }
-                // the null elements are set after the values are copied
-                const uint8_t* src_validity = src_buffer->getRawValidityData();
-                size_t validity_offset = src_buffer->getRawValidityBitOffset();
-                for (int64_t i = 0; src_validity && i < count; ++i) {
-                    if (i && !(i % 100) && qore_check_cancel(xsink, "selecting dense DataFrame rows")) {
-                        delete df;
-                        return nullptr;
-                    }
-                    size_t bit = validity_offset + static_cast<size_t>(indices[i]);
-                    if (!(src_validity[bit / 8] & (uint8_t(1) << (bit % 8)))
-                            && buffer->setEntry(static_cast<size_t>(i), QoreValue(), xsink)) {
-                        delete df;
-                        return nullptr;
-                    }
+                buffer = new QoreBufferNode(element_type, src_buffer->hasNullableElements(), *values, xsink);
+                if (*xsink) {
+                    return nullptr;
                 }
             } else {
-                for (int64_t i = 0; i < count; ++i) {
-                    if (i && !(i % 100) && qore_check_cancel(xsink, "selecting dense DataFrame rows")) {
-                        delete df;
-                        return nullptr;
+                // the buffer of the selected rows has the decimal precision and scale of the source buffer, so that
+                // each decimal value of the source can be stored in it
+                buffer = new QoreBufferNode(element_type, src_buffer->hasNullableElements(), static_cast<size_t>(count),
+                    src_buffer->getDecimalPrecision(), src_buffer->getDecimalScale());
+                // a fixed-width element is copied as it is stored, not as a Qore value, which a buffer cannot always
+                // store again: a buffer<float32> does not accept a NaN or infinite value; a bool buffer is bit-packed
+                size_t width = element_type == QoreBufferElementType::Bool
+                    ? 0 : qore_buffer_element_storage_size(element_type);
+                const uint8_t* src_data = width ? static_cast<const uint8_t*>(src_buffer->getRawData()) : nullptr;
+                uint8_t* dst_data = src_data && count ? static_cast<uint8_t*>(buffer->getRawData()) : nullptr;
+                if (dst_data) {
+                    for (int64_t i = 0; i < count; ++i) {
+                        if (i && !(i % 100) && qore_check_cancel(xsink, "selecting dense DataFrame rows")) {
+                            return nullptr;
+                        }
+                        memcpy(dst_data + static_cast<size_t>(i) * width,
+                            src_data + static_cast<size_t>(indices[i]) * width, width);
                     }
-                    ValueHolder value(src_buffer->getReferencedEntry(static_cast<size_t>(indices[i]), xsink),
-                        xsink);
-                    if (buffer->setEntry(static_cast<size_t>(i), *value, xsink)) {
-                        delete df;
-                        return nullptr;
+                    // the null elements are set after the values are copied
+                    const uint8_t* src_validity = src_buffer->getRawValidityData();
+                    size_t validity_offset = src_buffer->getRawValidityBitOffset();
+                    for (int64_t i = 0; src_validity && i < count; ++i) {
+                        if (i && !(i % 100) && qore_check_cancel(xsink, "selecting dense DataFrame rows")) {
+                            return nullptr;
+                        }
+                        size_t bit = validity_offset + static_cast<size_t>(indices[i]);
+                        if (!(src_validity[bit / 8] & (uint8_t(1) << (bit % 8)))
+                                && buffer->setEntry(static_cast<size_t>(i), QoreValue(), xsink)) {
+                            return nullptr;
+                        }
+                    }
+                } else {
+                    for (int64_t i = 0; i < count; ++i) {
+                        if (i && !(i % 100) && qore_check_cancel(xsink, "selecting dense DataFrame rows")) {
+                            return nullptr;
+                        }
+                        ValueHolder value(src_buffer->getReferencedEntry(static_cast<size_t>(indices[i]), xsink),
+                            xsink);
+                        if (*xsink || buffer->setEntry(static_cast<size_t>(i), *value, xsink)) {
+                            return nullptr;
+                        }
                     }
                 }
             }
 
             new_data = buildColumnDataFromDenseRows(*src_col.data, *buffer, xsink);
             if (*xsink) {
-                delete df;
                 return nullptr;
             }
         } else {
@@ -1977,7 +1988,6 @@ QoreDataFrame* QoreDataFrame::selectRows(const std::vector<int64_t>& indices,
                     new_data->float_data.resize(count);
                     for (int64_t i = 0; i < count; ++i) {
                         if (i && !(i % 100) && qore_check_cancel(xsink, "selecting float DataFrame rows")) {
-                            delete df;
                             return nullptr;
                         }
                         new_data->null_mask[i] = src_col.data->null_mask[indices[i]];
@@ -1989,7 +1999,6 @@ QoreDataFrame* QoreDataFrame::selectRows(const std::vector<int64_t>& indices,
                     new_data->int_data.resize(count);
                     for (int64_t i = 0; i < count; ++i) {
                         if (i && !(i % 100) && qore_check_cancel(xsink, "selecting int DataFrame rows")) {
-                            delete df;
                             return nullptr;
                         }
                         new_data->null_mask[i] = src_col.data->null_mask[indices[i]];
@@ -2001,7 +2010,6 @@ QoreDataFrame* QoreDataFrame::selectRows(const std::vector<int64_t>& indices,
                     new_data->str_data.resize(count);
                     for (int64_t i = 0; i < count; ++i) {
                         if (i && !(i % 100) && qore_check_cancel(xsink, "selecting string DataFrame rows")) {
-                            delete df;
                             return nullptr;
                         }
                         new_data->null_mask[i] = src_col.data->null_mask[indices[i]];
@@ -2013,7 +2021,6 @@ QoreDataFrame* QoreDataFrame::selectRows(const std::vector<int64_t>& indices,
                     new_data->bool_data.resize(count);
                     for (int64_t i = 0; i < count; ++i) {
                         if (i && !(i % 100) && qore_check_cancel(xsink, "selecting bool DataFrame rows")) {
-                            delete df;
                             return nullptr;
                         }
                         new_data->null_mask[i] = src_col.data->null_mask[indices[i]];
@@ -2025,7 +2032,6 @@ QoreDataFrame* QoreDataFrame::selectRows(const std::vector<int64_t>& indices,
                     new_data->date_data.resize(count);
                     for (int64_t i = 0; i < count; ++i) {
                         if (i && !(i % 100) && qore_check_cancel(xsink, "selecting date DataFrame rows")) {
-                            delete df;
                             return nullptr;
                         }
                         new_data->null_mask[i] = src_col.data->null_mask[indices[i]];
@@ -2037,7 +2043,6 @@ QoreDataFrame* QoreDataFrame::selectRows(const std::vector<int64_t>& indices,
                     new_data->auto_data.resize(count);
                     for (int64_t i = 0; i < count; ++i) {
                         if (i && !(i % 100) && qore_check_cancel(xsink, "selecting auto DataFrame rows")) {
-                            delete df;
                             return nullptr;
                         }
                         int64_t src_index = indices[i];
@@ -2063,7 +2068,7 @@ QoreDataFrame* QoreDataFrame::selectRows(const std::vector<int64_t>& indices,
         df->columns.push_back(std::move(col));
     }
 
-    return df;
+    return df.release();
 }
 
 QoreDataFrame* QoreDataFrame::select(const QoreListNode* col_list,
@@ -2772,15 +2777,16 @@ QoreDataFrame* QoreDataFrame::sortBy(const QoreListNode* col_list,
 }
 
 //! Copies the rows of a dense buffer to a dense buffer of the same element type, from the given row of the target
-/** A fixed-width element is copied as it is stored (see selectRows()); a bool or string element is copied as a
-    value.
+/** A fixed-width element is copied as it is stored (see selectRows()); a bool element is copied as a value.
+    String buffers are built once in concat() rather than updated per row.
 
     @return 0 for success, -1 if an exception was raised
 */
 static int copyDenseBufferRows(const QoreBufferNode& src, QoreBufferNode& dst, size_t offset, ExceptionSink* xsink) {
     size_t n = src.size();
     QoreBufferElementType element_type = src.getElementType();
-    size_t width = element_type == QoreBufferElementType::Bool || element_type == QoreBufferElementType::String
+    assert(element_type != QoreBufferElementType::String);
+    size_t width = element_type == QoreBufferElementType::Bool
         ? 0 : qore_buffer_element_storage_size(element_type);
     const uint8_t* src_data = width ? static_cast<const uint8_t*>(src.getRawData()) : nullptr;
     uint8_t* dst_data = src_data && n ? static_cast<uint8_t*>(dst.getRawData()) : nullptr;
@@ -3057,24 +3063,68 @@ QoreDataFrame* QoreDataFrame::concat(const QoreListNode* dataframes, int axis,
             col.name = first_columns[c].name;
             if (dense[c]) {
                 const ColumnData& first = *first_columns[c].data;
-                ReferenceHolder<QoreBufferNode> buffer(new QoreBufferNode(first.dense_buffer_type, true,
-                    static_cast<size_t>(total_rows), first.dense_buffer->getDecimalPrecision(),
-                    first.dense_buffer->getDecimalScale()), xsink);
-                size_t offset = 0;
-                for (size_t d = 0; d < snapshots.size(); ++d) {
-                    auto it = snapshots[d].col_index.find(col.name);
-                    if (it == snapshots[d].col_index.end()) {
-                        // a DataFrame without the column gives null values
-                        for (int64_t r = 0; r < snapshots[d].n_rows; ++r) {
-                            if (buffer->setEntry(offset + static_cast<size_t>(r), QoreValue(), xsink)) {
-                                return nullptr;
+                ReferenceHolder<QoreBufferNode> buffer(xsink);
+                if (first.dense_buffer_type == QoreBufferElementType::String) {
+                    // build the concatenated string buffer once from all rows instead of rebuilding storage per row
+                    ReferenceHolder<QoreListNode> values(new QoreListNode(stringOrNothingTypeInfo), xsink);
+                    size_t row_idx = 0;
+                    for (size_t d = 0; d < snapshots.size(); ++d) {
+                        auto it = snapshots[d].col_index.find(col.name);
+                        if (it == snapshots[d].col_index.end()) {
+                            // a DataFrame without the column gives null values
+                            for (int64_t r = 0; r < snapshots[d].n_rows; ++r, ++row_idx) {
+                                if (row_idx && !(row_idx % 100)
+                                        && qore_check_cancel(xsink, "concatenating dense DataFrame rows")) {
+                                    return nullptr;
+                                }
+                                values->push(QoreValue(), xsink);
+                                if (*xsink) {
+                                    return nullptr;
+                                }
+                            }
+                        } else {
+                            const QoreBufferNode& src = *snapshots[d].columns[it->second].data->dense_buffer;
+                            size_t n = src.size();
+                            for (size_t r = 0; r < n; ++r, ++row_idx) {
+                                if (row_idx && !(row_idx % 100)
+                                        && qore_check_cancel(xsink, "concatenating dense DataFrame rows")) {
+                                    return nullptr;
+                                }
+                                QoreValue entry = src.getReferencedEntry(r, xsink);
+                                if (*xsink) {
+                                    entry.discard(xsink);
+                                    return nullptr;
+                                }
+                                values->push(entry, xsink);
+                                if (*xsink) {
+                                    return nullptr;
+                                }
                             }
                         }
-                    } else if (copyDenseBufferRows(*snapshots[d].columns[it->second].data->dense_buffer, **buffer,
-                            offset, xsink)) {
+                    }
+                    buffer = new QoreBufferNode(QoreBufferElementType::String, true, *values, xsink);
+                    if (*xsink) {
                         return nullptr;
                     }
-                    offset += static_cast<size_t>(snapshots[d].n_rows);
+                } else {
+                    buffer = new QoreBufferNode(first.dense_buffer_type, true, static_cast<size_t>(total_rows),
+                        first.dense_buffer->getDecimalPrecision(), first.dense_buffer->getDecimalScale());
+                    size_t offset = 0;
+                    for (size_t d = 0; d < snapshots.size(); ++d) {
+                        auto it = snapshots[d].col_index.find(col.name);
+                        if (it == snapshots[d].col_index.end()) {
+                            // a DataFrame without the column gives null values
+                            for (int64_t r = 0; r < snapshots[d].n_rows; ++r) {
+                                if (buffer->setEntry(offset + static_cast<size_t>(r), QoreValue(), xsink)) {
+                                    return nullptr;
+                                }
+                            }
+                        } else if (copyDenseBufferRows(*snapshots[d].columns[it->second].data->dense_buffer, **buffer,
+                                offset, xsink)) {
+                            return nullptr;
+                        }
+                        offset += static_cast<size_t>(snapshots[d].n_rows);
+                    }
                 }
                 col.data = buildColumnDataFromDenseRows(first, *buffer, xsink);
                 if (*xsink) {

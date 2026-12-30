@@ -189,7 +189,9 @@ class EarlyServer {
             while (True) {
                 *string part;
                 try {
-                    part = s.recv(1, 20s);
+                    # all data that have arrived: if the server is late, the client has sent hundreds of kilobytes
+                    # before it gets the answer; reading them in single bytes takes many seconds
+                    part = s.recv(0, 20s);
                 } catch (hash<ExceptionInfo> ex) {
                     # the client has closed the connection
                 }
@@ -198,10 +200,11 @@ class EarlyServer {
                     break;
                 }
                 last += part;
+                bool first_message = last =~ /n": 1/;
                 if (last.size() > 7) {
                     last = last.substr(-7);
                 }
-                if (!answered && last =~ /n": 1/) {
+                if (!answered && first_message) {
                     first.push(True);
                     if (go) {
                         go.get(20s);

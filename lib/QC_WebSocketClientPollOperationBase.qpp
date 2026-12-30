@@ -968,31 +968,29 @@ void WebSocketClientPollOperationPriv::drainSendQueue(ExceptionSink* xsink) {
     // (RFC 6455 section 5.5.1): a data frame queued by another thread after the close frame was queued is dropped
     while (!send_queue->empty()) {
         bool timed_out = false;
-        QoreValue val = send_queue->shift(xsink, -1, &timed_out);
+        ValueHolder val_holder(send_queue->shift(xsink, -1, &timed_out), xsink);
         if (*xsink) {
             return;
         }
-        if (timed_out || val.isNothing()) {
+        if (timed_out || val_holder->isNothing()) {
             break;
         }
-        if (val.getType() == NT_HASH) {
+        if (val_holder->getType() == NT_HASH) {
             // a close request from requestClose(): its close frame follows the frames queued before it
-            applyCloseRequest(val.get<const QoreHashNode>(), xsink);
-            val.discard(xsink);
+            applyCloseRequest(val_holder->get<const QoreHashNode>(), xsink);
             if (*xsink) {
                 return;
             }
             continue;
         }
-        if (val.getType() == NT_BINARY) {
-            const BinaryNode* bin = val.get<const BinaryNode>();
+        if (val_holder->getType() == NT_BINARY) {
+            const BinaryNode* bin = val_holder->get<const BinaryNode>();
             if (bin && bin->size() > 0) {
                 // each entry is one encoded frame; the opcode is in the low bits of its first byte
                 uint8_t opcode = static_cast<const uint8_t*>(bin->getPtr())[0] & 0x0f;
                 if (opcode == WSOP_CLOSE) {
                     close_frame_queued = true;
                 } else if (close_frame_queued && opcode < WSOP_CLOSE) {
-                    val.discard(xsink);
                     continue;
                 }
                 if (!pending_send) {
@@ -1001,7 +999,6 @@ void WebSocketClientPollOperationPriv::drainSendQueue(ExceptionSink* xsink) {
                 pending_send->append(bin->getPtr(), bin->size());
             }
         }
-        val.discard(xsink);
     }
 }
 

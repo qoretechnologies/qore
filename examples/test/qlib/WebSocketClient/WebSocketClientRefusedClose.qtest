@@ -231,6 +231,12 @@ class WebSocketClientRefusedCloseTest inherits QUnit::Test {
                 object p = new WebSocketClientDataProvider({'wsclient': c});
                 delete p;
             }
+            object sub make_ws_provider(object c) {
+                return new WebSocketClientDataProvider({'wsclient': c});
+            }
+            sub drop(object q) {
+                q.get();
+            }
             sub gateway_provider(object c) {
                 object p = new DiscordGatewayDataProvider(c);
                 delete p;
@@ -243,7 +249,28 @@ class WebSocketClientRefusedCloseTest inherits QUnit::Test {
         assertTrue(ws.isOpen());
         assertThrows("PERMISSION-DENIED", sub () { borrower.callFunction("do_disconnect", ws); });
         assertTrue(ws.isOpen());
+
+        # the owner's code deletes a provider that the borrower made; each provider connects the client
         ws.disconnect();
+        {
+            object prov = borrower.callFunction("make_ws_provider", ws);
+            assertTrue(ws.isOpen());
+            delete prov;
+        }
+        assertTrue(ws.isOpen(), "the client is not the provider's");
+
+        # the end of a copy leaves the client of the original alone, and the owner's provider disconnects the client,
+        # also if the borrower drops the last reference to it
+        {
+            WebSocketClientDataProvider own({"wsclient": ws});
+            {
+                object c = own.copy();
+            }
+            assertTrue(ws.isOpen(), "after a copy");
+            Queue q();
+            q.push(remove own);
+            borrower.callFunction("drop", q);
+        }
         assertFalse(ws.isOpen());
 
         TestGatewayClient gateway(url);

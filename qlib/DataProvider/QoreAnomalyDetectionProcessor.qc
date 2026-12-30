@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore QoreAnomalyDetectionProcessor class definition
 
-/** QoreAnomalyDetectionProcessor.qc Copyright 2026 Qore Technologies, s.r.o.
+/* QoreAnomalyDetectionProcessor.qc Copyright 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -98,9 +98,9 @@ public class QoreAnomalyDetectionProcessor inherits AbstractAnalyticsProcessor {
         return ANALYTICS_MODE_RECORD;
     }
 
-    #! Computes summary statistics during flush
+    #! Computes summary statistics for a supplied window
     hash<auto> analyzeWindow(string field, list<float> values, int total_count) {
-        # During flush, compute final z-score for the last value in the buffer
+        # Compute the z-score for the last value in the window
         int n = values.lsize();
         float sum = 0.0;
         foreach float v in (values) {

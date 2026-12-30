@@ -601,7 +601,9 @@ module.exports = grammar({
       optional('const'),
       optional(field('type', $.type)),
       field('name', $._declared_name),
-      optional(seq('=', field('default', $._expression))),
+      // as conditional_declaration: "int a = 1" must not count for more in the constructor arguments of a member than
+      // in the parameters of a method, as in abstract int f(int a = 1, hash<auto> b); (qore#10448)
+      optional(prec.dynamic(1, seq('=', field('default', $._expression)))),
     ),
 
     // ==================== Constants and Variables ====================

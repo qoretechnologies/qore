@@ -14,6 +14,9 @@
 %requires DataProvider
 %requires JsonRpcHandler
 %requires HttpClientIo
+%requires AsyncSocketIo
+%requires HttpClientStreamingIo
+%requires reflection
 %requires McpServerHandler
 %requires McpClient
 %requires ../../TestConnectionCount.qm
@@ -178,6 +181,10 @@ public class McpClientLoopbackTest inherits QUnit::Test {
         addTestCase("MRTR client test", \mrtrClientTest());
         addTestCase("tasks client test", \tasksClientTest());
         addTestCase("subscription client test", \subscriptionClientTest());
+        addTestCase("notifications for the owner of a lent client test", \lentListenerTest(), "listen");
+        addTestCase("notifications for the owner of a lent client test, handshake-based server", \lentListenerTest(),
+            "legacy");
+        addTestCase("a request of the server for the owner of a lent client test", \lentServerRequestTest());
         addTestCase("result cache test", \resultCacheTest());
         addTestCase("invalid tool annotation test", \invalidToolAnnotationTest());
         addTestCase("MCP Apps client test", \uiClientTest());
@@ -760,6 +767,74 @@ public class McpClientLoopbackTest inherits QUnit::Test {
         c.stopSseListener();
         assertNothing(c.getAcknowledgedFilter(),
             "the acknowledged filter is cleared when the stream stops");
+    }
+
+    # the notifications go on for the owner of the client when the code that started the listener is stopped
+    lentListenerTest(string server) {
+        bool legacy = server == "legacy";
+        LoopbackHandler handler = legacy ? legacy_handler : dual_handler;
+        McpClient::McpClient c = getClient(legacy ? legacy_url : dual_url);
+        on_exit c.close();
+        Queue connected();
+        Queue changed();
+        c.setCallback("onConnected", sub () { connected.push(True); });
+        c.setCallback("onToolsChanged", sub () {
+            changed.push({
+                "sandboxed": SandboxManager::isSandboxed(),
+                "limited": exists get_call_context().timeLimitRemainingUs(),
+            });
+        });
+        SandboxManager sandbox();
+        sandbox.setNetworkDefaultPolicy(True);
+        sandbox.setWallTimeLimit(20000);
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(sandbox);
+        p.parse("sub start(object o) { o.startSseListener(); }", "borrower");
+        p.callFunction("start", c);
+        assertTrue(c.isSseListenerRunning());
+        assertTrue(connected.get(10s), "the server has the stream");
+        handler.notifyToolsListChanged();
+        assertEq({"sandboxed": False, "limited": False}, changed.get(10s), "while the borrower can run");
+        sandbox.requestInterrupt();
+        handler.notifyToolsListChanged();
+        assertEq({"sandboxed": False, "limited": False}, changed.get(10s), "after the borrower was stopped");
+        # the callbacks run on threads of the application of the client, and on those of no other one
+        assertEq(getPoolId(c, "McpClient"), getPoolId(getMember(c, "McpClient", "listener_obs"), "SseObservable"));
+    }
+
+    # the client answers a request that the server sends on the stream, also when the borrower that started it was
+    # stopped
+    lentServerRequestTest() {
+        McpClient::McpClient c = getClient(legacy_url, {
+            "client_capabilities": {"elicitation": {}},
+        });
+        on_exit c.close();
+        Queue connected();
+        list<bool> sandboxed = ();
+        c.setCallback("onConnected", sub () { connected.push(True); });
+        c.setCallback("onElicitation", auto sub (hash<auto> params) {
+            sandboxed += SandboxManager::isSandboxed();
+            return {"action": "accept", "content": {}};
+        });
+        SandboxManager sandbox();
+        sandbox.setNetworkDefaultPolicy(True);
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(sandbox);
+        p.parse("sub start(object o) { o.startSseListener(); }", "borrower");
+        p.callFunction("start", c);
+        assertTrue(connected.get(10s), "the server has the stream");
+        sandbox.requestInterrupt();
+        assertEq("accept:v9", c.callTool("confirm", {"build": "v9"}).content[0].text);
+        assertEq((False,), sandboxed);
+    }
+
+    private static auto getMember(object obj, string cls, string name) {
+        return cast<Reflection::NormalMember>(Reflection::Class::forName(cls).getMember(name)).getValue(obj);
+    }
+
+    #! Returns the identity of the thread pool that an object has its deliveries run on
+    private static string getPoolId(object obj, string cls) {
+        return get_object_unique_hash(getMember(getMember(obj, cls, "app_delivery"), "ApplicationDelivery", "pool"));
     }
 
     resultCacheTest() {

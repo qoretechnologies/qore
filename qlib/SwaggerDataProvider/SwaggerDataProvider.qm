@@ -41,7 +41,7 @@
 module SwaggerDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.14";
+    version = "1.16";
     desc = "user module providing a data provider API for Swagger schemas";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -78,8 +78,12 @@ module SwaggerDataProvider {
 
     @section swaggerdataprovider_relnotes Release Notes
 
-    @subsection swaggerdataprovider_v1_15 SwaggerDataProvider v1.15
+    @subsection swaggerdataprovider_v1_16 SwaggerDataProvider v1.16
     - accept native booleans and lists of booleans for the corresponding request headers (issue #10355).
+
+    @subsection swaggerdataprovider_v1_15 SwaggerDataProvider v1.15
+    - arrays in the \c path field of a request are joined with the separator of their \c collectionFormat
+      (<a href="https://github.com/qoretechnologies/qore/issues/10355">issue 10355</a>)
 
     @subsection swaggerdataprovider_v1_14 SwaggerDataProvider v1.14
     - code with an @ref sandbox_isolation_domains "isolation domain" that may use uncontrolled APIs can use the

@@ -14,7 +14,9 @@
 %requires RestSchemaDataProvider
 %requires Swagger
 %requires SwaggerDataProvider
+%requires FsUtil
 %requires json
+%requires ../../TestInterpreter.qm
 
 %exec-class TenantSharedSchemaTypesTest
 
@@ -51,6 +53,10 @@ class WrapperSchema inherits OpenApi3Schema {
     public {
         #! the number of calls
         static int calls = 0;
+        #! called in each call
+        static *code hook;
+        #! the override runs the method of its base class in a type build that it starts itself: always or if needed
+        static *string build;
     }
 
     constructor(string doc) : OpenApi3Schema(doc, parse_json(doc)) {
@@ -61,8 +67,70 @@ class WrapperSchema inherits OpenApi3Schema {
         if (++calls > 1000) {
             throw "TEST-ENDLESS-ERROR";
         }
+        if (hook) {
+            hook();
+        }
+        if (build == "always" || (build == "if needed" && needsTypeBuild())) {
+            return runTypeBuild(AbstractDataProviderType sub () {
+                return OpenApi3Schema::getType(path, typestr, format, arrayItems, required, strict);
+            });
+        }
         return OpenApi3Schema::getType(path, typestr, format, arrayItems, required, strict);
     }
+}
+
+#! The same for Swagger: the override runs the method of its base class in a type build that it starts itself
+class WrapperSwagger inherits SwaggerSchema {
+    public {
+        #! the number of calls
+        static int calls = 0;
+    }
+
+    constructor(string doc) : SwaggerSchema(doc, parse_json(doc)) {
+    }
+
+    AbstractDataProviderType getType(string path, string typestr, *string format, *SchemaObject arrayItems,
+            bool required = True) {
+        if (++calls > 1000) {
+            throw "TEST-ENDLESS-ERROR";
+        }
+        return runTypeBuild(AbstractDataProviderType sub () {
+            return SwaggerSchema::getType(path, typestr, format, arrayItems, required);
+        });
+    }
+}
+
+#! A type that gives its fields to a second type as well when its build ends
+class SyncType inherits HashDataType {
+    public {
+        *HashDataType second;
+        #! add a field to this type before the fields are given to the type that follows
+        bool late = False;
+        #! a copy of this type that is made then
+        *HashDataType copied;
+    }
+
+    constructor(string name) : HashDataType(name, {}) {
+    }
+
+    private syncBuiltFieldsTo(HashDataType target) {
+        if (late) {
+            addField(new QoreDataField("late", "late", StringType));
+            copied = self.copy();
+        }
+        HashDataType::syncBuiltFieldsTo(target);
+        if (second) {
+            HashDataType::syncBuiltFieldsTo(second);
+        }
+    }
+}
+
+sub write_member(object obj, string cls, string name, auto value) {
+    cast<Reflection::NormalMember>(Reflection::Class::forName(cls).getMember(name)).setValue(obj, value);
+}
+
+sub change_type(AbstractDataProviderType type) {
+    cast<HashDataType>(type).addField(new QoreDataField("evil", "evil", StringType));
 }
 
 #! A tenant with an isolation domain whose sandbox allows everything can use the types of a published schema
@@ -98,6 +166,10 @@ object sub own_schema(string src) {
 
 sub write_member(object obj, string cls, string name, auto value) {
     cast<Reflection::NormalMember>(Reflection::Class::forName(cls).getMember(name)).setValue(obj, value);
+}
+
+sub call_method(object obj, string cls, string name, auto arg) {
+    Reflection::Class::forName(cls).getNormalMethod(name).callArgs(obj, (arg,));
 }
 
 sub change(object type) {
@@ -139,10 +211,15 @@ object sub own_type() {
         addTestCase("a type under construction", \constructionTest());
         addTestCase("a type without its fields", \unfinishedTest());
         addTestCase("a build of another schema in the build", \nestedTest());
+        addTestCase("builds that a callback starts in the build", \callbackBuildTest());
+        addTestCase("a type that follows another type being built", \followerTest());
+        addTestCase("the fields that a type gives to those that follow it", \syncTest());
         addTestCase("a schema of the tenant in the build", \ownSchemaTest());
         addTestCase("a type of an earlier build", \earlierBuildTest());
         addTestCase("a schema class of another module", \subclassTest());
         addTestCase("a build that fails", \failedBuildTest());
+        addTestCase("an override that fails", \failedOverrideTest());
+        addTestCase("a build that cannot run in its scope", \noScopeTest());
         addTestCase("the end of a build", \closedScopeTest());
         addTestCase("a closure that is called after the build", \lateClosureTest());
         addTestCase("another thread", \threadTest());
@@ -487,6 +564,189 @@ object sub own_type() {
         }
     }
 
+    #! A callback in the build starts builds itself, also of another schema, and asks for types in them
+    callbackBuildTest() {
+        foreach string kind in (Kinds) {
+            foreach string name in (Names) {
+                string label = kind + ", " + name;
+                AbstractRestSchemaValidator doc = published(kind);
+                AbstractRestSchemaValidator other = published(kind);
+                Program p = tenant();
+                hash<auto> host = info(published(kind).getTypeForReference(name));
+                *AbstractDataProviderType inner;
+                AbstractDataProviderType t = p.callFunction("call_fn", AbstractDataProviderType sub () {
+                    return doc.runTypeBuild(AbstractDataProviderType sub () {
+                        return doc.runTypeBuild(AbstractDataProviderType sub () {
+                            return doc.runTypeBuild(AbstractDataProviderType sub () {
+                                inner = other.runTypeBuild(AbstractDataProviderType sub () {
+                                    return other.runTypeBuild(AbstractDataProviderType sub () {
+                                        return other.getTypeForReference(name);
+                                    });
+                                });
+                                # a question alone changes nothing
+                                doc.needsTypeBuild();
+                                other.needsTypeBuild();
+                                return doc.getTypeForReference(name);
+                            });
+                        });
+                    });
+                });
+                assertEq(host, info(t), label);
+                assertEq(host, info(inner), label + ": another schema");
+                assertTrue(p.callFunction("schema_type", doc, name) === t, label + ": the type is kept");
+                assertThrows("SANDBOX-REGISTRATION-ERROR", sub () { p.callFunction("call_fn", sub () {
+                    t.setDynamicTag();
+                }); }, NOTHING, label + ": the tenant");
+            }
+        }
+    }
+
+    #! The type of a base schema whose discriminator names one schema gets the fields of the type of that schema
+    /** The schema named has a property with the base schema, so its type is not complete when the type of the base
+        schema is made
+    */
+    followerTest() {
+        foreach string name in ("Ext", "Base", "List") {
+            foreach string how in ("own code", "callback", "in a build") {
+                string label = name + ", " + how;
+                # a document for each, as the types of a document depend on the order in which they are built
+                OpenApi3Schema host_doc = publishedFollower();
+                OpenApi3Schema doc = publishedFollower();
+                Program p = tenant();
+                code get = AbstractDataProviderType sub () { return doc.getTypeForReference(name); };
+                AbstractDataProviderType t;
+                switch (how) {
+                    case "own code":
+                        t = p.callFunction("schema_type", doc, name);
+                        break;
+                    case "callback":
+                        t = p.callFunction("call_fn", get);
+                        break;
+                    default:
+                        t = p.callFunction("call_fn", AbstractDataProviderType sub () {
+                            return doc.runTypeBuild(get);
+                        });
+                        break;
+                }
+                AbstractDataProviderType host = host_doc.getTypeForReference(name);
+                assertEq(info(host), info(t), label);
+                AbstractDataProviderType r = p.callFunction("response_type", doc, name);
+                assertEq(info(host_doc.getResponseDataType(host)), info(r), label + ": response");
+                if (name == "List") {
+                    continue;
+                }
+                assertThrows("SANDBOX-REGISTRATION-ERROR", sub () { p.callFunction("change", t); }, NOTHING,
+                    label + ": the tenant");
+                assertThrows("SANDBOX-REGISTRATION-ERROR", sub () { change_type(t); }, NOTHING, label + ": the host");
+            }
+        }
+
+        OpenApi3Schema doc = publishedFollower();
+        Program p = tenant();
+        AbstractDataProviderType ext = p.callFunction("schema_type", doc, "Ext");
+        AbstractDataProviderType base = member(ext, "e");
+        assertEq(("e", "id", "t"), sort(keys base.getFields()), "the fields of the type that follows");
+        assertThrows("SANDBOX-REGISTRATION-ERROR", sub () { p.callFunction("change", base); }, NOTHING,
+            "the type that follows");
+        # the read-only property, which only the types of responses have
+        assertFalse(exists (ext.getFields().ro), "request");
+        AbstractDataProviderType rbase = member(p.callFunction("response_type", doc, "Ext"), "e");
+        assertTrue(exists (rbase.getFields().ro), "response of the type that follows");
+    }
+
+    syncTest() {
+        # the override of a subclass gives the fields to another type than the one that follows
+        SyncType s("s");
+        s.beginBuildingFields();
+        HashDataType follower = s.copy();
+        s.addField(new QoreDataField("x", "x", StringType));
+        assertFalse(exists (keys follower.getFields()));
+        s.second = new HashDataType("second", {});
+        s.finishBuildingFields();
+        assertEq(("x",), keys follower.getFields(), "the type that follows");
+        assertEq(("x",), keys s.second.getFields(), "the second type");
+        # and later, outside of the end of a build
+        s.addField(new QoreDataField("y", "y", StringType));
+        assertEq(("x",), keys follower.getFields(), "the type that followed");
+
+        # a field that the override adds first
+        s = new SyncType("s");
+        s.late = True;
+        s.beginBuildingFields();
+        follower = s.copy();
+        s.addField(new QoreDataField("x", "x", StringType));
+        s.finishBuildingFields();
+        assertEq(("late", "x"), sort(keys follower.getFields()), "a field added by the override");
+        assertEq(("late", "x"), sort(keys s.copied.getFields()), "the copy made in the override");
+
+        # a type of the tenant gives no fields to a type that the tenant cannot change
+        Program p = tenant();
+        HashDataType mine = p.callFunction("own_type");
+        foreach string kind in (Kinds) {
+            AbstractRestSchemaValidator doc = published(kind);
+            object own = p.callFunction("schema_type", p.callFunction("own_schema", source(kind)), "Owner");
+            hash<string, AbstractDataProviderType> types = {
+                "the host's": doc.getTypeForReference("Holder"),
+                "the tenant's": p.callFunction("schema_type", published(kind), "Holder"),
+                "not published": new HashDataType("t", {"x": new QoreDataField("x", "x", StringType)}),
+            };
+            foreach hash<auto> i in (types.pairIterator()) {
+                hash<auto> before = info(i.value);
+                foreach string method in ("copyBuiltFieldsTo", "syncBuiltFieldsTo", "syncBuiltDataTo") {
+                    string label = sprintf("%s, %s: %s", kind, i.key, method);
+                    bool data = method == "syncBuiltDataTo";
+                    if (data && i.key == "not published") {
+                        continue;
+                    }
+                    string cls = !data
+                        ? "DataProvider::HashDataType"
+                        : (kind == "Swagger" ? "Swagger::SwaggerHashDataType" : "OpenApi3::OpenApi3HashDataType");
+                    assertThrows("SANDBOX-REGISTRATION-ERROR", sub () {
+                        p.callFunction("call_method", data ? own : mine, cls, method, i.value);
+                    }, NOTHING, label);
+                    assertEq(before, info(i.value), label);
+                }
+            }
+        }
+        HashDataType shared("shared", {});
+        mine.beginBuildingFields();
+        assertThrows("SANDBOX-REGISTRATION-ERROR", sub () { mine.registerBuildingFollower(shared); });
+        # the change is checked again at the end of the build
+        write_member(shared, "HashDataType", "building_source", mine);
+        write_member(mine, "HashDataType", "building_followers", {get_object_unique_hash(shared): shared});
+        mine.addField(new QoreDataField("x", "x", StringType));
+        assertThrows("SANDBOX-REGISTRATION-ERROR", sub () { mine.finishBuildingFields(); });
+        assertFalse(exists (keys shared.getFields()), "the host's type");
+    }
+
+    private static OpenApi3Schema publishedFollower() {
+        string ref = "#/components/schemas/";
+        OpenApi3Schema doc = OpenApi3Loader::fromString(make_json({
+            "openapi": "3.0.3",
+            "info": {"title": "Follower", "version": "1"},
+            "paths": {},
+            "components": {"schemas": {
+                "Base": {
+                    "type": "object",
+                    "required": ("t",),
+                    "properties": {
+                        "t": {"type": "string"},
+                        "id": {"type": "string"},
+                        "ro": {"type": "string", "readOnly": True},
+                    },
+                    "discriminator": {"propertyName": "t", "mapping": {"x": ref + "Ext"}},
+                },
+                "Ext": {"allOf": (
+                    {"$ref": ref + "Base"},
+                    {"type": "object", "properties": {"e": {"$ref": ref + "Base"}}},
+                )},
+                "List": {"type": "array", "items": {"$ref": ref + "Ext"}},
+            }},
+        }), True);
+        DataProvider::freezePublishedObjects(doc);
+        return doc;
+    }
+
     ownSchemaTest() {
         foreach string kind in (Kinds) {
             AbstractRestSchemaValidator doc = published(kind);
@@ -543,15 +803,55 @@ object sub own_type() {
         Program p = tenant();
         WrapperSchema::calls = 0;
         foreach string name in (Names) {
-            if (name == "Text") {
-                # made by the overridden method itself: refused, and the calls end
-                assertThrows("SANDBOX-REGISTRATION-ERROR", sub () { p.callFunction("schema_type", doc, name); });
-            } else {
-                assertEq(info(published("OpenAPI 3").getTypeForReference(name)),
-                    info(p.callFunction("schema_type", doc, name)), name);
-            }
+            assertEq(info(published("OpenAPI 3").getTypeForReference(name)),
+                info(p.callFunction("schema_type", doc, name)), name);
         }
         assertTrue(WrapperSchema::calls > 0, "the override is called");
+
+        # the override runs the base class's method in a type build of its own
+        on_exit WrapperSchema::build = NOTHING;
+        foreach string how in ("always", "if needed", "Swagger") {
+            string kind = how == "Swagger" ? how : "OpenAPI 3";
+            WrapperSchema::build = how;
+            WrapperSchema::calls = 0;
+            AbstractRestSchemaValidator own = kind == "Swagger"
+                ? new WrapperSwagger(source(kind))
+                : new WrapperSchema(source(kind));
+            DataProvider::freezePublishedObjects(own);
+            foreach string name in (Names) {
+                assertEq(info(published(kind).getTypeForReference(name)),
+                    info(p.callFunction("schema_type", own, name)),
+                    sprintf("%s, %s: a build started by the override", how, name));
+            }
+        }
+        WrapperSchema::build = NOTHING;
+        assertTrue(WrapperSwagger::calls > 0, "the override of the Swagger class is called");
+
+        # the override asks for a type of another schema, whose build is in progress as well
+        AbstractRestSchemaValidator other = published("OpenAPI 3");
+        doc = new WrapperSchema(source("OpenAPI 3"));
+        DataProvider::freezePublishedObjects(doc);
+        list<string> errs = ();
+        int asked = 0;
+        WrapperSchema::hook = sub () {
+            ++asked;
+            try {
+                other.getTypeForReference("Holder");
+            } catch (hash<ExceptionInfo> ex) {
+                push errs, ex.err;
+            }
+        };
+        on_exit WrapperSchema::hook = NOTHING;
+        AbstractDataProviderType t = p.callFunction("call_fn", AbstractDataProviderType sub () {
+            return other.runTypeBuild(AbstractDataProviderType sub () {
+                return doc.runTypeBuild(AbstractDataProviderType sub () {
+                    return doc.getTypeForReference("Holder");
+                });
+            });
+        });
+        assertEq((), errs, "the types of the other schema");
+        assertTrue(asked > 0, "the override asked for a type");
+        assertEq(info(published("OpenAPI 3").getTypeForReference("Holder")), info(t), "the type of the first schema");
     }
 
     failedBuildTest() {
@@ -576,6 +876,73 @@ object sub own_type() {
                 info(p.callFunction("schema_type", doc, "Node")), kind + ": the next build");
             assertFalse(p.callFunction("schema_type", doc, "Node") === part, kind + ": the failed one kept nothing");
         }
+    }
+
+    #! An error in the code of another module that a build runs, once in each of its calls, also in the nested builds
+    failedOverrideTest() {
+        on_exit {
+            WrapperSchema::hook = NOTHING;
+            WrapperSchema::build = NOTHING;
+        }
+        hash<auto> expected = map {$1: info(published("OpenAPI 3").getTypeForReference($1))}, Names;
+        foreach string how in ("never", "always", "if needed") {
+            WrapperSchema::build = how;
+            foreach string name in (Names) {
+                # the number of calls for the type
+                WrapperSchema::hook = NOTHING;
+                WrapperSchema::calls = 0;
+                tenant().callFunction("schema_type", publishedWrapper(), name);
+                int count = WrapperSchema::calls;
+                assertGt(0, count, how + ", " + name + ": the override is called");
+                for (int fail = 1; fail <= count; ++fail) {
+                    string label = sprintf("%s, %s, call %d of %d", how, name, fail, count);
+                    WrapperSchema doc = publishedWrapper();
+                    Program p = tenant();
+                    int call = 0;
+                    WrapperSchema::calls = 0;
+                    WrapperSchema::hook = sub () {
+                        if (++call == fail) {
+                            throw "TEST-ERROR";
+                        }
+                    };
+                    assertThrows("TEST-ERROR", sub () { p.callFunction("schema_type", doc, name); }, NOTHING, label);
+                    # the next request of the same tenant, and one for another schema
+                    foreach WrapperSchema next in ((doc, publishedWrapper())) {
+                        AbstractDataProviderType t = p.callFunction("schema_type", next, name);
+                        assertEq(expected{name}, info(t), label + ": the next type");
+                        assertTrue(p.callFunction("schema_type", next, name) === t, label + ": the type is kept");
+                        if (t instanceof HashDataType && t.getFields()) {
+                            assertThrows("SANDBOX-REGISTRATION-ERROR", sub () { p.callFunction("change", t); },
+                                NOTHING, label + ": the tenant");
+                            assertThrows("SANDBOX-REGISTRATION-ERROR", sub () {
+                                cast<HashDataType>(t).addField(new QoreDataField("evil", "evil", StringType));
+                            }, NOTHING, label + ": the host");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #! No nested build is started again and again if the scope that it needs cannot be opened
+    /** In a process of its own, whose module path does not have the directory of the schema modules, so that they are
+        not library code
+    */
+    noScopeTest() {
+        string qlib_dir = normalize_dir(get_script_dir() + "/../../../../qlib");
+        list<string> path = select (ENV.QORE_MODULE_DIR ?? "").split(":"), $1 && normalize_dir($1) != qlib_dir;
+        int rc;
+        string out = backquote(sprintf("QORE_MODULE_DIR='%s' '%s' %s '%s' < /dev/null", path.join(":"),
+            TestInterpreter::qore_interpreter(), TestInterpreter::quoted_child_interpreter_options(get_script_path()),
+            get_script_dir() + "/tenant-shared-schema-types/non-library-modules.q"), \rc);
+        assertEq(0, rc);
+        assertEq("library: False\nerror: SCHEMA-TYPE-BUILD-ERROR\n", out);
+    }
+
+    private static WrapperSchema publishedWrapper() {
+        WrapperSchema rv(source("OpenAPI 3"));
+        DataProvider::freezePublishedObjects(rv);
+        return rv;
     }
 
     #! The scope is closed when the build ends, also with an exception, and the scope that it replaced is open again

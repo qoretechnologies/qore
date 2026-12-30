@@ -29,6 +29,9 @@ public namespace ApolloDataProvider {
 public class ApolloWatchDataProviderBase inherits ApolloDataProviderBase,
         DataProvider::AbstractTimestampWatchDataProvider {
     public {
+        #! The most pages that a search of the service has: 50,000 records with 100 records per page
+        const MaxSearchPages = 500;
+
         #! Constructor options for watch providers
         const WatchConstructorOptions = BaseConstructorOptions + {
             "poll_interval": <DataProviderOptionInfo>{
@@ -40,9 +43,9 @@ public class ApolloWatchDataProviderBase inherits ApolloDataProviderBase,
             },
             "start_date": <DataProviderOptionInfo>{
                 "display_name": "Start date",
-                "short_desc": "Only detect records created after this date",
+                "short_desc": "Only detect records created at or after this date",
                 "type": AbstractDataProviderType::get(SoftDateOrNothingType),
-                "desc": "Only detect records created after this date/time",
+                "desc": "Only detect records created at or after this date/time",
             },
         };
     }
@@ -135,6 +138,59 @@ public class ApolloWatchDataProviderBase inherits ApolloDataProviderBase,
     #! Returns the record ID as a string
     private string getRecordId(hash<auto> record) {
         return string(record.id);
+    }
+
+    #! Returns the records of a search whose time is at or after the given time
+    /** The service has no filter by the time, so the records are read with the newest first, until a whole page is
+        older.  A single older record, or a record without a time, does not end the search.
+
+        @param method the HTTP method of the search
+        @param path the path of the search
+        @param key the key of the records in the response
+        @param sort_field the name of the time for the service's parameter \c sort_by_field; the order is always
+        requested, as the default order is not stated for every search
+        @param since the earliest time
+
+        @throw WATCH-LIST-ERROR the service has more than @ref MaxSearchPages pages of newer records; as nothing is
+        returned then, no record is skipped
+    */
+    private list<hash<auto>> fetchRecordsSince(string method, string path, string key, string sort_field,
+            date since) {
+        list<hash<auto>> rv = ();
+        int page = 1;
+        while (True) {
+            hash<auto> params = {
+                "sort_by_field": sort_field,
+                "sort_ascending": False,
+                "page": page,
+                "per_page": DefaultPageSize,
+            };
+            hash<auto> response = method == "GET" ? doGet(path, params) : doRestRequest(method, path, params);
+            list<hash<auto>> records = response{key} ?? ();
+            int newer = 0;
+            int older = 0;
+            foreach hash<auto> record in (records) {
+                *date ts = getRecordTimestamp(record);
+                if (!exists ts) {
+                    continue;
+                }
+                if (ts >= since) {
+                    push rv, record;
+                    ++newer;
+                } else {
+                    ++older;
+                }
+            }
+            if (isExampleRequest() || records.size() < DefaultPageSize || (older && !newer)) {
+                break;
+            }
+            if (++page > MaxSearchPages) {
+                throw "WATCH-LIST-ERROR", sprintf("%s: Apollo lists at most %d records of a search, and there are more "
+                    "since %s; a new trigger with a later start date can go on", getEventName(),
+                    MaxSearchPages * DefaultPageSize, since.format("YYYY-MM-DD HH:mm:SS Z"));
+            }
+        }
+        return rv;
     }
 
     #! Fetches records created/updated since the given date
