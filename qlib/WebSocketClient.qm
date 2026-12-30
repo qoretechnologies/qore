@@ -2876,6 +2876,13 @@ public class WebSocketClient inherits Logger::LoggerWrapper, ConnectionProvider:
         */
         bool reconnect_automatic = False;
 
+        #! The automatic reconnect that a thread is about to start after it has reported a lost connection closed
+        /** It has ended when this thread started the reconnect or makes none; see handleAsyncShutdown()
+
+            @since WebSocketClient 2.27
+        */
+        *WscReconnect reconnect_due;
+
         #! @ref True if the running reconnect also serves a later call of @ref reconnect()
         /** Set by the call and cleared when an attempt to connect begins; the reconnect does not end while it is set
 
@@ -4127,7 +4134,10 @@ ws.connect();
         then serves this call as well, unless its thread cannot be started, is canceled, or ends with the sandboxed code
         that started it (it is stopped, or its time limit is reached); after that, another call of this method starts a
         new reconnect.  A call of trusted code that owns the client does not rely on a reconnect that sandboxed code
-        started, also through code of the owner: it starts its own in its place
+        started, also through code of the owner: it starts its own in its place.  Any other call is served by an
+        automatic reconnect that runs or is about to start and does not end with the code that called this method; if it
+        waits for its next attempt, this one is made at once if that code owns the client, and otherwise after the usual
+        delay
 
         @throw WEBSOCKET-ACTION-TIMEOUT another connect, disconnect or reconnect did not end within the I/O timeout; see
         @ref websocketclient_lifecycle
@@ -4221,13 +4231,28 @@ ws.connect();
                 # and then drive a fresh connect.
                 #
                 # The running reconnect serves this call, too, also if it is about to end, but not if its thread is
-                # not started, is canceled or stopped, or has no time left.  An automatic reconnect, which can wait for
-                # its next attempt, one that has no usable run of the close contract, which connects no more, and one of
-                # other code, if this is a call of the owner that no sandboxed code made, end when the reconnect of this
-                # call takes the latch.
-                if (isReconnectRunning() && !reconnect_automatic && (!last_reconnect.borrowed || !isOwnersOwnCall())
-                    && WebSocketClient::isRunUsable(current_run.getRun())) {
+                # not started, is canceled or stopped, or has no time left.  One that has no usable run of the close
+                # contract, which connects no more, ends when the reconnect of this call takes the latch.  So does, if
+                # this is a call of the owner that no sandboxed code made, an automatic one, which can wait for its next
+                # attempt, and one of other code.
+                #
+                # Any other call never takes the place of an automatic reconnect, which also serves it if it is only
+                # about to start: the reconnect of the call would end with its code, and the client would stay without
+                # a connection.  It is not woken by a borrower: its attempts are made at the pace of the client's owner.
+                bool owners_call = isOwnersOwnCall();
+                bool usable = WebSocketClient::isRunUsable(current_run.getRun());
+                if (usable && isReconnectRunning()
+                    && (reconnect_automatic
+                        ? !owners_call
+                        : !last_reconnect.borrowed || !owners_call)) {
                     reconnect_asked = True;
+                    if (reconnect_automatic && isCallerOwner()) {
+                        # sandboxed code that owns the client: the next attempt is made at once
+                        reconnect_wake.wake();
+                    }
+                    return True;
+                }
+                if (usable && !owners_call && reconnect_due && !reconnect_due.ended) {
                     return True;
                 }
                 # the reconnect belongs to the client's run, opened if the client has none (qore#8815)
@@ -7632,6 +7657,8 @@ ws.setEventQueue();
         *hash<WscAsyncIoResources> res;
         bool should_reconnect;
         bool stopped;
+        # set in the step that takes the connection: a reconnect() called by a borrower from then on is served by it
+        *WscReconnect due;
         *ProducerClose::ProducerCloseRun ended_run;
         # also in a cancelled thread, which gets no lock: no other task gets the message of the end; calls no code of
         # the application, such as its logger: the connection taken must reach the release below
@@ -7649,6 +7676,10 @@ ws.setEventQueue();
             should_reconnect = reconnect && !stop && !c.isClosing();
             stopped = stop.toBool();
             res = claimConnectionUnlocked(c);
+            if (res && should_reconnect) {
+                due = new WscReconnect();
+                reconnect_due = due;
+            }
             # a connection that is not reconnected ends the run (qore#8815): in one step with its end, so that a
             # reconnect() called after it opens another run
             if (res && !should_reconnect) {
@@ -7660,6 +7691,10 @@ ws.setEventQueue();
         });
         if (!res) {
             return;
+        }
+        # without the lock, which cannot be taken when the time is over: the reconnect runs, or none is made
+        on_exit if (due) {
+            due.ended = True;
         }
 
         # the time ended in the closing callback or before the reconnect was started: there is none (qore#10065)
@@ -7707,6 +7742,8 @@ ws.setEventQueue();
                 # also if the thread was cancelled in the closing callback
                 defer_thread_cancel(sub () { startReconnect(); });
             } catch (hash<ExceptionInfo> ex) {
+                # before the logger is called: no reconnect that serves a call of reconnect() is about to start
+                due.ended = True;
                 if (WebSocketClient::isTimeOver()) {
                     rethrow;
                 }
@@ -8347,6 +8384,10 @@ ws.setEventQueue();
                 reconnect_asked = True;
                 return;
             } else {
+                # disconnect() was called while the lost connection was reported closed
+                if (!self.reconnect) {
+                    return;
+                }
                 r = takeReconnectUnlocked(0);
             }
             # the reconnect is made only if no connection is published after the teardown it is started for
@@ -8536,15 +8577,15 @@ ws.setEventQueue();
                         log_get_masked_exception_summary(ex));
                     rethrow;
                 }
-                timeout delay = getReconnectDelay();
-                logInfo("Reconnect %d: failed to connect to WebSocket server: %s; sleeping for %y and "
-                    "retrying", retries, log_get_masked_exception_summary(ex), milliseconds(delay));
-
                 # a wake-up object delays the next attempt, because sleep() is protected with
                 # PO_NO_PROCESS_CONTROL; its generation is read before the checks below, so a wake-up made after
                 # them, also by the close request of the client's host, which does not take the client's lock,
                 # ends the wait (qore#8815)
                 int gen = reconnect_wake.getGeneration();
+                timeout delay = getReconnectDelay();
+                logInfo("Reconnect %d: failed to connect to WebSocket server: %s; sleeping for %y and "
+                    "retrying", retries, log_get_masked_exception_summary(ex), milliseconds(delay));
+
                 # checked before waiting, so a connection published before the wait is not missed
                 if (isReconnectEnded(retries, True)) {
                     break;
