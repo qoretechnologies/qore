@@ -771,8 +771,8 @@ public class RestSchemaRequestDataProvider inherits RestSchemaDataProviderBase {
         so.
 
         When \a allow_reserved is @ref True (OpenAPI 3 \c allowReserved: true), RFC 3986 reserved characters
-        permitted in an HTTP request-target query component are left unencoded while percent signs, spaces,
-        controls, non-ASCII octets, \c "#", and delimiters disallowed in request targets are still percent-encoded.
+        allowed in a query are preserved except for \c "&" and \c "+", which a form decoder reads as a field
+        separator and a space. An equals sign in a value stays literal. Names are encoded separately.
 
         A list keeps its separating commas literal, because that is the separator itself rather than part of
         any element; each element is encoded on its own.
@@ -789,7 +789,8 @@ public class RestSchemaRequestDataProvider inherits RestSchemaDataProviderBase {
         }
         string raw = getUriValue(v, format);
         if (allow_reserved) {
-            return HttpClientIo::encode_http_request_target(encode_url(raw, False), False, "[]");
+            # A form decoder splits on ampersands and reads a plus as a space.
+            return HttpClientIo::encode_http_request_target(encode_url(raw, False), False, "[]&+");
         }
         return encode_url(raw, True);
     }
