@@ -105,6 +105,10 @@ module AsyncApi {
     - a message that is only a \c "$ref" to another one checks what that message checks, wherever the other one stands
       in the document and also through several of them; one to a message that does not exist, or that leads back to
       itself, raises \c INVALID-REFERENCE when the document is read (see @ref asyncapi_message_refs)
+    - a schema without a \c type checks the \c properties, \c required and \c additionalProperties of an object and the
+      \c items of a list; before, it accepted every value, also as a part of an \c allOf.  Values of other types are
+      still accepted, as the specification requires.  The schemas \c true and \c false are read in every place: \c true
+      accepts every value and \c false none; before, only \c additionalProperties and \c not could have them
 
     @section asyncapi_1_12 AsyncApi v1.12
     - checking a value takes less work if its schema has no \c not, and so does loading a document
@@ -1105,11 +1109,12 @@ public class MessageObject inherits ObjectBase {
 
         # Parse payload schema
         if (oh.hasKey("payload")) {
-            if (oh.payload.typeCode() == NT_HASH) {
-                if (oh.payload."$ref") {
-                    payload = asyncapi.getReferencedSchema(oh.payload."$ref");
+            *hash<auto> source = AsyncApi3Schema::getSchemaSource(oh.payload);
+            if (exists source) {
+                if (source."$ref") {
+                    payload = asyncapi.getReferencedSchema(source."$ref");
                 } else {
-                    payload = new SchemaObject("payload", oh.payload, asyncapi);
+                    payload = new SchemaObject("payload", source, asyncapi);
                 }
             }
         }
@@ -1736,11 +1741,12 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
 
         # Parse items for arrays
         if (oh.hasKey("items")) {
-            if (oh.items.typeCode() == NT_HASH) {
-                if (oh.items."$ref") {
-                    items = asyncapi.getReferencedSchema(oh.items."$ref");
+            *hash<auto> source = AsyncApi3Schema::getSchemaSource(oh.items);
+            if (exists source) {
+                if (source."$ref") {
+                    items = asyncapi.getReferencedSchema(source."$ref");
                 } else {
-                    items = new SchemaObject(name + ".items", oh.items, asyncapi);
+                    items = new SchemaObject(name + ".items", source, asyncapi);
                 }
             }
         }
@@ -1748,11 +1754,12 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         # Parse properties for objects
         if (oh.hasKey("properties") && oh.properties.typeCode() == NT_HASH) {
             foreach hash<auto> prop in (oh.properties.pairIterator()) {
-                if (prop.value.typeCode() == NT_HASH) {
-                    if (prop.value."$ref") {
-                        properties{prop.key} = asyncapi.getReferencedSchema(prop.value."$ref");
+                *hash<auto> source = AsyncApi3Schema::getSchemaSource(prop.value);
+                if (exists source) {
+                    if (source."$ref") {
+                        properties{prop.key} = asyncapi.getReferencedSchema(source."$ref");
                     } else {
-                        properties{prop.key} = new SchemaObject(prop.key, prop.value, asyncapi);
+                        properties{prop.key} = new SchemaObject(prop.key, source, asyncapi);
                     }
                 }
             }
@@ -1775,8 +1782,9 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         # Parse allOf
         if (oh.hasKey("allOf") && oh.allOf.typeCode() == NT_LIST) {
             allOf = ();
-            foreach auto item in (oh.allOf) {
-                if (item.typeCode() == NT_HASH) {
+            foreach auto i in (oh.allOf) {
+                *hash<auto> item = AsyncApi3Schema::getSchemaSource(i);
+                if (exists item) {
                     if (item."$ref") {
                         # no value only for a reference to another place inside a "not", whose text decides
                         *SchemaObject part = asyncapi.getReferencedSchema(item."$ref");
@@ -1793,8 +1801,9 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         # Parse oneOf
         if (oh.hasKey("oneOf") && oh.oneOf.typeCode() == NT_LIST) {
             oneOf = ();
-            foreach auto item in (oh.oneOf) {
-                if (item.typeCode() == NT_HASH) {
+            foreach auto i in (oh.oneOf) {
+                *hash<auto> item = AsyncApi3Schema::getSchemaSource(i);
+                if (exists item) {
                     if (item."$ref") {
                         # no value only for a reference to another place inside a "not", whose text decides
                         *SchemaObject part = asyncapi.getReferencedSchema(item."$ref");
@@ -1811,8 +1820,9 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         # Parse anyOf
         if (oh.hasKey("anyOf") && oh.anyOf.typeCode() == NT_LIST) {
             anyOf = ();
-            foreach auto item in (oh.anyOf) {
-                if (item.typeCode() == NT_HASH) {
+            foreach auto i in (oh.anyOf) {
+                *hash<auto> item = AsyncApi3Schema::getSchemaSource(i);
+                if (exists item) {
                     if (item."$ref") {
                         # no value only for a reference to another place inside a "not", whose text decides
                         *SchemaObject part = asyncapi.getReferencedSchema(item."$ref");
@@ -1920,7 +1930,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         @return @ref True if the object is refused; @ref False means only that it has to be checked
     */
     private:internal bool excludesObject(hash<auto> value) {
-        if (type != "object") {
+        if (type != "object" && type != "any") {
             return False;
         }
         foreach string key in (keys required) {
@@ -2047,7 +2057,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
 
     #! Returns a value as this schema sends it without its composition
     private:internal auto getOwnNotValue(bool serialize, auto value, hash<auto> before) {
-        if (type == "array") {
+        if (type == "array" || (type == "any" && items && value.typeCode() == NT_LIST)) {
             if (!exists value) {
                 return value;
             }
@@ -2070,7 +2080,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             }
             return parts;
         }
-        if (type == "object" && value.typeCode() == NT_HASH) {
+        if ((type == "object" || type == "any") && value.typeCode() == NT_HASH) {
             *SchemaVisit part = SchemaVisit::enterPart();
             hash<auto!> rv = {};
             foreach hash<auto> i in (value.pairIterator()) {
@@ -2115,7 +2125,8 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         }
 
         # most values have only the check of their type
-        if (!not_value && !allOf && !oneOf && !anyOf && !notSchema && type != "object" && type != "array") {
+        if (!not_value && !allOf && !oneOf && !anyOf && !notSchema && type != "object" && type != "array"
+            && type != "any") {
             SchemaBase::check(serialize, request, type, format, items, channel, operation, pname, \value);
             return;
         }
@@ -2254,8 +2265,8 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             }
         }
 
-        # Handle object type
-        if (type == "object" && value.typeCode() == NT_HASH) {
+        # Handle object type; a schema without a type checks the parts of an object and of a list, too
+        if ((type == "object" || type == "any") && value.typeCode() == NT_HASH) {
             # nothing that a derived class did not take is left
             on_exit if (not_value) {
                 NotSchemaValue::give(self);
@@ -2275,13 +2286,14 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             && NotSchemaCheck::isEncoded(value, not_value.getValueBefore()) ? NOTHING : format;
 
         # Delegate to base class for type checking; nothing that a derived class did not take is left
+        string value_type = type == "any" && items && value.typeCode() == NT_LIST ? "array" : type;
         on_exit if (not_value) {
             NotSchemaValue::give(self);
         }
         if (not_value) {
-            NotSchemaValue::give(self, type == "array" && exists value ? not_value : NOTHING);
+            NotSchemaValue::give(self, value_type == "array" && exists value ? not_value : NOTHING);
         }
-        SchemaBase::check(serialize, request, type, wire_format, items, channel, operation, pname, \value);
+        SchemaBase::check(serialize, request, value_type, wire_format, items, channel, operation, pname, \value);
         # all schemas have to accept the value before a "not" that is not decided is reported
         if (outermost) {
             outermost.checkDecided(pname);
@@ -2766,10 +2778,18 @@ public class AsyncApi3Schema inherits ObjectBase, Logger::LoggerWrapper, Qore::S
     /** The schema \c true is the empty schema, which accepts every value, and \c false refuses every value
     */
     private:internal *hash<auto> getSchemaDefinition(string schemaName) {
-        auto def = source_definition_hash{schemaName};
-        switch (def.typeCode()) {
-            case NT_HASH: return def;
-            case NT_BOOLEAN: return def ? {} : {"not": {}};
+        return AsyncApi3Schema::getSchemaSource(source_definition_hash{schemaName});
+    }
+
+    #! Returns the source of a schema as a hash, or no value if it is not a schema
+    /** The schema \c true is the empty schema, which accepts every value, and \c false refuses every value
+
+        @since AsyncApi 1.13
+    */
+    static *hash<auto> getSchemaSource(auto source) {
+        switch (source.typeCode()) {
+            case NT_HASH: return source;
+            case NT_BOOLEAN: return source ? {} : {"not": {}};
         }
         return NOTHING;
     }
