@@ -50,7 +50,10 @@ class Http2Session;
 //! Returns the HTTP/2 session of the socket, or nullptr if it has none
 DLLLOCAL std::shared_ptr<Http2Session> qore_socket_object_get_h2_session(const QoreSocketObject* s);
 
-//! Wakes the asynchronous I/O controller for the socket; does nothing on an asynchronous I/O thread
+//! Has the I/O thread of the socket run the socket's operations in its next round; can be called in every thread
+/** On an I/O thread the wake is only queued, also for a socket of another I/O thread: a call in the step of one
+    operation can concern the socket of another one.
+*/
 DLLLOCAL void qore_socket_object_wake_async_controller(QoreSocketObject* s, ExceptionSink* xsink);
 
 //! The library-internal operations of QoreSocketObject (qore#4380)

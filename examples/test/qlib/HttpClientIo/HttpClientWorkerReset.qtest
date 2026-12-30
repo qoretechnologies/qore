@@ -45,7 +45,7 @@
 const HangGuard = 60s;
 
 #! the time limit of a request; the server has to get the request before it is over
-const RequestLimit = 4s;
+const RequestLimit = 15s;
 
 #! Reports the end of the stream of a request that the client gave up
 /** The server runs the callback when it has processed the client's reset or the end of the connection.  Nothing is

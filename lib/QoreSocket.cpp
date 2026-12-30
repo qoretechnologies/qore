@@ -65,6 +65,7 @@
 #include "qore/intern/qore_program_private.h"
 #include "qore/intern/qore_encoding_private.h"
 #include "qore/intern/QC_Socket.h"
+#include "qore/intern/HttpStreamConsumeHook.h"
 #include "qore/intern/QoreNetInternal.h"
 #include "qore/intern/QC_SocketPollOperation.h"
 #include "qore/intern/AsyncIoControllerPriv.h"
@@ -1064,6 +1065,9 @@ std::string qore_socket_async_io_route_key(const qore_socket_private* priv) {
 
 static void qore_socket_wake_async_controller(qore_socket_private* priv) {
     if (qore_on_async_io_thread()) {
+        // the socket can be the one of another operation than the one whose step runs: the wake is queued for the
+        // next round of the thread that has the socket; no controller is created here
+        qore_http_stream_wake_socket(qore_socket_async_io_route_key(priv));
         return;
     }
 
@@ -15549,8 +15553,7 @@ void QoreSocket::cancelHttp2Stream(int32_t stream_id, ExceptionSink* xsink) {
     // Fast path off the blocking controller facade; Http2Session::submitRstStream() is a pure,
     // mutex-protected nghttp2 enqueue with no socket I/O, so it is safe from the I/O thread and
     // from a controller-owned continuePoll worker, while the facade is not
-    bool on_io_thread = qore_on_async_io_thread();
-    if (on_io_thread || qore_in_async_io_continue_poll_worker()) {
+    if (qore_on_async_io_thread() || qore_in_async_io_continue_poll_worker()) {
         Http2SessionPtr h2 = qore_socket_get_h2_session(this);
         if (!h2) {
             xsink->raiseException("HTTP2-ERROR", "no HTTP/2 session active");
@@ -15559,9 +15562,7 @@ void QoreSocket::cancelHttp2Stream(int32_t stream_id, ExceptionSink* xsink) {
         if (h2->submitRstStream(stream_id, NGHTTP2_CANCEL, xsink) < 0 || *xsink) {
             return;
         }
-        if (!on_io_thread) {
-            qore_socket_wake_async_controller(priv);
-        }
+        qore_socket_wake_async_controller(priv);
         return;
     }
 

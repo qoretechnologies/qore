@@ -1548,6 +1548,9 @@ static QoreObject* qore_socket_object_make_pollable_wrapper(QoreSocketObject* s)
 
 void qore_socket_object_wake_async_controller(QoreSocketObject* s, ExceptionSink* xsink) {
     if (qore_on_async_io_thread()) {
+        // the step that runs here can be the one of another socket's operation, and the socket can belong to another
+        // I/O thread: the wake is queued for the next round of the thread that has the socket, and nothing waits
+        qore_http_stream_wake_socket(s->getIoIdentityHash());
         return;
     }
 
@@ -1651,8 +1654,8 @@ void qore_socket_object_end_quic_drain_waits(QoreSocketObject* s, int64_t sessio
 
     @param s the socket object
     @param on_io_thread True if the caller runs on the async I/O controller's I/O thread, in
-    which case the surrounding continuePoll cycle flushes and no wake is needed (and no wake is
-    possible: the controller cannot be woken from its own I/O thread)
+    which case it is a step of the operation of this socket: the surrounding continuePoll cycle
+    flushes and no wake is needed
 
     @return 0 on success, -1 with an exception raised on error
 */
@@ -1703,8 +1706,8 @@ static int qore_socket_object_send_http2_stream_data_direct(QoreSocketObject* s,
 
     @return 0 on success, -1 with an exception raised on error
 */
-static int qore_socket_object_submit_http2_rst_stream_direct(QoreSocketObject* s, bool on_io_thread,
-        int32_t stream_id, uint32_t error_code, ExceptionSink* xsink) {
+static int qore_socket_object_submit_http2_rst_stream_direct(QoreSocketObject* s, int32_t stream_id,
+        uint32_t error_code, ExceptionSink* xsink) {
     Http2SessionPtr h2 = qore_socket_object_get_h2_session(s);
     if (!h2) {
         xsink->raiseException("HTTP2-ERROR", "no HTTP/2 session active");
@@ -1715,13 +1718,8 @@ static int qore_socket_object_submit_http2_rst_stream_direct(QoreSocketObject* s
     if (*xsink || rv < 0) {
         return -1;
     }
-    if (!on_io_thread) {
-        qore_socket_object_wake_async_controller(s, xsink);
-        if (*xsink) {
-            return -1;
-        }
-    }
-    return 0;
+    qore_socket_object_wake_async_controller(s, xsink);
+    return *xsink ? -1 : 0;
 }
 
 class QoreSocketObjectHttp2StreamDataPollOperation : public SocketPollOperationBase {
@@ -6471,9 +6469,8 @@ void QoreSocketObject::cancelHttp2Stream(int32_t stream_id, ExceptionSink* xsink
     // qore_socket_object_submit_http2_rst_stream_direct().  Without this, cancelling a client
     // stream from a continuePoll worker raised SOCKET-SYNC-ON-IO-THREAD-ERROR and no RST_STREAM
     // was ever sent, so the peer kept streaming into a stream nobody was reading.
-    bool on_io_thread = qore_on_async_io_thread();
-    if (on_io_thread || qore_in_async_io_continue_poll_worker()) {
-        qore_socket_object_submit_http2_rst_stream_direct(this, on_io_thread, stream_id, NGHTTP2_CANCEL,
+    if (qore_on_async_io_thread() || qore_in_async_io_continue_poll_worker()) {
+        qore_socket_object_submit_http2_rst_stream_direct(this, stream_id, NGHTTP2_CANCEL,
             xsink);
         return;
     }
@@ -6995,8 +6992,7 @@ int qore_socket_object_private::watchHttp2ResponseSend(int32_t stream_id, Except
 static int qore_socket_object_http2_shutdown(QoreSocketObject* s, bool drain, ExceptionSink* xsink) {
     // only the socket's I/O thread writes server session data (design/async-socket-io.md), so a caller on another
     // thread has the frame written there and waits for it
-    bool on_io_thread = qore_on_async_io_thread();
-    if (on_io_thread || qore_in_async_io_continue_poll_worker()) {
+    if (qore_on_async_io_thread() || qore_in_async_io_continue_poll_worker()) {
         // the controller facade cannot be used here (it would deadlock or nest a poll wait), and this thread may not
         // own the socket: the frame is only submitted, and the connection's poll operation writes it, as it flushes
         // the session's pending data at the top of every cycle
@@ -7007,13 +7003,8 @@ static int qore_socket_object_http2_shutdown(QoreSocketObject* s, bool drain, Ex
         if (drain ? h2->startDrain(xsink) : h2->submitShutdownGoaway(xsink)) {
             return -1;
         }
-        if (!on_io_thread) {
-            qore_socket_object_wake_async_controller(s, xsink);
-            if (*xsink) {
-                return -1;
-            }
-        }
-        return 0;
+        qore_socket_object_wake_async_controller(s, xsink);
+        return *xsink ? -1 : 0;
     }
     return static_cast<int>(qore_socket_object_exec_http2_enqueue_int(s,
         new QoreSocketObjectHttp2EnqueuePollOperation(s, drain
@@ -7065,9 +7056,8 @@ void QoreSocketObject::cleanupHttp2StreamAsync(int32_t stream_id) {
         if (h2) {
             h2->cleanupStream(stream_id);
             // the end of the last stream of a draining connection, or of a session that has ended after a GOAWAY:
-            // its poll operation must run to close it; on the I/O thread, the cycle that runs this sees it
-            // (qore#5899, qore#7770)
-            if (!qore_on_async_io_thread() && ((h2->isDraining() && h2->isDrainComplete()) || h2->isSessionDone())) {
+            // its poll operation must run to close it (qore#5899, qore#7770)
+            if ((h2->isDraining() && h2->isDrainComplete()) || h2->isSessionDone()) {
                 ExceptionSink wake_xsink;
                 qore_socket_object_wake_async_controller(this, &wake_xsink);
                 wake_xsink.clear();
@@ -7107,12 +7097,12 @@ int qore_socket_object_private::resetHttp2StreamAsync(int32_t stream_id, uint32_
         }
         if (!rv && !*xsink) {
             if (on_io_thread) {
-                // the I/O thread owns the socket, so it can serialize and write the RST_STREAM
-                // immediately
+                // an I/O thread can write the RST_STREAM immediately
                 (void)h2->sendPendingData(0, xsink);
-            } else {
-                // a continuePoll worker does not own the socket: enqueue + wake only, and let
-                // the controller's next cycle flush
+            }
+            // a continuePoll worker does not write to the socket, and the socket may not take the whole frame here: the
+            // next round of the socket's I/O thread writes what is left
+            if (!*xsink) {
                 qore_socket_object_wake_async_controller(so, xsink);
             }
         }
@@ -8583,13 +8573,17 @@ void qore_socket_object_private::installQuicStreamConsumeHook(int64_t session_id
 }
 
 static int qore_cancel_quic_stream(QoreSocketObject* so, int64_t session_id, int64_t stream_id, bool refuse,
-        ExceptionSink* xsink) {
+        bool need_session, ExceptionSink* xsink) {
     // a thread that runs continuePoll() for the controller must not wait for it either; the session's own lock
     // serializes the cancel with the I/O thread, which sends it (as QoreSocketObject::cancelHttp2Stream(); qore#9723)
     if (SocketSyncPoll::onIoExecutionPath()) {
         std::shared_ptr<QuicSession> session = qore_socket_object_get_quic_session(so, session_id);
         if (!session) {
-            return 0;
+            if (!need_session) {
+                return 0;
+            }
+            qore_socket_object_raise_no_quic_session(session_id, xsink);
+            return -1;
         }
         const int rv = session->cancelStream(stream_id,
             refuse ? NGHTTP3_H3_REQUEST_REJECTED : NGHTTP3_H3_REQUEST_CANCELLED, xsink);
@@ -8599,7 +8593,6 @@ static int qore_cancel_quic_stream(QoreSocketObject* so, int64_t session_id, int
         if (rv) {
             return -1;
         }
-        // does nothing on the I/O thread
         qore_socket_object_wake_async_controller(so, xsink);
         return *xsink ? -1 : 0;
     }
@@ -8614,19 +8607,15 @@ static int qore_cancel_quic_stream(QoreSocketObject* so, int64_t session_id, int
 void QoreSocketObject::cancelQuicStream(int64_t session_id, int64_t stream_id, ExceptionSink* xsink) {
     // cancelQuicStreamAsync() takes a session that is gone as success; this call raises the documented exception in
     // every thread
-    if (SocketSyncPoll::onIoExecutionPath() && !qore_socket_object_get_quic_session(this, session_id)) {
-        qore_socket_object_raise_no_quic_session(session_id, xsink);
-        return;
-    }
-    qore_cancel_quic_stream(this, session_id, stream_id, false, xsink);
+    qore_cancel_quic_stream(this, session_id, stream_id, false, true, xsink);
 }
 
 int qore_socket_object_private::cancelQuicStreamAsync(int64_t session_id, int64_t stream_id, ExceptionSink* xsink) {
-    return qore_cancel_quic_stream(so, session_id, stream_id, false, xsink);
+    return qore_cancel_quic_stream(so, session_id, stream_id, false, false, xsink);
 }
 
 int qore_socket_object_private::refuseQuicStreamAsync(int64_t session_id, int64_t stream_id, ExceptionSink* xsink) {
-    return qore_cancel_quic_stream(so, session_id, stream_id, true, xsink);
+    return qore_cancel_quic_stream(so, session_id, stream_id, true, false, xsink);
 }
 
 void QoreSocketObject::cancelQuicStreamRead(int64_t session_id, int64_t stream_id, ExceptionSink* xsink) {
@@ -8682,7 +8671,6 @@ static void qore_submit_quic_shutdown(QoreSocketObject* so, int64_t session_id, 
             return;
         }
         if (!(notice ? session->submitShutdownNotice(xsink) : session->submitShutdown(xsink))) {
-            // does nothing on the I/O thread
             qore_socket_object_wake_async_controller(so, xsink);
         }
         return;
@@ -8959,7 +8947,6 @@ void QoreSocketObject::cleanupQuicStream(int64_t session_id, int64_t stream_id,
         }
         // the I/O thread sends the STOP_SENDING of an unfinished request, and ends a drain with the last stream
         if (session->cleanupStream(stream_id) || qore_socket_object_private(this).isHttpDraining()) {
-            // does nothing on the I/O thread
             qore_socket_object_wake_async_controller(this, xsink);
         }
         return;
@@ -9024,6 +9011,7 @@ int QoreSocketObject::resetQuicStream(int64_t session_id, int64_t stream_id,
             qore_socket_object_raise_no_quic_session(session_id, xsink);
             return -1;
         }
+        // an ordinary reset sets no pending write: the round of the socket that the wake brings writes its STOP_SENDING
         const int rv = session->resetStream(stream_id);
         // before the I/O thread is woken, which removes a closed session that no handler uses (qore#9740)
         session->noteHandlerDone(stream_id);
