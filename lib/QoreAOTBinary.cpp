@@ -18210,6 +18210,8 @@ bool QoreAOTBinaryDeserializer::rebuildRootIndexes(std::string& error, IndexPhas
 }
 
 bool QoreAOTBinaryDeserializer::resolveTypesAndMembers(std::string& error) {
+    std::vector<QoreAOTBinaryDeserializer*> self{this};
+    QoreAOTHashDeclLoad hashdecl_load(self);
     bool ok = resolveHashdeclParents(error) && registerConstantShellsPhase(error) && resolveTypes(error);
     // the class injections are checked once the base classes are attached, also if the type resolution failed after
     // attaching some of them, so that no refused class keeps its reference; the first error is reported (a batch of
@@ -18218,7 +18220,7 @@ bool QoreAOTBinaryDeserializer::resolveTypesAndMembers(std::string& error) {
     if (!checkClassInjectionCycles(ok ? error : injection_error)) {
         ok = false;
     }
-    if (!ok || !resolveConstants(error) || !resolveStaticsAndConstants(error)) {
+    if (!ok || !hashdecl_load.complete(error) || !resolveConstants(error) || !resolveStaticsAndConstants(error)) {
         return false;
     }
     if (!rebuildRootIndexes(error, IndexPhase::TypeAndValue)) {
@@ -20523,16 +20525,6 @@ bool QoreAOTBinaryDeserializer::resolveClassConstants(std::string& error) {
 
 bool QoreAOTBinaryDeserializer::resolveHashdeclMembers(std::string& error) {
     LexicalParsePolicyHelper semantic_scope{LexicalSemanticPolicy()};
-    // Preserve constant references as lazy expressions while their values are
-    // still pending. All constant names now exist, including sibling fragments.
-    struct RcrWrapGuard {
-        QoreAOTBinaryReader& r;
-        bool prev;
-        RcrWrapGuard(QoreAOTBinaryReader& r_) : r(r_), prev(r_.wrap_const_ref_in_rcr) {
-            r.wrap_const_ref_in_rcr = true;
-        }
-        ~RcrWrapGuard() { r.wrap_const_ref_in_rcr = prev; }
-    } rcr_guard(reader);
     size_t iterations = 0;
     // Second pass: add hashdecl members now that all types exist
     for (auto& entry : pending_hashdecl_members) {
@@ -20546,6 +20538,187 @@ bool QoreAOTBinaryDeserializer::resolveHashdeclMembers(std::string& error) {
         for (auto& phm : entry.second) {
             if (++iterations % 100 == 0 && qore_check_cancel(nullptr, "AOT hashdecl member resolution")) {
                 error = "AOT hashdecl member resolution cancelled";
+                return false;
+            }
+            const QoreTypeInfo* mti = type_resolver->resolve(phm.type_path.c_str(), error);
+            if (!error.empty()) {
+                std::string type_error = error;
+                return setAOTDeferredMemberResolutionError(error, "member type",
+                    phm.type_path.c_str(), "hashdecl", hd->getName(),
+                    phm.name.c_str(), type_error.c_str());
+            }
+            hdp->addMember(phm.name.c_str(), mti, QoreValue());
+            // Mark the member as already parse-initialized; the default-value expression tree
+            // was rebuilt by the AOT expression readers in its post-parse-init form.  Without
+            // this, source code that references a member of an AOT hashdecl by name reaches
+            // typed_hash_decl_private::parseCheckMemberAccess() -> parseInit(), which
+            // parse-initializes every member's default expression a second time (the
+            // hashdecl-level `parse_init_done` guard is not set for AOT hashdecls, since the
+            // deserializer resolves parents and member types itself).  See
+            // QoreMemberInfo::setParseInitDone() for the equivalent class-member case.
+            HashDeclMemberInfo* new_hmi = hdp->findLocalMember(phm.name.c_str());
+            assert(new_hmi);
+            if (new_hmi) {
+                new_hmi->setParseInitDone();
+            }
+
+            printd(5, "AOT deser: added member '%s' to hashdecl '%s'\n",
+                phm.name.c_str(), hd->getName());
+        }
+    }
+
+    for (auto& entry : pending_hashdecl_members) {
+        if (++iterations % 100 == 0 && qore_check_cancel(nullptr, "AOT hashdecl member resolution")) {
+            error = "AOT hashdecl member resolution cancelled";
+            return false;
+        }
+        TypedHashDecl* hd = entry.first;
+        if (typed_hash_decl_private::get(*hd)->resolveParseParent()) {
+            error = "failed to resolve parent hashdecl for '";
+            error += hd->getName();
+            error += "'";
+            return false;
+        }
+    }
+    return true;
+}
+
+QoreAOTHashDeclLoad::QoreAOTHashDeclLoad(const std::vector<QoreAOTBinaryDeserializer*>& sessions)
+        : sessions(sessions) {
+    for (QoreAOTBinaryDeserializer* sess : sessions) {
+        for (TypedHashDecl* hd : sess->loaded_hashdecls) {
+            typed_hash_decl_private* hdp = typed_hash_decl_private::get(*hd);
+            hdp->setLoadState(typed_hash_decl_private::LoadState::Pending);
+            hdp->setDefaultsPending(true);
+        }
+    }
+}
+
+QoreAOTHashDeclLoad::~QoreAOTHashDeclLoad() {
+    for (QoreAOTBinaryDeserializer* sess : sessions) {
+        for (TypedHashDecl* hd : sess->loaded_hashdecls) {
+            typed_hash_decl_private* hdp = typed_hash_decl_private::get(*hd);
+            if (!forms_done) {
+                hdp->refuseParameterizedHashDecls();
+            }
+            hdp->setLoadState(typed_hash_decl_private::LoadState::Done);
+            hdp->setDefaultsPending(false);
+        }
+    }
+    for (const typed_hash_decl_private* p : forms) {
+        const_cast<typed_hash_decl_private*>(p)->deref();
+    }
+}
+
+bool QoreAOTHashDeclLoad::complete(std::string& error) {
+    size_t iterations = 0;
+    // all hashdecls have their members, so a form that is made from here on has its own
+    for (QoreAOTBinaryDeserializer* sess : sessions) {
+        for (TypedHashDecl* hd : sess->loaded_hashdecls) {
+            typed_hash_decl_private::get(*hd)->setLoadState(typed_hash_decl_private::LoadState::Completing);
+        }
+    }
+    for (QoreAOTBinaryDeserializer* sess : sessions) {
+        for (TypedHashDecl* hd : sess->loaded_hashdecls) {
+            if (++iterations % 100 == 0 && qore_check_cancel(nullptr, "AOT parameterized hashdecl completion")) {
+                error = "AOT parameterized hashdecl completion cancelled";
+                return false;
+            }
+            if (!typed_hash_decl_private::get(*hd)->completeParameterizedHashDecls(forms)) {
+                error = "not enough stack to make the types of the parameterized forms of hashdecl '";
+                error += hd->getName();
+                error += "'";
+                return false;
+            }
+        }
+    }
+    // the limits are checked when all forms have what they name
+    for (const typed_hash_decl_private* p : forms) {
+        if (++iterations % 100 == 0 && qore_check_cancel(nullptr, "AOT parameterized hashdecl completion")) {
+            error = "AOT parameterized hashdecl completion cancelled";
+            return false;
+        }
+        QoreTypeLimitRefusalHelper refusal(false);
+        if (!const_cast<typed_hash_decl_private*>(p)->checkTypeLimits()) {
+            error = "a type of hashdecl '";
+            error += p->getName();
+            error += "' is beyond the limits of types";
+            return false;
+        }
+    }
+    forms_done = true;
+    for (QoreAOTBinaryDeserializer* sess : sessions) {
+        for (TypedHashDecl* hd : sess->loaded_hashdecls) {
+            typed_hash_decl_private::get(*hd)->setLoadState(typed_hash_decl_private::LoadState::Done);
+        }
+    }
+    for (QoreAOTBinaryDeserializer* sess : sessions) {
+        if (!sess->resolveHashdeclMemberDefaults(error)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+//! Returns true if a hash in \a v lacks a member of its hashdecl whose default value may still have to be read
+static bool qoreAOTLacksPendingDefault(const QoreValue& v) {
+    // the containers still to be read; the value is that of a declaration, so it has no cycle
+    std::vector<const AbstractQoreNode*> todo;
+    auto add = [&todo] (const QoreValue& e) {
+        if (e.getType() == NT_HASH || e.getType() == NT_LIST) {
+            todo.push_back(e.getInternalNode());
+        }
+    };
+    add(v);
+    while (!todo.empty()) {
+        const AbstractQoreNode* n = todo.back();
+        todo.pop_back();
+        if (n->getType() == NT_LIST) {
+            ConstListIterator li(static_cast<const QoreListNode*>(n));
+            while (li.next()) {
+                add(li.getValue());
+            }
+            continue;
+        }
+        const QoreHashNode* h = static_cast<const QoreHashNode*>(n);
+        const TypedHashDecl* hd = h->getHashDecl();
+        if (hd && typed_hash_decl_private::get(*hd)->lacksPendingDefault(*h)) {
+            return true;
+        }
+        ConstHashIterator hi(h);
+        while (hi.next()) {
+            add(hi.get());
+        }
+    }
+    return false;
+}
+
+bool QoreAOTBinaryDeserializer::resolveHashdeclMemberDefaults(std::string& error) {
+    LexicalParsePolicyHelper semantic_scope{LexicalSemanticPolicy()};
+    // Preserve constant references as lazy expressions while their values are
+    // still pending. All constant names now exist, including sibling fragments.
+    struct RcrWrapGuard {
+        QoreAOTBinaryReader& r;
+        bool prev;
+        RcrWrapGuard(QoreAOTBinaryReader& r_) : r(r_), prev(r_.wrap_const_ref_in_rcr) {
+            r.wrap_const_ref_in_rcr = true;
+        }
+        ~RcrWrapGuard() { r.wrap_const_ref_in_rcr = prev; }
+    } rcr_guard(reader);
+    size_t iterations = 0;
+    // the default values, now that the members of all hashdecls exist
+    for (auto& entry : pending_hashdecl_members) {
+        if (++iterations % 100 == 0 && qore_check_cancel(nullptr, "AOT hashdecl member default resolution")) {
+            error = "AOT hashdecl member default resolution cancelled";
+            return false;
+        }
+        TypedHashDecl* hd = entry.first;
+        typed_hash_decl_private* hdp = typed_hash_decl_private::get(*hd);
+        bool has_expr_default = false;
+
+        for (auto& phm : entry.second) {
+            if (++iterations % 100 == 0 && qore_check_cancel(nullptr, "AOT hashdecl member default resolution")) {
+                error = "AOT hashdecl member default resolution cancelled";
                 return false;
             }
             if (!materializeDeferredMemberDefault(reader, pgm, phm, phm.default_val,
@@ -20673,7 +20846,7 @@ bool QoreAOTBinaryDeserializer::resolveHashdeclMembers(std::string& error) {
 
             // an expression default can reference functions, global variables, static class members and methods,
             // which are not registered yet: a global variable read now is NOTHING and a function is called through
-            // call_function(); the member is added without its default value, which is read in resolveMembers()
+            // call_function(); the member stays without its default value, which is read in resolveMembers()
             // (qore#7493)
             if (!phm.pending_expr_tree_blob.empty() || !phm.pending_expr_native_blob.empty()) {
                 if (phm.default_val.needsRef()) {
@@ -20688,15 +20861,10 @@ bool QoreAOTBinaryDeserializer::resolveHashdeclMembers(std::string& error) {
                 phm.pending_expr_tree_blob.clear();
                 phm.pending_expr_native_blob.clear();
                 pending_hashdecl_member_exprs.push_back(std::move(pending_expr));
+                has_expr_default = true;
             }
 
-            const QoreTypeInfo* mti = type_resolver->resolve(phm.type_path.c_str(), error);
-            if (!error.empty()) {
-                std::string type_error = error;
-                return setAOTDeferredMemberResolutionError(error, "member type",
-                    phm.type_path.c_str(), "hashdecl", hd->getName(),
-                    phm.name.c_str(), type_error.c_str());
-            }
+            const QoreTypeInfo* mti = hdp->findLocalMember(phm.name.c_str())->getTypeInfo();
             // Narrow the deserialized default into the member's declared type.
             // writeValue's NT_HASH / NT_LIST paths serialize by key/value or
             // element without preserving the source container's declared
@@ -20715,6 +20883,8 @@ bool QoreAOTBinaryDeserializer::resolveHashdeclMembers(std::string& error) {
                     && (phm.default_val.getType() == NT_HASH
                         || phm.default_val.getType() == NT_LIST)) {
                 ExceptionSink xs;
+                // the value as it was read, which the conversion does not change while it is referenced here
+                ValueHolder original(phm.default_val.refSelf(), nullptr);
                 // an error of the conversion is dropped
                 QoreUncheckedConversionHelper unchecked(true);
                 // Pre-retype nested containers recursively so inner values
@@ -20744,41 +20914,24 @@ bool QoreAOTBinaryDeserializer::resolveHashdeclMembers(std::string& error) {
                         hd->getName(), phm.name.c_str(), phm.type_path.c_str(),
                         es, ds);
                     xs.clear();
+                } else if (qoreAOTLacksPendingDefault(phm.default_val)) {
+                    // a hashdecl of the load that the value was converted to has no default values yet: the value is
+                    // converted when a hash is initialized with it
+                    phm.default_val.discard(nullptr);
+                    phm.default_val = original.release();
                 }
             }
-            hdp->addMember(phm.name.c_str(), mti, phm.default_val);
-            // The hashdecl now owns the expression, including on later failure/cancellation.
-            phm.default_val.clear();
-            // Mark the member as already parse-initialized; the default-value expression tree
-            // was rebuilt by the AOT expression readers in its post-parse-init form.  Without
-            // this, source code that references a member of an AOT hashdecl by name reaches
-            // typed_hash_decl_private::parseCheckMemberAccess() -> parseInit(), which
-            // parse-initializes every member's default expression a second time (the
-            // hashdecl-level `parse_init_done` guard is not set for AOT hashdecls, since the
-            // deserializer resolves parents and member types itself).  See
-            // QoreMemberInfo::setParseInitDone() for the equivalent class-member case.
-            HashDeclMemberInfo* new_hmi = hdp->findLocalMember(phm.name.c_str());
-            assert(new_hmi);
-            if (new_hmi) {
-                new_hmi->setParseInitDone();
+            if (phm.default_val) {
+                // the hashdecl owns the value from now on, also if the load fails later
+                QoreValue val = phm.default_val;
+                phm.default_val.clear();
+                hdp->setAOTMemberDefault(phm.name.c_str(), val);
             }
-
-            printd(5, "AOT deser: added member '%s' to hashdecl '%s'\n",
-                phm.name.c_str(), hd->getName());
         }
-    }
-
-    for (auto& entry : pending_hashdecl_members) {
-        if (++iterations % 100 == 0 && qore_check_cancel(nullptr, "AOT hashdecl member resolution")) {
-            error = "AOT hashdecl member resolution cancelled";
-            return false;
-        }
-        TypedHashDecl* hd = entry.first;
-        if (typed_hash_decl_private::get(*hd)->resolveParseParent()) {
-            error = "failed to resolve parent hashdecl for '";
-            error += hd->getName();
-            error += "'";
-            return false;
+        // an expression default value is read later (see resolveHashdeclMemberExprDefaults()): the mark stays until all
+        // default values that are read here have been converted
+        if (!has_expr_default) {
+            hdp->setDefaultsPending(false);
         }
     }
 
@@ -20805,7 +20958,7 @@ bool QoreAOTBinaryDeserializer::resolveHashdeclMemberExprDefaults(std::string& e
         }
         ++i;
         // the expression is read as it was when it was read with the members of the hashdecl, with constant
-        // references kept lazy (see resolveHashdeclMembers()), now that the functions, global variables, static
+        // references kept lazy (see resolveHashdeclMemberDefaults()), now that the functions, global variables, static
         // class members and methods that it can reference are registered (qore#7493); the native form keeps them
         // lazy with its last argument (wrap_const_ref_in_rcr), and the tree form never wraps them
         // (deserializeExprTreeFromBlob() does not read the flag of the reader), so no RcrWrapGuard is needed here

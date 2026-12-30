@@ -679,11 +679,124 @@ const TypedHashDecl* typed_hash_decl_private::getParameterizedHashDecl(
     }
 }
 
+void typed_hash_decl_private::instantiateMembers(const typed_hash_decl_private& base) {
+    const QoreTypeInfo* receiver_type_info = thd->getTypeInfo();
+    setParentHashDecl(instantiate_parent_hashdecl(base.parentHashDecl, receiver_type_info));
+    for (auto& mi : base.members.member_list) {
+        HashDeclMemberInfo* member = mi.second ? mi.second->instantiate(receiver_type_info) : nullptr;
+        members.addNoCheck(strdup(mi.first), member);
+    }
+}
+
+bool typed_hash_decl_private::checkTypeLimits() {
+    if (std::any_of(type_args.begin(), type_args.end(), QoreTypeInfo::isBeyondLimit)
+            || (parentHashDecl && QoreTypeInfo::isBeyondLimit(parentHashDecl->getTypeInfo()))
+            || std::any_of(members.member_list.begin(), members.member_list.end(),
+                [](const auto& mi) { return mi.second && QoreTypeInfo::isBeyondLimit(mi.second->getTypeInfo()); })) {
+        typeInfo->setBeyondLimit();
+        orNothingTypeInfo->setBeyondLimit();
+    } else {
+        qore_check_type_limits(typeInfo);
+        qore_check_type_limits(orNothingTypeInfo);
+    }
+    return !QoreTypeInfo::isBeyondLimit(typeInfo) && !QoreTypeInfo::isBeyondLimit(orNothingTypeInfo);
+}
+
+bool typed_hash_decl_private::lacksPendingDefault(const QoreHashNode& h) const {
+    const typed_hash_decl_private* hd = this;
+    // follows hd at half its speed: a cycle of parents is refused later (see parseInit())
+    const typed_hash_decl_private* behind = this;
+    bool step = false;
+    while (hd) {
+        const typed_hash_decl_private* base = hd->parameterized_base ? get(*hd->parameterized_base) : hd;
+        if (base->defaults_pending) {
+            for (auto& mi : hd->members.member_list) {
+                if (h.getKeyValue(mi.first).isNothing()) {
+                    return true;
+                }
+            }
+        }
+        hd = hd->parentHashDecl ? get(*hd->parentHashDecl) : nullptr;
+        if (step) {
+            behind = get(*behind->parentHashDecl);
+        }
+        step = !step;
+        if (hd == behind) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool typed_hash_decl_private::completeParameterizedHashDecls(
+        std::vector<const typed_hash_decl_private*>& completed) {
+    assert(load_state == LoadState::Completing);
+    assert(!copied);
+    // a form made from now on has its members, so the forms to complete are read once
+    size_t i = completed.size();
+    {
+        std::lock_guard<std::mutex> lock(cacheLock());
+        completed.reserve(completed.size() + parameterized_hashdecl_cache.size());
+        for (auto& c : parameterized_hashdecl_cache) {
+            const typed_hash_decl_private* p = get(*c.second);
+            if (p->incomplete) {
+                p->ref();
+                completed.push_back(p);
+            }
+        }
+    }
+    // the types of the members are made as for a new form
+    QoreTypeLimitRefusalHelper refusal(false);
+    MakingHashDeclHelper making(true);
+    try {
+        for (size_t e = completed.size(); i < e; ++i) {
+            typed_hash_decl_private* p = const_cast<typed_hash_decl_private*>(completed[i]);
+            // nothing has read the members of the form: it has no value, and only its type is named
+            assert(!p->parentHashDecl && !p->members.size());
+            assert(p->typeInfo->hasNoConversionCache() && p->orNothingTypeInfo->hasNoConversionCache());
+            p->instantiateMembers(*this);
+            // it keeps what it names, as a new form does; what it keeps already is not added again
+            type_vec_t types;
+            types.reserve(p->members.size());
+            for (auto& mi : p->members.member_list) {
+                if (mi.second) {
+                    types.push_back(mi.second->getTypeInfo());
+                }
+            }
+            qore_type_owner_keep_names(&p->type_owner, types, &type_owner);
+            p->code_init.store(-1, std::memory_order_relaxed);
+            p->hier_code_init.store(-1, std::memory_order_relaxed);
+            p->incomplete = false;
+        }
+    } catch (const HashDeclStackException&) {
+        return false;
+    }
+    return true;
+}
+
+void typed_hash_decl_private::refuseParameterizedHashDecls() noexcept {
+    std::lock_guard<std::mutex> lock(cacheLock());
+    for (auto& c : parameterized_hashdecl_cache) {
+        typed_hash_decl_private* p = get(*c.second);
+        p->typeInfo->setBeyondLimit();
+        p->orNothingTypeInfo->setBeyondLimit();
+        try {
+            p->typeInfo->setRefused();
+            p->orNothingTypeInfo->setRefused();
+        } catch (const std::bad_alloc&) {
+            // there is no memory for the mark: the form stays beyond a limit, with the members that it has, which a type
+            // that is named by a text is not made of
+        }
+        p->incomplete = false;
+    }
+}
+
 const TypedHashDecl* typed_hash_decl_private::makeParameterizedHashDecl(
         const std::vector<const QoreTypeInfo*>& args) const {
     // the declaration and the types of its members are made as a whole
     QoreTypeLimitRefusalHelper refusal(false);
-    {
+    // the loader of an AOT binary initializes the hashdecl when it has its members and all forms have theirs
+    if (load_state == LoadState::Done) {
         // declarations that are made while the members are resolved are not made for this one
         MakingHashDeclHelper making(false);
         const_cast<typed_hash_decl_private*>(this)->parseInit();
@@ -738,13 +851,13 @@ const TypedHashDecl* typed_hash_decl_private::makeParameterizedHashDecl(
     }
 
     priv->thd = new TypedHashDecl(priv);
-    const QoreTypeInfo* receiver_type_info = priv->thd->getTypeInfo();
     try {
-        MakingHashDeclHelper making(true);
-        priv->setParentHashDecl(instantiate_parent_hashdecl(parentHashDecl, receiver_type_info));
-        for (auto& mi : members.member_list) {
-            HashDeclMemberInfo* member = mi.second ? mi.second->instantiate(receiver_type_info) : nullptr;
-            priv->members.addNoCheck(strdup(mi.first), member);
+        if (load_state == LoadState::Pending) {
+            // completed by the loader (see completeParameterizedHashDecls())
+            priv->incomplete = true;
+        } else {
+            MakingHashDeclHelper making(true);
+            priv->instantiateMembers(*this);
         }
     } catch (...) {
         // the unpublished declaration is released
@@ -752,17 +865,7 @@ const TypedHashDecl* typed_hash_decl_private::makeParameterizedHashDecl(
         throw;
     }
     // the types of the declaration are marked before it is published
-    const TypedHashDecl* inst_parent = priv->parentHashDecl;
-    if (std::any_of(args.begin(), args.end(), QoreTypeInfo::isBeyondLimit)
-            || (inst_parent && QoreTypeInfo::isBeyondLimit(inst_parent->getTypeInfo()))
-            || std::any_of(priv->members.member_list.begin(), priv->members.member_list.end(),
-                [](const auto& mi) { return mi.second && QoreTypeInfo::isBeyondLimit(mi.second->getTypeInfo()); })) {
-        priv->typeInfo->setBeyondLimit();
-        priv->orNothingTypeInfo->setBeyondLimit();
-    } else {
-        qore_check_type_limits(priv->typeInfo);
-        qore_check_type_limits(priv->orNothingTypeInfo);
-    }
+    priv->checkTypeLimits();
     // the declaration would have the same type for all type arguments that are refused
     if (std::any_of(args.begin(), args.end(), QoreTypeInfo::isRefused)) {
         priv->typeInfo->setRefused();

@@ -688,6 +688,9 @@ public:
     DLLLOCAL const TypedHashDecl* makeParameterizedHashDecl(
             const std::vector<const QoreTypeInfo*>& args) const;
 
+    //! Sets the parent and the members of a declaration for type arguments from those of its generic hashdecl
+    DLLLOCAL void instantiateMembers(const typed_hash_decl_private& base);
+
     //! Returns the type of the declaration for the type arguments, or a type that accepts no value if the stack is used
     DLLLOCAL const QoreTypeInfo* getParameterizedTypeInfo(const std::vector<const QoreTypeInfo*>& args,
             bool or_nothing = false) const {
@@ -923,6 +926,51 @@ public:
             }
         }
     }
+
+    //! The state of the members of a hashdecl that the loader of an AOT binary creates
+    enum class LoadState : uint8_t {
+        //! the hashdecl has its members
+        Done,
+        //! the loader adds the members later: a parameterized form is made without a parent and without members
+        Pending,
+        //! the hashdecl has its members, and the forms made before are given theirs; it is not initialized now
+        Completing,
+    };
+
+    //! Sets the state of the members of a hashdecl that the loader of an AOT binary creates
+    DLLLOCAL void setLoadState(LoadState state) {
+        load_state = state;
+    }
+
+    //! Sets if the default values of the members are still to be read by the loader of an AOT binary
+    DLLLOCAL void setDefaultsPending(bool pending) {
+        defaults_pending = pending;
+    }
+
+    //! Returns true if \a h is a hash of the hashdecl that lacks a member, and default values are still to be read
+    /** A hash that is converted to the hashdecl then does not get the default values that it would get later
+    */
+    DLLLOCAL bool lacksPendingDefault(const QoreHashNode& h) const;
+
+    //! Gives the parameterized forms that were made before the members existed their parents and members
+    /** Called with the state LoadState::Completing for each hashdecl of a load once the members of all of them exist.
+        The forms made meanwhile are whole; one of them can still name a form without members, by its type only.
+
+        @param completed the forms to complete are added here with a reference each, which the caller releases
+
+        @return false if there is not enough stack; the caller refuses all forms then
+    */
+    DLLLOCAL bool completeParameterizedHashDecls(std::vector<const typed_hash_decl_private*>& completed);
+
+    //! Lets all parameterized forms accept no value, when the load that creates the hashdecl has failed
+    /** Also a form that has its members can name one that has none or that is beyond a limit
+    */
+    DLLLOCAL void refuseParameterizedHashDecls() noexcept;
+
+    //! Marks the types of a declaration for type arguments if they or what it is made of are beyond a limit
+    /** @return false if they are
+    */
+    DLLLOCAL bool checkTypeLimits();
 
     DLLLOCAL HashDeclMemberInfo* findLocalMember(const char* name) {
         return members.find(name);
@@ -1597,6 +1645,12 @@ protected:
     bool parse_init_done = false;
     //! if parseInit() found an error (see parseInitFailed())
     bool parse_init_failed = false;
+    //! the state of the members while the loader of an AOT binary creates the hashdecl; Program parse lock held
+    LoadState load_state = LoadState::Done;
+    //! true for a parameterized form that was made before its generic hashdecl had members
+    bool incomplete = false;
+    //! true while the default values of the members are still to be read by the loader
+    bool defaults_pending = false;
 #ifdef DEBUG
     //! set for a hashdecl read from an AOT binary: its loader initializes it (see QoreAOTLoadSignatureResolveHelper)
     bool aot_load_init = false;
