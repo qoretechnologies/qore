@@ -14,8 +14,23 @@
 
 %exec-class GoogleCloudStorageDataProviderCaFileTest
 
+#! the code of the Programs that are lent a connection
+const BorrowerCode = "
+string sub token(object conn) {
+    return conn.getAccessToken();
+}
+object sub provider(object conn) {
+    return conn.getDataProvider();
+}
+";
+
 class TokenEndpointHandler inherits AbstractHttpRequestHandler {
+    public {
+        Sequence requests();
+    }
+
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        requests.next();
         return makeResponse(200, "{\"access_token\":\"test-gcs-token\",\"expires_in\":3600}",
             {"Content-Type": "application/json"});
     }
@@ -24,6 +39,7 @@ class TokenEndpointHandler inherits AbstractHttpRequestHandler {
 class GoogleCloudStorageDataProviderCaFileTest inherits QUnit::Test {
     private {
         HttpServer hs;
+        TokenEndpointHandler handler();
         int port;
         TmpDir tmp;
         string ca_file;
@@ -33,7 +49,7 @@ class GoogleCloudStorageDataProviderCaFileTest inherits QUnit::Test {
     constructor() : QUnit::Test("GoogleCloudStorageDataProviderCaFile", "1.0") {
         Logger lg("gcs-ca-test", LoggerLevel::getLevelError());
         hs = new HttpServer(<HttpServerOptionInfo>{"logger": lg});
-        hs.setDefaultHandler("token", new TokenEndpointHandler());
+        hs.setDefaultHandler("token", handler);
         hash<auto> l = hs.addListener(<HttpListenerOptionInfo>{
             "node": "127.0.0.1",
             "service": 0,
@@ -66,6 +82,8 @@ class GoogleCloudStorageDataProviderCaFileTest inherits QUnit::Test {
             \testConnectionDataProviderCaCertData());
         addTestCase("GCS connection getDataProvider() token exchange rejects untrusted CA",
             \testConnectionDataProviderWrongCaRejected());
+        addTestCase("the token exchange for a borrower uses the CA certificates of the connection's creator",
+            \testBorrower());
         set_return_value(main());
     }
 
@@ -125,5 +143,63 @@ class GoogleCloudStorageDataProviderCaFileTest inherits QUnit::Test {
         });
         AbstractDataProvider dp = conn.getDataProvider();
         assertThrows("GCP-AUTH-ERROR", \dp.getRestClientForGenericCall());
+    }
+
+    #! creates a Program that is restricted from the given domains, and lends connections to it
+    private static Program getBorrower(int po) {
+        Program borrower(PO_NEW_STYLE | po);
+        # a host that lends a connection allows its files and servers in the sandbox
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        borrower.setSandboxManager(sm);
+        borrower.parse(BorrowerCode, "borrower");
+        return borrower;
+    }
+
+    #! the token exchange for code that was lent the connection takes the trust options that the connection's creator gave
+    private testBorrower() {
+        hash<auto> opts = {
+            "gcp_project_id": "test-proj",
+            "gcp_sa_json_path": sa_file,
+        };
+        Program borrower = getBorrower(PO_NO_FILESYSTEM);
+        GoogleCloudStorageRestConnection conn("gcs-lent", "test", sprintf("gcs://127.0.0.1:%d", port), {}, opts + {
+            "ssl_ca_cert_data": TestCertificates::CertPem,
+        });
+        GcpAuth::clearTokenCache();
+        assertEq("test-gcs-token", borrower.callFunction("token", conn));
+        GcpAuth::clearTokenCache();
+        # restricted code does not get the client of the data provider, so it is checked here
+        AbstractDataProvider dp = borrower.callFunction("provider", conn);
+        assertEq("Bearer test-gcs-token", dp.getRestClientForGenericCall().getDefaultHeaders().Authorization);
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            # the options are changed after the check of the connection and before they are used
+            call_static_method("ConnectionProvider::AbstractConnection", "dbgSetLentTargetHook",
+                sub (AbstractConnection c) {
+                    c.opts.ssl_ca_file = sa_file;
+                    cast<RestConnection>(c).real_opts.ssl_ca_file = sa_file;
+                });
+            on_exit call_static_method("ConnectionProvider::AbstractConnection", "dbgSetLentTargetHook");
+            GcpAuth::clearTokenCache();
+            assertEq("test-gcs-token", borrower.callFunction("token", conn), "changed after the check");
+            # the change was made: later calls are refused
+            assertEq(sa_file, conn.opts.ssl_ca_file);
+            GcpAuth::clearTokenCache();
+            foreach string func in (("token", "provider")) {
+                assertThrows("PERMISSION-DENIED", sub () { borrower.callFunction(func, conn); });
+            }
+        }
+
+        # no request is made for code that may not read the path of the certificates, or may not use the network
+        foreach int po in ((PO_NO_FILESYSTEM, PO_NO_NETWORK, PO_NO_NETWORK | PO_NO_FILESYSTEM)) {
+            GcpAuth::clearTokenCache();
+            conn = new GoogleCloudStorageRestConnection("gcs-lent", "test", sprintf("gcs://127.0.0.1:%d", port), {},
+                opts + {"ssl_ca_file": ca_file});
+            borrower = getBorrower(po);
+            int requests = handler.requests.getCurrent();
+            assertThrows("GCP-AUTH-ERROR", sub () { borrower.callFunction("token", conn); });
+            assertEq(requests, handler.requests.getCurrent());
+        }
     }
 }

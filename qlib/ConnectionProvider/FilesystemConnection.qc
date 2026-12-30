@@ -346,7 +346,6 @@ public class FilesystemConnection inherits AbstractConnectionWithInfo {
         }
     }
 
-    #! Common constructor initialization
     #! Normalizes the parsed filesystem URL after deserialization
     private:internal deserializeMembers(hash<auto> members) {
         remove path_given;
@@ -355,6 +354,7 @@ public class FilesystemConnection inherits AbstractConnectionWithInfo {
         }
     }
 
+    #! Common constructor initialization
     private setupFsOpts() {
         # the URL hash is parsed with parse_url() which will put a string in the
         # "host" key if it does not look like an absolute path, in which case "host"
