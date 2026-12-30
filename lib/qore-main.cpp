@@ -28,6 +28,7 @@
     information.
 */
 
+#include <optional>
 #include <qore/Qore.h>
 
 #include <qore/DBI.h>
@@ -422,18 +423,17 @@ bool qore_cleanup_left_library() {
 void qore_cleanup() {
     // a pending thread cancellation or program interrupt on the main thread must not abort process-end teardown
     // (exit hooks, module del handlers, global/static destructors, remaining Program cleanup); the request stays
-    // pending, sandbox limits remain active, and the scope ends before delete_qore_threads() releases thread data
-    // (qore#10197)
-    {
-        QoreProcessEndCancelDeferralHelper cdh;
+    // pending, sandbox limits remain active, and cdh.reset() below ends the deferral before QoreJIT::shutdown() and
+    // delete_qore_threads() release thread data (qore#10197)
+    std::optional<QoreProcessEndCancelDeferralHelper> cdh(std::in_place);
 
-        // A background thread finishes its teardown after it has left its Program, with thread_counter.dec() as the last
-        // thing it does, so a host that has only destroyed its Programs (qore_destroy_program() waits for the threads
-        // running in them) can still have threads finishing here, using what this function frees and, once the process
-        // exits, the counter itself; the qore binary waits in ~QoreProgramHelper() already.  Teardown cannot be
-        // interrupted, so this is the internal, non-interruptible wait.  The exit hooks, which can stop threads that
-        // would otherwise run forever, run first, unless they have run already (see ~QoreProgramHelper())
-        qore_run_exit_hooks(nullptr);
+    // A background thread finishes its teardown after it has left its Program, with thread_counter.dec() as the last
+    // thing it does, so a host that has only destroyed its Programs (qore_destroy_program() waits for the threads
+    // running in them) can still have threads finishing here, using what this function frees and, once the process
+    // exits, the counter itself; the qore binary waits in ~QoreProgramHelper() already.  Teardown cannot be
+    // interrupted, so this is the internal, non-interruptible wait.  The exit hooks, which can stop threads that
+    // would otherwise run forever, run first, unless they have run already (see ~QoreProgramHelper())
+    qore_run_exit_hooks(nullptr);
     qore_counter_ops(thread_counter).waitForZero();
 
     // the process-end callbacks of the modules run before anything is torn down (qore#7191)
@@ -575,7 +575,10 @@ void qore_cleanup() {
         QoreJIT::instance().finishDetachedCompile();
         return;
     }
-    }
+
+    // end process-end cancellation deferral while thread data is still alive, before QoreJIT::shutdown() and
+    // delete_qore_threads() tear down the runtime (qore#10197)
+    cdh.reset();
 
     // All module programs and their callable UserVariantBase objects are gone, so native entry
     // points can no longer be reached and the LLVM execution engine may now be released safely.

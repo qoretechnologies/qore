@@ -61,15 +61,17 @@ register_exit_hook(sub () {
     printf(\"hook-done\\n\");
 });
 int t = gettid();
-Counter done(1);
-background sub () {
-    cancel_thread(t, \"pending at exit\");
-    done.dec();
-}();
-try {
+defer_thread_cancel(sub () {
+    Counter done(1);
+    background sub () {
+        cancel_thread(t, \"pending at exit\");
+        done.dec();
+    }();
     done.waitForZero();
-    # ensure cancellation is observed and caught, leaving it pending
-    usleep(50ms);
+});
+# observe and catch THREAD-CANCELLED deterministically, leaving it pending
+try {
+    AutoLock al(m);
 } catch (hash<ExceptionInfo> ex) {
     if (ex.err != \"THREAD-CANCELLED\") {
         rethrow;
@@ -109,6 +111,35 @@ bg_go.dec();
     }
 
     childProgramDeletionInterruptibleTest() {
+        string child_src = "
+class SbObj {
+    private {
+        Queue q;
+    }
+    constructor(Queue q) {
+        self.q = q;
+    }
+    destructor() {
+        q.push(\"sb-dtor-ran\");
+    }
+}
+our *SbObj gobj;
+sub init(Queue q) {
+    gobj = new SbObj(q);
+}
+";
+        # Baseline without a pending cancellation: the sandboxed child Program's destructor runs
+        {
+            Queue q0();
+            SandboxManager sm0();
+            Program p0(PO_NEW_STYLE | PO_NO_THREAD_CONTROL, True);
+            p0.setSandboxManager(sm0);
+            p0.parse(child_src, "child-pgm-baseline");
+            p0.callFunction("init", q0);
+            delete p0;
+            assertEq("sb-dtor-ran", q0.get(HangGuard));
+        }
+
         # Deleting a sandboxed child Program while a cancellation is pending must still honour the cancellation
         # (its sandboxed destructor is skipped) and must leave the cancellation pending on the deleting thread
         Queue q();
@@ -118,21 +149,7 @@ bg_go.dec();
             SandboxManager sm();
             Program p(PO_NEW_STYLE | PO_NO_THREAD_CONTROL, True);
             p.setSandboxManager(sm);
-            p.parse("
-our *Queue gq;
-class SbObj {
-    destructor() {
-        if (gq) {
-            gq.push(\"sb-dtor-ran\");
-        }
-    }
-}
-our *SbObj gobj;
-sub init(Queue q) {
-    gq = q;
-    gobj = new SbObj();
-}
-", "child-pgm-interruptible");
+            p.parse(child_src, "child-pgm-interruptible");
             p.callFunction("init", q);
             int tid = gettid();
             defer_thread_cancel(sub () {
@@ -317,17 +334,17 @@ defer_thread_cancel(sub () {
         hash<auto> r = runScript(exit_code);
         assertEq(42, r.rc, sprintf("stdout=%y stderr=%y", r.stdout, r.stderr));
 
-        # 2. A hanging exit hook with pending cancellation is still ended promptly by SIGTERM
+        # 2. A hanging exit hook with pending cancellation is still ended promptly by SIGTERM (synchronized via FIFO)
         string dir = make_tmp_dir("pending-cancel-sig-");
         on_exit remove_tree(dir);
-        string ready_file = dir + "/ready";
+        string fifo = dir + "/ready.fifo";
         string script = dir + "/hang.qr";
         File f();
         f.open2(script, O_CREAT | O_WRONLY | O_TRUNC);
         f.write(sprintf("%%modern
 register_exit_hook(sub () {
     File rf();
-    rf.open2(%y, O_CREAT | O_WRONLY | O_TRUNC);
+    rf.open2(%y, O_WRONLY);
     rf.write(\"ready\\n\");
     rf.close();
     Counter never(1);
@@ -339,39 +356,47 @@ defer_thread_cancel(sub () {
     background sub () { cancel_thread(t); done.dec(); }();
     done.waitForZero();
 });
-", ready_file));
+", fifo));
         f.close();
 
         string qore_bin = TestInterpreter::qore_interpreter();
-        string sh_cmd = sprintf("'%s' '%s' & p=$!; i=0; while [ ! -f '%s' ] && [ $i -lt 200 ]; do sleep 0.05; i=$((i+1)); done; kill -TERM $p 2>/dev/null; wait $p",
-            qore_bin, script, ready_file);
+        string sh_cmd = sprintf(
+            "mkfifo '%s' && '%s' '%s' & p=$!; read line < '%s'; kill -TERM $p 2>/dev/null; wait $p",
+            fifo, qore_bin, script, fifo);
         hash<auto> sr = ExecModeHarness::run_command(sh_cmd);
-        assertTrue(is_file(ready_file), "child entered hanging exit hook");
-        assertNeq(0, sr.rc, "SIGTERM ended the hanging exit hook");
+        assertEq(128 + SIGTERM, sr.rc, sprintf("expected SIGTERM exit status (128+SIGTERM), got %d", sr.rc));
 
-        # 3. A sandboxed Program with a wall-time limit invoked during an exit hook is still interrupted by the limit
+        # 3. A trusted-governed sandbox wall-time limit still ends a wait in an exit hook even while a pending
+        # thread cancellation is deferred by QoreProcessEndCancelDeferralHelper (limits-only deferral)
         string sb_code = "
 SandboxManager sm();
+sm.setUncontrolledApiPolicy(True);
 sm.setWallTimeLimit(100);
-Program sp(PO_NEW_STYLE | PO_NO_THREAD_CONTROL, True);
-sp.parse(\"sub spin() { while (True) { usleep(10ms); } }\", \"sb-hang\");
+Program sp(PO_NEW_STYLE, True);
+sp.parse(\"sub wait_forever() { Counter never(1); never.waitForZero(5s); }\", \"sb-hang\");
 sp.setSandboxManager(sm);
 our *Program gsp = sp;
 remove sp;
 register_exit_hook(sub () {
     try {
-        gsp.callFunction(\"spin\");
+        gsp.callFunction(\"wait_forever\");
         printf(\"unexpected-return\\n\");
     } catch (hash<ExceptionInfo> ex) {
         printf(\"sandbox-%s\\n\", ex.err);
     }
 });
+int t = gettid();
+defer_thread_cancel(sub () {
+    Counter done(1);
+    background sub () { cancel_thread(t, \"pending during limit\"); done.dec(); }();
+    done.waitForZero();
+});
 ";
         hash<auto> sbr = runScript(sb_code);
         assertEq(0, sbr.rc, sprintf("stdout=%y stderr=%y", sbr.stdout, sbr.stderr));
         assertEq("", sbr.stderr, sprintf("unexpected stderr: %y", sbr.stderr));
-        assertTrue(sbr.stdout =~ /sandbox-PROGRAM-INTERRUPTED|sandbox-SANDBOX-TIMEOUT|sandbox-CALL-TIMEOUT|sandbox-WALL-TIME-LIMIT-EXCEEDED/,
-            sprintf("expected sandbox timeout in stdout=%y", sbr.stdout));
+        assertEq("sandbox-SANDBOX-TIMEOUT", trim(sbr.stdout),
+            sprintf("expected SANDBOX-TIMEOUT in stdout=%y", sbr.stdout));
     }
 
     compiledQccTest() {

@@ -75,7 +75,10 @@ QoreProgramHelper::~QoreProgramHelper() {
     }
     // a pending thread cancellation or program interrupt on the main thread must not abort process-end teardown
     // (exit hooks, thread drain, and main Program cleanup); the request stays pending, sandbox limits remain
-    // active, and child Program deletion (which does not use QoreProgramHelper) stays interruptible (qore#10197)
+    // active, and child Program deletion (which does not use QoreProgramHelper) stays interruptible.  For a foreign
+    // thread not yet registered before QoreForeignThreadHelper runs below, thread_data is null so this helper is a
+    // no-op, which is harmless because a freshly registered foreign thread has no pending cancellation request
+    // (qore#10197)
     QoreProcessEndCancelDeferralHelper cdh;
 
     // the exit hooks can stop threads that would otherwise run forever
