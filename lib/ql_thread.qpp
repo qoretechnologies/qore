@@ -1726,10 +1726,11 @@ int active_exception_count() [dom=PROCESS;flags=CURRENT_THREAD_ONLY] {
     is left for the next call.
 
     @par Which Threads Can Be Cancelled
-    A request issued from an unrestricted @ref Qore::Program "Program" — one with no
+    A request issued from a @ref Qore::Program "Program" with no
     @ref Qore::SandboxManager "SandboxManager" governing it or any enclosing caller
-    \c Program — applies to any thread. Such a program can already terminate the entire
-    process, so restricting it protects nothing.
+    \c Program applies to any thread (parse options alone do not scope the request, though
+    @ref Qore::PO_NO_THREAD_CONTROL prevents calling \c cancel_thread()). Such a program can
+    already terminate the entire process, so restricting it protects nothing.
 
     A request issued from a sandboxed \c Program is scoped to that program: it is only honored
     if the target thread is executing in that program, or in a call that originated in it.

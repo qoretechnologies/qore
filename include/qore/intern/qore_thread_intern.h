@@ -5562,6 +5562,30 @@ private:
     bool skip_dtor = false;
 };
 
+//! Defers thread cancellations, cancellation scopes, and program interrupts on the current thread while
+//! process-end teardown runs (QoreProgramHelper::~QoreProgramHelper() and qore_cleanup()), without clearing any
+//! pending request and without deferring sandbox limits (qore#10197)
+/** Uses the same limits-only deferral counter as QoreDestructorCancelHelper for trusted classes
+    (ThreadData::dtor_cancel_defer_count) without counting a destructor run:
+    - pending thread cancellations, cancellation scopes, and program interrupts do not abort exit hooks,
+      module delete closures, global/static destructors, or main Program teardown;
+    - sandbox call budgets and memory limits (QCR_SANDBOX_LIMIT) are still enforced, and entering restricted
+      code or a sandboxed destructor still suspends the deferral;
+    - OS signals (SIGINT/SIGTERM/SIGKILL) and exit() are unaffected and still terminate a hanging teardown;
+    - child Program deletion does not use this helper and stays interruptible.
+*/
+class QoreProcessEndCancelDeferralHelper {
+public:
+    DLLLOCAL QoreProcessEndCancelDeferralHelper();
+    DLLLOCAL ~QoreProcessEndCancelDeferralHelper();
+
+    DLLLOCAL QoreProcessEndCancelDeferralHelper(const QoreProcessEndCancelDeferralHelper&) = delete;
+    DLLLOCAL QoreProcessEndCancelDeferralHelper& operator=(const QoreProcessEndCancelDeferralHelper&) = delete;
+
+private:
+    ThreadData* td = nullptr;
+};
+
 //! The deadline of a wait with a timeout whose condition wait can end before the timeout without its predicate
 /** A condition wait can end early: a spurious wakeup, a wakeup for a cancellation request that is not delivered (out
     of the thread's scope, or for another Program's interrupt), or another waiter that took what it waited for.  A
