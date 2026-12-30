@@ -150,6 +150,10 @@ nothing sub start_provider(object provider) {
     provider.observersReady();
 }
 
+object sub make_copy(object provider) {
+    return provider.copy();
+}
+
 object sub make_subclass(object client) {
     return new SandboxedProvider(client);
 }
@@ -243,6 +247,7 @@ class DataProviderConnectionUpdateSandboxTest inherits QUnit::Test {
         addTestCase("a provider that sandboxed code created", \sandboxProviderTest());
         addTestCase("trusted code changes the client while sandboxed code starts it", \changedInStartTest());
         addTestCase("a provider and clients that were created for sandboxed code", \containerTest());
+        addTestCase("the end of a provider that was created for sandboxed code", \containerEndTest());
         addTestCase("the client of the sandbox gives way to a client of trusted code", \mixedTest());
         addTestCase("the logger of the provider", \loggerTest());
         addTestCase("the new client connects only where the sandbox may", \policyTest());
@@ -254,6 +259,11 @@ class DataProviderConnectionUpdateSandboxTest inherits QUnit::Test {
             addTestCase("a provider class of " + sandbox + " is refused", \subclassTest(), trusted);
         }
         addTestCase("a module that trusted code loaded by its path", \hostModuleTest());
+        foreach bool sandboxed in ((True, False)) {
+            string code_type = sandboxed ? "sandboxed" : "trusted";
+            addTestCase("a copy that " + code_type + " code made gets a client of trusted code", \copyTest(),
+                sandboxed);
+        }
         addTestCase("a provider of code with further restrictions", \restrictedTest());
         addTestCase("the observers of objects of a sandbox", \handoverTest());
         host_module_path = makeModule("Host", "host", "Host");
@@ -409,6 +419,43 @@ class DataProviderConnectionUpdateSandboxTest inherits QUnit::Test {
         assertEq("one", handler.opened.get(20s).path);
         checkChanged(provider, first, second, observer, "one", NOTHING);
         stop(second, "two");
+    }
+
+    #! The end of a copy disconnects the client that it got only if the code that made the copy owns the client
+    copyTest(bool sandboxed) {
+        Program p = program();
+        WebSocketClientWithSerialization first = client("one");
+        object provider = new WebSocketClientDelayedDataProvider({"wsclient": first});
+        object provider_copy = sandboxed ? p.callFunction("make_copy", provider) : provider.copy();
+        WebSocketClientWithSerialization second = client("two");
+        provider_copy.updateConnectionObjects(second, second);
+        # the new client of a provider that has not started connects with its observers
+        provider_copy.observersReady();
+        assertTrue(second.isOpen());
+        assertEq("two", handler.opened.get(20s).path);
+        remove provider_copy;
+        assertEq(sandboxed, second.isOpen());
+        second.disconnect();
+        assertFalse(second.isOpen());
+        waitClosed("two");
+    }
+
+    #! The end of a provider that a host made for sandboxed code disconnects the client that it got from the host
+    containerEndTest() {
+        Program p = container();
+        object first = p.callFunction("create", object sub () { return client("one"); });
+        object provider = p.callFunction("create", object sub () {
+            return new WebSocketClientDelayedDataProvider({"wsclient": first});
+        });
+        object second = p.callFunction("create", object sub () { return client("two"); });
+        provider.updateConnectionObjects(second, second);
+        # the new client of a provider that has not started connects with its observers
+        provider.observersReady();
+        assertTrue(second.isOpen());
+        assertEq("two", handler.opened.get(20s).path);
+        remove provider;
+        assertFalse(second.isOpen());
+        waitClosed("two");
     }
 
     containerTest() {

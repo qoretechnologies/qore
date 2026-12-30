@@ -142,8 +142,22 @@ class SteppedClient inherits TestClient {
         bool fail_preamble = False;
         #! the next connection cannot be used, which is found after it was published
         bool fail_start = False;
+        #! no attempt of a reconnect gets a connection
+        bool unreachable = False;
         #! the logger fails when the thread of a reconnect was started
         bool fail_log = False;
+        #! no reconnect can be started
+        bool fail_reconnect = False;
+        #! called before a reconnect cannot be started
+        *code<nothing()> on_fail;
+        #! gets a value when an automatic reconnect could not be started
+        Queue not_started();
+        #! gets a value when an automatic reconnect was started, or was not needed any more, or one that was asked for
+        Queue start_done();
+        #! gets a value when a connection was lost that is not made again
+        Queue not_reconnected();
+        #! gets a value when the thread of a reconnect has ended
+        Queue thread_ended();
         #! the TID of the last reconnect that called the preamble
         int reconnect_tid;
         #! called once when a connection is reported closed
@@ -178,7 +192,28 @@ class SteppedClient inherits TestClient {
         finished.push(numbers{gettid().toString()});
     }
 
+    #! Holds the client's lock for longer than the time limit of the call that pushes to \a take
+    holdLock(Queue take, Queue taken) {
+        take.get(HangGuard);
+        AutoLock al(m);
+        taken.push(True);
+        usleep(1500ms);
+    }
+
+    private startReconnect() {
+        if (fail_reconnect) {
+            if (on_fail) {
+                on_fail();
+            }
+            throw "TEST-RECONNECT", "the reconnect cannot be started";
+        }
+        TestClient::startReconnect();
+        start_done.push(True);
+    }
+
     private reconnectPreamble() {
+        # deleted with the data of the thread
+        save_thread_data("end signal", new EndSignal(thread_ended));
         int n = ++preambles;
         numbers{gettid().toString()} = n;
         reconnect_tid = gettid();
@@ -212,6 +247,9 @@ class SteppedClient inherits TestClient {
 
     private reestablishConnection(reference<hash<auto>> info) {
         step("attempt");
+        if (unreachable) {
+            throw "TEST-UNREACHABLE", "the server cannot be reached";
+        }
         TestClient::reestablishConnection(\info);
     }
 
@@ -224,6 +262,9 @@ class SteppedClient inherits TestClient {
         if (fmt =~ /no further attempt is made/) {
             step("superseded");
         }
+        if (fmt =~ /reconnect flag not set/) {
+            not_reconnected.push(True);
+        }
         if (fail_log && fmt =~ /starting reconnect in TID/) {
             fail_log = False;
             throw "TEST-LOGGER", "the logger failed";
@@ -234,6 +275,8 @@ class SteppedClient inherits TestClient {
     private logError(string fmt, ...) {
         if (fmt =~ /Failed to reconnect/) {
             step("failed");
+        } else if (fmt =~ /handleAsyncShutdown failed/) {
+            not_started.push(True);
         }
         logArgs(LoggerLevel::ERROR, fmt, argv);
     }
@@ -299,6 +342,24 @@ class WebSocketClientRefusedCloseTest inherits QUnit::Test {
         addTestCase("a reconnect while one that failed is ending", \failedPreambleTest());
         addTestCase("the end of an older reconnect does not end the newer one", \olderReconnectTest());
         addTestCase("a reconnect takes the place of an automatic one", \automaticReconnectTest());
+        addTestCase("a borrower's reconnect while an automatic one waits for its next attempt",
+            \borrowerAutomaticTest(), "delay");
+        addTestCase("a borrower's reconnect before an automatic one made its first attempt",
+            \borrowerAutomaticTest(), "preamble-1");
+        addTestCase("a borrower's reconnect in the closing callback before an automatic one",
+            \borrowerAutomaticTest(), "closing");
+        addTestCase("a borrower's reconnect after the host closed the run in the closing callback", \runClosedTest(),
+            False);
+        addTestCase("a borrower's reconnect after the host closed the run of the next connection", \runClosedTest(),
+            True);
+        addTestCase("the reconnect of sandboxed code that owns the client", \sandboxedOwnerTest());
+        addTestCase("a borrower's reconnect after an automatic one could not be started", \notStartedTest());
+        addTestCase("a borrower's reconnect after a disconnect in the closing callback", \disconnectInClosingTest(),
+            False);
+        addTestCase("a borrower's reconnect that ends in the closing callback after a disconnect",
+            \disconnectInClosingTest(), True);
+        addTestCase("the time of a call ends while its reconnect that failed waits for the client",
+            \timeOverTest());
         addTestCase("a reconnect goes on after a connection that could not be used", \failedStartTest());
         addTestCase("a logger that fails does not end an automatic reconnect", \failedLoggerTest());
         addTestCase("a reconnect after one whose thread was canceled", \canceledReconnectTest());
@@ -773,6 +834,236 @@ class WebSocketClientRefusedCloseTest inherits QUnit::Test {
         assertEq(2, ws.finished.get(HangGuard));
         assertEq(count + 1, ws.getNumConnects());
         checkReconnected(ws, "in place of the automatic one");
+    }
+
+    #! The owner's automatic reconnect serves the call of a borrower, and does not end with the borrower
+    /** @param state what the automatic reconnect does when the borrower calls reconnect()
+    */
+    borrowerAutomaticTest(string state) {
+        string step = state == "closing" ? "preamble-1" : state;
+        foreach string end in ("stopped", "stopped after the connection", "disconnect") {
+            SteppedClient ws(url, True);
+            ws.connect();
+            SandboxManager sm();
+            Program borrower = getBorrower(sm, True);
+            ws.unreachable = True;
+            ws.steps{step} = True;
+            if (state == "closing") {
+                ws.on_closing = sub () { borrower.callFunction("do_reconnect", ws); };
+            }
+            # the server closes the connection
+            ws.send("end");
+            checkAt(ws, step);
+            if (state != "closing") {
+                borrower.callFunction("do_reconnect", ws);
+            }
+            switch (end) {
+                case "stopped": sm.requestInterrupt(); break;
+                case "disconnect": ws.disconnect(); break;
+            }
+            ws.unreachable = False;
+            ws.go{step}.push(True);
+            assertEq(1, ws.finished.get(HangGuard), end);
+            assertEq(1, ws.getPreambles(), end + ": no other reconnect was made");
+            if (end == "disconnect") {
+                assertEq(0, ws.reconnected.size());
+                assertFalse(ws.isReconnecting());
+                assertFalse(ws.isOpen());
+                continue;
+            }
+            assertEq(1, ws.reconnected.size(), end);
+            ws.reconnected.get(HangGuard);
+            if (end == "stopped after the connection") {
+                sm.requestInterrupt();
+            }
+            delete borrower;
+            assertTrue(ws.getReconnect());
+            checkReconnected(ws, end);
+        }
+    }
+
+    #! An automatic reconnect that has no usable run cannot serve the call of a borrower, which makes its own
+    /** @param second the owner makes another connection before the lost one was reported closed, and the host closes
+        that one
+    */
+    runClosedTest(bool second) {
+        list<code<nothing()>> requests;
+        hash<string, code> caps = {
+            "register_producer_close": code<nothing()> sub (code<nothing()> request) {
+                requests += request;
+                return sub () {};
+            },
+        };
+        *SteppedClient made;
+        {
+            ThreadCapabilityScope scope(caps);
+            made = new SteppedClient(url, True);
+        }
+        SteppedClient ws = made;
+        ws.connect();
+        SandboxManager sm();
+        Program borrower = getBorrower(sm, True);
+        Queue done();
+        ws.on_closing = sub () {
+            if (second) {
+                ws.connect();
+            }
+            code<nothing()> request = requests.last();
+            request();
+            if (second) {
+                # the connection that the host closes is not made again
+                ws.not_reconnected.get(HangGuard);
+            }
+            borrower.callFunction("do_reconnect", ws);
+            done.push(True);
+        };
+        # the server closes the connection
+        ws.send("end");
+        assertTrue(done.get(HangGuard));
+        assertTrue(ws.reconnected.get(HangGuard).toBool());
+        checkReconnected(ws, "by the borrower");
+    }
+
+    #! Sandboxed code that owns the client does not wait for the next attempt of the automatic reconnect
+    sandboxedOwnerTest() {
+        SandboxManager sm();
+        Program owner = getBorrower(sm, True, ("WebSocketClient",), "
+class OwnClient inherits WebSocketClient::WebSocketClientWithSerialization {
+    public {
+        bool unreachable = True;
+        Queue waits();
+        Queue opened();
+        int preambles = 0;
+    }
+
+    constructor(string url) : WebSocketClientWithSerialization({'url': url, 'reconnect': True}) {
+    }
+
+    private reconnectPreamble() {
+        ++preambles;
+        WebSocketClientWithSerialization::reconnectPreamble();
+    }
+
+    private reestablishConnection(reference<hash<auto>> info) {
+        if (unreachable) {
+            throw 'TEST-UNREACHABLE', 'the server cannot be reached';
+        }
+        WebSocketClientWithSerialization::reestablishConnection(\\info);
+    }
+
+    private timeout getReconnectDelay() {
+        waits.push(True);
+        return 10m;
+    }
+
+    private reconnectPostamble() {
+        opened.push(True);
+    }
+}
+
+our object client;
+
+sub lose(string url) {
+    client = new OwnClient(url);
+    client.connect();
+    client.send('end');
+    client.waits.get(60s);
+}
+
+int sub again() {
+    client.unreachable = False;
+    client.reconnect();
+    client.opened.get(60s);
+    return client.preambles;
+}
+
+sub finish() {
+    client.disconnect();
+}
+");
+        owner.callFunction("lose", url);
+        assertEq(1, owner.callFunction("again"), "the automatic reconnect served the call");
+        owner.callFunction("finish");
+    }
+
+    #! No automatic reconnect is about to start any more: the call of the borrower makes its own
+    notStartedTest() {
+        SteppedClient ws(url, True);
+        ws.connect();
+        SandboxManager sm();
+        Program borrower = getBorrower(sm, True);
+        ws.fail_reconnect = True;
+        # the server closes the connection
+        ws.send("end");
+        ws.not_started.get(HangGuard);
+        ws.fail_reconnect = False;
+        borrower.callFunction("do_reconnect", ws);
+        assertEq(1, ws.reconnected.get(HangGuard));
+        assertEq(1, ws.finished.get(HangGuard));
+        checkReconnected(ws, "by the borrower");
+    }
+
+    #! The owner's disconnect ends the automatic reconnect that is about to start; the borrower's ends with the borrower
+    /** @param in_callback the borrower is stopped before the closing callback returns
+    */
+    disconnectInClosingTest(bool in_callback) {
+        SteppedClient ws(url, True);
+        ws.connect();
+        SandboxManager sm();
+        Program borrower = getBorrower(sm, True);
+        ws.steps."preamble-1" = True;
+        code stop = sub () {
+            ws.at.get(HangGuard);
+            sm.requestInterrupt();
+            ws.go."preamble-1".push(True);
+            ws.thread_ended.get(HangGuard);
+        };
+        ws.on_closing = sub () {
+            ws.disconnect();
+            borrower.callFunction("do_reconnect", ws);
+            if (in_callback) {
+                stop();
+            }
+        };
+        # the server closes the connection
+        ws.send("end");
+        # the borrower's reconnect, and the automatic one after the callback
+        ws.start_done.get(HangGuard);
+        ws.start_done.get(HangGuard);
+        if (!in_callback) {
+            stop();
+        }
+        assertEq(0, ws.reconnected.size());
+        assertEq(1, ws.getPreambles());
+        assertFalse(ws.isReconnecting());
+        assertFalse(ws.isOpen());
+        assertFalse(ws.getReconnect());
+    }
+
+    #! The reconnect that failed does not count as running, so that the next call makes one
+    timeOverTest() {
+        SteppedClient ws(url);
+        ws.connect();
+        ws.disconnect();
+        SandboxManager sm();
+        Program borrower = getBorrower(sm, True);
+        Queue take();
+        Queue taken();
+        background ws.holdLock(take, taken);
+        ws.fail_reconnect = True;
+        ws.on_fail = sub () {
+            take.push(True);
+            taken.get(HangGuard);
+        };
+        sm.setWallTimeLimit(1000);
+        # the lock is given also when the time is over
+        assertThrows("TEST-RECONNECT", \borrower.callFunction(), ("do_reconnect", ws));
+        assertFalse(ws.isReconnecting());
+        ws.fail_reconnect = False;
+        sm.setWallTimeLimit(0);
+        borrower.callFunction("do_reconnect", ws);
+        assertEq(1, ws.reconnected.get(HangGuard));
+        checkReconnected(ws, "by the next call");
     }
 
     #! An attempt that fails after its connection was published is followed by another one

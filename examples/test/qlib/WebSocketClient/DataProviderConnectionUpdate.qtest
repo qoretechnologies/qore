@@ -121,7 +121,8 @@ class DataProviderConnectionUpdateTest inherits QUnit::Test {
         addTestCase("update", \updateTest());
         addTestCase("the new client connects once", \connectTest());
         addTestCase("a client that cannot be disconnected", \failedDisconnectTest());
-        addTestCase("the thread of the change is cancelled", \cancelledTest());
+        addTestCase("the thread is cancelled before the change", \cancelledTest(), False);
+        addTestCase("the thread is cancelled during the change", \cancelledTest(), True);
         addTestCase("the connection is changed while the new client connects", \nestedTest());
         addTestCase("the old client is started during a change", \startedAgainTest());
         addTestCase("the client is changed during its start", \changedInStartTest());
@@ -187,31 +188,45 @@ class DataProviderConnectionUpdateTest inherits QUnit::Test {
         }
     }
 
-    #! A thread that is cancelled when the new client is set leaves it with the call that disconnects it
-    cancelledTest() {
+    #! A thread that is cancelled leaves the provider with one of the clients and the call that disconnects this one
+    /** @param changed if the thread is cancelled when the first client has been disconnected, and not before that
+    */
+    cancelledTest(bool changed) {
         OfflineClient first();
         TestProvider provider(first);
         OfflineClient second();
-        second.asked = new Queue();
+        Queue asked();
+        if (changed) {
+            first.disconnected = sub () {
+                defer_thread_cancel(sub () {
+                    asked.push(gettid());
+                    first.go.waitForZero(HangGuard);
+                });
+            };
+        } else {
+            second.asked = asked;
+        }
         Queue ended();
         background sub () {
             try {
                 provider.updateConnectionObjects(second, second);
             } catch () {
-                # the cancellation may be raised after the step
+                # the cancellation may be raised after the change
             }
             clear_thread_cancel();
             ended.push(True);
         }();
-        int tid = second.asked.get(HangGuard);
+        int tid = asked.get(HangGuard);
         cancel_thread(tid, "test");
-        second.go.dec();
+        (changed ? first : second).go.dec();
         ended.get(HangGuard);
-        assertTrue(provider.current() === second);
-        assertEq(1, first.disconnects);
+        assertEq(changed, provider.current() === second);
+        assertEq(!changed, provider.current() === first);
+        assertEq(changed ? 1 : 0, first.disconnects);
         assertEq(0, second.disconnects);
         delete provider;
-        assertEq(1, second.disconnects);
+        assertEq(1, first.disconnects);
+        assertEq(changed ? 1 : 0, second.disconnects);
     }
 
     private OfflineClient getLiveClient() {
