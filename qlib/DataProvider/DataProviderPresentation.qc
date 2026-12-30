@@ -615,6 +615,8 @@ public class DataProviderPresentation {
         # claiming the same stable presentation identity are still traversed so
         # addRecordMessages() can reject conflicting source text.
         hash<string, hash<string, hash<string, bool>>> domain_type_seen = {};
+        # domain -> action scope -> type whose own messages are there already; they are the same below each option
+        hash<string, hash<string, hash<string, bool>>> domain_type_texts = {};
         # the members of hashdecls have new type objects at each reference; they are recognized in all options and
         # actions
         bool first_identity = Priv::open_type_identities();
@@ -657,9 +659,9 @@ public class DataProviderPresentation {
                     return actionMessageId(catalog_app, action.action, field);
                 });
             addOptionMapMessages(\domain_messages{domain}, catalog_app,
-                action, action.path_vars, \domain_type_seen{domain});
+                action, action.path_vars, \domain_type_seen{domain}, \domain_type_texts{domain});
             addOptionMapMessages(\domain_messages{domain}, catalog_app,
-                action, action.options, \domain_type_seen{domain});
+                action, action.options, \domain_type_seen{domain}, \domain_type_texts{domain});
         }
 
         hash<string, hash<auto>> rv = {};
@@ -1029,7 +1031,8 @@ string desc = DataProviderPresentation::describeMessageId(
 
     private static addOptionMapMessages(reference<hash<auto>> messages,
             string catalog_app, hash<auto> action, auto option_map,
-            reference<hash<string, hash<string, bool>>> type_seen) {
+            reference<hash<string, hash<string, bool>>> type_seen,
+            reference<hash<string, hash<string, bool>>> type_texts) {
         if (option_map.typeCode() != NT_HASH) {
             return;
         }
@@ -1076,7 +1079,7 @@ string desc = DataProviderPresentation::describeMessageId(
             }
             if (option.type instanceof AbstractDataProviderType) {
                 addTypeMessages(\messages, catalog_app, action.action,
-                    option_name, option.type, (), (), {}, NOTHING, \type_seen);
+                    option_name, option.type, (), (), {}, NOTHING, \type_seen, \type_texts);
             } else if (option.type.typeCode() == NT_LIST) {
                 # DataProviderOptionInfo supports a list of alternative types.
                 # ActionOptionInfo normally contains one type, but accepting
@@ -1086,7 +1089,7 @@ string desc = DataProviderPresentation::describeMessageId(
                     if (option_type instanceof AbstractDataProviderType) {
                         addTypeMessages(\messages, catalog_app,
                             action.action, option_name, option_type, (), (),
-                            {}, NOTHING, \type_seen);
+                            {}, NOTHING, \type_seen, \type_texts);
                     }
                 }
             }
@@ -1105,6 +1108,10 @@ string desc = DataProviderPresentation::describeMessageId(
         hashdecl describes are the same type here. The caller has opened the identities of types
         (Priv::open_type_identities()).
 
+        The messages of a type's own fields do not depend on the option below the first field layer: \a type_texts has
+        the types whose fields have been asked for their texts, which happens once per action; another visit only goes
+        on to the types below. A field must give the same texts each time that it is asked in one call.
+
         @param option_types the types of the option above the first field layer, or @ref nothing in that part of the
         option, where the messages are identified by the option
     */
@@ -1113,7 +1120,8 @@ string desc = DataProviderPresentation::describeMessageId(
             AbstractDataProviderType type, list<string> field_path,
             list<string> union_path, hash<string, bool> type_path,
             *string option_types,
-            reference<hash<string, hash<string, bool>>> type_seen) {
+            reference<hash<string, hash<string, bool>>> type_seen,
+            reference<hash<string, hash<string, bool>>> type_texts) {
         bool option_scoped = !exists option_types;
         string type_identity = Priv::get_described_identity(type);
         if (type_path{type_identity}) {
@@ -1124,17 +1132,16 @@ string desc = DataProviderPresentation::describeMessageId(
         if (type instanceof QoreUnionDataType) {
             foreach AbstractDataProviderType alternative in (
                     cast<QoreUnionDataType>(type).getUnionTypes()) {
+                # the path of alternatives is only a part of the messages that are identified by the option
                 addTypeMessages(\messages, catalog_app, action, option,
                     alternative, field_path,
-                    union_path + (typePresentationIdentity(alternative),),
-                    type_path, option_types, \type_seen);
+                    option_scoped ? union_path + (typePresentationIdentity(alternative),) : union_path,
+                    type_path, option_types, \type_seen, \type_texts);
             }
             return;
         }
 
-        string presentation_type = option_scoped
-            ? typePresentationIdentity(type)
-            : actionTypePresentationIdentity(action, type);
+        bool add_texts = True;
         if (!option_scoped) {
             # a type is visited once per action for each option_types: what type_path cuts below one option can be
             # reached below another
@@ -1145,6 +1152,18 @@ string desc = DataProviderPresentation::describeMessageId(
                 return;
             }
             type_seen{seen_key}{seen_identity} = True;
+            if (type_texts{seen_key}{type_identity}) {
+                add_texts = False;
+            } else {
+                type_texts{seen_key}{type_identity} = True;
+            }
+        }
+        # used only with add_texts
+        string presentation_type = "";
+        if (add_texts) {
+            presentation_type = option_scoped
+                ? typePresentationIdentity(type)
+                : actionTypePresentationIdentity(action, type);
         }
 
         if (*hash<string, AbstractDataField> fields = type.getFields()) {
@@ -1152,53 +1171,55 @@ string desc = DataProviderPresentation::describeMessageId(
             foreach string field_name in (sort(keys fields)) {
                 AbstractDataField data_field = fields{field_name};
                 list<string> nested_path = field_path + (field_name,);
-                hash<auto> field_info = data_field.getPresentationInfo();
-                addRecordMessages(\messages, field_info,
-                    *string sub (string presentation_field) {
-                        return option_scoped
-                            ? nestedFieldMessageId(catalog_app, action,
-                                option, nested_path, presentation_field,
-                                union_path)
-                            : typeFieldMessageId(catalog_app,
-                                presentation_type, field_name,
-                                presentation_field);
-                    });
-                foreach string values_key in (
-                        ("allowed_values", "element_allowed_values")) {
-                    if (field_info{values_key}.typeCode() != NT_LIST) {
-                        continue;
-                    }
-                    bool element_value = values_key ==
-                        "element_allowed_values";
-                    foreach auto allowed_value in (field_info{values_key}) {
-                        if (allowed_value.typeCode() != NT_HASH
-                                || !exists allowed_value.value) {
+                if (add_texts) {
+                    hash<auto> field_info = data_field.getPresentationInfo();
+                    addRecordMessages(\messages, field_info,
+                        *string sub (string presentation_field) {
+                            return option_scoped
+                                ? nestedFieldMessageId(catalog_app, action,
+                                    option, nested_path, presentation_field,
+                                    union_path)
+                                : typeFieldMessageId(catalog_app,
+                                    presentation_type, field_name,
+                                    presentation_field);
+                        });
+                    foreach string values_key in (
+                            ("allowed_values", "element_allowed_values")) {
+                        if (field_info{values_key}.typeCode() != NT_LIST) {
                             continue;
                         }
-                        hash<auto> value = allowed_value;
-                        addRecordMessages(\messages, value,
-                            *string sub (string presentation_field) {
-                                return option_scoped
-                                    ? nestedAllowedValueMessageId(catalog_app,
-                                        action, option, nested_path,
-                                        value.value, presentation_field,
-                                        element_value, union_path)
-                                    : typeAllowedValueMessageId(catalog_app,
-                                        presentation_type, field_name,
-                                        value.value, presentation_field,
-                                        element_value);
-                            });
+                        bool element_value = values_key ==
+                            "element_allowed_values";
+                        foreach auto allowed_value in (field_info{values_key}) {
+                            if (allowed_value.typeCode() != NT_HASH
+                                    || !exists allowed_value.value) {
+                                continue;
+                            }
+                            hash<auto> value = allowed_value;
+                            addRecordMessages(\messages, value,
+                                *string sub (string presentation_field) {
+                                    return option_scoped
+                                        ? nestedAllowedValueMessageId(catalog_app,
+                                            action, option, nested_path,
+                                            value.value, presentation_field,
+                                            element_value, union_path)
+                                        : typeAllowedValueMessageId(catalog_app,
+                                            presentation_type, field_name,
+                                            value.value, presentation_field,
+                                            element_value);
+                                });
+                        }
                     }
                 }
                 addTypeMessages(\messages, catalog_app, action, option,
                     data_field.getDeclaredType(), nested_path, union_path,
-                    type_path, nested_option_types, \type_seen);
+                    type_path, nested_option_types, \type_seen, \type_texts);
             }
         }
         if (*AbstractDataProviderType element_type = type.getElementType()) {
             addTypeMessages(\messages, catalog_app, action, option,
                 element_type, field_path, union_path, type_path,
-                option_types, \type_seen);
+                option_types, \type_seen, \type_texts);
         }
         # a hash keyed by names its user chooses describes its values with the type of its other fields, whose
         # presentation is reached like an element type's
@@ -1207,7 +1228,7 @@ string desc = DataProviderPresentation::describeMessageId(
                     = cast<HashDataType>(type).getDefaultOtherFieldType()) {
                 addTypeMessages(\messages, catalog_app, action, option,
                     other_type, field_path, union_path, type_path,
-                    option_types, \type_seen);
+                    option_types, \type_seen, \type_texts);
             }
         }
     }
