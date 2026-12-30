@@ -155,6 +155,9 @@ sub release_kept_values(*AbstractDataKeepLimit limit, string what, int count, in
 # the data are given back once, when the last reference to this object ends
 class KeptData {
     private:internal {
+        # the size of the parts that readAll() asks for
+        const PartSize = 1024 * 1024;
+
         *AbstractDataKeepLimit limit;
         string what;
         string keeper;
@@ -194,6 +197,47 @@ class KeptData {
         check_kept_size(limit, "keepSize", rv, keeper);
         ++count;
         size += rv;
+    }
+
+    # reads the stream to its end; asks for each MiB before it is added to the data before it, and for the rest,
+    # however little the stream gives for each call
+    binary readAll(Qore::InputStream is) {
+        binary rv = binary();
+        while (True) {
+            *binary part = readPart(is);
+            if (!part) {
+                return rv;
+            }
+            add(part.size());
+            rv += part;
+        }
+    }
+
+    # returns the next MiB, less at the end of the stream, and then no value
+    private:internal static *binary readPart(Qore::InputStream is) {
+        *binary rv;
+        while (rv.size() < PartSize) {
+            int max_size = PartSize - rv.size();
+            *binary block = is.read(max_size);
+            if (!exists block) {
+                break;
+            }
+            # the errors of the library for a stream written in Qore: the end of the data is no value
+            if (!block.size()) {
+                throw "INPUT-STREAM-ERROR", sprintf("%s::read() returned an empty binary; NOTHING should be used to "
+                    "indicate the end of the stream", is.className());
+            }
+            if (block.size() > max_size) {
+                throw "INPUT-STREAM-ERROR", sprintf("%s::read() returned %d bytes which is more than the specified "
+                    "limit of %d", is.className(), block.size(), max_size);
+            }
+            if (rv) {
+                rv += block;
+            } else {
+                rv = block;
+            }
+        }
+        return rv;
     }
 }
 
@@ -270,8 +314,9 @@ public class AbstractDataProcessor inherits Qore::Serializable {
         - \c "csv-write" asks once for each record if it was created without a path and a stream; it gives them back
           when finishCreate() returns the data
         - \c "json-file-read" asks with @ref AbstractDataKeepLimit::keepSize() "keepSize()" for each MiB that it has
-          read, and once for all inline data; they are given back when the iterator with the records ends, also if the
-          provider ended before or has another limit then: such an iterator does not count as a kept value here
+          read and for the rest, and once for all inline data; they are given back when the iterator with the records
+          ends, also if the provider ended before or has another limit then: such an iterator does not count as a kept
+          value here
 
         A data provider raises the exception of the limit as it raises the others of the same call:
         @ref AbstractDataProvider::createRecord() "createRecord()" raises \c CREATE-RECORD-ERROR with the text of the
@@ -345,7 +390,8 @@ public class AbstractDataProcessor inherits Qore::Serializable {
 
     #! Returns an object that asks the limit for data that another object keeps, such as an iterator
     /** Call its method \c add() with the size in bytes of each part of the data before the part is kept; it raises the
-        exception of the limit.  The data are given back when the last reference to the object ends, so the object that
+        exception of the limit.  Its method \c readAll() returns all data of an input stream, and asks for each MiB and
+        for the rest.  The data are given back when the last reference to the object ends, so the object that
         keeps the data must hold it; this processor can end before.
 
         @param what the kind of this object
@@ -364,8 +410,8 @@ public class AbstractDataProcessor inherits Qore::Serializable {
         @since %DataProvider 3.72
     */
     private final replaceKept(int size) {
-        # never more than what is counted
-        if (keep_limited && replaced_count < kept_count + record_count) {
+        # never more than what is counted, and nothing without a limit
+        if (replaced_count < kept_count + record_count) {
             ++replaced_count;
             replaced_size = min(replaced_size + max(size, 0), kept_size + record_size);
         }
@@ -375,6 +421,12 @@ public class AbstractDataProcessor inherits Qore::Serializable {
     /** @since %DataProvider 3.72
     */
     private final acceptKeptRecord() {
+        if (!replaced_count) {
+            kept_count += record_count;
+            kept_size += record_size;
+            record_count = record_size = 0;
+            return;
+        }
         int count = replaced_count;
         int size = replaced_size;
         kept_count += record_count - count;
@@ -413,16 +465,16 @@ public class AbstractDataProcessor inherits Qore::Serializable {
         callRelease(all_count - kept_count, all_size - kept_size);
     }
 
-    # an exception of the limit is ignored; the counts are updated before the call
+    # an exception of the limit is ignored; the counts are updated before the call.  What is counted is given back
+    # whatever a derived class has set keep_limited to
     private:internal callRelease(int count, int size) {
-        if (!keep_limited || !count) {
-            return;
+        if (count) {
+            release_kept_values(keep_limit, keep_what, count, size);
         }
-        release_kept_values(keep_limit, keep_what, count, size);
     }
 
     private:internal checkNothingCounted(string what) {
-        if (keep_limited && (kept_count || record_count)) {
+        if (kept_count || record_count) {
             throw "PROCESSOR-ERROR", sprintf("%s cannot be %s while its limit counts %d kept value%s",
                 self.className(), what, kept_count, kept_count == 1 ? "" : "s");
         }

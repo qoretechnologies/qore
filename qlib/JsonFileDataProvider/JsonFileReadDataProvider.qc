@@ -157,9 +157,6 @@ public class JsonFileReadDataProvider inherits DataProvider::AbstractDataProvide
 
         # the objects that count what is read for a limit, by thread
         transient hash<string, object> counting = {};
-
-        # the size of the blocks read if there is a limit
-        const int CountedBlockSize = 1024 * 1024;
     }
 
     #! Creates the provider from constructor options
@@ -297,7 +294,7 @@ public class JsonFileReadDataProvider inherits DataProvider::AbstractDataProvide
             });
         }
         if (kept) {
-            is = new BinaryInputStream(readCounted(is, kept));
+            is = new BinaryInputStream(kept.readAll(is));
         }
         StreamReader reader(is, encoding, encoding_errors);
         *string content = reader.readString(-1);
@@ -305,16 +302,6 @@ public class JsonFileReadDataProvider inherits DataProvider::AbstractDataProvide
             throw "JSON-FILE-READ-ERROR", "empty input from stream";
         }
         return content;
-    }
-
-    # reads all data in blocks, and asks the limit for each one before it is added to those before
-    private:internal static binary readCounted(Qore::InputStream is, object kept) {
-        binary rv = binary();
-        while (*binary block = is.read(CountedBlockSize)) {
-            kept.add(block.size());
-            rv += block;
-        }
-        return rv;
     }
 
     #! Returns static provider info

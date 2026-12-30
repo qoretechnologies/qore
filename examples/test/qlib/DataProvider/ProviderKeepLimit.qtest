@@ -156,6 +156,47 @@ class TestInputStream inherits InputStream {
     }
 }
 
+#! Gives the data in the given parts
+class PartStream inherits InputStream {
+    public {
+        list<auto> parts;
+    }
+
+    constructor(list<auto> parts) {
+        self.parts = parts;
+    }
+
+    *binary read(int limit) {
+        return shift parts;
+    }
+
+    int peek() {
+        return parts[0] ? parts[0][0] : -1;
+    }
+}
+
+#! Gives at most some bytes for each call
+class SlowStream inherits TestInputStream {
+    public {
+        int max_part;
+    }
+
+    constructor(binary data, int max_part) : TestInputStream(data) {
+        self.max_part = max_part;
+    }
+
+    *binary read(int limit) {
+        return TestInputStream::read(min(limit, max_part));
+    }
+}
+
+#! Changes the flag that tells that there is a limit
+class FlagWriter inherits JsonFileWriteDataProvider {
+    setFlag(bool flag) {
+        keep_limited = flag;
+    }
+}
+
 #! Reads its data itself
 class OwnReader inherits JsonFileReadDataProvider {
     constructor() : JsonFileReadDataProvider({"data": "[]"}) {
@@ -218,6 +259,9 @@ public class ProviderKeepLimitTest inherits QUnit::Test {
         addTestCase("copy of a writer", \copyTest());
         addTestCase("read", \readTest());
         addTestCase("read in blocks", \readBlocksTest());
+        addTestCase("read from a stream that gives little", \readSlowTest());
+        addTestCase("read from a stream with a wrong read()", \readWrongTest());
+        addTestCase("a derived class that changes the flag", \flagTest());
         addTestCase("characters at the border of blocks", \readBorderTest());
         addTestCase("errors while reading", \readErrorsTest());
         addTestCase("iterators", \iteratorTest());
@@ -507,6 +551,69 @@ public class ProviderKeepLimitTest inherits QUnit::Test {
         assertEq(text.size() - 2 * MiB, stream.data.size(), "not read any further");
     }
 
+    readSlowTest() {
+        # sizes below and above 1 MiB; the last call for a part can give less than the others
+        foreach list<int> l in (((100, 50000), (4096, 2 * MiB), (1000, MiB + 1), (1000, 1))) {
+            string text = make_json(({"a": strmul("x", l[1])},));
+            CountingLimit limit();
+            JsonFileReadDataProvider p({"stream": new SlowStream(binary(text), l[0])});
+            p.setKeepLimit(limit);
+            AbstractDataProviderRecordIterator i = p.searchRecords();
+            list<auto> sizes = map MiB, xrange(0, text.size() / MiB);
+            sizes += text.size() % MiB;
+            assertEq(sizes, limit.values, sprintf("%y", l));
+            assertTrue(i.next());
+            assertEq(l[1], i.getValue().a.size());
+            delete i;
+            assertEq(Empty, limit.state());
+        }
+    }
+
+    #! the errors are those that are raised without a limit
+    readWrongTest() {
+        # the text before the empty part is complete
+        hash<auto> cases = {
+            "returned an empty binary; NOTHING should be used": (binary("[1]"), binary(), binary("x")),
+            "returned an empty binary; NOTHING": (binary(), binary("[1]")),
+            "bytes which is more than the specified limit": (binary(strmul(" ", 2 * MiB)), binary("[1]")),
+            "returned 1048576 bytes which is more than the specified limit of 1048575": (binary("["),
+                binary(strmul(" ", MiB)), binary("]")),
+        };
+        foreach hash<auto> c in (cases.pairIterator()) {
+            CountingLimit limit();
+            JsonFileReadDataProvider p({"stream": new PartStream(c.value)});
+            # the reader asks for parts of another size without a limit
+            assertThrows("INPUT-STREAM-ERROR", "PartStream::read.*(returned an|bytes which)",
+                \p.searchRecords());
+            p = new JsonFileReadDataProvider({"stream": new PartStream(c.value)});
+            p.setKeepLimit(limit);
+            assertThrows("INPUT-STREAM-ERROR", "PartStream::read.*" + c.key, \p.searchRecords());
+            assertEq(Empty, limit.state());
+        }
+    }
+
+    #! what is counted is given back once, whatever the flag is
+    flagTest() {
+        CountingLimit limit();
+        FlagWriter p();
+        p.setKeepLimit(limit);
+        map p.createRecord($1), records;
+        assertEq(5, limit.count);
+        p.setFlag(False);
+        assertThrows("PROCESSOR-ERROR", "cannot be copied while its limit counts 5", sub () { object o = p.copy(); });
+        assertEq(5, limit.count, "the refused copy gives nothing back");
+        assertThrows("PROCESSOR-ERROR", "cannot be serialized", sub () { Serializable::serialize(p); });
+        assertThrows("PROCESSOR-ERROR", "cannot be changed", \p.setKeepLimit());
+        delete p;
+        assertEq(Empty, limit.state());
+
+        # without a limit nothing is asked for
+        p = new FlagWriter();
+        p.setFlag(True);
+        assertThrows("CREATE-RECORD-ERROR", "was deleted", \p.createRecord(), (records[0],));
+        delete p;
+    }
+
     readBorderTest() {
         foreach string encoding in (("UTF-8", "UTF-16")) {
             int cut = 0;
@@ -548,8 +655,8 @@ public class ProviderKeepLimitTest inherits QUnit::Test {
             p.setKeepLimit(limit);
             int asked = limit.values.size();
             assertThrows(c.key, \p.searchRecords());
-            assertEq(c.key == "TEST-READ" ? 2 : c.key == "JSON-FILE-READ-ERROR" ? 0 : 1, limit.values.size() - asked,
-                c.key);
+            # an error before 1 MiB is complete: only the part before it was asked for
+            assertEq(c.key == "JSON-FILE-READ-ERROR" ? 0 : 1, limit.values.size() - asked, c.key);
             assertEq(Empty, limit.state(), c.key);
         }
 
