@@ -364,9 +364,9 @@ public class DataProviderTypeReadView inherits DataProviderTypeCache {
         return tree;
     }
 
-    #! Snapshots the cache's registered built-in or all types under its read lock, capturing each type's value,
-    #! epheremal ID, information and mark together, so no read of them races a concurrent change under the write lock
-    #! (qore#10127)
+    #! Snapshots the cache's types under its read lock -- only the built-in ones when \a builtin_only is set,
+    #! otherwise all of them -- capturing each type's value, epheremal ID, information and mark together, so no read
+    #! of them races a concurrent change under the write lock (qore#10127)
     /** @param cache the source cache, or @ref nothing for an empty snapshot
         @param builtin_only if @ref True, include only entries marked as built-in types
 
