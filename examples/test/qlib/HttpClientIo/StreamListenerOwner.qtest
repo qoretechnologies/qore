@@ -201,7 +201,10 @@ class StreamListenerOwnerTest inherits QUnit::Test {
     }
 
     #! Checks a call: a listener of the host is called by the notifying thread itself, one of a sandbox never
-    private checkCall(bool sandboxed, code<nothing()> notify, Queue calls, string what) {
+    /** @param running the ID of the thread that made the call before, if that call can still be running: it then makes
+        this one as well
+    */
+    private checkCall(bool sandboxed, code<nothing()> notify, Queue calls, string what, *int running) {
         Queue go();
         Queue tids();
         background sub () {
@@ -214,7 +217,8 @@ class StreamListenerOwnerTest inherits QUnit::Test {
         int tid = tids.get(HangGuard);
         hash<auto> call = calls.get(HangGuard);
         assertEq(sandboxed, call.sandboxed, what);
-        assertEq(!sandboxed, call.tid == tid, what + ": called by the notifying thread");
+        assertEq(!sandboxed, call.tid == tid || (exists running && call.tid == running),
+            what + ": called by the notifying thread" + (exists running ? " or the one of the call before" : ""));
     }
 
     private lentTest(string protocol) {
@@ -253,7 +257,8 @@ class StreamListenerOwnerTest inherits QUnit::Test {
             hash<auto> call = listener.calls.get(HangGuard);
             assertEq(Host, call - "tid", "the call for the data that was there");
             assertNeq(gettid(), call.tid, "not called in the call of the borrower");
-            checkCall(False, notify, listener.calls, "the next call");
+            # the task of the controller that made the call reports it before the call has ended
+            checkCall(False, notify, listener.calls, "the next call", call.tid);
         });
     }
 

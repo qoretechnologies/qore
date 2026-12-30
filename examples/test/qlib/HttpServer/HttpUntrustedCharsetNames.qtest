@@ -78,9 +78,12 @@ class HttpUntrustedCharsetNamesTest inherits QUnit::Test {
     }
 
     #! returns True if this platform's iconv converts text to the encoding, as the HTTP functions require
+    /** The text has a character that all encodings of StandardLabels have and that is not in ASCII: text in ASCII is
+        also converted if iconv does not convert to the encoding
+    */
     private static bool iconvConverts(string enc) {
         try {
-            convert_encoding("x", enc);
+            convert_encoding("\u4e2d", enc);
             return True;
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err == "ENCODING-CONVERSION-ERROR") {
