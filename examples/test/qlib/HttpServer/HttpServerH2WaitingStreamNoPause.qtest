@@ -20,6 +20,32 @@
 const ShortWait = 5s;
 const HangGuard = 20s;
 
+class EarlyRefuseWaitHandler inherits HttpServer::AbstractHttpRequestHandler {
+    public {
+        Counter m_entered;
+        Counter m_release;
+    }
+
+    constructor(Counter e, Counter r) {
+        m_entered = e;
+        m_release = r;
+    }
+
+    bool wantsBodyStreaming(hash<auto> cx, hash<auto> hdr) {
+        return hdr.path == "refuse-wait";
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        m_entered.dec();
+        m_release.waitForZero(HangGuard);
+        return <HttpResponseInfo>{
+            "code": 401,
+            "hdr": {"content-type": "text/plain"},
+            "body": "unauthorized",
+        };
+    }
+}
+
 class DirectWaitingTarget inherits HttpServerAsyncIo::HttpAsyncTarget {
     public {
         Counter entered(1);
@@ -240,6 +266,8 @@ class HttpServerH2WaitingStreamNoPauseTest inherits QUnit::Test {
             \testH2StopWhileWaiting());
         addTestCase("HTTP/2: deferred body timer expiry resets stream and keeps connection usable",
             \testH2DeferredBodyTimerExpiry());
+        addTestCase("HTTP/2: unread buffered body released immediately on early refusal (debug)",
+            \testH2UnreadBodyReleasedOnEarlyRefusalDebug());
         set_return_value(main());
     }
 
@@ -680,5 +708,73 @@ class HttpServerH2WaitingStreamNoPauseTest inherits QUnit::Test {
         int next_sid = c.get("/fast");
         hash<RawHttp2StreamResult> r_next = c.readStream(next_sid, ShortWait);
         assertTrue(r_next.ended, "follow-up GET /fast succeeded after deferred body timeout");
+    }
+
+    testH2UnreadBodyReleasedOnEarlyRefusalDebug() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires debug build for dbg_http2_session_states()");
+        }
+%ifdef QoreDebug
+        # Verify lib/Http2Session.cpp releaseUnreadBodyLocked(): when a streaming handler refuses a request
+        # without reading its body while the peer has not sent END_STREAM, stream.body is released immediately
+        # on cleanupStream() rather than staying buffered until nghttp2 closes the stream.
+        Logger logger("test", LoggerLevel::getLevelError());
+        HttpServer srv(<HttpServerOptionInfo>{"logger": logger});
+        on_exit srv.stop();
+
+        Counter entered(1);
+        Counter release(1);
+        EarlyRefuseWaitHandler refuse_handler(entered, release);
+        srv.setDefaultHandler("main", refuse_handler);
+        int port = srv.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+        }).port;
+
+        RawHttp2Client c(port);
+        on_exit c.close();
+        assertTrue(c.ping(ShortWait), "initial H2 handshake");
+
+        int sid = c.post("/refuse-wait");
+        assertEq(0, entered.waitForZero(HangGuard), "refuse handler entered");
+
+        # Send 64 KiB without END_STREAM so the server buffers it in stream.body while the handler waits
+        binary chunk = binary(strmul("U", 16384));
+        for (int i = 0; i < 4; ++i) {
+            c.sendData(sid, chunk, False);
+        }
+        assertTrue(c.ping(ShortWait), "PING flushed 64 KiB DATA to server");
+
+        # Before refusal, server's HTTP/2 stream record must show 65536 buffered unread bytes
+        list<string> before_states = dbg_http2_session_states();
+        bool saw_buffered = False;
+        foreach string st in (before_states) {
+            if (st =~ /HTTP\/2 session \(server\)/ && st =~ /body received: 65536 bytes/) {
+                saw_buffered = True;
+                break;
+            }
+        }
+        assertTrue(saw_buffered, sprintf("expected 65536 buffered unread bytes before refusal: %y", before_states));
+
+        # Release handler to return 401 without reading body; client still has NOT sent END_STREAM
+        release.dec();
+        hash<RawHttp2StreamResult> r = c.readStream(sid, ShortWait);
+        assertTrue(r.ended || exists r.reset_code, "received 401 early refusal");
+        assertTrue(c.ping(ShortWait), "PING after 401 synced server I/O thread");
+
+        # After cleanupStream(), releaseUnreadBodyLocked() must have freed the 65536-byte buffer
+        list<string> after_states = dbg_http2_session_states();
+        bool still_buffered = False;
+        foreach string st in (after_states) {
+            if (st =~ /HTTP\/2 session \(server\)/ && st =~ /body received: [1-9][0-9]* bytes/) {
+                still_buffered = True;
+                break;
+            }
+        }
+        assertFalse(still_buffered,
+            sprintf("unread body buffer must be released (0 bytes) after early refusal: %y", after_states));
+%endif
     }
 }

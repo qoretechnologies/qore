@@ -331,8 +331,8 @@ public class Http2PollOperation inherits Http2PollOperationBase, HttpConnectionP
     #! Creates the poll operation
     /** @param sock the client socket with an established HTTP/2 connection
         @param headers_only if True, dispatch requests as soon as headers arrive
-        (before END_STREAM), enabling bidirectional streaming; the handler must read
-        the body via Socket::readHttp2StreamDataBlock()
+        (before END_STREAM), enabling bidirectional streaming; the handler reads
+        the body via the server-owned streaming body queue (\c open_body_queue())
     */
     constructor(Socket sock, bool headers_only = False) :
             Http2PollOperationBase(sock,
