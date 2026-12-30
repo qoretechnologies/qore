@@ -608,6 +608,9 @@ Besides the locks:
   socket, queue and mutex objects, namespaces, the gate of the synchronized static methods of a class.  A child that
   uses an object whose lock was held then waits forever, as before.  The locks of the DBI objects are the exception
   (see "What the child repairs").
+  A child can delete a `Mutex`, an `RWLock` or a `Gate` that such a thread held: this is not an error there, as the
+  holder does not exist (`AbstractSmartLock::destructor()`), and a module that gives each process a lock of its own can
+  therefore leave the parent's lock alone.
 - The data of a Program that changes only while it is parsed or torn down (its namespaces and code, the statement
   index of the debugger): it is not consistent in a child created while another thread parsed or tore down that
   Program.  The teardown of such a Program does not finish in the child, so the Program, and the references that

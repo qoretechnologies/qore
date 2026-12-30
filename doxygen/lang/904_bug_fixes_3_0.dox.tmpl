@@ -1179,6 +1179,8 @@
     - fixed child processes of @ref Qore::fork() "fork()" hanging when other threads ran in the parent; binary modules
       register fork handlers for their own locks with \c qore_register_fork_handler(), and can make a child end with
       \c _exit() with \c qore_fork_child_exit_quickly()
+    - a child process of @ref Qore::fork() "fork()" that deleted a lock which another thread of its parent held at the
+      time of the fork got a \c LOCK-ERROR exception, although this thread does not exist in the child
     - waits on named pipes on macOS did not see the end of the pipe, and waited for their whole timeout
     - the ends of a pipe from @ref Qore::File::getPipe() "File::getPipe()" were never closed
     - reads and writes of a @ref Qore::File "File" or the standard output on a nonblocking descriptor failed, returned
