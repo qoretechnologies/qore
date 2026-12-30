@@ -132,6 +132,14 @@ class RestClientH3StatelessResetTest inherits QUnit::Test {
         addTestCase("a server with another key cannot reset the connection", \otherKeyTest());
         # no path MTU probe is sent once nothing is in flight (debug builds; see connectAndStop())
         setenv("QORE_QUIC_TEST_DISABLE_PMTUD", "1");
+        # the stale idle HTTP/3 connection in connectAndStop() must stay quiescent until the request: a
+        # keep-alive PING (at half the idle timeout) or an idle-timeout close before the request would let
+        # the server swapped onto the same port reset the connection for a packet the request did not send.
+        # The POST would then go out on a fresh connection and succeed instead of raising
+        # HTTP3-STATELESS-RESET (and the reset counts would read one too many).  dbg_quic_wait_all_idle()
+        # drains in-flight data only, not the keep-alive timer, so a large negotiated idle timeout (both
+        # ends) keeps the PING (at idle/2) and the idle-timeout close (at idle) well past the test's window.
+        setenv("QORE_QUIC_IDLE_TIMEOUT_MS", "1200000");
         node = loopbackAddress();
         set_return_value(main());
     }
