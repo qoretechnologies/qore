@@ -116,7 +116,6 @@ class ActionRequestFieldsBase inherits QUnit::Test {
             },
             "HL7v2": {
                 "read": "file",
-                "read-data": "options",
                 "schema": "options",
                 "schema-summary": "options",
             },
