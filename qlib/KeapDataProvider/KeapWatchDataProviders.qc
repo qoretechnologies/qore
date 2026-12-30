@@ -411,9 +411,10 @@ public class KeapWatchNotesDataProvider inherits KeapWatchDataProviderBase {
             "constructor_options": WatchConstructorOptions + {
                 "contact_id": <DataProviderOptionInfo>{
                     "display_name": "Contact ID",
-                    "short_desc": "Optional contact to watch for new notes",
+                    "short_desc": "Contact to watch for new notes; if empty, all contacts",
                     "type": AbstractDataProviderType::get(SoftStringOrNothingType),
-                    "desc": "If provided, only watch for new notes of this contact",
+                    "desc": "Only the new notes of this contact are reported. If this field is empty, the new notes "
+                        "of all contacts are reported",
                     "ref_data": "contacts",
                 },
             },

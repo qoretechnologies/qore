@@ -2616,12 +2616,12 @@
           "message": "연락처 ID"
         },
         "app.S2VhcA.action.bm90ZS1hZGRlZA.option.Y29udGFjdF9pZA.short_desc": {
-          "source": "Optional contact to watch for new notes",
-          "message": "새 메모를 감시할 연락처(선택 사항)"
+          "source": "Contact to watch for new notes; if empty, all contacts",
+          "message": "새 메모를 감시할 연락처. 비어 있으면 모든 연락처"
         },
         "app.S2VhcA.action.bm90ZS1hZGRlZA.option.Y29udGFjdF9pZA.desc": {
-          "source": "If provided, only watch for new notes of this contact",
-          "message": "지정하면 이 연락처의 새 메모만 감시합니다"
+          "source": "Only the new notes of this contact are reported. If this field is empty, the new notes of all contacts are reported",
+          "message": "이 연락처의 새 메모만 보고됩니다. 이 필드가 비어 있으면 모든 연락처의 새 메모가 보고됩니다"
         }
       }
     }

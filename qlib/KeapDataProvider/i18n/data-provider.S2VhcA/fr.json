@@ -2616,12 +2616,12 @@
           "message": "ID du contact"
         },
         "app.S2VhcA.action.bm90ZS1hZGRlZA.option.Y29udGFjdF9pZA.short_desc": {
-          "source": "Optional contact to watch for new notes",
-          "message": "Contact facultatif dont surveiller les nouvelles notes"
+          "source": "Contact to watch for new notes; if empty, all contacts",
+          "message": "Contact dont surveiller les nouvelles notes ; si vide, tous les contacts"
         },
         "app.S2VhcA.action.bm90ZS1hZGRlZA.option.Y29udGFjdF9pZA.desc": {
-          "source": "If provided, only watch for new notes of this contact",
-          "message": "S'il est indiqué, seules les nouvelles notes de ce contact sont surveillées"
+          "source": "Only the new notes of this contact are reported. If this field is empty, the new notes of all contacts are reported",
+          "message": "Seules les nouvelles notes de ce contact sont signalées. Si ce champ est vide, les nouvelles notes de tous les contacts sont signalées"
         }
       }
     }

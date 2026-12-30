@@ -2616,12 +2616,12 @@
           "message": "Kontakt-ID"
         },
         "app.S2VhcA.action.bm90ZS1hZGRlZA.option.Y29udGFjdF9pZA.short_desc": {
-          "source": "Optional contact to watch for new notes",
-          "message": "Optionaler Kontakt, der auf neue Notizen überwacht wird"
+          "source": "Contact to watch for new notes; if empty, all contacts",
+          "message": "Kontakt, der auf neue Notizen überwacht wird; wenn leer, alle Kontakte"
         },
         "app.S2VhcA.action.bm90ZS1hZGRlZA.option.Y29udGFjdF9pZA.desc": {
-          "source": "If provided, only watch for new notes of this contact",
-          "message": "Wenn angegeben, werden nur neue Notizen dieses Kontakts überwacht"
+          "source": "Only the new notes of this contact are reported. If this field is empty, the new notes of all contacts are reported",
+          "message": "Es werden nur die neuen Notizen dieses Kontakts gemeldet. Ist das Feld leer, werden die neuen Notizen aller Kontakte gemeldet"
         }
       }
     }

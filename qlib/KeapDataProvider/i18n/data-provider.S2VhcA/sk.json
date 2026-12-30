@@ -2616,12 +2616,12 @@
           "message": "ID kontaktu"
         },
         "app.S2VhcA.action.bm90ZS1hZGRlZA.option.Y29udGFjdF9pZA.short_desc": {
-          "source": "Optional contact to watch for new notes",
-          "message": "Voliteľný kontakt, pri ktorom sa sledujú nové poznámky"
+          "source": "Contact to watch for new notes; if empty, all contacts",
+          "message": "Kontakt, pri ktorom sa sledujú nové poznámky; ak je pole prázdne, všetky kontakty"
         },
         "app.S2VhcA.action.bm90ZS1hZGRlZA.option.Y29udGFjdF9pZA.desc": {
-          "source": "If provided, only watch for new notes of this contact",
-          "message": "Ak je zadaný, sledujú sa iba nové poznámky tohto kontaktu"
+          "source": "Only the new notes of this contact are reported. If this field is empty, the new notes of all contacts are reported",
+          "message": "Hlásia sa iba nové poznámky tohto kontaktu. Ak je pole prázdne, hlásia sa nové poznámky všetkých kontaktov"
         }
       }
     }

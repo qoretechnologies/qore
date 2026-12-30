@@ -2616,12 +2616,12 @@
           "message": "ID контакту"
         },
         "app.S2VhcA.action.bm90ZS1hZGRlZA.option.Y29udGFjdF9pZA.short_desc": {
-          "source": "Optional contact to watch for new notes",
-          "message": "Необов'язковий контакт, у якого відстежуються нові нотатки"
+          "source": "Contact to watch for new notes; if empty, all contacts",
+          "message": "Контакт, у якого відстежуються нові нотатки; якщо поле порожнє, усі контакти"
         },
         "app.S2VhcA.action.bm90ZS1hZGRlZA.option.Y29udGFjdF9pZA.desc": {
-          "source": "If provided, only watch for new notes of this contact",
-          "message": "Якщо вказано, відстежуються лише нові нотатки цього контакту"
+          "source": "Only the new notes of this contact are reported. If this field is empty, the new notes of all contacts are reported",
+          "message": "Повідомляється лише про нові нотатки цього контакту. Якщо поле порожнє, повідомляється про нові нотатки всіх контактів"
         }
       }
     }

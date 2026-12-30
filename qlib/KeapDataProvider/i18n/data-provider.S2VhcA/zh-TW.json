@@ -2616,12 +2616,12 @@
           "message": "聯絡人 ID"
         },
         "app.S2VhcA.action.bm90ZS1hZGRlZA.option.Y29udGFjdF9pZA.short_desc": {
-          "source": "Optional contact to watch for new notes",
-          "message": "要監看新備註的聯絡人(選填)"
+          "source": "Contact to watch for new notes; if empty, all contacts",
+          "message": "要監看新備註的聯絡人；若留空，則為所有聯絡人"
         },
         "app.S2VhcA.action.bm90ZS1hZGRlZA.option.Y29udGFjdF9pZA.desc": {
-          "source": "If provided, only watch for new notes of this contact",
-          "message": "若有提供,則只監看此聯絡人的新備註"
+          "source": "Only the new notes of this contact are reported. If this field is empty, the new notes of all contacts are reported",
+          "message": "只回報此聯絡人的新備註。若此欄位留空，則回報所有聯絡人的新備註"
         }
       }
     }
