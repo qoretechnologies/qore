@@ -271,6 +271,9 @@ uint64_t qore_rt_make_string(const char* str);
 //! Create a QoreStringNode from string bytes and return as NaN-boxed QoreValue.
 uint64_t qore_rt_make_string_len(const char* str, uint64_t len);
 
+//! Creates a literal, returning NOTHING with an exception on allocation failure (qore#8958)
+uint64_t qore_rt_make_string_len_v2(const char* str, uint64_t len, ExceptionSink* xsink);
+
 //! A constant hash key of AOT code that is not ASCII text, which the image converts to the process encoding (qore#6840)
 /** qcc compiles in UTF-8, while a compiled program runs in the default encoding of its process, in which the keys of
     the hashes that it makes at run time are stored: such a key is converted once, when it is first used, by
@@ -302,6 +305,9 @@ struct QoreAotKeySlot {
 const char* qore_rt_aot_key(QoreAotKeySlot* slot, ExceptionSink* xsink);
 //! As qore_rt_make_string_len() for ASCII text: the string has its ASCII prefix known (qore#6625)
 uint64_t qore_rt_make_ascii_string_len(const char* str, uint64_t len);
+
+//! Creates an ASCII literal, returning NOTHING with an exception on allocation failure (qore#8958)
+uint64_t qore_rt_make_ascii_string_len_v2(const char* str, uint64_t len, ExceptionSink* xsink);
 
 //! Execute a backquote command and return stdout as a NaN-boxed string.
 uint64_t qore_rt_backquote(const char* cmd, ExceptionSink* xsink);
@@ -1024,6 +1030,12 @@ uint64_t qore_rt_make_hash_const_keys_3_unique_auto_throwing(const char* key0,
 //! Convert an assigned native integer to a referenced string without boxing it first.
 uint64_t qore_rt_int_to_string(int64_t value);
 
+//! Formats a native integer, returning NOTHING with an exception on allocation failure (qore#8958)
+uint64_t qore_rt_int_to_string_v2(int64_t value, ExceptionSink* xsink);
+
+//! Converts a boxed value to a string, returning NOTHING with an exception on allocation failure (qore#8958)
+uint64_t qore_rt_to_string_v2(uint64_t val_bits, ExceptionSink* xsink);
+
 //! Return the byte and character length of an integer's decimal string form.
 int64_t qore_rt_int_to_string_measure(int64_t value);
 
@@ -1137,7 +1149,15 @@ uint64_t qore_rt_list_push_in_place_throwing(uint64_t list_bits, uint64_t val_bi
 //! Push an exact native scalar to a fresh assigned list without repeated type validation.
 //! The compiler must prove that the list is valid, exclusively owned, and has the matching element type.
 uint64_t qore_rt_list_push_float_in_place_unchecked(uint64_t list_bits, double value);
+
+//! Pushes a native float into a fresh list, returning NOTHING on allocation failure (qore#8958)
+uint64_t qore_rt_list_push_float_in_place_unchecked_v2(uint64_t list_bits,
+        double value, ExceptionSink* xsink);
 uint64_t qore_rt_list_push_bool_in_place_unchecked(uint64_t list_bits, int64_t value);
+
+//! Pushes a native bool into a fresh list, returning NOTHING on allocation failure (qore#8958)
+uint64_t qore_rt_list_push_bool_in_place_unchecked_v2(uint64_t list_bits,
+        int64_t value, ExceptionSink* xsink);
 
 //! Append an exact native integer to a proven fresh, assigned list<int>.
 /** @param list_bits borrowed list; the compiler proves exclusive ownership and exact element type
@@ -1147,6 +1167,10 @@ uint64_t qore_rt_list_push_bool_in_place_unchecked(uint64_t list_bits, int64_t v
     (see design/module-api-version.md).
 */
 uint64_t qore_rt_list_push_int_in_place_unchecked_v1(uint64_t list_bits, int64_t value);
+
+//! Pushes a native int into a fresh list, returning NOTHING on allocation failure (qore#8958)
+uint64_t qore_rt_list_push_int_in_place_unchecked_v2(uint64_t list_bits,
+        int64_t value, ExceptionSink* xsink);
 
 // --- Statement execution helpers ---
 
@@ -1732,6 +1756,9 @@ void qore_rt_hash_set_key_value(uint64_t hash_bits, uint64_t key_bits, uint64_t 
 //! Reserves storage in a newly constructed hash for a nonnegative capacity hint.
 void qore_rt_hash_reserve(uint64_t hash_bits, int64_t capacity);
 
+//! Reserves capacity in a new hash, raising an exception on failure (qore#8958)
+void qore_rt_hash_reserve_v2(uint64_t hash_bits, int64_t capacity, ExceptionSink* xsink);
+
 // --- Reverse iterator creation helper ---
 
 //! Create a reverse iterator from a list/iterable (for foldr); returns opaque iterator pointer
@@ -2046,6 +2073,9 @@ uint64_t qore_rt_list_int_sprintf_join(uint64_t separator, uint64_t list, uint64
 //! Format one boxed integer according to compiler-validated fixed %d metadata.
 uint64_t qore_rt_sprintf_int_fixed(uint64_t literal, uint64_t value, int64_t metadata);
 
+//! Formats an integer, returning NOTHING with an exception on allocation failure (qore#8958)
+uint64_t qore_rt_sprintf_int_fixed_v2(uint64_t literal, uint64_t value, int64_t metadata, ExceptionSink* xsink);
+
 //! Append a string value in place when the left string has one owner, or copy it otherwise.
 uint64_t qore_rt_string_append_cow(uint64_t left, uint64_t right, ExceptionSink* xsink);
 
@@ -2249,6 +2279,10 @@ uint64_t qore_rt_list_get_value_noref_held(uint64_t list_val, int64_t index, uin
 
 //! Append a value of a list declared as \c list<string>; the type of the list follows a value of another type
 void qore_rt_list_append_exact(uint64_t list_bits, uint64_t value_bits);
+
+//! Appends an exact string, returning -1 on allocation failure and 0 on success (qore#8958)
+int32_t qore_rt_list_append_exact_v2(uint64_t list_bits, uint64_t value_bits,
+        ExceptionSink* xsink);
 
 //! Create a list with pre-allocated capacity; returns NaN-boxed QoreListNode*.
 uint64_t qore_rt_create_sized_list(int64_t capacity, ExceptionSink* xsink);
@@ -3200,8 +3234,14 @@ uint64_t qore_rt_pseudo_string_to_int_noguard(uint64_t val_bits, ExceptionSink* 
 //! Fast pseudo-method helper: type()/typename() returns the runtime type name.
 uint64_t qore_rt_pseudo_type(uint64_t val_bits);
 
+//! Returns the name of the type, returning NOTHING with an exception on allocation failure (qore#8958)
+uint64_t qore_rt_pseudo_type_v2(uint64_t val_bits, ExceptionSink* xsink);
+
 //! Fast pseudo-method helper: <value>::toNumber().
 uint64_t qore_rt_pseudo_toNumber(uint64_t val_bits);
+
+//! Converts the value to a number, returning NOTHING with an exception on allocation failure (qore#8958)
+uint64_t qore_rt_pseudo_toNumber_v2(uint64_t val_bits, ExceptionSink* xsink);
 
 //! Name-based dot-eval method call that consumes caller-owned temporary argument cleanup slots.
 uint64_t qore_rt_dot_eval_method_by_name_consume_args(uint64_t base_bits, const char* method_name,

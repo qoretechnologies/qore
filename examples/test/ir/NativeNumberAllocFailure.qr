@@ -1,0 +1,42 @@
+%modern
+%ifdef QoreDebug
+string sub formatted(int n, int i) {
+    dbg_fail_allocation(n, -9);
+    return sprintf("part=%08d", i);
+}
+number sub as_number(int n, int i) {
+    dbg_fail_allocation(n, -9);
+    return i.toNumber();
+}
+string sub type_function(int n, string value) {
+    dbg_fail_allocation(n, -9);
+    return type(value);
+}
+list sub made_list(int n, int i) {
+    dbg_fail_allocation(n, 1);
+    return (i, i + 1);
+}
+date sub made_date(int n, int i) {
+    dbg_fail_allocation(n, -9);
+    return 2026-01-02T03:04:05Z;
+}
+sub probe(string name, code body, int n, auto arg) {
+    try {
+        auto result = body(n, arg);
+        dbg_fail_allocation(0, -9);
+        dbg_fail_allocation(0, 1);
+        printf("%s=%y\n", name, name == "made_date" ? result.type() : result);
+    } catch (hash<ExceptionInfo> ex) {
+        dbg_fail_allocation(0, -9);
+        dbg_fail_allocation(0, 1);
+        printf("%s=%s\n", name, ex.err);
+    }
+}
+foreach int n in ((0, 1, 0)) {
+    probe("made_list", \made_list(), n, 123456);
+    probe("made_date", \made_date(), n, 123456);
+    probe("formatted", \formatted(), n, 123456);
+    probe("as_number", \as_number(), n, 123456);
+    probe("type_function", \type_function(), n, "hello");
+}
+%endif

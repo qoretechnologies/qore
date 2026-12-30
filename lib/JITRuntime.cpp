@@ -263,8 +263,10 @@ static const QoreJITRuntimeSymbolInfo qore_jit_runtime_symbols[] = {
     { "qore_rt_invoke_expr", reinterpret_cast<void*>(&qore_rt_invoke_expr) },
     { "qore_rt_make_string", reinterpret_cast<void*>(&qore_rt_make_string) },
     { "qore_rt_make_string_len", reinterpret_cast<void*>(&qore_rt_make_string_len) },
+    { "qore_rt_make_string_len_v2", reinterpret_cast<void*>(&qore_rt_make_string_len_v2) },
     { "qore_rt_aot_key", reinterpret_cast<void*>(&qore_rt_aot_key) },
     { "qore_rt_make_ascii_string_len", reinterpret_cast<void*>(&qore_rt_make_ascii_string_len) },
+    { "qore_rt_make_ascii_string_len_v2", reinterpret_cast<void*>(&qore_rt_make_ascii_string_len_v2) },
     { "qore_rt_backquote", reinterpret_cast<void*>(&qore_rt_backquote) },
     { "qore_rt_backquote_throwing", reinterpret_cast<void*>(&qore_rt_backquote_throwing) },
     { "qore_rt_find", reinterpret_cast<void*>(&qore_rt_find) },
@@ -2221,12 +2223,21 @@ extern "C" DLLEXPORT uint64_t qore_rt_make_string_len(const char* str, uint64_t 
     return toBits(v);
 }
 
+extern "C" DLLEXPORT uint64_t qore_rt_make_string_len_v2(const char* str, uint64_t len, ExceptionSink* xsink) try {
+    return qore_rt_make_string_len(str, len);
+} QORE_RT_CATCH_ALLOCATION_FAILURE(toBits(QoreValue()))
+
 //! As qore_rt_make_string_len() for a literal that is ASCII text: the string has its ASCII prefix known (qore#6625)
 extern "C" DLLEXPORT uint64_t qore_rt_make_ascii_string_len(const char* str, uint64_t len) {
     QoreStringNode* s = new QoreStringNode(str, static_cast<size_t>(len), QCS_UTF8);
     qore_string_private::get(*s)->setOwnedAsciiText();
     return toBits(QoreValue(s));
 }
+
+extern "C" DLLEXPORT uint64_t qore_rt_make_ascii_string_len_v2(const char* str, uint64_t len,
+        ExceptionSink* xsink) try {
+    return qore_rt_make_ascii_string_len(str, len);
+} QORE_RT_CATCH_ALLOCATION_FAILURE(toBits(QoreValue()))
 
 extern "C" DLLEXPORT uint64_t qore_rt_backquote(const char* cmd, ExceptionSink* xsink) {
     int rc = 0;
@@ -2331,16 +2342,30 @@ extern "C" DLLEXPORT uint64_t qore_rt_catch_exception(ExceptionSink* xsink) {
     // a thread_exit never reaches here: CatchException branches past the catch block (qore_rt_catch_thread_exit());
     // with no exception to catch, the catch value is NOTHING
     assert(!xsink || !xsink->isThreadExit());
-    std::vector<CatchEntry>& catch_stack = catch_stack_tls::get();
-    if (!xsink || !xsink->isException()) {
-        catch_stack.push_back({nullptr, nullptr});
+    QoreException* caught = xsink && xsink->isException() ? qore_exception_sink_ops(xsink).catchException() : nullptr;
+    bool pushed = false;
+    try {
+        // Allocate the stack entry before changing the thread's current exception. Even a catch without an
+        // exception needs an empty entry for its matching cleanup.
+        auto& stack = catch_stack_tls::get();
+        stack.push_back({caught, nullptr});
+        pushed = true;
+        if (!caught) {
+            return toBits(QoreValue());
+        }
+        stack.back().saved = catch_swap_exception(caught);
+        return toBits(QoreValue(caught->makeExceptionObject()));
+    } catch (const std::bad_alloc&) {
+        // The catch body and its cleanup will not run. Restore the enclosing catch, including its rethrow
+        // target, and release the original exception exactly once (as in TryStatement::execImpl()).
+        if (pushed) {
+            qore_rt_catch_end(xsink);
+        } else if (caught) {
+            caught->del(xsink);
+        }
+        qore_rt_raise_allocation_failure(xsink);
         return toBits(QoreValue());
     }
-    QoreException* caught = qore_exception_sink_ops(xsink).catchException();
-    QoreException* saved = catch_swap_exception(caught);
-    catch_stack.push_back({caught, saved});
-    QoreHashNode* info = caught->makeExceptionObject();
-    return toBits(QoreValue(info));
 }
 
 extern "C" DLLEXPORT void qore_rt_catch_end(ExceptionSink* xsink) {
@@ -8054,6 +8079,13 @@ extern "C" DLLEXPORT void qore_rt_hash_reserve(uint64_t hash_bits, int64_t capac
     }
 }
 
+extern "C" DLLEXPORT void qore_rt_hash_reserve_v2(uint64_t hash_bits, int64_t capacity, ExceptionSink* xsink) try {
+#ifdef DEBUG
+    qore_dbg_rt_helper_creation_fail_point();
+#endif
+    qore_rt_hash_reserve(hash_bits, capacity);
+} QORE_RT_CATCH_ALLOCATION_FAILURE()
+
 // --- Reverse iterator creation helper ---
 
 extern "C" DLLEXPORT void* qore_rt_iterator_create_reverse(uint64_t iterable_bits, ExceptionSink* xsink) {
@@ -9101,6 +9133,15 @@ extern "C" DLLEXPORT void qore_rt_list_append_exact(uint64_t list_bits, uint64_t
     priv->pushIntern(value.refSelf());
 }
 
+extern "C" DLLEXPORT int32_t qore_rt_list_append_exact_v2(uint64_t list_bits, uint64_t value_bits,
+        ExceptionSink* xsink) try {
+#ifdef DEBUG
+    qore_dbg_rt_helper_creation_fail_point();
+#endif
+    qore_rt_list_append_exact(list_bits, value_bits);
+    return 0;
+} QORE_RT_CATCH_ALLOCATION_FAILURE(-1)
+
 static uint64_t qore_rt_list_push_impl(QoreValue list_val, QoreValue push_val,
         const QoreTypeInfo* element_type, ExceptionSink* xsink) {
     if (list_val.getType() == NT_LIST) {
@@ -9185,15 +9226,45 @@ extern "C" DLLEXPORT uint64_t qore_rt_list_push_float_in_place_unchecked(
         QoreValue(value));
 }
 
+template <typename T>
+static inline uint64_t qore_rt_push_scalar(uint64_t list_bits, T value, ExceptionSink* xsink) try {
+    QoreListNode* list = fromBits(list_bits).get<QoreListNode>();
+    auto* priv = qore_list_private::get(*list);
+    // Grow before boxing the scalar: a failed growth must not leave a wide value without an owner.
+    if (__builtin_expect(priv->length + 1 >= priv->allocated, 0) && priv->growOrRaise(priv->length + 1, xsink)) {
+        return toBits(QoreValue());
+    }
+    // Only int, float and bool reach this path. None needs a scan or a weak share. Commit the slot
+    // after constructing the value, which may allocate a box for a wide integer.
+    QoreValue boxed(value);
+    priv->entry[priv->length++] = boxed;
+    return list_bits;
+} QORE_RT_CATCH_ALLOCATION_FAILURE(toBits(QoreValue()))
+
+extern "C" DLLEXPORT uint64_t qore_rt_list_push_float_in_place_unchecked_v2(uint64_t list_bits,
+        double value, ExceptionSink* xsink) {
+    return qore_rt_push_scalar(list_bits, value, xsink);
+}
+
 extern "C" DLLEXPORT uint64_t qore_rt_list_push_bool_in_place_unchecked(
         uint64_t list_bits, int64_t value) {
     return qore_rt_list_push_native_in_place_unchecked(list_bits,
         QoreValue(value != 0));
 }
 
+extern "C" DLLEXPORT uint64_t qore_rt_list_push_bool_in_place_unchecked_v2(uint64_t list_bits,
+        int64_t value, ExceptionSink* xsink) {
+    return qore_rt_push_scalar(list_bits, value != 0, xsink);
+}
+
 extern "C" DLLEXPORT uint64_t qore_rt_list_push_int_in_place_unchecked_v1(
         uint64_t list_bits, int64_t value) {
     return qore_rt_list_push_native_in_place_unchecked(list_bits, QoreValue(value));
+}
+
+extern "C" DLLEXPORT uint64_t qore_rt_list_push_int_in_place_unchecked_v2(uint64_t list_bits,
+        int64_t value, ExceptionSink* xsink) {
+    return qore_rt_push_scalar(list_bits, value, xsink);
 }
 
 extern "C" DLLEXPORT uint64_t qore_rt_list_push_by_type_path(uint64_t list_bits, uint64_t val_bits,
@@ -9328,7 +9399,8 @@ static bool qore_rt_has_declared_container_value_type(const QoreTypeInfo* vtype)
     return vtype && vtype != autoTypeInfo && vtype != anyTypeInfo;
 }
 
-extern "C" DLLEXPORT uint64_t qore_rt_make_list(uint64_t* vals, int count, const QoreTypeInfo* typeInfo, ExceptionSink* xsink) {
+extern "C" DLLEXPORT uint64_t qore_rt_make_list(uint64_t* vals, int count,
+        const QoreTypeInfo* typeInfo, ExceptionSink* xsink) try {
     // Use pushIntern() to preserve complex types (e.g., hash<string, bool>)
     const QoreTypeInfo* declared_vtype = qore_rt_get_declared_list_value_type(typeInfo);
     bool declared_type = qore_rt_has_declared_container_value_type(declared_vtype);
@@ -9341,9 +9413,6 @@ extern "C" DLLEXPORT uint64_t qore_rt_make_list(uint64_t* vals, int count, const
     bool vcommon = false;
     for (int i = 0; i < count; i++) {
         QoreValue v = fromBits(vals[i]);
-        if (v.needsRef()) {
-            v.refSelf();
-        }
         const QoreTypeInfo* vt = v.getTypeInfo();
         // only the first element starts the common type, as in QoreParseListNode::evalImpl(): an element without a
         // type (a reference to an untyped variable) ends it (qore#9951)
@@ -9353,7 +9422,7 @@ extern "C" DLLEXPORT uint64_t qore_rt_make_list(uint64_t* vals, int count, const
         } else if (vcommon && !QoreTypeInfo::matchCommonType(vtype, vt)) {
             vcommon = false;
         }
-        if (qore_list_private::pushCanonical(**list, v, xsink)) {
+        if (qore_list_private::pushCanonical(**list, v.refSelf(), xsink)) {
             return toBits(QoreValue());
         }
     }
@@ -9369,26 +9438,26 @@ extern "C" DLLEXPORT uint64_t qore_rt_make_list(uint64_t* vals, int count, const
         priv->complexTypeInfo = qore_get_complex_list_type(vtype);
     }
     return toBits(QoreValue(list.release()));
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE(toBits(QoreValue()))
 
 extern "C" DLLEXPORT uint64_t qore_rt_make_list_by_type_path(uint64_t* vals, int count,
-        const char* type_path, ExceptionSink* xsink) {
+        const char* type_path, ExceptionSink* xsink) try {
     const QoreTypeInfo* typeInfo = qore_rt_resolve_full_type_path(type_path, "MakeList", xsink);
     if (xsink && *xsink) {
         return toBits(QoreValue());
     }
     return qore_rt_make_list(vals, count, typeInfo, xsink);
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE(toBits(QoreValue()))
 
 extern "C" DLLEXPORT uint64_t qore_rt_make_list_by_type_path_cached(QoreAOTContext* ctx,
-        uint64_t* vals, int count, const char* type_path, ExceptionSink* xsink) {
+        uint64_t* vals, int count, const char* type_path, ExceptionSink* xsink) try {
     const QoreTypeInfo* type_info = qore_rt_resolve_full_type_path_cached(
         ctx, type_path, "MakeList", xsink);
     if (xsink && *xsink) {
         return toBits(QoreValue());
     }
     return qore_rt_make_list(vals, count, type_info, xsink);
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE(toBits(QoreValue()))
 
 extern "C" DLLEXPORT uint64_t qore_rt_make_hash(uint64_t* kv_pairs, int count, const QoreTypeInfo* typeInfo,
         ExceptionSink* xsink) try {
@@ -9496,6 +9565,10 @@ extern "C" DLLEXPORT uint64_t qore_rt_to_string(uint64_t val_bits) {
     QoreValue val = fromBits(val_bits);
     return toBits(QoreValue(qore_rt_value_to_string_node(val, val.getType())));
 }
+
+extern "C" DLLEXPORT uint64_t qore_rt_to_string_v2(uint64_t val_bits, ExceptionSink* xsink) try {
+    return qore_rt_to_string(val_bits);
+} QORE_RT_CATCH_ALLOCATION_FAILURE(toBits(QoreValue()))
 
 // --- string(), int() and float() of values that the builtin may not accept (issue #5660) ---
 
@@ -9628,7 +9701,7 @@ static inline __attribute__((always_inline)) bool qore_rt_to_float_checked_inter
     conversion)
 */
 static inline __attribute__((always_inline)) QoreStringNode* qore_rt_to_string_checked_intern(QoreValue val,
-        ExceptionSink* xsink) {
+        ExceptionSink* xsink) try {
     qore_type_t t = val.getType();
     switch (t) {
         case NT_STRING:
@@ -9653,7 +9726,7 @@ static inline __attribute__((always_inline)) QoreStringNode* qore_rt_to_string_c
             return result.get<QoreStringNode>();
         }
     }
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE(nullptr)
 
 int qore_rt_builtin_conversion_checked(int kind, QoreValue val, QoreValue& rv, ExceptionSink* xsink) {
     switch (kind) {
@@ -9782,6 +9855,10 @@ extern "C" DLLEXPORT __attribute__((noinline)) double qore_rt_to_float_checked_t
 extern "C" DLLEXPORT uint64_t qore_rt_int_to_string(int64_t value) {
     return toBits(QoreValue(new QoreStringNodeMaker(QLLD, (int64)value)));
 }
+
+extern "C" DLLEXPORT uint64_t qore_rt_int_to_string_v2(int64_t value, ExceptionSink* xsink) try {
+    return qore_rt_int_to_string(value);
+} QORE_RT_CATCH_ALLOCATION_FAILURE(toBits(QoreValue()))
 
 extern "C" DLLEXPORT int64_t qore_rt_int_to_string_measure(int64_t value) {
     uint64_t magnitude;
@@ -10263,7 +10340,10 @@ extern "C" DLLEXPORT uint64_t qore_rt_make_date(int64_t date_microseconds, int64
 
 extern "C" DLLEXPORT uint64_t qore_rt_make_date_checked(int64_t date_microseconds, int64_t is_relative,
         const char* zone_name, int64_t rel_years, int64_t rel_months, int64_t rel_days, int64_t rel_hours,
-        int64_t rel_minutes, int64_t rel_seconds, int64_t rel_us, QoreAOTContext* ctx, ExceptionSink* xsink) {
+        int64_t rel_minutes, int64_t rel_seconds, int64_t rel_us, QoreAOTContext* ctx, ExceptionSink* xsink) try {
+#ifdef DEBUG
+    qore_dbg_rt_helper_creation_fail_point();
+#endif
     DateTimeNode* dt;
     if (is_relative) {
         dt = DateTimeNode::makeRelativeUnnormalized(
@@ -10288,7 +10368,7 @@ extern "C" DLLEXPORT uint64_t qore_rt_make_date_checked(int64_t date_microsecond
         dt = DateTimeNode::makeAbsolute(zone, epoch_seconds, us);
     }
     return toBits(QoreValue(dt));
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE(toBits(QoreValue()))
 
 // --- Enum construction helper ---
 
@@ -15144,6 +15224,14 @@ extern "C" DLLEXPORT uint64_t qore_rt_sprintf_int_fixed(
     return toBits(QoreValue(result.release()));
 }
 
+extern "C" DLLEXPORT uint64_t qore_rt_sprintf_int_fixed_v2(uint64_t literal, uint64_t value, int64_t metadata,
+        ExceptionSink* xsink) try {
+#ifdef DEBUG
+    qore_dbg_rt_helper_creation_fail_point();
+#endif
+    return qore_rt_sprintf_int_fixed(literal, value, metadata);
+} QORE_RT_CATCH_ALLOCATION_FAILURE(toBits(QoreValue()))
+
 extern "C" DLLEXPORT uint64_t qore_rt_list_int_sprintf_join(
         uint64_t separator_bits, uint64_t list_bits, uint64_t literal_bits,
         int64_t metadata, ExceptionSink* xsink) try {
@@ -15207,6 +15295,10 @@ extern "C" DLLEXPORT uint64_t qore_rt_list_int_sprintf_join(
 
 // Typed string concatenation - both operands are known to be strings at compile time
 extern "C" DLLEXPORT uint64_t qore_rt_string_add_typed(uint64_t left, uint64_t right, ExceptionSink* xsink) try {
+    // A literal immediately before an invoking add can share its exception check (qore#8958).
+    if (!right && xsink && *xsink) {
+        return toBits(QoreValue());
+    }
     QoreValue lv = fromBits(left);
     QoreValue rv = fromBits(right);
     bool l_is_string = lv.getType() == NT_STRING;
@@ -15305,6 +15397,10 @@ extern "C" DLLEXPORT uint64_t qore_rt_string_append_cow(
 
 extern "C" DLLEXPORT uint64_t qore_rt_string_append_local_cow(
         uint64_t* owner, uint64_t* cache, uint64_t right_bits, ExceptionSink* xsink) {
+    // A failed conversion of the right operand must leave even an unassigned local unchanged (qore#8958).
+    if (!right_bits && xsink && *xsink) {
+        return *owner;
+    }
     uint64_t left_bits = *owner;
     QoreValue left = fromBits(left_bits);
     QoreValue right = fromBits(right_bits);
@@ -34223,11 +34319,25 @@ extern "C" DLLEXPORT uint64_t qore_rt_pseudo_type(uint64_t val_bits) {
     return toBits(QoreValue::makeStringValue(v.getTypeName()));
 }
 
+extern "C" DLLEXPORT uint64_t qore_rt_pseudo_type_v2(uint64_t val_bits, ExceptionSink* xsink) try {
+#ifdef DEBUG
+    qore_dbg_rt_helper_creation_fail_point();
+#endif
+    return qore_rt_pseudo_type(val_bits);
+} QORE_RT_CATCH_ALLOCATION_FAILURE(toBits(QoreValue()))
+
 //! Fast pseudo-method: <value>::toNumber().
 extern "C" DLLEXPORT uint64_t qore_rt_pseudo_toNumber(uint64_t val_bits) {
     QoreValue v = fromBits(val_bits);
     return toBits(QoreValue(QoreNumberNode::toNumber(v)));
 }
+
+extern "C" DLLEXPORT uint64_t qore_rt_pseudo_toNumber_v2(uint64_t val_bits, ExceptionSink* xsink) try {
+#ifdef DEBUG
+    qore_dbg_rt_helper_creation_fail_point();
+#endif
+    return qore_rt_pseudo_toNumber(val_bits);
+} QORE_RT_CATCH_ALLOCATION_FAILURE(toBits(QoreValue()))
 
 namespace {
 QoreValue doBackgroundWithLocation(const QoreProgramLocation* node_loc, QoreValue expr, ExceptionSink* xsink);
