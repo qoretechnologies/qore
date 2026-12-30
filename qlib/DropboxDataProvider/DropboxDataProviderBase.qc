@@ -201,7 +201,13 @@ public class DropboxDataProviderBase inherits DataProvider::AbstractDataProvider
                 debug("Dropbox RPC %y", path);
                 return rest.restPost(path, body).body ?? {};
             } catch (hash<ExceptionInfo> ex) {
-                if (DataProviderRetryUtil::isRetriableTransportError(ex, RetrySet) && retries < MaxIoRetries) {
+                if (DataProviderRetryUtil::isRetriableTransportError(ex, RetrySet)
+                        && RestClientIo::RestClientIo::canRepeatRequest("POST", ex, inlist(path, (
+                            "/2/files/get_metadata", "/2/files/list_folder", "/2/files/list_folder/continue",
+                            "/2/files/list_revisions", "/2/files/search/continue_v2", "/2/files/search_v2",
+                            "/2/sharing/list_file_members", "/2/sharing/list_shared_links",
+                            "/2/users/get_current_account", "/2/users/get_space_usage")))
+                        && retries < MaxIoRetries) {
                     ++retries;
                     debug("Dropbox I/O error %s; retrying (%d/%d)", log_get_masked_exception_code(ex), retries,
                         MaxIoRetries);
@@ -233,7 +239,10 @@ public class DropboxDataProviderBase inherits DataProvider::AbstractDataProvider
                 debug("Dropbox content %y", path);
                 return rest.contentRequest(path, arg, body, content_type, raw_response);
             } catch (hash<ExceptionInfo> ex) {
-                if (DataProviderRetryUtil::isRetriableTransportError(ex, RetrySet) && retries < MaxIoRetries) {
+                if (DataProviderRetryUtil::isRetriableTransportError(ex, RetrySet)
+                        && RestClientIo::RestClientIo::canRepeatRequest("POST", ex, inlist(path, (
+                            "/2/files/download", "/2/files/get_preview", "/2/files/get_thumbnail_v2")))
+                        && retries < MaxIoRetries) {
                     ++retries;
                     debug("Dropbox I/O error %s; retrying (%d/%d)", log_get_masked_exception_code(ex), retries,
                         MaxIoRetries);
