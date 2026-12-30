@@ -20,6 +20,9 @@
     and, in debug builds, the number of calls that bound parameters on the stack (dbg_aot_stack_bound_calls()).
 
     The results of the cases are the same in every mode, and with the three rules off the same calls are bound.
+
+    Calls of methods, closures and call references are compared by their results only, as are the cases that note when
+    the objects of a literal are released (see UncountedCases).
 */
 class AOTLiteralParamFastEntryTest inherits QUnit::Test {
     public {
@@ -31,7 +34,7 @@ class AOTLiteralParamFastEntryTest inherits QUnit::Test {
 
         #! the cases whose call is bound
         const BoundCases = ("list_append", "hash_write", "plain_list_append", "plain_hash_write", "list_copy",
-            "list_pass");
+            "list_pass", "read_and_write");
 
         #! the cases whose calls are not counted, each with the reason
         /** The call of a function with a list<auto!> or hash<auto!> parameter is bound, but takes none of the fast call
@@ -41,6 +44,25 @@ class AOTLiteralParamFastEntryTest inherits QUnit::Test {
         const UncountedCases = {
             "no_narrow_list": "the type that the function sees is compared",
             "no_narrow_hash": "the type that the function sees is compared",
+            "release_order": "the order of the notes is compared",
+            "callee_raises": "the exception and the release of the object are compared",
+            "element_raises": "the exception and the release of the object are compared; the callee does not run",
+            "no_hash": "the exception for the missing value is compared",
+            "chosen_hash": "the result with the literal and the exception without a value are compared",
+            "method": "the result of the call of a method is compared",
+            "static_method": "the result of the call of a static method is compared",
+            "closure": "the result of the call of a closure is compared",
+            "call_reference": "the result of the call of a call reference is compared",
+        };
+
+        #! the notes of the cases that release an object of a literal
+        /** The object is released once: after the body of the callee, also after its on_exit statement, and before the
+            code after the call or the handler of the exception runs
+        */
+        const ReleaseNotes = {
+            "release_order": "end;released;back;2",
+            "callee_raises": "released;CALLEE-ERROR",
+            "element_raises": "released;ELEMENT-ERROR",
         };
 
         #! the environment that turns the three rules off
@@ -112,6 +134,8 @@ class AOTLiteralParamFastEntryTest inherits QUnit::Test {
     #! checks the results of a run against the interpreter's, and the calls that bound parameters on the stack
     private check(string what, hash<string, hash<auto>> expected, hash<string, hash<auto>> actual, bool counts) {
         assertEq(expected.keys(), actual.keys(), what + ": the cases");
+        assertEq(sort(FastCases + BoundCases + UncountedCases.keys()), sort(expected.keys()),
+            what + ": each case is in one of the lists");
         foreach string name in (expected.keyIterator()) {
             assertEq(expected{name}.result, actual{name}.result, sprintf("%s: %s", what, name));
         }
@@ -150,6 +174,9 @@ class AOTLiteralParamFastEntryTest inherits QUnit::Test {
 
     private results() {
         hash<string, hash<auto>> expected = parse(run((qore, "--exec-mode=ast", source)));
+        foreach string name in (ReleaseNotes.keyIterator()) {
+            assertEq(sprintf("%y", ReleaseNotes{name}), expected{name}.result, "ast: " + name);
+        }
         assertTrue(expected.size() > 10, "the cases");
         # only the debug library counts the calls that bind
         bool counts = Option::HAVE_LIBRARY_DEBUGGING;

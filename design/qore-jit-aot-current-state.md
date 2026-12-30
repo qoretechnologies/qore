@@ -476,6 +476,10 @@ as well.  The value of such a literal is never NOTHING, so the call needs no che
 (`QoreIRToLLVM::fastEntryArgumentKnownNotNothing()`): the value facts of a list literal say so, and a hash literal is
 known by the instruction that makes it.
 
+Known limit: the guard for an optional int, float or bool parameter and the guarded calls of a call reference ask for a
+proven argument themselves: such a call with a list or hash literal is bound, which is correct but not faster (a literal
+beside an optional int argument, for example).
+
 An argument that is not proven also takes the fast entry if its value has the type of the parameter:
 
 - a value that the code holds as a native int, float or bool has that type, whatever its expression
