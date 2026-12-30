@@ -5160,6 +5160,37 @@ private:
     bool unsafe;
 };
 
+//! keeps the class that a background thread has as its class context while the thread lives
+/** The object of the starting code keeps it only in a call of a method of the object: otherwise the thread releases
+    that object before its expression runs, or does not hold it at all.  Only the class is referenced, not its Program,
+    as in a closure (see QoreClosureBase): its code is refused where that Program has been deleted.
+*/
+class BGThreadClassRef {
+public:
+    DLLLOCAL BGThreadClassRef() = default;
+
+    DLLLOCAL ~BGThreadClassRef() {
+        if (cls) {
+            const_cast<qore_class_private*>(cls)->deref(false, false, false);
+        }
+    }
+
+    BGThreadClassRef(const BGThreadClassRef&) = delete;
+    BGThreadClassRef& operator=(const BGThreadClassRef&) = delete;
+
+    //! references the class, if any; called once, by the starting thread, whose code keeps the class until then
+    DLLLOCAL void set(const qore_class_private* c) noexcept {
+        assert(!cls);
+        if (c) {
+            c->ref();
+            cls = c;
+        }
+    }
+
+private:
+    const qore_class_private* cls = nullptr;
+};
+
 class BGThreadParams {
 private:
     // call_obj: get and reference the current stack object, if any, for the new call stack
@@ -5175,7 +5206,9 @@ public:
         elsewhere in the expression holds the object without checking it, as each call checks it (qore#5973)
     */
     bool check_obj = true;
+    //! the class context of the thread; \a class_ref keeps it
     const qore_class_private* class_ctx;
+    BGThreadClassRef class_ref;
 
     QoreValue fc;
     //! the helper and the values of its parameters, for a background expression evaluated by a helper
@@ -5205,7 +5238,8 @@ public:
     //! the receiver type of the code that starts the thread, which binds the type parameters of its class (qore#5732)
     const QoreTypeInfo* receiver_type_info = nullptr;
     //! the declarations that the type arguments and the receiver type name, kept while the thread lives: the starting
-    //! thread read them through derived types, and the new thread publishes a later epoch (issue #6419)
+    //! thread read them through derived types, and the new thread publishes a later epoch (issue #6419); a class
+    //! type is a part of its class, so the class of the receiver is kept, too, also one without type parameters
     std::vector<std::unique_ptr<QoreExternalTypeDeclRefs>> type_decl_refs;
     bool registered = false,
         started = false;
@@ -5290,6 +5324,7 @@ public:
         if (call_obj) {
             call_obj->tRef();
         }
+        class_ref.set(class_ctx);
     }
 
     //! creates the parameters of a thread evaluating a background expression with its helper
@@ -5338,6 +5373,7 @@ public:
         if (call_obj) {
             call_obj->tRef();
         }
+        class_ref.set(class_ctx);
     }
 
     //! takes the objects of the closures and the sandbox of the starting code, once the parameters are created
@@ -5354,12 +5390,6 @@ public:
     /** @throw std::bad_alloc if the copy cannot be allocated
     */
     DLLLOCAL void setTypeParamInstantiation() {
-#ifdef DEBUG
-        // the creation of the parameters fails as an allocation here does (qore#8324)
-        if (qore_dbg_background_thread_params_fail()) {
-            throw std::bad_alloc();
-        }
-#endif
         const QoreTypeParamInstantiation* inst = runtime_get_type_param_instantiation();
         if (inst && !inst->empty()) {
             type_param_inst = *inst;
@@ -5369,9 +5399,16 @@ public:
             }
         }
         receiver_type_info = runtime_get_receiver_type_info();
-        if (QoreParameterizedClassTypeInfo::isUnsafeReceiver(receiver_type_info)) {
+        if (receiver_type_info) {
             type_decl_refs.emplace_back(std::make_unique<QoreExternalTypeDeclRefs>(receiver_type_info));
         }
+#ifdef DEBUG
+        // the creation of the parameters fails as an allocation here does, with all references to the declarations of
+        // types taken (qore#8324)
+        if (qore_dbg_background_thread_params_fail()) {
+            throw std::bad_alloc();
+        }
+#endif
     }
 
     //! records the identity of the new thread and of the starting thread

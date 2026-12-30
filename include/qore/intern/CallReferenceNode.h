@@ -467,6 +467,8 @@ protected:
         the method and the classes before it finds that the Program has been deleted
     */
     const qore_class_private* held_classes[3] = {};
+    //! keeps the declarations of the type arguments of a generic receiver, which can belong to another Program
+    QoreTypeDeclRefs receiver_type_decls;
 
     DLLLOCAL virtual bool derefImpl(ExceptionSink* xsink) override;
 
