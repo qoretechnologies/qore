@@ -12393,17 +12393,22 @@ static int64_t qore_common_type_fold(int64_t state, const QoreTypeInfo* vtype, i
     return qore_common_type_encode(ctype);
 }
 
-// qore_common_type_fold() for the result hash of a hash map operator, which keeps the declarations that the common type
-// names: the state is only the address of the type, and unlike a list, the hash does not hold every value folded (a
-// value replaces the value of a key that is already set).  qore_rt_hash_set_common_type() releases them at the end of
-// the operator, and the release of the hash does when the operator is left before
-static int64_t qore_hash_common_type_fold(QoreHashNode* hash, int64_t state, const QoreTypeInfo* vtype,
+// qore_common_type_fold() for the value that the result hash of a hash map operator has stored.  The state is only the
+// address of the type, so the hash keeps the declarations that the type names: with the value that the type was read
+// from, until a value is replaced (qore_hash_private::setKeyValueKeepType()) or the type is no longer that of the first
+// value.  qore_rt_hash_set_common_type() releases them at the end of the operator, and the release of the hash does
+// when the operator is left before
+static int64_t qore_hash_common_type_fold(QoreHashNode* hash, int64_t state, const QoreValue& stored,
         int64_t index) {
-    int64_t new_state = qore_common_type_fold(state, vtype, index);
+    int64_t new_state = qore_common_type_fold(state, stored.getTypeInfo(), index);
     if (new_state != state) {
         qore_hash_private* priv = qore_hash_private::get(*hash);
         if (const QoreTypeInfo* ctype = qore_common_type_decode(new_state)) {
-            priv->pinCommonType(ctype);
+            if (!index) {
+                priv->startCommonType(stored, ctype);
+            } else {
+                priv->pinCommonType(ctype);
+            }
         } else {
             priv->unpinCommonType();
         }
@@ -12509,14 +12514,13 @@ extern "C" DLLEXPORT int64_t qore_rt_hash_set_key_value_fold(uint64_t hash_bits,
         return state;
     }
     QoreHashNode* hash = fromBits(hash_bits).get<QoreHashNode>();
+    // the type is that of the value stored, which the hash holds: storing the value can convert it
     QoreValue stored;
-    if (qore_hash_private::setKeyValueCanonicalBorrowed(*hash, key_str.c_str(), fromBits(value_bits), xsink, &stored)) {
+    if (qore_hash_private::setKeyValueKeepType(*hash, key_str.c_str(), fromBits(value_bits),
+            qore_common_type_decode(state), stored, xsink)) {
         return state;
     }
-    // released after its type is folded, and also if memory for that cannot be allocated
-    ValueHolder stored_holder(stored, xsink);
-    // the type is that of the value stored: storing the value can convert it
-    state = qore_hash_common_type_fold(hash, state, stored.getTypeInfo(), index);
+    state = qore_hash_common_type_fold(hash, state, stored, index);
     return state;
 } QORE_RT_CATCH_ALLOCATION_FAILURE(state)
 
@@ -13963,10 +13967,12 @@ static QORE_ALWAYS_INLINE bool qore_rt_hash_map_two_keys_element(QoreHashNode& r
     if (*xsink) {
         return false;
     }
-    // the type can be taken before the value is stored: this is chosen only for a result with the value type auto, where
-    // storing converts nothing
-    type_state = qore_hash_common_type_fold(&result, type_state, mapped.getTypeInfo(), static_cast<int64_t>(i));
-    qore_hash_private::setKeyValueCanonicalBorrowed(result, key_string.c_str(), mapped, xsink);
+    QoreValue stored;
+    if (qore_hash_private::setKeyValueKeepType(result, key_string.c_str(), mapped,
+            qore_common_type_decode(type_state), stored, xsink)) {
+        return false;
+    }
+    type_state = qore_hash_common_type_fold(&result, type_state, stored, static_cast<int64_t>(i));
     return !*xsink;
 }
 

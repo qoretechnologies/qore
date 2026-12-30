@@ -1,10 +1,12 @@
 #!/usr/bin/env qore
 # Copyright (C) 2026 Qore Technologies, s.r.o. -- SPDX-License-Identifier: MIT
 %modern
+%allow-weak-references
 
 # The hash map operator keeps the declarations that the common type of its values names while it runs, and releases them
 # when it ends, on every path (see hash-map-common-type-pin.qtest).  Each row prints the number of types whose
-# declarations are kept, relative to the start of the row, at the evaluation of each value and after the row.
+# declarations are kept, relative to the start of the row, at the evaluation of each value and after the row; the rows
+# with a deleted Program print 1 if a type of its declarations is not freed.
 
 hashdecl Rec {
     int a;
@@ -84,6 +86,19 @@ auto sub fail(int i) {
     }
     return <Rec>{"a": i};
 }
+# as fail(), for a value more: a condition rejects one before it
+auto sub fail_late(int i) {
+    note();
+    if (i == 4) {
+        throw "ROW-ERROR", "raised by the value";
+    }
+    return <Rec>{"a": i};
+}
+# a value whose type names the declaration, but which does not hold it
+auto sub closure(int i) { note(); return hash<Rec> sub (hash<Rec> r) { return r; }; }
+# objects that are read through weak references
+our list<auto> weak_refs;
+auto sub weak(int i) { note(); return weak_refs[i - 1]; }
 auto sub leave(int i) {
     note();
     if (i == 3) {
@@ -93,7 +108,7 @@ auto sub leave(int i) {
 }
 auto sub cancelled(int i) {
     note();
-    if (i == 2) {
+    if (i == 3) {
         # the main thread cancels this one, which waits for nothing else
         cancel_requests.push(gettid());
         never.get();
@@ -133,6 +148,10 @@ auto sub list_select_caught(code f, list<int> src) {
         return ex;
     }
 }
+# the key and the value are members of each element
+auto sub map_members(list<auto> src) { return map {$1.key: $1.value}, src; }
+# the same with a source of hashes, for which compiled code has an operation of its own (hashmap.twokeys)
+auto sub map_hash_members(list<hash<auto>> src) { return map {$1.key: $1.value}, src; }
 auto sub map_nested(auto src) { return map {"k": (map {"n": rec($1)}, (1, 2)).n}, src; }
 
 nothing sub row(string name, code c) {
@@ -168,6 +187,35 @@ nothing sub thread_row(string name, code f, bool cancel = False) {
     printf("%s=%y, after %d\n", name, seen, pins() - base);
 }
 
+# the number of types that are built from declarations of Programs and are not freed, after all that can be are freed
+int sub live_types() {
+    # debug-builtin-guard: hash-map-common-type-pin.qtest runs this script with a debug library only
+    call_function("dbg_wait_bg_compile_idle");
+    call_function("dbg_type_retirement_free");
+    return call_function("dbg_type_retirement_info")."live mortal derived types";
+}
+
+# the first value has a type of a Program that is deleted; the values that replace it have no type of their own
+auto sub deleted_program(int i, auto other) {
+    seen += live_types() > base ? 1 : 0;
+    if (i > 1) {
+        return other;
+    }
+    Program p(PO_NEW_STYLE);
+    p.parse("hashdecl Gone { int a = 1; } list<hash<Gone>> sub make() { return (<Gone>{},); }", "gone");
+    auto rv = p.callFunction("make");
+    delete p;
+    return rv;
+}
+
+# the declaration is there until the operator and its result are gone, or until the values have no common type
+nothing sub deleted_row(string name, auto other) {
+    base = live_types();
+    seen = ();
+    string result = map_one_key(auto sub (int i) { return deleted_program(i, other); }, (1, 2, 3, 4)).fullType();
+    printf("%s=%s, %y, after %d\n", name, result, seen, live_types() - base);
+}
+
 nothing sub main() {
     list<int> l = (1, 2, 3);
     row("one key", auto sub () { return map_one_key(\rec(), l); });
@@ -175,6 +223,24 @@ nothing sub main() {
     row("lists", auto sub () { return map_one_key(\recs(), l); });
     row("objects", auto sub () { return map_one_key(\item(), l); });
     row("enum values", auto sub () { return map_one_key(\color(), l); });
+    row("closures", auto sub () { return map_one_key(\closure(), l); });
+    {
+        list<Item> items = map new Item($1), l;
+        weak_refs = ();
+        foreach Item item in (items) {
+            hash<auto> h = {};
+            h.ref := item;
+            push weak_refs, h;
+        }
+        row("weak references", auto sub () { return map {"k": weak($1).ref}, l; });
+        remove weak_refs;
+    }
+    foreach string kind in ("records", "objects") {
+        list<auto> src = map ("key": "k", "value": kind == "records" ? <Rec>{"a": $1} : new Item($1)), l;
+        row("members, " + kind, auto sub () { return map_members(src); });
+        list<hash<auto>> hashes = map {} + $1, src;
+        row("members of hashes, " + kind, auto sub () { return map_hash_members(hashes); });
+    }
     row("ints", auto sub () { return map_one_key(\num(), l); });
     row("optional", auto sub () { return map_one_key(\opt(), l); });
     row("no common type at the end", auto sub () { return map_one_key(\last_num(), l); });
@@ -187,7 +253,7 @@ nothing sub main() {
     row("nested", auto sub () { return map_nested(l); });
     row("exception", auto sub () { return map_one_key(\fail(), (1, 2, 3, 4)); });
     row("exception, iterator", auto sub () { return map_one_key(\fail(), new Values(4)); });
-    row("exception, condition", auto sub () { return map_select(\fail(), (1, 2, 3, 4)); });
+    row("exception, condition", auto sub () { return map_select(\fail_late(), (1, 2, 3, 4)); });
     row("exception handled", auto sub () { return caught(\fail(), (1, 2, 3, 4)); });
     row("list, one key", auto sub () { return list_one_key(\rec(), l); });
     row("list, enum values", auto sub () { return list_one_key(\color(), l); });
@@ -196,8 +262,10 @@ nothing sub main() {
     row("list, exception handled", auto sub () { return list_caught(\fail(), (1, 2, 3, 4)); });
     row("list, condition", auto sub () { return list_select(\rec(), (1, 2, 3, 4)); });
     row("list, condition, no common type at the end", auto sub () { return list_select(\last_num(), l); });
-    row("list, condition, exception", auto sub () { return list_select(\fail(), (1, 2, 3, 4)); });
-    row("list, condition, exception handled", auto sub () { return list_select_caught(\fail(), (1, 2, 3, 4)); });
+    row("list, condition, exception", auto sub () { return list_select(\fail_late(), (1, 2, 3, 4)); });
+    row("list, condition, exception handled", auto sub () { return list_select_caught(\fail_late(), (1, 2, 3, 4)); });
+    deleted_row("deleted Program", NOTHING);
+    deleted_row("deleted Program, no common type at the end", 1);
     thread_row("thread exit", \leave());
     thread_row("thread cancelled", \cancelled(), True);
 }

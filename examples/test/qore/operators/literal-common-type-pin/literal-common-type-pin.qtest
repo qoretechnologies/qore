@@ -21,16 +21,18 @@
 class LiteralCommonTypePinTest inherits QUnit::Test {
     private {
         #! the output of rows.q
-        const Expected = 'hash, equal keys=hash<string, hash<Rec>>, [0, 1, 1], after 0
-hash=hash<string, hash<Rec>>, [0, 1], after 0
+        const Expected = 'hash, equal keys=hash<string, hash<Rec>>, [0, 0, 1], after 0
+hash=hash<string, hash<Rec>>, [0, 0], after 0
 hash, enum values=hash<string, enum<Color>>, [0, 1, 1], after 0
 hash, enum values of strings=hash<string, enum<Label>>, [0, 1, 1], after 0
 hash, ints=hash<string, int>, [0, 0, 0], after 0
-hash, no common type=hash<auto>, [0, 1, 1], after 0
+hash, no common type=hash<auto>, [0, 0, 0], after 0
 hash, values of the type hash=hash<string, hash>, [0, 0], after 0
-hash, exception=ROW-ERROR, [0, 1, 1], after 0
-hash, exception in a key=ROW-ERROR, [0, 1], after 0
-hash in a hash=hash<string, hash<Rec>>, [0, 1, 2], after 0
+hash, exception=ROW-ERROR, [0, 0, 1], after 0
+hash, exception in a key=ROW-ERROR, [0, 0, 1], after 0
+hash in a hash=hash<string, hash<Rec>>, [0, 0, 0], after 0
+hash, deleted Program=hash<string, *hash<Gone>>, [0, 0, 1], after 0
+hash, deleted Program, no common type at the end=hash<auto>, [0, 0, 1, 1, 0], after 0
 list=list<hash<Rec>>, [0, 0, 0], after 0
 list, ints=list<int>, [0, 0, 0], after 0
 list, values of the type hash=list<hash>, [0, 0, 0], after 0
@@ -51,11 +53,13 @@ list, values of the type hash, exception=ROW-ERROR, [0, 0, 0], after 0
         string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
         env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir, libqore_dir);
         addTestCase("ast", \astTest());
+        # another form of the literal in the AST interpreter
+        addTestCase("ast, strict boolean evaluation", \astTest(), "-pstrict-bool-eval");
         set_return_value(main());
     }
 
-    astTest() {
-        assertEq(Expected, ExecModeHarness::run_command(sprintf("%s %s --exec-mode=ast %s/rows.q", env, qore_bin,
-            get_script_dir())).out);
+    astTest(string options = "") {
+        assertEq(Expected, ExecModeHarness::run_command(sprintf("%s %s --exec-mode=ast %s %s/rows.q", env, qore_bin,
+            options, get_script_dir())).out);
     }
 }
