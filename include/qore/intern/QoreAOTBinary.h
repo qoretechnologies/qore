@@ -924,6 +924,14 @@ constexpr uint16_t QORE_AOT_CLASS_CONSTANT_SIGNATURE_VERSION = 61;
 //!        in place of qore_rt_raise_typed_foreach_nothing(), which the runtime no longer has
 //!        (a v61 reader refuses a v62 image by its version first)
 constexpr uint16_t QORE_AOT_DECLARED_TYPE_CHECKS_VERSION = 62;
+//! v63 (the sources of the loops that read a list through the address of its values; the reader refuses v62 and
+//! older images, also those that a qcc executable embeds):
+//!      - native code calls qore_rt_list_loop_source(), which gives such a loop a copy of a list that a weak reference
+//!        designates, and reads the entries of an unchecked list read from the list whose size bounds its loop
+//!      - the flags operand of an IteratorCreateSource instruction with QoreIRIteratorSourceKind::Value can have
+//!        QoreIRIteratorValueFlag::WeakTargets
+//!        (a v62 reader refuses a v63 image by its version first)
+constexpr uint16_t QORE_AOT_LOOP_LIST_SOURCE_VERSION = 63;
 //! First format version whose IR and native code check the limits of sandboxed code between the elements of an operator
 //! (see v60 above, qore#10192)
 constexpr uint16_t QORE_AOT_ELEMENT_LIMITS_VERSION = QORE_AOT_BATCH_AOT9_VERSION;
@@ -1054,7 +1062,10 @@ constexpr uint16_t QORE_AOT_TYPED_RELEASE_OWNED_TEMP_VERSION = QORE_AOT_BATCH_AO
 //! Old compiled artifacts must be rebuilt (see v62 above): the reader refuses v61 and older images the same way; the
 //! ListSetScannedType instructions of a v62 image can have a third operand and its MapHashKeyValue instructions a
 //! second one, and its native code checks the elements of a typed foreach loop with another helper
-constexpr uint16_t QORE_AOT_BINARY_MIN_VERSION = QORE_AOT_DECLARED_TYPE_CHECKS_VERSION;
+//! Old compiled artifacts must be rebuilt (see v63 above): the reader refuses v62 and older images the same way; the
+//! native code of a v63 image gives the loops that read a list through the address of its values their source with
+//! qore_rt_list_loop_source(), and its IteratorCreateSource instructions can have QoreIRIteratorValueFlag::WeakTargets
+constexpr uint16_t QORE_AOT_BINARY_MIN_VERSION = QORE_AOT_LOOP_LIST_SOURCE_VERSION;
 //! Member-flags bit of an instance member of a CLASSES record: the member's initialization expression needs an object
 //! (it refers to self, a member or a method of the object, or starts a background expression in its context; see
 //! QoreParseObjectUseRecorder, qore#8987)
@@ -1268,7 +1279,7 @@ static_assert(QORE_AOT_TEMP_SCOPES_VERSION == QORE_AOT_BATCH_AN_VERSION,
 constexpr uint16_t QORE_AOT_LOCAL_UNWIND_LOCATIONS_VERSION = 51;
 static_assert(QORE_AOT_LOCAL_UNWIND_LOCATIONS_VERSION == QORE_AOT_BATCH_AO_VERSION,
     "the format changes of batch AO share one format version (v51)");
-constexpr uint16_t QORE_AOT_BINARY_VERSION = QORE_AOT_DECLARED_TYPE_CHECKS_VERSION;
+constexpr uint16_t QORE_AOT_BINARY_VERSION = QORE_AOT_LOOP_LIST_SOURCE_VERSION;
 static_assert(QORE_AOT_EXIT_RESTORE_VERSION == QORE_AOT_BATCH_AOT_IDENTITY2_VERSION
     && QORE_AOT_TYPED_RELEASE_OWNED_TEMP_VERSION == QORE_AOT_BATCH_AOT_IDENTITY2_VERSION,
     "the format changes of the second AOT-identity batch share one format version (v53)");
@@ -1296,10 +1307,12 @@ static_assert(QORE_AOT_ELEMENT_LIMITS_VERSION == QORE_AOT_BATCH_AOT9_VERSION
     && QORE_AOT_CONST_UNTYPED_INIT_VERSION == QORE_AOT_BATCH_AOT9_VERSION,
     "the format changes of the AOT9 batch share one format version (v60)");
 static_assert(QORE_AOT_CLASS_CONSTANT_SIGNATURE_VERSION < QORE_AOT_DECLARED_TYPE_CHECKS_VERSION
-    && QORE_AOT_BINARY_MIN_VERSION == QORE_AOT_DECLARED_TYPE_CHECKS_VERSION
-    && QORE_AOT_BINARY_VERSION == QORE_AOT_DECLARED_TYPE_CHECKS_VERSION,
-    "rebuild images whose code takes the declared type of a value as proven (v62), and those whose class hashes depend "
-    "on constant initialization order (v61)");
+    && QORE_AOT_DECLARED_TYPE_CHECKS_VERSION < QORE_AOT_LOOP_LIST_SOURCE_VERSION
+    && QORE_AOT_BINARY_MIN_VERSION == QORE_AOT_LOOP_LIST_SOURCE_VERSION
+    && QORE_AOT_BINARY_VERSION == QORE_AOT_LOOP_LIST_SOURCE_VERSION,
+    "rebuild images whose loops read a list through the address of its values without their source (v63), those whose "
+    "code takes the declared type of a value as proven (v62), and those whose class hashes depend on constant "
+    "initialization order (v61)");
 
 //! The tag of the runtime location of a serialized IR instruction (QORE_AOT_STATEMENT_LOCATIONS_VERSION)
 enum class QoreAOTStmtLocTag : uint8_t {
