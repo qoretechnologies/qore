@@ -39,7 +39,7 @@
 %requires reflection
 
 module Util {
-    version = "3.17";
+    version = "3.18";
     desc    = "user module for generally useful routines";
     author  = "David Nichols <david@qore.org>";
     url     = "http://qore.org";
@@ -119,6 +119,14 @@ module Util {
 */
 /** @page utilrelnotes Release Notes
 
+
+    @section util_3_18 Util 3.18
+    - the string of @ref Util::get_exception_string() "get_exception_string()" has limits for the text of an argument,
+      the number of exceptions, the call stack and the whole size, and says where something is left out; a value of a
+      long argument that is used in several places is shown once; the function takes code that changes each exception
+      before its string is made, such as to mask it
+    - added @ref Util::get_exception_arg_string() "get_exception_arg_string()": the text of the argument of an exception
+      with a limited size
 
     @section util_3_17 Util 3.17
     - added @ref Util::substitute_env_vars_with_escape() "substitute_env_vars_with_escape()", which accepts <tt>$$</tt>
@@ -2695,57 +2703,149 @@ public string sub get_random_string(softint len = 15, int level = 3) {
     return str ?? "";
 }
 
+# the most exceptions, call stack entries of an exception and bytes in the string of an exception; see
+# get_exception_string()
+const ExceptionStringMaxExceptions = 100;
+const ExceptionStringMaxCallStack = 1000;
+const ExceptionStringMaxSize = 4 * 1024 * 1024;
+# the parts of the error, the description and the place of an exception, and of its call stack, above which the numbers
+# in them are looked at; see value_exceeds()
+const ExceptionStringMaxHeadParts = 1000;
+const ExceptionStringMaxCallStackParts = 50000;
+# the most bytes of the text of an argument
+const ExceptionStringMaxArg = 1024 * 1024;
+# the bounds of the text of an argument that is shown as with "%y"
+const ExceptionStringBounds = <FormatBounds>{
+    "max_bytes": ExceptionStringMaxArg,
+    "max_depth": 0,
+    "max_elements": 0,
+    "expand_shared": True,
+};
+
 #! returns a multi-line string from the exception hash argument suitable for logging or output on the console
-/** @param ex the exception hash to process
+/** The size of the string has limits, as an exception can have a very large argument, or a small one whose lists and
+    hashes are used in so many places that its text would be very large:
+    - the text of an argument is that of @ref get_exception_arg_string(), which has at most 1 MiB
+    - after 100 exceptions, or when the string has more than 4 MiB, no further chained or source exception is given
+    - at most 1000 entries of the call stack of each exception are given, and none after the string has more than 4 MiB
+
+    The string says where something was left out.
+
+    @param ex the exception hash to process
+    @param mask code that returns the exception to show in place of the one that it gets, such as one with masked
+    credentials, as a plain hash; it is called for each exception in turn, without the exceptions chained to it and
+    without its source exception, before the string of it is made (since %Util 3.18)
 
     @return a multi-line string from the exception hash argument suitable for logging or output on the console
 */
-public string sub get_exception_string(hash<auto> ex) {
+public string sub get_exception_string(hash<auto> ex, *code mask) {
+    return get_exception_string_intern(ex, mask);
+}
+
+# returns the string of an exception, of its source exceptions and of the exceptions chained to it; "state" has the
+# number of exceptions and the size of the whole string before this one, which are updated; it is given only for a
+# source exception, so that the string of any other one is made without a reference; see get_exception_string()
+string sub get_exception_string_intern(hash<auto> ex, *code mask, *reference<hash<auto>> state) {
     # the exception, a source exception and a chained one are read as a hash copy: each may be a hashdecl instance
     # without the members of an exception (qore#9047)
     ex = get_exception_arg_hash(ex);
     string str;
+    int count = 0;
+    # the most bytes that the string can have before more is left out
+    int max_size = ExceptionStringMaxSize;
+    if (state) {
+        count = state.count;
+        max_size -= state.size;
+    }
 
     while (True) {
-        str += sprintf("%s exception: %s: %s: %s", ex.type, get_ex_pos(ex), ex.err, ex.desc);
-        if (exists ex.arg) {
+        ++count;
+        auto next = ex.next;
+        auto arg = ex.arg;
+        # issue #3304: do not access any potential key of "ex.arg" directly, as it might be an object of a class with a
+        # specific member list or a hashdecl where accessing an invalid key would cause a runtime exception to be
+        # thrown; the types are read with a function, as a method called on an object could run code of its class,
+        # before the exception is masked
+        bool source_ex;
+        auto source;
+        if (exists arg) {
             try {
-                # issue #3304: do not access any potential key of "ex.arg" directly, as it might be an object of a
-                # class with a specific member list or a hashdecl where accessing an invalid key would cause a
-                # runtime exception to be thrown
-                bool source_ex;
-                if (ex.arg.typeCode() == NT_HASH && ex.arg.hasKey("ex")) {
+                if (typename(arg) == "hash" && arg.hasKey("ex")) {
                     # "ex.arg.ex" may be a hashdecl instance that has no such member: read a hash copy of it (qore#9047)
-                    hash<auto> src = get_exception_arg_hash(ex.arg.ex);
-                    source_ex = ex.arg.ex instanceof hash<ExceptionInfo>
-                        || (src.err.typeCode() == NT_STRING
-                            && src.desc.typeCode() == NT_STRING
-                            && src.callstack.typeCode() == NT_LIST);
-                }
-                if (source_ex) {
-                    if (ex.arg.size() > 1) {
-                        str += sprintf(" (arg: %y)", ex.arg - "ex");
+                    hash<auto> src = get_exception_arg_hash(arg.ex);
+                    source_ex = arg.ex instanceof hash<ExceptionInfo>
+                        || (typename(src.err) == "string" && typename(src.desc) == "string"
+                            && typename(src.callstack) == "list");
+                    if (source_ex) {
+                        source = arg.ex;
+                        # the copy of a hashdecl instance has no type, so that the key can be removed
+                        hash<auto> more = get_exception_arg_hash(arg) - "ex";
+                        arg = more.empty() ? NOTHING : more;
+                        ex.arg = arg;
                     }
-                    str += sprintf("; source exception: %s", get_exception_string(ex.arg.ex));
-                } else if (ex.arg instanceof hash<RuntimeDiagnosticInfo>) {
+                }
+            } catch (hash<ExceptionInfo> ex1) {
+                # in case "ex.arg" is an object from a deleted program, then ignore
+                if (ex1.err != "PROGRAM-ERROR") {
+                    rethrow;
+                }
+                remove ex.arg;
+                remove arg;
+            }
+        }
+        if (mask) {
+            ex = mask(ex - "next");
+            arg = ex.arg;
+        }
+        # a number of a few bytes can have a text of any size
+        if (value_exceeds((ex.type, ex.err, ex.desc, ex.file, ex.source, ex.lang), ExceptionStringMaxHeadParts)
+            || (ex.callstack && value_exceeds(ex.callstack, ExceptionStringMaxCallStackParts))) {
+            ex = get_exception_with_short_numbers(ex);
+        }
+
+        str += sprintf("%s exception: %s: %s: %s", ex.type, get_ex_pos(ex), ex.err, ex.desc);
+        if (exists arg) {
+            try {
+                if (!source_ex && arg instanceof hash<RuntimeDiagnosticInfo>) {
                     # a runtime diagnostic is shown as a hint with its suggestions
-                    str += sprintf("\n  hint (%s): %s", ex.arg.id, ex.arg.hint);
-                    foreach string suggestion in (ex.arg.suggestions) {
+                    str += sprintf("\n  hint (%s): %s", arg.id, arg.hint);
+                    foreach string suggestion in (arg.suggestions) {
+                        if (str.size() > max_size) {
+                            str += "\n    - omitted: the text is too long";
+                            break;
+                        }
                         str += sprintf("\n    - %s", suggestion);
                     }
                 } else {
-                    str += sprintf(" (arg: %y)", ex.arg);
+                    str += sprintf(" (arg: %s)", get_exception_arg_string(arg));
                 }
-            } catch (hash<ExceptionInfo> ex) {
+            } catch (hash<ExceptionInfo> ex1) {
                 # in case "ex.arg" is an object from a deleted program, then ignore
-                if (ex.err != "PROGRAM-ERROR") {
+                if (ex1.err != "PROGRAM-ERROR") {
                     rethrow;
                 }
+            }
+        }
+        if (source_ex) {
+            if (count >= ExceptionStringMaxExceptions || str.size() > max_size) {
+                str += "; source exception omitted: the text is too long";
+            } else {
+                hash<auto> source_state = {
+                    "count": count,
+                    "size": ExceptionStringMaxSize - max_size + str.size(),
+                };
+                str += sprintf("; source exception: %s", get_exception_string_intern(source, mask, \source_state));
+                count = source_state.count;
             }
         }
 
         if (ex.callstack) {
             foreach hash<auto> l in (ex.callstack) {
+                # the size too, as each name in it can be long
+                if ($# == ExceptionStringMaxCallStack || str.size() > max_size) {
+                    str += sprintf("\n  *** %d call stack entries omitted", ex.callstack.size() - $#);
+                    break;
+                }
                 if (l.type == "new-thread") {
                     str += sprintf("\n  *** thread started by background operator ***");
                 } else {
@@ -2765,12 +2865,89 @@ public string sub get_exception_string(hash<auto> ex) {
         }
 
         # the next exception may be a hashdecl instance without the members of an exception (qore#9047)
-        if (ex.next.typeCode() != NT_HASH || !ex.next)
+        if (typename(next) != "hash" || !next) {
             break;
-        ex = get_exception_arg_hash(ex.next);
+        }
         str += "\nchained exception:\n";
+        if (count >= ExceptionStringMaxExceptions || str.size() > max_size) {
+            str += "omitted: the text is too long";
+            break;
+        }
+        ex = get_exception_arg_hash(next);
+    }
+    if (state) {
+        state.count = count;
     }
     return str;
+}
+
+# returns an exception where the numbers in place of the texts that its string has are given as texts of a limited size
+hash<auto> sub get_exception_with_short_numbers(hash<auto> ex) {
+    hash<auto!> rv = {} + ex;
+    foreach string key in ("type", "err", "desc", "file", "source", "lang") {
+        if (typename(rv{key}) == "number") {
+            rv{key} = get_exception_arg_string(rv{key});
+        }
+    }
+    if (typename(rv.callstack) == "list") {
+        list<auto!> stack = ();
+        foreach auto e in (rv.callstack) {
+            if (typename(e) == "hash") {
+                # an entry is a hashdecl instance, from which no other key can be read
+                hash<auto!> h = {} + get_exception_arg_hash(e);
+                foreach string key in ("type", "function", "file", "source", "lang") {
+                    if (typename(h{key}) == "number") {
+                        h{key} = get_exception_arg_string(h{key});
+                    }
+                }
+                e = h;
+            }
+            push stack, e;
+        }
+        rv.callstack = stack;
+    }
+    return rv;
+}
+
+#! returns the text of the argument of an exception with a limited size
+/** The text is that of the \c "%y" @ref string_formatting "format specification" if it has at most 1 MiB.  Otherwise it
+    has each list and hash that is used in several places only once, as with
+    @ref Qore::format_bounded() "format_bounded()"; if this text is longer than 1 MiB too, only the type and the size of
+    the argument are given.  The text is never cut, as code that masks credentials in a text can need what comes after
+    them.
+
+    @par Example:
+    @code{.py}
+string str = sprintf("%s: %s (%s)", ex.err, ex.desc, get_exception_arg_string(ex.arg));
+    @endcode
+
+    @param arg the argument of the exception (\c ex.arg), of any type
+
+    @return the text of the argument; a number whose text does not fit is given as
+    <tt>&lt;number&gt;...&lt;truncated&gt;</tt>
+
+    @see @ref get_exception_string()
+
+    @since %Util 3.18
+*/
+public string sub get_exception_arg_string(auto arg) {
+    string str = format_bounded(arg, ExceptionStringBounds);
+    # the text of a value that does not fit is always longer than the limit
+    if (str.size() <= ExceptionStringMaxArg) {
+        return str;
+    }
+    str = format_bounded(arg, <FormatBounds>{
+        "max_bytes": ExceptionStringMaxArg,
+        "max_depth": 0,
+        "max_elements": 0,
+    });
+    if (str.size() <= ExceptionStringMaxArg) {
+        return "with each list and hash shown once: " + str;
+    }
+    # an object is not asked for its size, as this could run code of its class
+    string type = typename(arg);
+    return sprintf("<omitted, as its text is too long: %s%s>", type,
+        type == "object" ? "" : sprintf(" with size %d", arg.size()));
 }
 
 #! storage names (Geop, which would normally follow Bronto, is excluded as the abbreviation would be GB/GiB)
@@ -5004,7 +5181,8 @@ try {
     @since %Util 3.0
 */
 public hash<auto> sub get_exception_arg_hash(auto arg) {
-    return arg.typeCode() == NT_HASH ? {} + arg : {};
+    # a function gives the type, as a method called on an object could run code of its class
+    return typename(arg) == "hash" ? {} + arg : {};
 }
 
 #! Recursively ensure that exception arguments are serializable
