@@ -1,0 +1,220 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# the variables that the head of a context statement declares; run by ContextHeadLocals.qtest
+
+class Noisy {
+    public {
+        string name;
+    }
+
+    constructor(string n) {
+        name = n;
+    }
+
+    destructor() {
+        printf("released: %s\n", name);
+    }
+}
+
+# a closure in the where expression changes the data
+sub where_closure() {
+    context c (hash<auto> h = {"a": (1, 2, 3)}) where ((sub (int x) { h.a[0] = x; })(5) || True) {
+        printf("where: %d\n", %a);
+    }
+}
+
+# a variable that the where expression declares, bound in the body
+sub where_variable() {
+    context c ({"a": (1, 2, 3)}) where ((int n = %a * 10) > 10) {
+        code f = int sub () { return n; };
+        printf("where variable: %d %d\n", %a, f());
+    }
+}
+
+# a variable of the sort expression, bound by a closure in it
+sub sort_variable() {
+    context c ({"a": (1, 3, 2)}) sortDescendingBy ((int k = %a) + (int sub () { return k; })()) {
+        printf("sort: %d\n", %a);
+    }
+}
+
+# every run of the statement has a variable of its own: a closure of an earlier run keeps the earlier one
+sub each_run() {
+    list<code> l;
+    for (int i = 1; i < 4; ++i) {
+        context c (hash<auto> h = {"a": (i,)}) {
+            l += int sub () { return h.a[0]++; };
+        }
+    }
+    foreach code f in (l) {
+        printf("each run: %d %d\n", f(), f());
+    }
+}
+
+# and so has every call of a recursive function
+sub recursive(int n) {
+    context c (hash<auto> h = {"a": (n,)}) {
+        code f = int sub () { return h.a[0]; };
+        if (n) {
+            recursive(n - 1);
+        }
+        printf("recursive: %d %d\n", n, f());
+    }
+}
+
+# the variables are released when the statement ends, after the last iteration, a break or no iteration
+sub released(int mode) {
+    context c (hash<auto> h = {"a": mode == 2 ? () : (1, 2), "b": new Noisy("end " + mode)}) {
+        code f = int sub () { return h.a[0]; };
+        printf("body: %d\n", f());
+        if (mode == 1) {
+            break;
+        }
+    }
+    printf("after: %d\n", mode);
+}
+
+# an exception out of the body, the data or the where expression releases them before the handler runs; the statement
+# runs again with new variables
+sub exceptions() {
+    for (int i = 0; i < 4; ++i) {
+        try {
+            context c (hash<auto> h = {"a": (1, 2), "b": new Noisy("exception " + i),
+                    "c": i == 1 ? raise("data") : 1})
+                    where ((int sub () { return h.a.size(); })() && (i != 2 || raise("where"))) {
+                printf("body: %d\n", %a);
+                if (!i) {
+                    raise("body");
+                }
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            printf("caught: %s\n", ex.err);
+        }
+    }
+}
+
+int sub raise(string err) {
+    throw err;
+}
+
+# a return from the body
+int sub returns() {
+    on_exit {
+        printf("on_exit\n");
+    }
+    context c (hash<auto> h = {"a": (7, 8), "b": new Noisy("return")}) {
+        code f = int sub () { return h.a[0]; };
+        return f();
+    }
+    return 0;
+}
+
+# a statement in the body of another one
+sub nested() {
+    context o (hash<auto> h = {"a": (1, 2)}) {
+        context i (hash<auto> g = {"b": (%o:a, 5)}) {
+            code f = int sub () { return h.a[0] * 100 + g.b[0]; };
+            printf("nested: %d %d %d\n", %o:a, %b, f());
+        }
+    }
+}
+
+# no closure uses the variable
+sub plain() {
+    context c (hash<auto> h = {"a": (1, 2), "b": new Noisy("plain")}) {
+        printf("plain: %d %d\n", %a, h.a.size());
+    }
+    printf("after plain\n");
+}
+
+# several runs in one call, with variables that no closure uses
+sub plain_loop() {
+    for (int i = 0; i < 3; ++i) {
+        context c (hash<auto> h = {"a": (i, i + 10), "b": new Noisy("loop " + i)}) where ((int n = %a + 1) > 0) {
+            printf("plain loop: %d %d %s\n", h.a[0], n, h.b.name);
+        }
+        printf("after run %d\n", i);
+    }
+}
+
+# a continue in the body
+sub continues() {
+    context c (hash<auto> h = {"a": (1, 2, 3), "b": new Noisy("continue")}) {
+        code f = int sub () { return h.a.size(); };
+        if (%a == 2) {
+            continue;
+        }
+        printf("continue: %d %d\n", %a, f());
+    }
+    printf("after continue\n");
+}
+
+# a statement without a body evaluates its expressions
+sub no_body() {
+    context c (hash<auto> h = {"a": (1, 2), "b": new Noisy("no body")})
+        where ((int sub () { return h.a.size(); })()) {
+    }
+    printf("after no body\n");
+}
+
+class Raising {
+    destructor() {
+        throw "DESTRUCTOR";
+    }
+}
+
+# an exception that the release of a variable raises at the end of the statement
+sub raises_at_end() {
+    context c (hash<auto> h = {"a": (1,), "b": new Raising()}) {
+        code f = int sub () { return h.a[0]; };
+        printf("raises: %d\n", f());
+    }
+    printf("not reached\n");
+}
+
+sub raises_in_try() {
+    try {
+        context c (hash<auto> h = {"a": (1,), "b": new Raising()}) {
+            code f = int sub () { return h.a[0]; };
+            printf("raises in try: %d\n", f());
+        }
+        printf("not reached\n");
+    } catch (hash<ExceptionInfo> ex) {
+        printf("caught in the function: %s\n", ex.err);
+    }
+}
+
+for (int i = 0; i < 2; ++i) {
+    where_closure();
+    where_variable();
+    sort_variable();
+    each_run();
+    recursive(2);
+    map released($1), xrange(3);
+    exceptions();
+    printf("returned: %d\n", returns());
+    nested();
+    plain();
+    plain_loop();
+    continues();
+    no_body();
+    raises_in_try();
+    try {
+        raises_at_end();
+    } catch (hash<ExceptionInfo> ex) {
+        printf("caught outside: %s\n", ex.err);
+    }
+}
+
+# in top-level code
+context c (hash<auto> h = {"a": (1, 2, 3)}) {
+    code f = int sub () { return h.a.size(); };
+    printf("top level: %d %d\n", %a, f());
+}
+
+# without a closure
+context d (hash<auto> g = {"a": (4, 5)}) {
+    printf("top level, no closure: %d %d\n", %a, g.a.size());
+}

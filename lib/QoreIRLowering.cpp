@@ -2720,8 +2720,8 @@ static bool qore_ir_has_closure_bound_local(const LVList* lvars) {
 }
 
 //! The instantiation and the cleanups of the variables that the head of a loop declares
-/** It serves the for, while, do and reference foreach statements, and a value foreach statement with a variable that a
-    closure or a reference binds.
+/** It serves the for, while, do, context and reference foreach statements, and a value foreach statement with a
+    variable that a closure or a reference binds.
 
     The variables that a closure or a reference binds are instantiated once for each run of the statement, before its
     head runs, as the AST interpreter instantiates them (LVListInstantiator): the code of the statement can bind a
@@ -4256,6 +4256,12 @@ bool QoreIRLowering::lowerContextStatement(const ContextStatement* context_stmt,
         sort_exp = context_stmt->sort_descending;
         sort_type = CM_SORT_DESCENDING;
     }
+    // the variables that the data, where and sort expressions declare: they outlive the context, whose data they can
+    // share, as in ContextStatement::execImpl() (#10240)
+    LoopHeadLocals head_locals(*this, context_stmt->lvars, stmt->loc);
+    if (!head_locals.push(error)) {
+        return false;
+    }
     auto* init_inst = builder.createContext(name, context_stmt->exp,
         context_stmt->where_exp, sort_exp, sort_type, stmt->loc);
     init_inst->reads_implicit_element = context_stmt->reads_implicit_element;
@@ -4277,6 +4283,7 @@ bool QoreIRLowering::lowerContextStatement(const ContextStatement* context_stmt,
         // No body: still destroy to pop the thread-local stack frame
         // (Context ctor pushed itself even when there's nothing to run).
         destroy_context();
+        head_locals.release();
         return true;
     }
 
@@ -4432,6 +4439,7 @@ bool QoreIRLowering::lowerContextStatement(const ContextStatement* context_stmt,
     // invoke.cont blocks created during the body lowering.
     builder.getFunction()->moveBlockToEnd(merge_block);
     builder.setBlock(merge_block);
+    head_locals.release();
     return true;
 }
 

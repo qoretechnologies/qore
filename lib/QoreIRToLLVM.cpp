@@ -4675,11 +4675,10 @@ void QoreIRToLLVM::collectLocals(const QoreIRFunction& func) {
     // instantiated at the function's entry; no instruction names it, so the slot map walk gives it no slot, and it is
     // not instantiated or popped anywhere, as any other block-scoped local whose block does not run.  A local that is
     // used has a scope instruction or another one that names it, so it has a slot, or its instruction asks for one,
-    // which recordCodegenSlotError() refuses; only a local of the head of a context statement can be used without any,
-    // so it is left as it is and is refused as well
+    // which recordCodegenSlotError() refuses
     if (aot_mode && aot_slots) {
         for (const LocalVar* lv : func.all_body_locals) {
-            if (lv && lv->closureUse() && !lv->isContextHead() && !aot_slots->hasLocalSlot(lv)) {
+            if (lv && lv->closureUse() && !aot_slots->hasLocalSlot(lv)) {
                 block_scoped_locals.insert(reinterpret_cast<const void*>(lv));
             }
         }
