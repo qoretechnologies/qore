@@ -49,6 +49,19 @@ class EndPublication inherits Counter {
     }
 }
 
+#! Cancels the thread that waits for a publication, in its wait
+class CancelledWait inherits Counter {
+    constructor() : Counter(1) {
+    }
+
+    waitForZero() {
+        CatalogLockReleaseTest::cancelThisThread();
+        # raises the error of the cancellation
+        Counter::waitForZero(CatalogLockReleaseTest::AnswerLimit);
+        throw "TEST-ERROR", "the wait was not ended";
+    }
+}
+
 #! Records in its destructor if the catalog can be used
 class CatalogUser {
     private {
@@ -75,6 +88,9 @@ class CatalogUser {
 class CatalogLockReleaseTest inherits QUnit::Test {
     public {
         const Catalog = "DataProvider::DataProviderActionCatalog";
+
+        #! the limit for an answer of the catalog to another thread
+        const AnswerLimit = 20s;
     }
 
     private {
@@ -93,9 +109,6 @@ class CatalogLockReleaseTest inherits QUnit::Test {
 
         #! the number of actions of the application that is started
         const Actions = 400;
-
-        #! the limit for an answer of the catalog to another thread
-        const AnswerLimit = 20s;
 
         #! the depths that are tried for the first call; the search ends when the call is no longer reached
         const MaxDepth = 1 << 16;
@@ -170,9 +183,9 @@ class CatalogLockReleaseTest inherits QUnit::Test {
     }
 
     #! Reserves an application as a publication in another thread does
-    static startPublication(string app) {
+    static startPublication(string app, *Counter done) {
         StaticMember m = Class::forName(Catalog).getStaticMember("publishing");
-        m.setValue({app: {"fork_gen": get_fork_generation(), "done": new EndPublication(app)}});
+        m.setValue({app: {"fork_gen": get_fork_generation(), "done": done ?? new EndPublication(app)}});
     }
 
     static endPublication(string app) {
@@ -441,25 +454,43 @@ class CatalogLockReleaseTest inherits QUnit::Test {
         }
     }
 
+    #! Cancels the current thread from another one; returns when the request is there
+    /** A thread cannot cancel itself.  The wait does not see the request, so the caller goes on until its next
+        cancellation point.
+    */
+    static cancelThisThread() {
+        int tid = gettid();
+        defer_thread_cancel(sub () {
+            Counter done(1);
+            background sub () {
+                on_exit done.dec();
+                cancel_thread(tid, "test");
+            }();
+            done.waitForZero(AnswerLimit);
+        });
+        if (!thread_cancelled()) {
+            throw "TEST-ERROR", "the thread is not cancelled";
+        }
+    }
+
     #! A thread with a pending cancellation releases the lock
     private cancelTest() {
         makeApps();
         hash<string, code<nothing()>> calls = {
             "before the call": sub () {
-                cancel_thread(gettid());
+                CatalogLockReleaseTest::cancelThisThread();
                 DataProviderActionCatalog::getApp(app);
             },
             "with the lock held": sub () {
                 DataProviderActionCatalog::commitDiscoveryCatalogMutation(bool sub () {
-                    cancel_thread(gettid());
+                    CatalogLockReleaseTest::cancelThisThread();
                     DataProviderActionCatalog::getAppFileApi(app);
                     return False;
                 });
             },
             "in a wait": sub () {
-                CatalogLockReleaseTest::startPublication(app);
+                CatalogLockReleaseTest::startPublication(app, new CancelledWait());
                 on_exit CatalogLockReleaseTest::endPublication(app);
-                cancel_thread(gettid());
                 DataProviderActionCatalog::registerPendingAppAction(app, "new", sub () {});
             },
         };
@@ -476,11 +507,13 @@ class CatalogLockReleaseTest inherits QUnit::Test {
                 } catch (hash<ExceptionInfo> ex) {
                     err = ex.err;
                 }
+                # the request stays until then: the thread would end at its next wait, which releases its locks
+                clear_thread_cancel();
                 result.push(err);
                 checked.waitForZero();
             }();
             on_exit checked.dec();
-            assertEq("THREAD-CANCEL-ERROR", result.get(), i.key);
+            assertEq("THREAD-CANCELLED", result.get(), i.key);
             assertNothing(checkOtherThread(), i.key + ": released");
         }
     }

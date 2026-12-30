@@ -600,6 +600,19 @@ sub check_handler_throw_error() {
 # the pending cancellation from turning the probe's own lock attempt into
 # THREAD-CANCELLED.
 
+# a thread cannot cancel itself: another one does it; the wait does not see the request
+sub cancel_this_thread() {
+    int tid = gettid();
+    defer_thread_cancel(sub () {
+        Counter done(1);
+        background sub () {
+            on_exit done.dec();
+            cancel_thread(tid);
+        }();
+        done.waitForZero();
+    });
+}
+
 sub defer_cancel_shape(Mutex m) {
     on_error {
         defer_thread_cancel(sub () {
@@ -608,18 +621,23 @@ sub defer_cancel_shape(Mutex m) {
     }
     {
         AutoLock al(m);
-        cancel_thread(gettid());
+        cancel_this_thread();
         throw "BOOM";
     }
 }
 
 sub check_defer_cancel() {
     Mutex m();
+    string err = "none";
     try {
         defer_cancel_shape(m);
     } catch (hash<ExceptionInfo> ex) {
+        err = ex.err;
     }
+    # the cancellation stays pending
+    printf("defer-cancel-pending=%y\n", thread_cancelled());
     clear_thread_cancel();
+    printf("defer-cancel-err=%s\n", err);
     printf("defer-cancel-after=%s\n", probe(m));
 }
 
