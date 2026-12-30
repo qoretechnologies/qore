@@ -104,6 +104,8 @@ public class GoogleApiParentDataProvider inherits GoogleDataProviderBase {
             *string path_prefix, ...)
             : GoogleDataProviderBase(rest) {
         self.api = api;
+        # the document is fetched with the proxy of the client; all other calls for the API find it in the cache
+        GoogleDataProviderBase::getSchemaInfo(api, rest.getConstructorOptions().proxy);
         resource_path = resource.split("/");
         self.path_args = path_args;
         setSubpaths(path_prefix, argv);

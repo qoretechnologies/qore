@@ -626,7 +626,11 @@ public class GoogleDataProviderBase inherits DataProvider::AbstractDataProvider 
         an HTTP address of a document, and an answer that came through a redirect to an HTTP address, are refused, also
         if a later redirect leads to an HTTPS address again.
 
+        A document is kept for the process, for every caller; only the way to it can be chosen with \a proxy.  The
+        servers are always verified with the CA certificates of the system, never with the TLS options of a connection.
+
         @param api Google API name
+        @param proxy the HTTP proxy URL for live discovery, if any; not used if the document is cached or shipped
         @return the complete Discovery document
         @throw GOOGLE-SCHEMA-UNAVAILABLE no pinned document exists during static metadata collection
         @throw GOOGLE-SCHEMA-INSECURE the document, or the list of APIs with its address, did not come over HTTPS all the
@@ -636,7 +640,7 @@ public class GoogleDataProviderBase inherits DataProvider::AbstractDataProvider 
 hash<auto> calendar = GoogleDataProviderBase::getSchemaInfo("calendar");
         @endcode
     */
-    static hash<auto> getSchemaInfo(string api) {
+    static hash<auto> getSchemaInfo(string api, *string proxy) {
         if (DataProviderStaticMetadataHelper::get() && !Priv::ShippedGoogleSchemas.hasKey(api)) {
             throw "GOOGLE-SCHEMA-UNAVAILABLE", sprintf("no pinned Discovery document for Google API %y; "
                 "live discovery is disabled during static metadata collection", api);
@@ -649,7 +653,7 @@ hash<auto> calendar = GoogleDataProviderBase::getSchemaInfo("calendar");
             return info_map{api} ?? (info_map{api} = info);
         }
 
-        string disc_url = GoogleDataProviderBase::getUrlForApi(api);
+        string disc_url = GoogleDataProviderBase::getUrlForApi(api, proxy);
         GoogleDataProviderBase::checkHttps(api, disc_url);
         hash<UrlInfo> url_info = parse_url(disc_url);
         # the Discovery service's TLS certificate and host name are verified with the system's CA certificates in every
@@ -661,6 +665,7 @@ hash<auto> calendar = GoogleDataProviderBase::getSchemaInfo("calendar");
                 exists url_info.port ? sprintf(":%d", url_info.port) : ""),
             "timeout": InitTimeout,
             "connect_timeout": InitTimeout,
+            "proxy": proxy,
         }, NOTHING, True));
 
         # otherwise load it
@@ -976,13 +981,14 @@ hash<auto> calendar = GoogleDataProviderBase::getSchemaInfo("calendar");
 
     #! Returns the URL for the given API
     /** @param api the Google API name
+        @param proxy the HTTP proxy URL for the request, if any
 
         @return the URL of the Discovery document
 
         @throw GOOGLE-SCHEMA-UNAVAILABLE live discovery is disabled during static metadata collection
         @throw GOOGLE-SCHEMA-INSECURE the list of APIs did not come over HTTPS all the way
     */
-    static string getUrlForApi(string api) {
+    static string getUrlForApi(string api, *string proxy) {
         if (DataProviderStaticMetadataHelper::get()) {
             throw "GOOGLE-SCHEMA-UNAVAILABLE", sprintf("live Discovery URL lookup for Google API %y is disabled "
                 "during static metadata collection", api);
@@ -1002,6 +1008,7 @@ hash<auto> calendar = GoogleDataProviderBase::getSchemaInfo("calendar");
                 exists url_info.port ? sprintf(":%d", url_info.port) : ""),
             "timeout": InitTimeout,
             "connect_timeout": InitTimeout,
+            "proxy": proxy,
         }, NOTHING, True));
         # the API name is a query parameter value (qore#6863)
         hash<auto> response = rest.restGet(url_info.path + sprintf("?name=%s", encode_url(api, True)));

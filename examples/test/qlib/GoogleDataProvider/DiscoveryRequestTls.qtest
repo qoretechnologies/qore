@@ -38,6 +38,127 @@ class TlsModeScope {
     }
 }
 
+#! An HTTP proxy that answers the requests for the servers behind it itself, with a certificate of the test's CA
+class DiscoveryProxy {
+    public {
+        #! The URL of the proxy, with a login
+        string url;
+        #! The status code of the answer to a CONNECT request
+        int code = 200;
+    }
+
+    private {
+        ServiceTlsPki pki;
+        #! returns the answer to a request
+        code answer;
+        Socket listener();
+        Counter stopped(1);
+        Counter connections();
+        Mutex m();
+        bool stop = False;
+        #! the targets of the CONNECT requests
+        list<string> targets = ();
+        #! the paths of the requests to the servers behind the proxy
+        list<string> paths = ();
+
+        const IoTimeout = 20s;
+    }
+
+    constructor(ServiceTlsPki pki, code answer) {
+        self.pki = pki;
+        self.answer = answer;
+        listener.bindINET("127.0.0.1", "0", True);
+        listener.listen();
+        url = sprintf("http://proxy-user:proxy-word@127.0.0.1:%d", listener.getSocketInfo().port);
+        background listen();
+    }
+
+    destructor() {
+        {
+            AutoLock al(m);
+            stop = True;
+        }
+        # a connection wakes the listener thread
+        try {
+            Socket s();
+            s.connect(sprintf("127.0.0.1:%d", parse_url(url).port), IoTimeout);
+            s.close();
+        } catch (hash<ExceptionInfo> ex) {
+            listener.close();
+        }
+        stopped.waitForZero();
+        connections.waitForZero();
+    }
+
+    list<string> getTargets() {
+        settle();
+        AutoLock al(m);
+        return targets;
+    }
+
+    list<string> getPaths() {
+        settle();
+        AutoLock al(m);
+        return paths;
+    }
+
+    #! Waits for the end of the connections, so that everything received has been recorded
+    private settle() {
+        if (connections.waitForZero(IoTimeout)) {
+            throw "TEST-TIMEOUT", "a connection of the client is still open";
+        }
+    }
+
+    private listen() {
+        on_exit stopped.dec();
+        while (True) {
+            Socket s;
+            try {
+                s = listener.accept();
+            } catch (hash<ExceptionInfo> ex) {
+                return;
+            }
+            AutoLock al(m);
+            if (stop) {
+                return;
+            }
+            connections.inc();
+            on_error connections.dec();
+            background serve(s);
+        }
+    }
+
+    private serve(Socket s) {
+        on_exit connections.dec();
+        on_exit s.close();
+        try {
+            hash<auto> h = s.readHTTPHeader(IoTimeout);
+            int status = code;
+            {
+                AutoLock al(m);
+                push targets, h.path;
+            }
+            s.send(sprintf("HTTP/1.1 %d %s\r\n%s\r\n", status, status == 200 ? "Connection established" : "Forbidden",
+                status == 200 ? "" : "Content-Length: 0\r\n"));
+            if (status != 200) {
+                return;
+            }
+            s.setCertificate(new SSLCertificate(pki.localhost_cert));
+            s.setPrivateKey(new SSLPrivateKey(pki.localhost_key));
+            s.upgradeServerToSSL(IoTimeout);
+            h = s.readHTTPHeader(IoTimeout);
+            {
+                AutoLock al(m);
+                push paths, h.path;
+            }
+            s.sendHTTPResponse(200, "OK", "1.1", {"Connection": "close", "Content-Type": "application/json"},
+                answer(h.path).body);
+        } catch (hash<ExceptionInfo> ex) {
+            # the client refused the certificate, or ended the connection
+        }
+    }
+}
+
 public class DiscoveryRequestTlsTest inherits QUnit::Test {
     private {
         const string DiscoveryHost = "https://discovery.googleapis.com/";
@@ -56,6 +177,9 @@ public class DiscoveryRequestTlsTest inherits QUnit::Test {
         *TlsTestEndpoint plain_srv;
         #! Redirects to other servers, with a certificate of the test's CA
         *TlsTestEndpoint hop_srv;
+        #! HTTP proxies; everything behind them has a certificate of the test's CA
+        *DiscoveryProxy proxy;
+        *DiscoveryProxy other_proxy;
         #! The class of the copied module
         *Class base;
         #! The status code of the documents of doc_srv
@@ -76,6 +200,9 @@ public class DiscoveryRequestTlsTest inherits QUnit::Test {
         addTestCase("an answer that did not come over HTTPS all the way is refused", \httpHopTest());
         addTestCase("a document from another HTTPS server is kept", \httpsRedirectTest());
         addTestCase("the callers of a document", \callerTest());
+        addTestCase("the proxy of a client", \proxyTest());
+        addTestCase("a proxy that refuses the request", \proxyFailureTest());
+        addTestCase("the TLS options of a client", \clientTlsTest());
         set_return_value(main());
     }
 
@@ -141,6 +268,12 @@ public class DiscoveryRequestTlsTest inherits QUnit::Test {
                 : apis(path);
         });
 
+        code behind_proxy = hash<auto> sub (string path) {
+            return path =~ /name=/ ? apis(path) : document(path, {});
+        };
+        proxy = new DiscoveryProxy(pki, behind_proxy);
+        other_proxy = new DiscoveryProxy(pki, behind_proxy);
+
         # the copy of the module, with the address of the test's server
         string src = normalize_dir(get_script_dir() + "/../../../../qlib/GoogleDataProvider");
         string dst = tmp.path + "/GoogleDataProvider";
@@ -172,6 +305,8 @@ public class DiscoveryRequestTlsTest inherits QUnit::Test {
         delete other_srv;
         delete plain_srv;
         delete hop_srv;
+        delete proxy;
+        delete other_proxy;
     }
 
     private hash<auto> getDocument(string api) {
@@ -389,5 +524,105 @@ public class DiscoveryRequestTlsTest inherits QUnit::Test {
         }
         assertEq(("api_map", "info_map", "input_schema_map", "output_schema_map", "request_map"), getCaches(api),
             "after");
+    }
+
+    #! Creates the two kinds of data provider for an API with a client with the given options
+    private hash<string, code> getProviders(string api, hash<auto> opts) {
+        RestClientIo::RestClientIo rest({"url": doc_srv.url} + opts);
+        return {
+            "GoogleApiDataProvider": object sub () {
+                return Class::forName("GoogleDataProvider::GoogleApiDataProvider").newObject(rest, api, "things/get");
+            },
+            "GoogleApiParentDataProvider": object sub () {
+                return Class::forName("GoogleDataProvider::GoogleApiParentDataProvider").newObject(rest, api, "things");
+            },
+        };
+    }
+
+    private static string getHostPort(string url) {
+        hash<UrlInfo> h = parse_url(url);
+        return sprintf("%s:%d", h.host, h.port);
+    }
+
+    private proxyTest() {
+        SslCertFileScope store(pki.ca_file);
+        TlsModeScope mode(TlsVerifyMode::Strict);
+        foreach string kind in (keys getProviders("doc", {})) {
+            string api = "doc-proxy" + $#;
+            int hits = getHits();
+            int seen = proxy.getPaths().size();
+            int targets = proxy.getTargets().size();
+            getProviders(api, {"proxy": proxy.url}){kind}();
+            assertEq(2, proxy.getPaths().size() - seen, kind + ": the list and the document come through the proxy");
+            # HTTP/2 is tried first, so there can be a second tunnel for HTTP/1.1
+            assertEq((getHostPort(list_srv.url), getHostPort(doc_srv.url)),
+                keys (map {$1: True}, proxy.getTargets()[targets..]), kind + ": the servers");
+            assertEq(hits, getHits(), kind + ": nothing is requested directly");
+
+            # the document is kept for all: a client with another proxy, and one without a proxy
+            foreach hash<auto> opts in ({"proxy": other_proxy.url}, {}) {
+                map $1(), getProviders(api, opts).iterator();
+            }
+            checkDocument(api, "name", kind);
+            assertEq((), other_proxy.getTargets(), kind + ": the document is kept: other proxy");
+            assertEq(2, proxy.getPaths().size() - seen, kind + ": the document is kept: proxy");
+            assertEq(hits, getHits(), kind + ": the document is kept: servers");
+        }
+    }
+
+    private proxyFailureTest() {
+        SslCertFileScope store(pki.ca_file);
+        TlsModeScope mode(TlsVerifyMode::Strict);
+        proxy.code = 403;
+        on_exit proxy.code = 200;
+        foreach string kind in (keys getProviders("doc", {})) {
+            string api = "doc-refused" + $#;
+            int hits = getHits();
+            int targets = proxy.getTargets().size();
+            try {
+                getProviders(api, {"proxy": proxy.url}){kind}();
+                fail(kind + ": there is a document");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("HTTPCLIENT-CONNECT-ERROR", ex.err, kind);
+                assertRegex("403", ex.desc, kind);
+                assertEq(-1, sprintf("%y", ex).find("proxy-word"), kind + ": the error has no login of the proxy");
+            }
+            assertGt(targets, proxy.getTargets().size(), kind + ": the proxy was asked");
+            assertEq(hits, getHits(), kind + ": there is no direct attempt");
+            assertEq((), getCaches(api), kind + ": the failure is not kept");
+            getProviders(api, {"proxy": other_proxy.url}){kind}();
+            checkDocument(api, "name", kind + ": the next client");
+            assertEq(hits, getHits(), kind + ": the next client: nothing directly");
+        }
+    }
+
+    #! A client's own CA, or a client that does not verify its server, cannot put a document into the store
+    private clientTlsTest() {
+        # the test's CA is not in the system's store here
+        int count = 0;
+        foreach TlsVerifyMode verify in ((TlsVerifyMode::Strict, TlsVerifyMode::Tolerant)) {
+            TlsModeScope mode(verify);
+            foreach hash<auto> opts in (
+                {"ssl_ca_file": pki.ca_file},
+                {"ssl_ca_path": pki.ca_path},
+                {"ssl_trust_store": pki.trustStore()},
+                {"ssl_verify_cert": False},
+                {"accept_all_certs": True},
+                {"ssl_pinned_cert": pki.localhost_cert},
+            ) {
+                foreach hash<auto> way in ({}, {"proxy": proxy.url}) {
+                    string api = sprintf("doc-tls%d", ++count);
+                    string msg = sprintf("%s: %y, %y", api, verify, keys (opts + way));
+                    int hits = getHits();
+                    int seen = proxy.getPaths().size();
+                    foreach hash<auto> i in (getProviders(api, opts + way).pairIterator()) {
+                        assertThrows("SOCKET-SSL-ERROR", "certificate verify failed", i.value, NOTHING, msg);
+                    }
+                    assertEq((), getCaches(api), msg + ": nothing is kept");
+                    assertEq(hits, getHits(), msg + ": no request reached a server");
+                    assertEq(seen, proxy.getPaths().size(), msg + ": also not through the proxy");
+                }
+            }
+        }
     }
 }
