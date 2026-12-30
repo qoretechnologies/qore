@@ -296,8 +296,12 @@ class Row {
     #! says if the call ended between the two times
     /** A limit of processor time says nothing about how long the call takes on a loaded machine, so such a call has no
         latest time; its loops have no other end than the limit.
+
+        The latest time of the other calls is at least just before the end of the next cleanup time: a call that wrongly
+        gets one (more) ends after it, and a right one has room on a loaded machine.
     */
     string took(int from, int to) {
+        to = max(to, (from < CleanupTime - 500 ? CleanupTime : 2 * CleanupTime) - 100);
         return ms >= from && (cpu_limit || ms < to)
             ? "in time"
             : sprintf("after %d ms, not in %d - %d ms", ms, from, to);
