@@ -1943,21 +1943,23 @@ static int extractDataBodyPtrLen(const QoreValue& body, const void*& ptr, size_t
     if (body.isNullOrNothing()) {
         return 0;
     }
-    if (body.isShortString()) {
-        body.getShortString(short_buf);
+    // a member of an enumeration stands for its base value, which can be a short string held in the value itself
+    const QoreValue v = body.isEnum() ? body.getEnumBaseValue() : body;
+    if (v.isShortString()) {
+        v.getShortString(short_buf);
         ptr = short_buf;
-        len = body.shortStringLen();
+        len = v.shortStringLen();
         return 0;
     }
-    qore_type_t t = body.getType();
+    qore_type_t t = v.getType();
     if (t == NT_BINARY) {
-        const BinaryNode* b = body.get<const BinaryNode>();
+        const BinaryNode* b = v.get<const BinaryNode>();
         ptr = b->getPtr();
         len = b->size();
     } else if (t == NT_STRING) {
         // note: safe; inline short strings are handled above, so any string reaching here has a
         // QoreStringNode.  The caller owns short_buf because "ptr" must outlive this call.
-        const QoreStringNode* s = body.get<const QoreStringNode>();
+        const QoreStringNode* s = v.get<const QoreStringNode>();
         ptr = s->c_str();
         len = s->size();
     } else {
@@ -1983,21 +1985,23 @@ static int copyDataBodyToBinary(const QoreValue& body, SimpleRefHolder<BinaryNod
     return 0;
 }
 
-static int materializeDataBodyNode(const QoreValue& body, ValueHolder& holder,
-        const AbstractQoreNode*& node, ExceptionSink* xsink, const char* ex_name) {
+int qore_socket_get_data_body_node(const QoreValue& body, ValueHolder& holder, const AbstractQoreNode*& node,
+        ExceptionSink* xsink, const char* ex_name) {
     node = nullptr;
     if (body.isNullOrNothing()) {
         return 0;
     }
-    if (body.isShortString()) {
+    // a member of an enumeration stands for its base value, which can be a short string held in the value itself
+    const QoreValue v = body.isEnum() ? body.getEnumBaseValue() : body;
+    if (v.isShortString()) {
         char short_buf[7];
-        body.getShortString(short_buf);
-        holder = QoreValue(new QoreStringNode(short_buf, body.shortStringLen(), QCS_UTF8));
+        v.getShortString(short_buf);
+        holder = QoreValue(new QoreStringNode(short_buf, v.shortStringLen(), QCS_UTF8));
         node = holder->get<const AbstractQoreNode>();
         return 0;
     }
-    if (body.getType() == NT_BINARY || body.getType() == NT_STRING) {
-        node = body.get<const AbstractQoreNode>();
+    if (v.getType() == NT_BINARY || v.getType() == NT_STRING) {
+        node = v.get<const AbstractQoreNode>();
         return 0;
     }
     xsink->raiseException(ex_name, "body must be string or binary, got type '%s'", body.getTypeName());
@@ -10381,7 +10385,7 @@ AbstractPollOperation<auto> Socket::startPollQuicSendResponse(int session_id, in
     }
     ValueHolder materialized_body(xsink);
     const AbstractQoreNode* body_node = nullptr;
-    if (materializeDataBodyNode(get_param_value(args, 4), materialized_body, body_node,
+    if (qore_socket_get_data_body_node(get_param_value(args, 4), materialized_body, body_node,
             xsink, "QUIC-ERROR")) {
         return QoreValue();
     }
