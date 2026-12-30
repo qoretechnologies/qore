@@ -97,6 +97,8 @@ class FileLocationHandlerBoundClientCertTest inherits QUnit::Test {
         addTestCase("object credentials load document over mTLS", \objectCredentialsTest());
         addTestCase("mixed object and data credentials", \mixedCredentialsTest());
         addTestCase("additional origins allowed and unconfigured origins refused", \additionalOriginsRedirectTest());
+        addTestCase("no primary url with additional origin", \noPrimaryUrlWithAdditionalOriginTest());
+        addTestCase("replaced certificate via setCertificate() drops opaque cert", \replacedCertTest());
         addTestCase("credentials without any configured origin are refused", \noOriginRefusedTest());
         addTestCase("lent client in sandbox and access control", \lentToSandboxAndAccessControlTest());
         set_return_value(main());
@@ -173,21 +175,37 @@ class FileLocationHandlerBoundClientCertTest inherits QUnit::Test {
     }
 
     mixedCredentialsTest() {
-        # certificate as object + key as data
-        HTTPClient cert_obj_only(baseOpts(url_a) + {"ssl_key_data": pki.localhost_key}, client_cert, NOTHING);
+        # certificate as object + key as data (same origin, allowed redirect to B, refused redirect to C)
+        HTTPClient cert_obj_only(baseOpts(url_a) + {"ssl_key_data": pki.localhost_key}, client_cert, NOTHING, (url_b,));
         hash<auto> cfg1 = cert_obj_only.getHttpConfig();
         assertFalse(exists cfg1.ssl_cert_data, "opaque cert omitted");
         assertTrue(exists cfg1.ssl_key_data, "data key exported");
-        assertEq("doc-from-a",
-            FileLocationHandler::getHttpHandlerForClient(cert_obj_only).getTextFile("https", "/file.txt"));
+        AbstractFileLocationHandler flh1 = FileLocationHandler::getHttpHandlerForClient(cert_obj_only);
+        assertEq("doc-from-a", flh1.getTextFile("https", "/file.txt"));
+        int b_before = handler_b.requests.getCount();
+        assertEq("doc-from-b", flh1.getTextFile("https", "/redirect-b"));
+        assertEq(b_before + 1, handler_b.requests.getCount(), "object cert + data key reached additional origin B");
+        int c_before = handler_c.requests.getCount();
+        assertThrows("HTTP-CLIENT-CREDENTIAL-ORIGIN-ERROR", sub () {
+            flh1.getTextFile("https", "/redirect-c");
+        });
+        assertEq(c_before, handler_c.requests.getCount(), "object cert + data key refused unconfigured origin C");
 
-        # key as object + certificate as data
-        HTTPClient key_obj_only(baseOpts(url_a) + {"ssl_cert_data": pki.localhost_cert}, NOTHING, client_pk);
+        # key as object + certificate as data (same origin, allowed redirect to B, refused redirect to C)
+        HTTPClient key_obj_only(baseOpts(url_a) + {"ssl_cert_data": pki.localhost_cert}, NOTHING, client_pk, (url_b,));
         hash<auto> cfg2 = key_obj_only.getHttpConfig();
         assertTrue(exists cfg2.ssl_cert_data, "data cert exported");
         assertFalse(exists cfg2.ssl_key_data, "opaque key omitted");
-        assertEq("doc-from-a",
-            FileLocationHandler::getHttpHandlerForClient(key_obj_only).getTextFile("https", "/file.txt"));
+        AbstractFileLocationHandler flh2 = FileLocationHandler::getHttpHandlerForClient(key_obj_only);
+        assertEq("doc-from-a", flh2.getTextFile("https", "/file.txt"));
+        b_before = handler_b.requests.getCount();
+        assertEq("doc-from-b", flh2.getTextFile("https", "/redirect-b"));
+        assertEq(b_before + 1, handler_b.requests.getCount(), "data cert + object key reached additional origin B");
+        c_before = handler_c.requests.getCount();
+        assertThrows("HTTP-CLIENT-CREDENTIAL-ORIGIN-ERROR", sub () {
+            flh2.getTextFile("https", "/redirect-c");
+        });
+        assertEq(c_before, handler_c.requests.getCount(), "data cert + object key refused unconfigured origin C");
     }
 
     additionalOriginsRedirectTest() {
@@ -205,6 +223,28 @@ class FileLocationHandlerBoundClientCertTest inherits QUnit::Test {
             flh.getTextFile("https", "/redirect-c");
         });
         assertEq(c_before, handler_c.requests.getCount(), "unconfigured origin received no request");
+    }
+
+    noPrimaryUrlWithAdditionalOriginTest() {
+        # client created without a primary URL, only an additional origin, then pointed at that origin via setURL()
+        HTTPClient hc({"ssl_verify_cert": True, "ssl_trust_store": trust_store}, client_cert, client_pk, (url_a,));
+        hc.setURL(url_a);
+        assertEq("doc-from-a", FileLocationHandler::getHttpHandlerForClient(hc).getTextFile("https", "/file.txt"));
+    }
+
+    replacedCertTest() {
+        # replacing the object-supplied certificate with setCertificate() clears opaque_cert so the old object cert
+        # is no longer used; using a cert whose key does not match client_pk proves the replacement took effect
+        HTTPClient hc(baseOpts(url_a), client_cert, client_pk);
+        SSLCertificate other_cert(pki.other_cert);
+        hc.setCertificate(other_cert);
+        hash<auto> cfg = hc.getHttpConfig();
+        assertTrue(exists cfg.ssl_cert_data, "replaced cert is now exported in getHttpConfig()");
+        assertFalse(exists cfg.ssl_key_data, "opaque key remains omitted");
+        # other_cert does not match client_pk, so TLS handshake/context setup fails (proving old client_cert is not used)
+        assertThrows("HTTPCLIENT-CONNECT-ERROR", sub () {
+            FileLocationHandler::getHttpHandlerForClient(hc).getTextFile("https", "/file.txt");
+        });
     }
 
     noOriginRefusedTest() {

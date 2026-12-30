@@ -1161,25 +1161,33 @@ class HttpIoSupport {
         if (opts.sensitive_headers) {
             mgr_opts.sensitive_headers = opts.sensitive_headers;
         }
-        if (opts.origin_tls_credentials) {
-            TypedHash cred_th(OriginTlsCredentialsType);
-            mgr_opts.origin_tls_credentials = cred_th.doCast(opts.origin_tls_credentials);
-        }
         *data cert = opts.origin_tls_credentials.cert
             ? NOTHING
             : (exists opts.ssl_cert_data
                 ? opts.ssl_cert_data
                 : (opts.ssl_cert_path.val() ? readCredentialFile(opts.ssl_cert_path, "certificate") : NOTHING));
-        if (exists cert) {
-            mgr_opts.client_cert = new SSLCertificate(cert);
-        }
         *data key = opts.origin_tls_credentials.key
             ? NOTHING
             : (exists opts.ssl_key_data
                 ? opts.ssl_key_data
                 : (opts.ssl_key_path.val() ? readCredentialFile(opts.ssl_key_path, "private key") : NOTHING));
-        if (exists key) {
-            mgr_opts.client_pk = new SSLPrivateKey(key, opts.ssl_key_password);
+        if (opts.origin_tls_credentials) {
+            hash<auto> creds = opts.origin_tls_credentials;
+            if (!creds.cert && exists cert) {
+                creds.cert = new SSLCertificate(cert);
+            }
+            if (!creds.key && exists key) {
+                creds.key = new SSLPrivateKey(key, opts.ssl_key_password);
+            }
+            TypedHash cred_th(OriginTlsCredentialsType);
+            mgr_opts.origin_tls_credentials = cred_th.doCast(creds);
+        } else {
+            if (exists cert) {
+                mgr_opts.client_cert = new SSLCertificate(cert);
+            }
+            if (exists key) {
+                mgr_opts.client_pk = new SSLPrivateKey(key, opts.ssl_key_password);
+            }
         }
         TypedHash th(ManagerOptionsType);
         return create_object(ManagerClass, th.doCast(mgr_opts));

@@ -730,7 +730,9 @@ private OutputStreamWrapper getOutputStreamImpl(string scheme, string location, 
       @ref FileLocationHandler::FileLocationHandler::getHttpHandlerForClient() "getHttpHandlerForClient()") passes
       client TLS credentials supplied as @ref Qore::SSLCertificate "SSLCertificate" and
       @ref Qore::SSLPrivateKey "SSLPrivateKey" objects directly to the connection manager for their configured origins
-      without exporting key material (<a href="https://github.com/qoretechnologies/qore/issues/10361">issue 10361</a>)
+      without exporting key material; redirects to origins other than the client's configured origins are refused with
+      \c HTTP-CLIENT-CREDENTIAL-ORIGIN-ERROR, as with @ref Qore::HTTPClient "HTTPClient" itself
+      (<a href="https://github.com/qoretechnologies/qore/issues/10361">issue 10361</a>)
 
     @section filelocationhandler_v3_25 FileLocationHandler v3.25
     - the input streams and stream readers of \c rest:// and \c rests:// locations, and of locations of REST
