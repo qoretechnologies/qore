@@ -115,6 +115,8 @@ class Row {
         *list<string> limits;
         #! True once the call has the block or the object whose cleanup is tested
         bool entered = False;
+        #! True if the call has a limit of processor time
+        bool cpu_limit = False;
     }
 
     constructor(string name, code<auto(Row)> body) {
@@ -148,7 +150,7 @@ class Row {
     setLimit(string kind) {
         switch (kind) {
             case "wall": sm.setWallTimeLimit(Limit); break;
-            case "cpu": sm.setCPUTimeLimit(Limit); break;
+            case "cpu": sm.setCPUTimeLimit(Limit); cpu_limit = True; break;
             case "memory": sm.setMemoryLimit(4 * 1024 * 1024); break;
             case "interrupt": break;
             default: throw "UNKNOWN", kind;
@@ -292,8 +294,13 @@ class Row {
     }
 
     #! says if the call ended between the two times
+    /** A limit of processor time says nothing about how long the call takes on a loaded machine, so such a call has no
+        latest time; its loops have no other end than the limit.
+    */
     string took(int from, int to) {
-        return ms >= from && ms < to ? "in time" : sprintf("after %d ms, not in %d - %d ms", ms, from, to);
+        return ms >= from && (cpu_limit || ms < to)
+            ? "in time"
+            : sprintf("after %d ms, not in %d - %d ms", ms, from, to);
     }
 }
 
