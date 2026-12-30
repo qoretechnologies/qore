@@ -1722,6 +1722,35 @@ static QoreValue f_dbg_call_stack_filter_release(const QoreListNode* params, Run
     return QoreValue();
 }
 
+//! Arms a one-shot hold of the next thread that converts an exception of trusted code for restricted code: it waits
+//! after it has copied a list or hash that a weak reference designates, without any lock, until
+//! dbg_host_path_scrub_release() (qore#9181)
+static QoreValue f_dbg_host_path_scrub_hold(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+#ifdef DEBUG
+    qore_dbg_host_path_scrub_hold_arm();
+#endif
+    return QoreValue();
+}
+
+//! Waits until a thread is held by dbg_host_path_scrub_hold(); returns False if it was released before a
+//! thread was held, or after 60 seconds, which disarms the hold
+static QoreValue f_dbg_host_path_scrub_wait_held(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+#ifdef DEBUG
+    return qore_dbg_host_path_scrub_wait_held(60000);
+#else
+    return false;
+#endif
+}
+
+//! Releases the thread held by dbg_host_path_scrub_hold(), if any, and disarms the hold (qore#9181)
+static QoreValue f_dbg_host_path_scrub_release(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+#ifdef DEBUG
+    qore_dbg_host_path_scrub_release();
+#endif
+    return QoreValue();
+}
+
 //! Frees the retired declarations that can be freed now and returns their number (issue #6419)
 /** The calling thread runs Qore code: it is quiescent for the scan, as a builtin's quiescent wait makes it, so that
     the items that only it holds back are freed
@@ -68866,6 +68895,12 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_call_stack_filter_wait_held", f_dbg_call_stack_filter_wait_held, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, boolTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
     qns.addBuiltinVariant("dbg_call_stack_filter_release", f_dbg_call_stack_filter_release, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo);
+    qns.addBuiltinVariant("dbg_host_path_scrub_hold", f_dbg_host_path_scrub_hold, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        nothingTypeInfo);
+    qns.addBuiltinVariant("dbg_host_path_scrub_wait_held", f_dbg_host_path_scrub_wait_held, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, boolTypeInfo);
+    qns.addBuiltinVariant("dbg_host_path_scrub_release", f_dbg_host_path_scrub_release, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo);
     qns.addBuiltinVariant("dbg_type_unsafe_frames", f_dbg_type_unsafe_frames, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, bigIntTypeInfo);

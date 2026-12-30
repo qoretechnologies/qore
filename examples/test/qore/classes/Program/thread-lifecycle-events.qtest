@@ -57,6 +57,7 @@ class ThreadLifecycleEventsTest inherits QUnit::Test {
         addTestCase("completed", \completed());
         addTestCase("exception", \exception());
         addTestCase("exception argument", \exceptionArgument());
+        addTestCase("exception argument with an opaque reference", \opaqueArgument());
         addTestCase("cancelled", \cancelled());
         addTestCase("caught cancellation", \caughtCancellation());
         addTestCase("deferred cancellation", \deferredCancellation());
@@ -208,6 +209,36 @@ class ThreadLifecycleEventsTest inherits QUnit::Test {
         assertEq("TEST-ERROR", end.error.err);
         assertEq("test error", end.error.desc);
         assertNothing(end.error.arg);
+    }
+
+    #! an opaque reference holds an object as another reference does: the argument is left out as well
+    opaqueArgument() {
+        foreach string value in ("m", "(1, {\"m\": m})", "{\"l\": (m,)}") {
+            Program pgm(new ParseOptions(("new-style", "require-types", "strict-args", "allow-opaque-references")));
+            pgm.parse("
+class Raises { destructor() { throw \"DESTRUCTOR-ERROR\", \"destructor error\"; } }
+sub raise() {
+    hash<auto!> m = {\"o\": NOTHING};
+    m.o @= new Raises();
+    throw \"TEST-ERROR\", \"test error\", " + value + ";
+}
+int sub run() { return background raise(); }", "child");
+            Queue q();
+            pgm.subscribeThreadEvents(q);
+            int tid = pgm.callFunction("run");
+            hash<ProgramThreadEvent> end = finished(q, tid);
+            assertEq("EXCEPTION", end.outcome, value);
+            assertEq("TEST-ERROR", end.error.err, value);
+            assertEq("test error", end.error.desc, value);
+            assertNothing(end.error.arg, value);
+        }
+        # an argument without an object is kept
+        Program pgm = makeProgram("int sub run() { return background sub () { throw \"TEST-ERROR\", "
+            "\"test error\", (1, {\"a\": (\"b\",)}); }(); }");
+        Queue q();
+        pgm.subscribeThreadEvents(q);
+        int tid = pgm.callFunction("run");
+        assertEq((1, {"a": ("b",)}), finished(q, tid).error.arg);
     }
 
     cancelled() {
