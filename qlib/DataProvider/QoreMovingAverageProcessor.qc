@@ -117,7 +117,7 @@ public class QoreMovingAverageProcessor inherits AbstractAnalyticsProcessor {
 
     #! Not used for record-level processors
     hash<auto> analyzeWindow(string field, list<float> values, int total_count) {
-        # Called during flush — compute a summary SMA/EMA for remaining buffer
+        # Compute a summary SMA/EMA for the supplied window
         int n = values.lsize();
         # the mean of the window, as for the record events
         float sma = AbstractAnalyticsProcessor::getListWindowStats(values).mean;

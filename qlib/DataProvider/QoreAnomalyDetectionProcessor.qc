@@ -98,9 +98,9 @@ public class QoreAnomalyDetectionProcessor inherits AbstractAnalyticsProcessor {
         return ANALYTICS_MODE_RECORD;
     }
 
-    #! Computes summary statistics during flush
+    #! Computes summary statistics for a supplied window
     hash<auto> analyzeWindow(string field, list<float> values, int total_count) {
-        # During flush, compute final z-score for the last value in the buffer
+        # Compute the z-score for the last value in the window
         int n = values.lsize();
         float sum = 0.0;
         foreach float v in (values) {
