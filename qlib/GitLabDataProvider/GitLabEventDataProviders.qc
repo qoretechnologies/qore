@@ -63,6 +63,9 @@ public const GitLabDefaultPollInterval = 60;
 public class GitLabWatchDataProviderBase inherits DataProvider::AbstractTimestampWatchDataProvider,
         DataProvider::AbstractDataProvider {
     public {
+        #! The listing actions call the event's project option id
+        const ReferenceDataOptionMap = {"id": "project"};
+
         #! Constructor options shared by every GitLab event provider
         const WatchConstructorOptions = {
             "project": <DataProviderOptionInfo>{
@@ -131,7 +134,9 @@ public class GitLabWatchDataProviderBase inherits DataProvider::AbstractTimestam
     private *list<hash<AllowedValueInfo>> getReferenceDataImpl(string type, *hash<auto> action_opts) {
         if (rest && getSupportedReferenceData(){type}) {
             string action = GitLabManifest::ReferenceData{type}.action;
-            return new GitLabDataProvider(rest).getChildProviderEx(action).getReferenceData(type, action_opts);
+            hash<auto!> opts = action_opts ?? {};
+            map opts{$1.key} = action_opts{$1.value}, ReferenceDataOptionMap.pairIterator();
+            return new GitLabDataProvider(rest).getChildProviderEx(action).getReferenceData(type, opts);
         }
     }
 

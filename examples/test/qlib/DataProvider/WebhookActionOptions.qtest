@@ -101,6 +101,12 @@ class WebhookActionOptionsTest inherits QUnit::Test {
             ({"name": "demo"},), "demo", {"owner": "sample"});
         checkChoices(server, gl.getChildProviderEx("new_issue"), GitLabManifest::RefProject,
             ({"id": 42, "name_with_namespace": "demo"},), "42");
+        checkChoices(server, gl.getChildProviderEx("new_commit"), GitLabManifest::RefBranch,
+            ({"name": "main"},), "main", {"project": "42"});
+        checkChoices(server, gl.getChildProviderEx("new_merge_request"), GitLabManifest::RefBranch,
+            ({"name": "stable"},), "stable", {"project": "43"});
+        checkChoices(server, gl.getChildProviderEx("new_commit_comment"), GitLabManifest::RefCommit,
+            ({"id": "abcd", "title": "demo"},), "abcd", {"project": "42"});
         checkChoices(server, bb.getChildProviderEx("new_commit"), BitbucketManifest::RefWorkspace,
             {"values": ({"workspace": {"slug": "sample"}},)}, "sample");
         checkChoices(server, cf.getChildProviderEx("new_page"), ConfluenceManifest::RefSpace,
@@ -113,6 +119,9 @@ class WebhookActionOptionsTest inherits QUnit::Test {
         # Without a configured response the server returns 404.
         assertThrows("REFERENCE-DATA-ERROR", \event.getReferenceData(), (name, opts));
         string path = server.takeRequest().path;
+        if (opts.project) {
+            assertRegex("/projects/" + opts.project + "/repository/", path);
+        }
         server.handler.setAnswer("GET " + path, body);
         assertEq(expected, event.getReferenceData(name, opts)[0].value.toString(), name);
         assertEq(path, server.takeRequest().path);
