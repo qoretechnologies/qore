@@ -4714,6 +4714,14 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         bool should_load_generic_api_call_builder = False;
         bool app_is_rest_scheme = !app.disable_generic_api_call
             && DataProviderActionCatalog::isRestScheme(app.scheme);
+        # the thread can also be stopped after the app is published and before the registration of its action begins,
+        # for example where the lock is released and the change is delivered: the app is marked then too, so that its
+        # next registration registers the action.  It is not marked before, as another thread that registers the app
+        # meanwhile would register the action as well
+        bool action_open;
+        on_exit if (action_open) {
+            DataProviderActionCatalog::markStoppedGenericApiCallApp(app.name);
+        }
         {
             bool needs_lock = !lck.lockOwner();
             if (needs_lock) {
@@ -4781,6 +4789,7 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
             DataProviderActionCatalog::keepUntilUnlocked(remove initmap{app.name});
 
             # add to cache
+            action_open = app_is_rest_scheme;
             appcache{app.name} = app;
             app_sandbox_state{app.name} = DataProviderActionCatalog::isSandboxAllowed(app);
             app_serials{app.name} = ++app_serial;
@@ -4827,6 +4836,7 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         # the thread: the next registration of the app then registers the action.
         if (should_auto_register_generic_call) {
             # the builder was already available when this app was registered
+            action_open = False;
             DataProviderActionCatalog::registerGenericApiCallActionForApp(app);
         } else if (should_load_generic_api_call_builder) {
             # the app qualifies for the make-api-call action but the builder has not been registered,
@@ -4839,6 +4849,7 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
             # this app explicitly: it is a no-op if the drain already covered it, and it closes the race
             # where a concurrent registration drained the backlog before this app was queued.
             DataProviderActionCatalog::loadGenericApiCallBuilder(app);
+            action_open = False;
             DataProviderActionCatalog::registerGenericApiCallActionForApp(app);
         }
     }
@@ -4999,9 +5010,15 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         if (!remove stopped_generic_api_call_apps{app.name}) {
             return;
         }
+        # marked again if the thread is stopped before the registration of the action begins
+        bool action_open = True;
+        on_exit if (action_open) {
+            DataProviderActionCatalog::markStoppedGenericApiCallApp(app.name);
+        }
         if (!cb_build_generic_api_call_action) {
             DataProviderActionCatalog::loadGenericApiCallBuilder(existing_app);
         }
+        action_open = False;
         DataProviderActionCatalog::registerGenericApiCallActionForApp(existing_app);
     }
 
@@ -5119,9 +5136,8 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
             try {
                 DataProviderActionCatalog::registerGenericApiCallActionForApp(app);
             } catch (hash<ExceptionInfo> ex) {
-                if (!DataProviderActionCatalog::isStopFailure(ex)) {
-                    rethrow;
-                }
+                # only a stop of the thread leaves that method, which has marked the app: whether the stop is still
+                # pending here (see stopPending()) does not matter
             }
             ++done;
         }

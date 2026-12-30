@@ -62,7 +62,11 @@ class CatalogStoppedRegistrationTest inherits QUnit::Test {
         addTestCase("the application is removed after the stop", \removedTest());
         addTestCase("a stop while a new builder processes the waiting applications", \backlogTest());
         addTestCase("a thread that ends while a new builder processes the waiting applications", \endedBacklogTest());
+        addTestCase("a stop between the publication of the application and the registration of its action",
+            \listenerTest());
         addTestCase("a stop while the module with the builder is loaded", \moduleLoadTest());
+        addTestCase("a stop after the publication of an application, before the module with the builder is loaded",
+            \moduleListenerTest());
         addTestCase("an error with the name of a stop in the initialization of the module with the builder",
             \moduleErrorTest(), ("THREAD-CANCELLED",));
         addTestCase("another error of the thread in the initialization of the module with the builder",
@@ -456,6 +460,25 @@ class CatalogStoppedRegistrationTest inherits QUnit::Test {
         return map trim($1), output.split("\n"), $1.val();
     }
 
+    #! A catalog change listener runs on the registering thread when the catalog lock is released
+    listenerTest() {
+        string name = "StoppedListener";
+        on_exit drop(name);
+        StoppingListener listener(name, stop());
+        int id = DataProviderActionCatalog::addCatalogChangeListener(listener);
+        on_exit DataProviderActionCatalog::removeCatalogChangeListener(id);
+        assertStopped(name);
+        assertEq(1, listener.stopped, "the listener stopped the thread");
+        assertEq((), built, "the registration of the action had not begun");
+        checkRepeated(name, "listener");
+    }
+
+    moduleListenerTest() {
+        assertEq(("before: False", "first: THREAD-CANCELLED", "app: True action: False builder: False",
+            "second: registered", "app: True action: True builder: True", "other: True"),
+            runChild("ModuleLoadChild.q", "listener"));
+    }
+
     #! A stop is held back while the module is initialized; the caller gets it afterwards
     moduleLoadTest() {
         assertEq(("before: False", "first: THREAD-CANCELLED", "app: True action: True builder: True",
@@ -472,5 +495,29 @@ class CatalogStoppedRegistrationTest inherits QUnit::Test {
             (select lines, $1.find("could not be loaded") < 0));
         assertEq(2, warnings.size(), "each registration reports the module");
         assertTrue(warnings.last().find("LOAD-MODULE-ERROR") > 0, warnings.last());
+    }
+}
+
+#! Runs code when an application appears in the catalog
+class StoppingListener inherits DataProviderCatalogChangeListener {
+    public {
+        int stopped = 0;
+    }
+
+    private {
+        string app;
+        code run;
+    }
+
+    constructor(string app, code run) {
+        self.app = app;
+        self.run = run;
+    }
+
+    catalogChanged(int revision) {
+        if (!stopped && DataProviderActionCatalog::getApp(app)) {
+            ++stopped;
+            run();
+        }
     }
 }

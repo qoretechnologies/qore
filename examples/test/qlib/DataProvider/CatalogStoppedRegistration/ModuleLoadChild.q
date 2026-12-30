@@ -3,8 +3,8 @@
 
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
-# A stop while the catalog loads the module with the builder of the make-api-call action; the child of
-# CatalogStoppedRegistration.qtest
+# A stop while the catalog loads the module with the builder of the make-api-call action, or before it loads it, when
+# the change is delivered (with the argument "listener"); the child of CatalogStoppedRegistration.qtest
 
 %modern
 
@@ -18,6 +18,12 @@ class ModuleLoadChild {
     private {
         int lookups = 0;
 
+        #! the lookup that stops its thread: the second one is made while the module is initialized
+        int stop_lookup = 2;
+
+        #! the catalog does not keep its listeners
+        *StoppingListener listener;
+
         const Mac = AbstractDataProvider::GenericApiCallActionName;
     }
 
@@ -25,7 +31,11 @@ class ModuleLoadChild {
         printf("before: %y\n", DataProviderActionCatalog::hasGenericApiCallActionBuilder());
         DataProviderActionCatalog::clearSchemeLookupCallback();
         DataProviderActionCatalog::setSchemeLookupCallback(\lookup());
-        # the second lookup is made while the module is initialized
+        if (ARGV[0] == "listener") {
+            stop_lookup = 0;
+            listener = new StoppingListener("ChildApp", \stop());
+            DataProviderActionCatalog::addCatalogChangeListener(listener);
+        }
         register("first", "ChildApp");
         show("ChildApp");
         register("second", "ChildApp");
@@ -38,16 +48,21 @@ class ModuleLoadChild {
         if (scheme != "invented-rest") {
             return;
         }
-        if (++lookups == 2) {
-            int tid = gettid();
-            Queue done();
-            background sub () { done.push(cancel_thread(tid, "test")); }();
-            done.get(60s);
-            Mutex m();
-            m.lock();
-            m.unlock();
+        if (++lookups == stop_lookup) {
+            stop();
         }
         return {"cls": Class::forName("RestClient::RestConnection")};
+    }
+
+    #! Cancels the current thread; the next cancellation point raises the error
+    private static stop() {
+        int tid = gettid();
+        Queue done();
+        background sub () { done.push(cancel_thread(tid, "test")); }();
+        done.get(60s);
+        Mutex m();
+        m.lock();
+        m.unlock();
     }
 
     private register(string label, string name) {
@@ -85,5 +100,26 @@ class ModuleLoadChild {
             "logo_mime_type": "image/svg+xml",
             "dynamic": True,
         };
+    }
+}
+
+#! Runs code when an application appears in the catalog
+class StoppingListener inherits DataProviderCatalogChangeListener {
+    private {
+        string app;
+        code run;
+        bool done;
+    }
+
+    constructor(string app, code run) {
+        self.app = app;
+        self.run = run;
+    }
+
+    catalogChanged(int revision) {
+        if (!done && DataProviderActionCatalog::getApp(app)) {
+            done = True;
+            run();
+        }
     }
 }
