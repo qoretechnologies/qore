@@ -2008,7 +2008,7 @@ int QuicSession::setupClientSslCtx(const char* host, int ssl_verify_mode, Except
         SSL_CTX_set_verify(ssl_ctx_, SSL_VERIFY_PEER, nullptr);
     } else {
         SSL_CTX_set_verify(ssl_ctx_, ssl_verify_mode,
-            accept_all ? quic_client_accept_all_verify_cb : clientVerifyCallback);
+            accept_all ? quic_client_accept_all_verify_cb : peerVerifyCallback);
     }
 
     // Load client certificate and private key for mTLS (mutual TLS)
@@ -2182,7 +2182,7 @@ int QuicSession::setupServerSslCtx(QoreSSLCertificate* cert, QoreSSLPrivateKey* 
                 printd(3, "QuicSession::setupServerSslCtx(): mTLS enabled "
                     "(verify_mode=0x%x, accept_all_certs=true)\n", ssl_verify_mode);
             } else {
-                SSL_CTX_set_verify(ssl_ctx_, ssl_verify_mode, nullptr);
+                SSL_CTX_set_verify(ssl_ctx_, ssl_verify_mode, peerVerifyCallback);
                 if (sock_ && sock_->getEffectiveTrustStore()) {
                     // the in-memory trust store of the listener; the session's own SSL_CTX takes a reference on
                     // the shared, immutable store (qoretechnologies/qore#7248)
@@ -3037,18 +3037,21 @@ void QuicSession::raiseReadErrorLocked(int rv, ExceptionSink* xsink) {
     if (verify_failed && ssl_) {
         // As for a TLS connection over TCP (see SSLSocketHelper::handleErrorIntern()): callers must tell a refused
         // certificate apart from a failed connection, which can be retried, without parsing the description
-        long verify_result = SSL_get_verify_result(ssl_);
+        long verify_result = verify_error_code_ != X509_V_OK ? verify_error_code_ : SSL_get_verify_result(ssl_);
         SimpleRefHolder<QoreStringNode> desc(new QoreStringNodeMaker("QUIC TLS handshake failed: %s",
             ssl_err_buf));
         if (!verify_error_.empty()) {
             desc->concat(": ");
             desc->concat(verify_error_);
         } else {
-            // no verify callback recorded the reason: a server verifying a client certificate
+            // no verify callback recorded the reason
             desc->sprintf(": verify error %ld: %s", verify_result, X509_verify_cert_error_string(verify_result));
         }
         ReferenceHolder<QoreHashNode> arg(new QoreHashNode(autoTypeInfo), xsink);
         arg->setKeyValue("ssl_verify_error", static_cast<int64>(verify_result), xsink);
+        if (verify_error_code_ != X509_V_OK) {
+            arg->setKeyValue("ssl_verify_depth", static_cast<int64>(verify_error_depth_), xsink);
+        }
         xsink->raiseExceptionArg("SOCKET-SSL-ERROR", arg.release(), desc.release());
         return;
     }
@@ -3065,7 +3068,13 @@ void QuicSession::raiseReadErrorLocked(int rv, ExceptionSink* xsink) {
         tls_error, ssl_err_buf, ssl_get_err);
 }
 
-int QuicSession::clientVerifyCallback(int preverify_ok, X509_STORE_CTX* x509_ctx) {
+void QuicSession::recordVerifyError(X509_STORE_CTX* x509_ctx, const char* desc) {
+    verify_error_code_ = X509_STORE_CTX_get_error(x509_ctx);
+    verify_error_depth_ = X509_STORE_CTX_get_error_depth(x509_ctx);
+    verify_error_ = desc;
+}
+
+int QuicSession::peerVerifyCallback(int preverify_ok, X509_STORE_CTX* x509_ctx) {
     if (preverify_ok) {
         return preverify_ok;
     }
@@ -3075,7 +3084,7 @@ int QuicSession::clientVerifyCallback(int preverify_ok, X509_STORE_CTX* x509_ctx
         auto* conn_ref = ssl ? static_cast<ngtcp2_crypto_conn_ref*>(SSL_get_app_data(ssl)) : nullptr;
         if (conn_ref && conn_ref->user_data) {
             SimpleRefHolder<QoreStringNode> desc(q_ssl_get_verify_error_desc(x509_ctx));
-            static_cast<QuicSession*>(conn_ref->user_data)->verify_error_ = desc->c_str();
+            static_cast<QuicSession*>(conn_ref->user_data)->recordVerifyError(x509_ctx, desc->c_str());
         }
     } catch (...) {
         // the reason is optional: the error raised for the refused handshake still has the verification result
@@ -3084,19 +3093,19 @@ int QuicSession::clientVerifyCallback(int preverify_ok, X509_STORE_CTX* x509_ctx
 }
 
 int QuicSession::rejectHostSetupVerifyCallback(int preverify_ok, X509_STORE_CTX* x509_ctx) {
+    if (preverify_ok) {
+        X509_STORE_CTX_set_error(x509_ctx, X509_V_ERR_APPLICATION_VERIFICATION);
+    }
     // NOTE: called from OpenSSL (C code): C++ exceptions must not propagate
     try {
         SSL* ssl = static_cast<SSL*>(X509_STORE_CTX_get_ex_data(x509_ctx, SSL_get_ex_data_X509_STORE_CTX_idx()));
         auto* conn_ref = ssl ? static_cast<ngtcp2_crypto_conn_ref*>(SSL_get_app_data(ssl)) : nullptr;
         if (conn_ref && conn_ref->user_data) {
-            static_cast<QuicSession*>(conn_ref->user_data)->verify_error_ = "OpenSSL cannot use the host name as the "
-                "host that the certificate of the server must be valid for";
+            static_cast<QuicSession*>(conn_ref->user_data)->recordVerifyError(x509_ctx, "OpenSSL cannot use the "
+                "host name as the host that the certificate of the server must be valid for");
         }
     } catch (...) {
         // the reason is optional: the error raised for the refused handshake still has the verification result
-    }
-    if (preverify_ok) {
-        X509_STORE_CTX_set_error(x509_ctx, X509_V_ERR_APPLICATION_VERIFICATION);
     }
     return 0;
 }
@@ -3113,7 +3122,7 @@ int QuicSession::pinnedCertVerifyCallback(X509_STORE_CTX* x509_ctx, void* arg) {
         // NOTE: called from OpenSSL (C code): C++ exceptions must not propagate
         try {
             // the reason, without the contents of either certificate (see raiseReadErrorLocked())
-            session->verify_error_ = QORE_SSL_PINNED_CERT_MISMATCH;
+            session->recordVerifyError(x509_ctx, QORE_SSL_PINNED_CERT_MISMATCH);
         } catch (...) {
             // the reason is optional: the error raised for the refused handshake still has the verification result
         }
