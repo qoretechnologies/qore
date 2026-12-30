@@ -118,9 +118,9 @@ public:
     }
 
     DLLLOCAL BinaryNode* getBinary() const {
-        BinaryNode* b = new BinaryNode;
+        SimpleRefHolder<BinaryNode> b(new BinaryNode);
         b->append(md_value, md_len);
-        return b;
+        return b.release();
     }
 };
 

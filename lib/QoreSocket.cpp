@@ -40,6 +40,7 @@
 #include <cerrno>
 #include <cctype>
 #include <climits>
+#include "qore/intern/QoreAllocFailure.h"
 #include <algorithm>
 #include <typeinfo>
 #include <thread>
@@ -1018,11 +1019,12 @@ int qore_socket_append_http_body(ExceptionSink* xsink, BinaryNode* body_bin, Qor
     if (must_fail) {
         // nothing is appended
     } else if (body_bin) {
-        size_t old_size = body_bin->size();
         // the body is unchanged if the memory cannot be allocated
-        body_bin->append(data, size);
-        if (body_bin->size() == old_size + size) {
+        try {
+            body_bin->append(data, size);
             return 0;
+        } catch (const std::bad_alloc&) {
+            // handled below: raise SOCKET-RECV-ERROR
         }
     } else {
         // the memory for the data and the terminator is allocated first, so that the concatenation does not grow the
@@ -12329,7 +12331,13 @@ SocketRecvPacketPollState::SocketRecvPacketPollState(ExceptionSink* xsink, qore_
     // first take any data in the socket buffer
     if (sock->buflen) {
         size_t read_size = max_size ? QORE_MIN(sock->buflen, max_size) : sock->buflen;
-        bin->append(sock->rbuf + sock->bufoffset, read_size);
+        try {
+            bin->append(sock->rbuf + sock->bufoffset, read_size);
+        } catch (const std::bad_alloc&) {
+            xsink->raiseException("SOCKET-RECV-ERROR", "the memory for the data to receive could not be allocated "
+                "(%zu bytes)", start_size + read_size);
+            return;
+        }
         sock->buflen -= read_size;
         // the data after the maximum stays in the buffer for the next read
         sock->bufoffset = sock->buflen ? sock->bufoffset + read_size : 0;
@@ -19521,14 +19529,19 @@ QoreHashNode* qore_socket_poll_op_continue(SocketPollOperationBase* op, Exceptio
         report.terminal = terminal;
     }
     QorePollStepRefusalScope scope(report);
-    if (SocketPollSocketOperationBase* sock_op = dynamic_cast<SocketPollSocketOperationBase*>(op)) {
-        qore_socket_poll_socket_operation_base_ops ops(*sock_op);
-        return qore_socket_poll_op_step(op, ops, xsink, report.rejected, report.terminal);
+    try {
+        if (SocketPollSocketOperationBase* sock_op = dynamic_cast<SocketPollSocketOperationBase*>(op)) {
+            qore_socket_poll_socket_operation_base_ops ops(*sock_op);
+            return qore_socket_poll_op_step(op, ops, xsink, report.rejected, report.terminal);
+        }
+        if (SocketAcceptPollSocketOperationBase* accept_op = dynamic_cast<SocketAcceptPollSocketOperationBase*>(op)) {
+            return qore_socket_poll_op_step(op, *accept_op, xsink, report.rejected, report.terminal);
+        }
+        return op->continuePoll(xsink);
+    } catch (const std::bad_alloc&) {
+        qore_raise_allocation_failure(xsink, "socket poll operation");
+        return nullptr;
     }
-    if (SocketAcceptPollSocketOperationBase* accept_op = dynamic_cast<SocketAcceptPollSocketOperationBase*>(op)) {
-        return qore_socket_poll_op_step(op, *accept_op, xsink, report.rejected, report.terminal);
-    }
-    return op->continuePoll(xsink);
 }
 
 void ServerInnerAbortGate::wait(QoreThreadLock& lock, const void* self) {

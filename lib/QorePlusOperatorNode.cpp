@@ -346,9 +346,9 @@ QoreValue QorePlusOperatorNode::evalImpl(bool& needs_deref, ExceptionSink* xsink
         if (rt != NT_BINARY)
             return lh.takeReferencedValue();
 
-        BinaryNode* rv = lh->get<const BinaryNode>()->copy();
+        SimpleRefHolder<BinaryNode> rv(lh->get<const BinaryNode>()->copy());
         rv->append(rh->get<const BinaryNode>());
-        return rv;
+        return rv.release();
     }
 
     if (rt == NT_BINARY) {

@@ -8457,10 +8457,14 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             return;
         }
         int size = body_data.size();
-        body_data += chunk;
-        if (body_data.size() != size + chunk.size()) {
-            throw "SOCKET-RECV-ERROR", sprintf("the memory for an HTTP message body of %d bytes could not be "
-                "allocated", size + chunk.size());
+        try {
+            body_data += chunk;
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "MEMORY-ALLOCATION-ERROR") {
+                throw "SOCKET-RECV-ERROR", sprintf("the memory for an HTTP message body of %d bytes could not be "
+                    "allocated", size + chunk.size());
+            }
+            rethrow;
         }
     }
 

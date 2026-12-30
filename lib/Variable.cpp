@@ -7814,11 +7814,11 @@ QoreValue qore_lvalue_remove_index(LValueHelper& lvh, int64 index, ExceptionSink
                 ? (*str)->substr(index, 1, xsink)
                 : new QoreStringNode((*str)->getEncoding());
         } else {
-            BinaryNode* v = new BinaryNode;
+            SimpleRefHolder<BinaryNode> v(new BinaryNode);
             if (static_cast<size_t>(index) < size) {
-                container.get<BinaryNode>()->substr(*v, index, 1);
+                container.get<BinaryNode>()->substr(**v, index, 1);
             }
-            rv = v;
+            rv = v.release();
         }
         lvh.removedValue(rv);
         return rv;
@@ -10797,18 +10797,19 @@ void LValueRemoveHelper::doRemove(const QoreSquareBracketsRangeOperatorNode* op)
         case NT_BINARY: {
             lvh.ensureUnique();
             BinaryNode* bin = lvh.getValue().get<BinaryNode>();
-            BinaryNode* nb = new BinaryNode;
-            bin->splice(start, stop - start + 1, nullptr, 0, nb);
-            v = nb;
+            SimpleRefHolder<BinaryNode> nb(new BinaryNode);
+            bin->splice(start, stop - start + 1, nullptr, 0, *nb);
             if (*xsink)
                 return;
             // NOTE: it would be more efficient to swap the bytes in place
             if (reverse) {
-                BinaryNode* rb = new BinaryNode;
+                SimpleRefHolder<BinaryNode> rb(new BinaryNode);
                 for (size_t i = 0; i < nb->size(); ++i) {
                     rb->append(((char*)nb->getPtr()) + nb->size() - i - 1, 1);
                 }
-                v = rb;
+                v = rb.release();
+            } else {
+                v = nb.release();
             }
             break;
         }

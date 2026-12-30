@@ -5140,7 +5140,7 @@ static QORE_INTERN_NOINLINE QORE_INTERN_COLD uint64_t qore_rt_list_index_selecto
 // as qore_rt_list_selector_step() applies one selector after the other, with a loop of its own for each type of
 // sequence, which keeps this common case as fast as it is
 extern "C" DLLEXPORT uint64_t qore_rt_list_index_selectors(uint64_t left_bits, const uint8_t* kinds,
-        int32_t count, const uint64_t* selector_bits, int32_t string_index_char, ExceptionSink* xsink) {
+        int32_t count, const uint64_t* selector_bits, int32_t string_index_char, ExceptionSink* xsink) try {
     QoreValue left = fromBits(left_bits);
     qore_type_t left_type = left.getType();
     // the elements of a reference element are elements of the referenced value (qore#6662)
@@ -5289,7 +5289,7 @@ extern "C" DLLEXPORT uint64_t qore_rt_list_index_selectors(uint64_t left_bits, c
     }
 
     return toBits(QoreValue());
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE(0)
 
 //! Returns the selector value \a i of a step of a list of selectors from an array of the values
 static QORE_INTERN_ALWAYS_INLINE QoreValue qore_rt_selector_value(const uint64_t* selector_vals, int32_t i) {
@@ -5403,9 +5403,9 @@ static QORE_INTERN_ALWAYS_INLINE uint64_t qore_rt_list_selector_step_intern(uint
 }
 
 extern "C" DLLEXPORT uint64_t qore_rt_list_selector_step(uint64_t result_val, uint64_t seq_val, int64_t flags,
-        const uint64_t* selector_vals, int32_t count, ExceptionSink* xsink) {
+        const uint64_t* selector_vals, int32_t count, ExceptionSink* xsink) try {
     return qore_rt_list_selector_step_intern(result_val, seq_val, flags, selector_vals, count, xsink);
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE(0)
 
 uint64_t qore_ir_list_selector_step(uint64_t result_val, uint64_t seq_val, int64_t flags, const QoreValue* slots,
         const QoreIRValue* selector_ids, int32_t count, ExceptionSink* xsink) {
@@ -5690,7 +5690,7 @@ extern "C" DLLEXPORT int64_t qore_rt_selector_iterator_pending(void* iter_ptr) {
 }
 
 extern "C" DLLEXPORT int64_t qore_rt_selector_iterator_feed(void* iter_ptr, int64_t flags, uint64_t first_bits,
-        uint64_t second_bits, ExceptionSink* xsink) {
+        uint64_t second_bits, ExceptionSink* xsink) try {
     // no iterator, as qore_rt_selector_iterator_pending() accepts (qore#6451)
     if (!iter_ptr) {
         return 0;
@@ -5698,7 +5698,7 @@ extern "C" DLLEXPORT int64_t qore_rt_selector_iterator_feed(void* iter_ptr, int6
     return static_cast<QoreRtSelectorIterator*>(reinterpret_cast<FunctionalOperatorInterface*>(iter_ptr))
         ->feed(flags & static_cast<int64_t>(QoreIRListSelectorFlag::Range), fromBits(first_bits),
             fromBits(second_bits), xsink) ? 1 : 0;
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE(1)
 
 extern "C" DLLEXPORT int64_t qore_rt_selector_iterator_next(void* iter_ptr, uint64_t* out_value,
         ExceptionSink* xsink) {
@@ -5824,13 +5824,13 @@ extern "C" DLLEXPORT uint64_t qore_rt_plugin_comparison_op(int opcode, uint64_t 
     return toBits(result);
 }
 
-extern "C" DLLEXPORT uint64_t qore_rt_ternary_op(int opcode, uint64_t a, uint64_t b, uint64_t c, ExceptionSink* xsink) {
+extern "C" DLLEXPORT uint64_t qore_rt_ternary_op(int opcode, uint64_t a, uint64_t b, uint64_t c, ExceptionSink* xsink) try {
     QoreValue va = fromBits(a);
     QoreValue vb = fromBits(b);
     QoreValue vc = fromBits(c);
     QoreValue result = QoreIRInterpreter::evalTernary(static_cast<QoreIROpcode>(opcode), va, vb, vc, xsink);
     return toBits(result);
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE(0)
 
 // --- Variable access helpers ---
 
@@ -9279,22 +9279,22 @@ extern "C" DLLEXPORT uint64_t qore_rt_lvalue_store_opaque(uint64_t lvalue_bits, 
     return toBits(result);
 }
 
-extern "C" DLLEXPORT uint64_t qore_rt_lvalue_unary(int opcode, uint64_t lvalue_bits, ExceptionSink* xsink) {
+extern "C" DLLEXPORT uint64_t qore_rt_lvalue_unary(int opcode, uint64_t lvalue_bits, ExceptionSink* xsink) try {
     QoreValue lvalue = fromBits(lvalue_bits);
     QoreValue result = QoreIRInterpreter::evalLValueUnary(static_cast<QoreIROpcode>(opcode), lvalue, xsink);
     return toBits(result);
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE(0)
 
 extern "C" DLLEXPORT uint64_t qore_rt_lvalue_binary(int opcode, uint64_t lvalue_bits, uint64_t value_bits,
-        ExceptionSink* xsink) {
+        ExceptionSink* xsink) try {
     QoreValue lvalue = fromBits(lvalue_bits);
     QoreValue value = fromBits(value_bits);
     QoreValue result = QoreIRInterpreter::evalLValueBinary(static_cast<QoreIROpcode>(opcode), lvalue, value, xsink);
     return toBits(result);
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE(0)
 
 extern "C" DLLEXPORT uint64_t qore_rt_lvalue_ternary(int opcode, uint64_t lvalue_bits, uint64_t first_bits,
-        uint64_t second_bits, uint64_t third_bits, ExceptionSink* xsink) {
+        uint64_t second_bits, uint64_t third_bits, ExceptionSink* xsink) try {
     QoreValue lvalue = fromBits(lvalue_bits);
     QoreValue first = fromBits(first_bits);
     QoreValue second = fromBits(second_bits);
@@ -9302,7 +9302,7 @@ extern "C" DLLEXPORT uint64_t qore_rt_lvalue_ternary(int opcode, uint64_t lvalue
     QoreValue result = QoreIRInterpreter::evalLValueTernary(static_cast<QoreIROpcode>(opcode), lvalue, first,
         second, third, xsink);
     return toBits(result);
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE(0)
 
 // --- Container construction helpers ---
 
@@ -24562,7 +24562,7 @@ int qore_plus_equals_may_bind(LValueHelper& lvh, const QoreValue& right) {
 // documented in QoreIRInterpreter.h
 QORE_INTERN_NOINLINE QoreValue qore_rt_lvalue_compound_with_bind_retry(LVCompoundOp compound_op,
         ValueHolder& rhs_holder, ExceptionSink* xsink, int (*resolve)(LValueHelper& lvh, void* arg),
-        void* resolve_arg, bool& resolve_failed) {
+        void* resolve_arg, bool& resolve_failed) try {
     resolve_failed = false;
     // a store whose check records reference elements is made again after they have been bound with no lvalue lock
     // held; the operand is evaluated once (qore#7391)
@@ -24607,6 +24607,9 @@ QORE_INTERN_NOINLINE QoreValue qore_rt_lvalue_compound_with_bind_retry(LVCompoun
         }
         return res.release();
     } while (retry.again());
+    return QoreValue();
+} catch (const std::bad_alloc&) {
+    qore_raise_allocation_failure(xsink, "compiled code");
     return QoreValue();
 }
 
@@ -25426,11 +25429,11 @@ static QoreValue executeLVListRangeSliceRemoveImpl(LValueHelper& lvh, qore_type_
         SimpleRefHolder<BinaryNode> nb(new BinaryNode);
         bin->splice(start, stop - start + 1, nullptr, 0, *nb);
         if (reverse) {
-            BinaryNode* rb = new BinaryNode;
+            SimpleRefHolder<BinaryNode> rb(new BinaryNode);
             for (size_t i = 0; i < nb->size(); ++i) {
                 rb->append(static_cast<const char*>(nb->getPtr()) + nb->size() - i - 1, 1);
             }
-            nb = rb;
+            nb = rb.release();
         }
         if (is_delete) {
             return QoreValue();
@@ -26443,28 +26446,28 @@ static int qore_rt_lv_path_ternary_round(QoreIRLValuePathInstruction* inst, IRLV
                 }
             } else { // NT_BINARY
                 BinaryNode* b = lvh.getValue().get<BinaryNode>();
-                BinaryNode* bout = new BinaryNode;
+                SimpleRefHolder<BinaryNode> bout(new BinaryNode);
                 if (!has_length && !has_substitution) {
-                    b->splice(offset, b->size(), bout);
+                    b->splice(offset, b->size(), *bout);
                 } else {
                     size_t length = static_cast<size_t>(length_val.getAsBigInt());
                     if (!has_substitution) {
-                        b->splice(offset, length, bout);
+                        b->splice(offset, length, *bout);
                     } else {
                         if (replacement_val.getType() == NT_BINARY) {
                             const BinaryNode* b1 = replacement_val.get<const BinaryNode>();
-                            b->splice(offset, length, b1->getPtr(), b1->size(), bout);
+                            b->splice(offset, length, b1->getPtr(), b1->size(), *bout);
                         } else {
                             QoreStringNodeValueHelper sv(replacement_val);
                             if (!sv->strlen()) {
-                                b->splice(offset, length, bout);
+                                b->splice(offset, length, *bout);
                             } else {
-                                b->splice(offset, length, sv->getBuffer(), sv->size(), bout);
+                                b->splice(offset, length, sv->getBuffer(), sv->size(), *bout);
                             }
                         }
                     }
                 }
-                res = bout;
+                res = bout.release();
             }
         }
     }
